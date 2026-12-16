@@ -123,6 +123,8 @@ public class PSSitePublishServiceWebAdapter {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       throw new WebApplicationException(e.getMessage());
+    } catch (IllegalStateException e) {
+      throw publishInProgress(e);
     }
   }
 
@@ -727,6 +729,8 @@ public class PSSitePublishServiceWebAdapter {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       throw new WebApplicationException(e.getMessage());
+    } catch (IllegalStateException e) {
+      throw publishInProgress(e);
     }
   }
 
@@ -757,7 +761,27 @@ public class PSSitePublishServiceWebAdapter {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       throw new WebApplicationException(e.getMessage());
+    } catch (IllegalStateException e) {
+      throw publishInProgress(e);
     }
+  }
+
+  /** User-facing message for a publish request while the same edition is already running. */
+  public static final String PUBLISH_ALREADY_RUNNING_MESSAGE =
+      "A publish job for this site is already running. Wait for it to finish or stop it before"
+          + " starting another.";
+
+  /**
+   * Maps the publisher's "edition is already running" state to a 409 client error with a
+   * human-readable message instead of a raw IllegalStateException JSON payload (#8310).
+   */
+  static WebApplicationException publishInProgress(IllegalStateException e) {
+    if (e.getMessage() != null && e.getMessage().contains("currently running")) {
+      log.debug("Publish conflict: {}", e.getMessage());
+      return new WebApplicationException(
+          PUBLISH_ALREADY_RUNNING_MESSAGE, Response.Status.CONFLICT);
+    }
+    return new WebApplicationException(e);
   }
 
   /** The site publish service. Initialized in constructor, never <code>null</code> after that. */

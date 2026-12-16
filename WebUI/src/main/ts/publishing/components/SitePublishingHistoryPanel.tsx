@@ -298,6 +298,9 @@ export function SitePublishingHistoryPanel({
               <th style={thStyle} scope="col">
                 {message(MSG.PUBLISH_SECTION_STATUS)}
               </th>
+              <th style={thStyle} scope="col">
+                {message(MSG.PUBLISH_FAILURE_REASON)}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -313,6 +316,11 @@ export function SitePublishingHistoryPanel({
                     {String(log.serverName ?? log.pubServerName ?? "—")}
                   </td>
                   <td style={tdStyle}>{log.status ?? "—"}</td>
+                  <td style={tdStyle}>
+                    {log.errorMessage && log.errorMessage.trim() !== ""
+                      ? log.errorMessage
+                      : "—"}
+                  </td>
                 </tr>
               );
             })}

@@ -26,12 +26,34 @@ import org.junit.jupiter.api.Test;
 class PSSitePublishJobDetailFieldsTest {
 
   @Test
-  void failedStatusesIncludeCompletedWithFailures() {
+  void failedStatusesIncludeCompletedWithFailuresAndCancelled() {
     assertTrue(PSSitePublishJobDetailFields.isFailedJobStatus("Failed"));
     assertTrue(PSSitePublishJobDetailFields.isFailedJobStatus("Completed with failures"));
+    assertTrue(PSSitePublishJobDetailFields.isFailedJobStatus("Cancelled"));
     assertFalse(PSSitePublishJobDetailFields.isFailedJobStatus("Running"));
     assertFalse(PSSitePublishJobDetailFields.isFailedJobStatus(null));
     assertFalse(PSSitePublishJobDetailFields.isFailedJobStatus("  "));
+  }
+
+  @Test
+  void failureReasonPrefersRecordedMessageThenClearFallback() {
+    assertEquals(
+        "disk full",
+        PSSitePublishJobDetailFields.failureReasonForJob("Failed", " disk full ", false));
+    assertEquals(
+        "Publishing job was interrupted before it finished.",
+        PSSitePublishJobDetailFields.failureReasonForJob("Failed", null, true));
+    assertEquals(
+        "Cancelled by user.",
+        PSSitePublishJobDetailFields.failureReasonForJob("Cancelled", " ", false));
+    assertEquals(
+        "One or more items failed to publish.",
+        PSSitePublishJobDetailFields.failureReasonForJob(
+            "Completed with failures", null, false));
+    assertEquals(
+        "The publish job did not complete. Check the server log for details.",
+        PSSitePublishJobDetailFields.failureReasonForJob("Failed", null, false));
+    assertNull(PSSitePublishJobDetailFields.failureReasonForJob("Running", "ignored", false));
   }
 
   @Test

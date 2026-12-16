@@ -43,6 +43,7 @@ import {
 } from "../publishing.styles";
 import { filterJobsByEdition } from "../statusEditionFilter";
 import { filterJobsBySite } from "../statusSiteFilter";
+import { isFailedJobStatus } from "../statusJobDetail";
 import {
   nextSortState,
   sortIndicator,
@@ -67,6 +68,8 @@ export interface StatusSectionProps {
   itemId?: string;
   onItemIdChange?: (itemId: string) => void;
   onOpenSection?: (section: PublishSection) => void;
+  /** Open Logs deep-linked to the selected job's history/log entries. */
+  onOpenLogsForJob?: (jobId: string) => void;
   /**
    * Job to open in the detail panel (Runtime “Open job”).
    * `token` changes on each request so the same id can be reopened.
@@ -86,6 +89,7 @@ export function StatusSection({
   itemId,
   onItemIdChange,
   onOpenSection,
+  onOpenLogsForJob,
   focusJob,
   onFocusJobClear,
   initialRequestId,
@@ -327,7 +331,19 @@ export function StatusSection({
                         : idText || "Job"}
                     </button>
                   </td>
-                  <td style={tdStyle}>{job.status ?? ""}</td>
+                  <td style={tdStyle}>
+                    <div>{job.status ?? ""}</div>
+                    {isFailedJobStatus(job.status) &&
+                      job.errorMessage &&
+                      job.errorMessage.trim() !== "" && (
+                      <div
+                        data-testid={`publish-status-error-${idText}`}
+                        style={{ fontSize: "0.85rem", color: "#a00" }}
+                      >
+                        {job.errorMessage}
+                      </div>
+                    )}
+                  </td>
                   <td style={tdStyle}>
                     {formatProgressLabel(job.completedItems, job.totalItems)}
                   </td>
@@ -374,6 +390,7 @@ export function StatusSection({
       {selectedJob && (
         <StatusJobDetailPanel
           job={selectedJob}
+          onViewLogs={onOpenLogsForJob}
           onClose={() => {
             deepLinkConsumedRef.current = true;
             setSelectedJobId(null);

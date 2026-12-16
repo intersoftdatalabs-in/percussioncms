@@ -182,6 +182,40 @@ describe("SiteWorkspace full publish (issue #936)", () => {
     expect(screen.queryByText("You shall not pass")).toBeNull();
   });
 
+  it("shows readable words for a running-edition conflict instead of raw JSON", async () => {
+    vi.mocked(publishApi.publishSite).mockRejectedValue({
+      status: 409,
+      statusText: "Conflict",
+      body: {
+        Errors: {
+          globalError: {
+            code: "java.lang.IllegalStateException",
+            defaultMessage:
+              "Cannot start edition that is currently running: 99",
+          },
+        },
+      },
+    });
+
+    renderWorkspace();
+
+    await waitFor(() => {
+      expect(screen.getByText("FTP-Prod")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Full$/ }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          "A publish job for this site is already running. Wait for it to finish or stop it before starting another.",
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText(/Cannot start edition/)).toBeNull();
+    expect(screen.queryByText(/"Errors"/)).toBeNull();
+  });
+
   it("renders BADCONFIG for the incremental publish path", async () => {
     vi.mocked(publishApi.incrementalPublishSite).mockResolvedValue({
       SitePublishResponse: {

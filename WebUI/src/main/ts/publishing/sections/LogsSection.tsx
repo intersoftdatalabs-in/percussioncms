@@ -85,7 +85,7 @@ export function LogsSection({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [details, setDetails] = useState<unknown>(null);
   const [detailsJob, setDetailsJob] = useState<PublishingLogEntry | null>(null);
   const [confirmPurge, setConfirmPurge] = useState(false);
@@ -188,6 +188,15 @@ export function LogsSection({
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialJobId]);
+
+  useEffect(() => {
+    // Opening Logs shows the current log window automatically so failed or
+    // cancelled jobs are visible without clicking Apply (#8310).
+    if ((initialJobId ?? "").trim() === "") {
+      void load();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (deepLinkJobId == null || deepLinkJobId === "") {
@@ -396,6 +405,7 @@ export function LogsSection({
               <th style={thStyle}>{message(MSG.PUBLISH_SECTION_SITES)}</th>
               <th style={thStyle}>{message(MSG.PUBLISH_SELECT_SERVER)}</th>
               <th style={thStyle}>{message(MSG.PUBLISH_SECTION_STATUS)}</th>
+              <th style={thStyle}>{message(MSG.PUBLISH_FAILURE_REASON)}</th>
               <th style={thStyle} />
             </tr>
           </thead>
@@ -420,6 +430,14 @@ export function LogsSection({
                     {String(log.serverName ?? log.pubServerName ?? "—")}
                   </td>
                   <td style={tdStyle}>{log.status ?? "—"}</td>
+                  <td
+                    style={tdStyle}
+                    data-testid={id ? `publish-log-error-${id}` : undefined}
+                  >
+                    {log.errorMessage && log.errorMessage.trim() !== ""
+                      ? log.errorMessage
+                      : "—"}
+                  </td>
                   <td style={tdStyle}>
                     {id && (
                       <button
@@ -468,6 +486,7 @@ export function LogsSection({
               detailsJob?.serverName ?? detailsJob?.pubServerName ?? "",
             ),
             status: detailsJob?.status,
+            errorMessage: detailsJob?.errorMessage,
           }}
           onClose={() => {
             setDetails(null);

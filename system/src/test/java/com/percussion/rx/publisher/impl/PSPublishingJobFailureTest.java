@@ -1,0 +1,191 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.percussion.rx.publisher.impl;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.percussion.rx.publisher.IPSPublisherItemStatus;
+import com.percussion.rx.publisher.IPSPublisherJobStatus;
+import com.percussion.rx.publisher.IPSPublisherJobStatus.State;
+import com.percussion.rx.publisher.IPSPublishingJobStatusCallback;
+import com.percussion.rx.publisher.IPSRxPublisherServiceInternal;
+import com.percussion.rx.publisher.data.PSPublisherJobStatus;
+import com.percussion.services.jms.IPSQueueSender;
+import com.percussion.services.publisher.IPSPubStatus.EndingState;
+import com.percussion.services.publisher.IPSPublisherService;
+import com.percussion.util.PSStopwatch;
+import java.io.Serializable;
+import java.util.Date;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+
+/** Cancel/abort and failure-reason behavior for stuck or failed publish jobs (#8310). */
+class PSPublishingJobFailureTest {
+
+  @Test
+  void cancelSignalFailureReturnsReasonInsteadOfThrowing() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+    doThrow(new IllegalStateException("broker down"))
+        .when(sender)
+        .sendMessage(any(Serializable.class), anyInt());
+
+    String failure = PSPublishingJobFailureSupport.sendCancelSignal(sender, 77L);
+
+    assertNotNull(failure);
+    assertEquals(State.ABORTED, PSPublishingJobFailureSupport.cancelState(false));
+    assertEquals(State.CANCELLED, PSPublishingJobFailureSupport.cancelState(true));
+  }
+
+  @Test
+  void cancelSignalWithWorkingQueueReturnsNull() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+
+    assertNull(PSPublishingJobFailureSupport.sendCancelSignal(sender, 79L));
+  }
+
+  @Test
+  void cancelSignalWithMissingSenderDoesNotThrow() {
+    assertNull(PSPublishingJobFailureSupport.sendCancelSignal(null, 80L));
+  }
+
+  @Test
+  void cancelMarksTerminalStateAndCapturesSendFailureMessage() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+    doThrow(new IllegalStateException("broker down"))
+        .when(sender)
+        .sendMessage(any(Serializable.class), anyInt());
+    PSPublishingJob job =
+        new PSPublishingJob(77L, sender, mock(IPSRxPublisherServiceInternal.class), null);
+
+    job.cancel(false);
+
+    assertEquals(State.ABORTED, job.getState());
+    assertTrue(job.isCanceled());
+    assertTrue(job.isFinished());
+    String message = ((PSPublisherJobStatus) job.getStatus()).getMessage();
+    assertNotNull(message);
+    assertTrue(message.contains("broker down"));
+  }
+
+  @Test
+  void cancelByUserMarksCancelledEvenWhenQueueSendFails() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+    doThrow(new RuntimeException("queue unavailable"))
+        .when(sender)
+        .sendMessage(any(Serializable.class), anyInt());
+    PSPublishingJob job =
+        new PSPublishingJob(78L, sender, mock(IPSRxPublisherServiceInternal.class), null);
+
+    job.cancel(true);
+
+    assertEquals(State.CANCELLED, job.getState());
+    assertTrue(job.getState().isTerminal());
+  }
+
+  @Test
+  void finishEditionNotifiesCallbackWithFinalEndTimeAndFailureReason() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+    IPSRxPublisherServiceInternal rxpub = mock(IPSRxPublisherServiceInternal.class);
+    IPSPublishingJobStatusCallback callback = mock(IPSPublishingJobStatusCallback.class);
+    IPSPublisherService psvc = mock(IPSPublisherService.class);
+    PSPublishingJob job = new PSPublishingJob(901L, sender, rxpub, callback);
+    AtomicReference<State> stateAtCallback = new AtomicReference<>();
+    AtomicReference<Date> endTimeAtCallback = new AtomicReference<>();
+    doAnswer(
+            inv -> {
+              IPSPublisherJobStatus status = inv.getArgument(0);
+              stateAtCallback.set(status.getState());
+              endTimeAtCallback.set(job.getEndTime());
+              return null;
+            })
+        .when(callback)
+        .notifyStatus(any());
+
+    job.cancel(false);
+    PSStopwatch timer = new PSStopwatch();
+    timer.start();
+    job.finishEdition(timer, new Date(), null, null, psvc);
+
+    verify(psvc).finishedPublishingStatus(eq(901L), any(Date.class), eq(EndingState.ABORTED));
+    verify(psvc)
+        .recordPublishingFailureMessage(
+            eq(901L), contains("Publishing job was aborted before it completed."));
+    verify(callback).notifyStatus(any());
+    assertEquals(State.ABORTED, stateAtCallback.get());
+    assertNotNull(endTimeAtCallback.get());
+    assertNotNull(job.getEndTime());
+    assertEquals(State.ABORTED, job.getState());
+  }
+
+  @Test
+  void finishEditionFallbackRecordsFailureAndNotifiesCallback() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+    IPSRxPublisherServiceInternal rxpub = mock(IPSRxPublisherServiceInternal.class);
+    IPSPublishingJobStatusCallback callback = mock(IPSPublishingJobStatusCallback.class);
+    IPSPublisherService psvc = mock(IPSPublisherService.class);
+    when(rxpub.flushStatusToDatabase(any())).thenThrow(new RuntimeException("flush failed"));
+    PSPublishingJob job = new PSPublishingJob(902L, sender, rxpub, callback);
+    job.m_updates.add(mock(IPSPublisherItemStatus.class));
+
+    job.cancel(false);
+    PSStopwatch timer = new PSStopwatch();
+    timer.start();
+    job.finishEdition(timer, new Date(), null, null, psvc);
+
+    verify(psvc).finishedPublishingStatus(eq(902L), any(Date.class), eq(EndingState.ABORTED));
+    verify(psvc).recordPublishingFailureMessage(eq(902L), contains("flush failed"));
+    verify(callback).notifyStatus(any());
+    assertEquals(State.ABORTED, job.getState());
+    assertNotNull(job.getEndTime());
+  }
+
+  @Test
+  void failureReasonForEndingUsesMessageOrClearFallback() {
+    assertNull(
+        PSPublishingJobFailureSupport.failureMessageForEnding(EndingState.COMPLETED, "ignored"));
+    assertNull(
+        PSPublishingJobFailureSupport.failureMessageForEnding(EndingState.STARTED, "ignored"));
+    assertEquals(
+        "disk full",
+        PSPublishingJobFailureSupport.failureMessageForEnding(EndingState.ABORTED, "disk full"));
+    assertEquals(
+        "HQL crashed",
+        PSPublishingJobFailureSupport.failureMessageForEnding(
+            EndingState.CANCELED_BY_USER, "HQL crashed"));
+    assertEquals(
+        "Cancelled by user.",
+        PSPublishingJobFailureSupport.failureMessageForEnding(EndingState.CANCELED_BY_USER, " "));
+    assertEquals(
+        "Publishing job was aborted before it completed.",
+        PSPublishingJobFailureSupport.failureMessageForEnding(EndingState.ABORTED, null));
+    assertEquals(
+        "One or more items failed to publish.",
+        PSPublishingJobFailureSupport.failureMessageForEnding(
+            EndingState.COMPLETED_W_FAILURE, null));
+  }
+}

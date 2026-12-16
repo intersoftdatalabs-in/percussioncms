@@ -275,7 +275,9 @@ public class PSRxPublisherService implements IPSRxPublisherServiceInternal
          for (Long key : m_jobs.keySet())
          {
             PSPublishingJob job = m_jobs.get(key);
-            if (edition.equals(job.getEdition()) && ! job.isFinished())
+            if (job != null
+                  && edition.equals(job.getEdition())
+                  && blocksStart(job.isFinished(), job.isThreadAlive()))
             {
                ms_log.debug("edition :{}  is currently running, marked to rerun after completion.", job.getEdition().getUUID());
                // Now we are throwing exception when this could be counted as normal
@@ -337,17 +339,47 @@ public class PSRxPublisherService implements IPSRxPublisherServiceInternal
 
     *  Check existing jobs to see if any can be reaped.
     */
+   /** Grace window for a newly started job thread to become alive. */
+   static final long JOB_THREAD_START_GRACE_MS = 5000L;
+
+   /** A live non-terminal job with a running thread blocks a duplicate start. */
+   static boolean blocksStart(boolean finished, boolean threadAlive) {
+      return !finished && threadAlive;
+   }
+
+   /** True when a retained job entry is stale and must be reaped (#8310). */
+   static boolean isStaleJob(
+         boolean finished,
+         boolean threadAlive,
+         java.util.Date startTime,
+         java.util.Date endTime,
+         long currentMillis) {
+      long age = startTime != null ? currentMillis - startTime.getTime() : Long.MAX_VALUE;
+      boolean finishedLongAgo = endTime != null
+            && (currentMillis - endTime.getTime()) > REAP_TIME;
+      boolean terminalWithoutEndLongAgo = finished && endTime == null && age > REAP_TIME;
+      boolean deadThread = !finished && !threadAlive && age > JOB_THREAD_START_GRACE_MS;
+      return finishedLongAgo || terminalWithoutEndLongAgo || deadThread;
+   }
+
    private void reapActiveJobs()
    {
-      // Check existing jobs to see if any can be reaped 
+      // Check existing jobs to see if any can be reaped. A job whose thread
+      // died without reaching a terminal state is stale and must be reaped so
+      // it cannot block future publishes for the same edition (#8310).
       long current = System.currentTimeMillis();
       Set<Long> keysToRemove = new HashSet<>();
 
       for (Long key : m_jobs.keySet())
       {
          PSPublishingJob job = m_jobs.get(key);
-         if (job.getEndTime() != null
-               && (current - job.getEndTime().getTime()) > REAP_TIME)
+         if (job == null
+               || isStaleJob(
+                     job.isFinished(),
+                     job.isThreadAlive(),
+                     job.getStartTime(),
+                     job.getEndTime(),
+                     current))
          {
             keysToRemove.add(key);
          }

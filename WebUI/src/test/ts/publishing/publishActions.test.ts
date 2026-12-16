@@ -68,6 +68,33 @@ describe("publish action state machine", () => {
     expect(r.state).toBe("error");
     expect(r.message).toContain("boom");
   });
+
+  it("extracts PSErrors globalError text and never returns raw JSON", () => {
+    const body = {
+      Errors: {
+        globalError: {
+          code: "java.lang.IllegalStateException",
+          defaultMessage: "Cannot start edition that is currently running: 99",
+        },
+      },
+    };
+    const r = mapPublishError({ status: 500, statusText: "Server Error", body });
+    expect(r.state).toBe("error");
+    expect(r.token).toBe("EDITION_BUSY");
+    expect(r.message).toContain("Cannot start edition");
+    expect(r.message).not.toContain("{");
+  });
+
+  it("maps an unrecognized object error body to status words, not JSON", () => {
+    const r = mapPublishError({
+      status: 500,
+      statusText: "Server Error",
+      body: { unexpected: { nested: "json" } },
+    });
+    expect(r.state).toBe("error");
+    expect(r.message).toBe("Server Error");
+    expect(r.message).not.toContain("{");
+  });
 });
 
 describe("mapPublishResponse (HTTP 200 application-level errors)", () => {

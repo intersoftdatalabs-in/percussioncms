@@ -26,12 +26,16 @@ public final class PSSitePublishJobDetailFields {
 
   private PSSitePublishJobDetailFields() {}
 
-  /** True when the job status text describes a failure (including completed-with-failures). */
+  /**
+   * True when the job status text describes a failed or cancelled (equivalent) outcome,
+   * including completed-with-failures.
+   */
   public static boolean isFailedJobStatus(String status) {
     if (status == null || status.isBlank()) {
       return false;
     }
-    return status.toLowerCase(Locale.ROOT).contains("fail");
+    String lower = status.toLowerCase(Locale.ROOT);
+    return lower.contains("fail") || lower.contains("cancel");
   }
 
   /** Blank edition names are omitted. */
@@ -67,5 +71,31 @@ public final class PSSitePublishJobDetailFields {
       return null;
     }
     return message;
+  }
+
+  /**
+   * Failure reason shown on Status and publish-history rows. A recorded publisher message wins;
+   * otherwise failed, cancelled, or interrupted jobs get a clear fallback reason instead of a
+   * blank trace (#8310).
+   */
+  public static String failureReasonForJob(
+      String status, String message, boolean interrupted) {
+    if (!isFailedJobStatus(status) && !interrupted) {
+      return null;
+    }
+    if (message != null && !message.isBlank()) {
+      return message.trim();
+    }
+    if (interrupted) {
+      return "Publishing job was interrupted before it finished.";
+    }
+    String lower = status == null ? "" : status.toLowerCase(Locale.ROOT);
+    if (lower.contains("cancel")) {
+      return "Cancelled by user.";
+    }
+    if (lower.contains("completed with failures")) {
+      return "One or more items failed to publish.";
+    }
+    return "The publish job did not complete. Check the server log for details.";
   }
 }

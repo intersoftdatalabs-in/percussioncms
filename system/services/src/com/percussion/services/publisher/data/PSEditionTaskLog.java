@@ -17,7 +17,6 @@
 package com.percussion.services.publisher.data;
 
 import com.percussion.services.catalog.PSTypeEnum;
-import com.percussion.services.guidmgr.PSGuidUtils;
 import com.percussion.services.publisher.IPSEditionTaskLog;
 import com.percussion.utils.guid.IPSGuid;
 
@@ -150,7 +149,8 @@ public class PSEditionTaskLog implements IPSEditionTaskLog
     */
    public IPSGuid getTaskId()
    {
-      return PSGuidUtils.makeGuid(taskId, PSTypeEnum.EDITION_TASK_DEF);
+      return new com.percussion.services.guidmgr.data.PSGuid(
+            PSTypeEnum.EDITION_TASK_DEF, taskId);
    }
 
    /* (non-Javadoc)

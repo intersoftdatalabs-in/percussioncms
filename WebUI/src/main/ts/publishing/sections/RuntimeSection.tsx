@@ -17,6 +17,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatApiError } from "../../api/client";
+import { isEditionBusyText } from "../publishActions";
 import { fetchSites } from "../../api/home/homeApi";
 import { listServers } from "../../api/publishing/serversApi";
 import type { PublishServer } from "../../api/publishing/types";
@@ -203,7 +204,13 @@ export function RuntimeSection({
       setLastResult(res);
       reload();
     } catch (e) {
-      setError(e instanceof Error ? e.message : message(MSG.PUBLISH_ERROR));
+      const text = formatApiError(e, message(MSG.PUBLISH_ERROR));
+      const readablePublishJob = /publish job/i.test(text);
+      setError(
+        isEditionBusyText(text) && !readablePublishJob
+          ? message(MSG.PUBLISH_EDITION_BUSY)
+          : text,
+      );
     } finally {
       setBusy(false);
     }

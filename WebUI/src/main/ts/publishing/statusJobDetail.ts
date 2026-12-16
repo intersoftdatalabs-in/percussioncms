@@ -48,12 +48,13 @@ function firstText(record: Record<string, unknown>, keys: string[]): string {
   return "";
 }
 
-/** True when status text describes a failure, including completed-with-failures. */
+/** True when status text describes a failure or cancellation. */
 export function isFailedJobStatus(status: string | null | undefined): boolean {
   if (status == null || status.trim() === "") {
     return false;
   }
-  return status.toLowerCase().includes("fail");
+  const lower = status.toLowerCase();
+  return lower.includes("fail") || lower.includes("cancel");
 }
 
 /**

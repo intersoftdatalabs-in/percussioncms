@@ -35,7 +35,6 @@ package com.percussion.rx.publisher.impl;
  import com.percussion.rx.publisher.IPSPublishingJobStatusCallback;
  import com.percussion.rx.publisher.IPSRxPublisherServiceInternal;
  import com.percussion.rx.publisher.PSPublisherUtils;
- import com.percussion.rx.publisher.data.PSCancelPublishingMessage;
  import com.percussion.rx.publisher.data.PSJobControlMessage;
  import com.percussion.rx.publisher.data.PSPubItemStatus;
  import com.percussion.rx.publisher.data.PSPublisherJobStatus;
@@ -297,10 +296,20 @@ public class PSPublishingJob implements Runnable
    private static final Logger log = LogManager.getLogger(PSPublishingJob.class);
 
    /**
-    * The assembly service, never <code>null</code>.
+    * The assembly service (lazy; avoids static locator init during unit tests).
     */
-   private static IPSAssemblyService ms_asm = PSAssemblyServiceLocator
-         .getAssemblyService();
+   private static volatile IPSAssemblyService ms_asm;
+
+   private static IPSAssemblyService getAssemblyService()
+   {
+      IPSAssemblyService asm = ms_asm;
+      if (asm == null)
+      {
+         asm = PSAssemblyServiceLocator.getAssemblyService();
+         ms_asm = asm;
+      }
+      return asm;
+   }
 
    /**
     * The job id.
@@ -500,7 +509,24 @@ public class PSPublishingJob implements Runnable
       m_publishJobTimeout = 60 * 60000; // 60 minutes
       m_publishQueueTimeout = 10 * 60000; // 10 minutes
    }
-   
+
+   /**
+    * Test constructor that skips static locators and content-list checks.
+    */
+   PSPublishingJob(
+         long jobId,
+         IPSQueueSender publisherSender,
+         IPSRxPublisherServiceInternal rxpub,
+         IPSPublishingJobStatusCallback notifyCallback)
+   {
+      m_jobid = jobId;
+      m_publishSender = publisherSender;
+      m_rxpubsvc = rxpub;
+      m_notifyCallback = notifyCallback;
+      m_publishJobTimeout = 60 * 60000;
+      m_publishQueueTimeout = 10 * 60000;
+   }
+
    /**
     * Create the job, which starts the actual work as well.
     * 
@@ -760,7 +786,9 @@ public class PSPublishingJob implements Runnable
          ed = psvc.loadEdition(m_editionId);
          if (ed == null)
          {
-            log.error("Couldn't find edition: {} exiting", m_editionId.getUUID());
+            String msg = "Could not find publishing edition " + m_editionId.getUUID() + ".";
+            abortJob(msg);
+            log.error(msg + " Exiting publishing job {}.", m_jobid);
             return;
          }
          m_edition = ed;
@@ -768,7 +796,10 @@ public class PSPublishingJob implements Runnable
          IPSGuid siteid = ed.getSiteId();
          if (siteid == null)
          {
-            log.error("Destination site must be configured for edition {} exiting",getEditionLabel());
+            String msg = "Destination site must be configured for publishing edition "
+                  + editionLabel(ed) + ".";
+            abortJob(msg);
+            log.error(msg + " Exiting publishing job {}.", m_jobid);
             return;
          }
          m_siteguid = siteid;
@@ -806,19 +837,29 @@ public class PSPublishingJob implements Runnable
       catch (Exception e)
       {
          if(e.getCause() instanceof NameNotFoundException) {
-            cancel(false);
-            psvc.cancelUnfinishedJobItems(this.m_jobid);
             String msg = "User Needs to restart jetty for initializing new datasource created for publishing.";
-            m_publishSender.sendMessage(msg, IPSQueueSender.PRIORITY_HIGHEST);
+            m_message = msg;
+            cancel(false);
+            try {
+               psvc.cancelUnfinishedJobItems(this.m_jobid);
+            } catch (RuntimeException cleanupError) {
+               log.warn("Unable to cancel unfinished items for job {}: {}",
+                     m_jobid, PSExceptionUtils.getMessageForLog(cleanupError));
+            }
+            sendControlMessageQuietly(msg, IPSQueueSender.PRIORITY_HIGHEST);
             changeState(State.PUBSERVERNEWDBCONFIG);
             log.error(msg, e);
          }else {
 
-            cancel(false);
             m_message = ExceptionUtils.getRootCauseMessage(e);
+            if (StringUtils.isBlank(m_message))
+            {
+               m_message = e.getClass().getSimpleName();
+            }
+            cancel(false);
             log.error("Cancelling due to error: Unexpected problem while running publishing Job id={}, Edition {} Error: {}",
                     m_jobid,
-                    getLogLabel(ed),
+                    editionLabel(ed),
                     PSExceptionUtils.getMessageForLog(e));
          }
       }
@@ -865,54 +906,125 @@ public class PSPublishingJob implements Runnable
     * @param site the published site, not <code>null</code>.
     * @param psvc the publisher service, not <code>null</code>.
     */
-   private void finishEdition(PSStopwatch editionTimer, Date start_time, IPSEdition ed,
+   void finishEdition(PSStopwatch editionTimer, Date start_time, IPSEdition ed,
          IPSSite site, IPSPublisherService psvc)
-   {if (!m_canceled)
-         commitJobAndEndingJob();
-         
-      waitForStatusWrite();
-      
-      editionTimer.stop();
-      log.info("Main Publishing Job '{}' for edition {}} completed in {}",
-              m_jobid,
-              getLogLabel(ed),
-              editionTimer);
-      // Capture the end time
-      Date end_time = new Date();
-      
- 
-      
-      IPSPubStatus pubStatus = psvc.updateCounts(m_jobid);
-      
-      if (! m_canceled)
+   {
+      try
       {
-         PSStopwatch tasksTimer = new PSStopwatch();
-         tasksTimer.start();
-         log.info("Running Post Edition Tasks of '{}' for edition {}",
+         if (!m_canceled)
+            commitJobAndEndingJob();
+
+         waitForStatusWrite();
+
+         editionTimer.stop();
+         log.info("Main Publishing Job '{}' for edition {} completed in {}",
                  m_jobid,
-                 getLogLabel(ed));
-         runPostTasks(ed, site, pubStatus, start_time, end_time, (long)editionTimer.elapsed());
-         tasksTimer.stop();
-         log.info("Finished Post Edition Tasks of '{}' for edition {} completed in {}",
+                 editionLabel(ed),
+                 editionTimer);
+         Date end_time = new Date();
+         IPSPubStatus pubStatus = null;
+         try
+         {
+            pubStatus = psvc.updateCounts(m_jobid);
+         }
+         catch (RuntimeException e)
+         {
+            log.error("Unable to update publishing counts for job {}: {}",
+                  m_jobid, PSExceptionUtils.getMessageForLog(e));
+         }
+
+         if (!m_canceled && pubStatus != null && ed != null && site != null)
+         {
+            PSStopwatch tasksTimer = new PSStopwatch();
+            tasksTimer.start();
+            log.info("Running Post Edition Tasks of '{}' for edition {}",
+                    m_jobid,
+                    editionLabel(ed));
+            runPostTasks(ed, site, pubStatus, start_time, end_time, (long)editionTimer.elapsed());
+            tasksTimer.stop();
+            log.info("Finished Post Edition Tasks of '{}' for edition {} completed in {}",
+                    m_jobid,
+                    editionLabel(ed),
+                    tasksTimer);
+         }
+
+         EndingState endStatus = getEndingStatus();
+         String failureMessage = failureMessageForEnding(endStatus, m_message);
+         try
+         {
+            psvc.finishedPublishingStatus(m_jobid, end_time, endStatus);
+            if (failureMessage != null)
+            {
+               psvc.recordPublishingFailureMessage(m_jobid, failureMessage);
+            }
+         }
+         catch (RuntimeException e)
+         {
+            log.error("Unable to persist finished status for publishing job {}: {}",
+                  m_jobid, PSExceptionUtils.getMessageForLog(e));
+         }
+         changeState(PSPublishingStatusHelper.getJobState(endStatus));
+
+         try
+         {
+            psvc.updateItemPubDateByJob(m_jobid, start_time);
+         }
+         catch (RuntimeException e)
+         {
+            log.warn("Unable to update item publish dates for job {}: {}",
+                  m_jobid, PSExceptionUtils.getMessageForLog(e));
+         }
+
+         log.info("Publishing Finished '{}' for edition '{}'",
                  m_jobid,
-                 getLogLabel(ed),
-                 tasksTimer);
+                 editionLabel(ed));
       }
-      
-      EndingState endStatus = getEndingStatus();
-      psvc.finishedPublishingStatus(m_jobid, new Date(), endStatus);
-      changeState(PSPublishingStatusHelper.getJobState(endStatus));
-      
-       
-      psvc.updateItemPubDateByJob(m_jobid,start_time);
-      
-     
-      m_endTime = new Date();
-      log.info("Publishing Finished '{}' for edition '{}'",
-              m_jobid,
-              getLogLabel(ed));
-      if (m_notifyCallback != null)
-         m_notifyCallback.notifyStatus(getStatus());
+      catch (RuntimeException e)
+      {
+         log.error("Unexpected error finishing publishing job {}: {}",
+               m_jobid, PSExceptionUtils.getMessageForLog(e));
+         m_hasJobError = true;
+         if (StringUtils.isBlank(m_message))
+         {
+            m_message = ExceptionUtils.getRootCauseMessage(e);
+            if (StringUtils.isBlank(m_message))
+            {
+               m_message = e.getClass().getSimpleName();
+            }
+         }
+         EndingState endStatus = getEndingStatus();
+         try
+         {
+            psvc.finishedPublishingStatus(m_jobid, new Date(), endStatus);
+            String failureMessage = failureMessageForEnding(endStatus, m_message);
+            if (failureMessage != null)
+            {
+               psvc.recordPublishingFailureMessage(m_jobid, failureMessage);
+            }
+         }
+         catch (RuntimeException persistError)
+         {
+            log.error("Unable to persist fallback status for publishing job {}: {}",
+                  m_jobid, PSExceptionUtils.getMessageForLog(persistError));
+         }
+         changeState(PSPublishingStatusHelper.getJobState(endStatus));
+      }
+      finally
+      {
+         m_endTime = new Date();
+         if (m_notifyCallback != null)
+         {
+            try
+            {
+               m_notifyCallback.notifyStatus(getStatus());
+            }
+            catch (RuntimeException callbackError)
+            {
+               log.warn("Publishing job {} status callback failed: {}",
+                     m_jobid, PSExceptionUtils.getMessageForLog(callbackError));
+            }
+         }
+      }
    }
 
    
@@ -1078,6 +1190,60 @@ public class PSPublishingJob implements Runnable
       else
       {
          return EndingState.COMPLETED;
+      }
+   }
+
+   /**
+    * Marks the job failed with a user-visible reason. Used when startup cannot
+    * proceed (missing edition or destination site) so the job still reaches a
+    * terminal state instead of lingering as a current publish (#8310).
+    */
+   private void abortJob(String message)
+   {
+      m_message = message;
+      m_hasJobError = true;
+      m_canceled = true;
+      if (m_jobState == null || !m_jobState.isTerminal())
+      {
+         changeState(State.ABORTED);
+      }
+   }
+
+   /**
+    * Resolves the durable failure reason stored for a finished job. Clean
+    * completions return null; failure and cancellation endings always carry a
+    * non-blank reason so Status and publish history never show a blank trace.
+    */
+   static String failureMessageForEnding(EndingState endStatus, String jobMessage)
+   {
+      return PSPublishingJobFailureSupport.failureMessageForEnding(endStatus, jobMessage);
+   }
+
+   /** Safe edition label for logs when edition resolution failed. */
+   private String editionLabel(IPSEdition ed)
+   {
+      if (ed != null)
+      {
+         return getLogLabel(ed);
+      }
+      if (m_editionId != null)
+      {
+         return "'unknown' (" + m_editionId.getUUID() + ")";
+      }
+      return "'unknown'";
+   }
+
+   /** Sends a control message without letting a JMS failure abort cleanup. */
+   private void sendControlMessageQuietly(java.io.Serializable message, int priority)
+   {
+      try
+      {
+         m_publishSender.sendMessage(message, priority);
+      }
+      catch (RuntimeException e)
+      {
+         log.error("Failed to send publishing control message for job {}: {}",
+               m_jobid, PSExceptionUtils.getMessageForLog(e));
       }
    }
 
@@ -2102,7 +2268,7 @@ public class PSPublishingJob implements Runnable
 
       // Get the query portion of the url
       int q = url.indexOf('?');
-      IPSAssemblyItem item = ms_asm.createAssemblyItem();
+      IPSAssemblyItem item = getAssemblyService().createAssemblyItem();
       item.setJobId(m_jobid);
       item.setReferenceId(gmgr.createLongId(PSTypeEnum.PUB_REFERENCE_ID));
       item.setDeliveryType(deliverytype);
@@ -2614,17 +2780,21 @@ public class PSPublishingJob implements Runnable
    {
       m_canceled = true;
       // Send cancel message to assembly queue, which will repeat it to the
-      // delivery queue and the status queue
-      
-      PSCancelPublishingMessage msg = new PSCancelPublishingMessage(m_jobid);
-      m_publishSender.sendMessage(msg, IPSQueueSender.PRIORITY_HIGHEST);
-
-
-      // Set a final status 
-      if (canceledByUser)
-         changeState(State.CANCELLED);
-      else
-         changeState(State.ABORTED);
+      // delivery queue and the status queue. A broken publish queue must not
+      // leave the job non-terminal and block every later publish for this
+      // edition (#8310), so the terminal state is always recorded.
+      String sendFailure =
+            PSPublishingJobFailureSupport.sendCancelSignal(m_publishSender, m_jobid);
+      if (sendFailure != null)
+      {
+         log.error("Failed to send cancel message for publishing job {}: {}",
+               m_jobid, sendFailure);
+         if (StringUtils.isBlank(m_message))
+         {
+            m_message = sendFailure;
+         }
+      }
+      changeState(PSPublishingJobFailureSupport.cancelState(canceledByUser));
    }
 
    /**
@@ -2730,6 +2900,16 @@ public class PSPublishingJob implements Runnable
    public State getState()
    {
       return m_jobState;
+   }
+
+   /**
+    * @return {@code true} while the background job thread is alive. A job
+    * whose thread ended without a terminal state is stale and must not block
+    * a new publish for the same edition (#8310).
+    */
+   boolean isThreadAlive()
+   {
+      return m_jobThread != null && m_jobThread.isAlive();
    }
 
    /**

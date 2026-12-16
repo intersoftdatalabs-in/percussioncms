@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import type { ApiError } from "../api/client";
+import { extractRestErrorMessage, type ApiError } from "../api/client";
 import type { PublishActionState, PublishErrorToken } from "./types";
 
 export interface PublishActionResult {
@@ -99,6 +99,15 @@ export function mapPublishError(error: unknown): PublishActionResult {
   const status = api?.status;
   const bodyText = extractBodyText(api?.body);
 
+  if (isEditionBusyText(bodyText) || isEditionBusyText(api?.statusText)) {
+    return {
+      state: "error",
+      token: "EDITION_BUSY",
+      message:
+        bodyText ||
+        "A publish job for this site is already running. Wait for it to finish or stop it before starting another.",
+    };
+  }
   if (status === 403 || containsToken(bodyText, "FORBIDDEN")) {
     return {
       state: "forbidden",
@@ -124,6 +133,19 @@ export function mapPublishError(error: unknown): PublishActionResult {
     state: "error",
     message: bodyText || (api?.statusText ?? "Publish failed"),
   };
+}
+
+/**
+ * True when an API error text reports the publish edition as busy. Covers the
+ * raw publisher wording and the friendly 409 message. Used to show localized
+ * words instead of a raw exception/JSON payload (#8310).
+ */
+export function isEditionBusyText(text: string | null | undefined): boolean {
+  const value = String(text ?? "").toLowerCase();
+  return (
+    value.includes("currently running") ||
+    value.includes("already running")
+  );
 }
 
 /**
@@ -189,22 +211,23 @@ function extractBodyText(body: unknown): string {
     return "";
   }
   if (typeof body === "string") {
-    return body;
+    return body.trim();
   }
   if (typeof body === "object") {
+    const extracted = extractRestErrorMessage(body);
+    if (extracted) {
+      return extracted;
+    }
     const o = body as Record<string, unknown>;
     for (const key of ["message", "error", "defaultMessage", "status"]) {
-      if (typeof o[key] === "string") {
-        return o[key] as string;
+      if (typeof o[key] === "string" && (o[key] as string).trim()) {
+        return (o[key] as string).trim();
       }
     }
-    try {
-      return JSON.stringify(body);
-    } catch {
-      return "";
-    }
+    // Never surface a raw serialized JSON/exception body into product chrome.
+    return "";
   }
-  return String(body);
+  return String(body).trim();
 }
 
 function containsToken(text: string, token: string): boolean {

@@ -496,10 +496,13 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
 
   /**
    * Persisted ending states that stay on Status after the job leaves {@code getActiveJobIds}.
-   * Clean completed and user-cancelled jobs stay off the current list (they remain in Logs).
+   * Clean completed jobs stay off the current list (they remain in Logs). Unfinished STARTED rows
+   * whose job thread is gone are shown as interrupted failures so a stuck/aborted publish never
+   * leaves a blank Status list (#8310). User-cancelled rows stay in Logs with their reason.
    */
   protected boolean isFailedEndingStateStillListed(EndingState estate) {
-    return estate == EndingState.ABORTED
+    return estate == EndingState.STARTED
+        || estate == EndingState.ABORTED
         || estate == EndingState.COMPLETED_W_FAILURE
         || estate == EndingState.RESTARTNEEDED;
   }
@@ -520,6 +523,9 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
   }
 
   protected boolean isJobActive(IPSPublisherJobStatus pubJobStatus) {
+    if (pubJobStatus == null || pubJobStatus.getState() == null) {
+      return false;
+    }
     IPSPublisherJobStatus.State state = pubJobStatus.getState();
     if (state == IPSPublisherJobStatus.State.INACTIVE) return false;
     if (state == IPSPublisherJobStatus.State.COMPLETED) return false;
@@ -566,7 +572,8 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
     if (state == EndingState.CANCELED_BY_USER) return STATE_CANCELLED;
     if (state == EndingState.COMPLETED) return STATE_COMPLETE;
     if (state == EndingState.COMPLETED_W_FAILURE) return STATE_COMPLETE_W_FAILURES;
-    return "";
+    if (state == EndingState.STARTED) return STATE_RUNNING;
+    return STATE_FAILED;
   }
 
   protected String getStateDescription(IPSSiteItem.Status state) {
@@ -619,14 +626,16 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
     job.setRemovedItems(0); // can't do this for an active item.
     job.setStartDate(dformat.format(status.getStartTime()));
     job.setStartTime(tformat.format(status.getStartTime()));
-    job.setSiteName(getSiteName(status.getEditionId()));
+    job.setSiteName(safeSiteName(status.getEditionId()));
     job.setStatus(getStateDescription(status.getState()));
     job.setIsStopping(
         job.getStatus()
             .orElse("")
             .equalsIgnoreCase(IPSPublisherJobStatus.State.CANCELLED.toString()));
-    job.setPubServerId(getPubServerId(status.getEditionId()).longValue());
-    applyOptionalJobDetail(job, status.getEditionId(), status);
+    long serverId = safePubServerId(status.getEditionId());
+    job.setPubServerId(serverId);
+    job.setPubServerName(safeServerName(serverId));
+    applyOptionalJobDetail(job, status.getEditionId(), status, null, false);
     return job;
   }
 
@@ -651,28 +660,124 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
       job.setElapsedTime(endDate.getTime() - startDate.getTime());
     }
 
-    job.setSiteName(getSiteName(status.getEditionId()));
-    job.setStatus(getStateDescription(status.getEndingState()));
-    job.setPubServerId(status.getPubServerId());
-
-    String serverName = "";
-    try {
-      serverName = getServerName(status.getPubServerId());
-    } catch (Exception e) {
-      log.error("Error trying to get server " + status.getPubServerId());
+    EndingState ending = status.getEndingState();
+    boolean active = ending == EndingState.STARTED && isPersistedJobActive(status.getStatusId());
+    boolean interrupted = ending == EndingState.STARTED && !active && endDate == null;
+    IPSGuid editionId = guidMgr.makeGuid(status.getEditionId(), PSTypeEnum.EDITION);
+    job.setSiteName(safeSiteName(editionId));
+    if (ending == EndingState.STARTED) {
+      job.setStatus(active ? STATE_RUNNING : STATE_FAILED);
+    } else {
+      job.setStatus(getStateDescription(ending));
     }
-    job.setPubServerName(serverName);
+    long serverId = resolvePersistedPubServerId(status, editionId);
+    job.setPubServerId(serverId);
+    job.setPubServerName(resolvePersistedServerName(status, serverId));
+
+    String recordedMessage = null;
+    if (interrupted
+        || PSSitePublishJobDetailFields.isFailedJobStatus(job.getStatus().orElse(""))) {
+      try {
+        recordedMessage = pubSvc.findPublishingFailureMessage(status.getStatusId());
+      } catch (RuntimeException ex) {
+        log.debug("Job failure message unavailable for {}", status.getStatusId());
+      }
+    }
     applyOptionalJobDetail(
-        job, guidMgr.makeGuid(status.getEditionId(), PSTypeEnum.EDITION), null);
+        job,
+        editionId,
+        null,
+        recordedMessage,
+        interrupted);
     return job;
   }
 
+  private boolean isPersistedJobActive(long jobId) {
+    if (rxPubSvc == null) {
+      return false;
+    }
+    try {
+      Collection<Long> active = rxPubSvc.getActiveJobIds();
+      if (active == null || !active.contains(jobId)) {
+        return false;
+      }
+      // getActiveJobIds() retains terminal jobs for REAP_TIME; only a
+      // non-terminal live job makes a persisted STARTED row actually run.
+      return isJobActive(rxPubSvc.getPublishingJobStatus(jobId));
+    } catch (RuntimeException ex) {
+      log.debug(
+          "Unable to determine active publish job {}: {}",
+          jobId,
+          PSExceptionUtils.getMessageForLog(ex));
+      return false;
+    }
+  }
+
+  private String safeSiteName(IPSGuid editionId) {
+    try {
+      return getSiteName(editionId);
+    } catch (Exception ex) {
+      log.debug("Site name unavailable for edition {}", editionId);
+      return "";
+    }
+  }
+
+  private long safePubServerId(IPSGuid editionId) {
+    try {
+      IPSGuid pubServerId = getPubServerId(editionId);
+      return pubServerId != null ? pubServerId.longValue() : 0L;
+    } catch (Exception ex) {
+      log.debug("Publishing server id unavailable for edition {}", editionId);
+      return 0L;
+    }
+  }
+
+  private String safeServerName(long serverId) {
+    if (serverId == 0L) {
+      return "";
+    }
+    try {
+      return getServerName(serverId);
+    } catch (Exception ex) {
+      log.debug("Publishing server name unavailable for server {}", serverId);
+      return "";
+    }
+  }
+
+  private long resolvePersistedPubServerId(IPSPubStatus status, IPSGuid editionId) {
+    Long pubServerId = status.getPubServerId();
+    if (pubServerId == null) {
+      try {
+        IPSEdition edition = pubSvc.loadEdition(editionId);
+        if (edition != null && edition.getPubServerId() != null) {
+          pubServerId = edition.getPubServerId().longValue();
+        }
+      } catch (Exception ex) {
+        log.debug("Edition unavailable while resolving server for job {}", status.getStatusId());
+      }
+    }
+    return pubServerId != null ? pubServerId : 0L;
+  }
+
+  private String resolvePersistedServerName(IPSPubStatus status, long serverId) {
+    String name = safeServerName(serverId);
+    if (name.isBlank() && status.getServer() != null) {
+      name = status.getServer().trim();
+    }
+    return name;
+  }
+
   /**
-   * Copies edition name and, for a live failed job, the publisher message. Lookup failures leave
-   * the optional fields unset.
+   * Copies edition name and, for a failed/cancelled job, its reason. Live jobs use the publisher
+   * status message; persisted rows use the recorded job failure message. Lookup failures leave
+   * optional fields unset.
    */
   private void applyOptionalJobDetail(
-      PSSitePublishJob job, IPSGuid editionId, IPSPublisherJobStatus liveStatus) {
+      PSSitePublishJob job,
+      IPSGuid editionId,
+      IPSPublisherJobStatus liveStatus,
+      String persistedMessage,
+      boolean interrupted) {
     if (editionId != null) {
       try {
         IPSEdition edition = pubSvc.loadEdition(editionId);
@@ -684,12 +789,13 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
         log.debug("Edition name unavailable for {}", editionId);
       }
     }
-    String message = null;
+    String message = persistedMessage;
     if (liveStatus instanceof PSPublisherJobStatus concrete) {
       message = concrete.getMessage();
     }
     job.setErrorMessage(
-        PSSitePublishJobDetailFields.errorTextForFailedJob(job.getStatus().orElse(""), message));
+        PSSitePublishJobDetailFields.failureReasonForJob(
+            job.getStatus().orElse(""), message, interrupted));
   }
 
   protected PSSitePublishItem buildItem(IPSPubItemStatus status) {

@@ -3296,6 +3296,76 @@ public class PSPublisherService
       getSession().merge(log);
    }
 
+   /**
+    * Reserved task-log id used to store a job-level failure message in the
+    * existing edition task log table. Normal edition task definitions have
+    * non-zero ids, so this entry never collides with a real task log row and
+    * avoids requiring a database schema change on upgrade (#8310).
+    */
+   public static final long JOB_FAILURE_TASK_ID = 0L;
+
+   /** Maximum stored failure message length. */
+   public static final int MAX_JOB_FAILURE_MESSAGE_LENGTH = 4000;
+
+   @Transactional
+   public void recordPublishingFailureMessage(long statusid, String message)
+   {
+      if (StringUtils.isBlank(message))
+      {
+         return;
+      }
+      IPSEditionTaskLog failureLog = createEditionTaskLog();
+      failureLog.setJobId(statusid);
+      failureLog.setTaskId(
+            new com.percussion.services.guidmgr.data.PSGuid(
+                  PSTypeEnum.EDITION_TASK_DEF, JOB_FAILURE_TASK_ID));
+      failureLog.setStatus(false);
+      failureLog.setElapsed(0);
+      String trimmed = message.trim();
+      if (trimmed.length() > MAX_JOB_FAILURE_MESSAGE_LENGTH)
+      {
+         trimmed = trimmed.substring(0, MAX_JOB_FAILURE_MESSAGE_LENGTH);
+      }
+      failureLog.setMessage(trimmed);
+      saveEditionTaskLog(failureLog);
+   }
+
+   public String findPublishingFailureMessage(long statusid)
+   {
+      return selectPublishingFailureMessage(findEditionTaskLogEntriesByJobId(statusid));
+   }
+
+   /**
+    * Picks the latest job-level failure message recorded by
+    * {@link #recordPublishingFailureMessage(long, String)} from task log rows.
+    */
+   public static String selectPublishingFailureMessage(List<IPSEditionTaskLog> entries)
+   {
+      if (entries == null || entries.isEmpty())
+      {
+         return null;
+      }
+      for (int i = entries.size() - 1; i >= 0; i--)
+      {
+         IPSEditionTaskLog entry = entries.get(i);
+         if (entry == null || entry.getStatus())
+         {
+            continue;
+         }
+         String message = entry.getMessage();
+         if (StringUtils.isBlank(message))
+         {
+            continue;
+         }
+         if (entry.getTaskId() != null
+               && entry.getTaskId().getUUID() == JOB_FAILURE_TASK_ID)
+         {
+            return message.trim();
+         }
+      }
+      return null;
+   }
+
    public List<Long> findRefIdForJob(long jobid, List<PSSortCriterion> sort)
    {
       Session session = getSession();

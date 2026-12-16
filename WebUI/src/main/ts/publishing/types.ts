@@ -103,6 +103,8 @@ export interface PublishingLogEntry {
   serverName?: string;
   status?: string;
   startDate?: string;
+  /** Failure/cancellation reason for failed or cancelled publish jobs. */
+  errorMessage?: string;
   [key: string]: unknown;
 }
 
