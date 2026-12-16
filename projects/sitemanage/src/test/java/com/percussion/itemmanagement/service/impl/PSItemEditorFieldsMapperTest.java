@@ -139,7 +139,7 @@ class PSItemEditorFieldsMapperTest {
     item.setId("42");
     item.setType("percPage");
     item.setName("Home");
-    Map<String, Object> fields = new HashMap<>();
+    Map<String, Object> fields = new java.util.LinkedHashMap<>();
     fields.put("sys_title", "Home");
     fields.put("sys_contentid", "42");
     fields.put("displaytitle", "Welcome");
@@ -152,9 +152,28 @@ class PSItemEditorFieldsMapperTest {
     assertEquals("Home", out.getName());
     assertEquals("admin", out.getCheckoutUser());
     assertEquals(2, out.getFields().size());
-    assertEquals("displaytitle", out.getFields().get(0).getName());
-    assertEquals("Welcome", out.getFields().get(0).getValue());
-    assertEquals("sys_title", out.getFields().get(1).getName());
+    // #8204: the item's field order survives instead of an alphabetical sort.
+    assertEquals("sys_title", out.getFields().get(0).getName());
+    assertEquals("Home", out.getFields().get(0).getValue());
+    assertEquals("displaytitle", out.getFields().get(1).getName());
+    assertEquals("Welcome", out.getFields().get(1).getValue());
+  }
+
+  @Test
+  void fromContentItemPreservesInsertionOrderForSequenceSorting() {
+    // #8204: the React editor orders rows by content-type sequence; the
+    // mapper must not reshuffle them alphabetically first.
+    PSContentItem item = new PSContentItem();
+    Map<String, Object> fields = new java.util.LinkedHashMap<>();
+    fields.put("z_last", "1");
+    fields.put("a_first", "2");
+    fields.put("m_middle", "3");
+    item.setFields(fields);
+
+    PSItemEditorFields out = PSItemEditorFieldsMapper.fromContentItem(item, "");
+    assertEquals(
+        List.of("z_last", "a_first", "m_middle"),
+        out.getFields().stream().map(PSItemEditorField::getName).toList());
   }
 
   @Test

@@ -61,6 +61,7 @@ import { parsePositiveInt } from "../assembly/assemblyHostUrl";
 import { captureDialogOpener, useDialogEscape, useDialogFocusTrap } from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
 import {
+  applyContentTypeDefaults,
   mergeEditorRows,
   isGroupedChoiceRow,
   type EditorFieldRow,
@@ -378,6 +379,8 @@ import {
 } from "./itemBinaryApi";
 import styles from "./EditorHost.module.css";
 import { normalizeEditorMode, type EditorHostMode } from "./editorHostUrl";
+import { ContentPickerDialog } from "./tiptap/ContentPickerDialog";
+import { resolveLinkPreview } from "./editorLinkTarget";
 import { EditorRelatedContentPanel } from "./EditorRelatedContentPanel";
 import {
   EditorPageMetadataPanel,
@@ -965,6 +968,9 @@ function EditorFieldControl({
   loadCommunities,
   loadBinaryMeta,
   downloadBinary,
+  linkPreview,
+  onBrowseLink,
+  onResolveLink,
 }: {
   row: EditorFieldRow;
   itemId: string;
@@ -1012,6 +1018,15 @@ function EditorFieldControl({
     field: string,
     storedName: string,
   ) => Promise<{ filename: string; bytes: Uint8Array<ArrayBuffer> }>;
+  /**
+   * Managed-link resolved target text (#8204), shown under the input. Undefined
+   * while blank or unresolved.
+   */
+  linkPreview?: string;
+  /** Opens the Content Picker for a managed-link row (#8204). */
+  onBrowseLink?: (name: string) => void;
+  /** Resolves the preview text for the current manual link value (#8204). */
+  onResolveLink?: (name: string, value: string) => void;
 }): React.ReactElement {
   const ariaRequired = row.required || forceAriaRequired === true;
   /**
@@ -1193,6 +1208,7 @@ function EditorFieldControl({
   }
   if (row.kind === "link") {
     const showClear = !locked && row.value.length > 0;
+    const preview = linkPreview;
     return (
       <div className={styles.linkRow}>
         <input
@@ -1206,17 +1222,40 @@ function EditorFieldControl({
           aria-required={ariaRequired ? true : undefined}
           aria-describedby={describedById}
           onChange={(e) => onChange(row.name, e.target.value)}
+          onBlur={() => onResolveLink?.(row.name, row.value)}
         />
+        {!locked ? (
+          <button
+            type="button"
+            className={styles.button}
+            data-testid={`editor-link-browse-${row.name}`}
+            aria-label={message(EDITOR_MSG.LINK_BROWSE)}
+            onClick={() => onBrowseLink?.(row.name)}
+          >
+            {message(EDITOR_MSG.LINK_BROWSE)}
+          </button>
+        ) : null}
         {showClear ? (
           <button
             type="button"
             className={styles.button}
             data-testid={`editor-link-clear-${row.name}`}
             aria-label={message(EDITOR_MSG.LINK_CLEAR)}
-            onClick={() => onChange(row.name, "")}
+            onClick={() => {
+              onChange(row.name, "");
+              onResolveLink?.(row.name, "");
+            }}
           >
             {message(EDITOR_MSG.LINK_CLEAR)}
           </button>
+        ) : null}
+        {preview ? (
+          <span
+            className={styles.linkPreview}
+            data-testid={`editor-link-preview-${row.name}`}
+          >
+            {message(EDITOR_MSG.LINK_TARGET)}: {preview}
+          </span>
         ) : null}
       </div>
     );
@@ -1354,6 +1393,30 @@ function EditorFieldControl({
   );
 }
 
+/**
+ * Next managed-link preview map (#8204): drop the entry for an unresolved or
+ * blank target, keep the same object when nothing changed, else set the text.
+ * Extracted from the state updater to keep its cognitive complexity small.
+ */
+function withLinkPreview(
+  prev: Record<string, string>,
+  name: string,
+  resolved: string | null,
+): Record<string, string> {
+  if (resolved == null) {
+    if (!(name in prev)) {
+      return prev;
+    }
+    const next = { ...prev };
+    delete next[name];
+    return next;
+  }
+  if (prev[name] === resolved) {
+    return prev;
+  }
+  return { ...prev, [name]: resolved };
+}
+
 export function EditorHost({
   loadFields = fetchItemEditorFields,
   saveFields = saveItemEditorFields,
@@ -1488,6 +1551,22 @@ export function EditorHost({
     {},
   );
   const [discardEpoch, setDiscardEpoch] = useState(0);
+  /**
+   * Managed-link browse/preview state (#8204): the row whose Content Picker is
+   * open, and the resolved target text per field. A per-field request counter
+   * drops out-of-order resolves so a stale answer never overwrites a newer one.
+   */
+  const [linkPickerField, setLinkPickerField] = useState<string | null>(null);
+  const [linkPreviews, setLinkPreviews] = useState<Record<string, string>>({});
+  const linkPreviewSeq = useRef<Record<string, number>>({});
+  /**
+   * Generation of the current item/draft. Bumped on item switch and discard so
+   * an in-flight resolve started before the change can never write its preview
+   * onto the next item, even when no newer resolve for that field has started.
+   */
+  const linkPreviewEpoch = useRef(0);
+  /** Item id just created from the editor; defaults seed its first load only. */
+  const createdItemIdRef = useRef<string | null>(null);
   /** Remounts file/image widgets after a saved replace so meta reload shows the new name. */
   const [binaryEpoch, setBinaryEpoch] = useState(0);
   /**
@@ -2074,6 +2153,14 @@ export function EditorHost({
     // upload or clear a file the operator already discarded.
     setPendingFiles({});
     setPendingClears({});
+    // Managed-link browse/preview state belongs to the previous item too
+    // (#8204): a leaked preview or open picker would describe the wrong item,
+    // and an in-flight resolve must not land on the new one.
+    setLinkPickerField(null);
+    setLinkPreviews({});
+    // Bump the generation (and never reset the per-field sequence): an
+    // in-flight resolve from the previous item can no longer match.
+    linkPreviewEpoch.current += 1;
     // Per-field save errors belong to the previous item too (#7842): a stale
     // summary must not bleed across items before the fresh load restores its
     // own persisted anchors. The post-notice freshness flag (#7878) resets
@@ -2183,6 +2270,23 @@ export function EditorHost({
               setLoadedAllowedTemplates(
                 (detail.allowedTemplates ?? []) as NamedObjectRef[],
               );
+              // New-item create (#8204): seed content-type defaults into the
+              // draft once, on the first load of the item the create landed on.
+              // Stored values always win; the flag is consumed here.
+              if (createdItemIdRef.current === itemId) {
+                createdItemIdRef.current = null;
+                const childSetsForDefaults = [
+                  ...(detail.childFieldSets ?? []),
+                  ...(fields.childTables ?? []).map((table) => table?.name ?? ""),
+                ];
+                setDraft((prev) =>
+                  applyContentTypeDefaults(
+                    prev,
+                    detail.fields ?? [],
+                    childSetsForDefaults,
+                  ),
+                );
+              }
             }
           } catch {
             if (!cancelled) {
@@ -2625,6 +2729,9 @@ export function EditorHost({
         loadCommunities={loadCommunities}
         loadBinaryMeta={loadBinaryMeta}
         downloadBinary={downloadBinary}
+        linkPreview={linkPreviews[row.name]}
+        onBrowseLink={setLinkPickerField}
+        onResolveLink={resolveLinkTarget}
       />
     );
   }
@@ -2635,9 +2742,14 @@ export function EditorHost({
    * markup, ids, and testids are unchanged.
    */
   function renderRowError(row: EditorFieldRow): React.ReactElement | null {
-    if (!fieldErrors[row.name]) {
+    const errorText = fieldErrors[row.name];
+    if (!errorText) {
       return null;
     }
+    // Content-type errorLabel (CD-05, #8204) prefixes the message so the
+    // catalog's wording is visible without masking a server-mapped error
+    // (HTTP 400/403/404, upload failure) with a static label.
+    const errorLabel = (row.errorLabel ?? "").trim();
     return (
       <span
         className={styles.fieldError}
@@ -2645,7 +2757,8 @@ export function EditorHost({
         id={editorFieldErrorId(row.name)}
         data-testid={`editor-field-error-${row.name}`}
       >
-        {fieldErrors[row.name]}
+        {errorLabel ? `${errorLabel}: ` : ""}
+        {errorText}
       </span>
     );
   }
@@ -2662,6 +2775,20 @@ export function EditorHost({
     const key = `${row.name}:${discardEpoch}:${
       isBinaryRow ? binaryEpoch + (binaryRemountEpoch[row.name] ?? 0) : 0
     }`;
+    // Hidden fields (#8204) keep their value in the form so save round-trips
+    // it, but render no label, control chrome, or error slot.
+    if (row.kind === "hidden") {
+      return (
+        <input
+          key={key}
+          type="hidden"
+          name={row.name}
+          value={row.value}
+          data-testid={`editor-field-${row.name}`}
+          data-editor-kind="hidden"
+        />
+      );
+    }
     const label = (
       <span className={styles.label} id={editorFieldLabelId(row.name)}>
         {row.label}
@@ -3082,6 +3209,30 @@ export function EditorHost({
     return imageAltCurrentValue(draft, payload?.fields, imageName);
   }
 
+  /**
+   * Resolve and cache the preview text for one managed-link row (#8204).
+   * Out-of-order responses are dropped by a per-field sequence number. A
+   * failed resolve clears the preview; the manual value stays untouched.
+   */
+  function resolveLinkTarget(name: string, value: string): void {
+    const seq = (linkPreviewSeq.current[name] ?? 0) + 1;
+    linkPreviewSeq.current[name] = seq;
+    const epoch = linkPreviewEpoch.current;
+    if ((value ?? "").trim() === "") {
+      setLinkPreviews((prev) => withLinkPreview(prev, name, null));
+      return;
+    }
+    void resolveLinkPreview(value).then((resolved) => {
+      if (
+        linkPreviewEpoch.current !== epoch ||
+        linkPreviewSeq.current[name] !== seq
+      ) {
+        return;
+      }
+      setLinkPreviews((prev) => withLinkPreview(prev, name, resolved));
+    });
+  }
+
   function markBinaryClear(name: string, hadStored: boolean): void {
     if (schemaReadOnlyNames.has(name)) {
       return;
@@ -3107,12 +3258,17 @@ export function EditorHost({
 
   function requiredErrorsForDraft(): Record<string, string> {
     return collectRequiredFieldErrors(
-      rows.map((row) => ({
-        name: row.name,
-        kind: row.kind,
-        required: row.required,
-        value: row.value,
-      })),
+      // Hidden fields (#8204) have no visible control, so a required-blank
+      // hidden value must never block Save with nothing the author can see
+      // or fix. Server gates still validate the value on the PUT.
+      rows
+        .filter((row) => row.kind !== "hidden")
+        .map((row) => ({
+          name: row.name,
+          kind: row.kind,
+          required: row.required,
+          value: row.value,
+        })),
       pendingFiles,
       message(EDITOR_MSG.FIELD_REQUIRED),
       pendingClears,
@@ -5457,6 +5613,11 @@ export function EditorHost({
   function discardUnsavedEdits(): void {
     setPendingFiles({});
     setPendingClears({});
+    // A discarded link edit takes its resolved preview and open picker with
+    // it (#8204); the epoch bump drops any resolve still in flight.
+    setLinkPickerField(null);
+    setLinkPreviews({});
+    linkPreviewEpoch.current += 1;
     setDiscardEpoch((epoch) => epoch + 1);
     // A changed page-template selection is unsaved state too (#7523):
     // discarding restores the loaded template instead of keeping a
@@ -6352,6 +6513,7 @@ export function EditorHost({
         return;
       }
       setCreateOpen(false);
+      createdItemIdRef.current = String(nextId);
       switchOpenItem(nextId, "edit", true);
     } catch (err) {
       if (isSessionRedirectError(err)) {
@@ -9068,6 +9230,27 @@ export function EditorHost({
           onConfirm={() => {
             void handleConfirmApproveReject();
           }}
+        />
+      ) : null}
+      {linkPickerField ? (
+        <ContentPickerDialog
+          name={linkPickerField}
+          mode="link"
+          onPick={(selection) => {
+            const name = linkPickerField;
+            if (!name) {
+              return;
+            }
+            setField(name, selection.path);
+            // The pick wins over any in-flight blur resolve for this field.
+            linkPreviewSeq.current[name] = (linkPreviewSeq.current[name] ?? 0) + 1;
+            setLinkPreviews((prev) => ({
+              ...prev,
+              [name]: `${selection.name} (${selection.path})`,
+            }));
+            setLinkPickerField(null);
+          }}
+          onClose={() => setLinkPickerField(null)}
         />
       ) : null}
       {contentId != null && !promote ? (

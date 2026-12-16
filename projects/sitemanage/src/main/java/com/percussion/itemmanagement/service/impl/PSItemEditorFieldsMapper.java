@@ -38,7 +38,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import org.apache.commons.lang3.StringUtils;
 
 /**
@@ -181,6 +180,13 @@ public final class PSItemEditorFieldsMapper {
     return new ArrayList<>(List.of(value.split(MULTI_VALUE_SEPARATOR, -1)));
   }
 
+  /**
+   * Reads the editable scalar fields of one item. Field order is the item map's
+   * order (insertion-ordered for a JCR-backed {@link PSContentItem}, #8204) so
+   * the React editor can apply the content-type sequence without an
+   * alphabetical reshuffle here; unsequenced rows keep that order on the
+   * client.
+   */
   public static PSItemEditorFields fromContentItem(PSContentItem item, String checkoutUser) {
     PSItemEditorFields out = new PSItemEditorFields();
     if (item == null) {
@@ -195,7 +201,7 @@ public final class PSItemEditorFieldsMapper {
       return out;
     }
     List<PSItemEditorField> rows = new ArrayList<>();
-    for (Map.Entry<String, Object> entry : new TreeMap<>(fields).entrySet()) {
+    for (Map.Entry<String, Object> entry : fields.entrySet()) {
       String name = entry.getKey();
       if (!isEditableFieldName(name)) {
         continue;

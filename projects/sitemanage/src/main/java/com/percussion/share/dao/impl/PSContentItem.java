@@ -21,6 +21,7 @@ import static org.apache.commons.lang3.Validate.notNull;
 import com.percussion.share.data.IPSContentItem;
 import com.percussion.share.data.PSDataItemSummary;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -28,8 +29,12 @@ import java.util.Map;
  */
 public class PSContentItem extends PSDataItemSummary implements IPSContentItem {
 
-  /** Never null. */
-  private HashMap<String, Object> fields = new HashMap<>();
+  /**
+   * Never null. Insertion-ordered so the content-type field sequence survives
+   * the JCR load into the editor payload (#8204); a caller-supplied
+   * {@link HashMap} keeps its own iteration order.
+   */
+  private Map<String, Object> fields = new LinkedHashMap<>();
 
   /** {@inheritDoc} */
   @Override
@@ -39,13 +44,15 @@ public class PSContentItem extends PSDataItemSummary implements IPSContentItem {
 
   /** {@inheritDoc} */
   @Override
-  @SuppressWarnings("unchecked")
   public void setFields(Map<String, Object> fields) {
     notNull(fields, "fields");
     if (fields instanceof HashMap) {
-      this.fields = (HashMap<String, Object>) fields;
+      // Keep the caller's concrete map (identity is asserted by tests and
+      // some callers mutate through it). LinkedHashMap is a HashMap, so an
+      // ordered map keeps its order here too.
+      this.fields = fields;
     } else {
-      this.fields = new HashMap<>(fields);
+      this.fields = new LinkedHashMap<>(fields);
     }
   }
 

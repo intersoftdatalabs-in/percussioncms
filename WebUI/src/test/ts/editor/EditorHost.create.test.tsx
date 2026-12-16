@@ -490,4 +490,83 @@ describe("EditorHost create item", () => {
     expect(screen.getByTestId("editor-create-panel")).toBeTruthy();
     expect(screen.queryByTestId("editor-content-id")).toBeNull();
   });
+
+  it("seeds content-type default values on the created item (#8204)", async () => {
+    const createItem = vi.fn().mockResolvedValue({
+      itemId: "88",
+      folderPath: "/Assets",
+      name: "Shot",
+      contentType: "percImageAsset",
+    });
+    const loadFields = vi.fn().mockResolvedValue({
+      contentId: "88",
+      contentType: "percImageAsset",
+      name: "Shot",
+      checkoutUser: "admin",
+      revision: 1,
+      fields: [
+        { name: "sys_title", value: "Shot" },
+        { name: "displaytitle", value: "" },
+      ],
+    });
+    render(
+      <MemoryRouter initialEntries={["/editor"]}>
+        <Routes>
+          <Route
+            path="/editor"
+            element={
+              <EditorHost
+                loadContentTypes={async () => [
+                  { name: "percImageAsset", label: "Image" },
+                ]}
+                createItem={createItem}
+                loadFields={loadFields}
+                checkout={vi.fn().mockResolvedValue(undefined)}
+                loadType={async () => ({
+                  fields: [
+                    {
+                      name: "sys_title",
+                      label: "Title",
+                      control: "sys_EditBox",
+                      sequence: 0,
+                    },
+                    {
+                      name: "displaytitle",
+                      label: "Display title",
+                      control: "sys_EditBox",
+                      sequence: 1,
+                      defaultValue: "Untitled asset",
+                    },
+                  ],
+                })}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-create-type").querySelector(
+          'option[value="percImageAsset"]',
+        ),
+      ).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("editor-create-type"), {
+      target: { value: "percImageAsset" },
+    });
+    fireEvent.change(screen.getByTestId("editor-create-folder"), {
+      target: { value: "/Assets" },
+    });
+    fireEvent.click(screen.getByTestId("editor-create-submit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("editor-field-displaytitle") as HTMLInputElement).value,
+      ).toBe("Untitled asset");
+    });
+    // A stored value always wins over the default.
+    expect(
+      (screen.getByTestId("editor-field-sys_title") as HTMLInputElement).value,
+    ).toBe("Shot");
+  });
 });
