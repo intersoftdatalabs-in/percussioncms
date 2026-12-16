@@ -2152,7 +2152,9 @@ export function EditorHost({
     // and an in-flight resolve must not land on the new one.
     setLinkPickerField(null);
     setLinkPreviews({});
-    linkPreviewSeq.current = {};
+    // The sequence map is deliberately NOT reset: it is monotonic per field
+    // name, so an in-flight resolve from the previous item can never match a
+    // later request (a reset would restart at 1 and let it through).
     // Per-field save errors belong to the previous item too (#7842): a stale
     // summary must not bleed across items before the fresh load restores its
     // own persisted anchors. The post-notice freshness flag (#7878) resets
@@ -3202,14 +3204,7 @@ export function EditorHost({
     const seq = (linkPreviewSeq.current[name] ?? 0) + 1;
     linkPreviewSeq.current[name] = seq;
     if ((value ?? "").trim() === "") {
-      setLinkPreviews((prev) => {
-        if (!(name in prev)) {
-          return prev;
-        }
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
+      setLinkPreviews((prev) => withLinkPreview(prev, name, null));
       return;
     }
     void resolveLinkPreview(value).then((resolved) => {
@@ -5601,10 +5596,9 @@ export function EditorHost({
     setPendingFiles({});
     setPendingClears({});
     // A discarded link edit takes its resolved preview and open picker with
-    // it (#8204); a pending resolve is invalidated by the cleared sequence.
+    // it (#8204). The sequence map stays monotonic (see the item-load reset).
     setLinkPickerField(null);
     setLinkPreviews({});
-    linkPreviewSeq.current = {};
     setDiscardEpoch((epoch) => epoch + 1);
     // A changed page-template selection is unsaved state too (#7523):
     // discarding restores the loaded template instead of keeping a

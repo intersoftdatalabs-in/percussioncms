@@ -67,8 +67,8 @@ export interface EditorFieldRow extends ItemEditorField {
    */
   defaultValue?: string;
   /**
-   * Content-type validation error label (CD-05, #8204). Shown in place of
-   * the generic field error message when the field is invalid.
+   * Content-type validation error label (CD-05, #8204). Prefixed to the
+   * field's error message when the field is invalid.
    */
   errorLabel?: string;
 }

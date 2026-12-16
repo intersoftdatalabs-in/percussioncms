@@ -123,7 +123,7 @@ describe("EditorHost schema fidelity", () => {
     );
   });
 
-  it("shows the catalog errorLabel instead of the generic message", async () => {
+  it("prefixes the catalog errorLabel to the field message", async () => {
     render(
       host({
         loadFields,
@@ -139,6 +139,57 @@ describe("EditorHost schema fidelity", () => {
         screen.getByTestId("editor-field-error-displaytitle").textContent,
       ).toContain("Display title is not valid");
     });
+  });
+
+  it("does not block save on a required blank hidden field", async () => {
+    const saveFields = vi.fn(async () => loadFields());
+    render(
+      host({
+        loadFields: async () => ({
+          ...(await loadFields()),
+          fields: [
+            { name: "sys_title", value: "Event" },
+            { name: "secret_token", value: "" },
+            { name: "displaytitle", value: "Welcome" },
+            { name: "target", value: "" },
+          ],
+        }),
+        loadType: async () => ({
+          fields: [
+            { name: "sys_title", label: "Title", control: "sys_EditBox", sequence: 1 },
+            {
+              name: "secret_token",
+              label: "Secret token",
+              control: "sys_HiddenInput",
+              required: true,
+              sequence: 2,
+            },
+            {
+              name: "displaytitle",
+              label: "Display title",
+              control: "sys_EditBox",
+              sequence: 0,
+            },
+            {
+              name: "target",
+              label: "Target",
+              control: "sys_PageLink",
+              dataType: "link",
+              sequence: 3,
+            },
+          ],
+        }),
+        saveFields,
+        checkout: vi.fn().mockResolvedValue(undefined),
+      }),
+    );
+    await screen.findByTestId("editor-field-secret_token");
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalled();
+    });
+    // The invisible required gate never produces a hidden-only error.
+    expect(screen.queryByTestId("editor-field-error-secret_token")).toBeNull();
   });
 
   it("orders rows by content-type sequence", async () => {
