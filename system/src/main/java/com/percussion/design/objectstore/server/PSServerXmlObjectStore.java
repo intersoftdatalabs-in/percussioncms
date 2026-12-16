@@ -2831,6 +2831,18 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
     if (null == fs) throw new IllegalArgumentException("Fieldset must be supplied.");
     if (null == tableSets) throw new IllegalArgumentException("Table sets must be supplied.");
 
+    PSField[] allFields = collectAllFields(fs);
+    Collection<PSField> beFields = classifyAndFixupNonBackendFields(allFields, tables);
+
+    PSDatabaseMetaData[] dbMeta = loadDatabaseMetaData(tableSets);
+    if (dbMeta.length == 0) return;
+
+    fixupBackendFieldTypes(beFields, dbMeta);
+    fixupMimeTypes(allFields);
+  }
+
+  /** Collects the editable and read-only fields of {@code fs} into one array. */
+  private static PSField[] collectAllFields(PSFieldSet fs) {
     PSField[] rFields = fs.getAllFields(false);
     PSField[] roFields = fs.getAllFields(true);
     PSField[] allFields = new PSField[rFields.length + roFields.length];
@@ -2841,90 +2853,121 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
     for (PSField roField : roFields) {
       allFields[j++] = roField;
     }
+    return allFields;
+  }
 
+  /**
+   * Splits backend-mapped fields out of {@code allFields} and fixes up the data type (or backend
+   * column table references) of the remaining non-backend fields.
+   */
+  private static Collection<PSField> classifyAndFixupNonBackendFields(
+      PSField[] allFields, Map<String, PSBackEndTable> tables) throws SQLException {
     Collection<PSField> beFields = new ArrayList<>();
-
     for (PSField psField : allFields) {
-      if (psField.getLocator() instanceof PSBackEndColumn) beFields.add(psField);
-      else {
-        // set the data type if we know it, otherwise, leave blank
-        if (psField.getLocator() instanceof PSDateLiteral) psField.setDataType(PSField.DT_DATETIME);
-        else if (psField.getLocator() instanceof PSNumericLiteral)
-          psField.setDataType(PSField.DT_INTEGER);
-        else if (psField.getLocator() instanceof PSTextLiteral)
-          psField.setDataType(PSField.DT_TEXT);
-        else if (psField.getLocator() instanceof PSExtensionCall) {
-          /*
-           * I was debating where this code belongs and settled on here.
-           * It's not the ideal location, but I didn't see a better one.
-           */
-          PSExtensionParamValue[] params =
-              ((PSExtensionCall) psField.getLocator()).getParamValues();
-          for (PSExtensionParamValue param : params) {
-            if ((null != param) && (param.isBackEndColumn())) {
-              PSBackEndColumn col = (PSBackEndColumn) param.getValue();
-              PSBackEndTable table =
-                  (PSBackEndTable) tables.get(col.getTable().getAlias().toLowerCase());
-              if (null == table) {
-                PSSystemValidationException e =
-                    new PSSystemValidationException(ObjectStoreErrorCodes.BE_TABLE_NULL);
-                throw new SQLException(e.getLocalizedMessage());
-              }
-              try {
-                col.setTable(table);
-              } catch (IllegalArgumentException iae) {
-                throw new IllegalArgumentException(iae);
-              }
-            }
-          }
+      if (psField.getLocator() instanceof PSBackEndColumn) {
+        beFields.add(psField);
+      } else {
+        fixupNonBackendField(psField, tables);
+      }
+    }
+    return beFields;
+  }
+
+  /** Sets the data type for literal locators and fixes up backend columns in extension calls. */
+  private static void fixupNonBackendField(
+      PSField psField, Map<String, PSBackEndTable> tables) throws SQLException {
+    // set the data type if we know it, otherwise, leave blank
+    if (psField.getLocator() instanceof PSDateLiteral) {
+      psField.setDataType(PSField.DT_DATETIME);
+    } else if (psField.getLocator() instanceof PSNumericLiteral) {
+      psField.setDataType(PSField.DT_INTEGER);
+    } else if (psField.getLocator() instanceof PSTextLiteral) {
+      psField.setDataType(PSField.DT_TEXT);
+    } else if (psField.getLocator() instanceof PSExtensionCall) {
+      /*
+       * I was debating where this code belongs and settled on here.
+       * It's not the ideal location, but I didn't see a better one.
+       */
+      fixupExtensionCallBackendColumns((PSExtensionCall) psField.getLocator(), tables);
+    }
+  }
+
+  /** Rebinds backend columns used as parameters of an extension call to the editor's tables. */
+  private static void fixupExtensionCallBackendColumns(
+      PSExtensionCall call, Map<String, PSBackEndTable> tables) throws SQLException {
+    PSExtensionParamValue[] params = call.getParamValues();
+    for (PSExtensionParamValue param : params) {
+      if ((null != param) && (param.isBackEndColumn())) {
+        PSBackEndColumn col = (PSBackEndColumn) param.getValue();
+        PSBackEndTable table =
+            (PSBackEndTable) tables.get(col.getTable().getAlias().toLowerCase());
+        if (null == table) {
+          PSSystemValidationException e =
+              new PSSystemValidationException(ObjectStoreErrorCodes.BE_TABLE_NULL);
+          throw new SQLException(e.getLocalizedMessage());
+        }
+        try {
+          col.setTable(table);
+        } catch (IllegalArgumentException iae) {
+          throw new IllegalArgumentException(iae);
         }
       }
     }
+  }
 
-    // get the meta data for each table set
+  /** Gets the cached metadata for each table set, preserving iteration order. */
+  private static PSDatabaseMetaData[] loadDatabaseMetaData(Iterator<PSTableSet> tableSets) {
     Collection<PSDatabaseMetaData> meta = new ArrayList<>();
     while (tableSets.hasNext()) {
       PSTableSet ts = tableSets.next();
       meta.add(PSMetaDataCache.getCachedDatabaseMetaData(ts));
     }
-
-    if (meta.isEmpty()) return;
-
     PSDatabaseMetaData[] dbMeta = new PSDatabaseMetaData[meta.size()];
     meta.toArray(dbMeta);
+    return dbMeta;
+  }
 
-    // walk all the fields and look up the db field type
-    Iterator<PSField> itFields = beFields.iterator();
-
+  /** Fixes up the data type of every backend-mapped field against the cached database metadata. */
+  private static void fixupBackendFieldTypes(
+      Collection<PSField> beFields, PSDatabaseMetaData[] dbMeta) throws SQLException {
     boolean searchEnabled = PSServer.getServerConfiguration().getSearchConfig().isFtsEnabled();
-    while (itFields.hasNext()) {
-      PSField field = itFields.next();
-      PSBackEndColumn col = (PSBackEndColumn) field.getLocator();
-      String colName = col.getColumn();
-      for (PSDatabaseMetaData psDatabaseMetaData : dbMeta) {
-        PSBackEndTable t = col.getTable();
-        String tableName = t.getTable();
-        if (tableName == null) tableName = t.getAlias();
-
-        PSMetaDataCache.loadConnectionDetail(t);
-        fixupBackendFieldType(
-            field,
-            colName,
-            col.getTable().getAlias(),
-            psDatabaseMetaData,
-            t.getConnectionDetail().getOrigin(),
-            tableName,
-            searchEnabled);
-      }
+    for (PSField field : beFields) {
+      fixupBackendField(field, dbMeta, searchEnabled);
     }
+  }
 
-    // now fixup the mime types as best we can
+  /** Fixes up one backend-mapped field against every database metadata entry. */
+  private static void fixupBackendField(
+      PSField field, PSDatabaseMetaData[] dbMeta, boolean searchEnabled) throws SQLException {
+    PSBackEndColumn col = (PSBackEndColumn) field.getLocator();
+    String colName = col.getColumn();
+    for (PSDatabaseMetaData psDatabaseMetaData : dbMeta) {
+      PSBackEndTable t = col.getTable();
+      String tableName = t.getTable();
+      if (tableName == null) tableName = t.getAlias();
+
+      PSMetaDataCache.loadConnectionDetail(t);
+      fixupBackendFieldType(
+          field,
+          colName,
+          col.getTable().getAlias(),
+          psDatabaseMetaData,
+          t.getConnectionDetail().getOrigin(),
+          tableName,
+          searchEnabled);
+    }
+  }
+
+  /** Sets a default mime type on every field that does not have one. */
+  private static void fixupMimeTypes(PSField[] allFields) {
     for (PSField allField : allFields) {
       String mimeType = allField.getMimeType();
       if (null == mimeType) {
-        if (allField.getDataType().equals(PSField.DT_BINARY))
+        if (allField.getDataType().equals(PSField.DT_BINARY)) {
           allField.setMimeType("application/octet-stream");
-        else allField.setMimeType("text/plain");
+        } else {
+          allField.setMimeType("text/plain");
+        }
       }
     }
   }
