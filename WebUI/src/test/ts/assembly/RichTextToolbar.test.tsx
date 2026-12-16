@@ -148,6 +148,19 @@ describe("RichTextToolbar", () => {
     expect(screen.getByTestId("assembly-rich-bold").getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("refreshes pressed states when the region is edited directly", () => {
+    const target = makeTarget("<p>plain</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    expect(
+      screen.getByTestId("assembly-rich-bold").getAttribute("aria-pressed"),
+    ).toBe("false");
+    target.innerHTML = "<p><strong>bold</strong></p>";
+    fireEvent.input(target);
+    expect(
+      screen.getByTestId("assembly-rich-bold").getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
   it("clears formatting on demand", () => {
     const target = makeTarget("<p><strong>Bold</strong> text</p>");
     render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);

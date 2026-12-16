@@ -27,7 +27,7 @@
  * {@code key={fieldName}} so switching fields resets the typed address.
  */
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { message } from "../i18n/message";
 import { ASSEMBLY_MSG } from "./messages";
 import {
@@ -239,6 +239,18 @@ export function RichTextToolbar({
   const [activeIndex, setActiveIndex] = useState(0);
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Direct typing in the contenteditable region does not re-render React, so
+  // pressed states would stay stale until the next toolbar interaction.
+  // Refresh them on every input event from the region (#8218).
+  useEffect(() => {
+    if (target == null) {
+      return undefined;
+    }
+    const refresh = (): void => setAppliedCount((count) => count + 1);
+    target.addEventListener("input", refresh);
+    return () => target.removeEventListener("input", refresh);
+  }, [target]);
 
   const closeToTarget = useCallback(
     (region: HTMLElement): void => {
