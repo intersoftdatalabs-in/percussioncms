@@ -634,9 +634,7 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
     job.setSiteName(safeSiteName(status.getEditionId()));
     job.setStatus(getStateDescription(status.getState()));
     job.setIsStopping(
-        job.getStatus()
-            .orElse("")
-            .equalsIgnoreCase(IPSPublisherJobStatus.State.CANCELLED.toString()));
+        IPSPublisherJobStatus.State.CANCELLED.toString().equalsIgnoreCase(job.getStatus()));
     long serverId = safePubServerId(status.getEditionId());
     job.setPubServerId(serverId);
     job.setPubServerName(safeServerName(serverId));
@@ -681,7 +679,7 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
 
     String recordedMessage = null;
     if (interrupted
-        || PSSitePublishJobDetailFields.isFailedJobStatus(job.getStatus().orElse(""))) {
+        || PSSitePublishJobDetailFields.isFailedJobStatus(job.getStatus())) {
       try {
         recordedMessage = pubSvc.findPublishingFailureMessage(status.getStatusId());
       } catch (RuntimeException ex) {
@@ -800,7 +798,7 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
     }
     job.setErrorMessage(
         PSSitePublishJobDetailFields.failureReasonForJob(
-            job.getStatus().orElse(""), message, interrupted));
+            job.getStatus(), message, interrupted));
   }
 
   protected PSSitePublishItem buildItem(IPSPubItemStatus status) {
