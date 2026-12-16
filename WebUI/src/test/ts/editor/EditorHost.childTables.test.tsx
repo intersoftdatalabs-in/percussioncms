@@ -561,7 +561,7 @@ describe("EditorHost child tables (#8202)", () => {
     // Reload the host: the stored draft re-syncs from the server payload and
     // the notice offers restore; restoring rehydrates the grid client-side.
     cleanup();
-    renderChildHost({ saveFields });
+    const restoredHost = renderChildHost({});
     await screen.findByTestId("editor-child-table-speakers");
     await waitFor(() => {
       expect(screen.getByTestId("editor-autosave-notice")).toBeTruthy();
@@ -579,7 +579,75 @@ describe("EditorHost child tables (#8202)", () => {
         ) as HTMLInputElement).value,
       ).toBe("Ada Draft");
     });
-    expect(saveFields).not.toHaveBeenCalled();
+    expect(restoredHost.saveFields).not.toHaveBeenCalled();
+  });
+
+  it("assigns unique row keys when adding a row after restoring an added row (#8300)", async () => {
+    renderChildHost({});
+    await screen.findByTestId("editor-child-table-speakers");
+    fireEvent.click(screen.getByTestId("editor-child-add-speakers"));
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:1:speaker_name"),
+      { target: { value: "Hopper" } },
+    );
+    await waitFor(() => {
+      const raw = localStorage.getItem(editorAutosaveKey("42"));
+      expect(raw).not.toBeNull();
+      const stored = JSON.parse(raw as string) as {
+        childTables?: { rows: { key?: string; cells: Record<string, string> }[] }[];
+      };
+      expect(stored.childTables?.[0].rows[1].cells.speaker_name).toBe("Hopper");
+    });
+
+    // Reload, restore the added row, then add a second new row. The second
+    // Add row must get a fresh key: editing one row cannot alter the other.
+    cleanup();
+    renderChildHost({});
+    await screen.findByTestId("editor-child-table-speakers");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-autosave-notice")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-autosave-restore"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId(
+          "editor-field-child:speakers:1:speaker_name",
+        ) as HTMLInputElement).value,
+      ).toBe("Hopper");
+    });
+    fireEvent.click(screen.getByTestId("editor-child-add-speakers"));
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:2:speaker_name"),
+      { target: { value: "Grace" } },
+    );
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:1:speaker_name"),
+      { target: { value: "Hopper Two" } },
+    );
+    expect(
+      (screen.getByTestId(
+        "editor-field-child:speakers:1:speaker_name",
+      ) as HTMLInputElement).value,
+    ).toBe("Hopper Two");
+    expect(
+      (screen.getByTestId(
+        "editor-field-child:speakers:2:speaker_name",
+      ) as HTMLInputElement).value,
+    ).toBe("Grace");
+    await waitFor(() => {
+      const stored = JSON.parse(
+        localStorage.getItem(editorAutosaveKey("42")) as string,
+      ) as {
+        childTables?: { rows: { key?: string; cells: Record<string, string> }[] }[];
+      };
+      const rows = stored.childTables?.[0].rows ?? [];
+      const keys = rows.map((row) => row.key ?? "");
+      expect(new Set(keys).size).toBe(keys.length);
+      expect(rows.find((row) => row.cells.speaker_name === "Grace")).toBeTruthy();
+      expect(
+        rows.find((row) => row.cells.speaker_name === "Hopper Two"),
+      ).toBeTruthy();
+    });
   });
 
   it("runs the advisory per-field check for an edited child cell (#8300)", async () => {

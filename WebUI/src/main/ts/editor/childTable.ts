@@ -499,6 +499,30 @@ export function parseChildTableDrafts(raw: unknown): ChildTableDraft[] {
   return drafts;
 }
 
+/**
+ * Highest {@code :local:<n>} counter among restored draft row keys (#8300).
+ * The editor keeps one monotonic counter for locally added rows; after a
+ * reload-restore it must resume past every restored key so a later Add row
+ * can never duplicate an existing row key.
+ */
+export function maxLocalChildRowCounter(
+  tables: readonly ChildTableDraft[] | undefined,
+): number {
+  let max = 0;
+  for (const table of tables ?? []) {
+    for (const row of table.rows) {
+      const match = /:local:(\d+)$/.exec(row.key);
+      if (match) {
+        const value = Number(match[1]);
+        if (Number.isInteger(value) && value > max) {
+          max = value;
+        }
+      }
+    }
+  }
+  return max;
+}
+
 function asPlainRecord(value: unknown): Record<string, unknown> | null {
   if (value == null || typeof value !== "object" || Array.isArray(value)) {
     return null;

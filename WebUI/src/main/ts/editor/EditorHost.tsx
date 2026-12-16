@@ -126,6 +126,7 @@ import {
   collectChildTableNulFieldErrors,
   collectRequiredChildFieldErrors,
   isChildReviewEntry,
+  maxLocalChildRowCounter,
   parseChildTableDrafts,
   revertChildTableReviewEntry,
   type ChildTableColumn,
@@ -6087,7 +6088,14 @@ export function EditorHost({
     // older scalar-only entry carries no childTables field: keep the loaded
     // server rows rather than inventing grid edits that were never stored.
     if (autosaveNotice.childTables != null) {
-      setChildTables(parseChildTableDrafts(autosaveNotice.childTables));
+      const restored = parseChildTableDrafts(autosaveNotice.childTables);
+      setChildTables(restored);
+      // Resume the local row-key counter past restored keys (#8300) so an
+      // Add row after restore never duplicates a restored row identity.
+      childTableKeyCounter.current = Math.max(
+        childTableKeyCounter.current,
+        maxLocalChildRowCounter(restored),
+      );
     }
     setDiscardEpoch((epoch) => epoch + 1);
     focusInvalidRef.current = null;

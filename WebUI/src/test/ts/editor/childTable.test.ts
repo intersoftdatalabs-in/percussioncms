@@ -27,6 +27,7 @@ import {
   collectChildTableNulFieldErrors,
   collectRequiredChildFieldErrors,
   isChildReviewEntry,
+  maxLocalChildRowCounter,
   parseChildTableDrafts,
   revertChildTableReviewEntry,
   type ChildTableDraft,
@@ -391,5 +392,24 @@ describe("childTable companions (#8300)", () => {
       childCellValueForKey(draft, childCellKey("speakers", 9, "speaker_name")),
     ).toBeUndefined();
     expect(childCellValueForKey(draft, "child:speakers:x:speaker_name")).toBeUndefined();
+  });
+
+  it("finds the highest restored local row counter and ignores server keys", () => {
+    expect(maxLocalChildRowCounter(undefined)).toBe(0);
+    expect(
+      maxLocalChildRowCounter([
+        {
+          name: "speakers",
+          displayName: "Speakers",
+          rows: [
+            { key: "row:7", rowId: 7, cells: {} },
+            { key: "new:speakers:local:2", rowId: 0, cells: {} },
+            { key: "new:speakers:local:11", rowId: 0, cells: {} },
+            { key: "new:speakers:1", rowId: 0, cells: {} },
+            { key: "new:speakers:local:x", rowId: 0, cells: {} },
+          ],
+        },
+      ]),
+    ).toBe(11);
   });
 });
