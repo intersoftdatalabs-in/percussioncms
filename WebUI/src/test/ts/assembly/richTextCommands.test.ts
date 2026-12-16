@@ -227,6 +227,57 @@ describe("richTextCommands", () => {
       el.remove();
     });
 
+    it("keeps mixed inline content in one item", () => {
+      const el = region("Hello <strong>world</strong>");
+      toggleRichList(el, "UL");
+      const items = el.querySelectorAll("ul > li");
+      expect(items).toHaveLength(1);
+      expect(items[0].querySelector("strong")?.textContent).toBe("world");
+      expect(items[0].textContent).toBe("Hello world");
+      el.remove();
+    });
+
+    it("converts a list wrapped in inline formatting instead of nesting", () => {
+      const el = region("<strong><ul><li>one</li><li>two</li></ul></strong>");
+      toggleRichList(el, "OL");
+      expect(el.querySelector("ol")).not.toBeNull();
+      expect(el.querySelector("ul")).toBeNull();
+      const items = el.querySelectorAll("ol > li");
+      expect(items).toHaveLength(2);
+      expect(
+        [...items].every((item) => item.querySelector("strong") != null),
+      ).toBe(true);
+      el.remove();
+    });
+
+    it("splits items on line breaks instead of gluing the words", () => {
+      const el = region("Hello<br>world");
+      toggleRichList(el, "UL");
+      const items = [...el.querySelectorAll("ul > li")];
+      expect(items.map((item) => item.textContent)).toEqual([
+        "Hello",
+        "world",
+      ]);
+      el.remove();
+    });
+
+    it("keeps the inline wrapper on siblings around a nested list", () => {
+      const el = region(
+        "<strong>Intro<ul><li>one</li></ul>Outro</strong>",
+      );
+      toggleRichList(el, "OL");
+      const items = [...el.querySelectorAll("ol > li")];
+      expect(items.map((item) => item.textContent)).toEqual([
+        "Intro",
+        "one",
+        "Outro",
+      ]);
+      expect(items.every((item) => item.querySelector("strong") != null)).toBe(
+        true,
+      );
+      el.remove();
+    });
+
     it("toggles a list off when it is wrapped in an inline tag", () => {
       const el = region("<p>one</p><p>two</p>");
       toggleRichList(el, "UL");
@@ -322,6 +373,17 @@ describe("richTextCommands", () => {
       clearRichFormatting(wrapped);
       expect(wrapped.textContent).toBe("First Second");
       wrapped.remove();
+    });
+
+    it("does not insert a space before adjacent punctuation", () => {
+      const el = region("<p>Hello <strong>world</strong>!</p>");
+      clearRichFormatting(el);
+      expect(el.textContent).toBe("Hello world!");
+      el.remove();
+      const bracketed = region("<p>(<em>see</em> note)</p>");
+      clearRichFormatting(bracketed);
+      expect(bracketed.textContent).toBe("(see note)");
+      bracketed.remove();
     });
   });
 });

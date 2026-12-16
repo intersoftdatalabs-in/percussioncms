@@ -109,6 +109,21 @@ async function installAssemblyRoutes(page, options) {
   await page.route("**/rest/editor/items/**/checkout", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
+  // Incidental workflow chrome: the spec exercises the rich-text toolbar, so
+  // keep item 42's transitions hermetic instead of depending on a live item.
+  await page.route("**/services/itemmanagement/workflow/getTransitions/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ItemStateTransition: {
+          itemId: "42",
+          stateName: "Draft",
+          transitionTriggers: ["Submit"],
+        },
+      }),
+    }),
+  );
   await page.route("**/itemmanagement/item/fields/**", async (route) => {
     if (route.request().method() === "PUT") {
       puts.push(route.request().postData() || "");
