@@ -214,12 +214,16 @@ test.describe("React Content Editor schema fidelity", () => {
       expect(wired.secret_token).toBe("s3cr3t");
       expect(wired.second).toBe("filled");
 
-      // Browse opens the Content Picker; close returns to the form.
+      // Browse opens the Content Picker; close returns to the form and
+      // restores focus to the Browse button that opened it (#8324).
       await page.locator('[data-testid="editor-link-browse-target"]').click();
       const picker = page.locator('[data-testid="tiptap-content-picker-target"]');
       await expect(picker).toBeVisible({ timeout: 20_000 });
       await page.locator('[data-testid="tiptap-content-picker-close-target"]').click();
       await expect(picker).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="editor-link-browse-target"]'),
+      ).toBeFocused();
 
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
