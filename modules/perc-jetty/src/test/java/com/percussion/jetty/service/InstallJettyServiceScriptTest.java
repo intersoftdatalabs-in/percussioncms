@@ -27,13 +27,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * GH-962: installer script contracts (systemd preferred, init.d fallback, no dual-register).
+ * GH-962 / GH-1976: installer script contracts (systemd-only, no dual-register).
  *
  * <p>Structural tests that verify the shipped {@code install-jetty-service.sh} honors the
- * systemd-first contract: when systemd is available the installer registers a native unit and skips
- * SysV / chkconfig registration; the {@code --initd} flag forces the legacy path. The uninstall
- * path tracks which registration mechanism was used so cleanup is symmetric with install. Tests are
- * read-only on the script source; they do not actually install or uninstall services.
+ * systemd-only contract: the installer registers a native unit, skips SysV / chkconfig
+ * registration, rejects the removed {@code --initd} flag, and migrates a legacy init.d-only
+ * install on install. The uninstall path tracks which registration mechanism was used so
+ * cleanup is symmetric with install. Tests are read-only on the script source; they do not
+ * actually install or uninstall services.
  */
 class InstallJettyServiceScriptTest {
 
@@ -70,8 +71,8 @@ class InstallJettyServiceScriptTest {
 
   @Test
   void script_skipsSysVEnableOnSystemdPath() {
-    // On systemd path we must not call enableSysV / chkconfig on
-    assertTrue(script.contains("enableSysV"), "SysV helper exists for fallback");
+    // GH-1976: SysV boot registration path is removed entirely (systemd-only).
+    assertFalse(script.contains("enableSysV"), "no SysV enable path (GH-1976 removed)");
     assertTrue(script.contains("use_systemd_install"), "selection helper");
     // Ensure systemd branch message documents skipping SysV boot registration
     assertTrue(
@@ -81,9 +82,12 @@ class InstallJettyServiceScriptTest {
   }
 
   @Test
-  void script_supportsInitdForceAndUninstallSystemd() {
-    assertTrue(script.contains("--initd"), "force init.d flag");
+  void script_rejectsInitdFlagAndMigratesLegacyInstall() {
+    assertTrue(script.contains("--initd is removed"), "--initd removed rejection (GH-1976)");
     assertTrue(script.contains("--systemd"), "force systemd flag");
+    assertTrue(script.contains("migrateLegacyInitdInstall"), "legacy init.d-only migration");
+    assertTrue(script.contains("Migrating legacy init.d-only"), "migration log line");
+    assertFalse(script.contains("function enableSysV"), "SysV registration removed");
     assertTrue(script.contains("removeSystemdUnit"), "uninstall systemd unit");
     assertTrue(
         script.contains("disable --now") || script.contains("systemctl disable"), "disable unit");
@@ -115,7 +119,7 @@ class InstallJettyServiceScriptTest {
 
   @Test
   void script_requiresRxJettyTemplateFromDefaultsBin() {
-    // GH-1983: both systemd and --initd paths call installInitScriptAndDefaults, which hard-fails
+    // GH-1983: the systemd path calls installInitScriptAndDefaults, which hard-fails
     // without jetty/defaults/bin/rxjetty.sh (sed ${rxjetty_service} into /etc/init.d/<name>).
     assertTrue(script.contains("installInitScriptAndDefaults"), "shared init helper install");
     assertTrue(

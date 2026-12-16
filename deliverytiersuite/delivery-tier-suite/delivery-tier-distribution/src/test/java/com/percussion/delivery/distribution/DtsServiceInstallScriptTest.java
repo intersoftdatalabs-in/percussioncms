@@ -27,7 +27,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/** GH-962: Production and Staging DTS installers prefer systemd, init.d fallback. */
+/** GH-962 / GH-1976: Production and Staging DTS installers are systemd-only. */
 class DtsServiceInstallScriptTest {
 
   private static final List<Path> SCRIPTS =
@@ -61,10 +61,12 @@ class DtsServiceInstallScriptTest {
   }
 
   @Test
-  void bothScripts_supportInitdForceAndUninstall() {
+  void bothScripts_rejectInitdForce_migrateLegacyAndUninstall() {
     for (String script : List.of(production, staging)) {
-      assertTrue(script.contains("--initd"));
+      assertTrue(script.contains("--initd is removed"), "GH-1976 --initd rejection");
       assertTrue(script.contains("--systemd"));
+      assertTrue(script.contains("migrateLegacyInitdInstall"), "legacy migration (GH-1976)");
+      assertFalse(script.contains("function enableSysV"), "SysV registration removed");
       assertTrue(script.contains("removeSystemdUnit"));
       assertTrue(script.contains("disable --now") || script.contains("systemctl disable"));
     }

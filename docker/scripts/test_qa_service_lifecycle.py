@@ -214,11 +214,37 @@ class ArgvTests(unittest.TestCase):
         self.assertIn("systemd-run", joined)
         self.assertIn("slow-start-elapsed=", joined)
 
-    def test_initd_only_layout_rejects_native_unit(self):
+    def test_legacy_seed_layout_rejects_native_unit(self):
         script = qsl.initd_only_layout_check_exec_argv(CELL, "PercussionCMS")[-1]
         self.assertIn("test ! -e /etc/systemd/system/PercussionCMS.service", script)
         self.assertIn("test -f /etc/init.d/PercussionCMS", script)
         self.assertIn("test -f /etc/default/PercussionCMS", script)
+
+    def test_legacy_seed_writes_helper_default_and_rc_links(self):
+        """GH-1976: seed is a legacy init.d-only layout, no systemd unit."""
+        cases = [
+            ("cms", "PercussionCMS", "jetty legacy",
+             "JETTY_BASE=/opt/Percussion/jetty/base"),
+            ("dts", "PercussionProductionDTS", "catalina legacy",
+             "CATALINA_HOME=/opt/Percussion/Deployment/Server"),
+        ]
+        for product, unit, marker, default in cases:
+            argv = qsl.legacy_seed_exec_argv(CELL, product=product, unit=unit)
+            self.assertEqual(argv[:4], ["docker", "exec", CELL, "bash"])
+            script = argv[-1]
+            self.assertIn(f"cat > /etc/init.d/{unit}", script)
+            self.assertIn(marker, script)
+            self.assertIn(default, script)
+            self.assertIn(f"/etc/rc2.d/S99{unit}", script)
+            self.assertIn(f"/etc/rc0.d/K99{unit}", script)
+            self.assertNotIn("systemctl", script)
+        with self.assertRaises(ValueError):
+            qsl.legacy_seed_exec_argv(CELL, product="cockroach", unit="X")
+
+    def test_initd_flag_argv_uses_removed_flag(self):
+        argv = qsl.service_initd_flag_exec_argv(
+            CELL, product="cms", unit="PercussionCMS")
+        self.assertEqual(argv[-2:], ["install", "--initd"])
 
     def test_rc_boot_link_check_matches_any_priority(self):
         present = qsl.rc_boot_link_check_exec_argv(
@@ -388,7 +414,8 @@ def _green_script() -> Dict[str, tuple]:
         "is-system-running --wait": (0, "running\n"),
         "cell-entrypoint.py": (0, "RESULT:OK STEP:matrix-cell\n"),
         "install --systemd": (0, "Enabled PercussionCMS.service (not started).\n"),
-        "install --initd": (0, "Using classic init.d registration\n"),
+        "install --initd": (1, "--initd is removed (GH-1976): systemd-only\n"),
+        "legacy start helper seed": (0, ""),
         "systemctl enable": (0, ""),
         "is-enabled": (0, "enabled\n"),
         "systemctl show -p TimeoutStartUSec": (0, "30min\n"),
@@ -441,10 +468,9 @@ class LifecycleSequenceTests(unittest.TestCase):
                          "readiness-probe-after-restart",
                          "status", "journalctl",
                          "uninstall", "assert-no-leftovers",
-                         "install-unit-initd", "assert-initd-layout",
-                         "assert-sysv-boot-links", "uninstall-initd",
-                         "assert-no-leftovers-initd",
-                         "migration-systemd-install",
+                         "assert-initd-flag-rejected", "seed-legacy-initd",
+                         "assert-legacy-layout", "assert-legacy-rc-links",
+                         "migration-install",
                          "migration-assert-unit-file",
                          "migration-assert-enabled",
                          "migration-assert-systemd-sysv-sync",
@@ -452,7 +478,7 @@ class LifecycleSequenceTests(unittest.TestCase):
                          "assert-no-leftovers-migration"):
             self.assertIn(expected, names)
         self.assertIn("assert-layout", names)
-        # --initd flag and migration reinstall calls actually issued.
+        # --initd rejection call and migration install actually issued.
         joined_calls = [" ".join(c) for c in fake.calls]
         self.assertTrue(any("install --initd" in j for j in joined_calls))
         self.assertGreaterEqual(
@@ -483,10 +509,9 @@ class LifecycleSequenceTests(unittest.TestCase):
              "readiness-probe-after-restart",
              "status", "journalctl",
              "uninstall", "assert-no-leftovers",
-             "install-unit-initd", "assert-initd-layout",
-             "assert-sysv-boot-links", "uninstall-initd",
-             "assert-no-leftovers-initd",
-             "migration-systemd-install",
+             "assert-initd-flag-rejected", "seed-legacy-initd",
+             "assert-legacy-layout", "assert-legacy-rc-links",
+             "migration-install",
              "migration-assert-unit-file",
              "migration-assert-enabled",
              "migration-assert-systemd-sysv-sync",
@@ -620,12 +645,13 @@ class LifecycleSequenceTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertIn("did not exercise", result.detail)
 
-    def test_initd_install_failure_fails_run(self):
+    def test_initd_flag_accepted_fails_run(self):
+        """GH-1976: installer accepting --initd must fail the lifecycle."""
         script = _green_script()
-        script["install --initd"] = (1, "install --initd failed\n")
+        script["install --initd"] = (0, "Using classic init.d registration\n")
         _fake, result = self._run_with(script)
         self.assertFalse(result.ok)
-        self.assertIn("--initd install failed", result.detail)
+        self.assertIn("must be rejected", result.detail)
 
     def test_readiness_after_restart_failure_fails_run(self):
         """A running-but-broken context after restart must not pass (Codex P2)."""

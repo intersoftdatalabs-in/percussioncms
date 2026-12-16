@@ -47,18 +47,17 @@ Exact wizard screens differ by platform, but the flow is consistent:
 1. **Stop** any previous CMS instance that would bind the same ports or install path.
 2. Run the **CMS installer** (GUI or silent, as documented for that package).
 3. Choose install directory, database connection, ports, and admin credentials.
-4. Complete installation and start the CMS service (Windows service, Linux systemd/init scripts, or the platform service wrapper shipped with the product).
+4. Complete installation and start the CMS service (Windows service or Linux systemd unit).
 5. Optionally install and configure the **DTS** against the same or related environment.
 6. Open the Web UI URL printed by the installer and sign in.
 
-### Linux services (systemd and init.d)
+### Linux services (systemd)
 
-Linux packages still ship **both** a native systemd unit and the classic init.d helpers.
-init.d is **not** deprecated or removed in this release: dual-ship remains the permanent
-policy until operations records a written decision (see GH-962 / #1976). Do not remove the
-init.d path until that decision and a signed-off live install exist.
-The `--initd` flag remains a supported escape hatch on systemd hosts; forcing it prints an
-informational notice only and does not change behavior.
+Linux services are **systemd-only**: init.d is replaced by systemd (written ops decision
+recorded on GH-962 slice 4 / #1976, after the signed-off live install soak). The classic
+`--initd` SysV registration path is removed and is rejected with a clear message; hosts
+without systemd are unsupported. The generated `/etc/init.d/<unit>` file remains only as
+the native unit's `ExecStart`/`ExecStop` start helper.
 
 | Role | Install script (under the install tree) | Default unit name |
 |------|-----------------------------------------|-------------------|
@@ -76,8 +75,7 @@ with SysV service script"), which creates classic SysV rc boot links (for exampl
 `/etc/rc2.d/S01PercussionCMS` and `/etc/rc5.d/S01PercussionCMS`) alongside
 `/etc/systemd/system/multi-user.target.wants/<unit>.service`. At boot the native unit
 wins and no double-start occurs; uninstall removes both the native links and the SysV rc
-links. `--initd` registers only the classic SysV path and does not write a unit file.
-Do not pass `--systemd` and `--initd` together.
+links. `--initd` was removed (GH-1976) and is rejected; run a plain `install` instead.
 
 After a systemd install:
 
@@ -89,8 +87,12 @@ journalctl -u PercussionCMS -n 100 --no-pager
 
 Uninstall with the same script's `uninstall` action. That removes the unit, `/etc/default`
 entry, init.d helper, and SysV links for that service name (including links synced via
-`systemd-sysv-install` on Debian/Ubuntu). To move a host from init.d-only to systemd,
-uninstall first, then install again without `--initd`.
+`systemd-sysv-install` on Debian/Ubuntu). To move a host from a legacy init.d-only install
+to systemd, reinstall is required: run `install` again with the same service name and the
+installer migrates the existing service (stops the legacy service, removes its SysV
+registration, then installs and enables the native unit) when the legacy install belongs
+to the same install tree. If a systemd unit already exists — or the same-named legacy
+service belongs to a different install tree — uninstall first, then install.
 
 The CMS script's on-host notes are `jetty/service/README-systemd.md`. A developer
 user-namespace check (not a substitute for the commands above on a real host) lives in
@@ -99,7 +101,8 @@ automation also provides a real `systemctl`/`journalctl` soak in a systemd-as-PI
 container (`python docker/scripts/perc-devctl.py qa-service-lifecycle --product cms`,
 or `--product dts`) that exercises layout, systemd lifecycle, enable-time SysV rc link
 sync (`systemd-sysv-install`), `TimeoutStartSec=1800` plus a controlled slow start,
-`--initd` only, clean uninstall, and init.d → systemd migration. Bare-metal
+`--initd` rejection, clean uninstall, and seeded legacy init.d-only → systemd migration
+on install. Bare-metal
 SELinux/AppArmor enforcement policy validation remains part of release validation.
 
 ### Docker / evaluation

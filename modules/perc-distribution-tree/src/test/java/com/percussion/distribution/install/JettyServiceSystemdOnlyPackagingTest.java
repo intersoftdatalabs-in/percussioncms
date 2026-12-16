@@ -29,7 +29,8 @@ import java.nio.file.Paths;
 import org.junit.jupiter.api.Test;
 
 /**
- * GH-1978 / GH-962 slice 3: CMS distribution peers for Jetty {@code service/} dual-ship.
+ * GH-1978 / GH-962 slice 3, GH-1976 slice 4: CMS distribution peers for Jetty {@code service/}
+ * systemd-only packaging.
  *
  * <p>{@code installDistributionFiles.xml} copies the entire unpacked perc-jetty tree into {@code
  * jetty/} with no exclude of {@code service/}. {@code install.xml} upgrade overwrite includes all
@@ -37,9 +38,10 @@ import org.junit.jupiter.api.Test;
  * is structural (source Ant/XML contracts) plus an optional staged-assembly check when a prior
  * perc-jetty unpack is present under {@code target/jetty/}.
  *
- * <p>Dual-ship policy: keep init.d until soak; do not remove init.d (issue 1976 deferred).
+ * <p>GH-1976 policy: init.d is REPLACED by systemd (ops decision on #1976); the service assets
+ * above still ship, with {@code --initd} removed from the installer.
  */
-class JettyServiceDualShipPackagingTest {
+class JettyServiceSystemdOnlyPackagingTest {
 
   private static final String[] REQUIRED_SERVICE_RELATIVE = {
     "service/install-jetty-service.sh",
@@ -63,15 +65,15 @@ class JettyServiceDualShipPackagingTest {
             || xml.contains("todir=\"${assembly-directory}/jetty\""),
         "must copy jetty tree to assembly-directory/jetty");
 
-    // No intentional strip of service dual-ship assets
+    // No intentional strip of service systemd-only assets
     assertFalse(
         xml.contains("service/install-jetty-service") && xml.contains("<exclude"),
-        "must not pair service installer with an exclude in a way that drops dual-ship");
+        "must not pair service installer with an exclude in a way that drops service assets");
     assertFalse(
         xml.contains("<exclude name=\"**/service/**\"")
             || xml.contains("<exclude name=\"service/**\"")
             || xml.contains("<exclude name=\"**/install-jetty-service.sh\""),
-        "must not exclude jetty/service dual-ship tree from distribution assembly");
+        "must not exclude jetty/service tree from distribution assembly");
   }
 
   @Test
@@ -92,11 +94,11 @@ class JettyServiceDualShipPackagingTest {
     assertFalse(
         xml.contains("<exclude name=\"jetty/service/**\"")
             || xml.contains("<exclude name=\"**/service/install-jetty-service.sh\""),
-        "must not exclude CMS jetty service dual-ship from install.xml");
+        "must not exclude CMS jetty service assets from install.xml");
   }
 
   @Test
-  void stagedPercJettyUnpack_includesServiceDualShipWhenPresent() throws IOException {
+  void stagedPercJettyUnpack_includesServiceSystemdOnlyWhenPresent() throws IOException {
     Path jettyRoot = Paths.get("target", "jetty");
     if (!Files.isDirectory(jettyRoot)) {
       jettyRoot = Paths.get("modules", "perc-distribution-tree", "target", "jetty");
@@ -120,7 +122,7 @@ class JettyServiceDualShipPackagingTest {
                   + relative
                   + " under "
                   + tree
-                  + " (GH-1978 dual-ship; rebuild perc-jetty then this module)");
+                  + " (GH-1976 systemd-only; rebuild perc-jetty then this module)");
     }
   }
 

@@ -1,19 +1,19 @@
 #!/bin/bash
 # Install or uninstall Percussion Staging DTS as a Linux service.
-# GH-962: prefer native systemd; keep init.d as fallback.
-# GH-1976 (slice 4): init.d deprecation is DEFERRED. Dual-ship is the permanent
-# policy until a signed-off live soak (GH-1989) + written ops decision. --initd and
-# SysV helper generation are retained.
+# GH-962: native systemd unit.
+# GH-1976 (slice 4): REPLACE init.d with systemd (written ops decision recorded
+# on #1976). --initd / SysV boot registration is removed; a legacy init.d-only
+# install is migrated on install. The generated /etc/init.d/<ServiceName> file
+# remains only as the ExecStart/ExecStop start helper for the native unit
+# (no SysV registration).
 #
 # Usage:
-#   DTSStagingService.sh [ServiceName] install [--systemd|--initd]
+#   DTSStagingService.sh [ServiceName] install [--systemd]
 #   DTSStagingService.sh [ServiceName] uninstall
 
 echo "Script To Install Staging DTS Linux Service."
 
 SERVICE_NAME=PercussionStagingDTS
-FORCE_SYSTEMD=false
-FORCE_INITD=false
 PID_BASENAME=PercussionStagingDTS.pid
 RUN_PARENT=/var/run/PercussionStagingService
 CATALINA_MARKER=catalina
@@ -24,7 +24,7 @@ if [ "$(id -u)" != "0" ]; then
 fi
 
 function usage() {
-	echo "Usage: $0 [ Service name default : PercussionStagingDTS ] {install | uninstall} [--systemd | --initd]"
+	echo "Usage: $0 [ Service name default : PercussionStagingDTS ] {install | uninstall} [--systemd]"
 	exit 1
 }
 
@@ -42,8 +42,11 @@ shift || true
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--systemd) FORCE_SYSTEMD=true ;;
-		--initd) FORCE_INITD=true ;;
+		--systemd) ;; # accepted no-op: systemd is required regardless (GH-1976)
+		--initd)
+			echo "--initd is removed (GH-1976): Linux services are systemd-only. Run install without --initd; a legacy init.d-only install is migrated automatically." 1>&2
+			exit 1
+			;;
 		*) usage ;;
 	esac
 	shift
@@ -55,11 +58,6 @@ elif [ "$ACTION" == "install" ]; then
 	uninstall=false
 else
 	usage
-fi
-
-if [ "$FORCE_SYSTEMD" = "true" ] && [ "$FORCE_INITD" = "true" ]; then
-	echo "Cannot combine --systemd and --initd" 1>&2
-	exit 1
 fi
 
 function validate_service_name() {
@@ -96,17 +94,12 @@ function is_systemd_available() {
 }
 
 function use_systemd_install() {
-	if [ "$FORCE_INITD" = "true" ]; then
-		return 1
+	# GH-1976: systemd is the only supported Linux service registration.
+	# Fail closed when systemd is absent (no init.d fallback).
+	if ! is_systemd_available; then
+		echo "systemd is required but not available on this host (GH-1976: init.d install removed; systemd-only)" 1>&2
+		exit 1
 	fi
-	if [ "$FORCE_SYSTEMD" = "true" ]; then
-		if ! is_systemd_available; then
-			echo "systemd required (--systemd) but not available" 1>&2
-			exit 1
-		fi
-		return 0
-	fi
-	is_systemd_available
 }
 
 function abspath() {
@@ -171,6 +164,51 @@ function removeServiceScript() {
 	rm -f "/etc/default/${SERVICE_NAME}"
 	rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
 	rm -rf "${TOMCAT_RUN}"
+}
+
+function migrateLegacyInitdInstall() {
+	# GH-1976 (slice 4): migrate a legacy init.d-only install (helper present,
+	# no systemd unit) to the native unit instead of refusing with
+	# "uninstall first". Ops decision recorded on #1976: REPLACE init.d with
+	# systemd; reinstall required; the installer migrates the existing
+	# service. Stops the legacy service, removes its SysV boot registration
+	# and files, then the normal install path regenerates the helper (kept
+	# for ExecStart), defaults, and the native unit. A pre-existing systemd
+	# unit is NOT migrated here - the caller keeps the uninstall-first
+	# refusal for that case.
+	local helper="/etc/init.d/${SERVICE_NAME}"
+	if [ ! -f "$helper" ] || [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
+		return 0
+	fi
+	if ! grep -q "${CATALINA_MARKER}" "$helper" 2>/dev/null; then
+		echo "Service ${SERVICE_NAME} already installed in ${helper} but it is not a Percussion DTS service. Remove it first." 1>&2
+		exit 1
+	fi
+	# Ownership: only migrate a legacy install belonging to this install
+	# tree (same CATALINA_HOME). A same-named service from another tree on
+	# a co-hosted host keeps the historical uninstall-first refusal.
+	local legacy_catalina_home=""
+	if [ -f "/etc/default/${SERVICE_NAME}" ]; then
+		legacy_catalina_home=$(bash -c "source \"/etc/default/${SERVICE_NAME}\" >/dev/null 2>&1; echo \${CATALINA_HOME}" 2>/dev/null || true)
+	fi
+	if [ -n "$legacy_catalina_home" ] && [ "$legacy_catalina_home" != "$CATALINA_HOME" ]; then
+		echo "Legacy service ${SERVICE_NAME} belongs to a different install tree (CATALINA_HOME=${legacy_catalina_home} != ${CATALINA_HOME}). Uninstall it first." 1>&2
+		exit 1
+	fi
+	echo "Migrating legacy init.d-only service ${SERVICE_NAME} to systemd (GH-1976, CATALINA_HOME=${legacy_catalina_home:-unknown})..."
+	if ${serviceCmd} status 2>/dev/null | grep -qi running; then
+		echo "Legacy service still running, stopping...."
+		if ! ${serviceCmd} stop; then
+			echo "Failed to stop legacy service ${SERVICE_NAME}; refusing migration." 1>&2
+			exit 1
+		fi
+		if ${serviceCmd} status 2>/dev/null | grep -qi running; then
+			echo "Legacy service ${SERVICE_NAME} still running after stop; refusing migration." 1>&2
+			exit 1
+		fi
+	fi
+	removeServiceFromStartup "${SERVICE_NAME}"
+	rm -f "$helper" "/etc/default/${SERVICE_NAME}" "${TOMCAT_RUN}/${PID_BASENAME}"
 }
 
 function prependLsbHeader() {
@@ -255,20 +293,6 @@ function installSystemdUnit() {
 	echo "Enabled ${SERVICE_NAME}.service (not started). Start with: systemctl start ${SERVICE_NAME}"
 }
 
-function enableSysV() {
-	if command -v chkconfig >/dev/null 2>&1; then
-		chkconfig "${SERVICE_NAME}" off >/dev/null 2>&1 || true
-		chkconfig "${SERVICE_NAME}" on
-	elif command -v update-rc.d >/dev/null 2>&1; then
-		update-rc.d "${SERVICE_NAME}" defaults
-	elif [ -d "/etc/rc2.d" ]; then
-		ln "/etc/init.d/${SERVICE_NAME}" "/etc/rc2.d/S99${SERVICE_NAME}"
-		ln "/etc/init.d/${SERVICE_NAME}" "/etc/rc0.d/K99${SERVICE_NAME}"
-	else
-		echo "Cannot register SysV service for boot; start manually via /etc/init.d/${SERVICE_NAME}"
-	fi
-}
-
 distVersion=$(cat /proc/version 2>&1 || true)
 # Service script is installed at <SurfaceRoot>/Deployment/Server/ where
 # SurfaceRoot is either <InstallRoot> (staging-only) or <InstallRoot>/Staging.
@@ -288,10 +312,18 @@ else
 fi
 
 if [ "$uninstall" != "true" ]; then
-	if [ -f "/etc/init.d/${SERVICE_NAME}" ] || [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
-		echo "Service ${SERVICE_NAME} already installed. Uninstall first."
+	# GH-1976 fail-closed: require systemd BEFORE any mutation (legacy
+	# migration, helper/defaults writes, tree chown) so a non-systemd host
+	# keeps a working legacy service untouched instead of aborting midway.
+	use_systemd_install
+
+	if [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
+		echo "Service ${SERVICE_NAME} already installed (systemd unit present). Uninstall first."
 		exit 1
 	fi
+	# GH-1976: a legacy init.d-only install (helper, no unit) is migrated
+	# in place instead of requiring a manual uninstall first.
+	migrateLegacyInitdInstall
 
 	checkForDTSService
 	if [ -n "${currentService}" ]; then
@@ -347,19 +379,6 @@ if [ "$uninstall" != "true" ]; then
 		echo "  Logs:   journalctl -u ${SERVICE_NAME} -n 100 --no-pager"
 		echo "  Also:   ${CATALINA_HOME}/logs/"
 		echo "  TimeoutStartSec=1800 — override: systemctl edit ${SERVICE_NAME}"
-		echo "********"
-	else
-		if [ "$FORCE_INITD" = "true" ] && is_systemd_available; then
-			echo "NOTE: --initd requested on a systemd-capable host. init.d remains fully"
-			echo "      supported (dual-ship policy); deprecation is deferred pending soak"
-			echo "      sign-off (GH-1989) and an operations decision (GH-962 / #1976)."
-			echo "      See README-systemd.md \"Deprecation status\"."
-		fi
-		echo "Using classic init.d registration"
-		enableSysV
-		echo "********"
-		echo "  Start: ${serviceCmd} start"
-		echo "  Stop:  ${serviceCmd} stop"
 		echo "********"
 	fi
 else

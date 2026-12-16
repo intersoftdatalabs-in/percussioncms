@@ -39,7 +39,7 @@ import org.junit.jupiter.api.condition.OS;
 class DtsLinuxServiceNamespaceSoakTest {
 
   @Test
-  void productionDts_systemdInitdUninstallAndMigration() throws Exception {
+  void productionDts_systemdUninstallLegacyMigrationAndInitdRejection() throws Exception {
     assumeTrue(new ProcessBuilder("unshare", "--help").start().waitFor() == 0, "unshare missing");
     Path repo = repoRoot();
     Path work = Files.createTempDirectory(Files.createDirectories(Path.of("target")), "dts-soak-");
@@ -86,7 +86,15 @@ class DtsLinuxServiceNamespaceSoakTest {
       String unit = read(evidence.resolve("dts-systemd.unit"));
       assertTrue(unit.contains("TimeoutStartSec=1800"), unit);
       assertTrue(unit.contains("StandardOutput=journal"), unit);
-      assertTrue(read(evidence.resolve("dts-initd-chkconfig.log")).contains("PercussionProductionDTS on"));
+      assertTrue(
+          read(evidence.resolve("dts-migration-chkconfig.log"))
+              .contains("PercussionProductionDTS off"));
+      assertTrue(
+          read(evidence.resolve("dts-initd-rejected.log")).contains("--initd is removed"));
+      assertTrue(
+          read(evidence.resolve("dts-nosystemd.log")).contains("systemd is required"));
+      assertTrue(
+          read(evidence.resolve("dts-wrongtree.log")).contains("different install tree"));
     } finally {
       deleteTree(work);
     }

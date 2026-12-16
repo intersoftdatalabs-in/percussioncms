@@ -177,25 +177,61 @@ run_cms() {
 
     : > "$SYSLOG"
     : > "$CHKLOG"
-    printf 'root\n' | bash "$script" "$name" install --initd || fail "cms --initd install"
+    printf 'root\n' | bash "$script" "$name" install --initd > "$EVIDENCE/cms-initd-rejected.log" 2>&1 && fail "cms --initd must be rejected (GH-1976 systemd-only)"
+    grep -q -- "--initd is removed" "$EVIDENCE/cms-initd-rejected.log" || fail "cms --initd rejection message missing"
     [ ! -f "/etc/systemd/system/${name}.service" ] || fail "cms --initd wrote a unit"
-    [ -f "/etc/init.d/${name}" ] || fail "cms --initd missing helper"
-    grep -q "${name} on" "$CHKLOG" || fail "cms --initd did not chkconfig on"
-    if grep -q 'enable ' "$SYSLOG"; then
-        fail "cms --initd enabled a systemd unit"
-    fi
-    cp "$CHKLOG" "$EVIDENCE/cms-initd-chkconfig.log"
+    [ ! -f "/etc/init.d/${name}" ] || fail "cms --initd wrote a helper"
 
-    bash "$script" "$name" uninstall || fail "cms --initd uninstall"
-    if leftovers "$name"; then
-        fail "cms initd uninstall leftovers"
-    fi
+    # GH-1976: seed a legacy init.d-only install (helper + SysV rc links, no
+    # systemd unit), then a plain install must migrate it to the native unit.
+    cat > "/etc/init.d/${name}" <<'EOF'
+#!/bin/bash
+# jetty legacy start helper seed (GH-1976 migration soak)
+case "$1" in
+    status) echo "Jetty not running"; exit 3 ;;
+    *) exit 0 ;;
+esac
+EOF
+    chmod 755 "/etc/init.d/${name}" || fail "cms legacy seed chmod"
+    printf 'JETTY_BASE=%s/jetty/base\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+    ln -s "../init.d/${name}" "/etc/rc2.d/S99${name}"
+    ln -s "../init.d/${name}" "/etc/rc0.d/K99${name}"
+    chkconfig "${name}" on || fail "cms legacy seed chkconfig on"
+    [ ! -f "/etc/systemd/system/${name}.service" ] || fail "cms legacy seed wrote a unit"
 
-    : > "$SYSLOG"
+    # GH-1976 fail-closed: without systemd the install must abort BEFORE
+    # touching the legacy install (helper/defaults/rc links survive).
+    rmdir /run/systemd/system || fail "cms cannot stage no-systemd leg"
+    printf 'root\n' | bash "$script" "$name" install > "$EVIDENCE/cms-nosystemd.log" 2>&1 && fail "cms install without systemd must fail closed (GH-1976)"
+    grep -q "systemd is required" "$EVIDENCE/cms-nosystemd.log" || fail "cms no-systemd rejection message missing"
+    [ -f "/etc/init.d/${name}" ] || fail "cms fail-closed install removed legacy helper"
+    [ -f "/etc/default/${name}" ] || fail "cms fail-closed install removed legacy defaults"
+    [ -e "/etc/rc2.d/S99${name}" ] || fail "cms fail-closed install removed legacy rc links"
+    [ ! -f "/etc/systemd/system/${name}.service" ] || fail "cms fail-closed install wrote a unit"
+    mkdir -p /run/systemd/system || fail "cms cannot restore systemd dir"
+
+    # GH-1976 ownership: a same-named legacy service from a different
+    # install tree must be refused untouched (uninstall-first), not taken over.
+    printf 'JETTY_BASE=/some/other/tree/jetty/base\n' > "/etc/default/${name}"
+    printf 'root\n' | bash "$script" "$name" install > "$EVIDENCE/cms-wrongtree.log" 2>&1 && fail "cms wrong-tree legacy install must be refused (GH-1976)"
+    grep -q "different install tree" "$EVIDENCE/cms-wrongtree.log" || fail "cms wrong-tree refusal message missing"
+    [ -f "/etc/init.d/${name}" ] || fail "cms wrong-tree refusal removed legacy helper"
+    [ -f "/etc/default/${name}" ] || fail "cms wrong-tree refusal removed legacy defaults"
+    [ -e "/etc/rc2.d/S99${name}" ] || fail "cms wrong-tree refusal removed legacy rc links"
+    [ ! -f "/etc/systemd/system/${name}.service" ] || fail "cms wrong-tree refusal wrote a unit"
+    printf 'JETTY_BASE=%s/jetty/base\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+
     : > "$CHKLOG"
-    printf 'root\n' | bash "$script" "$name" install || fail "cms migration reinstall"
+    printf 'root\n' | bash "$script" "$name" install > "$EVIDENCE/cms-migration.log" 2>&1 || fail "cms legacy migration install"
+    grep -q "Migrating legacy init.d-only" "$EVIDENCE/cms-migration.log" || fail "cms migration did not run"
     [ -f "/etc/systemd/system/${name}.service" ] || fail "cms migration unit missing"
     grep -q 'TimeoutStartSec=1800' "/etc/systemd/system/${name}.service" || fail "cms migration timeout"
+    [ -L "/etc/systemd/system/multi-user.target.wants/${name}.service" ] || fail "cms migration not enabled"
+    grep -q "${name} off" "$CHKLOG" || fail "cms migration did not chkconfig off"
+    [ ! -e "/etc/rc2.d/S99${name}" ] || fail "cms migration left rc2 link"
+    [ ! -e "/etc/rc0.d/K99${name}" ] || fail "cms migration left rc0 link"
+    cp "$CHKLOG" "$EVIDENCE/cms-migration-chkconfig.log"
+
     bash "$script" "$name" uninstall || fail "cms migration uninstall"
     if leftovers "$name"; then
         fail "cms migration leftovers"
@@ -230,19 +266,60 @@ run_dts() {
 
     : > "$SYSLOG"
     : > "$CHKLOG"
-    bash "$script" "$name" install --initd || fail "dts --initd install"
+    bash "$script" "$name" install --initd > "$EVIDENCE/dts-initd-rejected.log" 2>&1 && fail "dts --initd must be rejected (GH-1976 systemd-only)"
+    grep -q -- "--initd is removed" "$EVIDENCE/dts-initd-rejected.log" || fail "dts --initd rejection message missing"
     [ ! -f "/etc/systemd/system/${name}.service" ] || fail "dts --initd wrote a unit"
-    [ -f "/etc/init.d/${name}" ] || fail "dts --initd missing helper"
-    grep -q "${name} on" "$CHKLOG" || fail "dts --initd did not chkconfig on"
-    cp "$CHKLOG" "$EVIDENCE/dts-initd-chkconfig.log"
+    [ ! -f "/etc/init.d/${name}" ] || fail "dts --initd wrote a helper"
 
-    bash "$script" "$name" uninstall || fail "dts --initd uninstall"
-    if leftovers "$name"; then
-        fail "dts initd uninstall leftovers"
-    fi
+    # GH-1976: seed a legacy init.d-only install (helper + SysV rc links, no
+    # systemd unit), then a plain install must migrate it to the native unit.
+    cat > "/etc/init.d/${name}" <<'EOF'
+#!/bin/bash
+# catalina legacy start helper seed (GH-1976 migration soak)
+case "$1" in
+    status) echo "stopped"; exit 3 ;;
+    *) exit 0 ;;
+esac
+EOF
+    chmod 755 "/etc/init.d/${name}" || fail "dts legacy seed chmod"
+    printf 'CATALINA_HOME=%s/Deployment/Server\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+    ln -s "../init.d/${name}" "/etc/rc2.d/S99${name}"
+    ln -s "../init.d/${name}" "/etc/rc0.d/K99${name}"
+    chkconfig "${name}" on || fail "dts legacy seed chkconfig on"
+    [ ! -f "/etc/systemd/system/${name}.service" ] || fail "dts legacy seed wrote a unit"
 
-    bash "$script" "$name" install || fail "dts migration reinstall"
+    # GH-1976 fail-closed: without systemd the install must abort BEFORE
+    # touching the legacy install (helper/defaults/rc links survive).
+    rmdir /run/systemd/system || fail "dts cannot stage no-systemd leg"
+    bash "$script" "$name" install > "$EVIDENCE/dts-nosystemd.log" 2>&1 && fail "dts install without systemd must fail closed (GH-1976)"
+    grep -q "systemd is required" "$EVIDENCE/dts-nosystemd.log" || fail "dts no-systemd rejection message missing"
+    [ -f "/etc/init.d/${name}" ] || fail "dts fail-closed install removed legacy helper"
+    [ -f "/etc/default/${name}" ] || fail "dts fail-closed install removed legacy defaults"
+    [ -e "/etc/rc2.d/S99${name}" ] || fail "dts fail-closed install removed legacy rc links"
+    [ ! -f "/etc/systemd/system/${name}.service" ] || fail "dts fail-closed install wrote a unit"
+    mkdir -p /run/systemd/system || fail "dts cannot restore systemd dir"
+
+    # GH-1976 ownership: a same-named legacy service from a different
+    # install tree must be refused untouched (uninstall-first), not taken over.
+    printf 'CATALINA_HOME=/some/other/tree/Deployment/Server\n' > "/etc/default/${name}"
+    bash "$script" "$name" install > "$EVIDENCE/dts-wrongtree.log" 2>&1 && fail "dts wrong-tree legacy install must be refused (GH-1976)"
+    grep -q "different install tree" "$EVIDENCE/dts-wrongtree.log" || fail "dts wrong-tree refusal message missing"
+    [ -f "/etc/init.d/${name}" ] || fail "dts wrong-tree refusal removed legacy helper"
+    [ -f "/etc/default/${name}" ] || fail "dts wrong-tree refusal removed legacy defaults"
+    [ -e "/etc/rc2.d/S99${name}" ] || fail "dts wrong-tree refusal removed legacy rc links"
+    [ ! -f "/etc/systemd/system/${name}.service" ] || fail "dts wrong-tree refusal wrote a unit"
+    printf 'CATALINA_HOME=%s/Deployment/Server\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+
+    : > "$CHKLOG"
+    bash "$script" "$name" install > "$EVIDENCE/dts-migration.log" 2>&1 || fail "dts legacy migration install"
+    grep -q "Migrating legacy init.d-only" "$EVIDENCE/dts-migration.log" || fail "dts migration did not run"
     [ -f "/etc/systemd/system/${name}.service" ] || fail "dts migration unit missing"
+    [ -L "/etc/systemd/system/multi-user.target.wants/${name}.service" ] || fail "dts migration not enabled"
+    grep -q "${name} off" "$CHKLOG" || fail "dts migration did not chkconfig off"
+    [ ! -e "/etc/rc2.d/S99${name}" ] || fail "dts migration left rc2 link"
+    [ ! -e "/etc/rc0.d/K99${name}" ] || fail "dts migration left rc0 link"
+    cp "$CHKLOG" "$EVIDENCE/dts-migration-chkconfig.log"
+
     bash "$script" "$name" uninstall || fail "dts migration uninstall"
     if leftovers "$name"; then
         fail "dts migration leftovers"

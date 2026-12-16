@@ -4246,8 +4246,9 @@ def cmd_qa_service_lifecycle(
     path, verifies the GH-1989 shipped layout, installs the native units
     (``install --systemd``), drives ``systemctl enable/start/stop/restart/
     status`` + ``journalctl`` assertions, verifies ``TimeoutStartSec=1800``
-    plus a controlled slow start, then exercises ``--initd`` only and
-    init.d → systemd migration, uninstalls each path with no-leftover checks,
+    plus a controlled slow start, then exercises ``--initd`` rejection
+    (GH-1976 systemd-only) and seeded legacy init.d-only → systemd migration
+    on install, uninstalls each path with no-leftover checks,
     and removes the cell (unless ``--keep``). Host systemd is never touched:
     every service-manager invocation is ``docker exec <cell>`` against a
     ``perc-matrix-*-systemd`` container name.
@@ -4335,8 +4336,8 @@ def _qa_service_lifecycle_dry_run(ctx: _QaServiceLifecycleContext, qsl) -> int:
         f.write(
             "lifecycle=install(--no-start) layout-check install-unit(--systemd) "
             "enable/start/stop/restart/status timeout+slow-start journalctl "
-            "uninstall leftover-check initd-only+uninstall "
-            "systemd-migration+uninstall\n"
+            "uninstall leftover-check initd-flag-rejected "
+            "legacy-seed-migration+uninstall\n"
         )
     print(f"QA_CONTAINER:{ctx.container}")
     print(f"QA_DETAIL:product={ctx.product} unit={qsl.unit_for(ctx.product)}")

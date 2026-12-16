@@ -1,19 +1,18 @@
 #!/bin/bash
 # Install or uninstall Percussion CMS Jetty as a Linux service.
-# GH-962: prefer native systemd unit; keep init.d as fallback.
-# GH-1976 (slice 4): init.d deprecation is DEFERRED. Dual-ship is the permanent
-# policy until a signed-off live soak (GH-1989) + written ops decision. --initd and
-# SysV helper generation are retained; forcing --initd on a systemd host prints an
-# informational notice only.
+# GH-962: native systemd unit.
+# GH-1976 (slice 4): REPLACE init.d with systemd (written ops decision recorded
+# on #1976). --initd / SysV boot registration is removed; a legacy init.d-only
+# install is migrated to the native unit on install. The generated
+# /etc/init.d/<ServiceName> file remains only as the ExecStart/ExecStop start
+# helper for the native unit (no SysV registration).
 #
 # Usage:
-#   install-jetty-service.sh [ServiceName] install [--systemd|--initd]
+#   install-jetty-service.sh [ServiceName] install [--systemd]
 #   install-jetty-service.sh [ServiceName] uninstall
 #   install-jetty-service.sh [ServiceName] cleanupJBoss
 
 SERVICE_NAME=PercussionCMS
-FORCE_SYSTEMD=false
-FORCE_INITD=false
 
 if [ "$(id -u)" != "0" ]; then
     echo "This script must be run with sudo or as root" 1>&2
@@ -21,9 +20,9 @@ if [ "$(id -u)" != "0" ]; then
 fi
 
 function usage() {
-    echo "Usage: $0 [ service name default : PercussionCMS ] {install | uninstall | cleanupJBoss } [--systemd | --initd]"
+    echo "Usage: $0 [ service name default : PercussionCMS ] {install | uninstall | cleanupJBoss } [--systemd]"
     echo "  --systemd  Require systemd (fail if not available)"
-    echo "  --initd    Force classic SysV/init.d registration (no native unit)"
+    echo "  --initd    Removed (GH-1976): Linux services are systemd-only; a legacy init.d-only install is migrated on install"
     exit 1
 }
 
@@ -42,8 +41,11 @@ shift || true
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --systemd) FORCE_SYSTEMD=true ;;
-        --initd) FORCE_INITD=true ;;
+        --systemd) ;; # accepted no-op: systemd is required regardless (GH-1976)
+        --initd)
+            echo "--initd is removed (GH-1976): Linux services are systemd-only. Run install without --initd; a legacy init.d-only install is migrated automatically." 1>&2
+            exit 1
+            ;;
         *) usage ;;
     esac
     shift
@@ -58,11 +60,6 @@ elif [ "$ACTION" == "cleanupJBoss" ]; then
     uninstall=false
 else
     usage
-fi
-
-if [ "$FORCE_SYSTEMD" = "true" ] && [ "$FORCE_INITD" = "true" ]; then
-    echo "Cannot combine --systemd and --initd" 1>&2
-    exit 1
 fi
 
 # Service names are substituted into unit files; restrict to safe identifier chars.
@@ -109,17 +106,12 @@ function is_systemd_available() {
 }
 
 function use_systemd_install() {
-    if [ "$FORCE_INITD" = "true" ]; then
-        return 1
+    # GH-1976: systemd is the only supported Linux service registration.
+    # Fail closed when systemd is absent (no init.d fallback).
+    if ! is_systemd_available; then
+        echo "systemd is required but not available on this host (GH-1976: init.d install removed; systemd-only)" 1>&2
+        exit 1
     fi
-    if [ "$FORCE_SYSTEMD" = "true" ]; then
-        if ! is_systemd_available; then
-            echo "systemd required (--systemd) but not available on this host" 1>&2
-            exit 1
-        fi
-        return 0
-    fi
-    is_systemd_available
 }
 
 function checkForJettyService() {
@@ -206,6 +198,51 @@ function removeServiceScript() {
     rm -f "$JETTY_BASE/${SERVICE_NAME}.state"
 }
 
+function migrateLegacyInitdInstall() {
+    # GH-1976 (slice 4): migrate a legacy init.d-only install (start helper
+    # present, no systemd unit) to the native unit instead of refusing with
+    # "uninstall first". Ops decision recorded on #1976: REPLACE init.d with
+    # systemd; reinstall required; the installer migrates the existing
+    # service. Stops the legacy service, removes its SysV boot registration
+    # and files, then the normal install path regenerates the helper (kept
+    # for ExecStart), defaults, and the native unit. A pre-existing systemd
+    # unit is NOT migrated here — the caller keeps the uninstall-first
+    # refusal for that case.
+    local helper="/etc/init.d/${SERVICE_NAME}"
+    if [ ! -f "$helper" ] || [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
+        return 0
+    fi
+    if ! grep -q "jetty" "$helper" 2>/dev/null; then
+        echo "Service ${SERVICE_NAME} already installed in ${helper} but it is not a Percussion Jetty service. Remove it first." 1>&2
+        exit 1
+    fi
+    # Ownership: only migrate a legacy install belonging to this install
+    # tree (same JETTY_BASE). A same-named service from another tree on a
+    # co-hosted host keeps the historical uninstall-first refusal.
+    local legacy_base=""
+    if [ -f "/etc/default/${SERVICE_NAME}" ]; then
+        legacy_base=$(bash -c "source \"/etc/default/${SERVICE_NAME}\" >/dev/null 2>&1; echo \${JETTY_BASE}" 2>/dev/null || true)
+    fi
+    if [ -n "$legacy_base" ] && [ "$legacy_base" != "$JETTY_BASE" ]; then
+        echo "Legacy service ${SERVICE_NAME} belongs to a different install tree (JETTY_BASE=${legacy_base} != ${JETTY_BASE}). Uninstall it first." 1>&2
+        exit 1
+    fi
+    echo "Migrating legacy init.d-only service ${SERVICE_NAME} to systemd (GH-1976, JETTY_BASE=${legacy_base:-unknown})..."
+    if ${serviceCmd} status 2>/dev/null | grep -q "Jetty running"; then
+        echo "Legacy service still running, shutting down...."
+        if ! ${serviceCmd} stop; then
+            echo "Failed to stop legacy service ${SERVICE_NAME}; refusing migration." 1>&2
+            exit 1
+        fi
+        if ${serviceCmd} status 2>/dev/null | grep -q "Jetty running"; then
+            echo "Legacy service ${SERVICE_NAME} still running after stop; refusing migration." 1>&2
+            exit 1
+        fi
+    fi
+    removeServiceFromStartup "${SERVICE_NAME}"
+    rm -f "$helper" "/etc/default/${SERVICE_NAME}" "${JETTY_RUN}/rxjetty.pid" "${JETTY_BASE}/${SERVICE_NAME}.state"
+}
+
 function installInitScriptAndDefaults() {
     echo "setting up pid folder ${JETTY_RUN} ownership user=${RX_USER} group=${RX_GROUP}"
     mkdir -p "${JETTY_RUN}"
@@ -267,25 +304,6 @@ function installSystemdUnit() {
     echo "Enabled ${SERVICE_NAME}.service (not started). Start with: systemctl start ${SERVICE_NAME}"
 }
 
-function enableSysV() {
-    echo "Registering SysV/init.d service for boot"
-    if command -v chkconfig >/dev/null 2>&1; then
-        echo "Using 'chkconfig ${SERVICE_NAME} on'"
-        chkconfig "${SERVICE_NAME}" off > /dev/null 2>&1 || true
-        chkconfig "${SERVICE_NAME}" on
-    elif command -v update-rc.d >/dev/null 2>&1; then
-        echo "using 'update-rc.d ${SERVICE_NAME} defaults'"
-        update-rc.d "${SERVICE_NAME}" defaults
-    elif [ -d "/etc/rc2.d" ]; then
-        echo "Fall back to symbolic linking into /etc/rcx.d folders"
-        ln "/etc/init.d/${SERVICE_NAME}" "/etc/rc2.d/S99${SERVICE_NAME}"
-        ln "/etc/init.d/${SERVICE_NAME}" "/etc/rc0.d/K99${SERVICE_NAME}"
-    else
-        echo "Cannot find chkconfig or update-rc.d or /etc/rc2.d; start manually via /etc/init.d/${SERVICE_NAME}"
-        echo "${distVersion}"
-    fi
-}
-
 distVersion=$(cat /proc/version 2>&1 || true)
 
 JETTY_ROOT=$(dirname "$(dirname "$(readlink -f "$0")")")
@@ -305,10 +323,22 @@ fi
 
 if [ "$uninstall" != "true" ]; then
     # ----- install -----
-    if [ -f "/etc/init.d/${SERVICE_NAME}" ] || [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
-        echo "Service ${SERVICE_NAME} already installed (init.d and/or systemd unit present). Uninstall first."
+    # GH-1976 fail-closed: require systemd BEFORE any mutation (legacy
+    # migration, helper/defaults writes, tree chown) so a non-systemd host
+    # keeps a working legacy service untouched instead of aborting midway.
+    # cleanupJBoss installs nothing (it only removes legacy JBoss scripts),
+    # so it stays available on non-systemd hosts.
+    if [ "$cleanupJBoss" != "true" ]; then
+        use_systemd_install
+    fi
+
+    if [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
+        echo "Service ${SERVICE_NAME} already installed (systemd unit present). Uninstall first."
         exit 1
     fi
+    # GH-1976: a legacy init.d-only install (helper, no unit) is migrated
+    # in place instead of requiring a manual uninstall first.
+    migrateLegacyInitdInstall
 
     checkForJbossService
     checkForJettyService
@@ -375,20 +405,6 @@ if [ "$uninstall" != "true" ]; then
         echo "  Logs:   journalctl -u ${SERVICE_NAME} -n 100 --no-pager"
         echo "  Also:   ${JETTY_BASE}/logs/ (application Log4j2)"
         echo "  TimeoutStartSec=1800 (30m) — override with: systemctl edit ${SERVICE_NAME}"
-        echo "********"
-    else
-        if [ "$FORCE_INITD" = "true" ] && is_systemd_available; then
-            echo "NOTE: --initd requested on a systemd-capable host. init.d remains fully"
-            echo "      supported (dual-ship policy); deprecation is deferred pending soak"
-            echo "      sign-off (GH-1989) and an operations decision (GH-962 / #1976)."
-            echo "      See README-systemd.md \"Deprecation status\"."
-        fi
-        echo "Using classic init.d registration"
-        enableSysV
-        echo "********"
-        echo "  Start service with '${serviceCmd} start'"
-        echo "  Stop service with '${serviceCmd} stop'"
-        echo "  use '${serviceCmd}' without parameters to check other options"
         echo "********"
     fi
 

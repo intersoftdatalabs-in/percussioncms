@@ -31,17 +31,18 @@ import java.util.zip.ZipFile;
 import org.junit.jupiter.api.Test;
 
 /**
- * GH-1978 / GH-962 slice 3: packaging dual-ship proof for DTS Linux service assets.
+ * GH-1978 / GH-962 slice 3, GH-1976 slice 4: packaging proof for DTS Linux service assets.
  *
  * <p>Proves rootFiles ship Production + Staging service installers, shared unit template, and ops
  * README; that the shipping installer jar embeds them; and that {@code installDts.xml}
  * intentionally excludes role scripts from the install-root bulk copy while co-locating the unit
  * template with the role-specific script under {@code Deployment/Server/}.
  *
- * <p><b>Dual-ship policy:</b> keep init.d until live soak + ops review (do not implement #1976
- * here). Live systemctl soak is residual work on #1978.
+ * <p><b>GH-1976 policy:</b> init.d is REPLACED by systemd (written ops decision on #1976; soak
+ * signed off on #1989). The {@code --initd} SysV registration path is removed; a legacy
+ * init.d-only install migrates on install.
  */
-class DtsLinuxServiceDualShipPackagingTest {
+class DtsLinuxServiceSystemdOnlyPackagingTest {
 
   private static final Path ROOT_FILES = Path.of("src", "main", "rootFiles");
 
@@ -50,10 +51,11 @@ class DtsLinuxServiceDualShipPackagingTest {
   };
 
   @Test
-  void rootFiles_shipDualShipLinuxServiceAssets() {
+  void rootFiles_shipSystemdOnlyLinuxServiceAssets() {
     for (String name : REQUIRED_ROOT_FILES) {
       Path f = ROOT_FILES.resolve(name);
-      assertTrue(Files.isRegularFile(f), () -> "missing dual-ship rootFile " + f.toAbsolutePath());
+      assertTrue(
+          Files.isRegularFile(f), () -> "missing systemd-only rootFile " + f.toAbsolutePath());
     }
     // Windows installers remain (out of dual-ship soak scope but must not vanish)
     assertTrue(Files.isRegularFile(ROOT_FILES.resolve("DTSProductionService.bat")));
@@ -61,11 +63,13 @@ class DtsLinuxServiceDualShipPackagingTest {
   }
 
   @Test
-  void scripts_retainInitdFallback_dualShipPolicy() throws IOException {
+  void scripts_areSystemdOnlyWithLegacyMigration_gh1976Policy() throws IOException {
     for (String name : new String[] {"DTSProductionService.sh", "DTSStagingService.sh"}) {
       String text = Files.readString(ROOT_FILES.resolve(name), StandardCharsets.UTF_8);
-      assertTrue(text.contains("--initd"), name + " must keep --initd until soak");
-      assertTrue(text.contains("enableSysV") || text.contains("/etc/init.d/"), name + " init.d");
+      assertTrue(text.contains("--initd is removed"), name + " must reject --initd (GH-1976)");
+      assertTrue(text.contains("migrateLegacyInitdInstall"), name + " legacy migration");
+      assertFalse(text.contains("function enableSysV"), name + " SysV registration removed");
+      assertTrue(text.contains("/etc/init.d/"), name + " ExecStart helper path");
       assertTrue(text.contains("installSystemdUnit"), name + " systemd unit install");
       assertTrue(
           text.contains("dts-tomcat.service.in"),
@@ -74,15 +78,13 @@ class DtsLinuxServiceDualShipPackagingTest {
   }
 
   @Test
-  void readme_documentsDualShipPolicy() throws IOException {
+  void readme_documentsSystemdOnlyPolicy() throws IOException {
     String text = Files.readString(ROOT_FILES.resolve("README-systemd.md"), StandardCharsets.UTF_8);
     assertTrue(text.contains("--initd") || text.contains("init.d") || text.contains("SysV"));
     assertTrue(
-        text.toLowerCase().contains("dual-ship")
-            || text.contains("keep init.d")
-            || text.contains("until soak")
-            || text.contains("fallback"),
-        "README-systemd.md must state dual-ship / keep-init.d policy");
+        text.toLowerCase().contains("systemd-only") && text.toLowerCase().contains("migrat"),
+        "README-systemd.md must state systemd-only policy and legacy migration");
+    assertFalse(text.contains("permanent policy"), "must not claim dual-ship permanent");
   }
 
   @Test
@@ -128,7 +130,7 @@ class DtsLinuxServiceDualShipPackagingTest {
   }
 
   @Test
-  void shippingJar_embedsDualShipServiceAssetsWhenPresent() {
+  void shippingJar_embedsSystemdOnlyServiceAssetsWhenPresent() {
     Path jar = Path.of("target", "delivery-tier-distribution.jar");
     if (!Files.isRegularFile(jar)) {
       return;
@@ -150,7 +152,7 @@ class DtsLinuxServiceDualShipPackagingTest {
                   + path
                   + " in "
                   + jar
-                  + " (rootFiles dual-ship; GH-1978). Check antrun populate perc distribution"
+                  + " (rootFiles systemd-only; GH-1976). Check antrun populate perc distribution"
                   + " copies src/main/rootFiles.");
     }
   }

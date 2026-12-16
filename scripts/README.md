@@ -18,8 +18,10 @@ Linux-only user+mount namespace exercise of `install-jetty-service.sh` and
 `DTSProductionService.sh` (GH-1989). Mounts private tmpfs trees over `/etc`,
 `/run`, and `/var`, and places fake `systemctl` / `chkconfig` / `service` on
 `PATH`. Proves systemd install (unit `TimeoutStartSec=1800`, enable, no
-chkconfig, no `systemctl start`), `--initd` only, uninstall with no leftover
-unit or SysV links, and init.d → uninstall → systemd reinstall. Refuses host
+chkconfig, no `systemctl start`), `--initd` rejection, fail-closed install
+without systemd (legacy install untouched), seeded legacy init.d-only →
+systemd migration on install, and uninstall with no leftover
+unit or SysV links. Refuses host
 uid 0. This is **not** a customer-host `journalctl` sign-off; the real
 in-container `systemctl`/`journalctl` soak is
 `python docker/scripts/perc-devctl.py qa-service-lifecycle --product cms|dts`

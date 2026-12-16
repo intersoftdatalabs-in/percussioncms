@@ -25,20 +25,21 @@ Run: ../../mvnw -pl modules/perc-jetty clean install -DskipTests
 
 Native systemd install is provided under `src/main/jetty/service/`:
 
-- `install-jetty-service.sh` — prefers systemd when available; `--initd` forces SysV
+- `install-jetty-service.sh` — systemd-only install; `--initd` removed (GH-1976)
 - `percussion-cms.service.in` — unit template (`Type=forking`, `TimeoutStartSec=1800`, journal)
 - `README-systemd.md` — operator install / migrate / journal notes, **dry-run / non-root**
-  limitations (no `--dry-run` flag; install requires root), and migration uninstall→install
+  limitations (no `--dry-run` flag; install requires root), and legacy init.d-only migration
+  on install
 
-**Dual-ship policy:** keep init.d until a live Linux soak signs off. Do not remove
-init.d without ops review (GH-1976 deferred). Packaging guards:
-`src/test/java/com/percussion/jetty/service/ServiceDualShipPackagingTest.java`.
+**Systemd-only policy (GH-1976):** init.d is replaced by systemd (written ops decision on
+#1976; live soak signed off on #1989). Packaging guards:
+`src/test/java/com/percussion/jetty/service/ServiceSystemdOnlyPackagingTest.java`.
 The same `service/` tree is copied into the Jetty assembly and into the CMS
 install layout via `perc-distribution-tree` (whole perc-jetty zip under `jetty/`).
 
 ```bash
 sudo ./install-jetty-service.sh PercussionCMS install
-# flags: --systemd (require) | --initd (force SysV; init.d also remains ExecStart helper)
+# flags: --systemd (require; default behavior). --initd removed (GH-1976).
 sudo systemctl start PercussionCMS
 journalctl -u PercussionCMS -n 50 --no-pager
 ```

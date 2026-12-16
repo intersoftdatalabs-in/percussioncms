@@ -463,10 +463,13 @@ def layout_check_exec_argv(
     return ["docker", "exec", container, "bash", "-lc", checks]
 
 
-def service_initd_install_exec_argv(
+def service_initd_flag_exec_argv(
     container: str, *, product: str, unit: str
 ) -> List[str]:
-    """``docker exec`` argv installing the ``--initd`` only path (GH-1989)."""
+    """``docker exec`` argv running the removed ``--initd`` flag (GH-1976).
+
+    The installer must reject it (systemd-only); callers assert failure.
+    """
     validate_container_name(container)
     return [
         "docker",
@@ -530,7 +533,11 @@ def systemd_sysv_sync_check_exec_argv(container: str, unit: str) -> List[str]:
 
 
 def initd_only_layout_check_exec_argv(container: str, unit: str) -> List[str]:
-    """Assert ``--initd`` registered SysV only (no native unit conflict)."""
+    """Assert the seeded legacy init.d-only layout (no native unit conflict).
+
+    GH-1976: used to assert the seeded legacy layout before migration
+    install (helper + default file present, no systemd unit/link).
+    """
     validate_container_name(container)
     initd = f"/etc/init.d/{unit}"
     default = f"/etc/default/{unit}"
@@ -545,6 +552,46 @@ def initd_only_layout_check_exec_argv(container: str, unit: str) -> List[str]:
         ]
     )
     return ["docker", "exec", container, "bash", "-lc", checks]
+
+
+def legacy_seed_exec_argv(
+    container: str, *, product: str, unit: str
+) -> List[str]:
+    """Seed a legacy init.d-only layout in the container (GH-1976).
+
+    Writes a minimal start-helper stub (CMS marker ``jetty`` / DTS marker
+    ``catalina``) plus a default file and SysV rc links, with no native
+    systemd unit — the shape the pre-GH-1976 ``--initd`` install produced.
+    The next plain installer ``install`` must migrate it to systemd.
+    """
+    validate_container_name(container)
+    if product == "cms":
+        marker = "jetty legacy start helper seed (GH-1976 migration soak)"
+        status_line = 'echo "Jetty not running"; exit 3'
+        default_content = f"JETTY_BASE={CMS_INSTALL_ROOT}/jetty/base"
+    elif product == "dts":
+        marker = "catalina legacy start helper seed (GH-1976 migration soak)"
+        status_line = 'echo "stopped"; exit 3'
+        default_content = f"CATALINA_HOME={CMS_INSTALL_ROOT}/Deployment/Server"
+    else:
+        raise ValueError(f"Unknown product: {product}")
+    helper = f"/etc/init.d/{unit}"
+    script = (
+        "mkdir -p /etc/init.d /etc/default /etc/rc2.d /etc/rc0.d\n"
+        f"cat > {shlex.quote(helper)} <<'EOF'\n"
+        "#!/bin/bash\n"
+        f"# {marker}\n"
+        'case "$1" in\n'
+        f"    status) {status_line} ;;\n"
+        "    *) exit 0 ;;\n"
+        "esac\n"
+        "EOF\n"
+        f"chmod 755 {shlex.quote(helper)}\n"
+        f"printf '%s\\n' {shlex.quote(default_content)} > /etc/default/{unit}\n"
+        f"ln -sfn ../init.d/{unit} /etc/rc2.d/S99{unit}\n"
+        f"ln -sfn ../init.d/{unit} /etc/rc0.d/K99{unit}\n"
+    )
+    return ["docker", "exec", container, "bash", "-lc", script]
 
 
 def systemd_unit_file_check_exec_argv(container: str, unit: str) -> List[str]:
@@ -1424,7 +1471,7 @@ def _phase_uninstall(
     return None
 
 
-def _phase_initd(
+def _phase_legacy_migration(
     run: RunFn,
     container: str,
     *,
@@ -1433,79 +1480,55 @@ def _phase_initd(
     op_timeout: int,
     result: LifecycleResult,
 ) -> Optional[str]:
-    """Lifecycle leg 15: ``--initd``-only install + clean uninstall (GH-1989).
+    """Lifecycle leg 15 (GH-1976): ``--initd`` rejected; seeded legacy
+    init.d-only install migrated to systemd on install + clean uninstall.
 
-    SysV registration only inside the systemd container — no native
-    systemd unit alongside it — then uninstall and leftover check.
+    Seeds a minimal legacy layout (start helper + default file + SysV rc
+    links, no native unit), then a plain installer ``install`` must detect
+    and migrate it: SysV deregistration, native unit rendered/enabled,
+    Debian/Ubuntu systemd-sysv-install sync, uninstall with no leftovers.
     Returns the failure detail, or ``None`` on success.
     """
     step = _run_step(
-        run, "install-unit-initd",
-        service_initd_install_exec_argv(container, product=product, unit=unit),
+        run, "assert-initd-flag-rejected",
+        service_initd_flag_exec_argv(container, product=product, unit=unit),
         timeout=op_timeout, step_input="root\n",
     )
     result.steps.append(step)
-    if step.returncode != 0:
-        return f"--initd install failed: {step.output_tail[-500:]}"
+    if step.returncode == 0:
+        return "--initd install must be rejected (GH-1976 systemd-only)"
     step = _run_step(
-        run, "assert-initd-layout",
+        run, "seed-legacy-initd",
+        legacy_seed_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"legacy init.d seed failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "assert-legacy-layout",
         initd_only_layout_check_exec_argv(container, unit),
         timeout=op_timeout,
     )
     result.steps.append(step)
     if step.returncode != 0:
-        return f"--initd layout/native-unit conflict: {step.output_tail[-500:]}"
+        return f"legacy init.d layout missing: {step.output_tail[-500:]}"
     step = _run_step(
-        run, "assert-sysv-boot-links",
+        run, "assert-legacy-rc-links",
         rc_boot_link_check_exec_argv(container, unit),
         timeout=op_timeout,
     )
     result.steps.append(step)
     if step.returncode != 0:
-        return (f"--initd install created no SysV boot links: "
-                f"{step.output_tail[-500:]}")
+        return f"legacy seed created no SysV boot links: {step.output_tail[-500:]}"
     step = _run_step(
-        run, "uninstall-initd",
-        service_uninstall_exec_argv(container, product=product, unit=unit),
-        timeout=op_timeout, step_input="root\n",
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return f"--initd uninstall failed: {step.output_tail[-500:]}"
-    step = _run_step(
-        run, "assert-no-leftovers-initd",
-        leftover_check_exec_argv(container, unit), timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return (f"leftover units/links after --initd uninstall: "
-                f"{step.output_tail[-500:]}")
-    return None
-
-
-def _phase_migration(
-    run: RunFn,
-    container: str,
-    *,
-    product: str,
-    unit: str,
-    op_timeout: int,
-    result: LifecycleResult,
-) -> Optional[str]:
-    """Lifecycle leg 16: init.d-only → uninstall → systemd reinstall (GH-1989).
-
-    Migration reinstall must render the unit file, enable the unit, and
-    uninstall cleanly with no leftover units/links. Returns the failure
-    detail, or ``None`` on success.
-    """
-    step = _run_step(
-        run, "migration-systemd-install",
+        run, "migration-install",
         service_install_exec_argv(container, product=product, unit=unit),
         timeout=op_timeout, step_input="root\n",
     )
     result.steps.append(step)
     if step.returncode != 0:
-        return f"migration systemd reinstall failed: {step.output_tail[-500:]}"
+        return f"legacy migration install failed: {step.output_tail[-500:]}"
     step = _run_step(run, "migration-assert-unit-file",
                      systemd_unit_file_check_exec_argv(container, unit),
                      timeout=op_timeout)
@@ -1518,7 +1541,7 @@ def _phase_migration(
     result.steps.append(step)
     if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
         return f"migration unit not enabled: {step.output_tail[-500:]}"
-    # Debian/Ubuntu systemd-sysv-install sync on the migration reinstall
+    # Debian/Ubuntu systemd-sysv-install sync on the migrated install
     # (GH-8224): same documented contract as the initial systemd install.
     step = _run_step(
         run, "migration-assert-systemd-sysv-sync",
@@ -1527,7 +1550,7 @@ def _phase_migration(
     )
     result.steps.append(step)
     if step.returncode != 0:
-        return (f"migration systemd reinstall did not sync SysV rc links "
+        return (f"migration install did not sync SysV rc links "
                 f"(systemd-sysv-install): {step.output_tail[-500:]}")
     step = _run_step(
         run, "migration-uninstall",
@@ -1569,8 +1592,8 @@ def run_service_lifecycle(
     property + controlled slow-start check (GH-1989), ``stop`` → inactive,
     ``start`` → active → readiness probe, ``restart`` → active →
     readiness probe, ``status``, ``journalctl`` evidence, uninstall,
-    leftover check, then GH-1989 ``--initd`` only + uninstall clean +
-    init.d → systemd migration reinstall + final uninstall. Every command
+    leftover check, then GH-1976 ``--initd`` rejection + seeded legacy
+    init.d-only → systemd migration on install + final uninstall. Every command
     runs as ``docker exec`` — host systemd is never touched. Step timeouts
     become rc=124 evidence (never raised), so the verdict + teardown always
     run.
@@ -1651,13 +1674,7 @@ def run_service_lifecycle(
     if detail is not None:
         return fail(detail)
 
-    detail = _phase_initd(
-        run, container, product=product, unit=unit,
-        op_timeout=op_timeout, result=result)
-    if detail is not None:
-        return fail(detail)
-
-    detail = _phase_migration(
+    detail = _phase_legacy_migration(
         run, container, product=product, unit=unit,
         op_timeout=op_timeout, result=result)
     if detail is not None:
@@ -1669,7 +1686,7 @@ def run_service_lifecycle(
         f"in {container}; TimeoutStartUSec={timeout_seconds:g}s + controlled "
         f"{slow_start_delay_seconds}s slow start ok; journalctl captured; "
         "layout verified; systemd-sysv-install rc link sync verified; "
-        "--initd only + uninstall clean + init.d→systemd migration green; "
+        "--initd rejected + seeded legacy init.d-only migrated to systemd on install green; "
         "no leftover units/links"
     )
     return result

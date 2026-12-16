@@ -26,4 +26,4 @@ Full operator guide (CMS + DTS coexistence with Log4j2 and `perc-doctor clean-lo
 
 `rxconfig/Installer/logrotate/README.md`
 
-Related: `README-systemd.md` (Linux service dual-ship), `README-windows-service.md`.
+Related: `README-systemd.md` (Linux service, systemd-only since GH-1976), `README-windows-service.md`.
