@@ -309,8 +309,11 @@ public class PSServiceJexlEvaluatorBase extends PSJexlEvaluator implements IPSEx
         }
 
         try {
+            // getExtensionNames(handlerNamePattern, context, interfacePattern,
+            // extensionNamePattern): the context must be passed as argument 2,
+            // not the extension name pattern, or no JEXL extensions match.
             Iterator<PSExtensionRef> extensionRefs = extMgr.getExtensionNames(
-                null, null, IPSJEXL_EXPRESSION, context);
+                null, context, IPSJEXL_EXPRESSION, null);
 
             if (extensionRefs == null || !extensionRefs.hasNext()) {
                 ms_log.debug("No JEXL extensions found for context: {}", context);
