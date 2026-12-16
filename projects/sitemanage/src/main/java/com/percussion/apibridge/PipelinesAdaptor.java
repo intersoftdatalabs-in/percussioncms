@@ -1553,7 +1553,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
    * http(s) or file URL without embedded credentials. Classic {@code PSPageDataTank} loads a
    * DTD/XML schema from the CMS file system or a reachable web location, so hostless HTTP URLs,
    * opaque forms such as {@code http:foo} / {@code file:relative.dtd}, and credentialed URLs are
-   * rejected.
+   * rejected. A {@code file} URL must be local ({@code file:///path} or the RFC 8089
+   * {@code localhost} alias); remote/UNC-style authorities such as
+   * {@code file://server/share/content.dtd} (including registry-based, percent-encoded or
+   * credentialed authorities and the four-slash {@code file:////server/share} form) are rejected
+   * so a future consumer cannot resolve a schema off another host.
    */
   static String requireValidSchemaSource(String source) {
     URI uri;
@@ -1572,11 +1576,31 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         && (uri.getHost() == null || uri.getHost().isBlank())) {
       throw new WebApplicationException("schemaSource must be an absolute http(s) or file URL", 400);
     }
-    if ("file".equals(scheme)
-        && (uri.getPath() == null || uri.getPath().isBlank() || "/".equals(uri.getPath()))) {
-      throw new WebApplicationException("schemaSource must name a file URL path", 400);
+    if ("file".equals(scheme)) {
+      requireLocalFileUrl(uri);
     }
     return uri.toString();
+  }
+
+  /**
+   * Enforce that a {@code file} URL is local: hostless ({@code file:///path}) or the RFC 8089
+   * {@code localhost} alias, with a real path. Inspects the RAW authority because
+   * {@link URI#getHost()} is {@code null} for registry-based authorities (underscores,
+   * percent-encoded or credentialed hosts), and rejects the four-slash UNC form
+   * ({@code file:////server/share}) whose leading {@code //} lives in the path.
+   */
+  private static void requireLocalFileUrl(URI uri) {
+    String authority = uri.getRawAuthority();
+    if (authority != null && !authority.isBlank() && !"localhost".equalsIgnoreCase(authority)) {
+      throw new WebApplicationException("schemaSource must be a local file URL", 400);
+    }
+    String path = uri.getPath();
+    if (path == null || path.isBlank() || "/".equals(path)) {
+      throw new WebApplicationException("schemaSource must name a file URL path", 400);
+    }
+    if (path.replace('\\', '/').startsWith("//")) {
+      throw new WebApplicationException("schemaSource must be a local file URL", 400);
+    }
   }
 
   /** Load native IR for write, importing the classic application (or scaffolding) when absent. */
