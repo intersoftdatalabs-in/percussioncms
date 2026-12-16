@@ -454,7 +454,13 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
     }
     String label =
         StringUtils.isNotBlank(body.getLabel()) ? body.getLabel().trim() : name;
+    List<NamedObjectRef> associatedContentTypes = body.getAssociatedContentTypes();
     try {
+      // Validate property enums/GUIDs and association refs before creating the template.
+      AssemblyPropertyValues props = parseAssemblyProperties(body);
+      if (associatedContentTypes != null) {
+        validateAssociatedContentTypes(associatedContentTypes);
+      }
       IPSAssemblyTemplate t = asmSvc.createTemplate();
       t.setName(name);
       t.setLabel(label);
@@ -462,10 +468,10 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
         t.setDescription(body.getDescription());
       }
       t.setAssembler(assembler);
-      t.setMimeType(
-          StringUtils.isNotBlank(body.getMimeType()) ? body.getMimeType().trim() : "text/html");
+      t.setMimeType("text/html");
       t.setOutputFormat(IPSAssemblyTemplate.OutputFormat.Snippet);
       t.setTemplateType(IPSAssemblyTemplate.TemplateType.Shared);
+      applyAssemblyProperties(t, props, true);
       if (body.getTemplateSource() != null) {
         t.setTemplate(body.getTemplateSource());
       } else {
@@ -478,9 +484,28 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
         t.setSlots(toSlots(body.getSlots()));
       }
       asmSvc.saveTemplate(t);
+      if (associatedContentTypes != null && !associatedContentTypes.isEmpty()) {
+        try {
+          replaceAssociatedContentTypes(t.getGUID(), associatedContentTypes);
+        } catch (RuntimeException assocErr) {
+          // Roll back any content-type links already written, then the saved template so
+          // a failed association write never leaves an orphan that blocks a create retry.
+          rollbackAssociatedContentTypes(t.getGUID(), associatedContentTypes);
+          try {
+            asmSvc.deleteTemplate(t.getGUID());
+          } catch (Exception rollbackErr) {
+            log.error(
+                "Failed to roll back template {} after association save failure: {}",
+                name,
+                rollbackErr.getMessage(),
+                rollbackErr);
+          }
+          throw assocErr;
+        }
+      }
       IPSAssemblyTemplate reloaded = resolveTemplate(name);
       return reloaded != null ? toDetail(reloaded) : toDetail(t);
-    } catch (IllegalArgumentException e) {
+    } catch (IllegalArgumentException | IllegalStateException | WebApplicationException e) {
       throw e;
     } catch (PSAssemblyException e) {
       if (templatePresent(name)) {
@@ -681,6 +706,9 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
 
   private void applyMutableTemplateUpdates(IPSAssemblyTemplate t, TemplateDetail body)
       throws PSAssemblyException {
+    // Validate/parse all property inputs before mutating the loaded template so a
+    // 400 bad enum/GUID leaves every field untouched (same atomicity as associations).
+    AssemblyPropertyValues props = parseAssemblyProperties(body);
     if (body.getLabel() != null) {
       t.setLabel(body.getLabel());
     }
@@ -697,11 +725,191 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
       }
       t.setAssembler(assembler);
     }
+    applyAssemblyProperties(t, props, false);
     if (body.getBindings() != null) {
       t.setBindings(toBindings(body.getBindings()));
     }
     if (body.getSlots() != null) {
       t.setSlots(toSlots(body.getSlots()));
+    }
+  }
+
+  /** Parsed, validated assembly/publishing property inputs for create and update. */
+  private static final class AssemblyPropertyValues {
+    IPSAssemblyTemplate.TemplateType templateType;
+    IPSAssemblyTemplate.OutputFormat outputFormat;
+    IPSAssemblyTemplate.AAType aaType;
+    IPSAssemblyTemplate.PublishWhen publishWhen;
+    IPSAssemblyTemplate.GlobalTemplateUsage globalTemplateUsage;
+    boolean globalTemplateProvided;
+    IPSGuid globalTemplate;
+    boolean mimeTypeProvided;
+    String mimeType;
+    boolean charsetProvided;
+    String charset;
+    boolean locationPrefixProvided;
+    String locationPrefix;
+    boolean locationSuffixProvided;
+    String locationSuffix;
+  }
+
+  /**
+   * Validates and parses the mutable assembly/publishing properties without mutating the target
+   * template. Unknown enum strings, a non-template or unresolvable {@code globalTemplate} GUID,
+   * and blank required enum strings are 400 ({@link IllegalArgumentException}).
+   */
+  private AssemblyPropertyValues parseAssemblyProperties(TemplateDetail body) {
+    AssemblyPropertyValues v = new AssemblyPropertyValues();
+    if (body == null) {
+      return v;
+    }
+    if (body.getTemplateType() != null) {
+      v.templateType =
+          parseEnum(
+              IPSAssemblyTemplate.TemplateType.class, body.getTemplateType(), "templateType");
+    }
+    if (body.getOutputFormat() != null) {
+      v.outputFormat =
+          parseEnum(
+              IPSAssemblyTemplate.OutputFormat.class, body.getOutputFormat(), "outputFormat");
+    }
+    if (body.getAaType() != null) {
+      v.aaType = parseEnum(IPSAssemblyTemplate.AAType.class, body.getAaType(), "aaType");
+    }
+    if (body.getPublishWhen() != null) {
+      v.publishWhen =
+          parseEnum(
+              IPSAssemblyTemplate.PublishWhen.class, body.getPublishWhen(), "publishWhen");
+    }
+    if (body.getGlobalTemplateUsage() != null) {
+      v.globalTemplateUsage =
+          parseEnum(
+              IPSAssemblyTemplate.GlobalTemplateUsage.class,
+              body.getGlobalTemplateUsage(),
+              "globalTemplateUsage");
+    }
+    if (body.getGlobalTemplate() != null) {
+      v.globalTemplateProvided = true;
+      v.globalTemplate = resolveGlobalTemplateGuid(body.getGlobalTemplate());
+    }
+    if (body.getMimeType() != null) {
+      v.mimeTypeProvided = true;
+      v.mimeType = normalizeOptional(body.getMimeType());
+    }
+    if (body.getCharset() != null) {
+      v.charsetProvided = true;
+      v.charset = normalizeOptional(body.getCharset());
+    }
+    if (body.getLocationPrefix() != null) {
+      v.locationPrefixProvided = true;
+      v.locationPrefix = normalizeOptional(body.getLocationPrefix());
+    }
+    if (body.getLocationSuffix() != null) {
+      v.locationSuffixProvided = true;
+      v.locationSuffix = normalizeOptional(body.getLocationSuffix());
+    }
+    return v;
+  }
+
+  private static <E extends Enum<E>> E parseEnum(Class<E> type, String raw, String field) {
+    String value = raw == null ? "" : raw.trim();
+    E[] constants = type.getEnumConstants();
+    for (E candidate : constants) {
+      if (candidate.name().equalsIgnoreCase(value)) {
+        return candidate;
+      }
+    }
+    StringBuilder allowed = new StringBuilder();
+    for (int i = 0; i < constants.length; i++) {
+      if (i > 0) {
+        allowed.append(", ");
+      }
+      allowed.append(constants[i].name());
+    }
+    throw new IllegalArgumentException(field + " must be one of: " + allowed);
+  }
+
+  private static String normalizeOptional(String raw) {
+    String trimmed = raw == null ? "" : raw.trim();
+    return trimmed.isEmpty() ? null : trimmed;
+  }
+
+  /**
+   * Resolve the REST {@code globalTemplate} Guid to a template GUID. An empty Guid ({@code {}} or
+   * blank {@code stringValue} with no uuid) clears the reference. The GUID must be type TEMPLATE
+   * and resolve to an existing template; otherwise 400.
+   */
+  private IPSGuid resolveGlobalTemplateGuid(Guid guid) {
+    if (guid == null) {
+      return null;
+    }
+    String raw = guid.getStringValue();
+    if (StringUtils.isBlank(raw) && guid.getUuid() <= 0) {
+      return null;
+    }
+    IPSGuid parsed;
+    if (StringUtils.isNotBlank(raw)) {
+      try {
+        parsed = new PSGuid(raw.trim());
+      } catch (RuntimeException e) {
+        throw new IllegalArgumentException("globalTemplate invalid guid", e);
+      }
+    } else {
+      int type = guid.getType() > 0 ? guid.getType() : PSTypeEnum.TEMPLATE.getOrdinal();
+      if (type != PSTypeEnum.TEMPLATE.getOrdinal()) {
+        throw new IllegalArgumentException("globalTemplate must be a template GUID");
+      }
+      parsed = new PSGuid(guid.getHostId(), PSTypeEnum.TEMPLATE, guid.getUuid());
+    }
+    if (parsed.getType() != PSTypeEnum.TEMPLATE.getOrdinal()) {
+      throw new IllegalArgumentException("globalTemplate must be a template GUID");
+    }
+    try {
+      if (asmSvc.loadTemplate(parsed, false) == null) {
+        throw new IllegalArgumentException("globalTemplate not found: " + parsed);
+      }
+    } catch (PSNotFoundException e) {
+      throw new IllegalArgumentException("globalTemplate not found: " + parsed, e);
+    } catch (PSAssemblyException e) {
+      if (isTemplateMissing(e)) {
+        throw new IllegalArgumentException("globalTemplate not found: " + parsed, e);
+      }
+      throw new IllegalStateException("Failed to load globalTemplate", e);
+    }
+    return parsed;
+  }
+
+  private static void applyAssemblyProperties(
+      IPSAssemblyTemplate t, AssemblyPropertyValues v, boolean create) {
+    if (v.templateType != null) {
+      t.setTemplateType(v.templateType);
+    }
+    if (v.outputFormat != null) {
+      t.setOutputFormat(v.outputFormat);
+    }
+    if (v.aaType != null) {
+      t.setActiveAssemblyType(v.aaType);
+    }
+    if (v.publishWhen != null) {
+      t.setPublishWhen(v.publishWhen);
+    }
+    if (v.globalTemplateUsage != null) {
+      t.setGlobalTemplateUsage(v.globalTemplateUsage);
+    }
+    if (v.globalTemplateProvided) {
+      t.setGlobalTemplate(v.globalTemplate);
+    }
+    if (v.mimeTypeProvided) {
+      t.setMimeType(v.mimeType != null ? v.mimeType : (create ? "text/html" : null));
+    }
+    if (v.charsetProvided) {
+      t.setCharset(v.charset);
+    }
+    if (v.locationPrefixProvided) {
+      t.setLocationPrefix(v.locationPrefix);
+    }
+    if (v.locationSuffixProvided) {
+      t.setLocationSuffix(v.locationSuffix);
     }
   }
 
@@ -1224,6 +1432,9 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
     if (t.getGlobalTemplateUsage() != null) {
       d.setGlobalTemplateUsage(t.getGlobalTemplateUsage().name());
     }
+    if (t.getGlobalTemplate() != null) {
+      d.setGlobalTemplate(ApiUtils.convertGuid(t.getGlobalTemplate()));
+    }
     d.setVariant(t.isVariant());
     d.setTemplateSource(t.getTemplate());
   }
@@ -1449,6 +1660,55 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
       }
       resolveContentTypeSummary(ref, "associatedContentTypes[" + i + "]");
       i++;
+    }
+  }
+
+  /**
+   * Best-effort rollback for a failed template create: unlink the saved template from any
+   * content types it was already associated with before deleting it. Each ref is isolated so one
+   * locked/unresolvable content type cannot skip cleanup of the others.
+   */
+  private void rollbackAssociatedContentTypes(IPSGuid templateGuid, List<NamedObjectRef> refs) {
+    if (contentDesign == null || templateGuid == null || refs == null) {
+      return;
+    }
+    // Read-only membership check: only lock/release content types actually linked to this
+    // (newly created) template during the failed association write. A batch load failure is
+    // logged here and must still let the caller delete the template.
+    Map<Integer, IPSGuid> linkedCts;
+    try {
+      linkedCts = associatedContentTypeGuids(templateGuid);
+    } catch (Exception loadErr) {
+      log.warn(
+          "Failed to load content-type associations while rolling back template {}: {}",
+          templateGuid,
+          loadErr.getMessage());
+      return;
+    }
+    if (linkedCts.isEmpty()) {
+      return;
+    }
+    for (NamedObjectRef ref : refs) {
+      if (ref == null) {
+        continue;
+      }
+      try {
+        IPSCatalogSummary sum = resolveContentTypeSummary(ref, "associatedContentTypes");
+        if (sum == null || sum.getGUID() == null) {
+          continue;
+        }
+        IPSGuid ctGuid = persistableContentTypeGuid(sum.getGUID());
+        if (ctGuid == null || !linkedCts.containsKey(ctGuid.getUUID())) {
+          continue;
+        }
+        removeTemplateFromContentType(ctGuid, templateGuid);
+        linkedCts.remove(ctGuid.getUUID());
+      } catch (Exception rollbackErr) {
+        log.warn(
+            "Failed to roll back content-type association for template {}: {}",
+            templateGuid,
+            rollbackErr.getMessage());
+      }
     }
   }
 

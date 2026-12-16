@@ -313,13 +313,16 @@ public class TemplatesResource {
       description =
           "Admin. Requires a design-session lock already held by the current user/session"
               + " (POST .../lock). Updates mutable template fields: label, description,"
-              + " templateSource, and/or assembler. When assembler is present it must be"
-              + " non-blank. When bindings, slots, associatedContentTypes, or associatedSites"
-              + " is present (including empty), replaces that collection. Omit fields to leave"
-              + " unchanged. Unknown associated content-type id/name is 400; unknown site"
-              + " id/name is 404. Name/id remain unsupported. Does"
-              + " not acquire or release the lock (POST .../unlock). Unlocked or stolen lock is"
-              + " 409. Non-Admin is 403.",
+              + " templateSource, assembler, templateType, outputFormat, aaType, mimeType,"
+              + " charset, locationPrefix, locationSuffix, publishWhen, globalTemplateUsage,"
+              + " and/or globalTemplate. Enum properties are validated (400 on unknown value);"
+              + " globalTemplate must be a template GUID or an empty Guid to clear. When"
+              + " assembler is present it must be non-blank. When bindings, slots,"
+              + " associatedContentTypes, or associatedSites is present (including empty),"
+              + " replaces that collection. Omit fields to leave unchanged. Unknown associated"
+              + " content-type id/name is 400; unknown site id/name is 404. Name/id remain"
+              + " unsupported. Does not acquire or release the lock (POST .../unlock)."
+              + " Unlocked or stolen lock is 409. Non-Admin is 403.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -448,8 +451,12 @@ public class TemplatesResource {
       description =
           "Creates a template via the modern assembly catalog (package/manifest). Name is"
               + " required and must be unique with no spaces. Optional label, description,"
-              + " assembler (defaults to HTML-first), and templateSource. Does not write Widget"
-              + " definition XML.",
+              + " assembler (defaults to HTML-first), templateSource, templateType,"
+              + " outputFormat, aaType, mimeType, charset, locationPrefix, locationSuffix,"
+              + " publishWhen, globalTemplateUsage, globalTemplate, bindings, slots, and"
+              + " associatedContentTypes. Enum values and globalTemplate GUID are validated"
+              + " (400 on invalid input). Defaults to templateType Shared and outputFormat"
+              + " Snippet. Does not write Widget definition XML.",
       responses = {
         @ApiResponse(
             responseCode = "200",

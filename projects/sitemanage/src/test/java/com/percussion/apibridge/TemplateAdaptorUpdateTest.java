@@ -30,11 +30,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.rest.Guid;
 import com.percussion.rest.templates.TemplateBindingSummary;
 import com.percussion.rest.templates.TemplateDetail;
-import com.percussion.services.assembly.data.PSTemplateBinding;
 import com.percussion.services.assembly.IPSAssemblyService;
+import com.percussion.services.assembly.IPSAssemblyTemplate;
 import com.percussion.services.assembly.data.PSAssemblyTemplate;
+import com.percussion.services.assembly.data.PSTemplateBinding;
 import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.catalog.data.PSObjectSummary;
@@ -189,5 +191,161 @@ class TemplateAdaptorUpdateTest {
             WebApplicationException.class,
             () -> denied.updateTemplate(null, "site.base", new TemplateDetail()));
     assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void updateTemplate_persistsAssemblyAndPublishingProperties() throws Exception {
+    PSAssemblyTemplate template =
+        mockTemplate("site.base", "Java/global/percussion/assembly/velocityAssembler");
+    stubLookup("site.base", template);
+    TemplateDetail body = new TemplateDetail();
+    body.setTemplateType("Local");
+    body.setOutputFormat("Page");
+    body.setAaType("AutoIndex");
+    body.setPublishWhen("Always");
+    body.setGlobalTemplateUsage("None");
+    body.setMimeType("text/html");
+    body.setCharset("UTF-8");
+    body.setLocationPrefix("/prefix/");
+    body.setLocationSuffix(".html");
+
+    adaptor.updateTemplate(null, "site.base", body);
+
+    verify(template).setTemplateType(IPSAssemblyTemplate.TemplateType.Local);
+    verify(template).setOutputFormat(IPSAssemblyTemplate.OutputFormat.Page);
+    verify(template).setActiveAssemblyType(IPSAssemblyTemplate.AAType.AutoIndex);
+    verify(template).setPublishWhen(IPSAssemblyTemplate.PublishWhen.Always);
+    verify(template).setGlobalTemplateUsage(IPSAssemblyTemplate.GlobalTemplateUsage.None);
+    verify(template).setMimeType("text/html");
+    verify(template).setCharset("UTF-8");
+    verify(template).setLocationPrefix("/prefix/");
+    verify(template).setLocationSuffix(".html");
+    verify(asm).saveTemplate(template);
+  }
+
+  @Test
+  void updateTemplate_enumParsingIsCaseInsensitive() throws Exception {
+    PSAssemblyTemplate template =
+        mockTemplate("site.base", "Java/global/percussion/assembly/velocityAssembler");
+    stubLookup("site.base", template);
+    TemplateDetail body = new TemplateDetail();
+    body.setTemplateType("shared");
+    body.setOutputFormat("snippet");
+    body.setAaType("normal");
+    body.setPublishWhen("default");
+    body.setGlobalTemplateUsage("defined");
+
+    adaptor.updateTemplate(null, "site.base", body);
+
+    verify(template).setTemplateType(IPSAssemblyTemplate.TemplateType.Shared);
+    verify(template).setOutputFormat(IPSAssemblyTemplate.OutputFormat.Snippet);
+    verify(template).setActiveAssemblyType(IPSAssemblyTemplate.AAType.Normal);
+    verify(template).setPublishWhen(IPSAssemblyTemplate.PublishWhen.Default);
+    verify(template).setGlobalTemplateUsage(IPSAssemblyTemplate.GlobalTemplateUsage.Defined);
+  }
+
+  @Test
+  void updateTemplate_rejectsUnknownEnumBeforeMutatingOrSaving() throws Exception {
+    PSAssemblyTemplate template =
+        mockTemplate("site.base", "Java/global/percussion/assembly/velocityAssembler");
+    stubLookup("site.base", template);
+    TemplateDetail body = new TemplateDetail();
+    body.setLabel("Should not persist");
+    body.setTemplateType("Global");
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.updateTemplate(null, "site.base", body));
+    assertEquals("templateType must be one of: Local, Shared", ex.getMessage());
+    verify(template, never()).setLabel(anyString());
+    verify(template, never()).setTemplateType(any());
+    verify(asm, never()).saveTemplate(template);
+  }
+
+  @Test
+  void updateTemplate_rejectsUnknownOutputFormat() throws Exception {
+    PSAssemblyTemplate template =
+        mockTemplate("site.base", "Java/global/percussion/assembly/velocityAssembler");
+    stubLookup("site.base", template);
+    TemplateDetail body = new TemplateDetail();
+    body.setOutputFormat("Video");
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.updateTemplate(null, "site.base", body));
+    assertEquals("outputFormat must be one of: Binary, Page, Snippet, Database, Global", ex.getMessage());
+    verify(asm, never()).saveTemplate(template);
+  }
+
+  @Test
+  void updateTemplate_clearsOptionalPropertiesWhenBlank() throws Exception {
+    PSAssemblyTemplate template =
+        mockTemplate("site.base", "Java/global/percussion/assembly/velocityAssembler");
+    stubLookup("site.base", template);
+    TemplateDetail body = new TemplateDetail();
+    body.setMimeType("  ");
+    body.setCharset("");
+    body.setLocationPrefix(" ");
+    body.setLocationSuffix("");
+
+    adaptor.updateTemplate(null, "site.base", body);
+
+    verify(template).setMimeType(null);
+    verify(template).setCharset(null);
+    verify(template).setLocationPrefix(null);
+    verify(template).setLocationSuffix(null);
+    verify(asm).saveTemplate(template);
+  }
+
+  @Test
+  void updateTemplate_resolvesExistingGlobalTemplateGuid() throws Exception {
+    PSAssemblyTemplate template =
+        mockTemplate("site.base", "Java/global/percussion/assembly/velocityAssembler");
+    stubLookup("site.base", template);
+    IPSGuid globalGuid = new PSGuid(PSTypeEnum.TEMPLATE, 77L);
+    PSAssemblyTemplate globalTemplate = mock(PSAssemblyTemplate.class);
+    when(asm.loadTemplate(globalGuid, false)).thenReturn(globalTemplate);
+    Guid restGuid = new Guid();
+    restGuid.setStringValue("0-4-77");
+    TemplateDetail body = new TemplateDetail();
+    body.setGlobalTemplateUsage("Defined");
+    body.setGlobalTemplate(restGuid);
+
+    adaptor.updateTemplate(null, "site.base", body);
+
+    verify(template).setGlobalTemplateUsage(IPSAssemblyTemplate.GlobalTemplateUsage.Defined);
+    verify(template).setGlobalTemplate(globalGuid);
+    verify(asm).saveTemplate(template);
+  }
+
+  @Test
+  void updateTemplate_rejectsUnknownGlobalTemplateGuid() throws Exception {
+    PSAssemblyTemplate template =
+        mockTemplate("site.base", "Java/global/percussion/assembly/velocityAssembler");
+    stubLookup("site.base", template);
+    when(asm.loadTemplate(new PSGuid(PSTypeEnum.TEMPLATE, 77L), false)).thenReturn(null);
+    Guid restGuid = new Guid();
+    restGuid.setStringValue("0-4-77");
+    TemplateDetail body = new TemplateDetail();
+    body.setGlobalTemplate(restGuid);
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.updateTemplate(null, "site.base", body));
+    assertEquals("globalTemplate not found: " + new PSGuid(PSTypeEnum.TEMPLATE, 77L), ex.getMessage());
+    verify(template, never()).setGlobalTemplate(any());
+    verify(asm, never()).saveTemplate(template);
+  }
+
+  @Test
+  void updateTemplate_emptyGlobalTemplateGuidClearsReference() throws Exception {
+    PSAssemblyTemplate template =
+        mockTemplate("site.base", "Java/global/percussion/assembly/velocityAssembler");
+    stubLookup("site.base", template);
+    TemplateDetail body = new TemplateDetail();
+    body.setGlobalTemplate(new Guid());
+
+    adaptor.updateTemplate(null, "site.base", body);
+
+    verify(template).setGlobalTemplate(null);
+    verify(asm).saveTemplate(template);
   }
 }

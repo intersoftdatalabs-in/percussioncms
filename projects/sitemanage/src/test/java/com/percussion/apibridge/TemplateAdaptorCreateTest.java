@@ -25,12 +25,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.intsof.percussioncms.auditlog.codes.AssemblyErrorCodes;
+import com.percussion.rest.Guid;
 import com.percussion.rest.templates.TemplateDetail;
 import com.percussion.services.assembly.IPSAssemblyService;
+import com.percussion.services.assembly.IPSAssemblyTemplate;
 import com.percussion.services.assembly.PSAssemblyException;
 import com.percussion.services.assembly.data.PSAssemblyTemplate;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.data.PSGuid;
+import com.percussion.utils.guid.IPSGuid;
 import com.percussion.webservices.content.IPSContentWs;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -178,5 +181,107 @@ class TemplateAdaptorCreateTest {
     IllegalArgumentException ex =
         assertThrows(IllegalArgumentException.class, () -> adaptor.createTemplate(null, body));
     assertEquals("template name already exists: site.html.snippet", ex.getMessage());
+  }
+
+  @Test
+  void createTemplate_persistsAssemblyAndPublishingProperties() throws Exception {
+    IPSAssemblyService asm = mock(IPSAssemblyService.class);
+    IPSContentWs contentWs = mock(IPSContentWs.class);
+    PSAssemblyTemplate created = mockTemplate("site.page.custom");
+    when(asm.createTemplate()).thenReturn(created);
+    when(asm.findTemplateByName("site.page.custom"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "site.page.custom"))
+        .thenReturn(created);
+    TemplateAdaptor adaptor = new TemplateAdaptor(asm, contentWs);
+    TemplateDetail body = new TemplateDetail();
+    body.setName("site.page.custom");
+    body.setTemplateType("Local");
+    body.setOutputFormat("Page");
+    body.setAaType("NonHtml");
+    body.setPublishWhen("Never");
+    body.setGlobalTemplateUsage("Default");
+    body.setMimeType("application/xhtml+xml");
+    body.setCharset("ISO-8859-1");
+    body.setLocationPrefix("/p/");
+    body.setLocationSuffix(".htm");
+
+    adaptor.createTemplate(null, body);
+
+    verify(created).setTemplateType(IPSAssemblyTemplate.TemplateType.Local);
+    verify(created).setOutputFormat(IPSAssemblyTemplate.OutputFormat.Page);
+    verify(created).setActiveAssemblyType(IPSAssemblyTemplate.AAType.NonHtml);
+    verify(created).setPublishWhen(IPSAssemblyTemplate.PublishWhen.Never);
+    verify(created).setGlobalTemplateUsage(IPSAssemblyTemplate.GlobalTemplateUsage.Default);
+    verify(created).setMimeType("application/xhtml+xml");
+    verify(created).setCharset("ISO-8859-1");
+    verify(created).setLocationPrefix("/p/");
+    verify(created).setLocationSuffix(".htm");
+    verify(asm).saveTemplate(created);
+  }
+
+  @Test
+  void createTemplate_rejectsInvalidEnumBeforeCreatingOrSaving() throws Exception {
+    IPSAssemblyService asm = mock(IPSAssemblyService.class);
+    IPSContentWs contentWs = mock(IPSContentWs.class);
+    TemplateAdaptor adaptor = new TemplateAdaptor(asm, contentWs);
+    TemplateDetail body = new TemplateDetail();
+    body.setName("site.bad");
+    body.setOutputFormat("NotAFormat");
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.createTemplate(null, body));
+    assertEquals(
+        "outputFormat must be one of: Binary, Page, Snippet, Database, Global", ex.getMessage());
+    verify(asm, never()).createTemplate();
+    verify(asm, never()).saveTemplate(org.mockito.ArgumentMatchers.any());
+  }
+
+  @Test
+  void createTemplate_resolvesExistingGlobalTemplateGuid() throws Exception {
+    IPSAssemblyService asm = mock(IPSAssemblyService.class);
+    IPSContentWs contentWs = mock(IPSContentWs.class);
+    PSAssemblyTemplate created = mockTemplate("site.global.child");
+    when(asm.createTemplate()).thenReturn(created);
+    when(asm.findTemplateByName("site.global.child"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "site.global.child"))
+        .thenReturn(created);
+    IPSGuid globalGuid = new PSGuid(PSTypeEnum.TEMPLATE, 77L);
+    when(asm.loadTemplate(globalGuid, false)).thenReturn(mock(PSAssemblyTemplate.class));
+    TemplateAdaptor adaptor = new TemplateAdaptor(asm, contentWs);
+    Guid restGuid = new Guid();
+    restGuid.setStringValue("0-4-77");
+    TemplateDetail body = new TemplateDetail();
+    body.setName("site.global.child");
+    body.setGlobalTemplateUsage("Defined");
+    body.setGlobalTemplate(restGuid);
+
+    adaptor.createTemplate(null, body);
+
+    verify(created).setGlobalTemplateUsage(IPSAssemblyTemplate.GlobalTemplateUsage.Defined);
+    verify(created).setGlobalTemplate(globalGuid);
+    verify(asm).saveTemplate(created);
+  }
+
+  @Test
+  void createTemplate_rejectsUnknownGlobalTemplate() throws Exception {
+    IPSAssemblyService asm = mock(IPSAssemblyService.class);
+    IPSContentWs contentWs = mock(IPSContentWs.class);
+    when(asm.loadTemplate(new PSGuid(PSTypeEnum.TEMPLATE, 77L), false)).thenReturn(null);
+    TemplateAdaptor adaptor = new TemplateAdaptor(asm, contentWs);
+    Guid restGuid = new Guid();
+    restGuid.setStringValue("0-4-77");
+    TemplateDetail body = new TemplateDetail();
+    body.setName("site.global.child");
+    body.setGlobalTemplate(restGuid);
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.createTemplate(null, body));
+    assertEquals("globalTemplate not found: " + new PSGuid(PSTypeEnum.TEMPLATE, 77L), ex.getMessage());
+    verify(asm, never()).createTemplate();
+    verify(asm, never()).saveTemplate(org.mockito.ArgumentMatchers.any());
   }
 }
