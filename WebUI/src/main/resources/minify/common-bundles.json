@@ -69,7 +69,6 @@
         "services/PercItemPublisherService.js",
         "services/PercCompareService.js",
         "plugins/PercImportProgressDialog.js",
-        "plugins/perc_newsitedialog.js",
         "plugins/iframednd.js",
         "plugins/perc_page_manager.js",
         "plugins/perc_path_manager.js",

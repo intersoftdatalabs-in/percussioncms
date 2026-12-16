@@ -22,8 +22,7 @@
         "services/PercCompareService.js",
         "widgets/PercWizard/PercWizard.js",
         "plugins/perc_ChangePwDialog.js",
-        "plugins/perc_ChangeUserEmailDialog.js",
-        "plugins/perc_newsitedialog.js"
+        "plugins/perc_ChangeUserEmailDialog.js"
       ]
     },
     {
@@ -104,7 +103,6 @@
         "services/PercBlogService.js",
         "plugins/perc_ChangePwDialog.js",
         "plugins/perc_ChangeUserEmailDialog.js",
-        "plugins/perc_newsitedialog.js",
         "services/perc_sectionServiceClient.js"
       ]
     },
@@ -176,8 +174,7 @@
         "plugins/perc_assign_workflow_sites_folder_dialog.js",
         "views/PercWorkflowView.js",
         "plugins/perc_ChangePwDialog.js",
-        "plugins/perc_ChangeUserEmailDialog.js",
-        "plugins/perc_newsitedialog.js"
+        "plugins/perc_ChangeUserEmailDialog.js"
       ]
     },
 
@@ -253,8 +250,7 @@
         "views/PercRegionCSSHandler.js",
         "views/PercEditRegionPropertiesDialog.js",
         "plugins/perc_ChangePwDialog.js",
-        "plugins/perc_ChangeUserEmailDialog.js",
-        "plugins/perc_newsitedialog.js"
+        "plugins/perc_ChangeUserEmailDialog.js"
       ]
     },
 
@@ -334,8 +330,7 @@
         "services/PercSiteSummaryService.js",
         "plugins/PercSiteSummaryDialog.js",
         "plugins/perc_ChangePwDialog.js",
-        "plugins/perc_ChangeUserEmailDialog.js",
-        "plugins/perc_newsitedialog.js"
+        "plugins/perc_ChangeUserEmailDialog.js"
       ]
     },
     {
