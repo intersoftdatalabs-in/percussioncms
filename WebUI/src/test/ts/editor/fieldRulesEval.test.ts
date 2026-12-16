@@ -74,6 +74,13 @@ describe("field rule evaluation (#8341)", () => {
         values,
       ),
     ).toBe(true);
+    // A numeric constant on the left is its own literal (`1 = 1`).
+    expect(
+      evaluateConditional({ variable: "1", operator: "=", value: "1" }, values),
+    ).toBe(true);
+    expect(
+      evaluateConditional({ variable: "1", operator: "=", value: "2" }, values),
+    ).toBe(false);
     // Prototype names are not field values.
     expect(
       evaluateConditional({ variable: "toString", operator: "=", value: "" }, values),

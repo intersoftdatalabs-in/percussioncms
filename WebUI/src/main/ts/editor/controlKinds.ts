@@ -74,9 +74,9 @@ export interface EditorFieldRow extends ItemEditorField {
   errorLabel?: string;
   /**
    * Maximum input length parsed from the content-type {@code storageSize}
-   * (CD-05, #8341). Defined only for a positive numeric storage size on a
-   * text-bearing row; {@code maxtext}/{@code clob} and non-numeric formats
-   * leave it undefined.
+   * (CD-05, #8341). Populated whenever the catalog carries a positive
+   * numeric storage size; only text-bearing controls consume it.
+   * {@code maxtext}/{@code clob} and non-numeric formats leave it undefined.
    */
   maxLength?: number;
   /**
@@ -559,9 +559,10 @@ function orderAndErrorFields(
  * blanks resolve to undefined so the input stays unlimited.
  */
 export function maxLengthFromStorageSize(
-  storageSize: string | undefined | null,
+  storageSize: string | number | undefined | null,
 ): number | undefined {
-  const raw = (storageSize ?? "").trim().toLowerCase();
+  // CXF/JAXB JSON can emit numeric-looking DTO strings as JSON numbers.
+  const raw = String(storageSize ?? "").trim().toLowerCase();
   if (!raw) {
     return undefined;
   }

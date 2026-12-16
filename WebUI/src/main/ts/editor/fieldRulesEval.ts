@@ -54,6 +54,12 @@ function lookupValue(values: FieldRuleValues, variable: string | undefined): str
       return String(value ?? "");
     }
   }
+  // Constants serialize on the left-hand side as their literal text
+  // (ContentTypeAdaptor getValueText): `1 = 1` is the canonical
+  // always/never rule, so a numeric token is its own value, not a miss.
+  if (asNumber(key) !== null) {
+    return key;
+  }
   return "";
 }
 

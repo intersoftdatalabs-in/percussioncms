@@ -349,6 +349,8 @@ describe("checkbox tree and CD-05 schema fidelity (#8341)", () => {
     expect(maxLengthFromStorageSize("0")).toBeUndefined();
     // A negative width is not a positive limit (the sign must not be dropped).
     expect(maxLengthFromStorageSize("-5")).toBeUndefined();
+    // JAXB JSON may emit the DTO string as a number.
+    expect(maxLengthFromStorageSize(255 as unknown as string)).toBe(255);
   });
 
   it("carries storageSize / showInPreview / showClearBinary onto rows", () => {

@@ -3165,10 +3165,14 @@ export function EditorHost({
 
   const fieldErrorSummary = useMemo(
     () => {
+      // Rule-hidden rows (#8341) have no visible control or error slot: an
+      // error left over from before a rule hid the field must not sit in the
+      // summary banner pointing at nothing.
+      const visibleRows = rows.filter((row) => !row.ruleHidden);
       const scalar = collectFieldErrorSummaryEntries(
-        rows.map((row) => row.name),
+        visibleRows.map((row) => row.name),
         fieldErrors,
-        Object.fromEntries(rows.map((row) => [row.name, row.label])),
+        Object.fromEntries(visibleRows.map((row) => [row.name, row.label])),
       );
       // Child-cell errors append after scalar rows in grid order (#8202).
       const child: { name: string; label: string; message: string }[] = [];
