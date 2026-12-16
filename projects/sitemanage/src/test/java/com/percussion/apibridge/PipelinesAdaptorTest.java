@@ -40,8 +40,10 @@ import com.percussion.design.objectstore.PSDataSelector;
 import com.percussion.design.objectstore.PSDataSet;
 import com.percussion.design.objectstore.PSQueryPipe;
 import com.percussion.design.objectstore.PSRequestor;
+import com.percussion.design.objectstore.PSResourceCacheSettings;
 import com.percussion.design.objectstore.PSResultPager;
 import com.percussion.design.objectstore.PSSortedColumn;
+import com.percussion.design.objectstore.PSUserContext;
 import com.percussion.design.objectstore.server.PSApplicationSummary;
 import com.percussion.rest.pipelines.ApplicationBundleExport;
 import com.percussion.rest.pipelines.ApplicationDetail;
@@ -3223,6 +3225,123 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putWebhookHooks_rejectsNonPostMethod() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineWebhookHooks body = new PipelineWebhookHooks();
+      body.setPreUrl(PSPipelineHttpUrl.BUNDLED_WEBHOOK_FIXTURE_URL);
+      body.setHttpMethod("GET");
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putWebhookHooks(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("POST only"), ex.getMessage());
+    }
+  }
+
+  @Test
+  void putWebhookHooks_rejectsMissingBodyAndUnsafeNames() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException missing =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putWebhookHooks(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      (PipelineWebhookHooks) null));
+      assertEquals(400, missing.getResponse().getStatus());
+      assertTrue(missing.getMessage().contains("body is required"), missing.getMessage());
+      WebApplicationException badApp =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putWebhookHooks(
+                      URI.create("http://localhost/"),
+                      "../etc",
+                      "items",
+                      new PipelineWebhookHooks()));
+      assertEquals(400, badApp.getResponse().getStatus());
+      WebApplicationException badResource =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putWebhookHooks(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "foo/bar",
+                      new PipelineWebhookHooks()));
+      assertEquals(400, badResource.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void putWebhookHooks_normalizesMethodAndBlankUrls() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineWebhookHooks body = new PipelineWebhookHooks();
+      body.setHttpMethod(" post ");
+      body.setPreUrl("   ");
+      body.setPostUrl("  " + PSPipelineHttpUrl.BUNDLED_WEBHOOK_FIXTURE_URL + "  ");
+      PipelineWebhookHooks saved =
+          adaptor.putWebhookHooks(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertNull(saved.getPreUrl());
+      assertEquals(PSPipelineHttpUrl.BUNDLED_WEBHOOK_FIXTURE_URL, saved.getPostUrl());
+      assertEquals("POST", saved.getHttpMethod());
+    }
+  }
+
+  @Test
   void putWebhookHooks_savesNativeIrWithoutClassicXmlWrite() throws Exception {
     PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
@@ -5344,6 +5463,56 @@ class PipelinesAdaptorTest {
     }
   }
 
+  @Test
+  void putFilterGroup_rejectsMissingBodyAndUnsafeNames() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException missing =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putFilterGroup(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      (PipelineFilterGroup) null));
+      assertEquals(400, missing.getResponse().getStatus());
+      assertTrue(missing.getMessage().contains("body is required"), missing.getMessage());
+      WebApplicationException badApp =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putFilterGroup(
+                      URI.create("http://localhost/"),
+                      "../etc",
+                      "items",
+                      sampleAndOrGroup()));
+      assertEquals(400, badApp.getResponse().getStatus());
+      WebApplicationException badResource =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putFilterGroup(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "foo/bar",
+                      sampleAndOrGroup()));
+      assertEquals(400, badResource.getResponse().getStatus());
+    }
+  }
+
   private static PipelineFilterGroup sampleAndOrGroup() {
     PipelineFilterGroup sku = new PipelineFilterGroup();
     sku.setType("PREDICATE");
@@ -6393,6 +6562,51 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putDatasourceBackend_rejectsMissingBodyAndUnsafeNames() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        datasourceAdaptor(
+            new PSApplicationSummary[] {sum},
+            mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            catalogOf("cms", "cms"),
+            name -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException missing =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putDatasourceBackend(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      (PipelineDatasourceBackend) null));
+      assertEquals(400, missing.getResponse().getStatus());
+      assertTrue(missing.getMessage().contains("body is required"), missing.getMessage());
+      PipelineDatasourceBackend body = new PipelineDatasourceBackend();
+      body.setAdapterType("JDBC");
+      body.setDatasourceId("cms");
+      WebApplicationException badApp =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putDatasourceBackend(
+                      URI.create("http://localhost/"), "../etc", "items", body));
+      assertEquals(400, badApp.getResponse().getStatus());
+      WebApplicationException badResource =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putDatasourceBackend(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "foo/bar", body));
+      assertEquals(400, badResource.getResponse().getStatus());
+    }
+  }
+
+  @Test
   void deleteDatasourceBackend_requiresAdmin() {
     PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
     PipelinesAdaptor adaptor =
@@ -6780,6 +6994,111 @@ class PipelinesAdaptorTest {
                   adaptor.putCacheConfig(
                       URI.create("http://localhost/"), "app_one", "mutate", cfg));
       assertEquals(400, badKind.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void getCacheConfig_classicQueryPipeMapsCacheSettings() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+
+    PSResourceCacheSettings settings = new PSResourceCacheSettings();
+    settings.setIsCachingEnabled(true);
+    PSUserContext namedKey = mock(PSUserContext.class);
+    when(namedKey.getValueDisplayText()).thenReturn("  PSXUserContext/User/Name  ");
+    PSUserContext blankKey = mock(PSUserContext.class);
+    when(blankKey.getValueDisplayText()).thenReturn("   ");
+    settings.setAdditionalKeys(List.of(namedKey, blankKey).iterator());
+    settings.setDependencies(List.of(" otherApp/otherRes ").iterator());
+    PSQueryPipe pipe = mock(PSQueryPipe.class);
+    when(pipe.getCacheSettings()).thenReturn(settings);
+    PSDataSet ds = mock(PSDataSet.class);
+    when(ds.getName()).thenReturn("items");
+    when(ds.getPipe()).thenReturn(pipe);
+    PSCollection dataSets = new PSCollection(PSDataSet.class);
+    dataSets.add(ds);
+    PSApplication app = mock(PSApplication.class);
+    when(app.getDataSets()).thenReturn(dataSets);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineCacheConfig cfg =
+          adaptor.getCacheConfig(URI.create("http://localhost/"), "sys_cmpDocuments", "items");
+      assertNotNull(cfg);
+      assertTrue(cfg.isPresent());
+      assertTrue(cfg.isEnabled());
+      assertEquals(List.of("PSXUserContext/User/Name"), cfg.getAdditionalKeys());
+      assertEquals(List.of("otherApp/otherRes"), cfg.getDependencies());
+    }
+  }
+
+  @Test
+  void getCacheConfig_unknownAppOrAbsentResourceReturnsNull() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      assertNull(adaptor.getCacheConfig(URI.create("http://localhost/"), "missing", "items"));
+      assertNull(
+          adaptor.getCacheConfig(URI.create("http://localhost/"), "sys_cmpDocuments", "items"));
+    }
+  }
+
+  @Test
+  void getCacheConfig_nativeResourceWithoutCacheReturnsAbsent() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName("items");
+    res.setKind(PipelineResourceIr.KIND_QUERY);
+    res.setStages(new PipelineStagesIr());
+    doc.getResources().add(res);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineCacheConfig cfg =
+          adaptor.getCacheConfig(URI.create("http://localhost/"), "sys_cmpDocuments", "items");
+      assertNotNull(cfg);
+      assertFalse(cfg.isPresent());
     }
   }
 

@@ -25,6 +25,7 @@ import com.percussion.design.objectstore.PSPipe;
 import com.percussion.design.objectstore.PSLockedException;
 import com.percussion.design.objectstore.PSQueryPipe;
 import com.percussion.design.objectstore.PSRequestor;
+import com.percussion.design.objectstore.PSResourceCacheSettings;
 import com.percussion.design.objectstore.PSResultPager;
 import com.percussion.design.objectstore.PSSortedColumn;
 import com.percussion.design.objectstore.PSUnknownDocTypeException;
@@ -1124,6 +1125,33 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     requireAdmin();
     String app = requireValidApplicationName(appName);
     String resource = requireValidResourceName(resourceName);
+    String id = requireValidDatasourceBackend(backend);
+    PSSecurityToken tok = currentDatasourcePersistToken();
+    String name = resolveApplicationName(app, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resourceIr = findOrCreateQueryResource(doc, resource);
+      attachDatasourceTank(resourceIr, id);
+      ir.save(doc);
+      return toDatasourceBackendResponse(id);
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist datasource backend";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /**
+   * Guard: validates the datasource backend body, JDBC adapter type, allow-listed datasource id
+   * and live connection probe. Returns the trimmed datasource id.
+   */
+  private String requireValidDatasourceBackend(PipelineDatasourceBackend backend) {
     if (backend == null) {
       throw new WebApplicationException("Datasource backend body is required", 400);
     }
@@ -1140,72 +1168,43 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new WebApplicationException(
           "Datasource connection test failed for '" + id + "'", Response.Status.BAD_GATEWAY);
     }
+    return id;
+  }
 
+  /** Guard: datasource backend persist requires a current request security token. */
+  private static PSSecurityToken currentDatasourcePersistToken() {
     PSRequest req = PSSecurityFilter.getCurrentRequest();
     if (req == null) {
       throw new IllegalStateException("No current request for pipeline datasource persist");
     }
-    PSSecurityToken tok = req.getSecurityToken();
-    String name = resolveApplicationName(app, summaryLoader.apply(tok));
-    if (name == null) {
-      throw new WebApplicationException("Application not found", 404);
-    }
-    String safeResource = resource;
-    try {
-      IPSPipelineIrService ir = irSupplier.get();
-      PipelineIrDocument doc = ir.load(name).orElse(null);
-      if (doc == null) {
-        PSApplication appObj = applicationLoader.apply(name, tok);
-        if (appObj != null) {
-          doc = ir.importClassicApplication(appObj);
-        } else {
-          doc = new PipelineIrDocument();
-          doc.getApp().setName(name);
-        }
-      }
-      doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
-      if (doc.getApp() == null || StringUtils.isBlank(doc.getApp().getName())) {
-        doc.getApp().setName(name);
-      }
-      PipelineResourceIr resourceIr = doc.findResource(safeResource);
-      if (resourceIr == null) {
-        resourceIr = new PipelineResourceIr();
-        resourceIr.setName(safeResource);
-        resourceIr.setKind(PipelineResourceIr.KIND_QUERY);
-        doc.getResources().add(resourceIr);
-      }
-      if (resourceIr.getKind() == null
-          || PipelineResourceIr.KIND_UNKNOWN.equals(resourceIr.getKind())) {
-        resourceIr.setKind(PipelineResourceIr.KIND_QUERY);
-      }
-      PipelineStagesIr stages =
-          resourceIr.getStages() != null ? resourceIr.getStages() : new PipelineStagesIr();
-      BackendTankStageIr tank =
-          stages.getBackendTank() != null ? stages.getBackendTank() : new BackendTankStageIr();
-      if (tank.isHttpAdapter()) {
-        throw new WebApplicationException(
-            "Resource already has an HTTP backend tank", Response.Status.CONFLICT);
-      }
-      tank.setPresent(true);
-      tank.setAdapterType(BackendTankStageIr.ADAPTER_JDBC);
-      tank.setDatasourceId(id);
-      stages.setBackendTank(tank);
-      resourceIr.setStages(stages);
-      ir.save(doc);
+    return req.getSecurityToken();
+  }
 
-      PipelineDatasourceBackend saved = new PipelineDatasourceBackend();
-      saved.setAdapterType(tank.getAdapterType());
-      saved.setDatasourceId(tank.getDatasourceId());
-      saved.setConnectionOk(Boolean.TRUE);
-      saved.setConnectionMessage("Datasource connection test succeeded for '" + id + "'");
-      return saved;
-    } catch (PSPipelineIrException e) {
-      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist datasource backend";
-      if (isNotFoundMessage(msg)) {
-        throw new WebApplicationException("Pipeline application or resource not found", 404);
-      }
-      throw new WebApplicationException(msg, 400);
+  /** Attaches the JDBC datasource backend stage, rejecting resources with an HTTP tank. */
+  private static void attachDatasourceTank(PipelineResourceIr resourceIr, String id) {
+    PipelineStagesIr stages =
+        resourceIr.getStages() != null ? resourceIr.getStages() : new PipelineStagesIr();
+    BackendTankStageIr tank =
+        stages.getBackendTank() != null ? stages.getBackendTank() : new BackendTankStageIr();
+    if (tank.isHttpAdapter()) {
+      throw new WebApplicationException(
+          "Resource already has an HTTP backend tank", Response.Status.CONFLICT);
     }
+    tank.setPresent(true);
+    tank.setAdapterType(BackendTankStageIr.ADAPTER_JDBC);
+    tank.setDatasourceId(id);
+    stages.setBackendTank(tank);
+    resourceIr.setStages(stages);
+  }
+
+  /** Converts the persisted JDBC datasource tank to the REST echo shape. */
+  private static PipelineDatasourceBackend toDatasourceBackendResponse(String id) {
+    PipelineDatasourceBackend saved = new PipelineDatasourceBackend();
+    saved.setAdapterType(BackendTankStageIr.ADAPTER_JDBC);
+    saved.setDatasourceId(id);
+    saved.setConnectionOk(Boolean.TRUE);
+    saved.setConnectionMessage("Datasource connection test succeeded for '" + id + "'");
+    return saved;
   }
 
   @Override
@@ -2039,82 +2038,23 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   public PipelineWebhookHooks putWebhookHooks(
       URI baseUri, String appName, String resourceName, PipelineWebhookHooks hooks) {
     requireAdmin();
-    if (StringUtils.isBlank(appName) || !isSafeApplicationName(appName.trim())) {
-      throw new WebApplicationException("Invalid pipeline application name", 400);
-    }
-    if (StringUtils.isBlank(resourceName) || !isSafeResourceName(resourceName.trim())) {
-      throw new WebApplicationException("Invalid pipeline resource name", 400);
-    }
-    if (hooks == null) {
-      throw new WebApplicationException("HTTP webhook hooks body is required", 400);
-    }
-    String method = hooks.getHttpMethod();
-    if (StringUtils.isNotBlank(method) && !"POST".equalsIgnoreCase(method.trim())) {
-      throw new WebApplicationException("HTTP webhook supports POST only in this slice", 400);
-    }
-    String pre = blankToNull(hooks.getPreUrl());
-    String post = blankToNull(hooks.getPostUrl());
-    try {
-      if (pre != null) {
-        PSPipelineHttpUrl.requireSafe(pre, "HTTP webhook URL");
-      }
-      if (post != null) {
-        PSPipelineHttpUrl.requireSafe(post, "HTTP webhook URL");
-      }
-    } catch (PSPipelineIrException e) {
-      throw new WebApplicationException(
-          e.getMessage() != null ? e.getMessage() : "Invalid HTTP webhook URL", 400);
-    }
-
-    PSRequest req = PSSecurityFilter.getCurrentRequest();
-    if (req == null) {
-      throw new IllegalStateException("No current request for pipeline webhook persist");
-    }
-    PSSecurityToken tok = req.getSecurityToken();
-    String name = resolveApplicationName(appName.trim(), summaryLoader.apply(tok));
+    String app = requireValidApplicationName(appName);
+    String resource = requireValidResourceName(resourceName);
+    String method = requireValidWebhookHooksBody(hooks);
+    String pre = requireSafeWebhookUrl(hooks.getPreUrl());
+    String post = requireSafeWebhookUrl(hooks.getPostUrl());
+    PSSecurityToken tok = currentWebhookPersistToken();
+    String name = resolveApplicationName(app, summaryLoader.apply(tok));
     if (name == null) {
       throw new WebApplicationException("Application not found", 404);
     }
-    String safeResource = resourceName.trim();
     try {
       IPSPipelineIrService ir = irSupplier.get();
-      PipelineIrDocument doc = ir.load(name).orElse(null);
-      if (doc == null) {
-        PSApplication app = applicationLoader.apply(name, tok);
-        if (app != null) {
-          doc = ir.importClassicApplication(app);
-        } else {
-          doc = new PipelineIrDocument();
-          doc.getApp().setName(name);
-        }
-      }
-      doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
-      if (doc.getApp() == null || StringUtils.isBlank(doc.getApp().getName())) {
-        doc.getApp().setName(name);
-      }
-      PipelineResourceIr resource = doc.findResource(safeResource);
-      if (resource == null) {
-        resource = new PipelineResourceIr();
-        resource.setName(safeResource);
-        resource.setKind(PipelineResourceIr.KIND_QUERY);
-        doc.getResources().add(resource);
-      }
-      if (resource.getKind() == null
-          || PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())) {
-        resource.setKind(PipelineResourceIr.KIND_QUERY);
-      }
-      PipelineWebhookHooksIr stored = new PipelineWebhookHooksIr();
-      stored.setPreUrl(pre);
-      stored.setPostUrl(post);
-      stored.setHttpMethod(StringUtils.isBlank(method) ? "POST" : method.trim().toUpperCase(Locale.ROOT));
-      resource.setWebhookHooks(stored);
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resourceIr = findOrCreateQueryResource(doc, resource);
+      PipelineWebhookHooksIr stored = attachWebhookHooks(resourceIr, method, pre, post);
       ir.save(doc);
-
-      PipelineWebhookHooks saved = new PipelineWebhookHooks();
-      saved.setPreUrl(stored.getPreUrl());
-      saved.setPostUrl(stored.getPostUrl());
-      saved.setHttpMethod(stored.getHttpMethod());
-      return saved;
+      return toWebhookHooksResponse(stored);
     } catch (PSPipelineIrException e) {
       String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist HTTP webhook hooks";
       if (isNotFoundMessage(msg)) {
@@ -2124,81 +2064,84 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
   }
 
+  /** Guard: validates the HTTP webhook hooks body and POST-only method; returns the method. */
+  private static String requireValidWebhookHooksBody(PipelineWebhookHooks hooks) {
+    if (hooks == null) {
+      throw new WebApplicationException("HTTP webhook hooks body is required", 400);
+    }
+    String method = hooks.getHttpMethod();
+    if (StringUtils.isNotBlank(method) && !"POST".equalsIgnoreCase(method.trim())) {
+      throw new WebApplicationException("HTTP webhook supports POST only in this slice", 400);
+    }
+    return method;
+  }
+
+  /** Normalizes a blank webhook URL to null and validates loopback safety when present. */
+  private static String requireSafeWebhookUrl(String rawUrl) {
+    String url = blankToNull(rawUrl);
+    if (url == null) {
+      return null;
+    }
+    try {
+      PSPipelineHttpUrl.requireSafe(url, "HTTP webhook URL");
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Invalid HTTP webhook URL", 400);
+    }
+    return url;
+  }
+
+  /** Guard: webhook hooks persist requires a current request security token. */
+  private static PSSecurityToken currentWebhookPersistToken() {
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline webhook persist");
+    }
+    return req.getSecurityToken();
+  }
+
+  /** Stores normalized HTTP webhook hooks on the resource and returns the persisted stage. */
+  private static PipelineWebhookHooksIr attachWebhookHooks(
+      PipelineResourceIr resource, String method, String pre, String post) {
+    PipelineWebhookHooksIr stored = new PipelineWebhookHooksIr();
+    stored.setPreUrl(pre);
+    stored.setPostUrl(post);
+    stored.setHttpMethod(
+        StringUtils.isBlank(method) ? "POST" : method.trim().toUpperCase(Locale.ROOT));
+    resource.setWebhookHooks(stored);
+    return stored;
+  }
+
+  /** Converts the persisted webhook hooks stage back to the REST echo shape. */
+  private static PipelineWebhookHooks toWebhookHooksResponse(PipelineWebhookHooksIr stored) {
+    PipelineWebhookHooks saved = new PipelineWebhookHooks();
+    saved.setPreUrl(stored.getPreUrl());
+    saved.setPostUrl(stored.getPostUrl());
+    saved.setHttpMethod(stored.getHttpMethod());
+    return saved;
+  }
+
   @Override
   public PipelineFilterGroup putFilterGroup(
       URI baseUri, String appName, String resourceName, PipelineFilterGroup group) {
     requireAdmin();
-    if (StringUtils.isBlank(appName) || !isSafeApplicationName(appName.trim())) {
-      throw new WebApplicationException("Invalid pipeline application name", 400);
-    }
-    if (StringUtils.isBlank(resourceName) || !isSafeResourceName(resourceName.trim())) {
-      throw new WebApplicationException("Invalid pipeline resource name", 400);
-    }
+    String app = requireValidApplicationName(appName);
+    String resource = requireValidResourceName(resourceName);
     if (group == null) {
       throw new WebApplicationException("Filter group body is required", 400);
     }
     FilterGroupIr irGroup = toFilterGroupIr(group);
-    try {
-      PSPipelineFilterGroup.validate(irGroup);
-    } catch (PSPipelineIrException e) {
-      throw new WebApplicationException(
-          e.getMessage() != null ? e.getMessage() : "Invalid filter group", 400);
-    }
-
-    PSRequest req = PSSecurityFilter.getCurrentRequest();
-    if (req == null) {
-      throw new IllegalStateException("No current request for pipeline filter group persist");
-    }
-    PSSecurityToken tok = req.getSecurityToken();
-    String name = resolveApplicationName(appName.trim(), summaryLoader.apply(tok));
+    requireValidFilterGroup(irGroup);
+    PSSecurityToken tok = currentFilterGroupPersistToken();
+    String name = resolveApplicationName(app, summaryLoader.apply(tok));
     if (name == null) {
       throw new WebApplicationException("Application not found", 404);
     }
-    String safeResource = resourceName.trim();
     try {
       IPSPipelineIrService ir = irSupplier.get();
-      PipelineIrDocument doc = ir.load(name).orElse(null);
-      if (doc == null) {
-        PSApplication app = applicationLoader.apply(name, tok);
-        if (app != null) {
-          doc = ir.importClassicApplication(app);
-        } else {
-          doc = new PipelineIrDocument();
-          doc.getApp().setName(name);
-        }
-      }
-      doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
-      if (doc.getApp() == null || StringUtils.isBlank(doc.getApp().getName())) {
-        doc.getApp().setName(name);
-      }
-      PipelineResourceIr resource = doc.findResource(safeResource);
-      if (resource == null) {
-        resource = new PipelineResourceIr();
-        resource.setName(safeResource);
-        resource.setKind(PipelineResourceIr.KIND_QUERY);
-        doc.getResources().add(resource);
-      }
-      if (resource.getKind() == null
-          || PipelineResourceIr.KIND_UNKNOWN.equals(resource.getKind())) {
-        resource.setKind(PipelineResourceIr.KIND_QUERY);
-      }
-      PipelineStagesIr stages =
-          resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
-      BackendTankStageIr backend = stages.getBackendTank();
-      if (backend != null && backend.isHttpAdapter()) {
-        if (StringUtils.isNotBlank(backend.getUrl())) {
-          PSPipelineHttpUrl.requireSafe(backend.getUrl());
-        }
-        ensureHttpIdentityMapper(stages);
-      }
-      SelectorStageIr selector =
-          stages.getSelector() != null ? stages.getSelector() : new SelectorStageIr();
-      selector.setPresent(true);
-      selector.setMethod(SelectorStageIr.METHOD_WHERE);
-      selector.setFilterGroup(irGroup);
-      selector.setWhereClauses(flattenPredicates(irGroup));
-      stages.setSelector(selector);
-      resource.setStages(stages);
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resourceIr = findOrCreateQueryResource(doc, resource);
+      attachFilterGroupStage(resourceIr, irGroup);
       ir.save(doc);
       return fromFilterGroupIr(irGroup);
     } catch (PSPipelineIrException e) {
@@ -2208,6 +2151,50 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
       throw new WebApplicationException(msg, 400);
     }
+  }
+
+  /** Guard: validates the normalized filter group IR before anything is persisted. */
+  private static void requireValidFilterGroup(FilterGroupIr irGroup) {
+    try {
+      PSPipelineFilterGroup.validate(irGroup);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Invalid filter group", 400);
+    }
+  }
+
+  /** Guard: filter group persist requires a current request security token. */
+  private static PSSecurityToken currentFilterGroupPersistToken() {
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline filter group persist");
+    }
+    return req.getSecurityToken();
+  }
+
+  /**
+   * Attaches the WHERE selector stage to the resource. When a local HTTP tank is already present,
+   * its URL is re-validated and the identity mapper is ensured.
+   */
+  private static void attachFilterGroupStage(PipelineResourceIr resource, FilterGroupIr irGroup)
+      throws PSPipelineIrException {
+    PipelineStagesIr stages =
+        resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
+    BackendTankStageIr backend = stages.getBackendTank();
+    if (backend != null && backend.isHttpAdapter()) {
+      if (StringUtils.isNotBlank(backend.getUrl())) {
+        PSPipelineHttpUrl.requireSafe(backend.getUrl());
+      }
+      ensureHttpIdentityMapper(stages);
+    }
+    SelectorStageIr selector =
+        stages.getSelector() != null ? stages.getSelector() : new SelectorStageIr();
+    selector.setPresent(true);
+    selector.setMethod(SelectorStageIr.METHOD_WHERE);
+    selector.setFilterGroup(irGroup);
+    selector.setWhereClauses(flattenPredicates(irGroup));
+    stages.setSelector(selector);
+    resource.setStages(stages);
   }
 
   @Override
@@ -4016,43 +4003,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       if (nativeRes == null && classicDs == null) {
         return null;
       }
-      if (nativeRes != null
-          && nativeRes.getStages() != null
-          && nativeRes.getStages().getCache() != null
-          && nativeRes.getStages().getCache().isPresent()) {
-        return fromCacheStageIr(nativeRes.getStages().getCache());
+      CacheStageIr nativeCache = presentNativeCacheStage(nativeRes);
+      if (nativeCache != null) {
+        return fromCacheStageIr(nativeCache);
       }
-      if (classicDs != null && classicDs.getPipe() instanceof PSQueryPipe qp
-          && qp.getCacheSettings() != null) {
-        var settings = qp.getCacheSettings();
-        PipelineCacheConfig out = new PipelineCacheConfig();
-        out.setPresent(true);
-        out.setEnabled(settings.isCachingEnabled());
-        List<String> keys = new ArrayList<>();
-        var keyIt = settings.getAdditionalKeys();
-        while (keyIt != null && keyIt.hasNext()) {
-          Object k = keyIt.next();
-          if (k instanceof com.percussion.design.objectstore.IPSReplacementValue val
-              && val.getValueDisplayText() != null) {
-            String t = val.getValueDisplayText().trim();
-            if (!t.isEmpty()) {
-              keys.add(t);
-            }
-          }
-        }
-        out.setAdditionalKeys(keys);
-        List<String> deps = new ArrayList<>();
-        var depIt = settings.getDependencies();
-        while (depIt != null && depIt.hasNext()) {
-          Object d = depIt.next();
-          if (d != null && StringUtils.isNotBlank(d.toString())) {
-            deps.add(d.toString().trim());
-          }
-        }
-        out.setDependencies(deps);
-        return out;
-      }
-      return new PipelineCacheConfig();
+      PipelineCacheConfig classic = classicCacheConfig(classicDs);
+      return classic != null ? classic : new PipelineCacheConfig();
     } catch (PSPipelineIrException e) {
       String msg = e.getMessage() != null ? e.getMessage() : "Failed to load cache config";
       if (isNotFoundMessage(msg)) {
@@ -4060,6 +4016,65 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
       throw new WebApplicationException(msg, 400);
     }
+  }
+
+  /** Returns the persisted native cache stage when present, otherwise null. */
+  private static CacheStageIr presentNativeCacheStage(PipelineResourceIr nativeRes) {
+    if (nativeRes == null || nativeRes.getStages() == null) {
+      return null;
+    }
+    CacheStageIr cache = nativeRes.getStages().getCache();
+    return cache != null && cache.isPresent() ? cache : null;
+  }
+
+  /** Converts classic query-pipe cache settings to the REST shape (null when not cacheable). */
+  private static PipelineCacheConfig classicCacheConfig(PSDataSet classicDs) {
+    if (classicDs == null) {
+      return null;
+    }
+    if (!(classicDs.getPipe() instanceof PSQueryPipe qp)) {
+      return null;
+    }
+    PSResourceCacheSettings settings = qp.getCacheSettings();
+    if (settings == null) {
+      return null;
+    }
+    PipelineCacheConfig out = new PipelineCacheConfig();
+    out.setPresent(true);
+    out.setEnabled(settings.isCachingEnabled());
+    out.setAdditionalKeys(classicCacheAdditionalKeys(settings));
+    out.setDependencies(classicCacheDependencies(settings));
+    return out;
+  }
+
+  /** Extracts non-blank display texts from the classic cache additional-key replacement values. */
+  private static List<String> classicCacheAdditionalKeys(PSResourceCacheSettings settings) {
+    List<String> keys = new ArrayList<>();
+    var keyIt = settings.getAdditionalKeys();
+    while (keyIt != null && keyIt.hasNext()) {
+      Object k = keyIt.next();
+      if (k instanceof com.percussion.design.objectstore.IPSReplacementValue val
+          && val.getValueDisplayText() != null) {
+        String t = val.getValueDisplayText().trim();
+        if (!t.isEmpty()) {
+          keys.add(t);
+        }
+      }
+    }
+    return keys;
+  }
+
+  /** Extracts non-blank dependency names from the classic cache settings. */
+  private static List<String> classicCacheDependencies(PSResourceCacheSettings settings) {
+    List<String> deps = new ArrayList<>();
+    var depIt = settings.getDependencies();
+    while (depIt != null && depIt.hasNext()) {
+      Object d = depIt.next();
+      if (d != null && StringUtils.isNotBlank(d.toString())) {
+        deps.add(d.toString().trim());
+      }
+    }
+    return deps;
   }
 
   @Override
