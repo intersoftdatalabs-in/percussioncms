@@ -115,9 +115,14 @@ class StartupWarnHygieneTest {
     assertFalse(
         mod.contains("jetty.webapp.addHiddenClasses+=,org.apache.logging.log4j."),
         "perc-logging.mod must not hide Log4j from webapps (breaks IoBuilder/PSConsole)");
+    // #8319: hidden SLF4J left the webapp with a NOP logger (no provider in
+    // WEB-INF), so Artemis broker/credit messages never reached server.log.
     assertTrue(
+        mod.contains("jetty.webapp.addProtectedClasses+=,org.slf4j."),
+        "perc-logging.mod must protect (share) server SLF4J with webapps (#8319)");
+    assertFalse(
         mod.contains("jetty.webapp.addHiddenClasses+=,org.slf4j."),
-        "perc-logging.mod should still hide server SLF4J so WEB-INF slf4j-api wins");
+        "perc-logging.mod must not hide SLF4J from webapps (NOP logger black hole, #8319)");
   }
 
   /** GH-1485: perc.mod must not force its own JVM fork via [exec]. */

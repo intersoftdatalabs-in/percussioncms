@@ -40,6 +40,11 @@ basehome:modules/perc-logging
 # Use addProtectedClasses so webapps share the server Log4j2 stack and cannot
 # override it with a conflicting WEB-INF copy.
 jetty.webapp.addProtectedClasses+=,org.apache.logging.log4j.
-# Keep server SLF4J packages hidden so WEB-INF slf4j-api (and jcl-over-slf4j)
-# win for Artemis/Spring JMS (see WebUI packagingExcludes comments).
-jetty.webapp.addHiddenClasses+=,org.slf4j.
+# SLF4J is server-owned too: protect (parent-first) so webapp logging binds to
+# the server's slf4j-api + log4j-slf4j2-impl instead of a WEB-INF slf4j-api with
+# no provider. Hidden SLF4J left the webapp with a NOP logger: Artemis broker
+# init/error lines and ActiveMQClientLogger (producer credits, AMQ messages)
+# never reached server.log, which masked the #8319 publish stall and restart
+# failure. The WAR still ships slf4j-api for non-Jetty test/lifecycle classpaths;
+# protected classes simply make the server copy win at runtime.
+jetty.webapp.addProtectedClasses+=,org.slf4j.

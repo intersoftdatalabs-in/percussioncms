@@ -29,7 +29,9 @@ The Jetty server classloader must be able to fully configure and own the logging
 webapp classloader is built. Putting the Log4j2 jars in this module (and not on the webapp
 classpath) lets the server hand a configured `LoggerContext` to webapps that need it. Webapps see
 Log4j2 through `jetty.webapp.addProtectedClasses+=,org.apache.logging.log4j.` in `perc-logging.mod`
-(GH-1484 / GH-1485); they do **not** see SLF4J (it is in `addHiddenClasses+=,org.slf4j.`).
+(GH-1484 / GH-1485); SLF4J is protected (parent-first) as well
+(`addProtectedClasses+=,org.slf4j.`) so webapp loggers bind to the server's
+`log4j-slf4j2-impl` provider instead of a WEB-INF `slf4j-api` with no provider (#8319).
 
 ## Relationship to perc-jetty
 
