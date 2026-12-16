@@ -1277,7 +1277,7 @@ public class ViewAdaptor implements IViewAdaptor {
    */
   static void applyViewOptions(PSSearch domain, ViewDef body) {
     String engine = body.getSearchEngineType();
-    if (StringUtils.isBlank(engine) && body.isUseExternalSearch()) {
+    if (engine == null && body.isUseExternalSearch()) {
       engine = PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL;
     }
     setOrRemoveProperty(domain, PSSearch.PROP_SEARCH_ENGINE_TYPE, engine);

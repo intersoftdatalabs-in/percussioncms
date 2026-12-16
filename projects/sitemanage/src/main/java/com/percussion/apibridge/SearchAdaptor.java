@@ -941,6 +941,9 @@ public class SearchAdaptor implements ISearchAdaptor {
     if (custom && StringUtils.isNotBlank(body.getUrl())) {
       domain.setUrl(body.getUrl().trim());
     }
+    if (isPackagedSearch(domain.getName()) && hasSearchOptions(body)) {
+      throw new WebApplicationException("Packaged/system searches cannot be option-edited", 409);
+    }
     applySearchOptions(domain, body);
     if (body.getFields() != null) {
       if (isPackagedSearch(domain.getName())) {
@@ -952,8 +955,7 @@ public class SearchAdaptor implements ISearchAdaptor {
   }
 
   /** Read folder-scope include-sub-folders; {@code null} when the property is absent. */
-  static Boolean readIncludeSubFolders(PSSearch s) {
-    String recurse = s.getProperty(PSSearch.PROP_FOLDER_PATH_RECURSE);
+  static Boolean readIncludeSubFolders(PSSearch s) {    String recurse = s.getProperty(PSSearch.PROP_FOLDER_PATH_RECURSE);
     return recurse == null ? null : Boolean.valueOf(!"false".equalsIgnoreCase(recurse.trim()));
   }
 
@@ -964,7 +966,7 @@ public class SearchAdaptor implements ISearchAdaptor {
    */
   static void applySearchOptions(PSSearch domain, SearchDef body) {
     String engine = body.getSearchEngineType();
-    if (StringUtils.isBlank(engine) && body.isUseExternalSearch()) {
+    if (engine == null && body.isUseExternalSearch()) {
       engine = PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL;
     }
     setOrRemoveProperty(domain, PSSearch.PROP_SEARCH_ENGINE_TYPE, engine);
@@ -991,6 +993,19 @@ public class SearchAdaptor implements ISearchAdaptor {
     } else {
       domain.setProperty(name, value.trim());
     }
+  }
+
+  /** True when the body carries any FTS / folder-scope option (packaged searches are 409). */
+  static boolean hasSearchOptions(SearchDef body) {
+    return body.getSearchEngineType() != null
+        || body.isUseExternalSearch()
+        || body.getSearchMode() != null
+        || body.getFullTextQuery() != null
+        || body.getQueryType() != null
+        || body.getExpansionLevel() != null
+        || body.getBodyFilter() != null
+        || body.getFolderPath() != null
+        || body.getIncludeSubFolders() != null;
   }
 
   /** Installer catalog searches are not field-edited from this REST surface. */

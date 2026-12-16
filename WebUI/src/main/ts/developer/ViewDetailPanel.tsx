@@ -326,29 +326,16 @@ export function ViewDetailPanel({
     if (df.trim()) {
       body.displayFormatId = df.trim();
     }
-    if (optionsDirty) {
-      applyFtsOptions(body, true, {
-        searchEngineType,
-        searchMode,
-        fullTextQuery,
-        queryType,
-        expansionLevel,
-        bodyFilter,
-        folderPath,
-        includeSubFolders,
-      });
-    } else {
-      applyFtsOptions(body, false, {
-        searchEngineType,
-        searchMode,
-        fullTextQuery,
-        queryType,
-        expansionLevel,
-        bodyFilter,
-        folderPath,
-        includeSubFolders,
-      });
-    }
+    applyFtsOptions(body, optionsDirty, {
+      searchEngineType,
+      searchMode,
+      fullTextQuery,
+      queryType,
+      expansionLevel,
+      bodyFilter,
+      folderPath,
+      includeSubFolders,
+    });
     if (isCustomViewType(type)) {
       body.customView = true;
       body.url = normalizeViewUrl(url);
@@ -738,7 +725,7 @@ export function ViewDetailPanel({
             disabled={fieldDisabled}
             onChange={(e) => setSearchEngineType(e.target.value)}
           >
-            <option value="">{DEV_MSG.FTS_ENGINE_INTERNAL}</option>
+            <option value="">{DEV_MSG.FTS_ENGINE_DEFAULT}</option>
             <option value="internal">{DEV_MSG.FTS_ENGINE_INTERNAL}</option>
             <option value="external">{DEV_MSG.FTS_ENGINE_EXTERNAL}</option>
           </select>
@@ -753,7 +740,7 @@ export function ViewDetailPanel({
             disabled={fieldDisabled}
             onChange={(e) => setSearchMode(e.target.value)}
           >
-            <option value="">{DEV_MSG.FTS_MODE_ADVANCED}</option>
+            <option value="">{DEV_MSG.FTS_MODE_DEFAULT}</option>
             <option value="simple">{DEV_MSG.FTS_MODE_SIMPLE}</option>
             <option value="advanced">{DEV_MSG.FTS_MODE_ADVANCED}</option>
           </select>

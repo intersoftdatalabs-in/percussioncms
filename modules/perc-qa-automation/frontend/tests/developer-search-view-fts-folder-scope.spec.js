@@ -156,8 +156,25 @@ async function assertOptionsPersisted(page, cfg) {
   );
 }
 
-async function deleteRow(page, cfg) {
-  await page.locator(`[data-testid="${cfg.deleteTestId}"]`).click();
+async function deleteRow(page, cfg, name) {
+  const deleteBtn = page.locator(`[data-testid="${cfg.deleteTestId}"]`);
+  if (!(await deleteBtn.isVisible().catch(() => false))) {
+    // A failure before the detail opened (or after navigating away) must not mask
+    // the original error: return to the catalog and reopen the trial row.
+    await page.goto(developerUrl(cfg.section), { waitUntil: "networkidle" });
+    await expect(page.locator(`[data-testid="${cfg.panelTestId}"]`)).toBeVisible({
+      timeout: 20_000,
+    });
+    const row = page.locator(`[data-${cfg.rowAttr}="${name}"]`);
+    if ((await row.count()) === 0) return;
+    await row.click();
+    await expect(page.locator(`[data-testid="${cfg.detailTestId}"]`)).toBeVisible();
+  }
+  const cancel = page.locator(`[data-testid="${cfg.cancelEditTestId}"]`);
+  if (await cancel.isVisible().catch(() => false)) {
+    await cancel.click();
+  }
+  await deleteBtn.click();
   await confirmDeveloperCatalogDelete(page);
   await expect(page.locator(`[data-testid="${cfg.panelTestId}"]`)).toBeVisible({
     timeout: 20_000,
@@ -180,6 +197,7 @@ const SEARCH = {
   errorTestId: "developer-sr-detail-error",
   backTestId: "developer-sr-back",
   editTestId: "developer-sr-lock-edit",
+  cancelEditTestId: "developer-sr-lock-cancel",
   deleteTestId: "developer-sr-delete",
   ftsTestId: "developer-sr-fts",
   engineTestId: "developer-sr-engine",
@@ -206,6 +224,7 @@ const VIEW = {
   errorTestId: "developer-vw-detail-error",
   backTestId: "developer-vw-back",
   editTestId: "developer-vw-lock-edit",
+  cancelEditTestId: "developer-vw-lock-cancel",
   deleteTestId: "developer-vw-delete",
   ftsTestId: "developer-vw-fts",
   engineTestId: "developer-vw-engine",
@@ -237,7 +256,7 @@ test.describe("Developer FTS & folder scope (#8346 / UI-06, UI-07)", () => {
       await assertOptionsPersisted(page, SEARCH);
     } finally {
       if (name) {
-        await deleteRow(page, SEARCH);
+        await deleteRow(page, SEARCH, name);
       }
     }
     assertConsoleClean(pageErrors, consoleErrors);
@@ -263,7 +282,7 @@ test.describe("Developer FTS & folder scope (#8346 / UI-06, UI-07)", () => {
       await assertOptionsPersisted(page, VIEW);
     } finally {
       if (name) {
-        await deleteRow(page, VIEW);
+        await deleteRow(page, VIEW, name);
       }
     }
     assertConsoleClean(pageErrors, consoleErrors);

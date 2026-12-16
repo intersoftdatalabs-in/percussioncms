@@ -7,6 +7,7 @@ package com.percussion.apibridge;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -20,6 +21,7 @@ import com.percussion.cms.objectstore.PSSearch;
 import com.percussion.cms.objectstore.PSSearchField;
 import com.percussion.rest.searches.SearchDef;
 import com.percussion.utils.guid.IPSGuid;
+import jakarta.ws.rs.WebApplicationException;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 @Tag("UnitTest")
@@ -153,6 +155,34 @@ class SearchAdaptorMapTest {
     SearchAdaptor.applySearchOptions(domain, body);
 
     verify(domain).setProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL);
+  }
+
+  @Test
+  void applySearchOptions_blankEngineWithExternalFlagClears() {
+    PSSearch domain = mock(PSSearch.class);
+    SearchDef body = new SearchDef();
+    body.setSearchEngineType("  ");
+    body.setUseExternalSearch(true);
+
+    SearchAdaptor.applySearchOptions(domain, body);
+
+    verify(domain).removeProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, null);
+    verify(domain, never()).setProperty(eq(PSSearch.PROP_SEARCH_ENGINE_TYPE), any());
+  }
+
+  @Test
+  void applyWritableFields_packagedSearchRejectsOptions409() {
+    PSSearch domain = mock(PSSearch.class);
+    when(domain.getName()).thenReturn("Default_Search");
+    SearchDef body = new SearchDef();
+    body.setFolderPath("//Sites/Default");
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> SearchAdaptor.applyWritableFields(domain, body));
+
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(domain, never()).setProperty(eq(PSSearch.PROP_FOLDER_PATH), any());
   }
 
   @Test

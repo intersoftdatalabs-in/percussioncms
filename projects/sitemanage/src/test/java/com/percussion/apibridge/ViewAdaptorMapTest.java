@@ -144,6 +144,19 @@ class ViewAdaptorMapTest {
   }
 
   @Test
+  void applyViewOptions_blankEngineWithExternalFlagClears() {
+    PSSearch domain = mock(PSSearch.class);
+    ViewDef body = new ViewDef();
+    body.setSearchEngineType("");
+    body.setUseExternalSearch(true);
+
+    ViewAdaptor.applyViewOptions(domain, body);
+
+    verify(domain).removeProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, null);
+    verify(domain, never()).setProperty(eq(PSSearch.PROP_SEARCH_ENGINE_TYPE), any());
+  }
+
+  @Test
   void applyViewOptions_blankClearsAndNullLeavesUnchanged() {
     PSSearch domain = mock(PSSearch.class);
     ViewDef body = new ViewDef();

@@ -655,7 +655,7 @@ export function SearchDetailPanel({
             disabled={fieldDisabled}
             onChange={(e) => setSearchEngineType(e.target.value)}
           >
-            <option value="">{DEV_MSG.FTS_ENGINE_INTERNAL}</option>
+            <option value="">{DEV_MSG.FTS_ENGINE_DEFAULT}</option>
             <option value="internal">{DEV_MSG.FTS_ENGINE_INTERNAL}</option>
             <option value="external">{DEV_MSG.FTS_ENGINE_EXTERNAL}</option>
           </select>
@@ -670,7 +670,7 @@ export function SearchDetailPanel({
             disabled={fieldDisabled}
             onChange={(e) => setSearchMode(e.target.value)}
           >
-            <option value="">{DEV_MSG.FTS_MODE_ADVANCED}</option>
+            <option value="">{DEV_MSG.FTS_MODE_DEFAULT}</option>
             <option value="simple">{DEV_MSG.FTS_MODE_SIMPLE}</option>
             <option value="advanced">{DEV_MSG.FTS_MODE_ADVANCED}</option>
           </select>
