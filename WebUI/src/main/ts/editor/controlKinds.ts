@@ -529,9 +529,10 @@ export function compareEditorRows(a: EditorFieldRow, b: EditorFieldRow): number 
 /**
  * Seed content-type default values into an editor draft (#8204). Only empty
  * draft slots are filled: a stored value always wins, so this is safe on any
- * load and only visibly changes a new item. Binary rows are skipped (a text
- * default means nothing for a file/image upload). Returns the same object when
- * nothing changed so callers can avoid a re-render.
+ * load and only visibly changes a new item. Read-only rows and binary rows are
+ * skipped (a read-only field has no editable slot; a text default means
+ * nothing for a file/image upload). Returns the same object when nothing
+ * changed so callers can avoid a re-render.
  */
 export function applyContentTypeDefaults(
   draft: Readonly<Record<string, string>>,
@@ -546,6 +547,11 @@ export function applyContentTypeDefaults(
     const name = (schema.name ?? "").trim();
     const defaultValue = schema.defaultValue ?? "";
     if (!name || defaultValue.trim() === "") {
+      continue;
+    }
+    // A read-only field is never user-editable: seeding its default only
+    // pollutes the draft (rows, dirty tracking, and save ignore it anyway).
+    if (schema.readOnly === true) {
       continue;
     }
     // A complex-child column is edited in its repeatable grid, never as a

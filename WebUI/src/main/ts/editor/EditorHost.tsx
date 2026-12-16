@@ -380,6 +380,7 @@ import {
 import styles from "./EditorHost.module.css";
 import { normalizeEditorMode, type EditorHostMode } from "./editorHostUrl";
 import { ContentPickerDialog } from "./tiptap/ContentPickerDialog";
+import { linkPreviewText } from "./editorLinkPreview";
 import { resolveLinkPreview } from "./editorLinkTarget";
 import { EditorRelatedContentPanel } from "./EditorRelatedContentPanel";
 import {
@@ -970,6 +971,7 @@ function EditorFieldControl({
   downloadBinary,
   linkPreview,
   onBrowseLink,
+  onBrowseLinkButtonRef,
   onResolveLink,
 }: {
   row: EditorFieldRow;
@@ -1025,6 +1027,11 @@ function EditorFieldControl({
   linkPreview?: string;
   /** Opens the Content Picker for a managed-link row (#8204). */
   onBrowseLink?: (name: string) => void;
+  /**
+   * Registers the managed-link Browse button (#8324) so the host can return
+   * focus to it when the Content Picker closes.
+   */
+  onBrowseLinkButtonRef?: (button: HTMLButtonElement | null) => void;
   /** Resolves the preview text for the current manual link value (#8204). */
   onResolveLink?: (name: string, value: string) => void;
 }): React.ReactElement {
@@ -1230,6 +1237,7 @@ function EditorFieldControl({
             className={styles.button}
             data-testid={`editor-link-browse-${row.name}`}
             aria-label={message(EDITOR_MSG.LINK_BROWSE)}
+            ref={onBrowseLinkButtonRef}
             onClick={() => onBrowseLink?.(row.name)}
           >
             {message(EDITOR_MSG.LINK_BROWSE)}
@@ -1559,6 +1567,12 @@ export function EditorHost({
   const [linkPickerField, setLinkPickerField] = useState<string | null>(null);
   const [linkPreviews, setLinkPreviews] = useState<Record<string, string>>({});
   const linkPreviewSeq = useRef<Record<string, number>>({});
+  /**
+   * Browse buttons of the managed-link rows, keyed by field name (#8324): the
+   * Content Picker is opened from one of them, so closing or picking returns
+   * focus there instead of dropping it on the document body.
+   */
+  const linkBrowseButtons = useRef(new Map<string, HTMLButtonElement>());
   /**
    * Generation of the current item/draft. Bumped on item switch and discard so
    * an in-flight resolve started before the change can never write its preview
@@ -2731,6 +2745,13 @@ export function EditorHost({
         downloadBinary={downloadBinary}
         linkPreview={linkPreviews[row.name]}
         onBrowseLink={setLinkPickerField}
+        onBrowseLinkButtonRef={(button) => {
+          if (button) {
+            linkBrowseButtons.current.set(row.name, button);
+          } else {
+            linkBrowseButtons.current.delete(row.name);
+          }
+        }}
         onResolveLink={resolveLinkTarget}
       />
     );
@@ -5634,6 +5655,20 @@ export function EditorHost({
     if (payload) {
       setDraft(revertedEditorDraft(payload.fields));
       syncChildDraft(payload);
+    }
+  }
+
+  /**
+   * Close the managed-link Content Picker and return focus to the Browse
+   * button that opened it (#8324) — the same opener-return contract the
+   * TipTap host dialogs already implement. Keeps the picker's Escape/Use/✕
+   * paths uniform instead of dropping focus on the document body.
+   */
+  function closeLinkPicker(): void {
+    const name = linkPickerField;
+    setLinkPickerField(null);
+    if (name) {
+      linkBrowseButtons.current.get(name)?.focus();
     }
   }
 
@@ -9246,11 +9281,13 @@ export function EditorHost({
             linkPreviewSeq.current[name] = (linkPreviewSeq.current[name] ?? 0) + 1;
             setLinkPreviews((prev) => ({
               ...prev,
-              [name]: `${selection.name} (${selection.path})`,
+              // An unnamed selection previews its path alone instead of a
+              // dangling " (path)" (#8324).
+              [name]: linkPreviewText(selection.name, selection.path),
             }));
-            setLinkPickerField(null);
+            closeLinkPicker();
           }}
-          onClose={() => setLinkPickerField(null)}
+          onClose={closeLinkPicker}
         />
       ) : null}
       {contentId != null && !promote ? (

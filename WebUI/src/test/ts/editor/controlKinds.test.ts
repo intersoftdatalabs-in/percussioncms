@@ -216,15 +216,21 @@ describe("mergeEditorRows", () => {
 
   it("seeds defaults only into empty draft slots (#8204)", () => {
     const seeded = applyContentTypeDefaults(
-      { title: "", body: "stored", upload: "" },
+      { title: "", body: "stored", upload: "", locked: "" },
       [
         { name: "title", defaultValue: "Untitled" },
         { name: "body", defaultValue: "ignored" },
         { name: "upload", control: "sys_File", defaultValue: "ignored.txt" },
+        { name: "locked", defaultValue: "ignored", readOnly: true },
         { name: "", defaultValue: "ignored" },
       ],
     );
-    expect(seeded).toEqual({ title: "Untitled", body: "stored", upload: "" });
+    expect(seeded).toEqual({
+      title: "Untitled",
+      body: "stored",
+      upload: "",
+      locked: "",
+    });
 
     // Complex-child columns never seed the scalar draft (#8204).
     expect(
