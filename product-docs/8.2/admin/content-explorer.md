@@ -1526,7 +1526,30 @@ Explorer **Search** panel above for free-text search.)
 
 A type that the picker does not allow still shows *Selected item type is not allowed*
 and leaves Confirm disabled. Folders and navigation nodes are not selectable in
-the asset or page picker.
+the asset or page picker. The folder-only picker (Architecture **Create section
+from folder**) selects folders from both the folder tree and the detail list.
+Clicking a tree folder or a list folder row selects it and opens its contents,
+and the folder icon (or double-click) also opens a list folder so child folders
+can be picked; confirming returns the selected folder path.
+
+Picker hosts can scope the browser with `roots` (`sites`, `assets`, `all`, or an
+explicit path list). The picker's tree and list start at the scoped root
+(`/Sites` or `/Assets`); an explicit `initialPath` is honored only when it is
+inside the allowed root, and multi-root scoping hides unrelated top-level roots.
+The picker's action bar uses the selected folder's real access level instead of
+assuming write access, so read-only folders disable create/rename/move/delete
+actions.
+
+When `multiSelect` is enabled, every detail-list row renders a checkbox (with a
+select-all checkbox in the header) and the footer counts the checked items;
+Confirm returns the full checked set. When `enablePreview` is true (the default)
+an inline preview pane appears under the tree and list. Selecting a page or
+asset shows its product preview in that pane; a host that supplies
+`previewTemplate` gets that template's preview instead of the item's first
+allowed template, and the host is notified through `onPreviewChange` with the
+preview URL, template id, and selection item (or `null` when nothing is being
+previewed). The Assembly slot picker keeps preview enabled; the Architecture
+pickers turn it off.
 
 ## Display format
 
