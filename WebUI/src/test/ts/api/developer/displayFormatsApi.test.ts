@@ -23,6 +23,7 @@ import {
   isDisplayFormatWriteReady,
   isValidDisplayFormatName,
   listDisplayFormats,
+  normalizeColumns,
   normalizeDisplayFormatName,
   objectGuidString,
   resolveDisplayFormatObjectGuid,
@@ -65,6 +66,18 @@ describe("objectGuidString", () => {
   it("reads Optional-like and snake_case stringValue (#3200)", () => {
     expect(objectGuidString({ stringValue: { value: "0-31-8" } })).toBe("0-31-8");
     expect(objectGuidString({ string_value: "0-31-7" })).toBe("0-31-7");
+  });
+});
+
+describe("normalizeColumns", () => {
+  it("keeps array, wrapped singleton, and bare-single-object shapes", () => {
+    const col = { source: "sys_title", displayName: "Title" };
+    expect(normalizeColumns([col])).toEqual([col]);
+    expect(normalizeColumns({ DisplayFormatColumn: col })).toEqual([col]);
+    expect(normalizeColumns({ DisplayFormatColumn: [col] })).toEqual([col]);
+    expect(normalizeColumns(col)).toEqual([col]);
+    expect(normalizeColumns({})).toEqual([]);
+    expect(normalizeColumns(null)).toEqual([]);
   });
 });
 

@@ -288,5 +288,15 @@ describe("EditorHost schema fidelity", () => {
     });
     expect(preview()?.textContent).toContain("Home (/Sites/Corporate/Home)");
     expect(screen.queryByTestId("tiptap-content-picker-target")).toBeNull();
+    // Closing the picker returns focus to the Browse button that opened it
+    // (#8324) instead of dropping it on the document body.
+    expect(screen.getByTestId("editor-link-browse-target")).toHaveFocus();
+
+    // The same return applies to the ✕ close path.
+    fireEvent.click(screen.getByTestId("editor-link-browse-target"));
+    await screen.findAllByTestId("tiptap-content-picker-root-target");
+    fireEvent.click(screen.getByTestId("tiptap-content-picker-close-target"));
+    expect(screen.queryByTestId("tiptap-content-picker-target")).toBeNull();
+    expect(screen.getByTestId("editor-link-browse-target")).toHaveFocus();
   });
 });

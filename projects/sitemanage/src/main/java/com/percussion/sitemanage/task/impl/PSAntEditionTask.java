@@ -49,6 +49,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.*;
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tools.ant.BuildEvent;
@@ -197,18 +198,47 @@ public class PSAntEditionTask implements IPSEditionTask {
 
       // Pass the siteRootTemp if the site will be published on FTP or SFTP
       var deliveryType = pubServer.getPublishType();
-      if (isFilesystemType(deliveryType)) {
-        listeners.add(
-            new AntEditionTaskListener(site.getName(), edition.getName(), null, pubServer));
-      } else {
-        listeners.add(
-            new AntEditionTaskListener(site.getName(), edition.getName(), siteRootTemp, pubServer));
-      }
+      var listener =
+          isFilesystemType(deliveryType)
+              ? new AntEditionTaskListener(site.getName(), edition.getName(), null, pubServer)
+              : new AntEditionTaskListener(
+                  site.getName(), edition.getName(), siteRootTemp, pubServer);
+      listeners.add(listener);
 
       a.setListeners(listeners);
 
       service.runAnt(a);
+
+      var buildFailure = listener.getBuildFailure();
+      if (buildFailure != null) {
+        throw new IllegalStateException(
+            "Failed to copy files for edition '"
+                + edition.getName()
+                + "' on site '"
+                + site.getName()
+                + "': "
+                + failureDetail(buildFailure),
+            buildFailure);
+      }
     }
+  }
+
+  /**
+   * Produces a short, non-blank description of an Ant build failure so the
+   * publish job failure reason names the underlying cause.
+   *
+   * @param failure the captured build failure, assumed not <code>null</code>.
+   * @return never blank.
+   */
+  private static String failureDetail(Throwable failure) {
+    var detail = ExceptionUtils.getRootCauseMessage(failure);
+    if (isBlank(detail)) {
+      detail = failure.getMessage();
+    }
+    if (isBlank(detail)) {
+      detail = failure.getClass().getSimpleName();
+    }
+    return detail;
   }
 
   /**
@@ -504,6 +534,8 @@ public class PSAntEditionTask implements IPSEditionTask {
 
     private IPSPubServer pubServer;
 
+    private volatile Throwable buildFailure;
+
     private static final Logger log = LogManager.getLogger(IPSConstants.PUBLISHING_LOG);
 
     public AntEditionTaskListener(
@@ -512,6 +544,14 @@ public class PSAntEditionTask implements IPSEditionTask {
       this.editionName = editionName;
       this.temporaytPath = temporaytPath;
       this.pubServer = pubServer;
+    }
+
+    /**
+     * @return the Ant build failure captured at build end, or <code>null</code>
+     *     when the copy finished cleanly.
+     */
+    Throwable getBuildFailure() {
+      return buildFailure;
     }
 
     @Override
@@ -529,6 +569,7 @@ public class PSAntEditionTask implements IPSEditionTask {
           // we will try to republish the config files
         }
       } else {
+        this.buildFailure = event.getException();
         log.error("Failed to copy files for edition '{}'.", editionName, event.getException());
       }
 

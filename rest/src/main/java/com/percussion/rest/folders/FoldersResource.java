@@ -735,6 +735,104 @@ public class FoldersResource {
   }
 
   /**
+   * Links an existing item into another folder without cloning it (#8205, parent #4530).
+   *
+   * <p>The item keeps its existing folder memberships and gains the target folder as an
+   * additional parent. Missing item or target is 404; non-admin is 403; an already-linked
+   * item is 409.
+   */
+  @POST
+  @Path("/link/item")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Links an existing item into another folder without cloning it",
+      description =
+          "Posts a MoveFolderItem body (itemPath + targetFolderPath). The item keeps its"
+              + " existing folders and gains the target folder as an additional parent.",
+      responses = {
+        @ApiResponse(responseCode = "400", description = "Missing item or destination path"),
+        @ApiResponse(responseCode = "404", description = "Item or destination folder not found"),
+        @ApiResponse(responseCode = "403", description = "Not authorized to link"),
+        @ApiResponse(responseCode = "409", description = "Item is already linked in the folder"),
+        @ApiResponse(
+            responseCode = "200",
+            description = "Linked OK",
+            content = @Content(schema = @Schema(implementation = Status.class))),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Status linkFolderItem(MoveFolderItem linkRequest) {
+    try {
+      rejectMoveDestNul(linkRequest);
+      rejectMoveDestBlank(linkRequest);
+      if (StringUtils.isBlank(linkRequest.getItemPath())) {
+        throw new WebApplicationException(
+            "itemPath and targetFolderPath are required", Response.Status.BAD_REQUEST);
+      }
+      folderAdaptor.linkFolderItem(
+          uriInfo.getBaseUri(), linkRequest.getItemPath(), linkRequest.getTargetFolderPath());
+      return new Status("Linked OK");
+    } catch (NotAuthorizedException | FolderNotFoundException e) {
+      throw e;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (BackendException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new WebApplicationException(e);
+    }
+  }
+
+  /**
+   * Removes an item from one of its folders without recycling it (#8205, parent #4530).
+   *
+   * <p>Posts a MoveFolderItem body where itemPath is the item and targetFolderPath is the
+   * folder to remove it from. The content item itself is preserved. Unlinking the item's
+   * last remaining folder is 409; missing item or folder is 404; non-admin is 403.
+   */
+  @POST
+  @Path("/unlink/item")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Removes an item from one of its folders without recycling it",
+      description =
+          "Posts a MoveFolderItem body (itemPath + targetFolderPath naming the folder to"
+              + " remove the item from). The content item itself is preserved.",
+      responses = {
+        @ApiResponse(responseCode = "400", description = "Missing item or folder path"),
+        @ApiResponse(responseCode = "404", description = "Item or folder not found"),
+        @ApiResponse(responseCode = "403", description = "Not authorized to unlink"),
+        @ApiResponse(responseCode = "409", description = "Cannot unlink the last folder"),
+        @ApiResponse(
+            responseCode = "200",
+            description = "Unlinked OK",
+            content = @Content(schema = @Schema(implementation = Status.class))),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Status unlinkFolderItem(MoveFolderItem unlinkRequest) {
+    try {
+      rejectMoveDestNul(unlinkRequest);
+      rejectMoveDestBlank(unlinkRequest);
+      if (StringUtils.isBlank(unlinkRequest.getItemPath())) {
+        throw new WebApplicationException(
+            "itemPath and targetFolderPath are required", Response.Status.BAD_REQUEST);
+      }
+      folderAdaptor.unlinkFolderItem(
+          uriInfo.getBaseUri(), unlinkRequest.getItemPath(), unlinkRequest.getTargetFolderPath());
+      return new Status("Unlinked OK");
+    } catch (NotAuthorizedException | FolderNotFoundException e) {
+      throw e;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (BackendException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new WebApplicationException(e);
+    }
+  }
+
+  /**
    * Create a folder under the given Explorer parent path (#4637).
    *
    * <p>Name must be a single path segment (no {@code /} or {@code \}). Missing parent is 404;

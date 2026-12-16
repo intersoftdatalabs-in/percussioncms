@@ -4771,5 +4771,97 @@
       <tuv xml:lang="en-us"><seg>Include sub-folders</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Folder scope limits results to a folder. Leave blank for all folders.">
       <tuv xml:lang="en-us"><seg>Folder scope limits results to a folder. Leave blank for all folders.</seg></tuv></tu>
+    <!-- #8345: Developer Templates create wizard, General properties, delete (parent #1690). en-us only. -->
+    <tu tuid="perc.ui.developer@New template">
+      <tuv xml:lang="en-us"><seg>New template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Output properties">
+      <tuv xml:lang="en-us"><seg>Output properties</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@General and publishing">
+      <tuv xml:lang="en-us"><seg>General and publishing</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Slots and content types">
+      <tuv xml:lang="en-us"><seg>Slots and content types</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Create template">
+      <tuv xml:lang="en-us"><seg>Create template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Template created.">
+      <tuv xml:lang="en-us"><seg>Template created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create template.">
+      <tuv xml:lang="en-us"><seg>Could not create template.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to create or delete templates.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to create or delete templates.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Template name is required, must start with a letter, and use only letters, digits, '.', '_' or '-'.">
+      <tuv xml:lang="en-us"><seg>Template name is required, must start with a letter, and use only letters, digits, '.', '_' or '-'.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Assembly and publishing properties">
+      <tuv xml:lang="en-us"><seg>Assembly and publishing properties</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock the template to edit assembler, output, active assembly, MIME/charset, location, publishing, and global template properties.">
+      <tuv xml:lang="en-us"><seg>Lock the template to edit assembler, output, active assembly, MIME/charset, location, publishing, and global template properties.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Character set">
+      <tuv xml:lang="en-us"><seg>Character set</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Location prefix">
+      <tuv xml:lang="en-us"><seg>Location prefix</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Location suffix">
+      <tuv xml:lang="en-us"><seg>Location suffix</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Publish when">
+      <tuv xml:lang="en-us"><seg>Publish when</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Global template usage">
+      <tuv xml:lang="en-us"><seg>Global template usage</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Global template">
+      <tuv xml:lang="en-us"><seg>Global template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Global template GUID (for example 0-4-42)">
+      <tuv xml:lang="en-us"><seg>Global template GUID (for example 0-4-42)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Delete template">
+      <tuv xml:lang="en-us"><seg>Delete template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Delete this template?">
+      <tuv xml:lang="en-us"><seg>Delete this template?</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Template deleted.">
+      <tuv xml:lang="en-us"><seg>Template deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete template.">
+      <tuv xml:lang="en-us"><seg>Could not delete template.</seg></tuv>
+    </tu>
+    <!-- #8347: display-format column properties and usage flags (parent #1690). en-us + lou. -->
+    <tu tuid="perc.ui.developer@Usage flags">
+      <tuv xml:lang="en-us"><seg>Usage flags</seg></tuv>
+    <tuv xml:lang="lou"><seg>Usage flags</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Choose where this display format is available. Usage flags are saved with the format.">
+      <tuv xml:lang="en-us"><seg>Choose where this display format is available. Usage flags are saved with the format.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Chwazi kote display format sa-a disponib. Usage flags sé sové ak format la.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Categorized">
+      <tuv xml:lang="en-us"><seg>Categorized</seg></tuv>
+    <tuv xml:lang="lou"><seg>Categorized</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Flat">
+      <tuv xml:lang="en-us"><seg>Flat</seg></tuv>
+    <tuv xml:lang="lou"><seg>Flat</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Text">
+      <tuv xml:lang="en-us"><seg>Text</seg></tuv>
+    <tuv xml:lang="lou"><seg>Text</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Number">
+      <tuv xml:lang="en-us"><seg>Number</seg></tuv>
+    <tuv xml:lang="lou"><seg>Number</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Date">
+      <tuv xml:lang="en-us"><seg>Date</seg></tuv>
+    <tuv xml:lang="lou"><seg>Date</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Image">
+      <tuv xml:lang="en-us"><seg>Image</seg></tuv>
+    <tuv xml:lang="lou"><seg>Image</seg></tuv></tu>
   </body>
 </tmx>

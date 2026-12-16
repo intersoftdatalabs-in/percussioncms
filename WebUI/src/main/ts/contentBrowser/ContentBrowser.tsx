@@ -36,8 +36,11 @@
  * client-side (defense in depth; the server is authoritative on AuthZ).</p>
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ExplorerTree } from "../contentExplorer/ExplorerTree";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ExplorerTree,
+  normalizeExplorerTreePathKey,
+} from "../contentExplorer/ExplorerTree";
 import { DetailList } from "../contentExplorer/DetailList";
 import { ReducedActions } from "../contentExplorer/ReducedActions";
 import {
@@ -45,11 +48,13 @@ import {
   type ReducedActionHandlers,
 } from "../contentExplorer/ReducedActions";
 import { SearchPanel } from "../contentExplorer/SearchPanel";
+import { EXPLORER_MSG } from "../contentExplorer/messages";
 import { message } from "../i18n/message";
-import { canRead } from "../contentExplorer/selection";
+import { canRead, isFolder } from "../contentExplorer/selection";
 import type {
   PSItemProperties,
   PSPathItem,
+  PreviewInfo,
   SelectionItem,
   SelectionResult,
 } from "../api/contentExplorer/types";
@@ -57,8 +62,16 @@ import type { ContentBrowserProps } from "./types";
 import {
   appendUniqueById,
   selectionItemFromSearchResult,
+  toSelectionItem,
 } from "./selectionHelpers";
 import { passesFilters } from "./passesFilters";
+import {
+  isContentBrowserPathBrowsableWithinRoots,
+  isContentBrowserPathWithinRoots,
+  resolveContentBrowserRootPath,
+  resolveContentBrowserRoots,
+} from "./roots";
+import { resolveContentBrowserPreview } from "./preview";
 import {
   errorStateStyle,
   shellStyle,
@@ -113,6 +126,29 @@ const titleStyle: React.CSSProperties = {
   fontWeight: 600,
 };
 
+const previewPaneStyle: React.CSSProperties = {
+  gridArea: "preview",
+  borderTop: "1px solid #ddd",
+  padding: 8,
+  background: "#fcfcfc",
+  minHeight: 160,
+  display: "flex",
+  flexDirection: "column",
+  gap: 6,
+};
+
+const previewFrameStyle: React.CSSProperties = {
+  width: "100%",
+  height: 220,
+  border: "1px solid #ddd",
+  background: "#fff",
+};
+
+const previewPlaceholderStyle: React.CSSProperties = {
+  fontSize: "0.9rem",
+  color: "#555",
+};
+
 /** US2 (T042) TMX keys — fallback to the key when I18N is unavailable. */
 const BROWSER_MSG = {
   TITLE: "perc.ui.contentBrowser@Content Browser",
@@ -122,18 +158,10 @@ const BROWSER_MSG = {
   TYPE_MISMATCH: "perc.ui.contentBrowser@Selected item type is not allowed",
   CATEGORY_MISMATCH: "perc.ui.contentBrowser@Selected item category is not allowed",
   SEARCH_REGION: "perc.ui.contentBrowser@Search",
+  PREVIEW_REGION: "perc.ui.contentBrowser@Preview",
+  PREVIEW_EMPTY: "perc.ui.contentBrowser@Select an item to preview",
+  PREVIEW_LOADING: "perc.ui.contentBrowser@Loading preview",
 };
-
-function toSelectionItem(item: PSPathItem): SelectionItem {
-  return {
-    id: item.id ?? item.path,
-    path: item.path,
-    name: item.name ?? item.path,
-    type: item.type,
-    category: item.category,
-    contentTypeIds: undefined,
-  };
-}
 
 export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
   const {
@@ -144,36 +172,100 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
     allowedTypes = null,
     allowedCategories = null,
     initialPath = null,
+    roots,
     enableSearch = false,
     search: searchTransport,
     listSavedSearches,
     executeSavedSearch,
     enablePreview = true,
+    previewTemplate = null,
     title = null,
     onConfirm,
     onCancel,
+    onPreviewChange,
     onError,
   } = props;
 
-  const [folderPath, setFolderPath] = useState<string | null>(initialPath);
+  const rootPaths = useMemo(() => resolveContentBrowserRoots(roots), [roots]);
+  const isBrowsablePath = useCallback(
+    (path: string | null | undefined) =>
+      isContentBrowserPathBrowsableWithinRoots(path, rootPaths),
+    [rootPaths],
+  );
+  const isSelectablePath = useCallback(
+    (path: string | null | undefined) =>
+      isContentBrowserPathWithinRoots(path, rootPaths),
+    [rootPaths],
+  );
+  const isBrowsableItem = useCallback(
+    (item: Pick<PSPathItem, "path" | "folderPath">) =>
+      isBrowsablePath(item.path) || isBrowsablePath(item.folderPath),
+    [isBrowsablePath],
+  );
+  const isSelectableItem = useCallback(
+    (item: Pick<PSPathItem, "path" | "folderPath">) =>
+      isSelectablePath(item.path) || isSelectablePath(item.folderPath),
+    [isSelectablePath],
+  );
+  const rowFilter = useCallback(
+    (item: PSPathItem) => isBrowsableItem(item),
+    [isBrowsableItem],
+  );
+  const resolvedInitialPath = useMemo(
+    () => resolveContentBrowserRootPath(roots, initialPath),
+    [roots, initialPath],
+  );
+  const [folderPath, setFolderPath] = useState<string | null>(
+    resolvedInitialPath,
+  );
+  const [folderItem, setFolderItem] = useState<PSPathItem | null>(null);
+  const [focusedItem, setFocusedItem] = useState<PSPathItem | null>(null);
   const [selected, setSelected] = useState<SelectionItem[]>([]);
+  const [selectedPathMeta, setSelectedPathMeta] = useState<
+    Record<string, PSPathItem>
+  >({});
+  const [preview, setPreview] = useState<PreviewInfo | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const titleText = title ?? message(BROWSER_MSG.TITLE);
 
-  const dialogStyle = useMemo<React.CSSProperties>(
-    () => ({
+  useEffect(() => {
+    setFolderPath(resolvedInitialPath);
+    setFolderItem(null);
+    setFocusedItem(null);
+  }, [resolvedInitialPath]);
+
+  const dialogStyle = useMemo<React.CSSProperties>(() => {
+    const rows = ["auto", "1fr"];
+    const areas = ["header header", "tree list"];
+    if (enablePreview) {
+      rows.push("auto");
+      areas.push("preview preview");
+    }
+    if (enableSearch) {
+      rows.push("auto");
+      areas.push("search search");
+    }
+    rows.push("auto");
+    areas.push("footer footer");
+    return {
       ...dialogStyleBase,
-      gridTemplateRows: enableSearch
-        ? "auto 1fr auto auto"
-        : "auto 1fr auto",
-      gridTemplateAreas: enableSearch
-        ? '"header header" "tree list" "search search" "footer footer"'
-        : '"header header" "tree list" "footer footer"',
-    }),
-    [enableSearch],
-  );
+      gridTemplateRows: rows.join(" "),
+      gridTemplateAreas: areas.map((area) => `"${area}"`).join(" "),
+    };
+  }, [enableSearch, enablePreview]);
+
+  const rememberPathItem = useCallback((item: PSPathItem) => {
+    const key = toSelectionItem(item).id;
+    setSelectedPathMeta((prev) => {
+      if (prev[key] === item) {
+        return prev;
+      }
+      return { ...prev, [key]: item };
+    });
+  }, []);
 
   // Select mode helpers — single vs multi. Multi is a controlled list.
   const isSelected = useCallback(
@@ -187,14 +279,17 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
   const toggleSelect = useCallback(
     (item: PSPathItem) => {
       if (mode !== "select") return;
+      if (!isSelectableItem(item)) return;
       // Apply filters client-side; reject the toggle if it doesn't match.
       if (!passesFilters(item, allowedTypes, allowedCategories)) {
         setError(message(BROWSER_MSG.TYPE_MISMATCH));
         return;
       }
-      if (!allowFolderSelect && item.type === "folder") return;
-      if (!allowItemSelect && item.type !== "folder") return;
+      const folder = isFolder(item);
+      if (folder && !allowFolderSelect) return;
+      if (!folder && !allowItemSelect) return;
       const sel = toSelectionItem(item);
+      rememberPathItem(item);
       setSelected((prev) => {
         if (multiSelect) {
           return isSelected(sel.id)
@@ -212,6 +307,38 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       allowItemSelect,
       multiSelect,
       isSelected,
+      rememberPathItem,
+      isSelectableItem,
+    ],
+  );
+
+  const handleToggleSelectItem = useCallback(
+    (item: PSPathItem, next: boolean) => {
+      if (mode !== "select") return;
+      const sel = toSelectionItem(item);
+      if (!next) {
+        setSelected((prev) => prev.filter((s) => s.id !== sel.id));
+        return;
+      }
+      if (!passesFilters(item, allowedTypes, allowedCategories)) {
+        setError(message(BROWSER_MSG.TYPE_MISMATCH));
+        return;
+      }
+      const folder = isFolder(item);
+      if (folder && !allowFolderSelect) return;
+      if (!folder && !allowItemSelect) return;
+      if (!isSelectableItem(item)) return;
+      rememberPathItem(item);
+      setSelected((prev) => appendUniqueById(prev, sel));
+    },
+    [
+      mode,
+      allowedTypes,
+      allowedCategories,
+      allowFolderSelect,
+      allowItemSelect,
+      rememberPathItem,
+      isSelectableItem,
     ],
   );
 
@@ -234,7 +361,7 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
     } finally {
       setBusy(false);
     }
-  }, [mode, multiSelect, onConfirm, onError, selected]);
+  }, [mode, onConfirm, onError, selected]);
 
   const handleCancel = useCallback(() => {
     onCancel?.();
@@ -245,31 +372,73 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
     () => ({
       ...defaultReducedActionHandlers(),
       onOpen: (item) => {
-        if (item.type === "folder" || (item.leaf === false && item.id == null)) {
+        if (
+          (isFolder(item) || (item.leaf === false && item.id == null)) &&
+          isBrowsableItem(item)
+        ) {
           setFolderPath(item.path);
+          setFolderItem(item);
+          setFocusedItem(item);
         }
       },
-      onPreview: () => undefined,
+      onPreview: (item) => {
+        setFocusedItem(item);
+      },
     }),
-    [],
+    [isBrowsableItem],
   );
 
   // Sync folder selection from the ExplorerTree. The tree fires onSelectFolder
-  // when the user clicks a treeitem; we mirror that to the list via folderPath.
+  // when the user clicks a treeitem; folder-only pickers also select the folder.
   const handleTreeSelect = useCallback(
-    (path: string) => {
+    (path: string, folder: PSPathItem | null) => {
+      if (!isBrowsablePath(path)) {
+        return;
+      }
       setFolderPath(path);
       setError(null);
+      const item =
+        folder ??
+        ({ id: undefined, path, name: path, type: "folder" } as PSPathItem);
+      setFolderItem(item);
+      setFocusedItem(item);
+      if (
+        mode === "select" &&
+        allowFolderSelect &&
+        !multiSelect &&
+        isSelectableItem(item) &&
+        passesFilters(item, allowedTypes, allowedCategories)
+      ) {
+        rememberPathItem(item);
+        setSelected([toSelectionItem(item)]);
+      }
     },
-    [],
+    [
+      mode,
+      allowFolderSelect,
+      allowedTypes,
+      allowedCategories,
+      multiSelect,
+      rememberPathItem,
+      isBrowsablePath,
+      isSelectableItem,
+    ],
   );
 
-  // Custom list row-click → toggle selection (vs the explorer's onSelectItem which just highlights).
+  // Custom list row-click → select folders when allowed, and browse into them.
   const handleListSelect = useCallback(
     (item: PSPathItem) => {
-      // Even in browse mode, allow clicking to navigate into a folder.
-      if (item.type === "folder" || item.leaf === false) {
+      if (!isBrowsableItem(item)) {
+        return;
+      }
+      setFocusedItem(item);
+      if (isFolder(item)) {
+        if (mode === "select" && allowFolderSelect && !multiSelect) {
+          toggleSelect(item);
+        }
+        // Clicking a folder lists its children (browse / item-only picker too).
         setFolderPath(item.path);
+        setFolderItem(item);
         return;
       }
       // Single-click in select mode toggles selection.
@@ -277,17 +446,30 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
         toggleSelect(item);
       }
     },
-    [mode, toggleSelect],
+    [mode, allowFolderSelect, multiSelect, toggleSelect, isBrowsableItem],
   );
 
   const handleListActivate = useCallback(
     (item: PSPathItem) => {
+      if (!isBrowsableItem(item)) {
+        return;
+      }
+      setFocusedItem(item);
+      if (isFolder(item)) {
+        setFolderPath(item.path);
+        setFolderItem(item);
+        setError(null);
+        return;
+      }
       if (mode !== "select") return;
+      if (!allowItemSelect) return;
+      if (!isSelectableItem(item)) return;
       if (!passesFilters(item, allowedTypes, allowedCategories)) {
         setError(message(BROWSER_MSG.TYPE_MISMATCH));
         return;
       }
       const sel = toSelectionItem(item);
+      rememberPathItem(item);
       if (multiSelect) {
         // Add to selection but skip if already present (no duplicates from
         // repeated double-click / Enter on the same item).
@@ -300,8 +482,54 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
         setSelected([sel]);
       }
     },
-    [mode, multiSelect, allowedTypes, allowedCategories],
+    [
+      mode,
+      multiSelect,
+      allowItemSelect,
+      allowedTypes,
+      allowedCategories,
+      rememberPathItem,
+      isBrowsableItem,
+      isSelectableItem,
+    ],
   );
+
+  // Resolve the inline preview for the currently-focused item (#8340).
+  useEffect(() => {
+    if (!enablePreview || !focusedItem || isFolder(focusedItem)) {
+      setPreview(null);
+      setPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setPreview(null);
+    setPreviewLoading(true);
+    void resolveContentBrowserPreview(focusedItem, previewTemplate)
+      .then((info) => {
+        if (!cancelled) {
+          setPreview(info);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPreview(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setPreviewLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enablePreview, focusedItem, previewTemplate]);
+
+  const onPreviewChangeRef = useRef(onPreviewChange);
+  onPreviewChangeRef.current = onPreviewChange;
+  useEffect(() => {
+    onPreviewChangeRef.current?.(enablePreview ? preview : null);
+  }, [enablePreview, preview]);
 
   // Selection error feedback (auto-clear after a tick so the message is visible briefly).
   useEffect(() => {
@@ -325,6 +553,9 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
         type: sel.type,
         category: sel.category,
       };
+      if (!isSelectableItem(probe)) {
+        return;
+      }
       if (!passesFilters(probe, allowedTypes, allowedCategories)) {
         setError(message(BROWSER_MSG.TYPE_MISMATCH));
         return;
@@ -337,11 +568,13 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       }
       if (mode !== "select") {
         // Browse hosts: navigate to parent when known.
-        if (result.folderPath) {
+        if (result.folderPath && isBrowsablePath(result.folderPath)) {
           setFolderPath(result.folderPath);
+          setFolderItem(null);
         }
         return;
       }
+      setFocusedItem(probe);
       setSelected((prev) => {
         if (multiSelect) {
           return appendUniqueById(prev, sel);
@@ -357,6 +590,8 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       allowedCategories,
       allowFolderSelect,
       allowItemSelect,
+      isSelectableItem,
+      isBrowsablePath,
     ],
   );
 
@@ -366,13 +601,48 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
     // even when the hit has no navigable folderPath — avoids a stale alert.
     setError(null);
     const folder = result.folderPath?.trim();
-    if (folder) {
+    if (folder && isBrowsablePath(folder)) {
       setFolderPath(folder);
+      setFolderItem(null);
     }
-  }, []);
+  }, [isBrowsablePath]);
 
   // Render the row-level checkbox column when multi-select + select mode.
   const isSelectMode = mode === "select";
+  const selectedIdSet = useMemo(
+    () => new Set(selected.map((s) => s.id)),
+    [selected],
+  );
+  const actionItem = useMemo<PSPathItem | null>(() => {
+    if (selected.length !== 1) {
+      return null;
+    }
+    const first = selected[0];
+    return selectedPathMeta[first.id] ?? (first as unknown as PSPathItem);
+  }, [selected, selectedPathMeta]);
+  const actionFolder = useMemo<PSPathItem | null>(() => {
+    if (!folderPath) {
+      return null;
+    }
+    const normalized = normalizeExplorerTreePathKey(folderPath);
+    if (
+      folderItem &&
+      (normalizeExplorerTreePathKey(folderItem.path) === normalized ||
+        (folderItem.folderPath != null &&
+          normalizeExplorerTreePathKey(folderItem.folderPath) === normalized))
+    ) {
+      return folderItem;
+    }
+    for (const meta of Object.values(selectedPathMeta)) {
+      if (
+        isFolder(meta) &&
+        normalizeExplorerTreePathKey(meta.path) === normalized
+      ) {
+        return meta;
+      }
+    }
+    return { id: undefined, path: folderPath, name: folderPath, type: "folder" };
+  }, [folderPath, folderItem, selectedPathMeta]);
 
   return (
     <div
@@ -383,24 +653,22 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       data-feature="992-react-content-explorer"
       data-mode={mode}
       data-enable-search={enableSearch ? "true" : "false"}
+      data-roots={
+        roots == null
+          ? "all"
+          : Array.isArray(roots)
+            ? roots.join(",")
+            : roots
+      }
+      data-root-path={resolvedInitialPath}
       data-testid="content-browser"
     >
       <header style={headerStyle}>
         <h2 style={titleStyle}>{titleText}</h2>
         {isSelectMode && (
           <ReducedActions
-            item={selected.length === 1 ? (selected[0] as unknown as PSPathItem) : null}
-            folder={
-              folderPath
-                ? ({
-                    id: undefined,
-                    path: folderPath,
-                    name: folderPath,
-                    type: "folder",
-                    accessLevel: "WRITE",
-                  } as PSPathItem)
-                : null
-            }
+            item={actionItem}
+            folder={actionFolder}
             handlers={actionHandlers}
             hasPreviewHandler={enablePreview}
             onError={(msg) => {
@@ -422,10 +690,20 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       )}
 
       <ExplorerTree
-        initialPath={initialPath ?? "/"}
+        initialPath={resolvedInitialPath}
+        rootPaths={rootPaths.length > 1 ? rootPaths : undefined}
         selectedPath={folderPath}
         onSelectFolder={handleTreeSelect}
-        onActivate={(path) => setFolderPath(path)}
+        onActivate={(path, folder) => {
+          if (!isBrowsablePath(path)) {
+            return;
+          }
+          setFolderPath(path);
+          if (folder) {
+            setFolderItem(folder);
+            setFocusedItem(folder);
+          }
+        }}
       />
 
       <DetailList
@@ -433,7 +711,52 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
         selectedItemId={selected[0]?.id ?? null}
         onSelectItem={handleListSelect}
         onActivateItem={handleListActivate}
+        selectedItemIds={
+          isSelectMode && multiSelect ? selectedIdSet : undefined
+        }
+        onToggleSelectItem={
+          isSelectMode && multiSelect ? handleToggleSelectItem : undefined
+        }
+        rowFilter={rootPaths.length > 0 ? rowFilter : undefined}
       />
+
+      {enablePreview && (
+        <section
+          style={previewPaneStyle}
+          role="region"
+          aria-label={message(BROWSER_MSG.PREVIEW_REGION)}
+          aria-busy={previewLoading || undefined}
+          data-testid="content-browser-preview"
+          data-preview-template={preview?.templateId ?? ""}
+        >
+          {previewLoading && !preview ? (
+            <div
+              style={previewPlaceholderStyle}
+              role="status"
+              data-testid="content-browser-preview-loading"
+            >
+              {message(BROWSER_MSG.PREVIEW_LOADING)}
+            </div>
+          ) : preview ? (
+            <iframe
+              style={previewFrameStyle}
+              data-testid="content-browser-preview-frame"
+              title={message(BROWSER_MSG.PREVIEW_REGION)}
+              src={preview.url}
+            />
+          ) : (
+            <div
+              style={previewPlaceholderStyle}
+              role="status"
+              data-testid="content-browser-preview-empty"
+            >
+              {focusedItem
+                ? message(EXPLORER_MSG.PREVIEW_UNAVAILABLE)
+                : message(BROWSER_MSG.PREVIEW_EMPTY)}
+            </div>
+          )}
+        </section>
+      )}
 
       {enableSearch && (
         <section

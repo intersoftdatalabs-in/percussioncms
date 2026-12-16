@@ -250,6 +250,12 @@ export interface FileFieldWidgetProps {
   describedById?: string;
   accept?: string;
   preview?: boolean;
+  /**
+   * Content-type {@code showClearBinary} (CD-05, #8341). False hides the
+   * Clear action; the stored binary is then only replaceable by a new pick.
+   * Defaults to true (the catalog omission means "show").
+   */
+  showClear?: boolean;
   loadMeta?: (itemId: string, field: string) => Promise<ItemEditorBinaryMeta>;
   /** Stored bytes only. Must not return an unsaved local pick. */
   downloadBinary?: (
@@ -400,6 +406,7 @@ export function FileFieldWidget({
   describedById,
   accept,
   preview = false,
+  showClear: showClearAllowed = true,
   loadMeta = fetchItemEditorBinary,
   downloadBinary = downloadItemEditorBinary,
   onFile,
@@ -435,7 +442,8 @@ export function FileFieldWidget({
 
   const emptyLabel = message(preview ? EDITOR_MSG.IMAGE_NONE : EDITOR_MSG.FILE_NONE);
   const nameLabel = filename || emptyLabel;
-  const showClear = !readOnly && ((present && !cleared) || picked);
+  const showClear =
+    showClearAllowed && !readOnly && ((present && !cleared) || picked);
   const safePreviewSrc = blobPreviewSrc(previewUrl);
   useDomTextSync(nameEl, nameLabel);
 

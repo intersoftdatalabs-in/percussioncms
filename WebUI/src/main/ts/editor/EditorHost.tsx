@@ -380,6 +380,7 @@ import {
 import styles from "./EditorHost.module.css";
 import { normalizeEditorMode, type EditorHostMode } from "./editorHostUrl";
 import { ContentPickerDialog } from "./tiptap/ContentPickerDialog";
+import { linkPreviewText } from "./editorLinkPreview";
 import { resolveLinkPreview } from "./editorLinkTarget";
 import { EditorRelatedContentPanel } from "./EditorRelatedContentPanel";
 import {
@@ -438,10 +439,24 @@ import {
   type KeywordOption,
 } from "./widgets/KeywordFieldWidget";
 import { MultiChoiceFieldWidget } from "./widgets/MultiChoiceFieldWidget";
+import { CheckboxTreeFieldWidget } from "./widgets/CheckboxTreeFieldWidget";
 import { PromoteForm } from "./widgets/PromoteForm";
 import { SingleChoiceFieldWidget } from "./widgets/SingleChoiceFieldWidget";
+import { isFieldReadOnly, isFieldVisible } from "./fieldRulesEval";
+import {
+  getContentTypeFieldRuleExpressions,
+  type ContentTypeFieldRuleExpressions,
+} from "../api/developer/contentTypeFieldRules";
+import { fetchCategoryTree } from "../api/categoryTree";
+import type { CategoryNode } from "../workflowAdmin/category/CategoriesSection";
 
 export { mergeEditorRows } from "./controlKinds";
+
+/** Default taxonomy loader for {@code sys_CheckBoxTree} rows (#8341). */
+async function defaultLoadCategoryTree(): Promise<CategoryNode[]> {
+  const tree = await fetchCategoryTree();
+  return tree.topLevelNodes;
+}
 
 /**
  * Render one compare cell with word-level inline diff spans (#6533).
@@ -759,6 +774,16 @@ export interface EditorHostProps {
     childFieldSets?: string[];
     allowedTemplates?: unknown[];
   }>;
+  /**
+   * Test seam: field-level visibility / read-only rules (#8341). Defaults to
+   * {@code GET /services/contenttypes/{type}/fields/{field}/ruleExpressions}.
+   */
+  loadFieldRules?: (
+    contentType: string,
+    fieldName: string,
+  ) => Promise<ContentTypeFieldRuleExpressions>;
+  /** Test seam: taxonomy tree for {@code sys_CheckBoxTree} rows (#8341). */
+  loadCategoryTree?: () => Promise<CategoryNode[]>;
   uploadBinary?: (
     itemId: string,
     field: string,
@@ -968,8 +993,10 @@ function EditorFieldControl({
   loadCommunities,
   loadBinaryMeta,
   downloadBinary,
+  loadCategoryTree,
   linkPreview,
   onBrowseLink,
+  onBrowseLinkButtonRef,
   onResolveLink,
 }: {
   row: EditorFieldRow;
@@ -1012,6 +1039,8 @@ function EditorFieldControl({
   labelledById?: string;
   loadCommunities?: () => Promise<CommunitySummary[]>;
   loadBinaryMeta?: (itemId: string, field: string) => Promise<ItemEditorBinaryMeta>;
+  /** Taxonomy tree loader for checkbox-tree rows (#8341). */
+  loadCategoryTree?: () => Promise<CategoryNode[]>;
   /** Test seam: stored binary GET ({@code binary/{id}/{field}/content}). */
   downloadBinary?: (
     itemId: string,
@@ -1025,6 +1054,11 @@ function EditorFieldControl({
   linkPreview?: string;
   /** Opens the Content Picker for a managed-link row (#8204). */
   onBrowseLink?: (name: string) => void;
+  /**
+   * Registers the managed-link Browse button (#8324) so the host can return
+   * focus to it when the Content Picker closes.
+   */
+  onBrowseLinkButtonRef?: (button: HTMLButtonElement | null) => void;
   /** Resolves the preview text for the current manual link value (#8204). */
   onResolveLink?: (name: string, value: string) => void;
 }): React.ReactElement {
@@ -1074,6 +1108,7 @@ function EditorFieldControl({
         describedById={describedById}
         loadMeta={loadBinaryMeta}
         downloadBinary={downloadBinary}
+        showClear={row.showClearBinary !== false}
         onFile={(file) => onFile(row.name, file)}
         onClear={(hadStored) => onClear(row.name, hadStored)}
       />
@@ -1087,6 +1122,7 @@ function EditorFieldControl({
         readOnly={locked}
         invalid={invalid}
         describedById={describedById}
+        showClear={row.showClearBinary !== false}
         altValue={imageAltValue ?? ""}
         onAlt={(value) => onImageAlt?.(row.name, value)}
         loadMeta={loadBinaryMeta}
@@ -1179,6 +1215,21 @@ function EditorFieldControl({
       />
     );
   }
+  if (row.kind === "checkboxtree") {
+    return (
+      <CheckboxTreeFieldWidget
+        name={row.name}
+        value={fieldValueAsString(row.value)}
+        readOnly={locked}
+        invalid={invalid}
+        describedById={describedById}
+        required={row.required}
+        labelledById={labelledById}
+        loadTree={loadCategoryTree ?? defaultLoadCategoryTree}
+        onChange={(value) => onChange(row.name, value)}
+      />
+    );
+  }
   if (row.kind === "date" || row.kind === "datetime") {
     return (
       <DateFieldWidget
@@ -1230,6 +1281,7 @@ function EditorFieldControl({
             className={styles.button}
             data-testid={`editor-link-browse-${row.name}`}
             aria-label={message(EDITOR_MSG.LINK_BROWSE)}
+            ref={onBrowseLinkButtonRef}
             onClick={() => onBrowseLink?.(row.name)}
           >
             {message(EDITOR_MSG.LINK_BROWSE)}
@@ -1344,11 +1396,27 @@ function EditorFieldControl({
           name={row.name}
           value={row.value}
           readOnly={locked}
+          maxLength={row.maxLength}
           aria-invalid={invalid ? true : undefined}
           aria-required={ariaRequired ? true : undefined}
           aria-describedby={describedById}
           onChange={(e) => onChange(row.name, e.target.value)}
         />
+        {row.maxLength !== undefined ? (
+          <span
+            className={styles.fieldCounter}
+            data-testid={`editor-field-counter-${row.name}`}
+            aria-label={message(EDITOR_MSG.FIELD_MAX_LENGTH, [row.maxLength])}
+            data-over-limit={
+              row.value.length > row.maxLength ? "true" : "false"
+            }
+          >
+            {message(EDITOR_MSG.FIELD_LENGTH_COUNTER, [
+              row.value.length,
+              row.maxLength,
+            ])}
+          </span>
+        ) : null}
         {showClear ? (
           <button
             type="button"
@@ -1373,11 +1441,25 @@ function EditorFieldControl({
         name={row.name}
         value={row.value}
         readOnly={locked}
+        maxLength={row.maxLength}
         aria-invalid={invalid ? true : undefined}
         aria-required={ariaRequired ? true : undefined}
         aria-describedby={describedById}
         onChange={(e) => onChange(row.name, e.target.value)}
       />
+      {row.maxLength !== undefined ? (
+        <span
+          className={styles.fieldCounter}
+          data-testid={`editor-field-counter-${row.name}`}
+          aria-label={message(EDITOR_MSG.FIELD_MAX_LENGTH, [row.maxLength])}
+          data-over-limit={row.value.length > row.maxLength ? "true" : "false"}
+        >
+          {message(EDITOR_MSG.FIELD_LENGTH_COUNTER, [
+            row.value.length,
+            row.maxLength,
+          ])}
+        </span>
+      ) : null}
       {showTextClear ? (
         <button
           type="button"
@@ -1426,6 +1508,8 @@ export function EditorHost({
   forceCheckin = forceCheckInItem,
   confirmForceCheckin,
   loadType = getContentTypeDetail,
+  loadFieldRules = getContentTypeFieldRuleExpressions,
+  loadCategoryTree = defaultLoadCategoryTree,
   uploadBinary = uploadItemEditorBinary,
   clearBinary = clearItemEditorBinary,
   loadKeywords = defaultLoadKeywords,
@@ -1514,6 +1598,14 @@ export function EditorHost({
 
   const [payload, setPayload] = useState<ItemEditorFields | null>(null);
   const [schema, setSchema] = useState<ContentTypeFieldSummary[]>([]);
+  /**
+   * Content type the loaded {@code schema} belongs to (#8341). Rules are
+   * fetched for a (type, field) pair, so keying the fetch on this instead of
+   * the just-opened payload avoids a transient fan-out of the previous
+   * type's field names against the new type while the detail GET is in
+   * flight.
+   */
+  const [schemaContentType, setSchemaContentType] = useState("");
   const schemaReadOnlyNames = useMemo(
     () => schemaReadOnlyFieldNames(schema),
     [schema],
@@ -1559,6 +1651,12 @@ export function EditorHost({
   const [linkPickerField, setLinkPickerField] = useState<string | null>(null);
   const [linkPreviews, setLinkPreviews] = useState<Record<string, string>>({});
   const linkPreviewSeq = useRef<Record<string, number>>({});
+  /**
+   * Browse buttons of the managed-link rows, keyed by field name (#8324): the
+   * Content Picker is opened from one of them, so closing or picking returns
+   * focus there instead of dropping it on the document body.
+   */
+  const linkBrowseButtons = useRef(new Map<string, HTMLButtonElement>());
   /**
    * Generation of the current item/draft. Bumped on item switch and discard so
    * an in-flight resolve started before the change can never write its preview
@@ -1664,6 +1762,57 @@ export function EditorHost({
   useEffect(() => {
     choiceChoicesRef.current = {};
   }, [choiceContentType]);
+  /**
+   * Field-level visibility / read-only rules by field (#8341, parent #4530).
+   * Fetched once per content type + field and cached across items; a failed
+   * fetch leaves that field's rules unknown (visible, editable).
+   */
+  const ruleContentType = schemaContentType;
+  const [fieldRules, setFieldRules] = useState<
+    Record<string, ContentTypeFieldRuleExpressions>
+  >({});
+  const fieldRulesCacheRef = useRef<
+    Record<string, ContentTypeFieldRuleExpressions>
+  >({});
+  useEffect(() => {
+    // Reset before fetching: an item switch between content types must not
+    // keep the previous type's rules active on same-named fields while the
+    // new requests settle.
+    setFieldRules({});
+    if (ruleContentType === "") {
+      return;
+    }
+    let cancelled = false;
+    const names = schema
+      .map((field) => (field.name ?? "").trim())
+      .filter((name) => name !== "");
+    void Promise.allSettled(
+      names.map(async (fieldName) => {
+        const cacheKey = `${ruleContentType}\u0000${fieldName}`;
+        const cached = fieldRulesCacheRef.current[cacheKey];
+        if (cached) {
+          return [fieldName, cached] as const;
+        }
+        const rules = await loadFieldRules(ruleContentType, fieldName);
+        fieldRulesCacheRef.current[cacheKey] = rules;
+        return [fieldName, rules] as const;
+      }),
+    ).then((results) => {
+      if (cancelled) {
+        return;
+      }
+      const next: Record<string, ContentTypeFieldRuleExpressions> = {};
+      for (const result of results) {
+        if (result.status === "fulfilled") {
+          next[result.value[0]] = result.value[1];
+        }
+      }
+      setFieldRules(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ruleContentType, schema, loadFieldRules]);
   const focusInvalidRef = useRef<Record<string, string> | null>(null);
   /**
    * Async per-field server validation state (#7960, parent #4532). The
@@ -2265,6 +2414,7 @@ export function EditorHost({
             const detail = await loadType(fields.contentType);
             if (!cancelled) {
               setSchema(detail.fields ?? []);
+              setSchemaContentType(fields.contentType);
               setChildFieldSets(detail.childFieldSets ?? []);
               setAllowedTemplateCount(detail.allowedTemplates?.length ?? 0);
               setLoadedAllowedTemplates(
@@ -2291,11 +2441,16 @@ export function EditorHost({
           } catch {
             if (!cancelled) {
               setSchema([]);
+              setSchemaContentType("");
               setChildFieldSets([]);
               setAllowedTemplateCount(0);
               setLoadedAllowedTemplates([]);
             }
           }
+        } else {
+          // Payload without a content type: drop the previous item's rule
+          // context so its rules cannot apply to unrelated field names.
+          setSchemaContentType("");
         }
         if (!readOnly) {
           await loadWorkflowPanel(itemId, () => cancelled);
@@ -2448,18 +2603,31 @@ export function EditorHost({
         .filter((row) => row.kind === "image")
         .map((row) => imageAltFieldName(row.name)),
     );
+    const ruleValues: Record<string, string> = {};
+    for (const field of payload.fields) {
+      ruleValues[field.name] = fieldValueAsString(field.value);
+    }
+    Object.assign(ruleValues, draft);
     return merged
       .filter(
         (row) =>
           row.kind === "image" || row.kind === "file" || !altNames.has(row.name),
       )
-      .map((row) => ({
-        ...row,
-        value: row.readOnly
-          ? (storedByName.get(row.name) ?? "")
-          : fieldValueAsString(draft[row.name] ?? row.value),
-      }));
-  }, [payload, draft, schema, schemaReadOnlyNames, childFieldSets]);
+      .map((row) => {
+        const rules = fieldRules[row.name];
+        const previewHidden = mode === "view" && row.showInPreview === false;
+        const ruleHidden = previewHidden || !isFieldVisible(rules, ruleValues);
+        const ruleReadOnly = isFieldReadOnly(rules, ruleValues);
+        return {
+          ...row,
+          value: row.readOnly
+            ? (storedByName.get(row.name) ?? "")
+            : fieldValueAsString(draft[row.name] ?? row.value),
+          ...(ruleHidden ? { ruleHidden: true } : {}),
+          ...(ruleReadOnly ? { ruleReadOnly: true } : {}),
+        };
+      });
+  }, [payload, draft, schema, schemaReadOnlyNames, childFieldSets, fieldRules, mode]);
 
   /**
    * Per-field dirty tracking (#5889): names whose draft differs from the
@@ -2703,7 +2871,7 @@ export function EditorHost({
       <EditorFieldControl
         row={row}
         itemId={String(contentId)}
-        locked={readOnly || !canEdit || row.readOnly}
+        locked={readOnly || !canEdit || row.readOnly || row.ruleReadOnly === true}
         invalid={Boolean(fieldErrors[row.name])}
         describedById={
           fieldErrors[row.name] ? editorFieldErrorId(row.name) : undefined
@@ -2729,8 +2897,16 @@ export function EditorHost({
         loadCommunities={loadCommunities}
         loadBinaryMeta={loadBinaryMeta}
         downloadBinary={downloadBinary}
+        loadCategoryTree={loadCategoryTree}
         linkPreview={linkPreviews[row.name]}
         onBrowseLink={setLinkPickerField}
+        onBrowseLinkButtonRef={(button) => {
+          if (button) {
+            linkBrowseButtons.current.set(row.name, button);
+          } else {
+            linkBrowseButtons.current.delete(row.name);
+          }
+        }}
         onResolveLink={resolveLinkTarget}
       />
     );
@@ -2775,9 +2951,10 @@ export function EditorHost({
     const key = `${row.name}:${discardEpoch}:${
       isBinaryRow ? binaryEpoch + (binaryRemountEpoch[row.name] ?? 0) : 0
     }`;
-    // Hidden fields (#8204) keep their value in the form so save round-trips
-    // it, but render no label, control chrome, or error slot.
-    if (row.kind === "hidden") {
+    // Hidden fields (#8204) and rule-/preview-hidden rows (#8341) keep their
+    // value in the form so save round-trips it, but render no label, control
+    // chrome, or error slot.
+    if (row.kind === "hidden" || row.ruleHidden) {
       return (
         <input
           key={key}
@@ -2785,7 +2962,7 @@ export function EditorHost({
           name={row.name}
           value={row.value}
           data-testid={`editor-field-${row.name}`}
-          data-editor-kind="hidden"
+          data-editor-kind={row.kind === "hidden" ? "hidden" : "rule-hidden"}
         />
       );
     }
@@ -3013,10 +3190,14 @@ export function EditorHost({
 
   const fieldErrorSummary = useMemo(
     () => {
+      // Rule-hidden rows (#8341) have no visible control or error slot: an
+      // error left over from before a rule hid the field must not sit in the
+      // summary banner pointing at nothing.
+      const visibleRows = rows.filter((row) => !row.ruleHidden);
       const scalar = collectFieldErrorSummaryEntries(
-        rows.map((row) => row.name),
+        visibleRows.map((row) => row.name),
         fieldErrors,
-        Object.fromEntries(rows.map((row) => [row.name, row.label])),
+        Object.fromEntries(visibleRows.map((row) => [row.name, row.label])),
       );
       // Child-cell errors append after scalar rows in grid order (#8202).
       const child: { name: string; label: string; message: string }[] = [];
@@ -3262,7 +3443,7 @@ export function EditorHost({
       // hidden value must never block Save with nothing the author can see
       // or fix. Server gates still validate the value on the PUT.
       rows
-        .filter((row) => row.kind !== "hidden")
+        .filter((row) => row.kind !== "hidden" && !row.ruleHidden)
         .map((row) => ({
           name: row.name,
           kind: row.kind,
@@ -3292,8 +3473,12 @@ export function EditorHost({
    * save side effects.
    */
   function firstSaveValidationFailure(): SaveValidationFailure | null {
+    // Rule-hidden rows (#8341) render an invisible input with no control or
+    // error slot: validating them would block Save on an error the author
+    // cannot see or fix. Their values still round-trip through the PUT.
+    const visibleRows = rows.filter((row) => !row.ruleHidden);
     const invalidDates = collectInvalidDateFieldErrors(
-      rows.map((row) => ({
+      visibleRows.map((row) => ({
         name: row.name,
         kind: row.kind,
         required: row.required,
@@ -3319,7 +3504,7 @@ export function EditorHost({
       },
       {
         collect: () => {
-          const imageNames = rows
+          const imageNames = visibleRows
             .filter((row) => row.kind === "image")
             .map((row) => row.name);
           // Blank or whitespace-only alt on a required image refuses the
@@ -3330,7 +3515,7 @@ export function EditorHost({
             managedImageAltNames(imageNames, payload?.fields),
           );
           return collectImageAltRequiredFieldErrors(
-            rows
+            visibleRows
               .filter((row) => managed.has(row.name))
               .map((row) => ({
                 name: row.name,
@@ -3349,7 +3534,7 @@ export function EditorHost({
       {
         collect: () =>
           collectDateNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3362,7 +3547,7 @@ export function EditorHost({
       {
         collect: () =>
           collectDatetimeNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3381,7 +3566,7 @@ export function EditorHost({
       {
         collect: () =>
           collectUnsafeHtmlFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3394,7 +3579,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidLongTextFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3407,7 +3592,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidSingleLineTextFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3420,7 +3605,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidHtmlFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3433,7 +3618,7 @@ export function EditorHost({
       {
         collect: () =>
           collectNumberNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3449,7 +3634,7 @@ export function EditorHost({
       {
         collect: () =>
           collectDecimalNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3465,7 +3650,7 @@ export function EditorHost({
       {
         collect: () =>
           collectYesNoNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3478,7 +3663,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidNumericFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3495,7 +3680,7 @@ export function EditorHost({
       {
         collect: () =>
           collectLinkNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3508,7 +3693,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidLinkFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3521,7 +3706,7 @@ export function EditorHost({
       {
         collect: () =>
           collectTableNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3543,7 +3728,7 @@ export function EditorHost({
       {
         collect: () =>
           collectKeywordNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3556,7 +3741,7 @@ export function EditorHost({
       {
         collect: () =>
           collectFileNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3570,7 +3755,7 @@ export function EditorHost({
       {
         collect: () =>
           collectImageNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3584,7 +3769,7 @@ export function EditorHost({
       {
         collect: () =>
           collectCommunityNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3597,7 +3782,7 @@ export function EditorHost({
       {
         collect: () =>
           collectKeywordOutsideCatalogErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               label: row.label,
@@ -3612,7 +3797,7 @@ export function EditorHost({
       {
         collect: () =>
           collectChoiceNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3625,7 +3810,7 @@ export function EditorHost({
       {
         collect: () =>
           collectChoiceOutsideCatalogErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               label: row.label,
@@ -5634,6 +5819,20 @@ export function EditorHost({
     if (payload) {
       setDraft(revertedEditorDraft(payload.fields));
       syncChildDraft(payload);
+    }
+  }
+
+  /**
+   * Close the managed-link Content Picker and return focus to the Browse
+   * button that opened it (#8324) — the same opener-return contract the
+   * TipTap host dialogs already implement. Keeps the picker's Escape/Use/✕
+   * paths uniform instead of dropping focus on the document body.
+   */
+  function closeLinkPicker(): void {
+    const name = linkPickerField;
+    setLinkPickerField(null);
+    if (name) {
+      linkBrowseButtons.current.get(name)?.focus();
     }
   }
 
@@ -9246,11 +9445,13 @@ export function EditorHost({
             linkPreviewSeq.current[name] = (linkPreviewSeq.current[name] ?? 0) + 1;
             setLinkPreviews((prev) => ({
               ...prev,
-              [name]: `${selection.name} (${selection.path})`,
+              // An unnamed selection previews its path alone instead of a
+              // dangling " (path)" (#8324).
+              [name]: linkPreviewText(selection.name, selection.path),
             }));
-            setLinkPickerField(null);
+            closeLinkPicker();
           }}
-          onClose={() => setLinkPickerField(null)}
+          onClose={closeLinkPicker}
         />
       ) : null}
       {contentId != null && !promote ? (

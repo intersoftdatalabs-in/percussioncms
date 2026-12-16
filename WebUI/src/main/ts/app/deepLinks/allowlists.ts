@@ -29,6 +29,7 @@ export const SPA_ENTRIES = [
   "profile",
   "assembly",
   "editor",
+  "actionpage",
   "unavailable",
 ] as const;
 

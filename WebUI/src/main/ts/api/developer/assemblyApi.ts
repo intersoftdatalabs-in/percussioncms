@@ -166,23 +166,44 @@ export function unwrapTemplateDetail(payload: unknown): TemplateDetail {
  * (same class as UserPreference #2708).
  */
 export function wrapTemplateDetailForWire(
-  body: Partial<
-    Pick<
-      TemplateDetail,
-      | "name"
-      | "label"
-      | "description"
-      | "templateSource"
-      | "assembler"
-      | "mimeType"
-      | "bindings"
-      | "slots"
-      | "associatedContentTypes"
-    >
-  >,
+  body: TemplateUpdateBody,
 ): Record<string, typeof body> {
   return { [TEMPLATE_DETAIL_ROOT]: body };
 }
+
+/** Writable template property fields shared by create and update wire bodies. */
+export type TemplatePropertyFields = Partial<
+  Pick<
+    TemplateDetail,
+    | "assembler"
+    | "mimeType"
+    | "charset"
+    | "locationPrefix"
+    | "locationSuffix"
+    | "outputFormat"
+    | "aaType"
+    | "publishWhen"
+    | "templateType"
+    | "globalTemplateUsage"
+    | "globalTemplate"
+  >
+>;
+
+/** Writable fields accepted on PUT /services/templates/{idOrName}. */
+export type TemplateUpdateBody = Partial<
+  Pick<
+    TemplateDetail,
+    | "name"
+    | "label"
+    | "description"
+    | "templateSource"
+    | "bindings"
+    | "slots"
+    | "associatedContentTypes"
+    | "associatedSites"
+  >
+> &
+  TemplatePropertyFields;
 
 function normalizeSlotDetail(detail: SlotDetail): SlotDetail {
   return {
@@ -342,19 +363,7 @@ export async function getTemplateDetail(
  */
 export async function updateTemplateDetail(
   idOrName: string,
-  body: Partial<
-    Pick<
-      TemplateDetail,
-      | "label"
-      | "description"
-      | "templateSource"
-      | "assembler"
-      | "bindings"
-      | "slots"
-      | "associatedContentTypes"
-      | "associatedSites"
-    >
-  >,
+  body: TemplateUpdateBody,
 ): Promise<TemplateDetail> {
   const key = encodeURIComponent(idOrName);
   const payload = await put<unknown>(
@@ -379,13 +388,11 @@ export async function unlockTemplate(idOrName: string): Promise<void> {
 
 /** Fields accepted on POST /services/templates (modern create — no Widget XML). */
 export type TemplateCreateBody = Partial<
-  Pick<
-    TemplateDetail,
-    "name" | "label" | "description" | "assembler" | "templateSource" | "mimeType"
-  >
-> & {
-  name: string;
-};
+  Pick<TemplateDetail, "name" | "label" | "description" | "templateSource" | "bindings" | "slots" | "associatedContentTypes">
+> &
+  TemplatePropertyFields & {
+    name: string;
+  };
 
 /**
  * POST /services/templates — create a modern assembly template.

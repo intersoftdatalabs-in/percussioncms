@@ -934,6 +934,11 @@ export interface DetailListProps {
   /** Fires when the user toggles a row's checkbox. */
   onToggleSelectItem?: (item: PSPathItem, next: boolean) => void;
   /**
+   * Optional host row filter (e.g. ContentBrowser root scoping #8340).
+   * Rows rejected by the predicate are hidden from the table and selection.
+   */
+  rowFilter?: (item: PSPathItem) => boolean;
+  /**
    * Item ids approved onto the incremental queue. The badge is shown only
    * after the server accepts the approve call (#5056).
    */
@@ -1024,6 +1029,7 @@ export function DetailList({
   onItemContextMenu,
   selectedItemIds,
   onToggleSelectItem,
+  rowFilter,
   approvedIncrementalIds,
   itemCommunities,
   itemPageTemplates,
@@ -1270,8 +1276,9 @@ export function DetailList({
 
   const children = useMemo<PSPathItem[]>(() => {
     if (!data) return [];
-    return data.children;
-  }, [data]);
+    if (!rowFilter) return data.children;
+    return data.children.filter(rowFilter);
+  }, [data, rowFilter]);
 
   /**
    * Rows in display order (#5759 + #8111). When the active sort maps to

@@ -137,6 +137,30 @@ export function ClipboardPanel(props: ClipboardPanelProps): React.JSX.Element { 
     }
   }
 
+  /**
+   * Paste as Link (#8205): shares the clipboard items into the target
+   * folder without cloning ({@code POST /rest/folders/link/item} per
+   * item). The clipboard keeps its copy/cut operation — linking never
+   * clears it, so the operator can link the same items elsewhere.
+   */
+  async function handlePasteAsLink(): Promise<void> {
+    if (pending || clipboard.items.length === 0) return;
+    setPending(true);
+    try {
+      const dest = (target?.path ?? "").trim();
+      const summary = await pasteClipboardItems(
+        clipboard.items,
+        "link",
+        dest,
+        paste,
+      );
+      setLastSummary(summary);
+      onPasteSettled?.(summary);
+    } finally {
+      setPending(false);
+    }
+  }
+
   const cb: Clipboard = clipboard
     ? clipboard
     : { operation: "copy", items: [], updatedAt: new Date().toISOString() };
@@ -215,6 +239,15 @@ export function ClipboardPanel(props: ClipboardPanelProps): React.JSX.Element { 
           data-testid="clipboard-paste"
         >
           {message(EXPLORER_MSG.CLIPBOARD_PASTE)}
+        </button>
+        <button
+          type="button"
+          disabled={!pasteAllowed || pending || cb.items.length === 0}
+          onClick={() => void handlePasteAsLink()}
+          data-testid="clipboard-paste-as-link"
+          title={message(EXPLORER_MSG.CLIPBOARD_PASTE_AS_LINK_HINT)}
+        >
+          {message(EXPLORER_MSG.CLIPBOARD_PASTE_AS_LINK)}
         </button>
       </div>
       {target?.path ? (

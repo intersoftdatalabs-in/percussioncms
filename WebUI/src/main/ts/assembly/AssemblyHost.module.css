@@ -296,7 +296,10 @@ input.fieldEdit {
   position: absolute;
   top: 8px;
   left: 12px;
-  z-index: 30;
+  /* Below .dialog (z-index 4): a slot dialog opened while the toolbar is
+   * showing must paint its backdrop/panel edge above the toolbar strip
+   * (#8218). The toolbar still sits above the ordinary stage content. */
+  z-index: 3;
   max-width: calc(100% - 24px);
   display: flex;
   flex-wrap: wrap;

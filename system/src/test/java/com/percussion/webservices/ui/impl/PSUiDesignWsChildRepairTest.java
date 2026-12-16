@@ -19,9 +19,12 @@ package com.percussion.webservices.ui.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.cms.objectstore.PSKey;
 import com.percussion.cms.objectstore.PSSearch;
 import com.percussion.cms.objectstore.PSSearchField;
 import com.percussion.xml.PSXmlDocumentBuilder;
@@ -86,6 +89,15 @@ class PSUiDesignWsChildRepairTest {
     search.setLocator(PSSearch.createKey(new String[] {String.valueOf(id)}));
     search.setDisplayName(label);
     search.setType(PSSearch.TYPE_STANDARDSEARCH);
+    return search;
+  }
+
+  /** Mirrors {@code createSearches}: an unpersisted domain with an assigned id. */
+  private PSSearch newDomain(int id, String name, String label) throws Exception {
+    PSSearch search = childDomain(id, name, label);
+    PSKey key = search.getLocator();
+    key.setPersisted(false);
+    search.setLocator(key);
     return search;
   }
 
@@ -281,6 +293,77 @@ class PSUiDesignWsChildRepairTest {
       assertEquals("New label", PSUiDesignWs.readSearchRow(conn, 5106).displayName);
       assertEquals("v,", readFieldValue(conn, 5106, "sys_title"));
       assertFalse(PSUiDesignWs.ensureSearchRowCurrent(conn, saved));
+    }
+  }
+
+  @Test
+  void create_ensureSearchRowPersisted_insertsParentAndFields() throws Exception {
+    try (Connection conn = openChildTables()) {
+      PSSearch source = newDomain(5201, "QaCreateAdd", "QA create add");
+      source.getFieldContainer().add(domainField("sys_title", "Title", "Text", "like", "alpha", 0));
+      PSSearch prepared = PSUiDesignWs.prepareSearchForSave(source);
+
+      PSUiDesignWs.ensureSearchRowPersisted(conn, prepared);
+
+      assertTrue(PSUiDesignWs.searchNameExists(conn, "QaCreateAdd"));
+      Map<String, PSUiDesignWs.SearchFieldSpec> fields = PSUiDesignWs.readSearchFields(conn, 5201);
+      assertEquals(1, fields.size());
+      assertEquals("alpha,", fields.get("sys_title").fieldValue);
+    }
+  }
+
+  @Test
+  void create_ensureSearchRowPersisted_repairsFieldsWhenParentRowAlreadyLanded() throws Exception {
+    // #8263: the XML create leg can insert PSX_SEARCHES but zero child
+    // statements on H2 (same defect family as the update leg, #6136), so
+    // POST /services/searches echoed and stored no criteria. The create-path
+    // safety net must reconcile the children of the row it just ensured.
+    try (Connection conn = openChildTables()) {
+      PSSearch source = newDomain(5202, "QaCreateDrop", "QA create drop");
+      source.getFieldContainer().add(domainField("sys_title", "Title", "Text", "like", "beta", 0));
+      PSSearch prepared = PSUiDesignWs.prepareSearchForSave(source);
+      seedParent(conn, 5202, "QaCreateDrop", "QA create drop");
+
+      PSUiDesignWs.ensureSearchRowPersisted(conn, prepared);
+
+      Map<String, PSUiDesignWs.SearchFieldSpec> fields = PSUiDesignWs.readSearchFields(conn, 5202);
+      assertEquals(1, fields.size());
+      assertEquals("beta,", fields.get("sys_title").fieldValue);
+    }
+  }
+
+  @Test
+  void create_ensureSearchRowPersisted_leavesForeignNameChildrenAlone() throws Exception {
+    // A catalog name owned by another SEARCHID must never receive this
+    // domain's field rows (or lose its own to the reconcile deletes).
+    try (Connection conn = openChildTables()) {
+      seedParent(conn, 1, "QaCreateShared", "Shared");
+      PSSearch source = newDomain(5203, "QaCreateShared", "Shared");
+      source.getFieldContainer().add(domainField("sys_title", "Title", "Text", "like", "gamma", 0));
+
+      PSUiDesignWs.ensureSearchRowPersisted(conn, PSUiDesignWs.prepareSearchForSave(source));
+
+      assertTrue(PSUiDesignWs.readSearchFields(conn, 1).isEmpty());
+      assertFalse(PSUiDesignWs.searchIdExists(conn, 5203));
+    }
+  }
+
+  @Test
+  void create_ensureSearchRowPersisted_reassignsCollidingIdAndWritesFieldsThere() throws Exception {
+    // SEARCHID collision with a different name: applySearchId reassigns a
+    // free id, and the child repair must follow the reassigned row.
+    try (Connection conn = openChildTables()) {
+      seedParent(conn, 5204, "Inbox", "Inbox");
+      PSSearch source = newDomain(5204, "QaCreateCollide", "QA create collide");
+      source.getFieldContainer().add(domainField("sys_title", "Title", "Text", "like", "delta", 0));
+
+      PSUiDesignWs.ensureSearchRowPersisted(conn, PSUiDesignWs.prepareSearchForSave(source));
+
+      Integer reassigned = PSUiDesignWs.searchIdForName(conn, "QaCreateCollide");
+      assertNotNull(reassigned);
+      assertNotEquals(5204, reassigned.intValue());
+      assertEquals(1, PSUiDesignWs.readSearchFields(conn, reassigned.intValue()).size());
+      assertTrue(PSUiDesignWs.readSearchFields(conn, 5204).isEmpty());
     }
   }
 

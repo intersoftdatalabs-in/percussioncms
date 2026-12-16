@@ -1703,6 +1703,219 @@ public class FolderAdaptor implements IFolderAdaptor {
     }
   }
 
+  /**
+   * Resolves a link/unlink target folder or throws the mapped REST error (#8205).
+   *
+   * <p>{@code IPSFolderHelper.findFolder} resolves through {@code PathTarget.getFolder}: a
+   * missing path throws {@code PSDataServiceException} ("Item not found."), a path that
+   * names a non-folder throws {@code RuntimeException} ("Item is not a folder."). The
+   * former maps to 404, the latter to 409 (target is not a folder).
+   */
+  private void requireTargetFolder(String correctedTargetPath) throws BackendException {
+    try {
+      this.folderHelper.findFolder(correctedTargetPath);
+    } catch (PSPathNotFoundServiceException | PSNotFoundException | PSDataServiceException e) {
+      throw new FolderNotFoundException(e);
+    } catch (RuntimeException e) {
+      String detail = e.getMessage();
+      if (detail != null && detail.contains("not a folder")) {
+        throw new WebApplicationException(detail, Response.Status.CONFLICT);
+      }
+      throw new BackendException(e);
+    } catch (Exception e) {
+      throw new BackendException(e);
+    }
+  }
+
+  /**
+   * True when a duplicate-name / already-linked addFolderChildren failure message
+   * should surface as HTTP 409 rather than 500 (#8205). Covers the
+   * {@code DUPLICATE_ITEM_NAME} (13212, "non-unique names") text the folder
+   * processor throws for a same-name collision.
+   */
+  private static boolean isLinkConflictMessage(String detail) {
+    if (detail == null) {
+      return false;
+    }
+    String lower = detail.toLowerCase(java.util.Locale.ROOT);
+    return lower.contains("already exists")
+        || lower.contains("already linked")
+        || lower.contains("must be unique")
+        || lower.contains("non-unique")
+        || lower.contains("duplicate");
+  }
+
+  /**
+   * Compares repository folder paths ignoring trailing slashes, so a
+   * {@code findPaths} entry matches the normalized link/unlink target (#8205).
+   */
+  private static boolean containsRepositoryPath(List<String> parents, String target) {
+    if (parents == null || target == null) {
+      return false;
+    }
+    String wanted = stripTrailingSlashes(target);
+    for (String parent : parents) {
+      if (parent != null && stripTrailingSlashes(parent).equals(wanted)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String stripTrailingSlashes(String path) {
+    String result = path;
+    while (result.endsWith("/") && result.length() > 1) {
+      result = result.substring(0, result.length() - 1);
+    }
+    return result;
+  }
+
+  @Override
+  public void linkFolderItem(URI baseURI, String itemPath, String targetFolderPath)
+      throws BackendException {
+    try {
+      checkAPIPermission();
+
+      String correctedItemPath =
+          PSPathUtils.fixSiteFolderPath(
+              siteDataService, PSPathUtils.toRepositoryPath(itemPath));
+      String correctedTargetPath =
+          PSPathUtils.fixSiteFolderPath(
+              siteDataService, PSPathUtils.toRepositoryPath(targetFolderPath));
+
+      PSDataItemSummary sourceItem;
+      try {
+        sourceItem = (PSDataItemSummary) this.folderHelper.findItem(correctedItemPath);
+      } catch (PSPathNotFoundServiceException | PSNotFoundException e) {
+        throw new FolderNotFoundException(e);
+      }
+      if (sourceItem == null) {
+        throw new FolderNotFoundException();
+      }
+      if (sourceItem.isFolder()) {
+        throw new WebApplicationException(
+            "Use folder copy for folders", Response.Status.CONFLICT);
+      }
+
+      // Destination must exist; missing dest maps to 404 like missing source (#4626).
+      // PSFolderHelper.findFolder resolves through PathTarget.getFolder: a missing
+      // path throws PSDataServiceException ("Item not found."), a non-folder path
+      // throws RuntimeException ("Item is not a folder.") — neither is 500 (#8205).
+      requireTargetFolder(correctedTargetPath);
+
+      // Already-linked is 409, not a silent no-op: PSServerFolderProcessor drops
+      // an already-present child without throwing, so check membership first (#8205).
+      List<String> parents;
+      try {
+        parents = folderHelper.findPaths(sourceItem.getId());
+      } catch (Exception e) {
+        throw new BackendException(e);
+      }
+      if (containsRepositoryPath(parents, correctedTargetPath)) {
+        throw new WebApplicationException(
+            "Item is already linked in the folder", Response.Status.CONFLICT);
+      }
+
+      PSLegacyGuid guid = (PSLegacyGuid) idMapper.getGuid(sourceItem.getId());
+      List<IPSGuid> guids = new ArrayList<>();
+      guids.add(guid);
+
+      try {
+        contentService.addFolderChildren(correctedTargetPath, guids);
+      } catch (PSErrorException e) {
+        String detail = PSExceptionUtils.getMessageForLog(e);
+        if (isLinkConflictMessage(detail)) {
+          throw new WebApplicationException(
+              detail != null ? detail : "Item cannot be linked in the folder",
+              Response.Status.CONFLICT);
+        }
+        throw new BackendException(e);
+      }
+    } catch (NotAuthorizedException | FolderNotFoundException e) {
+      throw e;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e);
+    } catch (Exception e) {
+      if (e instanceof NotAuthorizedException nae) {
+        throw nae;
+      }
+      throw new BackendException(e);
+    }
+  }
+
+  @Override
+  public void unlinkFolderItem(URI baseURI, String itemPath, String folderPath)
+      throws BackendException {
+    try {
+      checkAPIPermission();
+
+      String correctedItemPath =
+          PSPathUtils.fixSiteFolderPath(
+              siteDataService, PSPathUtils.toRepositoryPath(itemPath));
+      String correctedFolderPath =
+          PSPathUtils.fixSiteFolderPath(
+              siteDataService, PSPathUtils.toRepositoryPath(folderPath));
+
+      PSDataItemSummary sourceItem;
+      try {
+        sourceItem = (PSDataItemSummary) this.folderHelper.findItem(correctedItemPath);
+      } catch (PSPathNotFoundServiceException | PSNotFoundException e) {
+        throw new FolderNotFoundException(e);
+      }
+      if (sourceItem == null) {
+        throw new FolderNotFoundException();
+      }
+      if (sourceItem.isFolder()) {
+        throw new WebApplicationException(
+            "Use folder delete for folders", Response.Status.CONFLICT);
+      }
+
+      // The named folder must exist; missing folder maps to 404.
+      requireTargetFolder(correctedFolderPath);
+
+      // Refuse to orphan the item: unlinking its last folder is 409, not a silent
+      // delete (#8205). findPaths lists every parent folder of the item. Unlinking
+      // from a folder that is not a parent is 404, not a silent no-op.
+      List<String> parents;
+      try {
+        parents = folderHelper.findPaths(sourceItem.getId());
+      } catch (Exception e) {
+        throw new BackendException(e);
+      }
+      if (!containsRepositoryPath(parents, correctedFolderPath)) {
+        throw new FolderNotFoundException();
+      }
+      if (parents.size() <= 1) {
+        throw new WebApplicationException(
+            "Cannot unlink the last folder of an item", Response.Status.CONFLICT);
+      }
+
+      PSLegacyGuid guid = (PSLegacyGuid) idMapper.getGuid(sourceItem.getId());
+      List<IPSGuid> guids = new ArrayList<>();
+      guids.add(guid);
+
+      try {
+        contentService.removeFolderChildren(correctedFolderPath, guids, false);
+      } catch (com.percussion.webservices.PSErrorsException
+          | PSErrorException e) {
+        throw new BackendException(e);
+      }
+    } catch (NotAuthorizedException | FolderNotFoundException e) {
+      throw e;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e);
+    } catch (Exception e) {
+      if (e instanceof NotAuthorizedException nae) {
+        throw nae;
+      }
+      throw new BackendException(e);
+    }
+  }
+
   @Override
   public void restoreRecycledItem(URI baseURI, String guid) throws BackendException {
     try {

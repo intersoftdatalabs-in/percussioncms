@@ -324,6 +324,8 @@ export interface TemplateDetail {
   publishWhen?: string;
   templateType?: string;
   globalTemplateUsage?: string;
+  /** Global template reference GUID (type TEMPLATE). Omit on PUT preserves; empty clears. */
+  globalTemplate?: RestGuid;
   variant?: boolean;
   templateSource?: string;
   bindings?: TemplateBindingSummary[];
@@ -1206,7 +1208,10 @@ export interface DisplayFormat {
   sortedColumnNames?: string;
   ascendingSort?: boolean;
   descendingSort?: boolean;
-  columns?: DisplayFormatColumn[] | { DisplayFormatColumn?: DisplayFormatColumn[] };
+  columns?:
+    | DisplayFormatColumn[]
+    | DisplayFormatColumn
+    | { DisplayFormatColumn?: DisplayFormatColumn | DisplayFormatColumn[] };
   /**
    * Allowed communities as `{guid,name}` rows. Empty / omitted on GET is all
    * communities. PUT omitted leaves visibility unchanged; PUT `[]` is all.

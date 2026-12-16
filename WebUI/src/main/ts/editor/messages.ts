@@ -905,4 +905,11 @@ export const EDITOR_MSG = {
   SCHEDULED_TRANSITIONS_HIDE: "perc.ui.editor@Hide scheduled transitions",
   SCHEDULED_TRANSITIONS_SET: "perc.ui.editor@Set schedule",
   SCHEDULED_TRANSITIONS_CLEAR: "perc.ui.editor@Clear schedule",
+  CHECKBOXTREE_LOADING: "perc.ui.editor@Loading categories…",
+  CHECKBOXTREE_LOAD_FAILED:
+    "perc.ui.editor@Could not load the category tree; editing the stored value as text.",
+  CHECKBOXTREE_EMPTY: "perc.ui.editor@No selectable categories.",
+  CHECKBOXTREE_GROUP: "perc.ui.editor@Category selections",
+  FIELD_MAX_LENGTH: "perc.ui.editor@Maximum length {0}",
+  FIELD_LENGTH_COUNTER: "perc.ui.editor@{0}/{1}",
 };

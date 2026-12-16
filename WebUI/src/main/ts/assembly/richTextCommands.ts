@@ -354,50 +354,138 @@ const LIST_BLOCK_TAGS = new Set([
   "FOOTER",
 ]);
 
-/**
- * One list item for a top-level element: block containers contribute their
- * inner markup; phrasing content (strong, em, a, span) keeps its wrapper so
- * formatting survives the conversion. Null when the node carries nothing.
- */
-function blockMarkup(el: Element): string | null {
-  if (LIST_BLOCK_TAGS.has(el.tagName)) {
-    return el.innerHTML.trim() || null;
+/** Phrasing wrappers whose formatting survives a nested-list flatten. */
+const INLINE_WRAPPER_TAGS = new Set([
+  "A",
+  "B",
+  "EM",
+  "FONT",
+  "I",
+  "MARK",
+  "S",
+  "SMALL",
+  "SPAN",
+  "STRONG",
+  "SUB",
+  "SUP",
+  "U",
+]);
+
+/** Open/close markup for a phrasing wrapper, keeping its attributes. */
+function openTag(el: Element): string {
+  const name = el.tagName.toLowerCase();
+  const attrs = [...el.attributes]
+    .map((attr) => ` ${attr.name}="${escapeHtmlText(attr.value)}"`)
+    .join("");
+  return `<${name}${attrs}>`;
+}
+
+function closeTag(el: Element): string {
+  return `</${el.tagName.toLowerCase()}>`;
+}
+
+/** Re-apply the still-open phrasing wrappers around emitted markup. */
+function wrapMarkup(markup: string, wrappers: Element[]): string {
+  const open = wrappers.map(openTag).join("");
+  const close = [...wrappers].reverse().map(closeTag).join("");
+  return `${open}${markup}${close}`;
+}
+
+/** Close the pending inline run as one item (if it carries anything). */
+function flushInline(
+  blocks: string[],
+  inline: string[],
+  wrappers: Element[],
+): void {
+  const markup = inline.join("").trim();
+  if (markup) {
+    blocks.push(wrapMarkup(markup, wrappers));
   }
-  return el.outerHTML;
+}
+
+/** Flatten one list into items, re-applying the phrasing wrappers around it. */
+function pushListBlocks(
+  blocks: string[],
+  list: Element,
+  wrappers: Element[],
+): void {
+  for (const item of [...list.children]) {
+    if (item.tagName !== "LI") {
+      continue;
+    }
+    const inner = item.innerHTML.trim();
+    if (inner) {
+      blocks.push(wrapMarkup(inner, wrappers));
+    }
+  }
+}
+
+/** Handle one element child of a list-conversion walk. */
+function walkListElement(
+  blocks: string[],
+  inline: string[],
+  el: Element,
+  wrappers: Element[],
+): void {
+  if (el.tagName === "UL" || el.tagName === "OL") {
+    flushInline(blocks, inline, wrappers);
+    inline.length = 0;
+    pushListBlocks(blocks, el, wrappers);
+    return;
+  }
+  if (el.tagName === "BR") {
+    // A line break separates items; never glue its neighbours together.
+    flushInline(blocks, inline, wrappers);
+    inline.length = 0;
+    return;
+  }
+  if (LIST_BLOCK_TAGS.has(el.tagName)) {
+    flushInline(blocks, inline, wrappers);
+    inline.length = 0;
+    const markup = el.innerHTML.trim();
+    if (markup) {
+      blocks.push(wrapMarkup(markup, wrappers));
+    }
+    return;
+  }
+  if (INLINE_WRAPPER_TAGS.has(el.tagName) && el.querySelector("ul, ol") != null) {
+    flushInline(blocks, inline, wrappers);
+    inline.length = 0;
+    walkListBlocks(blocks, el, [...wrappers, el]);
+    return;
+  }
+  inline.push(el.outerHTML);
+}
+
+/**
+ * Walk one nesting level. The inline buffer is local, so content before and
+ * after a nested wrapper keeps that level's formatting instead of leaking
+ * into the wrapper's run.
+ */
+function walkListBlocks(
+  blocks: string[],
+  parent: Node,
+  wrappers: Element[],
+): void {
+  const inline: string[] = [];
+  for (const node of [...parent.childNodes]) {
+    if (node.nodeType === 3) {
+      // Literal text (including angle brackets) must not parse as markup
+      // when the item is assigned through innerHTML.
+      inline.push(escapeHtmlText(node.textContent ?? ""));
+      continue;
+    }
+    if (node.nodeType !== 1) {
+      continue;
+    }
+    walkListElement(blocks, inline, node as Element, wrappers);
+  }
+  flushInline(blocks, inline, wrappers);
 }
 
 function listBlocks(target: HTMLElement): string[] {
   const blocks: string[] = [];
-  target.childNodes.forEach((node) => {
-    if (node.nodeType === 3) {
-      // Literal text (including angle brackets) must not parse as markup
-      // when the item is assigned through innerHTML.
-      const text = (node.textContent ?? "").trim();
-      if (text) {
-        blocks.push(escapeHtmlText(text));
-      }
-      return;
-    }
-    if (node.nodeType !== 1) {
-      return;
-    }
-    const el = node as Element;
-    if (el.tagName === "UL" || el.tagName === "OL") {
-      [...el.children]
-        .filter((child) => child.tagName === "LI")
-        .forEach((item) => {
-          blocks.push(item.innerHTML);
-        });
-      return;
-    }
-    if (el.tagName === "BR") {
-      return;
-    }
-    const markup = blockMarkup(el);
-    if (markup) {
-      blocks.push(markup);
-    }
-  });
+  walkListBlocks(blocks, target, []);
   return blocks;
 }
 
@@ -523,6 +611,30 @@ export function applyRichLink(target: HTMLElement, url: string): boolean {
   return true;
 }
 
+/** Closing punctuation that clings to the preceding word. */
+const CLING_BEFORE = /^[.,;:!?%…)\]}»”’]/;
+
+/** Opening punctuation that must not be followed by a space. */
+const CLING_AFTER = /[([{«“‘]$/;
+
+/**
+ * Join text runs with a space only where two words would otherwise glue.
+ * Runs come from separate nodes (`Hello <strong>world</strong>!`), so a
+ * blind join would insert a space before punctuation.
+ */
+function joinTextRuns(parts: string[]): string {
+  let out = "";
+  for (const part of parts) {
+    if (!out) {
+      out = part;
+      continue;
+    }
+    const space = !CLING_AFTER.test(out) && !CLING_BEFORE.test(part);
+    out += `${space ? " " : ""}${part}`;
+  }
+  return out;
+}
+
 /** Remove inline wrappers and lists, keeping the readable text with word
  * separation across blocks (including lists and inline-wrapped paragraphs).
  * Every text run becomes one part so nested blocks never glue words. */
@@ -538,7 +650,7 @@ export function clearRichFormatting(target: HTMLElement): void {
     }
     node = walker.nextNode();
   }
-  target.textContent = parts.join(" ");
+  target.textContent = joinTextRuns(parts);
 }
 
 /** Pressed-state snapshot for toolbar buttons. Realm-safe tag checks. */

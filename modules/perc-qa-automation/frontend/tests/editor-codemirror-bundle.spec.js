@@ -97,14 +97,11 @@ const LEGACY_TINYMCE_BASE =
   "/Rhythmyx/sys_resources/tinymce/plugins/codemirror/codemirror";
 const LEGACY_LIB = `${LEGACY_TINYMCE_BASE}/lib/codemirror.js`;
 
-// Classic template-editor JSPs that embed the CodeMirror loader. The
-// `WebUI/war` tree is a dual-ship mirror of `WebUI/src/main/webapp` for
-// these residual dialogs: every copy must load the same TinyMCE-independent
-// npm bundle (#5784), never the removed per-file WebJar layout (#5626) and
-// never the retired TinyMCE-hosted bundle path (deleted with
-// modules/perc-tinymce in #5734).
+// Classic template-editor JSPs that embedded the CodeMirror loader are
+// retired (#8226): the React Design template editor owns the surface, so the
+// dual-ship JSP copies must stay deleted rather than resurrect a stale loader.
 const REPO_ROOT = path.join(__dirname, "..", "..", "..", "..");
-const TEMPLATE_JSP_MIRRORS = [
+const RETIRED_TEMPLATE_JSP_MIRRORS = [
   "WebUI/src/main/webapp/cm/app/includes/template/editTemplate_js.jsp",
   "WebUI/src/main/webapp/cm/pages/app/includes/template/editTemplate_js.jsp",
   "WebUI/war/app/includes/template/editTemplate_js.jsp",
@@ -953,39 +950,15 @@ test.describe("Classic CodeMirror npm bundle (issues #5626, #5784)", () => {
   );
 
   test(
-    "classic template JSP mirrors load the same npm bundle",
+    "classic template JSP mirrors stay retired (#8226)",
     { tag: ["@explorer-content-editor", "@editor", "@static"] },
     async () => {
-      // No live CMS needed: static dual-ship consistency. A stale mirror
-      // pointing at the removed per-file layout would 404 its CodeMirror
-      // scripts (the bundle spec above asserts those legacy paths are gone).
-      const loaders = TEMPLATE_JSP_MIRRORS.map(codemirrorLoaderLines);
-      for (const [index, jspPath] of TEMPLATE_JSP_MIRRORS.entries()) {
-        expect(
-          loaders[index].length,
-          `${jspPath} must embed a CodeMirror loader block`,
-        ).toBeGreaterThan(0);
-        for (const line of loaders[index]) {
-          expect(
-            line,
-            `${jspPath} must not reference the removed per-file layout: ${line}`,
-          ).not.toMatch(/codemirror\/(lib|mode|addon|keymap|theme)\//);
-        }
-        expect(loaders[index]).toContain(
-          '<script src="/sys_resources/codemirror/codemirror/codemirror.bundle.js"></script>',
-        );
-        expect(loaders[index]).toContain(
-          '<link rel="stylesheet" href="/sys_resources/codemirror/codemirror/codemirror.bundle.css" />',
-        );
-        for (const line of loaders[index]) {
-          expect(
-            line,
-            `${jspPath} must not reference the legacy TinyMCE-hosted bundle path: ${line}`,
-          ).not.toMatch(/sys_resources\/tinymce\//);
-        }
+      // No live CMS needed: static retirement pin. The legacy template-editor
+      // JSPs were deleted with the classic flow; a resurrected mirror would
+      // re-introduce a stale CodeMirror loader the React editor no longer owns.
+      for (const rel of RETIRED_TEMPLATE_JSP_MIRRORS) {
+        expect(fs.existsSync(path.join(REPO_ROOT, rel)), rel).toBe(false);
       }
-      expect(loaders[1]).toEqual(loaders[0]);
-      expect(loaders[2]).toEqual(loaders[0]);
     },
   );
 

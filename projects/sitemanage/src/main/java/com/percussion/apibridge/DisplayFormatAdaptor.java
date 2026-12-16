@@ -1169,6 +1169,26 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     if (body.getAllowedCommunities() != null) {
       applyAllowedCommunities(nativeDf, body.getAllowedCommunities());
     }
+    applyUsageFlags(nativeDf, body);
+  }
+
+  /**
+   * Persist explicit format-level usage flags only when the PUT body carried them. Omitted flags
+   * keep their prior state (derived from columns unless previously overridden).
+   */
+  static void applyUsageFlags(PSDisplayFormat nativeDf, DisplayFormat body) {
+    if (nativeDf == null || body == null) {
+      return;
+    }
+    if (body.isValidForFolderSpecified()) {
+      nativeDf.setValidForFolder(body.isValidForFolder());
+    }
+    if (body.isValidForViewsAndSearchesSpecified()) {
+      nativeDf.setValidForViewsAndSearches(body.isValidForViewsAndSearches());
+    }
+    if (body.isValidForRelatedContentSpecified()) {
+      nativeDf.setValidForRelatedContent(body.isValidForRelatedContent());
+    }
   }
 
   /**

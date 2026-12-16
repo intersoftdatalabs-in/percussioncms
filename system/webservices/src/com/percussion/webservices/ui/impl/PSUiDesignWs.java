@@ -2549,7 +2549,7 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    /**
     * If {@code updateSearches} did not INSERT, write {@code PSX_SEARCHES} so
     * {@link #findSearches} / {@link #findAllSearches} / {@link #findAllViews}
-    * can catalog the name.
+    * can catalog the name, then reconcile the child lists for that row.
     *
     * <p>Skip only when {@code INTERNALNAME} is already present. A colliding
     * {@code SEARCHID} (H2 next-number vs seed rows) must not skip the insert
@@ -2563,24 +2563,7 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
       try
       {
          conn = PSConnectionHelper.getDbConnection();
-         if (searchNameExists(conn, spec.internalName))
-            return;
-         if (searchIdExists(conn, spec.searchId))
-         {
-            int freeId = nextFreeSearchId(conn);
-            applySearchId(search, freeId);
-            spec = searchRowSpec(search);
-         }
-         try
-         {
-            insertSearchRow(conn, spec);
-         }
-         catch (SQLException insertEx)
-         {
-            if (searchNameExists(conn, spec.internalName))
-               return;
-            throw insertEx;
-         }
+         ensureSearchRowPersisted(conn, search);
       }
       catch (NamingException | SQLException e)
       {
@@ -2590,6 +2573,54 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
       finally
       {
          PSConnectionHelper.releaseDbConnection(conn);
+      }
+   }
+
+   /**
+    * Connection-scoped {@link #ensureSearchRowPersisted(PSSearch)}: insert the
+    * parent row when the XML create leg wrote none, then reconcile
+    * {@code PSX_SEARCHFIELDS} / {@code PSX_SEARCHPROPERTIES} from the saved
+    * domain (#8263).
+    *
+    * <p>The create path previously repaired only {@code PSX_SEARCHES}, so
+    * {@code POST /services/searches} with a {@code fields} array echoed and
+    * stored no criteria on H2 even though {@code PUT} did (the update path has
+    * {@link #ensureSearchRowCurrent(Connection, PSSearch)} for the same XML
+    * zero-child-statement defect, #6136). Child rows are written only when the
+    * catalog row that owns the name is this domain's own row, so a name seen
+    * under a foreign {@code SEARCHID} is never given another search's fields.
+    *
+    * @param conn live JDBC connection; never {@code null}
+    * @param search the saved search; never {@code null}
+    * @throws SQLException when the parent row cannot be ensured
+    */
+   static void ensureSearchRowPersisted(Connection conn, PSSearch search) throws SQLException
+   {
+      SearchRowSpec spec = searchRowSpec(search);
+      Integer persistedId = searchIdForName(conn, spec.internalName);
+      if (persistedId == null)
+      {
+         if (searchIdExists(conn, spec.searchId))
+         {
+            int freeId = nextFreeSearchId(conn);
+            applySearchId(search, freeId);
+            spec = searchRowSpec(search);
+         }
+         try
+         {
+            insertSearchRow(conn, spec);
+            persistedId = Integer.valueOf(spec.searchId);
+         }
+         catch (SQLException insertEx)
+         {
+            persistedId = searchIdForName(conn, spec.internalName);
+            if (persistedId == null)
+               throw insertEx;
+         }
+      }
+      if (persistedId != null && persistedId.intValue() == search.getId())
+      {
+         ensureSearchChildrenCurrent(conn, search);
       }
    }
 
@@ -2613,15 +2644,24 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
 
    static boolean searchNameExists(Connection conn, String internalName) throws SQLException
    {
+      return searchIdForName(conn, internalName) != null;
+   }
+
+   /**
+    * SEARCHID of the row that owns {@code internalName} (case-insensitive), or
+    * {@code null} when the name is not cataloged.
+    */
+   static Integer searchIdForName(Connection conn, String internalName) throws SQLException
+   {
       if (StringUtils.isBlank(internalName))
-         return false;
+         return null;
       String sql = "SELECT SEARCHID FROM PSX_SEARCHES WHERE LOWER(INTERNALNAME) = LOWER(?)";
       try (PreparedStatement ps = conn.prepareStatement(sql))
       {
          ps.setString(1, internalName);
          try (ResultSet rs = ps.executeQuery())
          {
-            return rs.next();
+            return rs.next() ? Integer.valueOf(rs.getInt(1)) : null;
          }
       }
    }

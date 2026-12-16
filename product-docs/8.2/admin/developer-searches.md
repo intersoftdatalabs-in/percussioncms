@@ -149,7 +149,7 @@ The chrome calls:
 |--------|---------|
 | List | `GET /services/searches` (views omitted) |
 | Load | `GET /services/searches/{idOrName}` |
-| Create | `POST /services/searches` (`name` required; unique, no spaces; CustomSearch also sends `url` and `customSearch`) |
+| Create | `POST /services/searches` (`name` required; unique, no spaces; optional `fields` criteria rows are stored and echoed, same shape as PUT; CustomSearch also sends `url` and `customSearch`) |
 | Save | `PUT /services/searches/{idOrName}` (label, description, type, display format, custom `url`; `fields` replaces criteria when present; FTS/folder-scope options: `searchEngineType`, `useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`, `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`) |
 | Rename | `POST /services/searches/{idOrName}/rename` (new `name` only; packaged/system is `403`; duplicate is `409`) |
 | Delete | `DELETE /services/searches/{idOrName}` (`204` on success) |

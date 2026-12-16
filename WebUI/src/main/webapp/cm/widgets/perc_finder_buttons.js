@@ -22,7 +22,6 @@
 (function ($) {
   $.percFinderButtons = function () {
     // singleton to keep track of dirty state across various types of resources such as pages, templates and assets
-    var dirtyController = $.PercDirtyController;
 
     var finderButtons = {
       createButtons: createButtons,
@@ -88,17 +87,6 @@
       var nf = $.perc_build_new_folder_button(finder, contentViewer);
       percButtons.append(nf);
 
-      //Adding new site event
-      // create new site button and its handler {
-      var ns;
-      if (!isLibMode) {
-        ns =
-          '<a id="perc-finder-new-site" class="perc-form ui-state-default perc-font-icon icon-sitemap fas fa-sitemap" href="#" title="' +
-          I18N.message("perc.ui.finder.buttons@Click New Site") +
-          '"></a>';
-        percButtons.append(ns);
-      }
-
       var lp = $.perc_build_preview_button(finder, contentViewer);
       percButtons.append(lp);
 
@@ -115,35 +103,11 @@
           this.setAttribute("tabindex", tabIndex--);
         });
 
-      function onSuccessCallBackHandler(sitename) {
-        $.PercNavigationManager.goToLocation(
-          $.PercNavigationManager.VIEW_DESIGN,
-          sitename,
-          null,
-          null,
-          null,
-          $.perc_paths.SITES_ROOT + "/" + sitename,
-          null,
-          null,
-        );
-      }
-
-      $newSiteDialog = $.perc_createNewSiteDialog(onSuccessCallBackHandler);
-
-      $("#perc-finder-new-site")
-        .off("click")
-        .on("click", function (evt) {
-          createFn(evt);
-        });
-
-      finder.addPathChangedListener(update_newsite_btn);
-
       var finderButtons = {
         delete: dp,
         newPage: np,
         newFolder: nf,
         newAsset: na,
-        newSite: ns,
         launchPreview: lp,
         launchAction: ab,
       };
@@ -152,53 +116,5 @@
       return finderButtons;
     }
 
-    /**
-     * Create new site function.
-     */
-    function createFn(evt) {
-      // check to see if dirty before allowing creating a new site
-      // show confirm dialog if dirty
-      dirtyController.confirmIfDirty(function () {
-        $newSiteDialog.perc_wizard("open");
-        //remove the unwanted stupid z-index values
-        $(
-          ".ui-dialog.ui-widget.ui-widget-content.ui-corner-all.perc-dialog.perc-dialog-corner-all.ui-draggable",
-        )
-          .find("div")
-          .css("z-index", "");
-      });
-    }
-
-    /**
-     * Update the new site button state based on the current user.
-     * The button will only be enabled for Admin users.
-     */
-    function update_newsite_btn() {
-      if (!$.PercNavigationManager.isAdmin()) {
-        $(".perc-finder-menu #perc-finder-new-site")
-          .removeClass("ui-enabled")
-          .addClass("ui-disabled")
-          .off("click");
-      } else {
-        if (
-          !$.PercNavigationManager.getPath().startsWith(
-            $.perc_paths.RECYCLING_ROOT,
-          )
-        ) {
-          $(".perc-finder-menu #perc-finder-new-site")
-            .removeClass("ui-disabled")
-            .addClass("ui-enabled")
-            .off("click")
-            .on("click", function (evt) {
-              createFn(evt);
-            });
-        } else {
-          $(".perc-finder-menu #perc-finder-new-site")
-            .removeClass("ui-enabled")
-            .addClass("ui-disabled")
-            .off("click");
-        }
-      }
-    }
   };
 })(jQuery);

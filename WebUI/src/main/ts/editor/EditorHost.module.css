@@ -804,3 +804,41 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+
+/* Taxonomy checkbox tree (#8341) and schema storage-size counter. */
+.checkboxTree {
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  padding: 6px 8px;
+  max-height: 18rem;
+  overflow: auto;
+  min-width: 16rem;
+}
+
+.checkboxTreeList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.checkboxTreeItem {
+  margin: 2px 0;
+}
+
+.checkboxTreeLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: normal;
+}
+
+.fieldCounter {
+  font-size: 12px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.fieldCounter[data-over-limit="true"] {
+  color: #b91c1c;
+  font-weight: 600;
+}

@@ -397,7 +397,9 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
 2. In **Selector**, enter a **Native statement** with `:param` bindings (for
    example `SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id`) and/or
    check **DISTINCT**. The statement must be a single `SELECT`/`WITH` query;
-   DML/DDL keywords, multi-statement (semicolon) SQL, and non-query statements
+   DML/DDL keywords (including `SELECT ... INTO`, which creates a table or
+   writes a server file on some databases), multi-statement (semicolon) SQL, and
+   non-query statements
    fail closed with a clear **400** error before anything is stored. A blank
    statement clears native execution and falls back to the WHERE-based
    selector; leaving a field unchanged preserves the stored value.
@@ -408,8 +410,11 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
 4. In **Page Data Tank**, enter the **Schema source URL** (absolute
    `http(s)` or `file` URL to the DTD/XML schema describing the page document)
    and the **Action type XML field** (the document field carrying the
-   per-object action type, at most 255 characters). A relative URL or an
-   over-long field is **400**; blank values clear the binding.
+   per-object action type, at most 255 characters). An `http(s)` URL needs a
+   host; a `file` URL must be local (`file:///path` or `file://localhost/path`)
+   — a remote/UNC authority such as `file://server/share/x.dtd` is **400**. A
+   relative URL or an over-long field is **400**; blank values clear the
+   binding.
 5. Choose **Save Page Data Tank**. Success shows a saved notice and both
    values reload into the editor. Classic XML Applications are not rewritten.
 

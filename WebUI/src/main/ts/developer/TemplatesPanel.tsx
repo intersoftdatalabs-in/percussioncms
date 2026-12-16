@@ -31,6 +31,7 @@ import {
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { DeveloperSectionErrorBoundary } from "./DeveloperSectionErrorBoundary";
+import { TemplateCreatePanel } from "./TemplateCreatePanel";
 import { TemplateDetailPanel } from "./TemplateDetailPanel";
 import { TemplateImportWizard } from "./TemplateImportWizard";
 import { UserFolderAssignSelect, UserFolderBar } from "./UserFolderBar";
@@ -56,7 +57,7 @@ type SelectedTemplate = {
 export function TemplatesPanel(): React.ReactElement {
   const [items, setItems] = useState<TemplateSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<SelectedTemplate | null>(null);
+  const [selected, setSelected] = useState<SelectedTemplate | "new" | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   /** AS-10 (#7494): legacy-variant filter; loads GET /services/templates/variants. */
   const [variantsOnly, setVariantsOnly] = useState(false);
@@ -157,6 +158,31 @@ export function TemplatesPanel(): React.ReactElement {
     });
   }
 
+  if (selected === "new") {
+    return (
+      <DeveloperSectionErrorBoundary
+        label={DEV_MSG.TAB_TEMPLATES}
+        testId="developer-tpl-panel-error"
+      >
+        <TemplateCreatePanel
+          onBack={() => setSelected(null)}
+          onCreated={(detail) => {
+            reloadCatalog();
+            const createdName = detail?.name?.trim();
+            if (createdName) {
+              setSelected({
+                idOrName: createdName,
+                catalogGuid: resolveTemplateObjectGuid(detail) || undefined,
+              });
+            } else {
+              setSelected(null);
+            }
+          }}
+        />
+      </DeveloperSectionErrorBoundary>
+    );
+  }
+
   if (selected) {
     return (
       <DeveloperSectionErrorBoundary
@@ -168,6 +194,10 @@ export function TemplatesPanel(): React.ReactElement {
           catalogGuid={selected.catalogGuid}
           onBack={() => setSelected(null)}
           onSaved={() => reloadCatalog()}
+          onDeleted={() => {
+            setSelected(null);
+            reloadCatalog();
+          }}
         />
       </DeveloperSectionErrorBoundary>
     );
@@ -175,7 +205,32 @@ export function TemplatesPanel(): React.ReactElement {
 
   return (
     <div data-testid="developer-tpl-panel">
-      <CatalogHint>{DEV_MSG.TPL_HINT}</CatalogHint>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "12px",
+          flexWrap: "wrap",
+        }}
+      >
+        <CatalogHint>{DEV_MSG.TPL_HINT}</CatalogHint>
+        <button
+          type="button"
+          data-testid="developer-tpl-new"
+          onClick={() => setSelected("new")}
+          style={{
+            padding: "8px 14px",
+            background: catalogColors.accent,
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: "pointer",
+          }}
+        >
+          {DEV_MSG.TPL_NEW}
+        </button>
+      </div>
       {targetNotice ? (
         <CatalogStatus testId="developer-object-target-notice">
           {targetNotice}

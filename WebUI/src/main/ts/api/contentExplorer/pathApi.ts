@@ -510,6 +510,27 @@ export async function moveFolderItem(body: PSMoveFolderItem): Promise<void> {
   await post<void>(PATHS.FOLDERS_MOVE_ITEM, wrapMoveFolderItem(body));
 }
 
+/**
+ * Link an existing item into another folder without cloning it via
+ * {@code POST /folders/link/item} ({@code FoldersResource#linkFolderItem},
+ * #8205). The item keeps its existing folders and gains the target as an
+ * additional parent. 404 (item or folder missing), 403 (not Admin), and
+ * 409 (already linked) surface as the matching HTTP statuses.
+ */
+export async function linkFolderItem(body: PSMoveFolderItem): Promise<void> {
+  await post<void>(PATHS.FOLDERS_LINK_ITEM, wrapMoveFolderItem(body));
+}
+
+/**
+ * Remove an item from one folder without recycling it via
+ * {@code POST /folders/unlink/item} ({@code FoldersResource#unlinkFolderItem},
+ * #8205). The content item itself is preserved. Unlinking the last folder
+ * is 409; missing item or folder is 404; non-admin is 403.
+ */
+export async function unlinkFolderItem(body: PSMoveFolderItem): Promise<void> {
+  await post<void>(PATHS.FOLDERS_UNLINK_ITEM, wrapMoveFolderItem(body));
+}
+
 export const RENAME_FOLDER_ITEM_REQUEST_ROOT = "RenameFolderItemRequest";
 
 export type RenameFolderItemRequestEnvelope = {

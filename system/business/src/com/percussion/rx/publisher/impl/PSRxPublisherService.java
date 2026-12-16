@@ -61,6 +61,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -845,12 +846,12 @@ public class PSRxPublisherService implements IPSRxPublisherServiceInternal
     * Get the archive location for the archived publishing log files. 
     * It is either the default value, {@link #DEFAULT_ARCHIVE_LOC}, or the 
     * <code>pubLogArchiveLocation</code> property in server.properties.
-    * If there is no leading slash ('/') or leading drive letter (such as "C:"),
-    * then assuming the path is relative to Rhythmyx root (or installation).
+    * If the configured value is not absolute, it is assumed to be relative to
+    * the Rhythmyx root (or installation) directory.
     * 
-    * @return the normalized archive location. It is an absolute path, which 
-    *    does not have trailing slash ('/') and does not have backward 
-    *    slash '\\' neither. It can never be <code>null</code> or empty.
+    * @return the normalized archive location. It is an absolute path in the
+    *    platform's native form, without a trailing separator. It can never be
+    *    <code>null</code> or empty.
     */
    public String getArchiveLocation()
    {
@@ -862,22 +863,32 @@ public class PSRxPublisherService implements IPSRxPublisherServiceInternal
       if (StringUtils.isBlank(loc))
          loc = DEFAULT_ARCHIVE_LOC;
       
-      // normalize the path
-      loc = loc.replace('\\', '/');
-      if (loc.endsWith("/"))
-      {
-         loc = loc.substring(0, loc.length() - 1);
-      }
-      
-      File fdir = new File(loc);
-      if (! fdir.isAbsolute())
-      {
-         loc = PSServer.getRxDir().getAbsolutePath() + "/" + loc;
-         loc = loc.replace('\\', '/');
-      }
-         
-      m_archiveLocation = loc;
+      m_archiveLocation =
+            resolveArchivePath(PSServer.getRxDir(), loc).toString();
       return m_archiveLocation;
+   }
+
+   /**
+    * Resolves a configured archive location against the Rhythmyx
+    * installation directory. Absolute locations are kept as-is; relative
+    * ones are resolved against <code>rxDir</code>. The result is absolute,
+    * normalized, and uses the platform's native path separators.
+    *
+    * @param rxDir the Rhythmyx installation directory, assumed not
+    *    <code>null</code>.
+    * @param loc the configured archive location, assumed not
+    *    <code>null</code> or blank.
+    * @return the normalized absolute archive location, never
+    *    <code>null</code>.
+    */
+   static Path resolveArchivePath(File rxDir, String loc)
+   {
+      Path archivePath = Path.of(loc);
+      if (!archivePath.isAbsolute())
+      {
+         archivePath = rxDir.toPath().toAbsolutePath().resolve(archivePath);
+      }
+      return archivePath.toAbsolutePath().normalize();
    }
 
    /**
@@ -894,9 +905,9 @@ public class PSRxPublisherService implements IPSRxPublisherServiceInternal
       if (m_defaultArchiveLocation != null)
          return m_defaultArchiveLocation;
       
-      String loc = PSServer.getRxDir().getAbsolutePath() + '/'
-            + DEFAULT_ARCHIVE_LOC;      
-      m_defaultArchiveLocation = loc.replace('\\', '/');
+      m_defaultArchiveLocation =
+            resolveArchivePath(PSServer.getRxDir(), DEFAULT_ARCHIVE_LOC)
+                  .toString();
       
       return m_defaultArchiveLocation; 
    }

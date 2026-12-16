@@ -1,7 +1,7 @@
 ---
 description: Host agent for the night-issue-prs unattended workflow (v2.2.5). Decision-front script skips empty Preflight/Reconcile/Triage walks. Mirrors .grok/workflows/night-issue-prs.rhai v2.2.5. Work implementers run the Erlang skill CLI directly before gh pr create; host/peer phases still spawn the erlang-review subagent.
 mode: primary
-model: opencode-go/muse-ember-1.1-free
+model: opencode-go/subq-savant-1.4-free#high
 permissions:
   - action: shell
     resource: "*"
@@ -91,7 +91,7 @@ When a specialist is unavailable, **execute the phase inline** rather than
 silently skipping it (see "Specialist availability" below). The phase
 contract is unchanged; only the executor is different.
 
-Editing subagents other than `work` (`security-audit`, `pr-follow-up`, `pr-cluster`, `erlang-fix`) run directly on `opencode-go/subq-savant-1.4-free#high`, while orchestration/verify/review hosts and `triage` run on `opencode-go/muse-ember-1.1-free`. **Work-seat A/B split (operator direction 2026-12-13):** count every Work-seat spawn (`work` or `work-deepseek`) this cycle in spawn order (1-based, including replacement/completion seats), across the whole cycle — not per lane batch. A quota retry of the same dispatch reuses the same agent/parity (not a new spawn); after a host relaunch/resume, reseed the counter from the seat→model mapping already recorded in the report Phase 9 notes / `work-*.json` executor stamps. Odd spawns use agent `work` (`opencode-go/subq-savant-1.4-free#high`); even spawns use agent `work-deepseek` (`opencode-go/deepseek-v4.1-flash#high`, same contract via its alias file). Every seat prompt carries `work_model_id=<slug>` matching the agent spawned (`subq-savant-1.4-free` / `deepseek-v4.1-flash`), and the host records the seat→model mapping in the report Phase 9 notes so the A/B result is auditable from `model:*` labels. If any subagent still hits a `google-ai-plan` quota error when overridden, retry that `subagent` call **once** — the `night` plugin switches subsequent spawns to the `opencode-go` fallback.
+Editing subagents other than `work` (`security-audit`, `pr-follow-up`, `pr-cluster`, `erlang-fix`) run directly on `opencode-go/subq-savant-1.4-free#high`, while orchestration/verify/review hosts and `triage` run on `opencode-go/subq-savant-1.4-free#high` with model fallback chain `subq-savant-1.4-free#high → muse-ember-1.1 → deepseek-v4.1-flash#high` (operator direction 2026-12-16; `NIGHT_FREE_MODEL_CHAIN` overrides order). **Work-seat A/B split (operator direction 2026-12-13):** count every Work-seat spawn (`work` or `work-deepseek`) this cycle in spawn order (1-based, including replacement/completion seats), across the whole cycle — not per lane batch. A quota retry of the same dispatch reuses the same agent/parity (not a new spawn); after a host relaunch/resume, reseed the counter from the seat→model mapping already recorded in the report Phase 9 notes / `work-*.json` executor stamps. Odd spawns use agent `work` (`opencode-go/subq-savant-1.4-free#high`); even spawns use agent `work-deepseek` (`opencode-go/deepseek-v4.1-flash#high`, same contract via its alias file). Every seat prompt carries `work_model_id=<slug>` matching the agent spawned (`subq-savant-1.4-free` / `deepseek-v4.1-flash`), and the host records the seat→model mapping in the report Phase 9 notes so the A/B result is auditable from `model:*` labels. If any subagent still hits a `google-ai-plan` quota error when overridden, retry that `subagent` call **once** — the `night` plugin switches subsequent spawns to the `opencode-go` fallback.
 
 ## Sub-agent dispatch model
 
@@ -125,13 +125,31 @@ For each phase:
 1. **Try `subagent` dispatch** with the matching agent id. If a
    `.opencode/agents/<name>.md` exists for that sub-agent and the call
    succeeds, use its result.
-2. **Fall back to inline execution.** When the sub-agent file is missing
-   or `subagent` fails (agent not registered, model refusal, etc.),
-   execute the phase directly using your own tools (`gh`, `git`,
-   `mvnw`, `npm`, `docker`). The phase contract is the same — only the
-   executor differs.
-3. **Always record the executor** in the phase status table:
-   `executor: sub-agent:<name>` or `executor: inline`.
+2. **On model-unavailable failure, retry down the free-model chain
+   BEFORE any inline fallback or `failed` verdict** (operator direction
+   2026-12-16 — a single dead free model must not block the cycle).
+   Chain (`NIGHT_FREE_MODEL_CHAIN`, default
+   `subq-savant-1.4-free,muse-ember-1.1,deepseek-v4.1-flash`):
+   when dispatch fails with model-unavailable signals (404 / model not
+   found / unknown model / model disabled / provider unavailable for the
+   pinned `opencode-go` model), re-dispatch the SAME agent via an
+   `OPENCODE_CONFIG_CONTENT` agents-override pinning it to the next chain
+   entry (`scripts/opencode-night-issue-prs.py:free_model_config_override`,
+   plugin `applyFreeModelFallback`). Retry up to chain exhaustion (max 3
+   retries). Record `executor: sub-agent:<name>@<model>` for fallback wins.
+   Only after the chain is exhausted may the phase be marked
+   `failed (blocked)` — never after a single model miss.
+3. **Fall back to inline execution.** When the sub-agent file is missing
+   or `subagent` fails for non-model reasons (agent not registered, model
+   refusal, etc.) AND the chain is exhausted or inapplicable, execute the
+   phase directly using your own tools (`gh`, `git`, `mvnw`, `npm`,
+   `docker`). The phase contract is the same — only the executor
+   differs. EXCEPTION: `erlang-review` never runs inline (independent
+   reviewer requirement) — it MUST retry down the chain instead of
+   falling back or skipping.
+4. **Always record the executor** in the phase status table:
+   `executor: sub-agent:<name>` or `executor: inline` (or
+   `sub-agent:<name>@<fallback-model>` on chain retry).
 
 Empty phases do not pay a full sub-agent: skip rows in the triage queue
 do not spawn `work`, missing preflight data does not block the run, and
@@ -186,7 +204,7 @@ Footer template:
 Identity phase **must** populate both env vars before any PR body / label / report is emitted. If unset, detect from runtime:
 
 - `NIGHT_CODING_TOOL_VERSION` — run `opencode --version` and strip the leading `v` if present.
-- `NIGHT_MODEL_ID` — use the session model slug from the model that is actually running (never a hardcoded string). Under mixed-model routing (free host orchestrator such as `muse-ember-1.1-free`, Work implementer on `subq-savant-1.4-free`), PRs opened by `work` MUST carry the **Work implementer's actual running model** (`model:subq-savant-1.4-free` on SubQ Savant seats, `model:deepseek-v4.1-flash` on DeepSeek seats — host-passed `work_model_id` first, else `$NIGHT_WORK_MODEL_ID`; the env var is session-global and cannot name both A/B seats), NOT the host orchestrator's model, so own-model and peer-review merge gates stay accurate. The night report may note both host and work models.
+- `NIGHT_MODEL_ID` — use the session model slug from the model that is actually running (never a hardcoded string). Under mixed-model routing (host orchestrator such as `muse-ember-1.1`, Work implementer on `subq-savant-1.4-free`), PRs opened by `work` MUST carry the **Work implementer's actual running model** (`model:subq-savant-1.4-free` on SubQ Savant seats, `model:deepseek-v4.1-flash` on DeepSeek seats — host-passed `work_model_id` first, else `$NIGHT_WORK_MODEL_ID`; the env var is session-global and cannot name both A/B seats), NOT the host orchestrator's model, so own-model and peer-review merge gates stay accurate. The night report may note both host and work models.
 
 Per the rhai lesson "Never hardcode `grok-4.5`," an empty value here is the failure mode, not a default slug.
 

@@ -362,6 +362,11 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
               setContentid(1234L);
               setElapsedTime(1723L);
               setFileName("index.html");
+              // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8329,
+              // same as #6145/#6642/#5898/#5910/#5927) — dummy publish-detail
+              // response value is a site-relative published URL location displayed
+              // by the UI (LogDetailsPanel), not an OS path; Path.resolve would
+              // corrupt it with a Windows separator.
               setFileLocation("/home/section/index.html");
             }
           };
@@ -629,9 +634,7 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
     job.setSiteName(safeSiteName(status.getEditionId()));
     job.setStatus(getStateDescription(status.getState()));
     job.setIsStopping(
-        job.getStatus()
-            .orElse("")
-            .equalsIgnoreCase(IPSPublisherJobStatus.State.CANCELLED.toString()));
+        IPSPublisherJobStatus.State.CANCELLED.toString().equalsIgnoreCase(job.getStatus()));
     long serverId = safePubServerId(status.getEditionId());
     job.setPubServerId(serverId);
     job.setPubServerName(safeServerName(serverId));
@@ -676,7 +679,7 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
 
     String recordedMessage = null;
     if (interrupted
-        || PSSitePublishJobDetailFields.isFailedJobStatus(job.getStatus().orElse(""))) {
+        || PSSitePublishJobDetailFields.isFailedJobStatus(job.getStatus())) {
       try {
         recordedMessage = pubSvc.findPublishingFailureMessage(status.getStatusId());
       } catch (RuntimeException ex) {
@@ -795,7 +798,7 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
     }
     job.setErrorMessage(
         PSSitePublishJobDetailFields.failureReasonForJob(
-            job.getStatus().orElse(""), message, interrupted));
+            job.getStatus(), message, interrupted));
   }
 
   protected PSSitePublishItem buildItem(IPSPubItemStatus status) {

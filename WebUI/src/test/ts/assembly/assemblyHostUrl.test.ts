@@ -80,4 +80,22 @@ describe("assemblyHostUrl", () => {
       window.history.replaceState({}, "", original || "/");
     }
   });
+
+  it("normalizes a server-supplied lowercase request root instead of doubling it", () => {
+    const original = window.location.pathname;
+    window.history.replaceState({}, "", "/Rhythmyx/cm/app/assembly");
+    try {
+      // PSServer.getRequestRoot() lowercases when CMS URLs are
+      // case-insensitive; the browser context keeps its real case (#8363).
+      expect(
+        withCmsContextPrefix("/rhythmyx/assembler/render?sys_contentid=551"),
+      ).toBe("/Rhythmyx/assembler/render?sys_contentid=551");
+      expect(
+        withCmsContextPrefix("/Rhythmyx/assembler/render?sys_contentid=551"),
+      ).toBe("/Rhythmyx/assembler/render?sys_contentid=551");
+      expect(withCmsContextPrefix("/rhythmyx")).toBe("/Rhythmyx");
+    } finally {
+      window.history.replaceState({}, "", original || "/");
+    }
+  });
 });
