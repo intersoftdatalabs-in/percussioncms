@@ -31,6 +31,20 @@ export interface FtsOptionValues {
 }
 
 /**
+ * Coerce a wire scalar to text.
+ *
+ * <p>The REST catalog is string-typed but its JSON provider can emit
+ * numeric-looking values as JSON numbers (e.g. a folder-id {@code folderPath}
+ * {@code "301"} arrives as {@code 301}, an {@code expansionLevel} {@code "0"}
+ * as {@code 0}). Use this at every wire boundary so {@code 0} is kept (not
+ * treated as empty by {@code || ""}) and downstream {@code .trim()} never
+ * throws.
+ */
+export function ftsText(value: unknown): string {
+  return value == null ? "" : String(value);
+}
+
+/**
  * Copy FTS / folder-scope options onto a write body.
  *
  * <p>When {@code dirty} every value is written (an empty string clears the

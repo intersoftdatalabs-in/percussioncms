@@ -16,7 +16,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { applyFtsOptions, type FtsOptionValues } from "../../../main/ts/developer/ftsOptions";
+import {
+  applyFtsOptions,
+  ftsText,
+  type FtsOptionValues,
+} from "../../../main/ts/developer/ftsOptions";
 
 const empty: FtsOptionValues = {
   searchEngineType: "",
@@ -70,5 +74,15 @@ describe("applyFtsOptions", () => {
     const body: Record<string, unknown> = {};
     applyFtsOptions(body, true, { ...empty, includeSubFolders: null });
     expect(body).not.toHaveProperty("includeSubFolders");
+  });
+});
+
+describe("ftsText", () => {
+  it("coerces wire scalars and keeps zero", () => {
+    expect(ftsText(0)).toBe("0");
+    expect(ftsText(301)).toBe("301");
+    expect(ftsText("x")).toBe("x");
+    expect(ftsText(null)).toBe("");
+    expect(ftsText(undefined)).toBe("");
   });
 });

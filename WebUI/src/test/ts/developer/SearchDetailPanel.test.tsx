@@ -466,6 +466,31 @@ describe("SearchDetailPanel", () => {
     expect(screen.queryByTestId("developer-sr-detail-error")).toBeNull();
   });
 
+  it("keeps numeric wire values for FTS options without crashing (#8346)", async () => {
+    // JAXB/Jettison can emit numeric-looking strings as JSON numbers: a
+    // folder-id folderPath and expansionLevel "0" must survive load.
+    getSearchDetail.mockResolvedValue({
+      ...sampleDetail,
+      folderPath: 301 as unknown as string,
+      expansionLevel: 0 as unknown as string,
+      queryType: 32 as unknown as string,
+    });
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-folder-path")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-sr-folder-path") as HTMLInputElement).value).toBe(
+      "301",
+    );
+    expect(
+      (screen.getByTestId("developer-sr-expansion-level") as HTMLInputElement).value,
+    ).toBe("0");
+    expect((screen.getByTestId("developer-sr-query-type") as HTMLInputElement).value).toBe(
+      "32",
+    );
+    expect(screen.queryByTestId("developer-sr-detail-error")).toBeNull();
+  });
+
   it("shows include sub-folders checked for a legacy row with folderPath and no stored flag (#8346)", async () => {
     // Runtime execution defaults an absent recurse flag to true when a folder
     // scope is set; the checkbox must not claim otherwise.

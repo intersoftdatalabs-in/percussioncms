@@ -133,8 +133,11 @@ async function editAndSaveOptions(page, cfg) {
   await page.locator(`[data-testid="${cfg.engineTestId}"]`).selectOption("external");
   await page.locator(`[data-testid="${cfg.modeTestId}"]`).selectOption("simple");
   await page.locator(`[data-testid="${cfg.fulltextTestId}"]`).fill(FULLTEXT);
-  await page.locator(`[data-testid="${cfg.folderTestId}"]`).fill(FOLDER_PATH);
+  // Check before setting the folder path: with a folder path set the box
+  // renders checked (runtime defaults recurse=true), so check() would be a
+  // no-op and includeSubFolders would never round-trip.
   await page.locator(`[data-testid="${cfg.subfoldersTestId}"]`).check();
+  await page.locator(`[data-testid="${cfg.folderTestId}"]`).fill(FOLDER_PATH);
   await page.locator(`[data-testid="${cfg.bodyFilterTestId}"]`).fill(BODY_FILTER);
   await page.locator(`[data-testid="${cfg.saveTestId}"]`).click();
   const notice = page.locator(`[data-testid="${cfg.noticeTestId}"]`);
