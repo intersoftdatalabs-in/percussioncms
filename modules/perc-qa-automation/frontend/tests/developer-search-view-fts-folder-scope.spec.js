@@ -259,6 +259,9 @@ test.describe("Developer FTS & folder scope (#8346 / UI-06, UI-07)", () => {
       await editAndSaveOptions(page, SEARCH);
       await reopen(page, SEARCH, name);
       await assertOptionsPersisted(page, SEARCH);
+      // Live-proof screenshot at the assertion point (C5, committed copy under
+      // docs/ai-generated/proofs/).
+      await page.screenshot({ path: `test-results/live-proof-8346-search-fts.png` });
     } finally {
       if (name) {
         await deleteRow(page, SEARCH, name);
@@ -285,6 +288,9 @@ test.describe("Developer FTS & folder scope (#8346 / UI-06, UI-07)", () => {
       await editAndSaveOptions(page, VIEW);
       await reopen(page, VIEW, name);
       await assertOptionsPersisted(page, VIEW);
+      // Live-proof screenshot at the assertion point (C5, committed copy under
+      // docs/ai-generated/proofs/).
+      await page.screenshot({ path: `test-results/live-proof-8346-view-fts.png` });
     } finally {
       if (name) {
         await deleteRow(page, VIEW, name);
