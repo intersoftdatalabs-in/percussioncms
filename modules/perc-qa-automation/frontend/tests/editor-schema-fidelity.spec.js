@@ -196,9 +196,9 @@ test.describe("React Content Editor schema fidelity", () => {
 
       // Required empty field blocks save with the catalog errorLabel.
       await page.locator('[data-testid="editor-save"]').click();
-      await expect(page.locator('[data-testid="editor-field-error-second"]')).toHaveText(
-        "Second is not valid",
-      );
+      await expect(
+        page.locator('[data-testid="editor-field-error-second"]'),
+      ).toContainText("Second is not valid");
       expect(state.puts).toEqual([]);
 
       // Hidden value round-trips on save; a manual path previews as-is.

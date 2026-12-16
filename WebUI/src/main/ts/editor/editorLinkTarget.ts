@@ -46,16 +46,6 @@ export function linkTargetContentId(value: string): string | null {
 }
 
 /**
- * Immediate preview text for a link value: the trimmed path/id, or
- * {@code null} for a blank value. Ids read better once resolved (see
- * {@link resolveLinkPreview}).
- */
-export function linkPreviewText(value: string): string | null {
-  const text = (value ?? "").trim();
-  return text === "" ? null : text;
-}
-
-/**
  * Resolve a link value to display text. Paths return themselves; content ids
  * resolve to {@code title (url)} (or whichever the preview carries). Returns
  * {@code null} for a blank value or a failed/empty resolve.

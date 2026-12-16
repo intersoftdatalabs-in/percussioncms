@@ -2147,6 +2147,12 @@ export function EditorHost({
     // upload or clear a file the operator already discarded.
     setPendingFiles({});
     setPendingClears({});
+    // Managed-link browse/preview state belongs to the previous item too
+    // (#8204): a leaked preview or open picker would describe the wrong item,
+    // and an in-flight resolve must not land on the new one.
+    setLinkPickerField(null);
+    setLinkPreviews({});
+    linkPreviewSeq.current = {};
     // Per-field save errors belong to the previous item too (#7842): a stale
     // summary must not bleed across items before the fresh load restores its
     // own persisted anchors. The post-notice freshness flag (#7878) resets
@@ -2724,9 +2730,10 @@ export function EditorHost({
     if (!errorText) {
       return null;
     }
-    // Content-type errorLabel (CD-05, #8204) wins over the generic message so
-    // the author sees the catalog's wording for this field.
-    const text = (row.errorLabel ?? "").trim() || errorText;
+    // Content-type errorLabel (CD-05, #8204) prefixes the message so the
+    // catalog's wording is visible without masking a server-mapped error
+    // (HTTP 400/403/404, upload failure) with a static label.
+    const errorLabel = (row.errorLabel ?? "").trim();
     return (
       <span
         className={styles.fieldError}
@@ -2734,7 +2741,8 @@ export function EditorHost({
         id={editorFieldErrorId(row.name)}
         data-testid={`editor-field-error-${row.name}`}
       >
-        {text}
+        {errorLabel ? `${errorLabel}: ` : ""}
+        {errorText}
       </span>
     );
   }
@@ -3237,12 +3245,17 @@ export function EditorHost({
 
   function requiredErrorsForDraft(): Record<string, string> {
     return collectRequiredFieldErrors(
-      rows.map((row) => ({
-        name: row.name,
-        kind: row.kind,
-        required: row.required,
-        value: row.value,
-      })),
+      // Hidden fields (#8204) have no visible control, so a required-blank
+      // hidden value must never block Save with nothing the author can see
+      // or fix. Server gates still validate the value on the PUT.
+      rows
+        .filter((row) => row.kind !== "hidden")
+        .map((row) => ({
+          name: row.name,
+          kind: row.kind,
+          required: row.required,
+          value: row.value,
+        })),
       pendingFiles,
       message(EDITOR_MSG.FIELD_REQUIRED),
       pendingClears,
@@ -5587,6 +5600,11 @@ export function EditorHost({
   function discardUnsavedEdits(): void {
     setPendingFiles({});
     setPendingClears({});
+    // A discarded link edit takes its resolved preview and open picker with
+    // it (#8204); a pending resolve is invalidated by the cleared sequence.
+    setLinkPickerField(null);
+    setLinkPreviews({});
+    linkPreviewSeq.current = {};
     setDiscardEpoch((epoch) => epoch + 1);
     // A changed page-template selection is unsaved state too (#7523):
     // discarding restores the loaded template instead of keeping a
@@ -9211,6 +9229,8 @@ export function EditorHost({
               return;
             }
             setField(name, selection.path);
+            // The pick wins over any in-flight blur resolve for this field.
+            linkPreviewSeq.current[name] = (linkPreviewSeq.current[name] ?? 0) + 1;
             setLinkPreviews((prev) => ({
               ...prev,
               [name]: `${selection.name} (${selection.path})`,

@@ -29,11 +29,19 @@ import { EditorHost } from "../../../main/ts/editor/EditorHost";
 
 vi.mock("../../../main/ts/api/contentExplorer/pathApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../main/ts/api/contentExplorer/pathApi")>()),
-  findChildren: vi.fn(async () => []),
+  findChildren: vi.fn(async () => [
+    { id: "101", name: "Home", path: "/Sites/Corporate/Home", type: "page" },
+  ]),
 }));
 vi.mock("../../../main/ts/api/contentExplorer/searchApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../main/ts/api/contentExplorer/searchApi")>()),
   searchExtended: vi.fn(async () => ({ results: [], totalResults: 0 })),
+}));
+vi.mock("../../../main/ts/api/contentExplorer/renderLinkApi", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../main/ts/api/contentExplorer/renderLinkApi")
+  >()),
+  fetchInlineRenderLink: vi.fn(async () => ({ title: "Home", url: "/home" })),
 }));
 
 afterEach(() => {
@@ -127,9 +135,9 @@ describe("EditorHost schema fidelity", () => {
     await screen.findByTestId("editor-field-displaytitle");
     fireEvent.click(screen.getByTestId("editor-save"));
     await waitFor(() => {
-      expect(screen.getByTestId("editor-field-error-displaytitle").textContent).toBe(
-        "Display title is not valid",
-      );
+      expect(
+        screen.getByTestId("editor-field-error-displaytitle").textContent,
+      ).toContain("Display title is not valid");
     });
   });
 
@@ -153,7 +161,7 @@ describe("EditorHost schema fidelity", () => {
     ]);
   });
 
-  it("opens the Content Picker from a managed-link row", async () => {
+  it("browses, picks, resolves, and clears a managed link", async () => {
     render(
       host({
         loadFields,
@@ -162,13 +170,31 @@ describe("EditorHost schema fidelity", () => {
         checkout: vi.fn().mockResolvedValue(undefined),
       }),
     );
-    fireEvent.click(await screen.findByTestId("editor-link-browse-target"));
-    expect(
-      (await screen.findAllByTestId("tiptap-content-picker-root-target")).length,
-    ).toBeGreaterThan(0);
-    fireEvent.click(screen.getByTestId("tiptap-content-picker-close-target"));
+    const input = await screen.findByTestId("editor-field-target");
+    const preview = () => screen.queryByTestId("editor-link-preview-target");
+
+    // Manual entry: a content id resolves through the render-link preview.
+    fireEvent.change(input, { target: { value: "42" } });
+    fireEvent.blur(input);
     await waitFor(() => {
-      expect(screen.queryByTestId("tiptap-content-picker-target")).toBeNull();
+      expect(preview()?.textContent).toContain("Home (/home)");
     });
+
+    // Clear removes the value and the preview.
+    fireEvent.click(screen.getByTestId("editor-link-clear-target"));
+    expect((input as HTMLInputElement).value).toBe("");
+    expect(preview()).toBeNull();
+
+    // Browse opens the Content Picker; picking a row fills the field and
+    // previews the picked name and path.
+    fireEvent.click(screen.getByTestId("editor-link-browse-target"));
+    await screen.findAllByTestId("tiptap-content-picker-root-target");
+    fireEvent.click(screen.getByTestId("tiptap-content-picker-row-target"));
+    fireEvent.click(screen.getByTestId("tiptap-content-picker-use-target"));
+    await waitFor(() => {
+      expect((input as HTMLInputElement).value).toBe("/Sites/Corporate/Home");
+    });
+    expect(preview()?.textContent).toContain("Home (/Sites/Corporate/Home)");
+    expect(screen.queryByTestId("tiptap-content-picker-target")).toBeNull();
   });
 });

@@ -44,7 +44,6 @@ public class PSContentItem extends PSDataItemSummary implements IPSContentItem {
 
   /** {@inheritDoc} */
   @Override
-  @SuppressWarnings("unchecked")
   public void setFields(Map<String, Object> fields) {
     notNull(fields, "fields");
     if (fields instanceof HashMap) {

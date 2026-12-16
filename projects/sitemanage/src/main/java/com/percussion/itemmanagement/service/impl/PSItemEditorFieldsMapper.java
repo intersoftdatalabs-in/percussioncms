@@ -184,8 +184,8 @@ public final class PSItemEditorFieldsMapper {
    * Reads the editable scalar fields of one item. Field order is the item map's
    * order (insertion-ordered for a JCR-backed {@link PSContentItem}, #8204) so
    * the React editor can apply the content-type sequence without an
-   * alphabetical reshuffle here; unsequenced rows fall back to name order on
-   * the client.
+   * alphabetical reshuffle here; unsequenced rows keep that order on the
+   * client.
    */
   public static PSItemEditorFields fromContentItem(PSContentItem item, String checkoutUser) {
     PSItemEditorFields out = new PSItemEditorFields();

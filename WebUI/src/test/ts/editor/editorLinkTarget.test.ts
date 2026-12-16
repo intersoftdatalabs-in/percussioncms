@@ -17,7 +17,6 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
-  linkPreviewText,
   linkTargetContentId,
   resolveLinkPreview,
 } from "../../../main/ts/editor/editorLinkTarget";
@@ -32,12 +31,6 @@ describe("editorLinkTarget (#8204)", () => {
     expect(linkTargetContentId("//Sites/foo")).toBeNull();
     expect(linkTargetContentId("/Assets/img.png")).toBeNull();
     expect(linkTargetContentId("")).toBeNull();
-  });
-
-  it("previews a non-blank value and nothing for a blank one", () => {
-    expect(linkPreviewText(" 42 ")).toBe("42");
-    expect(linkPreviewText("//Sites/foo")).toBe("//Sites/foo");
-    expect(linkPreviewText("   ")).toBeNull();
   });
 
   it("resolves ids through the render-link preview", async () => {

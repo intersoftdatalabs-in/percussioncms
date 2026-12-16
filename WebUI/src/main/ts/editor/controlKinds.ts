@@ -429,8 +429,8 @@ export function isSchemaInjectedKind(kind: EditorWidgetKind): boolean {
  * when omitted from GET fields.
  *
  * <p>Rows are returned in content-type {@code sequence} order (#8204): a
- * sequenced row sorts before an unsequenced one, and the field name breaks
- * every tie so the order never depends on the incoming map iteration.</p>
+ * sequenced row sorts before an unsequenced one, unsequenced rows keep the
+ * incoming order, and the field name breaks ties between sequenced peers.</p>
  */
 export function mergeEditorRows(
   payload: ItemEditorFields,
