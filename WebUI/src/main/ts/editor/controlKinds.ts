@@ -34,7 +34,8 @@ export type EditorWidgetKind =
   | "link"
   | "table"
   | "singlechoice"
-  | "multichoice";
+  | "multichoice"
+  | "hidden";
 
 /** Presentation for a choice-catalog widget, derived from the control name. */
 export type ChoiceControlVariant = "dropdown" | "radio" | "listbox" | "checkbox";
@@ -54,6 +55,22 @@ export interface EditorFieldRow extends ItemEditorField {
    * Undefined for every other kind.
    */
   choiceVariant?: ChoiceControlVariant;
+  /**
+   * Zero-based content-type display order (#8204). Undefined when the
+   * catalog omits it; {@link mergeEditorRows} sorts sequenced rows first and
+   * falls back to the field name so the order is always deterministic.
+   */
+  sequence?: number;
+  /**
+   * Content-type default value literal (CD-05, #8204). Applied to the draft
+   * when an item is created from the editor; never overwrites a stored value.
+   */
+  defaultValue?: string;
+  /**
+   * Content-type validation error label (CD-05, #8204). Shown in place of
+   * the generic field error message when the field is invalid.
+   */
+  errorLabel?: string;
 }
 
 function norm(value: string | undefined | null): string {
@@ -78,11 +95,11 @@ export function isEditorFieldRequired(
  * Map a content-type control / field name onto a React editor widget.
  * Control names come from {@code GET /services/contenttypes/{type}}.
  *
- * Precedence is fixed (community > keyword > image > file > datetime >
- * date > html > number > yesno > table > link > longtext > text) and each
- * family helper below decides one step, so no helper branches on another
- * family's signals. Pure refactor of the former 41-branch classifier (#7247);
- * behavior is pinned by {@code controlKinds.test.ts}.
+ * Precedence is fixed (hidden > community > keyword > image > file >
+ * datetime > date > html > number > yesno > table > link > longtext > text)
+ * and each family helper below decides one step, so no helper branches on
+ * another family's signals. Pure refactor of the former 41-branch classifier
+ * (#7247); behavior is pinned by {@code controlKinds.test.ts}.
  */
 export function classifyEditorControl(
   schema: ContentTypeFieldSummary | undefined,
@@ -90,6 +107,7 @@ export function classifyEditorControl(
 ): EditorWidgetKind {
   const signals = controlSignals(schema, fieldName);
   return (
+    hiddenKind(signals) ??
     communityKind(signals) ??
     keywordKind(signals) ??
     singleChoiceKind(signals) ??
@@ -126,6 +144,18 @@ function controlSignals(
     dataType: norm(schema?.dataType),
     sibling: /_(filename|ext|type|mime|size|width|height|alt)$/.test(name),
   };
+}
+
+/**
+ * {@code sys_HiddenInput} renders as a hidden input: the value still round-trips
+ * through save, but the operator never sees or edits it (#8204). Checked first:
+ * a hidden control is hidden regardless of the field's data type.
+ */
+function hiddenKind({ control }: ControlSignals): EditorWidgetKind | null {
+  if (control === "sys_hiddeninput") {
+    return "hidden";
+  }
+  return null;
 }
 
 function communityKind({ control, name }: ControlSignals): EditorWidgetKind | null {
@@ -397,6 +427,10 @@ export function isSchemaInjectedKind(kind: EditorWidgetKind): boolean {
  * Schema-only file/image/community/keyword/choice/html rows are injected so
  * binary, sys_* community, and catalog-backed choice controls still render
  * when omitted from GET fields.
+ *
+ * <p>Rows are returned in content-type {@code sequence} order (#8204): a
+ * sequenced row sorts before an unsequenced one, and the field name breaks
+ * every tie so the order never depends on the incoming map iteration.</p>
  */
 export function mergeEditorRows(
   payload: ItemEditorFields,
@@ -418,6 +452,7 @@ export function mergeEditorRows(
       kind,
       ...numericRowFields(schema, kind),
       ...choiceRowFields(schema, kind),
+      ...orderAndErrorFields(schema),
     });
   }
 
@@ -438,9 +473,88 @@ export function mergeEditorRows(
       required: isEditorFieldRequired(schema),
       kind,
       ...choiceRowFields(schema, kind),
+      ...orderAndErrorFields(schema),
     });
   }
-  return rows;
+  return rows.sort(compareEditorRows);
+}
+
+/**
+ * Content-type display order and validation error label (#8204). Blank
+ * catalog strings resolve to no extra fields so row shapes stay unchanged.
+ */
+function orderAndErrorFields(
+  schema: ContentTypeFieldSummary | undefined,
+): Pick<EditorFieldRow, "sequence" | "defaultValue" | "errorLabel"> {
+  const out: Pick<EditorFieldRow, "sequence" | "defaultValue" | "errorLabel"> = {};
+  const sequence = schema?.sequence;
+  if (typeof sequence === "number" && Number.isFinite(sequence)) {
+    out.sequence = sequence;
+  }
+  const defaultValue = schema?.defaultValue ?? "";
+  if (defaultValue.trim() !== "") {
+    out.defaultValue = defaultValue;
+  }
+  const errorLabel = schema?.errorLabel ?? "";
+  if (errorLabel.trim() !== "") {
+    out.errorLabel = errorLabel;
+  }
+  return out;
+}
+
+/**
+ * Deterministic display order (#8204): content-type sequence first,
+ * unsequenced rows last, field name as the stable tie-break between sequenced
+ * peers. When neither row is sequenced the comparator is equal, so the stable
+ * sort keeps the incoming (server) order instead of reshuffling it.
+ */
+export function compareEditorRows(a: EditorFieldRow, b: EditorFieldRow): number {
+  const aSequence = a.sequence;
+  const bSequence = b.sequence;
+  if (aSequence === undefined && bSequence === undefined) {
+    return 0;
+  }
+  if (aSequence === undefined) {
+    return 1;
+  }
+  if (bSequence === undefined) {
+    return -1;
+  }
+  if (aSequence !== bSequence) {
+    return aSequence - bSequence;
+  }
+  return a.name.localeCompare(b.name);
+}
+
+/**
+ * Seed content-type default values into an editor draft (#8204). Only empty
+ * draft slots are filled: a stored value always wins, so this is safe on any
+ * load and only visibly changes a new item. Binary rows are skipped (a text
+ * default means nothing for a file/image upload). Returns the same object when
+ * nothing changed so callers can avoid a re-render.
+ */
+export function applyContentTypeDefaults(
+  draft: Readonly<Record<string, string>>,
+  schemaFields: readonly ContentTypeFieldSummary[],
+): Record<string, string> {
+  let next: Record<string, string> | null = null;
+  for (const schema of schemaFields) {
+    const name = (schema.name ?? "").trim();
+    const defaultValue = schema.defaultValue ?? "";
+    if (!name || defaultValue.trim() === "") {
+      continue;
+    }
+    if ((draft[name] ?? "") !== "") {
+      continue;
+    }
+    const kind = classifyEditorControl(schema, name);
+    if (kind === "file" || kind === "image") {
+      continue;
+    }
+    next ??= { ...draft };
+    next[name] = defaultValue;
+  }
+  return next ?? (draft as Record<string, string>);
 }
 
 /**

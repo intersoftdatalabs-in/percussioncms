@@ -17,6 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  applyContentTypeDefaults,
   choiceVariantForControl,
   classifyEditorControl,
   isEditorFieldRequired,
@@ -97,6 +98,19 @@ describe("classifyEditorControl", () => {
       "table",
     );
   });
+
+  it("maps sys_HiddenInput to hidden regardless of data type (#8204)", () => {
+    expect(classifyEditorControl({ control: "sys_HiddenInput" }, "secret")).toBe(
+      "hidden",
+    );
+    expect(
+      classifyEditorControl({ control: "sys_HiddenInput", dataType: "link" }, "secret"),
+    ).toBe("hidden");
+    expect(classifyEditorControl({ control: "sys_EditBox" }, "secret")).toBe("text");
+    // A hidden field is never injected schema-only: an empty injected value
+    // would overwrite the stored one on save.
+    expect(isSchemaInjectedKind("hidden")).toBe(false);
+  });
 });
 
 describe("mergeEditorRows", () => {
@@ -144,6 +158,78 @@ describe("mergeEditorRows", () => {
     const community = rows.find((r) => r.name === "sys_communityid");
     expect(community?.kind).toBe("community");
     expect(community?.required).toBe(true);
+  });
+
+  it("orders rows by content-type sequence with a deterministic fallback (#8204)", () => {
+    const fields: ItemEditorFields = {
+      contentId: "42",
+      contentType: "percPage",
+      name: "Intro",
+      checkoutUser: "admin",
+      fields: [
+        { name: "zeta", value: "z" },
+        { name: "alpha", value: "a" },
+        { name: "middle", value: "m" },
+      ],
+    };
+    const rows = mergeEditorRows(fields, [
+      { name: "alpha", label: "Alpha", sequence: 2 },
+      { name: "middle", label: "Middle", sequence: 0 },
+      // zeta has no sequence: last, after every sequenced row.
+    ]);
+    expect(rows.map((r) => r.name)).toEqual(["middle", "alpha", "zeta"]);
+
+    // No sequences at all: the incoming order is kept (stable sort), never
+    // reshuffled by map iteration or an alphabetical rewrite.
+    const unsequenced = mergeEditorRows(fields, [
+      { name: "zeta", label: "Zeta" },
+      { name: "alpha", label: "Alpha" },
+      { name: "middle", label: "Middle" },
+    ]);
+    expect(unsequenced.map((r) => r.name)).toEqual(["zeta", "alpha", "middle"]);
+
+    // Equal sequences tie-break by name so the order never depends on input.
+    const tied = mergeEditorRows(fields, [
+      { name: "zeta", label: "Zeta", sequence: 5 },
+      { name: "alpha", label: "Alpha", sequence: 5 },
+    ]);
+    expect(tied.map((r) => r.name)).toEqual(["alpha", "zeta", "middle"]);
+  });
+
+  it("carries defaultValue and errorLabel from the catalog (#8204)", () => {
+    const rows = mergeEditorRows(payload, [
+      {
+        name: "sys_title",
+        label: "Title",
+        defaultValue: "Untitled",
+        errorLabel: "Title is not valid",
+      },
+      { name: "text", label: "Body", defaultValue: "   ", errorLabel: "" },
+    ]);
+    const title = rows.find((r) => r.name === "sys_title");
+    expect(title?.defaultValue).toBe("Untitled");
+    expect(title?.errorLabel).toBe("Title is not valid");
+    const body = rows.find((r) => r.name === "text");
+    expect(body?.defaultValue).toBeUndefined();
+    expect(body?.errorLabel).toBeUndefined();
+  });
+
+  it("seeds defaults only into empty draft slots (#8204)", () => {
+    const seeded = applyContentTypeDefaults(
+      { title: "", body: "stored", upload: "" },
+      [
+        { name: "title", defaultValue: "Untitled" },
+        { name: "body", defaultValue: "ignored" },
+        { name: "upload", control: "sys_File", defaultValue: "ignored.txt" },
+        { name: "", defaultValue: "ignored" },
+      ],
+    );
+    expect(seeded).toEqual({ title: "Untitled", body: "stored", upload: "" });
+
+    const untouched = { title: "kept" };
+    expect(applyContentTypeDefaults(untouched, [{ name: "title", defaultValue: "x" }])).toBe(
+      untouched,
+    );
   });
 });
 

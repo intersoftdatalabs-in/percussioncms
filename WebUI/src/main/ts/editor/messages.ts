@@ -266,6 +266,8 @@ export const EDITOR_MSG = {
   LINK_NOT_FOUND: "perc.ui.editor@That link target was not found.",
   LINK_FORBIDDEN: "perc.ui.editor@You are not allowed to use that link target.",
   LINK_CLEAR: "perc.ui.editor@Clear link",
+  LINK_BROWSE: "perc.ui.editor@Browse for link target",
+  LINK_TARGET: "perc.ui.editor@Target",
   TABLE_ADD_ROW: "perc.ui.editor@Add row",
   TABLE_REMOVE_ROW: "perc.ui.editor@Remove row",
   CHILD_TABLE_MOVE_UP: "perc.ui.editor@Move row up",
