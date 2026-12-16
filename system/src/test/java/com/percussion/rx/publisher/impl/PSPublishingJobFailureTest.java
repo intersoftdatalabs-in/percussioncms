@@ -212,6 +212,9 @@ class PSPublishingJobFailureTest {
     verify(psvc, never())
         .recordPublishingFailureMessage(
             eq(904L), contains("One or more items failed to publish"));
+    // The retained live job must also carry the specific reason, not the generic
+    // fallback: Status reads getMessage() while the job is retained after finish.
+    assertEquals(taskFailure, ((PSPublisherJobStatus) job.getStatus()).getMessage());
   }
 
   @Test
@@ -354,5 +357,16 @@ class PSPublishingJobFailureTest {
     assertNull(
         PSPublishingJobFailureSupport.finishFailureMessage(
             "Cancelled by user.", EndingState.CANCELED_BY_USER, "Cancelled by user."));
+    // A plain user cancel carries no job message; the canonical cancel/abort reasons
+    // must win over a task failure recorded earlier (only the generic
+    // completed-with-failures fallback yields to the recorded task reason).
+    assertEquals(
+        "Cancelled by user.",
+        PSPublishingJobFailureSupport.finishFailureMessage(
+            "Failure running edition task name=X", EndingState.CANCELED_BY_USER, null));
+    assertEquals(
+        "Publishing job was aborted before it completed.",
+        PSPublishingJobFailureSupport.finishFailureMessage(
+            "Failure running edition task name=X", EndingState.ABORTED, " "));
   }
 }

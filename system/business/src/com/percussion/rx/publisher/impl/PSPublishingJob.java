@@ -1222,9 +1222,17 @@ public class PSPublishingJob implements Runnable
       {
          return;
       }
+      String recordedMessage = findRecordedFailureMessage(psvc);
       String failureMessage =
             PSPublishingJobFailureSupport.finishFailureMessage(
-                  findRecordedFailureMessage(psvc), endStatus, m_message);
+                  recordedMessage, endStatus, m_message);
+      if (StringUtils.isBlank(m_message))
+      {
+         // Surface the resolved reason on the live job too: retained finished jobs are
+         // read through getStatus()/getMessage(), not the persisted failure row, so
+         // Status would otherwise show the generic fallback while Logs shows the cause.
+         m_message = failureMessage != null ? failureMessage : recordedMessage;
+      }
       if (failureMessage != null)
       {
          writeFailureMessage(psvc, failureMessage);

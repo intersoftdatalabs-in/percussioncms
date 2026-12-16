@@ -103,8 +103,10 @@ final class PSPublishingJobFailureSupport {
 
   /**
    * Decides which failure message (if any) to persist at finish. An explicit job message always
-   * wins (cancels, aborts); a generic fallback is recorded only when no specific task reason was
-   * recorded earlier, and never duplicated.
+   * wins (cancels, aborts); the generic completed-with-failures fallback is skipped when a
+   * specific task reason was recorded earlier, and a message is never duplicated. Other endings
+   * (cancel/abort/restart) keep their canonical message even when a task reason was recorded
+   * first — a plain user cancel carries no job message, so it must not inherit the task error.
    */
   static String finishFailureMessage(
       String recordedMessage, EndingState endStatus, String jobMessage) {
@@ -112,8 +114,9 @@ final class PSPublishingJobFailureSupport {
     if (failureMessage == null || failureMessage.equals(recordedMessage)) {
       return null;
     }
-    boolean explicit = StringUtils.isNotBlank(jobMessage);
-    if (!explicit && StringUtils.isNotBlank(recordedMessage)) {
+    boolean genericFallback =
+        StringUtils.isBlank(jobMessage) && endStatus == EndingState.COMPLETED_W_FAILURE;
+    if (genericFallback && StringUtils.isNotBlank(recordedMessage)) {
       return null;
     }
     return failureMessage;
