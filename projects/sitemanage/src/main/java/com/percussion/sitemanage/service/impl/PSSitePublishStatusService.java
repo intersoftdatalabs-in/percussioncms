@@ -362,6 +362,11 @@ public class PSSitePublishStatusService implements IPSSitePublishStatusService {
               setContentid(1234L);
               setElapsedTime(1723L);
               setFileName("index.html");
+              // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8329,
+              // same as #6145/#6642/#5898/#5910/#5927) — dummy publish-detail
+              // response value is a site-relative published URL location displayed
+              // by the UI (LogDetailsPanel), not an OS path; Path.resolve would
+              // corrupt it with a Windows separator.
               setFileLocation("/home/section/index.html");
             }
           };

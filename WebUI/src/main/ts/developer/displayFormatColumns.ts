@@ -146,6 +146,7 @@ export function addDisplayFormatColumn(
       position: columns.length,
       renderType: "Text",
       width: 0,
+      categorized: false,
       ascendingSort: true,
     },
   ];
@@ -181,6 +182,46 @@ export function moveDisplayFormatColumn(
 
 export function reindexColumns(columns: DisplayFormatColumn[]): DisplayFormatColumn[] {
   return columns.map((c, i) => ({ ...c, position: i }));
+}
+
+/** Render types supported by PSDisplayColumn (values are the wire strings). */
+export const DISPLAY_FORMAT_RENDER_TYPES: readonly string[] = [
+  "Text",
+  "Number",
+  "Date",
+  "Image",
+];
+
+/** Canonical render type matching the wire value case-insensitively; default Text. */
+export function normalizeColumnRenderType(value: string | undefined | null): string {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  const match = DISPLAY_FORMAT_RENDER_TYPES.find(
+    (type) => type.toLowerCase() === trimmed.toLowerCase(),
+  );
+  return match || "Text";
+}
+
+/** Width value for display: positive integers only, otherwise 0 (unset). */
+export function parseColumnWidth(value: string | undefined | null): number {
+  if (value == null) {
+    return 0;
+  }
+  const parsed = Number.parseInt(String(value).trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/** Apply editable per-column properties to one row (identity when index is invalid). */
+export function updateDisplayFormatColumn(
+  columns: DisplayFormatColumn[],
+  index: number,
+  patch: Partial<
+    Pick<DisplayFormatColumn, "displayName" | "renderType" | "width" | "categorized">
+  >,
+): DisplayFormatColumn[] {
+  if (index < 0 || index >= columns.length) {
+    return columns;
+  }
+  return columns.map((column, i) => (i === index ? { ...column, ...patch } : column));
 }
 
 /** Order + source identity for dirty detection (labels/render follow the row). */
@@ -245,13 +286,17 @@ export function applyColumnSortDirection(
   });
 }
 
-/** Order + source + per-column sort direction for dirty detection. */
+/** Order + source + editable properties + sort direction for dirty detection. */
 export function columnEditSignature(columns: DisplayFormatColumn[]): string {
   return columns
-    .map(
-      (c) =>
-        `${columnSourceKey(c.source)}\t${isColumnAscendingSort(c) ? "asc" : "desc"}`,
-    )
+    .map((c) => {
+      const displayName = (c.displayName ?? "").trim();
+      const renderType = normalizeColumnRenderType(c.renderType);
+      const width = c.width != null && c.width > 0 ? c.width : 0;
+      const categorized = c.categorized === true ? "categorized" : "flat";
+      const sort = isColumnAscendingSort(c) ? "asc" : "desc";
+      return `${columnSourceKey(c.source)}\t${displayName}\t${renderType}\t${width}\t${categorized}\t${sort}`;
+    })
     .join("\n");
 }
 

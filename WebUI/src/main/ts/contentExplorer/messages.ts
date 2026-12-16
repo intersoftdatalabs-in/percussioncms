@@ -227,6 +227,21 @@ export const EXPLORER_MSG = {
   COPY_DEST_BLANK: "perc.ui.explorer@Enter a destination folder path",
   ACTION_COPY_NOT_FOUND:
     "perc.ui.explorer@The selected item or destination folder was not found",
+  /** Share a page/asset into another folder without cloning (#8205 / parent #4530). */
+  ACTION_LINK: "perc.ui.explorer@Link",
+  ACTION_LINK_NOT_FOUND:
+    "perc.ui.explorer@The selected item or destination folder was not found",
+  ACTION_LINK_CONFLICT:
+    "perc.ui.explorer@That item is already linked in the destination folder",
+  ACTION_LINK_FORBIDDEN:
+    "perc.ui.explorer@You do not have permission to link that item",
+  /** Remove a page/asset from one folder without recycling it (#8205 / parent #4530). */
+  ACTION_UNLINK_NOT_FOUND:
+    "perc.ui.explorer@The selected item or folder was not found",
+  ACTION_UNLINK_CONFLICT:
+    "perc.ui.explorer@The item cannot be removed from its last folder",
+  ACTION_UNLINK_FORBIDDEN:
+    "perc.ui.explorer@You do not have permission to remove that item from the folder",
   /** Clone a page/asset to another folder under a new name (#7527 / parent #4530). */
   ACTION_CLONE: "perc.ui.explorer@Clone",
   CLONE_DEST_TITLE: "perc.ui.explorer@Clone to folder",
@@ -399,6 +414,18 @@ export const EXPLORER_MSG = {
   CLIPBOARD_EMPTY: "perc.ui.explorer@Clipboard is empty",
   CLIPBOARD_PASTE_TARGET_REQUIRED:
     "perc.ui.explorer@Select a destination folder before pasting",
+  CLIPBOARD_PASTE_AS_LINK: "perc.ui.explorer@Paste as Link",
+  CLIPBOARD_PASTE_AS_LINK_HINT:
+    "perc.ui.explorer@Share the clipboard items into this folder without copying them",
+  UNLINK_FROM_FOLDER: "perc.ui.explorer@Unlink from Folder",
+  UNLINK_FROM_FOLDER_CONFIRM:
+    "perc.ui.explorer@Remove this item from the current folder? The item itself is kept.",
+  UNLINK_FROM_FOLDER_DONE:
+    "perc.ui.explorer@Item removed from the folder.",
+  UNLINK_FROM_FOLDER_LAST_FOLDER:
+    "perc.ui.explorer@Cannot remove the item from its last folder.",
+  UNLINK_FROM_FOLDER_FAILED:
+    "perc.ui.explorer@The item could not be removed from the folder.",
   // Clipboard row kind badges (#6581 / parent #4530). Generic custom-type
   // items render as "Item" so the panel no longer calls them pages.
   CLIPBOARD_KIND_FOLDER: "perc.ui.explorer@Folder",

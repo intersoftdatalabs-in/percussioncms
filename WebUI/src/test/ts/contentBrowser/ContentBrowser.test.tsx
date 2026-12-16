@@ -28,6 +28,7 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
 import "@testing-library/jest-dom/vitest";
 import { ContentBrowser } from "../../../main/ts/contentBrowser/ContentBrowser";
 import * as pathApi from "../../../main/ts/api/contentExplorer/pathApi";
+import * as assemblyApi from "../../../main/ts/api/contentExplorer/assemblyApi";
 import type { PSPathItem } from "../../../main/ts/api/contentExplorer/types";
 import {
   appendUniqueById,
@@ -727,5 +728,615 @@ describe("selectionItemFromSearchResult", () => {
     expect(bare.id).toBe("unknown");
     expect(bare.path).toBe("unknown");
     expect(bare.name).toBe("unknown");
+  });
+});
+describe("ContentBrowser picker contract parity (#8340)", () => {
+  const PAGED_SAMPLE = {
+    children: SAMPLE,
+    totalCount: SAMPLE.length,
+    startIndex: 0,
+  };
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(pathApi, "findChildren").mockImplementation(
+      async (path: string) => {
+        const normalized = path.replace(/\/+$/, "") || "/";
+        if (normalized === "/Sites") {
+          return SAMPLE;
+        }
+        return [];
+      },
+    );
+    vi.spyOn(pathApi, "findItemByPath").mockResolvedValue(SAMPLE[1]!);
+    vi.spyOn(pathApi, "paginatedFolder").mockResolvedValue(PAGED_SAMPLE);
+  });
+
+  it("scopes the tree and list to roots='sites' when no initialPath is given", async () => {
+    render(
+      <ContentBrowser
+        mode="select"
+        roots="sites"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("content-browser")).toHaveAttribute(
+      "data-roots",
+      "sites",
+    );
+    expect(screen.getByTestId("content-browser")).toHaveAttribute(
+      "data-root-path",
+      "/Sites",
+    );
+    await waitFor(() => {
+      expect(pathApi.findChildren).toHaveBeenCalledWith("/Sites");
+    });
+  });
+
+  it("scopes the tree to roots='assets' and respects an explicit initialPath inside roots", async () => {
+    render(
+      <ContentBrowser
+        mode="select"
+        roots="assets"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    await waitFor(() => {
+      expect(pathApi.findChildren).toHaveBeenCalledWith("/Assets");
+    });
+    expect(screen.getByTestId("content-browser")).toHaveAttribute(
+      "data-root-path",
+      "/Assets",
+    );
+  });
+
+  it("keeps an initialPath inside the requested root and clamps one outside it", () => {
+    const { rerender } = render(
+      <ContentBrowser
+        mode="select"
+        roots="sites"
+        initialPath="//Sites/Demo"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("content-browser")).toHaveAttribute(
+      "data-root-path",
+      "/Sites/Demo",
+    );
+    rerender(
+      <ContentBrowser
+        mode="select"
+        roots="sites"
+        initialPath="/Assets/uploads"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("content-browser")).toHaveAttribute(
+      "data-root-path",
+      "/Sites",
+    );
+  });
+
+  it("filters multi-root top-level tree children to the requested roots", async () => {
+    const rootChildren: PSPathItem[] = [
+      { id: "r-sites", path: "/Sites", name: "Sites", type: "folder" },
+      { id: "r-assets", path: "/Assets", name: "Assets", type: "folder" },
+      { id: "r-folders", path: "/Folders", name: "Folders", type: "folder" },
+    ];
+    vi.spyOn(pathApi, "findChildren").mockImplementation(
+      async (path: string) => {
+        const normalized = path.replace(/\/+$/, "") || "/";
+        if (normalized === "/") {
+          return rootChildren;
+        }
+        return [];
+      },
+    );
+    render(
+      <ContentBrowser
+        mode="select"
+        roots={["sites", "assets"]}
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("tree-node-/Sites")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("tree-node-/Assets")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("tree-node-/Folders"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("filters DetailList rows outside a multi-root scope (#8340)", async () => {
+    const rootRows: PSPathItem[] = [
+      { id: "r-sites", path: "/Sites", name: "Sites", type: "folder" },
+      { id: "r-assets", path: "/Assets", name: "Assets", type: "folder" },
+      { id: "r-folders", path: "/Folders", name: "Folders", type: "folder" },
+    ];
+    vi.spyOn(pathApi, "findChildren").mockImplementation(
+      async (path: string) => {
+        const normalized = path.replace(/\/+$/, "") || "/";
+        if (normalized === "/") {
+          return rootRows;
+        }
+        return [];
+      },
+    );
+    vi.spyOn(pathApi, "paginatedFolder").mockResolvedValue({
+      children: rootRows,
+      totalCount: rootRows.length,
+      startIndex: 0,
+    });
+    render(
+      <ContentBrowser
+        mode="select"
+        roots={["sites", "assets"]}
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(await screen.findByTestId("detail-row-r-sites")).toBeInTheDocument();
+    expect(screen.getByTestId("detail-row-r-assets")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("detail-row-r-folders"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("ignores SearchPanel Open and Reveal targets outside roots (#8340)", async () => {
+    const listSavedSearches = vi.fn().mockResolvedValue([]);
+    const search = vi.fn().mockResolvedValue({
+      children: [
+        {
+          id: "hit-outside",
+          title: "Outside",
+          name: "Outside",
+          folderPath: "/Assets/Other",
+          type: "page",
+        },
+      ],
+      totalCount: 1,
+      startIndex: 1,
+    });
+    render(
+      <ContentBrowser
+        mode="select"
+        enableSearch
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        listSavedSearches={listSavedSearches}
+        search={search}
+        onConfirm={() => undefined}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("search-panel-input"), {
+      target: { value: "Outside" },
+    });
+    fireEvent.click(screen.getByTestId("search-panel-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("search-panel-results")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("search-panel-open-hit-outside"));
+    expect(screen.getByTestId("content-browser-confirm")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("search-panel-reveal-hit-outside"));
+    expect(pathApi.paginatedFolder).not.toHaveBeenCalledWith(
+      "/Assets/Other",
+      expect.anything(),
+    );
+  });
+
+  it("keeps nested multi-root ancestors visible and filters deeper siblings (#8340)", async () => {
+    const rootChildren: PSPathItem[] = [
+      { id: "r-sites", path: "/Sites", name: "Sites", type: "folder" },
+      { id: "r-assets", path: "/Assets", name: "Assets", type: "folder" },
+      { id: "r-folders", path: "/Folders", name: "Folders", type: "folder" },
+    ];
+    const siteChildren: PSPathItem[] = [
+      { id: "s-a", path: "/Sites/SiteA", name: "SiteA", type: "folder" },
+      { id: "s-b", path: "/Sites/SiteB", name: "SiteB", type: "folder" },
+    ];
+    vi.spyOn(pathApi, "findChildren").mockImplementation(
+      async (path: string) => {
+        const normalized = path.replace(/\/+$/, "") || "/";
+        if (normalized === "/") {
+          return rootChildren;
+        }
+        if (normalized === "/Sites") {
+          return siteChildren;
+        }
+        return [];
+      },
+    );
+    render(
+      <ContentBrowser
+        mode="select"
+        roots={["/Sites/SiteA", "/Assets/Images"]}
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("tree-node-/Sites")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("tree-node-/Assets")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("tree-node-/Folders"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("tree-toggle-/Sites"));
+    await waitFor(() => {
+      expect(screen.getByTestId("tree-node-/Sites/SiteA")).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByTestId("tree-node-/Sites/SiteB"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("folder-only picker selects a folder from ExplorerTree and confirms it", async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ContentBrowser
+        mode="select"
+        allowFolderSelect
+        allowItemSelect={false}
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={onConfirm}
+      />,
+    );
+    const node = await screen.findByTestId("tree-node-/Sites/Foo");
+    fireEvent.click(within(node).getByRole("treeitem"));
+    await waitFor(() => {
+      expect(screen.getByTestId("content-browser-confirm")).not.toBeDisabled();
+    });
+    expect(
+      screen.getByTestId("content-browser-selection-summary"),
+    ).toHaveTextContent("1 selected");
+    fireEvent.click(screen.getByTestId("content-browser-confirm"));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+    expect(onConfirm.mock.calls[0]?.[0]?.items?.[0]).toEqual(
+      expect.objectContaining({
+        path: "/Sites/Foo",
+        name: "Foo",
+        type: "folder",
+      }),
+    );
+  });
+
+  it("folder-only picker selects a folder row from DetailList and confirms it", async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ContentBrowser
+        mode="select"
+        allowFolderSelect
+        allowItemSelect={false}
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={onConfirm}
+      />,
+    );
+    const row = await screen.findByTestId("detail-row-f-1");
+    fireEvent.click(row);
+    await waitFor(() => {
+      expect(screen.getByTestId("content-browser-confirm")).not.toBeDisabled();
+    });
+    await waitFor(() => {
+      expect(pathApi.paginatedFolder).toHaveBeenCalledWith(
+        "/Sites/Foo",
+        expect.anything(),
+      );
+    });
+    fireEvent.click(screen.getByTestId("content-browser-confirm"));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+    expect(onConfirm.mock.calls[0]?.[0]?.items?.[0]?.path).toBe("/Sites/Foo");
+  });
+
+  it("folder-only picker rejects non-folder activation when allowItemSelect is false", async () => {
+    render(
+      <ContentBrowser
+        mode="select"
+        allowFolderSelect
+        allowItemSelect={false}
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    const pageRow = await screen.findByTestId("detail-row-p-1");
+    fireEvent.doubleClick(pageRow);
+    expect(screen.getByTestId("content-browser-confirm")).toBeDisabled();
+    expect(
+      screen.getByTestId("content-browser-selection-summary"),
+    ).toHaveTextContent("No items selected");
+  });
+
+  it("multi-select tree navigation does not append folders to the selection", async () => {
+    render(
+      <ContentBrowser
+        mode="select"
+        multiSelect
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    const node = await screen.findByTestId("tree-node-/Sites/Foo");
+    fireEvent.click(within(node).getByRole("treeitem"));
+    expect(screen.getByTestId("content-browser-confirm")).toBeDisabled();
+    expect(
+      screen.getByTestId("content-browser-selection-summary"),
+    ).toHaveTextContent("No items selected");
+  });
+
+  it("multi-select list folder click navigates without selecting the folder", async () => {
+    render(
+      <ContentBrowser
+        mode="select"
+        multiSelect
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    const folderRow = await screen.findByTestId("detail-row-f-1");
+    fireEvent.click(folderRow);
+    await waitFor(() => {
+      expect(pathApi.paginatedFolder).toHaveBeenCalledWith(
+        "/Sites/Foo",
+        expect.anything(),
+      );
+    });
+    expect(screen.getByTestId("content-browser-confirm")).toBeDisabled();
+    expect(
+      screen.getByTestId("content-browser-selection-summary"),
+    ).toHaveTextContent("No items selected");
+  });
+
+  it("nested multi-root browses ancestors in tree/list but selects only inside roots", async () => {
+    const rootRows: PSPathItem[] = [
+      { id: "r-sites", path: "/Sites", name: "Sites", type: "folder" },
+      { id: "r-assets", path: "/Assets", name: "Assets", type: "folder" },
+      { id: "r-folders", path: "/Folders", name: "Folders", type: "folder" },
+    ];
+    const siteRows: PSPathItem[] = [
+      { id: "s-a", path: "/Sites/SiteA", name: "SiteA", type: "folder" },
+      { id: "s-b", path: "/Sites/SiteB", name: "SiteB", type: "folder" },
+    ];
+    vi.spyOn(pathApi, "findChildren").mockImplementation(
+      async (path: string) => {
+        const normalized = path.replace(/\/+$/, "") || "/";
+        if (normalized === "/") {
+          return rootRows;
+        }
+        if (normalized === "/Sites") {
+          return siteRows;
+        }
+        return [];
+      },
+    );
+    vi.spyOn(pathApi, "paginatedFolder").mockImplementation(
+      async (path: string) => {
+        const normalized = path.replace(/\/+$/, "") || "/";
+        if (normalized === "/") {
+          return { children: rootRows, totalCount: rootRows.length, startIndex: 0 };
+        }
+        if (normalized === "/Sites") {
+          return { children: siteRows, totalCount: siteRows.length, startIndex: 0 };
+        }
+        return { children: [], totalCount: 0, startIndex: 0 };
+      },
+    );
+    render(
+      <ContentBrowser
+        mode="select"
+        roots={["/Sites/SiteA", "/Assets/Images"]}
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(await screen.findByTestId("detail-row-r-sites")).toBeInTheDocument();
+    expect(screen.getByTestId("detail-row-r-assets")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("detail-row-r-folders"),
+    ).not.toBeInTheDocument();
+    const sitesNode = await screen.findByTestId("tree-node-/Sites");
+    fireEvent.click(within(sitesNode).getByRole("treeitem"));
+    await waitFor(() => {
+      expect(pathApi.paginatedFolder).toHaveBeenCalledWith(
+        "/Sites",
+        expect.anything(),
+      );
+    });
+    expect(
+      screen.getByTestId("content-browser-selection-summary"),
+    ).toHaveTextContent("No items selected");
+    expect(await screen.findByTestId("detail-row-s-a")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("detail-row-s-b"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("tree-toggle-/Sites"));
+    const siteANode = await screen.findByTestId("tree-node-/Sites/SiteA");
+    fireEvent.click(within(siteANode).getByRole("treeitem"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("content-browser-selection-summary"),
+      ).toHaveTextContent("1 selected");
+    });
+  });
+
+  it("multi-select renders DetailList checkboxes and toggles rows", async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ContentBrowser
+        mode="select"
+        multiSelect
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={onConfirm}
+      />,
+    );
+    const pageCheckbox = await screen.findByTestId("detail-select-p-1");
+    const assetCheckbox = screen.getByTestId("detail-select-a-1");
+    fireEvent.click(pageCheckbox);
+    fireEvent.click(assetCheckbox);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("content-browser-selection-summary"),
+      ).toHaveTextContent("2 selected");
+    });
+    fireEvent.click(assetCheckbox);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("content-browser-selection-summary"),
+      ).toHaveTextContent("1 selected");
+    });
+    fireEvent.click(screen.getByTestId("content-browser-confirm"));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+    expect(onConfirm.mock.calls[0]?.[0]?.items?.map((i: { id: string }) => i.id)).toEqual([
+      "p-1",
+    ]);
+  });
+
+  it("does not render row checkboxes in single-select mode", async () => {
+    render(
+      <ContentBrowser
+        mode="select"
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    await screen.findByTestId("detail-row-f-1");
+    expect(screen.queryByTestId("detail-select-p-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("detail-select-all")).not.toBeInTheDocument();
+  });
+
+  it("passes the selected folder's actual accessLevel to ReducedActions", async () => {
+    const readFolder: PSPathItem = {
+      id: "f-read",
+      path: "/Sites/ReadOnly",
+      name: "ReadOnly",
+      type: "folder",
+      accessLevel: "READ",
+    };
+    vi.spyOn(pathApi, "findChildren").mockImplementation(
+      async (path: string) => {
+        const normalized = path.replace(/\/+$/, "") || "/";
+        if (normalized === "/Sites") {
+          return [readFolder, ...SAMPLE];
+        }
+        return [];
+      },
+    );
+    render(
+      <ContentBrowser
+        mode="select"
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    const readNode = await screen.findByTestId("tree-node-/Sites/ReadOnly");
+    fireEvent.click(within(readNode).getByRole("treeitem"));
+    await waitFor(() => {
+      expect(screen.getByTestId("action-create-folder")).toBeDisabled();
+    });
+    const writeNode = screen.getByTestId("tree-node-/Sites/Foo");
+    fireEvent.click(within(writeNode).getByRole("treeitem"));
+    await waitFor(() => {
+      expect(screen.getByTestId("action-create-folder")).not.toBeDisabled();
+    });
+  });
+
+  it("renders the inline preview pane and invokes onPreviewChange with previewTemplate", async () => {
+    const fetchPreviewLocation = vi
+      .spyOn(assemblyApi, "fetchPreviewLocation")
+      .mockResolvedValue({
+        previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+        contentId: 42,
+        templateId: 7,
+        revision: 1,
+      });
+    vi.spyOn(pathApi, "paginatedFolder").mockResolvedValue({
+      children: [
+        {
+          id: "42",
+          path: "/Sites/Foo/Home",
+          name: "Home",
+          type: "page",
+          category: "page",
+          accessLevel: "READ",
+        },
+      ],
+      totalCount: 1,
+      startIndex: 0,
+    });
+    const onPreviewChange = vi.fn();
+    render(
+      <ContentBrowser
+        mode="select"
+        roots="sites"
+        initialPath="/Sites"
+        previewTemplate="7"
+        onPreviewChange={onPreviewChange}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId("content-browser-preview")).toBeInTheDocument();
+    const row = await screen.findByTestId("detail-row-42");
+    fireEvent.click(row);
+    await waitFor(() => {
+      expect(onPreviewChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          templateId: "7",
+          item: expect.objectContaining({ id: "42", path: "/Sites/Foo/Home" }),
+          url: expect.stringContaining("/assembler/render?sys_contentid=42"),
+        }),
+      );
+    });
+    expect(fetchPreviewLocation).toHaveBeenCalledWith(42, 7);
+    const frame = await screen.findByTestId("content-browser-preview-frame");
+    expect(frame).toHaveAttribute(
+      "src",
+      expect.stringContaining("/assembler/render?sys_contentid=42"),
+    );
+    expect(screen.getByTestId("content-browser-preview")).toHaveAttribute(
+      "data-preview-template",
+      "7",
+    );
+  });
+
+  it("omits the inline preview pane when enablePreview is false", async () => {
+    render(
+      <ContentBrowser
+        mode="select"
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(
+      screen.queryByTestId("content-browser-preview"),
+    ).not.toBeInTheDocument();
   });
 });

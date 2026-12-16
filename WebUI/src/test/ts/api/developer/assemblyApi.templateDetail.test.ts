@@ -89,6 +89,24 @@ describe("unwrapTemplateDetail / wrapTemplateDetailForWire (#3039)", () => {
       TemplateDetail: body,
     });
   });
+
+  it("wrapTemplateDetailForWire carries assembly and publishing properties", () => {
+    const body = {
+      templateType: "Local",
+      outputFormat: "Page",
+      aaType: "AutoIndex",
+      mimeType: "text/html",
+      charset: "UTF-8",
+      locationPrefix: "/p/",
+      locationSuffix: ".htm",
+      publishWhen: "Always",
+      globalTemplateUsage: "Defined",
+      globalTemplate: { stringValue: "0-4-42" },
+    };
+    expect(wrapTemplateDetailForWire(body)).toEqual({
+      TemplateDetail: body,
+    });
+  });
 });
 
 describe("getTemplateDetail / updateTemplateDetail wire binding (#3039)", () => {

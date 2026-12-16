@@ -80,6 +80,7 @@ public class PSWebUiSpaFallbackFilter implements Filter {
           "profile",
           "assembly",
           "editor",
+          "actionpage",
           "unavailable");
 
   private static final String APP_PREFIX = "/cm/app";

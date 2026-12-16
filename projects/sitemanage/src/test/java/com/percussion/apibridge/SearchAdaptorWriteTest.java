@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -33,8 +34,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.cms.objectstore.PSKey;
 import com.percussion.cms.objectstore.PSSearch;
+import com.percussion.cms.objectstore.PSSearchField;
 import com.percussion.rest.searches.SearchDef;
+import com.percussion.rest.searches.SearchFieldSummary;
 import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.share.dao.IPSFolderHelper;
 import com.percussion.share.service.IPSIdMapper;
@@ -131,6 +135,56 @@ class SearchAdaptorWriteTest {
     verify(search).setDisplayFormatId("1");
     verify(designWs).findSearches(eq("MySearch"), isNull());
     verify(designWs, org.mockito.Mockito.atLeastOnce()).findAllSearches();
+  }
+
+  @Test
+  void create_appliesFieldCriteriaBeforeSaveAndEchoesThem() throws Exception {
+    PSSearch created = new PSSearch("FieldSearch");
+    created.setType(PSSearch.TYPE_STANDARDSEARCH);
+    PSKey key = PSSearch.createKey(new String[] {"42"});
+    key.setPersisted(false);
+    created.setLocator(key);
+    when(designWs.createSearches(
+            eq(List.of("FieldSearch")),
+            eq(List.of(PSSearch.TYPE_STANDARDSEARCH)),
+            eq("test-session"),
+            eq("Admin")))
+        .thenReturn(List.of(created));
+    when(designWs.findAllSearches()).thenReturn(List.of()).thenReturn(List.of(created));
+
+    SearchFieldSummary row = new SearchFieldSummary();
+    row.setFieldName("sys_title");
+    row.setDisplayName("Title");
+    row.setOperator("like");
+    row.setFieldValue("hello");
+    row.setFieldType("Text");
+    row.setPosition(0);
+    SearchDef body = new SearchDef();
+    body.setName("FieldSearch");
+    body.setLabel("Field Search");
+    body.setFields(List.of(row));
+
+    SearchDef out = adaptor.createSearch(body);
+
+    // The freshly created domain must carry the criteria into saveSearches
+    // (#8263: POST dropped them) ...
+    verify(designWs)
+        .saveSearches(
+            argThat(
+                list -> {
+                  if (list == null || list.size() != 1) {
+                    return false;
+                  }
+                  var container = list.get(0).getFieldContainer();
+                  return container.size() == 1
+                      && "sys_title".equals(((PSSearchField) container.get(0)).getFieldName());
+                }),
+            eq(true),
+            eq("test-session"),
+            eq("Admin"));
+    // ... and the reloaded detail echo carries the same rows.
+    assertEquals(1, out.getFields().size());
+    assertEquals("sys_title", out.getFields().get(0).getFieldName());
   }
 
   @Test

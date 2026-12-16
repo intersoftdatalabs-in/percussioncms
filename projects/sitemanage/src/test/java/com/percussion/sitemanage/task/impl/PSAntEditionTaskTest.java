@@ -17,10 +17,16 @@
 package com.percussion.sitemanage.task.impl;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.services.publisher.IPSEdition;
@@ -28,130 +34,152 @@ import com.percussion.services.pubserver.IPSPubServerDao;
 import com.percussion.services.pubserver.data.PSPubServer;
 import com.percussion.services.pubserver.data.PSPubServerProperty;
 import com.percussion.services.sitemgr.IPSSite;
+import com.percussion.sitemanage.service.IPSSiteDataService.PublishType;
 import com.percussion.sitemanage.task.IPSAntService;
+import com.percussion.sitemanage.task.IPSAntService.AntScript;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.io.PathUtils;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.tools.ant.BuildEvent;
 import org.apache.tools.ant.BuildException;
+import org.apache.tools.ant.BuildListener;
 import org.apache.tools.ant.Project;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 /**
- * A failed Ant delivery copy must fail the edition task (surfacing as
- * Completed-with-failures with a reason) instead of only logging while the
- * publish misleadingly completes. Live case: BadLocal file server
- * (nonexistent folder) logged "Failed to copy files" yet the job showed
- * Completed with no trace (#8310 follow-up).
+ * Ant copy failures must fail the edition task instead of reporting a successful copy (#8360).
  */
 class PSAntEditionTaskTest {
 
-  @TempDir Path temp;
+  private Path tempRoot;
+  private PSAntEditionTask task;
+  private IPSAntService antService;
+  private IPSEdition edition;
+  private IPSSite site;
 
-  @Test
-  void failedCopyFailsTaskWithReason() throws Exception {
-    PSAntEditionTask task = wiredTask(false);
+  @BeforeEach
+  void setUp() throws IOException {
+    tempRoot = Files.createTempDirectory("ps-ant-edition-task-test");
+    Path rxDir = Files.createDirectories(tempRoot.resolve("rx"));
+    Path publishRoot = Files.createDirectories(tempRoot.resolve("publish"));
+    Path antDir = Files.createDirectories(tempRoot.resolve("ant"));
+    Files.writeString(antDir.resolve("copy-resources.xml"), "<project/>");
+    PathUtils.setThreadOnlyRxDir(rxDir.toFile());
 
-    var thrown =
-        assertThrows(
-            Exception.class,
-            () ->
-                task.perform(
-                    edition(),
-                    site(),
-                    new Date(),
-                    new Date(),
-                    1011L,
-                    0L,
-                    true,
-                    Map.of("ant_file", "dummy.xml"),
-                    null));
+    antService = mock(IPSAntService.class);
+    IPSPubServerDao pubServerDao = mock(IPSPubServerDao.class);
+    PSPubServer pubServer = mock(PSPubServer.class);
+    when(pubServer.getPublishType()).thenReturn(PublishType.filesystem.name());
+    PSPubServerProperty folderProperty = new PSPubServerProperty();
+    folderProperty.setName(IPSPubServerDao.PUBLISH_FOLDER_PROPERTY);
+    folderProperty.setValue(publishRoot.toString());
+    when(pubServer.getProperty(IPSPubServerDao.PUBLISH_FOLDER_PROPERTY))
+        .thenReturn(Optional.of(folderProperty));
+    when(pubServer.getPropertyValue(eq(IPSPubServerDao.PUBLISH_OWN_SERVER_PROPERTY), anyString()))
+        .thenReturn("true");
+    when(pubServer.getPropertyValue(eq(IPSPubServerDao.PUBLISH_SECURE_SITE_CONF), anyString()))
+        .thenReturn("false");
 
-    assertTrue(
-        thrown.getMessage().contains("Failed to copy files for edition 'BADLOCAL_FULL'"),
-        "task error names the edition, was: " + thrown.getMessage());
-    assertTrue(
-        thrown.getMessage().contains("Corporate_Investments"),
-        "task error names the site, was: " + thrown.getMessage());
+    IPSGuid pubServerId = mock(IPSGuid.class);
+    when(pubServerId.getUUID()).thenReturn(1);
+    edition = mock(IPSEdition.class);
+    when(edition.getName()).thenReturn("BADLOCAL_FULL");
+    when(edition.getPubServerId()).thenReturn(pubServerId);
+    site = mock(IPSSite.class);
+    when(site.getName()).thenReturn("TestSite");
+    when(site.getBaseUrl()).thenReturn("http://localhost/TestSite");
+    when(site.getFolderRoot()).thenReturn("/Sites/TestSite");
+    when(site.getRoot()).thenReturn(publishRoot.toString());
+    when(pubServerDao.findPubServer(pubServerId)).thenReturn(Optional.of(pubServer));
+
+    task = new PSAntEditionTask();
+    task.setAntService(antService);
+    task.setAntScriptDirectory(antDir.toString());
+    task.setRootDirectory(rxDir.toString());
+    task.setPubServerMgr(pubServerDao);
   }
 
-  @Test
-  void successfulCopyDoesNotThrow() throws Exception {
-    PSAntEditionTask task = wiredTask(true);
-
-    // The success path records the publish date under RxDir: redirect it at the temp dir so the
-    // test never touches a real install.
-    PathUtils.setRxDir(temp.toFile());
-    try {
-      assertDoesNotThrow(
-          () ->
-              task.perform(
-                  edition(),
-                  site(),
-                  new Date(),
-                  new Date(),
-                  1012L,
-                  0L,
-                  true,
-                  Map.of("ant_file", "dummy.xml"),
-                  null));
-    } finally {
-      PathUtils.clearRxDir();
+  @AfterEach
+  void tearDown() throws IOException {
+    PathUtils.unsetThreadOnlyRxDir(null);
+    if (tempRoot != null) {
+      try (var paths = Files.walk(tempRoot)) {
+        paths
+            .sorted(Comparator.reverseOrder())
+            .forEach(
+                path -> {
+                  try {
+                    Files.deleteIfExists(path);
+                  } catch (IOException ignored) {
+                    // best-effort cleanup of temp directory
+                  }
+                });
+      }
     }
   }
 
-  private PSAntEditionTask wiredTask(boolean succeed) throws Exception {
-    Files.createFile(temp.resolve("dummy.xml"));
+  @Test
+  void failedAntCopyFailsTheEditionTaskWithEditionContext() {
+    BuildException copyError =
+        new BuildException("Directory Z:\\nosuchdir\\bad\\ does not exist");
+    stubAntBuild(copyError);
 
-    IPSAntService antService = mock(IPSAntService.class);
-    when(antService.runAnt(any())).thenAnswer(inv -> {
-      IPSAntService.AntScript script = inv.getArgument(0);
-      var event = new BuildEvent(new Project());
-      if (!succeed) {
-        event.setException(new BuildException("copy failed: Z:\\nosuchdir\\bad"));
-      }
-      script.getListeners().forEach(l -> l.buildFinished(event));
-      return "dummy.xml";
-    });
+    IllegalStateException failure =
+        assertThrows(IllegalStateException.class, () -> performTask());
 
-    PSPubServerProperty folderProp = mock(PSPubServerProperty.class);
-    when(folderProp.getValue()).thenReturn(temp.toString());
-    PSPubServer pubServer = mock(PSPubServer.class);
-    when(pubServer.getPublishType()).thenReturn("filesystem");
-    when(pubServer.getProperty(IPSPubServerDao.PUBLISH_FOLDER_PROPERTY))
-        .thenReturn(Optional.of(folderProp));
-    when(pubServer.getPropertyValue(IPSPubServerDao.PUBLISH_OWN_SERVER_PROPERTY, "false"))
-        .thenReturn("false");
-    when(pubServer.getServerId()).thenReturn(102L);
-
-    IPSPubServerDao pubServerMgr = mock(IPSPubServerDao.class);
-    when(pubServerMgr.findPubServer(any())).thenReturn(Optional.of(pubServer));
-
-    PSAntEditionTask task = new PSAntEditionTask();
-    task.setAntScriptDirectory(temp.toString());
-    task.setRootDirectory(temp.toString());
-    task.setAntService(antService);
-    task.setPubServerMgr(pubServerMgr);
-    return task;
+    String message = failure.getMessage();
+    assertNotNull(message);
+    assertTrue(message.contains("BADLOCAL_FULL"), message);
+    assertTrue(message.contains("TestSite"), message);
+    assertTrue(message.contains("nosuchdir"), message);
+    assertInstanceOf(BuildException.class, failure.getCause());
   }
 
-  private static IPSEdition edition() {
-    IPSEdition edition = mock(IPSEdition.class);
-    when(edition.getPubServerId()).thenReturn(mock(IPSGuid.class));
-    when(edition.getName()).thenReturn("BADLOCAL_FULL");
-    return edition;
+  @Test
+  void successfulAntCopyCompletesWithoutThrowing() {
+    stubAntBuild(null);
+
+    assertDoesNotThrow(() -> performTask());
+    verify(antService).runAnt(any(AntScript.class));
   }
 
-  private static IPSSite site() {
-    IPSSite site = mock(IPSSite.class);
-    when(site.getName()).thenReturn("Corporate_Investments");
-    when(site.getBaseUrl()).thenReturn("http://127.0.0.1:9992/CI_Home");
-    when(site.getFolderRoot()).thenReturn("//Sites/CorporateInvestments");
-    return site;
+  private void performTask() throws Exception {
+    task.perform(
+        edition,
+        site,
+        new Date(System.currentTimeMillis() - 1000),
+        new Date(),
+        42L,
+        1000L,
+        true,
+        Map.of("ant_file", "copy-resources.xml"),
+        null);
+  }
+
+  private void stubAntBuild(Throwable failure) {
+    doAnswer(
+            invocation -> {
+              AntScript script = invocation.getArgument(0);
+              Project project = new Project();
+              for (BuildListener listener : script.getListeners()) {
+                listener.buildStarted(new BuildEvent(project));
+                BuildEvent finished = new BuildEvent(project);
+                if (failure != null) {
+                  finished.setException(failure);
+                }
+                listener.buildFinished(finished);
+              }
+              return script.getFile();
+            })
+        .when(antService)
+        .runAnt(any(AntScript.class));
   }
 }

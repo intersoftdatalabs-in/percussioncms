@@ -61,6 +61,12 @@ public class TemplateDetail {
   private String publishWhen;
   private String templateType;
   private String globalTemplateUsage;
+  /**
+   * Global template write/readback (template GUID). PUT/create: omit to leave unchanged; an
+   * empty Guid {@code {}} clears the reference; a non-empty Template GUID must resolve to an
+   * existing template. Only meaningful when {@code globalTemplateUsage} is {@code Defined}.
+   */
+  private Guid globalTemplate;
   private Boolean variant;
   private String templateSource;
 
@@ -252,6 +258,14 @@ public class TemplateDetail {
 
   public void setGlobalTemplateUsage(String globalTemplateUsage) {
     this.globalTemplateUsage = globalTemplateUsage;
+  }
+
+  public Guid getGlobalTemplate() {
+    return globalTemplate;
+  }
+
+  public void setGlobalTemplate(Guid globalTemplate) {
+    this.globalTemplate = globalTemplate;
   }
 
   public Boolean getVariant() {

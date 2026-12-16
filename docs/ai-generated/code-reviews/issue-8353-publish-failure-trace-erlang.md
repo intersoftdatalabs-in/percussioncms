@@ -55,3 +55,26 @@ No `bug` findings. Two non-blocking nits (not gate-relevant):
   system 3429 tests green; Vitest 1130 files / 11911 tests green; no new warnings on touched files.
 - Live evidence: BadLocal full publish → `Completed with failures` + specific copy reason in
   Status/Logs/history; mid-run cancel → `Cancelled by user.`; busy-edition words intact.
+
+## Merge-resolution addendum (2026-12-17)
+
+While this PR was open, `main` merged parallel fixes for the same issues (#8364 Ant
+copy-failure classification, #8365 JAXB wire). The merge of `origin/main` was resolved as
+follows; the sections above describe the PR as originally authored and are kept for history.
+
+- `PSAntEditionTask` / `PSAntEditionTaskTest` / `PSSitePublishJobWireTest`: took `main`'s
+  versions (strict supersets: root-cause `failureDetail`, XML round-trip coverage), keeping
+  this PR's unset-details-off-the-wire assertion in the wire test.
+- `PSPublishingJob`: kept `main`'s `persistEndingFailureReason` at both finish sites, with
+  its body delegating the precedence decision to this PR's
+  `PSPublishingJobFailureSupport.finishFailureMessage`; `recordTaskFailure` delegates the
+  write to `recordTaskFailureMessage`; the PR's duplicate recording call in
+  `runEditionTasks` was dropped. Net behavior is unchanged (explicit message wins, specific
+  recorded reason beats the generic fallback, duplicates skipped).
+- Independent Erlang re-review of the resolution: approve, no `[BLOCK]` findings (two
+  non-blocking nits fixed in the resolution commit: clean endings skip the recorded-message
+  lookup; task-failure persistence failures log at `warn`).
+- Re-verification after resolution (standalone, producer-first): `rest` BUILD SUCCESS
+  (2213 tests); `system` BUILD SUCCESS (3488 run, 0 failures; `PSPublishingJobFailureTest`
+  17/17); `projects/sitemanage` BUILD SUCCESS (5285 run, 0 failures; `PSSitePublishJobWireTest`
+  4/4, `PSAntEditionTaskTest` 2/2, `PSSitePublishStatusServiceJobDetailTest` 17/17).

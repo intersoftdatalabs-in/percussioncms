@@ -29326,6 +29326,19 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="en-us"><seg>Site navigation</seg></tuv>
     <tuv xml:lang="hi"><seg>साइट नेविगेशन</seg></tuv><tuv xml:lang="bn"><seg>সাইট নেভিগেশন</seg></tuv><tuv xml:lang="te"><seg>సైట్ నావిగేషన్</seg></tuv><tuv xml:lang="tr"><seg>Sitede gezinme</seg></tuv><tuv xml:lang="es"><seg>Navegación del sitio</seg></tuv><tuv xml:lang="fr"><seg>Navigation sur les sites</seg></tuv><tuv xml:lang="de"><seg>Site-Navigation</seg></tuv><tuv xml:lang="zh-cn"><seg>站点导航</seg></tuv><tuv xml:lang="ar"><seg>التنقل في الموقع</seg></tuv><tuv xml:lang="he"><seg>ניווט באתר</seg></tuv><tuv xml:lang="it"><seg>Navigazione del sito</seg></tuv><tuv xml:lang="ja-jp"><seg>サイトナビゲーション</seg></tuv><tuv xml:lang="nb"><seg>Nettstednavigering</seg></tuv><tuv xml:lang="nl"><seg>Sitenavigatie</seg></tuv><tuv xml:lang="pl"><seg>Nawigacja witryny</seg></tuv><tuv xml:lang="pt"><seg>Navegação no site</seg></tuv><tuv xml:lang="ru"><seg>Навигация по сайту</seg></tuv><tuv xml:lang="sv"><seg>Webbplatsnavigering</seg></tuv><tuv xml:lang="zh-tw"><seg>站點導航</seg></tuv><tuv xml:lang="uk"><seg>Навігація сайту</seg></tuv><tuv xml:lang="lou"><seg>Sit navigation</seg></tuv></tu>
 
+    <!-- #8341: Content Editor schema fidelity + taxonomy checkbox tree. -->
+    <tu tuid="perc.ui.editor@Loading categories…">
+      <tuv xml:lang="en-us"><seg>Loading categories…</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Could not load the category tree; editing the stored value as text.">
+      <tuv xml:lang="en-us"><seg>Could not load the category tree; editing the stored value as text.</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@No selectable categories.">
+      <tuv xml:lang="en-us"><seg>No selectable categories.</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Category selections">
+      <tuv xml:lang="en-us"><seg>Category selections</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Maximum length {0}">
+      <tuv xml:lang="en-us"><seg>Maximum length {0}</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@{0}/{1}">
+      <tuv xml:lang="en-us"><seg>{0}/{1}</seg></tuv></tu>
     <!-- #5732: TipTap toolbar + dialog keys follow the session locale via tmx.jsp (prefix perc.ui.). -->
     <tu tuid="perc.ui.editor@Rich text">
       <tuv xml:lang="en-us"><seg>Rich text</seg></tuv>
@@ -30089,6 +30102,45 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Select a destination folder before pasting">
       <tuv xml:lang="en-us"><seg>Select a destination folder before pasting</seg></tuv>
     <tuv xml:lang="lou"><seg>Chwazi yon destination dòsyé before pasting</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Paste as Link">
+      <tuv xml:lang="en-us"><seg>Paste as Link</seg></tuv>
+    <tuv xml:lang="lou"><seg>Kolé as Link</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Link">
+      <tuv xml:lang="en-us"><seg>Link</seg></tuv>
+    <tuv xml:lang="lou"><seg>Lyen</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@The selected item or folder was not found">
+      <tuv xml:lang="en-us"><seg>The selected item or folder was not found</seg></tuv>
+    <tuv xml:lang="lou"><seg>The selected item or folder was not found</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Share the clipboard items into this folder without copying them">
+      <tuv xml:lang="en-us"><seg>Share the clipboard items into this folder without copying them</seg></tuv>
+    <tuv xml:lang="lou"><seg>Share the clipboard items into this folder without copying them</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Unlink from Folder">
+      <tuv xml:lang="en-us"><seg>Unlink from Folder</seg></tuv>
+    <tuv xml:lang="lou"><seg>Unlink from Folder</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Remove this item from the current folder? The item itself is kept.">
+      <tuv xml:lang="en-us"><seg>Remove this item from the current folder? The item itself is kept.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Remove this item from the current folder? The item itself is kept.</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Item removed from the folder.">
+      <tuv xml:lang="en-us"><seg>Item removed from the folder.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Item removed from the folder.</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Cannot remove the item from its last folder.">
+      <tuv xml:lang="en-us"><seg>Cannot remove the item from its last folder.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Cannot remove the item from its last folder.</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@The item could not be removed from the folder.">
+      <tuv xml:lang="en-us"><seg>The item could not be removed from the folder.</seg></tuv>
+    <tuv xml:lang="lou"><seg>The item could not be removed from the folder.</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@That item is already linked in the destination folder">
+      <tuv xml:lang="en-us"><seg>That item is already linked in the destination folder</seg></tuv>
+    <tuv xml:lang="lou"><seg>That item is already linked in the destination folder</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@You do not have permission to link that item">
+      <tuv xml:lang="en-us"><seg>You do not have permission to link that item</seg></tuv>
+    <tuv xml:lang="lou"><seg>You do not have permission to link that item</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@The item cannot be removed from its last folder">
+      <tuv xml:lang="en-us"><seg>The item cannot be removed from its last folder</seg></tuv>
+    <tuv xml:lang="lou"><seg>The item cannot be removed from its last folder</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@You do not have permission to remove that item from the folder">
+      <tuv xml:lang="en-us"><seg>You do not have permission to remove that item from the folder</seg></tuv>
+    <tuv xml:lang="lou"><seg>You do not have permission to remove that item from the folder</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Folder">
       <tuv xml:lang="en-us"><seg>Folder</seg></tuv>
     <tuv xml:lang="ar"><seg>مجلد</seg></tuv><tuv xml:lang="bn"><seg>ফোল্ডার</seg></tuv><tuv xml:lang="de"><seg>Ordner</seg></tuv><tuv xml:lang="he"><seg>תיקיה</seg></tuv><tuv xml:lang="hi"><seg>फ़ोल्डर</seg></tuv><tuv xml:lang="it"><seg>Cartella</seg></tuv><tuv xml:lang="ja-jp"><seg>フォルダ</seg></tuv><tuv xml:lang="nb"><seg>Mappe</seg></tuv><tuv xml:lang="nl"><seg>Map</seg></tuv><tuv xml:lang="pl"><seg>Falcówka</seg></tuv><tuv xml:lang="pt"><seg>Pasta</seg></tuv><tuv xml:lang="ru"><seg>Папка</seg></tuv><tuv xml:lang="sv"><seg>Mapp</seg></tuv><tuv xml:lang="te"><seg>ఫోల్డర్</seg></tuv><tuv xml:lang="tr"><seg>Dosya</seg></tuv><tuv xml:lang="uk"><seg>Папка</seg></tuv><tuv xml:lang="zh-cn"><seg>文件夹</seg></tuv><tuv xml:lang="zh-tw"><seg>資料夾</seg></tuv><tuv xml:lang="lou"><seg>Dòsyé</seg></tuv></tu>
@@ -32712,6 +32764,15 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Active Assembly Table Editor was retired. Open the item in Active Assembly instead.">
       <tuv xml:lang="en-us"><seg>Active Assembly Table Editor was retired. Open the item in Active Assembly instead.</seg></tuv>
     <tuv xml:lang="lou"><seg>Aktif Assembly Table Editor was retired. Open la item nan Aktif Assembly instead.</seg></tuv></tu>
+    <tu tuid="perc.ui.contentBrowser@Preview">
+      <tuv xml:lang="en-us"><seg>Preview</seg></tuv>
+    <tuv xml:lang="lou"><seg>Prévi</seg></tuv><tuv xml:lang="de"><seg>Vorschau</seg></tuv></tu>
+    <tu tuid="perc.ui.contentBrowser@Select an item to preview">
+      <tuv xml:lang="en-us"><seg>Select an item to preview</seg></tuv>
+    <tuv xml:lang="lou"><seg>Chwazi yon item pou prévi</seg></tuv><tuv xml:lang="de"><seg>Wählen Sie ein Element für die Vorschau aus</seg></tuv></tu>
+    <tu tuid="perc.ui.contentBrowser@Loading preview">
+      <tuv xml:lang="en-us"><seg>Loading preview</seg></tuv>
+    <tuv xml:lang="lou"><seg>Ap chaje prévi</seg></tuv><tuv xml:lang="de"><seg>Vorschau wird geladen</seg></tuv></tu>
 
   </body>
 </tmx>

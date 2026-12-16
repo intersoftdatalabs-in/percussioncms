@@ -12,9 +12,10 @@ tags: [admin, developer, display-formats]
 **Developer → Display Formats** lists Content Explorer display format definitions
 (Workbench **Display Format** editor: unique internal name, label, description,
 and column catalog). Admins can **create** a user display format, **delete** a
-selected user format, **add**, **remove**, and **reorder columns**, set the
-**default sort column and direction**, **set a label**, **set or clear the description**, and set
-**allowed communities** on a **user** format from this chrome. The **name** is required, must be unique
+selected user format, **add**, **remove**, and **reorder columns**, edit each column's
+**label**, **render type**, **width**, and **categorized** state, set the
+**default sort column and direction**, **set a label**, **set or clear the description**, edit
+**usage flags**, and set **allowed communities** on a **user** format from this chrome. The **name** is required, must be unique
 (case-insensitive), and must not contain spaces, wildcards (`*` / `%`), or path
 characters. Name cannot be renamed after create.
 
@@ -28,8 +29,8 @@ header and sticky **Edit / Save / Cancel** toolbar with an interactive
 lock-status icon (hover for lock user and time, click for a toast with lock
 user, lock time, and last-save timestamp):
 
-- **General** — internal name, label/description (with inline **Set label** / **Set description**), and display options.
-- **Columns** — column list, ordering, and default sort column/direction.
+- **General** — internal name, label/description (with inline **Set label** / **Set description**), usage-flag checkboxes (**Folders**, **Views & searches**, **Related content**), and display options.
+- **Columns** — column list, ordering, per-column **Column label**, **Render type** (**Text**, **Number**, **Date**, **Image**), **Width**, **Categorized** (**Flat** / **Categorized**), and default sort column/direction.
 - **Communities** — allowed communities selection (All communities toggle plus dual-list **Available** / **Selected** slush-bucket picker).
 - **Security** — Object ACL permissions.
 
@@ -93,17 +94,39 @@ match the current filter"; clearing the box restores the full list.
    yet (new user format, or `sortedColumnNames` missing / not in the column
    list), the chrome treats the **first column ascending** as the default and
    sends that on **Save columns**.
+   Under a held lock, edit each column's **Column label**, **Render type**
+   (**Text**, **Number**, **Date**, or **Image**), **Width** (a positive
+   pixel value, or blank for unset), and **Categorized** (**Flat** or
+   **Categorized**). Those inputs are disabled while read-only or when another
+   session holds the lock; packaged formats display the stored values as text.
 4. Click **Save columns**. After a successful save, a following
    `GET /services/displayformats/{name}` lists the columns in the saved
    order, returns `sortedColumnNames` for the default sort column, and
    `ascendingSort` / `descendingSort` for the format and that column.
-   An invalid source or unknown sort column is **400**. A non-Admin session
-   is **403**. A save against a format changed by another session is
-   **409** — reload the format and try again. The catalog reloads only
+   An invalid source, unknown sort column, or invalid render type is **400**.
+   A non-Admin session is **403**. A save against a format changed by another
+   session is **409** — reload the format and try again. The catalog reloads only
    after a successful save; a failed save keeps the previous columns on
    the page.
 5. Open a packaged format such as **By_Author**. The column table is
-   read-only (including default sort); add/remove/save controls are not shown.
+   read-only (including default sort, column label, render type, width, and
+   categorized state); add/remove/save controls and inputs are not shown.
+
+## Product path — edit usage flags on a user format
+
+1. Open a user format and click **Edit**. On the **General** tab, the
+   **Usage flags** section offers **Folders** (`validForFolder`),
+   **Views & searches** (`validForViewsAndSearches`), and **Related content**
+   (`validForRelatedContent`). The checkboxes show the stored flags and are
+   disabled until the edit lock is held.
+2. Toggle the flags and click **Save**. The PUT body carries the three flags.
+   A following `GET /services/displayformats/{name}` returns the saved values,
+   and they are persisted on the format as explicit overrides so later column
+   changes do not silently flip them. Other saves that do not touch usage
+   flags (for example **Save label** or **Save description**) omit the flags
+   and leave the stored values unchanged.
+3. **Cancel** discards unsaved flag edits and returns the checkboxes to the
+   stored values. Packaged formats stay read-only.
 
 ## Product path — detail identity readback
 
@@ -111,8 +134,9 @@ match the current filter"; clearing the box restores the full list.
    the stored identity read back through
    `GET /services/displayformats/{idOrName}`: the **title** (label), the
    **GUID**, the read-only **name** (catalog key — renaming is not offered),
-   the stored **label** and **description**, and the derived **usage** flags
-   (`validForFolder`, `validForViewsAndSearches`, `validForRelatedContent`).
+   the stored **label** and **description**, and the **usage** flags
+   (`validForFolder`, `validForViewsAndSearches`, `validForRelatedContent`,
+   explicit overrides when saved, otherwise derived from columns).
 2. Open a packaged format such as **By_Author**. The same identity block
    reads back (title, GUID, read-only name, label, description, usage) while
    the column table, default sort, and allowed communities stay read-only.
@@ -193,9 +217,11 @@ unchanged. See [Users, roles & security](id:admin-users-roles).
 - Packaged/system formats cannot be column-edited, sort-edited, or community-edited from this catalog.
 - Empty allowed-communities and all-communities are the same persist state.
   There is no “visible to no communities” value.
-- Usage flags on GET (`validForFolder`, `validForViewsAndSearches`,
-  `validForRelatedContent`) are derived from columns the same way Workbench
-  computes them — they are not independently persisted on save.
+- Usage flags (`validForFolder`, `validForViewsAndSearches`,
+  `validForRelatedContent`) can be saved explicitly on PUT. When a format has
+  no stored override, GET derives the flags from columns the same way
+  Workbench computes them; once saved, the explicit values persist until
+  changed again.
 
 ## REST
 
@@ -206,10 +232,11 @@ The chrome calls:
 | List | `GET /services/displayformats` |
 | Load | `GET /services/displayformats/{idOrName}` |
 | Create | `POST /services/displayformats` (`name` required; unique, no spaces) |
-| Save | `PUT /services/displayformats/{idOrName}` (label, and the description already on the form) |
-| Save label | `PUT /services/displayformats/{idOrName}` (`label` only; omit `description`, `columns`, and `allowedCommunities`; a blank label does not clear the name) |
-| Save description | `PUT /services/displayformats/{idOrName}` (`description` only; omit `columns` and `allowedCommunities`; blank description clears) |
-| Save columns | `PUT /services/displayformats/{idOrName}` (`columns` replaces the list; `sortedColumnNames` persists default sort — with `columns` uses that column's `ascendingSort`; without `columns` matches the stored list) |
+| Save | `PUT /services/displayformats/{idOrName}` (label, description already on the form, and any changed usage flags) |
+| Save label | `PUT /services/displayformats/{idOrName}` (`label` only; omit `description`, `columns`, `allowedCommunities`, and usage flags; a blank label does not clear the name) |
+| Save description | `PUT /services/displayformats/{idOrName}` (`description` only; omit `columns`, `allowedCommunities`, and usage flags; blank description clears) |
+| Save columns | `PUT /services/displayformats/{idOrName}` (`columns` replaces the list including `displayName`, `renderType`, `width`, and `categorized`; `sortedColumnNames` persists default sort — with `columns` uses that column's `ascendingSort`; without `columns` matches the stored list) |
+| Save usage flags | `PUT /services/displayformats/{idOrName}` (`validForFolder`, `validForViewsAndSearches`, `validForRelatedContent`; omit a flag to leave its stored state unchanged) |
 | Save communities | `PUT /services/displayformats/{idOrName}` (`allowedCommunities` array; empty array is all communities) |
 | Delete | `DELETE /services/displayformats/{idOrName}` (`204` on success) |
 

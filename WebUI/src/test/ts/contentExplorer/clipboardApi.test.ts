@@ -149,6 +149,46 @@ describe("pasteClipboardItems", () => {
     expect(transport).not.toHaveBeenCalled();
     expect(summary).toEqual({ operation: "copy", results: [] });
   });
+
+  it("POSTs link/item for a page paste-as-link into the destination (#8205)", async () => {
+    const fetchMock = vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response("", { status: 200 }),
+    );
+    const summary = await pasteClipboardItems([page()], "link", DEST);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toContain("/folders/link/item");
+    const posted = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    expect(posted).toEqual({
+      MoveFolderItem: {
+        itemPath: "/Sites/Foo/p-1",
+        targetFolderPath: DEST,
+      },
+    });
+    expect(summary.operation).toBe("link");
+    expect(summary.results[0]?.ok).toBe(true);
+  });
+
+  it("POSTs link/item for a folder paste-as-link; the server answers 409 (#8205 folders stay on Copy)", async () => {
+    const fetchMock = vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response("folder", { status: 409, statusText: "Conflict" }),
+    );
+    const summary = await pasteClipboardItems([folder()], "link", DEST);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toContain("/folders/link/item");
+    expect(summary.results[0]?.ok).toBe(false);
+    expect(summary.results[0]?.status).toBe(409);
+  });
+
+  it("reports the 409 status when the item is already linked (#8205)", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response("conflict", { status: 409, statusText: "Conflict" }),
+    );
+    const summary = await pasteClipboardItems([page()], "link", DEST);
+    expect(summary.results[0]?.ok).toBe(false);
+    expect(summary.results[0]?.status).toBe(409);
+  });
 });
 
 describe("pasteClipboardItems / T092c / Edge Cases #3: concurrent rename/move 409", () => {

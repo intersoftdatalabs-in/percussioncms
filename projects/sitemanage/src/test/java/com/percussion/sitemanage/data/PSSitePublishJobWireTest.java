@@ -16,61 +16,102 @@
  */
 package com.percussion.sitemanage.data;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.percussion.share.test.PSDataObjectTestUtils;
+import com.percussion.share.dao.PSSerializerUtils;
+import com.percussion.sitemanage.json.JacksonContextResolver;
 import org.junit.jupiter.api.Test;
-import tools.jackson.databind.ObjectMapper;
 
 /**
- * Wire regression test for #8353: optional job details must survive
- * serialization. The DTO previously exposed them via {@code Optional}
- * getters, which the CXF/JAXB wire silently dropped — Status/Logs/history
- * rows arrived without status, server name, or failure reason even though the
- * service layer had set them.
+ * Publish job detail fields must survive the wire in both formats the {@code /pubstatus} endpoint
+ * produces (#8353). Optional-returning getters were dropped by JAXB/XML, so Server/Status/Reason
+ * arrived empty in clients that read XML.
  */
 class PSSitePublishJobWireTest {
 
-  private static PSSitePublishJob failedJob() {
-    PSSitePublishJob job = new PSSitePublishJob();
+  private static PSSitePublishJob populatedJob() {
+    var job = new PSSitePublishJob();
     job.setJobId(1002L);
-    job.setSiteName("Corporate_Investments");
-    job.setStatus("Failed");
-    job.setPubServerId(102L);
-    job.setPubServerName("BadLocal");
-    job.setErrorMessage("Failed to copy files for edition 'BADLOCAL_FULL'.");
+    job.setSiteId("1");
+    job.setSiteName("FastForward");
+    job.setPubServerName("bad-server");
+    job.setStatus("Publishing Finished '1002'");
+    job.setStartDate("12/16/2026");
+    job.setStartTime("01:00:00 PM");
     job.setEditionName("BADLOCAL_FULL");
     job.setPublishKind("full");
+    job.setErrorMessage("Failed to copy files for edition 'BADLOCAL_FULL'");
+    job.setIsStopping(Boolean.TRUE);
     return job;
   }
 
   @Test
-  void xmlWireCarriesStatusServerAndReason() {
-    String xml = PSDataObjectTestUtils.doXmlSerialization(failedJob()).expectedXml;
-    assertTrue(xml.contains("<status>Failed</status>"), "status on wire: " + xml);
-    assertTrue(xml.contains("<pubServerName>BadLocal</pubServerName>"), "server on wire");
+  void xmlKeepsJobDetailFields() throws Exception {
+    String xml = PSSerializerUtils.marshal(populatedJob());
+
+    assertTrue(xml.contains("<status>Publishing Finished '1002'</status>"), xml);
+    assertTrue(xml.contains("<pubServerName>bad-server</pubServerName>"), xml);
     assertTrue(
-        xml.contains("Failed to copy files for edition"), "failure reason on wire");
-    assertTrue(xml.contains("<editionName>BADLOCAL_FULL</editionName>"), "edition on wire");
+        xml.contains(
+            "<errorMessage>Failed to copy files for edition 'BADLOCAL_FULL'</errorMessage>"),
+        xml);
+    assertTrue(xml.contains("<editionName>BADLOCAL_FULL</editionName>"), xml);
+    assertTrue(xml.contains("<publishKind>full</publishKind>"), xml);
+    assertTrue(xml.contains("<startDate>12/16/2026</startDate>"), xml);
+    assertTrue(xml.contains("<startTime>01:00:00 PM</startTime>"), xml);
+    assertTrue(xml.contains("<isStopping>true</isStopping>"), xml);
+    assertFalse(xml.contains("present"), xml);
   }
 
   @Test
-  void jsonWireCarriesStatusServerAndReason() throws Exception {
-    String json = new ObjectMapper().writeValueAsString(failedJob());
-    assertTrue(json.contains("\"status\":\"Failed\""), "status on wire: " + json);
-    assertTrue(json.contains("\"pubServerName\":\"BadLocal\""), "server on wire");
-    assertTrue(json.contains("Failed to copy files for edition"), "failure reason on wire");
-    assertTrue(json.contains("\"editionName\":\"BADLOCAL_FULL\""), "edition on wire");
+  void xmlRoundTripRestoresJobDetailFields() throws Exception {
+    PSSitePublishJob copy =
+        PSSerializerUtils.unmarshal(
+            PSSerializerUtils.marshal(populatedJob()), PSSitePublishJob.class);
+
+    assertEquals("Publishing Finished '1002'", copy.getStatus());
+    assertEquals("bad-server", copy.getPubServerName());
+    assertEquals("Failed to copy files for edition 'BADLOCAL_FULL'", copy.getErrorMessage());
+    assertEquals("BADLOCAL_FULL", copy.getEditionName());
+    assertEquals("full", copy.getPublishKind());
+    assertEquals("12/16/2026", copy.getStartDate());
+    assertEquals("01:00:00 PM", copy.getStartTime());
+    assertEquals(Boolean.TRUE, copy.getIsStopping());
   }
 
   @Test
-  void unsetDetailsStayOffTheWire() {
-    PSSitePublishJob job = new PSSitePublishJob();
+  void jsonKeepsJobDetailFieldsAsScalars() {
+    var mapper = new JacksonContextResolver().getContext(PSSitePublishJob.class);
+    String json = mapper.writeValueAsString(populatedJob());
+
+    assertTrue(json.contains("\"status\" : \"Publishing Finished '1002'\""), json);
+    assertTrue(json.contains("\"pubServerName\" : \"bad-server\""), json);
+    assertTrue(
+        json.contains(
+            "\"errorMessage\" : \"Failed to copy files for edition 'BADLOCAL_FULL'\""),
+        json);
+    assertTrue(json.contains("\"editionName\" : \"BADLOCAL_FULL\""), json);
+    assertTrue(json.contains("\"publishKind\" : \"full\""), json);
+    assertTrue(json.contains("\"startDate\" : \"12/16/2026\""), json);
+    assertTrue(json.contains("\"startTime\" : \"01:00:00 PM\""), json);
+    assertTrue(json.contains("\"isStopping\" : true"), json);
+    assertFalse(json.contains("\"present\""), json);
+    assertFalse(json.contains("\"empty\""), json);
+  }
+
+  @Test
+  void unsetJobDetailsStayOffTheXmlWire() throws Exception {
+    var job = new PSSitePublishJob();
     job.setJobId(1001L);
-    job.setSiteName("Corporate_Investments");
-    String xml = PSDataObjectTestUtils.doXmlSerialization(job).expectedXml;
-    assertFalse(xml.contains("<status>"), "no status element when unset");
-    assertFalse(xml.contains("<errorMessage>"), "no reason element when unset");
+    job.setSiteName("FastForward");
+
+    String xml = PSSerializerUtils.marshal(job);
+
+    assertFalse(xml.contains("<status>"), xml);
+    assertFalse(xml.contains("<errorMessage>"), xml);
+    assertFalse(xml.contains("<pubServerName>"), xml);
+    assertFalse(xml.contains("<editionName>"), xml);
   }
 }

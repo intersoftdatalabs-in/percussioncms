@@ -75,6 +75,30 @@ public interface IFolderAdaptor {
   String copyFolder(URI baseURI, String folderPath, String targetFolderPath)
       throws Exception;
 
+  /**
+   * Links an existing item into another folder without cloning it (#8205, parent #4530).
+   *
+   * <p>The item keeps its existing folder memberships and gains the target folder as an
+   * additional parent ({@code IPSContentWs.addFolderChildren}). Implementations map a missing
+   * item or target folder to {@link com.percussion.rest.errors.FolderNotFoundException} (HTTP
+   * 404), non-admin callers to {@link com.percussion.rest.errors.NotAuthorizedException} (HTTP
+   * 403), and an already-linked item to HTTP 409.
+   */
+  void linkFolderItem(URI baseURI, String itemPath, String targetFolderPath)
+      throws BackendException;
+
+  /**
+   * Removes an item from one of its folders without recycling it (#8205, parent #4530).
+   *
+   * <p>The content item itself is preserved ({@code IPSContentWs.removeFolderChildren} with
+   * {@code purgeItems=false}). Unlinking the item's last remaining folder is HTTP 409.
+   * Implementations map a missing item or folder to {@link
+   * com.percussion.rest.errors.FolderNotFoundException} (HTTP 404) and non-admin callers to
+   * {@link com.percussion.rest.errors.NotAuthorizedException} (HTTP 403).
+   */
+  void unlinkFolderItem(URI baseURI, String itemPath, String folderPath)
+      throws BackendException;
+
   /** Deletes a folder item. */
   void deleteFolderItem(URI baseURI, String itemPath) throws BackendException;
 

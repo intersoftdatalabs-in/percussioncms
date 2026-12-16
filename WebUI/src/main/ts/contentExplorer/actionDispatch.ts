@@ -47,7 +47,11 @@ import {
   unapproveSelectedItemOnIncrementalQueue,
 } from "../api/contentExplorer/incrementalApproveApi";
 import { del, isApiError } from "../api/client";
-import { PATHS } from "../api/paths";
+import { PATHS, withCmsContextPrefix } from "../api/paths";
+import {
+  linkFolderItem,
+  unlinkFolderItem,
+} from "../api/contentExplorer/pathApi";
 import {
   checkInItem,
   checkOutItem,
@@ -965,18 +969,7 @@ function resolvePreviewHref(previewUrl: string): string {
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
-  const path = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  if (typeof window === "undefined") {
-    return path;
-  }
-  const locPath = window.location?.pathname ?? "";
-  if (
-    (locPath === "/Rhythmyx" || locPath.startsWith("/Rhythmyx/")) &&
-    !path.startsWith("/Rhythmyx/")
-  ) {
-    return `/Rhythmyx${path}`;
-  }
-  return path;
+  return withCmsContextPrefix(trimmed.startsWith("/") ? trimmed : `/${trimmed}`);
 }
 
 /**
@@ -2697,6 +2690,98 @@ async function handleRemoveIncrementalAction(
 }
 
 /**
+ * Paste as Link / Unlink from Folder (#8205, parent #4530).
+ *
+ * <p>{@code pasteaslink} shares the selected page/asset/item into the open
+ * folder without cloning ({@code POST /rest/folders/link/item}). The item
+ * keeps its existing folders; the open listing refreshes so the shared row
+ * appears without a manual Refresh. Folders stay on Copy.</p>
+ *
+ * <p>{@code unlinkfromfolder} removes the selected item from the open folder
+ * after an explicit confirm ({@code POST /rest/folders/unlink/item},
+ * purge=false). The content item itself is preserved; unlinking the last
+ * folder is 409, never a silent orphan.</p>
+ */
+async function handleFolderLinkAction(
+  action: MenuAction,
+  ctx: ActionDispatchContext,
+  seen: DispatchSeen,
+): Promise<ActionDispatchResult | undefined> {
+  const { item } = seen;
+  if (seen.name !== "pasteaslink" && seen.name !== "paste_as_link") {
+    return undefined;
+  }
+  const sourcePath = (item?.path ?? item?.id ?? "").trim();
+  const destFolder = (ctx.folderPath ?? "").trim();
+  if (!item || isFolder(item) || !sourcePath || !destFolder) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
+  }
+  try {
+    await linkFolderItem({ sourcePath, targetPath: destFolder });
+  } catch (err: unknown) {
+    const messageKey = matchApiStatus(err, {
+      404: EXPLORER_MSG.ACTION_LINK_NOT_FOUND,
+      403: EXPLORER_MSG.ACTION_LINK_FORBIDDEN,
+      409: EXPLORER_MSG.ACTION_LINK_CONFLICT,
+    });
+    if (messageKey) {
+      return { kind: "rest", messageKey };
+    }
+    throw err;
+  }
+  return { kind: "rest", refresh: true };
+}
+
+async function handleUnlinkAction(
+  action: MenuAction,
+  ctx: ActionDispatchContext,
+  seen: DispatchSeen,
+): Promise<ActionDispatchResult | undefined> {
+  const { item } = seen;
+  if (seen.name !== "unlinkfromfolder" && seen.name !== "unlink_from_folder") {
+    return undefined;
+  }
+  const sourcePath = (item?.path ?? item?.id ?? "").trim();
+  if (!item || isFolder(item) || !sourcePath) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
+  }
+  const folderPath = (ctx.folderPath ?? "").trim() || parentFolderOf(sourcePath);
+  if (!folderPath) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_FOLDER };
+  }
+  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+    EXPLORER_MSG.UNLINK_FROM_FOLDER_CONFIRM,
+  );
+  if (!ok) {
+    return { kind: "rest" };
+  }
+  try {
+    await unlinkFolderItem({ sourcePath, targetPath: folderPath });
+  } catch (err: unknown) {
+    const messageKey = matchApiStatus(err, {
+      404: EXPLORER_MSG.ACTION_UNLINK_NOT_FOUND,
+      403: EXPLORER_MSG.ACTION_UNLINK_FORBIDDEN,
+      409: EXPLORER_MSG.ACTION_UNLINK_CONFLICT,
+    });
+    if (messageKey) {
+      return { kind: "rest", messageKey };
+    }
+    throw err;
+  }
+  return { kind: "rest", refresh: true };
+}
+
+/** Parent folder of an Explorer item path ({@code /a/b/c} → {@code /a/b}). */
+function parentFolderOf(itemPath: string): string {
+  const trimmed = itemPath.replace(/\/+$/, "");
+  const slash = trimmed.lastIndexOf("/");
+  if (slash <= 0) {
+    return "";
+  }
+  return trimmed.slice(0, slash);
+}
+
+/**
  * Same-folder itemmanagement new copy (#5006, multi-select #5247).
  * Folders, sites, and a blank selection are not a copy. HTTP 400/403/409
  * stay errors. Two or more checked rows copy each page and asset.
@@ -4030,7 +4115,14 @@ async function handleTemplatePreviewAction(action: MenuAction, ctx: ActionDispat
       return { kind: "rest", messageKey: EXPLORER_MSG.PREVIEW_UNAVAILABLE };
     }
     const fetchLoc = ctx.fetchPreview ?? fetchPreviewLocation;
-    const loc = await fetchLoc(contentId, templateId);
+    let loc: Awaited<ReturnType<typeof fetchPreviewLocation>>;
+    try {
+      loc = await fetchLoc(contentId, templateId);
+    } catch {
+      // A failed lookup (missing template, item not found, CXF 404) is a named
+      // product outcome, never the raw HTTP status in the Explorer view (#8363).
+      return { kind: "rest", messageKey: EXPLORER_MSG.PREVIEW_UNAVAILABLE };
+    }
     const href = resolvePreviewHref(loc.previewUrl);
     if (!href.toLowerCase().includes("/assembler/render")) {
       return { kind: "rest", messageKey: EXPLORER_MSG.PREVIEW_UNAVAILABLE };
@@ -4096,6 +4188,8 @@ const DISPATCH_BRANCHES: readonly DispatchBranch[] = [
   handleUnapproveIncrementalAction,
   handleRemoveIncrementalAction,
   handleNewCopyAction,
+  handleFolderLinkAction,
+  handleUnlinkAction,
   handlePromotableVersionAction,
   handleCopyUrlAction,
   handleRestoreAction,

@@ -457,6 +457,26 @@ The script already honors `$NIGHT_REPORT_PATH` and `$NIGHT_REPO`.
 `gh pr create --label operator:opencode --label operator:night-issue-prs --label model:<id>`.
 Create labels if missing (`gh label create`).
 
+## Free-model fallback chain (HARD — 2026-12-16)
+
+A single unavailable `opencode-go` free model must not block the cycle
+(observed: `muse-ember-1.1-free` dispatch failed, Phase 8 marked blocked;
+that id was retired 2026-12-16 and `muse-spark-1.3-contributor` is deprecated
+in favor of `muse-ember-1.1`).
+Chain (overridable via `NIGHT_FREE_MODEL_CHAIN` csv):
+`subq-savant-1.4-free#high → muse-ember-1.1 → deepseek-v4.1-flash#high`.
+
+For every `triage` / `preflight` / `reconcile` / `peer-pr-review` /
+`erlang-review` / `cycle-verify` dispatch: on model-unavailable signals
+(404 / model not found / unknown model / model disabled / provider
+unavailable for the pinned model), re-dispatch the SAME agent pinned to the
+next chain entry via `OPENCODE_CONFIG_CONTENT` agents-override
+(`scripts/opencode-night-issue-prs.py:free_model_config_override`, plugin
+`applyFreeModelFallback`). Retry up to chain exhaustion (max 3 retries);
+record `executor: sub-agent:<name>@<model>` on fallback wins. `erlang-review`
+never runs inline — it MUST retry down the chain. Never mark a phase
+`failed (blocked)` after a single model miss.
+
 ## Hard bans
 
 - `git push --force` (use `--force-with-lease` only after rebase).

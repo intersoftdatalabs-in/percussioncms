@@ -213,6 +213,37 @@ async function restSearchFields(request, name) {
   return def && Array.isArray(def.fields) ? def.fields : null;
 }
 
+/**
+ * POST a standard search carrying field criteria; returns the echo SearchDef.
+ *
+ * <p>Session context only, like the other REST helpers (#6119).</p>
+ *
+ * @param {import('@playwright/test').APIRequestContext} request session authed
+ * @param {string} name catalog key
+ * @param {Array<object>} fields SearchFieldSummary rows
+ * @returns {Promise<object|null>} echoed SearchDef
+ */
+async function createSearchWithFields(request, name, fields) {
+  const res = await request.post(searchesCatalogUrl(BASE_URL), {
+    headers: { Accept: "application/json" },
+    data: {
+      SearchDef: { name, label: `Created ${name}`, type: "StandardSearch", fields },
+    },
+  });
+  const text = await res.text().catch(() => "");
+  expect(
+    res.ok(),
+    `POST create-with-fields ${name} must succeed (status=${res.status()} body=${text.slice(0, 400)})`,
+  ).toBe(true);
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch (e) {
+    body = null;
+  }
+  return body && (body.SearchDef || body.searchDef || body);
+}
+
 // Tags live on individual test() titles only — Playwright ignores @tags on describe names.
 test.describe("Explorer saved-search rename/delete (#6075 / #4530)", () => {
   let tempName = "";
@@ -485,15 +516,63 @@ test.describe("Explorer saved-search rename/delete (#6075 / #4530)", () => {
     expect(pageErrors, `zero JS console errors (${pageErrors.join(" | ")})`).toEqual([]);
   });
 
+  test("create with field criteria echoes them and GET returns the stored rows @saved-search @explorer-saved-search-manage @explorer", async ({
+    page,
+  }) => {
+    const pageErrors = attachPageErrors(page);
+    const createName = `${tempName}-CreateFields`;
+    try {
+      const rows = [
+        {
+          fieldName: "sys_title",
+          displayName: "Title",
+          operator: "like",
+          fieldValue: "E2E-Create",
+          fieldType: "Text",
+          position: 0,
+        },
+        {
+          fieldName: "sys_contenttypename",
+          operator: "equal",
+          fieldValue: "percPage",
+          position: 1,
+        },
+      ];
+
+      // #8263: POST /services/searches with fields used to return 200 while
+      // persisting no PSX_SEARCHFIELDS rows (echo and GET both fieldless).
+      const echo = await createSearchWithFields(page.request, createName, rows);
+      expect(
+        echo && Array.isArray(echo.fields),
+        `create echo must carry fields (${JSON.stringify(echo)})`,
+      ).toBe(true);
+      expect(echo.fields.map((f) => f.fieldName)).toEqual(
+        expect.arrayContaining(["sys_title", "sys_contenttypename"]),
+      );
+
+      const stored = await restSearchFields(page.request, createName);
+      expect(stored, "GET detail must carry the stored rows").not.toBeNull();
+      expect(stored.map((f) => f.fieldName)).toEqual(
+        expect.arrayContaining(["sys_title", "sys_contenttypename"]),
+      );
+      expect(stored.find((f) => f.fieldName === "sys_title").fieldValue).toBe(
+        "E2E-Create",
+      );
+    } finally {
+      await deleteTempSearch(page.request, createName);
+    }
+    expect(pageErrors, `zero JS console errors (${pageErrors.join(" | ")})`).toEqual([]);
+  });
+
   test("edit criteria loads stored fields into the filters and PUT persists the edit @saved-search @explorer-saved-search-manage @explorer", async ({
     page,
   }) => {
     const pageErrors = attachPageErrors(page);
     // Throwaway row with stored criteria (title like + content-type equal).
     // Seeded after the shared beforeEach create so this test owns its row.
-    // NOTE: POST-with-fields is not used for seeding: the server create
-    // path silently drops field rows on H2 (residual filed), so the row is
-    // created bare and seeded via PUT — which is also the flow under test.
+    // Seeded via PUT after a bare create: this test exercises the edit flow
+    // (GET detail → PUT), and PUT is the write path whose criteria
+    // round-trip it asserts.
     const editName = `${tempName}-Edit`;
     await createTempSearch(page.request, editName, `Manage ${editName}`);
     try {

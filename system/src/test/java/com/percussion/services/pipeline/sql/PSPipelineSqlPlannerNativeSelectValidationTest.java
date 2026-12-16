@@ -98,4 +98,27 @@ class PSPipelineSqlPlannerNativeSelectValidationTest {
         PSPipelineIrException.class,
         () -> PSPipelineSqlPlanner.validateNativeSelectStatement("SELECT * FROM x DROP TABLE y"));
   }
+
+  @Test
+  void validate_rejectsSelectInto() {
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () ->
+                PSPipelineSqlPlanner.validateNativeSelectStatement(
+                    "SELECT contentid INTO new_table FROM CONTENTSTATUS"));
+    assertTrue(ex.getMessage().contains("unsafe keyword"), ex.getMessage());
+    // MySQL writes a server-side file from a SELECT that still starts with SELECT.
+    assertThrows(
+        PSPipelineIrException.class,
+        () ->
+            PSPipelineSqlPlanner.validateNativeSelectStatement(
+                "SELECT contentid INTO OUTFILE 'dump.txt' FROM CONTENTSTATUS"));
+  }
+
+  @Test
+  void validate_acceptsIntoInsideStringLiteral() throws Exception {
+    String sql = "SELECT contentid FROM CONTENTSTATUS WHERE title = 'INTO the void'";
+    assertEquals(sql, PSPipelineSqlPlanner.validateNativeSelectStatement(sql));
+  }
 }

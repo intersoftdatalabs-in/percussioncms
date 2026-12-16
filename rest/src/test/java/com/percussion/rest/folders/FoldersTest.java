@@ -162,6 +162,112 @@ public class FoldersTest {
   }
 
   @Test
+  void linkFolderItem_callsAdaptor() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/src/item", "/Assets/dst");
+    Status result = resource.linkFolderItem(req);
+    assertEquals("Linked OK", result.getMessage());
+    verify(adaptor).linkFolderItem(uriInfo.getBaseUri(), "/Assets/src/item", "/Assets/dst");
+  }
+
+  @Test
+  void linkFolderItem_blankDestIsBadRequest() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/src/item", "  ");
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.linkFolderItem(req));
+    assertEquals(
+        jakarta.ws.rs.core.Response.Status.BAD_REQUEST.getStatusCode(),
+        thrown.getResponse().getStatus());
+    verify(adaptor, never()).linkFolderItem(any(), anyString(), anyString());
+  }
+
+  @Test
+  void linkFolderItem_nulDestIsBadRequest() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/src/item", "/Assets/dst\0");
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.linkFolderItem(req));
+    assertEquals(
+        jakarta.ws.rs.core.Response.Status.BAD_REQUEST.getStatusCode(),
+        thrown.getResponse().getStatus());
+    verify(adaptor, never()).linkFolderItem(any(), anyString(), anyString());
+  }
+
+  @Test
+  void linkFolderItem_mapsNotAuthorizedToForbidden() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/src/item", "/Assets/dst");
+    doThrow(new NotAuthorizedException())
+        .when(adaptor)
+        .linkFolderItem(any(), anyString(), anyString());
+    NotAuthorizedException thrown =
+        assertThrows(NotAuthorizedException.class, () -> resource.linkFolderItem(req));
+    assertEquals(jakarta.ws.rs.core.Response.Status.FORBIDDEN, thrown.getStatus());
+  }
+
+  @Test
+  void linkFolderItem_mapsFolderNotFound() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/missing", "/Assets/dst");
+    doThrow(new FolderNotFoundException())
+        .when(adaptor)
+        .linkFolderItem(any(), anyString(), anyString());
+    assertThrows(FolderNotFoundException.class, () -> resource.linkFolderItem(req));
+  }
+
+  @Test
+  void linkFolderItem_propagatesConflict() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/src/item", "/Assets/dst");
+    doThrow(new WebApplicationException("linked", jakarta.ws.rs.core.Response.Status.CONFLICT))
+        .when(adaptor)
+        .linkFolderItem(any(), anyString(), anyString());
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.linkFolderItem(req));
+    assertEquals(
+        jakarta.ws.rs.core.Response.Status.CONFLICT.getStatusCode(),
+        thrown.getResponse().getStatus());
+  }
+
+  @Test
+  void unlinkFolderItem_callsAdaptor() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/src/item", "/Assets/src");
+    Status result = resource.unlinkFolderItem(req);
+    assertEquals("Unlinked OK", result.getMessage());
+    verify(adaptor).unlinkFolderItem(uriInfo.getBaseUri(), "/Assets/src/item", "/Assets/src");
+  }
+
+  @Test
+  void unlinkFolderItem_blankFolderIsBadRequest() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/src/item", "");
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.unlinkFolderItem(req));
+    assertEquals(
+        jakarta.ws.rs.core.Response.Status.BAD_REQUEST.getStatusCode(),
+        thrown.getResponse().getStatus());
+    verify(adaptor, never()).unlinkFolderItem(any(), anyString(), anyString());
+  }
+
+  @Test
+  void unlinkFolderItem_mapsFolderNotFound() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/missing", "/Assets/src");
+    doThrow(new FolderNotFoundException())
+        .when(adaptor)
+        .unlinkFolderItem(any(), anyString(), anyString());
+    assertThrows(FolderNotFoundException.class, () -> resource.unlinkFolderItem(req));
+  }
+
+  @Test
+  void unlinkFolderItem_propagatesLastFolderConflict() throws Exception {
+    MoveFolderItem req = new MoveFolderItem("/Assets/only/item", "/Assets/only");
+    doThrow(
+            new WebApplicationException(
+                "last folder", jakarta.ws.rs.core.Response.Status.CONFLICT))
+        .when(adaptor)
+        .unlinkFolderItem(any(), anyString(), anyString());
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.unlinkFolderItem(req));
+    assertEquals(
+        jakarta.ws.rs.core.Response.Status.CONFLICT.getStatusCode(),
+        thrown.getResponse().getStatus());
+  }
+
+  @Test
   void renameFolderItem_callsAdaptor() throws Exception {
     RenameFolderItemRequest req =
         new RenameFolderItemRequest("/Assets/src/item", "new-name");

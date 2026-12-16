@@ -25,9 +25,11 @@ import {
   foldersDeleteItemUrl,
   foldersRestoreItemUrl,
   foldersPurgeItemUrl,
+  linkFolderItem,
   purgeRecycledItem,
   restoreRecycledItem,
   emptyRecycleBin,
+  unlinkFolderItem,
   wrapDeleteFolderCriteria,
   folderDeleteGuid,
   encodePath,
@@ -396,6 +398,31 @@ describe("pathmanagement URL shape (no double-slash)", () => {
     expect(cap.lastUrl()).toContain("/rest/folders/recycle/1-101-9");
     expect(cap.lastUrl()).not.toContain("/recycle/empty");
     expect(foldersPurgeItemUrl("1-101-9")).toContain("/folders/recycle/1-101-9");
+  });
+
+  it("linkFolderItem POSTs MoveFolderItem wrap to folders/link/item (#8205)", async () => {
+    const cap = mockJson({ Status: { statusCode: 200, message: "Linked OK" } });
+    await linkFolderItem({ sourcePath: "/Sites/Foo/p-1", targetPath: "/Assets/dst" });
+    expect(cap.lastUrl()).toContain("/rest/folders/link/item");
+    expect(cap.lastUrl()).not.toContain("/folders/copy/item");
+    expect(cap.lastBody()).toEqual({
+      MoveFolderItem: {
+        itemPath: "/Sites/Foo/p-1",
+        targetFolderPath: "/Assets/dst",
+      },
+    });
+  });
+
+  it("unlinkFolderItem POSTs MoveFolderItem wrap to folders/unlink/item (#8205)", async () => {
+    const cap = mockJson({ Status: { statusCode: 200, message: "Unlinked OK" } });
+    await unlinkFolderItem({ sourcePath: "/Assets/src/p-1", targetPath: "/Assets/src" });
+    expect(cap.lastUrl()).toContain("/rest/folders/unlink/item");
+    expect(cap.lastBody()).toEqual({
+      MoveFolderItem: {
+        itemPath: "/Assets/src/p-1",
+        targetFolderPath: "/Assets/src",
+      },
+    });
   });
 
   it("deleteFolderItem DELETEs public REST folders/item path (#4602)", async () => {

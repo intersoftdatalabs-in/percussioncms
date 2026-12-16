@@ -97,7 +97,7 @@ final class PSPublishingJobFailureSupport {
     try {
       publisherService.recordPublishingFailureMessage(jobId, taskMessage.trim());
     } catch (RuntimeException e) {
-      log.debug("Unable to record task failure message for publishing job {}", jobId, e);
+      log.warn("Unable to record task failure message for publishing job {}", jobId, e);
     }
   }
 

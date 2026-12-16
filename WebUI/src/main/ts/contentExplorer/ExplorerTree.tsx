@@ -66,6 +66,12 @@ import {
 export interface ExplorerTreeProps {
   /** Roots to display (defaults to product root, fetched on first expand). */
   initialPath?: string;
+  /**
+   * Host root scoping (#8340). When supplied, top-level children outside
+   * any allowed CMS root path are hidden (e.g. picker {@code roots="sites"}
+   * or a multi-root set). Descendants stay under their allowed root.
+   */
+  rootPaths?: readonly string[];
   /** Currently selected folder path (controlled). */
   selectedPath: string | null;
   /** Fires when the user activates a folder row. */
@@ -450,6 +456,7 @@ export function collectVisibleExplorerTreeKeys(
   rootChildren: PSPathItem[],
   expanded: Record<string, boolean>,
   nodes: Record<string, NodeState>,
+  rootPaths?: readonly string[],
 ): string[] {
   const out: string[] = [];
   const visit = (folder: PSPathItem): void => {
@@ -465,13 +472,17 @@ export function collectVisibleExplorerTreeKeys(
       nodes[pathKey] ??
       nodes[lookupNodeKey(nodes, folder.path) ?? ""] ??
       EMPTY_STATE;
-    for (const child of state.children.filter((candidate) =>
-      isSafeExplorerTreeChild(folder.path, folder.folderPath, candidate.path),
+    for (const child of state.children.filter(
+      (candidate) =>
+        isSafeExplorerTreeChild(folder.path, folder.folderPath, candidate.path) &&
+        explorerChildAllowedByRoots(candidate, rootPaths),
     )) {
       visit(child);
     }
   };
-  for (const child of rootChildren) {
+  for (const child of rootChildren.filter((candidate) =>
+    explorerChildAllowedByRoots(candidate, rootPaths),
+  )) {
     visit(child);
   }
   return out;
@@ -806,6 +817,8 @@ export interface ExplorerTreeNodeViewProps {
   depth: number;
   expanded: Record<string, boolean>;
   nodes: Record<string, NodeState>;
+  /** Optional host root scoping (#8340), threaded through recursion. */
+  rootPaths?: readonly string[];
   selectedPath: string | null;
   onSelectFolder: (path: string, folder: PSPathItem) => void;
   onToggle: (path: string, folder: PSPathItem) => void;
@@ -1114,6 +1127,8 @@ export interface ExplorerTreeNodeChildrenProps {
   depth: number;
   expanded: Record<string, boolean>;
   nodes: Record<string, NodeState>;
+  /** Optional host root scoping (#8340), threaded through recursion. */
+  rootPaths?: readonly string[];
   selectedPath: string | null;
   onSelectFolder: (path: string, folder: PSPathItem) => void;
   onToggle: (path: string, folder: PSPathItem) => void;
@@ -1151,6 +1166,7 @@ export function ExplorerTreeNodeChildren({
   depth,
   expanded,
   nodes,
+  rootPaths,
   selectedPath,
   onSelectFolder,
   onToggle,
@@ -1165,8 +1181,10 @@ export function ExplorerTreeNodeChildren({
   // Guard against self-path or ancestor cycles from a bad API payload
   // (would recurse forever in render). Accept name vs FOLDER_ROOT
   // prefix mismatch on sample sites (#3001 / #3326).
-  const visibleChildren = state.children.filter((child) =>
-    isSafeExplorerTreeChild(path, folder.folderPath, child.path),
+  const visibleChildren = state.children.filter(
+    (child) =>
+      isSafeExplorerTreeChild(path, folder.folderPath, child.path) &&
+      explorerChildAllowedByRoots(child, rootPaths),
   );
   return (
     <>
@@ -1177,6 +1195,7 @@ export function ExplorerTreeNodeChildren({
           depth={depth + 1}
           expanded={expanded}
           nodes={nodes}
+          rootPaths={rootPaths}
           selectedPath={selectedPath}
           onSelectFolder={onSelectFolder}
           onToggle={onToggle}
@@ -1212,6 +1231,7 @@ export function ExplorerTreeNodeView({
   depth,
   expanded,
   nodes,
+  rootPaths,
   selectedPath,
   onSelectFolder,
   onToggle,
@@ -1345,6 +1365,7 @@ export function ExplorerTreeNodeView({
           depth={depth}
           expanded={expanded}
           nodes={nodes}
+          rootPaths={rootPaths}
           selectedPath={selectedPath}
           onSelectFolder={onSelectFolder}
           onToggle={onToggle}
@@ -1550,8 +1571,60 @@ function moveExplorerTreeFocus(
   return true;
 }
 
+function explorerPathMatchesRoot(
+  path: string | null | undefined,
+  root: string,
+): boolean {
+  const normalizedPath = normalizeExplorerTreePathKey(path);
+  const normalizedRoot = normalizeExplorerTreePathKey(root);
+  if (normalizedRoot === "/") {
+    return true;
+  }
+  if (
+    normalizedPath === normalizedRoot ||
+    normalizedPath.startsWith(`${normalizedRoot}/`)
+  ) {
+    return true;
+  }
+  // Ancestor container of a configured root stays visible so a nested
+  // multi-root (e.g. /Sites/SiteA + /Assets/Images) can drill down to it.
+  if (normalizedRoot.startsWith(`${normalizedPath}/`)) {
+    return true;
+  }
+  // CM1 Assets root maps onto the repository //Folders/$System$/Assets folder.
+  if (
+    normalizedRoot === "/Assets" ||
+    normalizedRoot.startsWith("/Assets/")
+  ) {
+    const repo =
+      "/Folders/$System$/Assets" + normalizedRoot.slice("/Assets".length);
+    if (
+      normalizedPath === repo ||
+      normalizedPath.startsWith(`${repo}/`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function explorerChildAllowedByRoots(
+  child: Pick<PSPathItem, "path" | "folderPath">,
+  rootPaths: readonly string[] | undefined,
+): boolean {
+  if (!rootPaths || rootPaths.length === 0) {
+    return true;
+  }
+  return rootPaths.some(
+    (root) =>
+      explorerPathMatchesRoot(child.path, root) ||
+      explorerPathMatchesRoot(child.folderPath, root),
+  );
+}
+
 export function ExplorerTree({
   initialPath = "/",
+  rootPaths,
   selectedPath,
   onSelectFolder,
   onActivate,
@@ -1903,6 +1976,15 @@ export function ExplorerTree({
     [nodes, rootState.error],
   );
 
+  const visibleRootChildren = useMemo(() => {
+    if (!rootPaths || rootPaths.length === 0) {
+      return rootState.children;
+    }
+    return rootState.children.filter((child) =>
+      explorerChildAllowedByRoots(child, rootPaths),
+    );
+  }, [rootState.children, rootPaths]);
+
   /**
    * Effective roving tab stop (#7035, #7045 review): resolved against the
    * rendered rows so the tree always keeps exactly one tab stop. The last
@@ -1915,8 +1997,13 @@ export function ExplorerTree({
    */
   const visibleRowKeys = useMemo(
     () =>
-      collectVisibleExplorerTreeKeys(rootState.children, expanded, nodes),
-    [rootState.children, expanded, nodes],
+      collectVisibleExplorerTreeKeys(
+        visibleRootChildren,
+        expanded,
+        nodes,
+        rootPaths,
+      ),
+    [visibleRootChildren, expanded, nodes, rootPaths],
   );
   const tabStopKey = useMemo(() => {
     if (visibleRowKeys.length === 0) {
@@ -1960,7 +2047,7 @@ export function ExplorerTree({
     );
   }
 
-  if (rootState.loaded && rootState.children.length === 0) {
+  if (rootState.loaded && visibleRootChildren.length === 0) {
     return (
       <>
         <ExplorerTreeToolbar
@@ -1992,16 +2079,17 @@ export function ExplorerTree({
         onKeyDown={onTreeTypeAheadKeyDown}
       >
       <style>{TREE_ROW_FOCUS_CSS}</style>
-      {rootState.loading && rootState.children.length === 0 && (
+      {rootState.loading && visibleRootChildren.length === 0 && (
         <div style={emptyStateStyle}>{message(EXPLORER_MSG.TREE_LOADING)}</div>
       )}
-      {rootState.children.map((child) => (
+      {visibleRootChildren.map((child) => (
         <ExplorerTreeNodeView
           key={normalizeExplorerTreePathKey(child.path)}
           folder={child}
           depth={0}
           expanded={expanded}
           nodes={nodes}
+          rootPaths={rootPaths}
           selectedPath={selectedPath}
           onSelectFolder={handleSelectFolder}
           onToggle={toggle}

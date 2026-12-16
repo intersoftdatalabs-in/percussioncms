@@ -66,7 +66,7 @@ $after##
 
 #macro(children $childname $templatename $header $before $after $footer)##
 #set($childresults = $rx.asmhelper.assembleChildren($sys.assemblyItem,$sys.item,$childname,$templatename))##
-#if($childresults.size() > 0)##
+#if($childresults && $childresults.size() > 0)##
 $header##
 #foreach( $child in $childresults )##
 $before##
@@ -83,7 +83,7 @@ $footer##
 #if($sys.currentslot.slot)##
 #__addAaSlotImg($slotname)##
 #__startAaSlotDiv($slotname)##
-#if($sys.currentslot.relresults.size() > 0)##
+#if($sys.currentslot.relresults && $sys.currentslot.relresults.size() > 0)##
 $header##
 #end##
 #foreach($relresult in $sys.currentslot.relresults )##
@@ -95,7 +95,7 @@ $body##
 #__endAaSnippetDiv()##
 $after##
 #end##
-#if($sys.currentslot.relresults.size() > 0)##
+#if($sys.currentslot.relresults && $sys.currentslot.relresults.size() > 0)##
 $footer##
 #end##
 #__endAaSlotDiv()##
@@ -111,7 +111,7 @@ $footer##
 
 #macro(slot_page $slotname $header $before $after $footer $params $itemsPerPage $pageNumber)##
 #initslot_page($slotname $params $itemsPerPage $pageNumber)
-#if($sys.currentslot.slot && $sys.currentslot.relresults.size() > 0)
+#if($sys.currentslot.slot && $sys.currentslot.relresults && $sys.currentslot.relresults.size() > 0)
 $header
 #foreach($relresult in $sys.currentslot.relresults )
 $before
@@ -131,7 +131,7 @@ $footer
 #set($cloneditem = $sys.assemblyItem.clone())##
 $cloneditem.setNode($node)##
 #set($sys.currentslot.relresults = $rx.asmhelper.assemble($cloneditem,$sys.currentslot.slot,$completeparams))##
-#if($sys.currentslot.relresults.size() > 0)##
+#if($sys.currentslot.relresults && $sys.currentslot.relresults.size() > 0)##
 $header##
 #foreach( $relresult in $sys.currentslot.relresults )##
 $before##

@@ -856,8 +856,11 @@ public final class PSPipelineSqlPlanner {
               + firstToken(trimmed)
               + ")");
     }
-    // Reject obvious mutation keywords as whole words outside string literals
+    // Reject obvious mutation/DDL keywords as whole words outside string literals
     // (e.g. WHERE name = 'EXEC sp' must not false-positive on EXEC inside quotes).
+    // INTO is included because SELECT ... INTO creates a table (T-SQL/Postgres) or
+    // writes a server file (MySQL OUTFILE/DUMPFILE) even though the statement starts
+    // with SELECT, which breaks the read-only single-SELECT contract.
     String upperOutsideLiterals = stripSqlStringLiterals(trimmed).toUpperCase(Locale.ROOT);
     if (containsWord(upperOutsideLiterals, "INSERT")
         || containsWord(upperOutsideLiterals, "UPDATE")
@@ -868,7 +871,8 @@ public final class PSPipelineSqlPlanner {
         || containsWord(upperOutsideLiterals, "MERGE")
         || containsWord(upperOutsideLiterals, "EXEC")
         || containsWord(upperOutsideLiterals, "EXECUTE")
-        || containsWord(upperOutsideLiterals, "CALL")) {
+        || containsWord(upperOutsideLiterals, "CALL")
+        || containsWord(upperOutsideLiterals, "INTO")) {
       throw new PSPipelineIrException("Native SQL escape hatch rejected unsafe keyword in statement");
     }
     return trimmed;

@@ -16,7 +16,6 @@
 <script src="../services/PercItemPublisherService.js"></script>
 <script src="../services/PercCompareService.js"></script>
 <script src="../plugins/PercImportProgressDialog.js"></script>
-<script src="../plugins/perc_newsitedialog.js"></script>
 <script src="../plugins/iframednd.js"></script>
 <script src="../plugins/perc_page_manager.js"></script>
 <script src="../plugins/perc_path_manager.js"></script>

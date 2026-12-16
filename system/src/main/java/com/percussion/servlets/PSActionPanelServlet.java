@@ -17,12 +17,8 @@
 package com.percussion.servlets;
 
 import com.percussion.cms.objectstore.PSComponentSummary;
-import com.percussion.cms.objectstore.PSInvalidContentTypeException;
-import com.percussion.cms.objectstore.server.PSItemDefManager;
 import com.percussion.server.PSServer;
-import com.percussion.services.assembly.IPSAssemblyTemplate;
 import com.percussion.services.catalog.PSTypeEnum;
-import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.legacy.IPSCmsObjectMgr;
 import com.percussion.services.legacy.PSCmsObjectMgrLocator;
@@ -31,12 +27,9 @@ import com.percussion.services.security.PSRoleMgrLocator;
 import com.percussion.services.security.PSServiceSecurityException;
 import com.percussion.services.security.data.PSBackEndRole;
 import com.percussion.services.security.data.PSCommunity;
+import com.percussion.services.utils.jspel.PSActionPageSupport;
 import com.percussion.services.utils.jspel.PSItemUtilities;
 import com.percussion.utils.guid.IPSGuid;
-import com.percussion.webservices.assembly.IPSAssemblyWs;
-import com.percussion.webservices.assembly.PSAssemblyWsLocator;
-import com.percussion.webservices.assembly.data.PSAssemblyTemplateWs;
-import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -44,9 +37,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.net.URLEncoder;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Properties;
 import org.apache.commons.collections.MultiMap;
@@ -83,23 +74,26 @@ public class PSActionPanelServlet extends HttpServlet {
     String folderid = request.getParameter("sys_folderid");
     String siteid = request.getParameter("sys_siteid");
 
-    if (!StringUtils.isEmpty(contentid) && !StringUtils.isNumeric(contentid))
-      throw new IllegalArgumentException();
+    if (StringUtils.isEmpty(contentid) || !StringUtils.isNumeric(contentid))
+      throw new IllegalArgumentException("sys_contentid is required and must be numeric");
 
-    if (!StringUtils.isEmpty(contentid) && !StringUtils.isNumeric(folderid))
-      throw new IllegalArgumentException();
+    if (StringUtils.isNotEmpty(folderid) && !StringUtils.isNumeric(folderid))
+      throw new IllegalArgumentException("sys_folderid must be numeric");
 
-    if (!StringUtils.isEmpty(contentid) && !StringUtils.isNumeric(siteid))
-      throw new IllegalArgumentException();
+    if (StringUtils.isNotEmpty(siteid) && !StringUtils.isNumeric(siteid))
+      throw new IllegalArgumentException("sys_siteid must be numeric");
 
     TargetType targetType = getDispatchTargetType();
-    String url = getTargetUrl(targetType, contentid);
     int cid = Integer.parseInt(contentid);
+    String contextPath = request.getContextPath();
+    String returnUrl =
+        request.getRequestURI()
+            + (request.getQueryString() == null ? "" : "?" + request.getQueryString());
 
     MultiMap siteinfo = PSItemUtilities.getItemSiteInfo(cid);
     boolean showpanel = false;
     Integer fid = StringUtils.isNotBlank(folderid) ? Integer.valueOf(folderid) : null;
-    Long sid = StringUtils.isNotBlank(siteid) ? new Long(siteid) : null;
+    Long sid = StringUtils.isNotBlank(siteid) ? Long.valueOf(siteid) : null;
 
     if (fid != null) {
       session.setAttribute(RXAP + contentid + "_folderid", fid);
@@ -110,7 +104,9 @@ public class PSActionPanelServlet extends HttpServlet {
 
     IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
     PSComponentSummary sum = cms.loadComponentSummary(cid);
-
+    if (sum == null) {
+      throw new IllegalArgumentException("Content id " + cid + " references no content item");
+    }
     // Check access
     boolean accessible = false;
     IPSBackEndRoleMgr rmgr = PSRoleMgrLocator.getBackEndRoleManager();
@@ -130,9 +126,10 @@ public class PSActionPanelServlet extends HttpServlet {
     }
 
     if (!accessible) {
-      request.setAttribute("title", sum.getName());
-      RequestDispatcher disp = request.getRequestDispatcher("/ui/actionpage/noaccess.jsp");
-      disp.forward(request, response);
+      redirect(
+          response,
+          buildActionPageSpaUrl(
+              contextPath, cid, null, null, false, true, sum.getName(), returnUrl));
       return;
     }
 
@@ -164,184 +161,97 @@ public class PSActionPanelServlet extends HttpServlet {
       }
     }
 
-    if (fid != null) {
-      url += "&sys_folderid=" + fid;
-    }
-    if (sid != null) {
-      url += "&sys_siteid=" + sid;
-    }
-
-    request.setAttribute("title", title);
-    StringBuffer requrl = request.getRequestURL();
-    requrl.append("?");
-    requrl.append(request.getQueryString());
-    String redirect = URLEncoder.encode(requrl.toString(), "UTF-8");
-    request.setAttribute("sys_redirecturl", redirect);
-
     if (showpanel) {
       if (targetType == TargetType.ACTIVE_ASSEMBLY && sid != null && fid != null) {
-        IPSGuid tguid = calculateDefaultTemplate(sum.getContentTypeId(), sid);
-        if (tguid != null) {
-          url += "&sys_variantid=" + tguid.getUUID();
-          response.sendRedirect(response.encodeRedirectURL(url));
+        Long templateId =
+            PSActionPageSupport.findDefaultTemplateId(sum.getContentTypeId(), sid);
+        if (templateId != null) {
+          redirect(response, buildAssemblySpaUrl(contextPath, cid, templateId));
           return;
         }
         // fall thru to default page if template can't be found
       }
 
-      request.setAttribute("url", url);
-      RequestDispatcher disp = request.getRequestDispatcher("/ui/actionpage/panel.jsp");
-      disp.forward(request, response);
+      redirect(
+          response,
+          buildActionPageSpaUrl(
+              contextPath, cid, fid, sid, false, false, title, returnUrl));
     } else {
-      request.setAttribute("siteinfo", siteinfo);
-      RequestDispatcher disp = request.getRequestDispatcher("/ui/actionpage/choose.jsp");
-      disp.forward(request, response);
+      redirect(
+          response,
+          buildActionPageSpaUrl(
+              contextPath, cid, null, null, true, false, title, returnUrl));
     }
   }
 
   /**
-   * Filters the templates associated with the site and then looks for a template whose <code>
-   * PublishWhen</code> is <code>Default</code>. If there isn't one, take the first <code>Always
-   * </code> template in ascending alpha order by name. If there isn't one, take the first <code>
-   * Page</code> in ascending alpha order by name. If there isn't one, take the first <code>Snippet
-   * </code> in ascending alpha order by name.
+   * Query-contract URL for the React Action Page. The SPA rewrites {@code entry=actionpage} to
+   * {@code /cm/app/actionpage} while the servlet keeps serving {@code /ui/actionpage/panel} for
+   * bookmarks and legacy linkback redirects.
    *
-   * @param ctypeId Assumed to be a valid content type UUID.
-   * @param siteId Assumed to be a valid site id.
-   * @return The id of the template to use, or <code>null</code> if a template cannot be found.
+   * @param contextPath webapp context path, may be empty
+   * @param contentId content item id
+   * @param folderId resolved folder id, or {@code null}
+   * @param siteId resolved site id, or {@code null}
+   * @param choose when {@code true} the React page renders the multi-folder chooser
+   * @param noAccess when {@code true} the React page renders the no-access state
+   * @param title item title, may be blank
+   * @param returnUrl original request URL, may be blank
+   * @return context-relative SPA URL, never blank
    */
-  private IPSGuid calculateDefaultTemplate(long ctypeId, long siteId) {
-    IPSAssemblyWs mgr = PSAssemblyWsLocator.getAssemblyWebservice();
-    IPSGuid tguid = null;
-    try {
-      String ctypeName = PSItemDefManager.getInstance().contentTypeIdToName(ctypeId);
-      List<PSAssemblyTemplateWs> templates = mgr.loadAssemblyTemplates(null, ctypeName);
-      List<PSAssemblyTemplateWs> siteTemplates = new ArrayList<>();
-      IPSGuid siteGuid = PSGuidManagerLocator.getGuidMgr().makeGuid(siteId, PSTypeEnum.SITE);
-      // Filter the templates by site first
-      for (PSAssemblyTemplateWs t : templates) {
-        if (t.getSites().containsKey(siteGuid)) {
-          siteTemplates.add(t);
-        }
-      }
-      if (siteTemplates.isEmpty()) {
-        return null;
-      }
-      for (PSAssemblyTemplateWs t : siteTemplates) {
-        if (t.getTemplate().getPublishWhen() == IPSAssemblyTemplate.PublishWhen.Default) {
-          tguid = t.getTemplate().getGUID();
-          break;
-        }
-      }
-      if (tguid == null) {
-        tguid =
-            findTemplate(
-                siteTemplates,
-                new Filter() {
-                  @Override
-                  public boolean accept(IPSAssemblyTemplate t) {
-                    return t.getPublishWhen() == IPSAssemblyTemplate.PublishWhen.Always;
-                  }
-                });
-      }
-      if (tguid == null) {
-        tguid =
-            findTemplate(
-                siteTemplates,
-                new Filter() {
-                  @Override
-                  public boolean accept(IPSAssemblyTemplate t) {
-                    return t.getOutputFormat() == IPSAssemblyTemplate.OutputFormat.Page;
-                  }
-                });
-      }
-      if (tguid == null) {
-        tguid =
-            findTemplate(
-                siteTemplates,
-                new Filter() {
-                  @Override
-                  public boolean accept(IPSAssemblyTemplate t) {
-                    return t.getOutputFormat() == IPSAssemblyTemplate.OutputFormat.Snippet;
-                  }
-                });
-      }
-    } catch (PSInvalidContentTypeException e) {
-      // ignore
+  static String buildActionPageSpaUrl(
+      String contextPath,
+      int contentId,
+      Integer folderId,
+      Long siteId,
+      boolean choose,
+      boolean noAccess,
+      String title,
+      String returnUrl) {
+    StringBuilder url = new StringBuilder(contextPath == null ? "" : contextPath);
+    url.append("/cm/app/spa.jsp?entry=actionpage&contentId=").append(contentId);
+    if (folderId != null) {
+      url.append("&folderId=").append(folderId);
     }
-    return tguid;
-  }
-
-  /**
-   * For each template, calls the {@link Filter#accept(IPSAssemblyTemplate) accept} method and for
-   * all those that match, put them in a list. When done, sort the list and return the first entry
-   * in the list.
-   *
-   * @param templates Assumed not <code>null</code>.
-   * @param filter Assumed not <code>null</code>.
-   * @return The guid from one of the supplied templates, or <code>null</code> if none of them match
-   *     the supplied filter.
-   */
-  private IPSGuid findTemplate(List<PSAssemblyTemplateWs> templates, Filter filter) {
-    List<IPSAssemblyTemplate> possibilities = new ArrayList<>();
-    for (PSAssemblyTemplateWs t : templates) {
-      if (filter.accept(t.getTemplate())) {
-        possibilities.add(t.getTemplate());
-      }
+    if (siteId != null) {
+      url.append("&siteId=").append(siteId);
     }
-    sort(possibilities);
-    IPSGuid tguid = null;
-    if (!possibilities.isEmpty()) {
-      tguid = possibilities.get(0).getGUID();
+    if (choose) {
+      url.append("&choose=true");
     }
-    return tguid;
-  }
-
-  private abstract class Filter {
-    public abstract boolean accept(IPSAssemblyTemplate t);
-  }
-
-  /**
-   * Order by name, ascending alpha, case-insensitive.
-   *
-   * @param templates Assumed not <code>null</code>. May be empty.
-   */
-  private void sort(List<IPSAssemblyTemplate> templates) {
-    Collections.sort(
-        templates,
-        new Comparator<IPSAssemblyTemplate>() {
-          public int compare(IPSAssemblyTemplate t1, IPSAssemblyTemplate t2) {
-            return t1.getName().compareToIgnoreCase(t2.getName());
-          }
-        });
-  }
-
-  /**
-   * Builds the target URL based on the supplied type. This is determined by reading a server
-   * property.
-   *
-   * @param targetType Assumed not <code>null</code>.
-   * @param contentid Used as the value of the sys_contentid param in the generated url. Assumed not
-   *     <code>null</code>.
-   * @return A fully qualified string of the form
-   *     <pre>
-   *   /Rhythmyx/path?[optional params&amp;]sys_contentid=<code>contentid</code>
-   * </pre>
-   */
-  private String getTargetUrl(TargetType targetType, String contentid) {
-    StringBuilder url = new StringBuilder();
-    url.append("/Rhythmyx/");
-    if (targetType == TargetType.ACTIVE_ASSEMBLY) {
-      url.append("assembler/render?sys_authtype=0&sys_command=editrc&sys_context=0");
-    } else url.append("sys_ActionPage/Entries.html");
-
-    if (!url.toString().contains("?")) url.append("?");
-    else {
-      if (url.charAt(url.length() - 1) != '&') url.append('&');
+    if (noAccess) {
+      url.append("&noAccess=true");
     }
-    url.append("sys_contentid=");
-    url.append(contentid);
+    if (StringUtils.isNotBlank(title)) {
+      url.append("&title=").append(encode(title));
+    }
+    if (StringUtils.isNotBlank(returnUrl)) {
+      url.append("&returnUrl=").append(encode(returnUrl));
+    }
     return url.toString();
+  }
+
+  /**
+   * Query-contract URL for the chrome-less React Active Assembly window.
+   *
+   * @param contextPath webapp context path, may be empty
+   * @param contentId content item id
+   * @param templateId resolved assembly template (variant) id
+   * @return context-relative SPA URL, never blank
+   */
+  static String buildAssemblySpaUrl(String contextPath, int contentId, long templateId) {
+    StringBuilder url = new StringBuilder(contextPath == null ? "" : contextPath);
+    url.append("/cm/app/spa.jsp?entry=assembly&contentId=").append(contentId);
+    url.append("&templateId=").append(templateId);
+    return url.toString();
+  }
+
+  private static String encode(String value) {
+    return URLEncoder.encode(value, StandardCharsets.UTF_8);
+  }
+
+  private static void redirect(HttpServletResponse response, String url) throws IOException {
+    response.sendRedirect(response.encodeRedirectURL(url));
   }
 
   /**

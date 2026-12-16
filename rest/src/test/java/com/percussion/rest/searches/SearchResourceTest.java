@@ -254,6 +254,8 @@ public class SearchResourceTest {
               SearchDef saved = new SearchDef();
               saved.setName(body.getName());
               saved.setId(1014);
+              // The adaptor echo carries the criteria it persisted (#8263).
+              saved.setFields(body.getFields());
               catalog.put(body.getName().toLowerCase(Locale.ROOT), saved);
               return saved;
             });
@@ -271,11 +273,22 @@ public class SearchResourceTest {
               return key != null && catalog.remove(key.toLowerCase(Locale.ROOT)) != null;
             });
 
+    SearchFieldSummary row = new SearchFieldSummary();
+    row.setFieldName("sys_title");
+    row.setOperator("like");
+    row.setFieldValue("qa");
+    row.setPosition(0);
     SearchDef body = new SearchDef();
     body.setName("qa4081restprobe");
+    body.setFields(List.of(row));
     SearchDef created = resource.createSearch(body);
     assertEquals("qa4081restprobe", created.getName());
-    assertEquals("qa4081restprobe", resource.getSearch("qa4081restprobe").getName());
+    assertEquals(1, created.getFields().size());
+    assertEquals("sys_title", created.getFields().get(0).getFieldName());
+    SearchDef fetched = resource.getSearch("qa4081restprobe");
+    assertEquals("qa4081restprobe", fetched.getName());
+    assertEquals(1, fetched.getFields().size());
+    assertEquals("sys_title", fetched.getFields().get(0).getFieldName());
     assertEquals(1, resource.listSearches(false).size());
     assertEquals("qa4081restprobe", resource.listSearches(false).get(0).getName());
 

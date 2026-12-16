@@ -125,4 +125,35 @@ public class TemplateDetailSerialDeserialTest {
     assertEquals("percPage", back.getAssociatedContentTypes().get(0).getName());
     assertEquals(311, back.getAssociatedContentTypes().get(0).getGuid().getUuid());
   }
+
+  @Test
+  public void assemblyPublishingPropertiesAndGlobalTemplateRoundTrip() {
+    TemplateDetail d = new TemplateDetail();
+    d.setName("perc.page");
+    d.setTemplateType("Local");
+    d.setOutputFormat("Page");
+    d.setAaType("AutoIndex");
+    d.setPublishWhen("Always");
+    d.setGlobalTemplateUsage("Defined");
+    d.setCharset("UTF-8");
+    d.setLocationPrefix("/prefix/");
+    d.setLocationSuffix(".html");
+    com.percussion.rest.Guid gt = new com.percussion.rest.Guid();
+    gt.setStringValue("0-4-42");
+    gt.setUuid(42);
+    d.setGlobalTemplate(gt);
+
+    String json = mapper.writeValueAsString(d);
+    assertTrue(json.contains("\"globalTemplate\""), json);
+    TemplateDetail back = mapper.readValue(json, TemplateDetail.class);
+    assertEquals("Local", back.getTemplateType());
+    assertEquals("Page", back.getOutputFormat());
+    assertEquals("AutoIndex", back.getAaType());
+    assertEquals("Always", back.getPublishWhen());
+    assertEquals("Defined", back.getGlobalTemplateUsage());
+    assertEquals("UTF-8", back.getCharset());
+    assertEquals("/prefix/", back.getLocationPrefix());
+    assertEquals(".html", back.getLocationSuffix());
+    assertEquals("0-4-42", back.getGlobalTemplate().getStringValue());
+  }
 }

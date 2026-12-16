@@ -1307,6 +1307,100 @@ describe("PipelineDetailPanel", () => {
     expect(putSqlBackendTank).not.toHaveBeenCalled();
   });
 
+  it("clears a lingering SQL tank error banner when switching between existing resources (#8321)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: { backendTank: { present: true, adapterType: "SQL" } },
+        },
+        {
+          name: "other-resource",
+          kind: "QUERY",
+          stages: { backendTank: { present: true, adapterType: "SQL" } },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-tank")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-sql-tank-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-tank-error").textContent).toBe(
+        DEV_MSG.PIPE_SQL_TANK_TABLE_REQUIRED,
+      );
+    });
+
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-resource"), {
+      target: { value: "other-resource" },
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-pipe-sql-tank-error")).toBeNull();
+    });
+  });
+
+  it("keeps the SQL tank success notice on IR refresh but clears it when switching between existing resources (#8321)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockImplementation(async () => ({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: { backendTank: { present: true, adapterType: "SQL" } },
+        },
+        {
+          name: "other-resource",
+          kind: "QUERY",
+          stages: { backendTank: { present: true, adapterType: "SQL" } },
+        },
+      ],
+    }));
+    putSqlBackendTank.mockResolvedValue({
+      tables: [{ alias: "L", table: "PSX_ADMINLOOKUP" }],
+      joins: [],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-tank")).toBeTruthy();
+    });
+    const irCallsBeforeSave = getPipelineIr.mock.calls.length;
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-sql-table-alias-0"), {
+      target: { value: "L" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-sql-table-name-0"), {
+      target: { value: "PSX_ADMINLOOKUP" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-sql-tank-save"));
+    await waitFor(() => {
+      expect(putSqlBackendTank).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(getPipelineIr.mock.calls.length).toBeGreaterThan(irCallsBeforeSave);
+    });
+    // IR refresh for the same resource must not clear the success notice.
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-tank-notice").textContent).toBe(
+        DEV_MSG.PIPE_SQL_TANK_SAVED,
+      );
+    });
+
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-resource"), {
+      target: { value: "other-resource" },
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-pipe-sql-tank-notice")).toBeNull();
+    });
+  });
+
   it("sql tank hydrates tables and joins from the IR", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     getPipelineIr.mockResolvedValue({

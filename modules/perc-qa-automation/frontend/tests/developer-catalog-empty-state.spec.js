@@ -16,14 +16,16 @@
  */
 
 /**
- * Developer thin-read catalog empty states (#7346 / parent #1690).
+ * Developer thin-read catalog empty states (#7346 / parent #1690; template New
+ * template action added by #8345).
  *
  * Content-type / locale / role catalogs expose a named empty state with
  * actionable copy plus a create CTA hook where the panel supports creation;
- * the template catalog (no create action) keeps a neutral named empty
- * message with no dead button. The live cell always seeds these catalogs,
- * so the specs stub the list endpoints to `[]` and assert the UI branch —
- * no server writes happen (CTA clicks only open create chrome).
+ * the template catalog keeps its neutral named empty message and offers New
+ * template in the catalog header (opens the create wizard, #8345). The live
+ * cell always seeds these catalogs, so the specs stub the list endpoints to
+ * `[]` and assert the UI branch — no server writes happen (CTA clicks only
+ * open create chrome).
  *
  * Surface-filtered QA:
  * <pre>
@@ -210,7 +212,7 @@ test.describe("Developer catalog empty states (#7346)", () => {
     assertConsoleClean(pageErrors, consoleErrors);
   });
 
-  test("templates empty state stays neutral with no create button", async ({
+  test("templates empty state keeps the neutral message and New template opens the create wizard", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -225,7 +227,11 @@ test.describe("Developer catalog empty states (#7346)", () => {
     await expect(page.locator('[data-testid="developer-tpl-empty-new"]')).toHaveCount(
       0,
     );
-    await expect(page.locator('[data-testid="developer-tpl-new"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="developer-tpl-new"]')).toBeVisible();
+    await page.locator('[data-testid="developer-tpl-new"]').click();
+    await expect(page.locator('[data-testid="developer-tpl-create"]')).toBeVisible({
+      timeout: 20_000,
+    });
 
     assertConsoleClean(pageErrors, consoleErrors);
   });

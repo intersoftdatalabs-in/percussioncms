@@ -9,6 +9,7 @@ import { DeveloperShellProvider } from "../../../main/ts/developer/DeveloperShel
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as assemblyApi from "../../../main/ts/api/developer/assemblyApi";
 import { TemplatesPanel } from "../../../main/ts/developer/TemplatesPanel";
+import { TemplateCreatePanel } from "../../../main/ts/developer/TemplateCreatePanel";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { TemplateDetailPanel } from "../../../main/ts/developer/TemplateDetailPanel";
 
@@ -21,7 +22,14 @@ vi.mock("../../../main/ts/developer/TemplateDetailPanel", () => ({
   TemplateDetailPanel: vi.fn(),
 }));
 
+vi.mock("../../../main/ts/developer/TemplateCreatePanel", () => ({
+  TemplateCreatePanel: vi.fn(),
+}));
+
 const TemplateDetailPanelMock = TemplateDetailPanel as unknown as ReturnType<
+  typeof vi.fn
+>;
+const TemplateCreatePanelMock = TemplateCreatePanel as unknown as ReturnType<
   typeof vi.fn
 >;
 
@@ -46,6 +54,30 @@ describe("TemplatesPanel", () => {
             back
           </button>
           {props.idOrName}
+        </div>
+      ),
+    );
+    TemplateCreatePanelMock.mockReset();
+    TemplateCreatePanelMock.mockImplementation(
+      (props: {
+        onBack: () => void;
+        onCreated?: (detail: { name?: string }) => void;
+      }) => (
+        <div data-testid="developer-tpl-create">
+          <button
+            type="button"
+            data-testid="developer-tpl-create-back"
+            onClick={props.onBack}
+          >
+            back
+          </button>
+          <button
+            type="button"
+            data-testid="developer-tpl-create-done"
+            onClick={() => props.onCreated?.({ name: "new.tpl" })}
+          >
+            done
+          </button>
         </div>
       ),
     );
@@ -85,11 +117,26 @@ describe("TemplatesPanel", () => {
       expect(screen.getByTestId("developer-tpl-empty")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-tpl-import")).toBeTruthy();
-    // #7346: template catalog has no create action — neutral named copy, no dead button.
+    // #8345: the catalog now exposes New template, which opens the create wizard.
     expect(screen.getByTestId("developer-tpl-empty").textContent).toBe(DEV_MSG.TPL_EMPTY);
     expect(screen.queryByTestId("developer-tpl-empty-hint")).toBeNull();
     expect(screen.queryByTestId("developer-tpl-empty-new")).toBeNull();
-    expect(screen.queryByTestId("developer-tpl-new")).toBeNull();
+    expect(screen.getByTestId("developer-tpl-new")).toBeTruthy();
+  });
+
+  it("opens the create wizard from New template and the created detail on finish", async () => {
+    listTemplates.mockResolvedValue([]);
+    render(<TemplatesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-new")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-new"));
+    expect(screen.getByTestId("developer-tpl-create")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-tpl-create-done"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-detail")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-detail").textContent).toContain("new.tpl");
   });
 
   it("shows session-redirect message via panelErrMsg", async () => {
