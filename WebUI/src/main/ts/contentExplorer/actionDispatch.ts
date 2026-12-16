@@ -47,7 +47,7 @@ import {
   unapproveSelectedItemOnIncrementalQueue,
 } from "../api/contentExplorer/incrementalApproveApi";
 import { del, isApiError } from "../api/client";
-import { PATHS } from "../api/paths";
+import { PATHS, withCmsContextPrefix } from "../api/paths";
 import {
   linkFolderItem,
   unlinkFolderItem,
@@ -969,18 +969,7 @@ function resolvePreviewHref(previewUrl: string): string {
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
-  const path = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  if (typeof window === "undefined") {
-    return path;
-  }
-  const locPath = window.location?.pathname ?? "";
-  if (
-    (locPath === "/Rhythmyx" || locPath.startsWith("/Rhythmyx/")) &&
-    !path.startsWith("/Rhythmyx/")
-  ) {
-    return `/Rhythmyx${path}`;
-  }
-  return path;
+  return withCmsContextPrefix(trimmed.startsWith("/") ? trimmed : `/${trimmed}`);
 }
 
 /**
@@ -4126,7 +4115,14 @@ async function handleTemplatePreviewAction(action: MenuAction, ctx: ActionDispat
       return { kind: "rest", messageKey: EXPLORER_MSG.PREVIEW_UNAVAILABLE };
     }
     const fetchLoc = ctx.fetchPreview ?? fetchPreviewLocation;
-    const loc = await fetchLoc(contentId, templateId);
+    let loc: Awaited<ReturnType<typeof fetchPreviewLocation>>;
+    try {
+      loc = await fetchLoc(contentId, templateId);
+    } catch {
+      // A failed lookup (missing template, item not found, CXF 404) is a named
+      // product outcome, never the raw HTTP status in the Explorer view (#8363).
+      return { kind: "rest", messageKey: EXPLORER_MSG.PREVIEW_UNAVAILABLE };
+    }
     const href = resolvePreviewHref(loc.previewUrl);
     if (!href.toLowerCase().includes("/assembler/render")) {
       return { kind: "rest", messageKey: EXPLORER_MSG.PREVIEW_UNAVAILABLE };

@@ -99,6 +99,11 @@ http://cxf.apache.org/schemas/jaxrs.xsd">
             <ref bean="restRelationshipTypeResource" />
             <ref bean="restSharedFieldsResource" />
             <ref bean="restSlotsResource" />
+            <!-- #8363 Explorer/AA assembly preview location and slot relationships
+                 (missing → CXF 404 for /services/assembly/preview-location,
+                 flush-cache, nav-reset and /services/assembly/slot-relationships) -->
+            <ref bean="restAssemblyResource" />
+            <ref bean="restSlotRelationshipResource" />
             <ref bean="restSystemDefResource" />
             <ref bean="restJexlResource" />
             <ref bean="restLocationSchemeResource" />

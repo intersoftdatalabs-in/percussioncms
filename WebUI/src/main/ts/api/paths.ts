@@ -42,6 +42,12 @@ export function detectServicesRoot(): string {
  * served under {@code /Rhythmyx} (same contract as {@link detectServicesRoot}).
  * Other context paths are not rewritten. Do not wrap server-supplied asset
  * view URLs — those are already context-rooted or absolute.
+ *
+ * <p>The check is case-insensitive and the existing context segment is
+ * normalized to the browser's actual case. {@code PSServer.getRequestRoot()}
+ * lowercases the root when CMS URLs are case-insensitive, so a server-supplied
+ * {@code /rhythmyx/assembler/render…} must not become
+ * {@code /Rhythmyx/rhythmyx/assembler/render…} (a 404, #8363).</p>
  */
 export function withCmsContextPrefix(path: string): string {
   const trimmed = path.startsWith("/") ? path : `/${path}`;
@@ -49,13 +55,27 @@ export function withCmsContextPrefix(path: string): string {
     return trimmed;
   }
   const locPath = window.location?.pathname ?? "";
-  if (
-    (locPath === "/Rhythmyx" || locPath.startsWith("/Rhythmyx/")) &&
-    !trimmed.startsWith("/Rhythmyx/")
-  ) {
-    return `/Rhythmyx${trimmed}`;
+  const contextRoot = cmsContextRoot(locPath);
+  if (contextRoot == null) {
+    return trimmed;
   }
-  return trimmed;
+  const lowerRoot = contextRoot.toLowerCase();
+  if (trimmed.toLowerCase() === lowerRoot) {
+    return contextRoot;
+  }
+  if (trimmed.toLowerCase().startsWith(`${lowerRoot}/`)) {
+    return `${contextRoot}${trimmed.slice(contextRoot.length)}`;
+  }
+  return `${contextRoot}${trimmed}`;
+}
+
+/** Actual-case CMS context segment ({@code /Rhythmyx}) when the SPA runs under it. */
+function cmsContextRoot(locPath: string): string | null {
+  const segment = locPath.split("/")[1] ?? "";
+  if (segment.toLowerCase() !== "rhythmyx") {
+    return null;
+  }
+  return `/${segment}`;
 }
 
 /** Mutable so tests can override; initialized for the current page context. */
