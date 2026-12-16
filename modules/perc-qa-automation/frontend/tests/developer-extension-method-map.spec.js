@@ -179,9 +179,21 @@ test.describe("Developer extension method map (#4543)", () => {
       "productVersion",
     );
 
+    // Re-opened extension is read-only until Edit starts the lock-toolbar session.
+    const editBtn = page.locator('[data-testid="developer-ex-lock-edit"]');
+    await expect(editBtn).toBeEnabled({ timeout: 20_000 });
+    await editBtn.click();
+    await expect(page.locator('[data-testid="developer-ex-lock-icon"]')).toHaveAttribute(
+      "title",
+      /Locked by/i,
+      { timeout: 10_000 },
+    );
+
     await page.locator('[data-testid="developer-ex-method-remove-0"]').click();
     await expect(page.locator('[data-testid="developer-ex-methods-empty"]')).toBeVisible();
-    await page.locator('[data-testid="developer-ex-save"]').click();
+    const lockSaveBtn = page.locator('[data-testid="developer-ex-lock-save"]');
+    await expect(lockSaveBtn).toBeEnabled();
+    await lockSaveBtn.click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Clear methods failed: ${(await saveError.innerText()).trim()}`);
