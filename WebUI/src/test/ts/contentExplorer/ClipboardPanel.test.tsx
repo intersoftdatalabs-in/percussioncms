@@ -267,6 +267,52 @@ describe("ClipboardPanel", () => {
     expect(screen.getByTestId("clipboard-summary")).toBeTruthy();
   });
 
+  it("Paste as Link shares the clipboard without clearing it (#8205)", { timeout: CLIPBOARD_PANEL_TEST_TIMEOUT }, async () => {
+    const paste = vi.fn().mockResolvedValue(undefined);
+    const onClipboardChange = vi.fn();
+    const onPasteSettled = vi.fn();
+    render(
+      <ClipboardPanel
+        clipboard={makeCb([item("a")])}
+        onClipboardChange={onClipboardChange}
+        items={[]}
+        mode="copy"
+        onModeChange={() => {}}
+        target={{ path: "/Assets/Shared", accessLevel: "ADMIN" }}
+        paste={paste}
+        onPasteSettled={onPasteSettled}
+      />,
+    );
+    const link = screen.getByTestId("clipboard-paste-as-link") as HTMLButtonElement;
+    expect(link.disabled).toBe(false);
+    fireEvent.click(link);
+    await waitFor(() => {
+      expect(onPasteSettled).toHaveBeenCalledTimes(1);
+    },
+      { timeout: CLIPBOARD_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    const summary: ClipboardPasteSummary = onPasteSettled.mock.calls[0]?.[0];
+    expect(summary.operation).toBe("link");
+    expect(summary.results[0]?.ok).toBe(true);
+    // Linking never consumes the clipboard: the same items can be linked elsewhere.
+    expect(onClipboardChange).not.toHaveBeenCalled();
+  });
+
+  it("Paste as Link is disabled when the target is VIEW (#8205)", () => {
+    render(
+      <ClipboardPanel
+        clipboard={makeCb([item("a")])}
+        onClipboardChange={() => {}}
+        items={[]}
+        mode="copy"
+        onModeChange={() => {}}
+        target={{ path: "/Sites/Foo", accessLevel: "VIEW" }}
+      />,
+    );
+    const link = screen.getByTestId("clipboard-paste-as-link") as HTMLButtonElement;
+    expect(link.disabled).toBe(true);
+  });
+
   it("renders localized kind badges incl. generic items (#6581)", { timeout: CLIPBOARD_PANEL_TEST_TIMEOUT }, async () => {
     const rows: ClipboardItem[] = [
       { id: "p-1", path: "/Sites/Demo/Home", kind: "page", name: "Home" },

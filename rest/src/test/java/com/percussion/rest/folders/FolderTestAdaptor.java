@@ -99,6 +99,16 @@ public class FolderTestAdaptor implements IFolderAdaptor {
   }
 
   @Override
+  public void linkFolderItem(URI baseURI, String itemPath, String targetFolderPath) {
+    // No-op for test adaptor
+  }
+
+  @Override
+  public void unlinkFolderItem(URI baseURI, String itemPath, String folderPath) {
+    // No-op for test adaptor
+  }
+
+  @Override
   public String copyFolder(URI baseURI, String folderPath, String targetFolderPath) {
     // No-op for test adaptor: echo the source leaf as the created name.
     String path = String.valueOf(folderPath).replaceAll("/+$", "");

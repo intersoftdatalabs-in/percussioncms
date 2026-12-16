@@ -314,7 +314,7 @@ export interface ClipboardPasteResultItem {
 }
 
 export interface ClipboardPasteSummary {
-  operation: "copy" | "cut";
+  operation: "copy" | "cut" | "link";
   results: ClipboardPasteResultItem[];
 }
 

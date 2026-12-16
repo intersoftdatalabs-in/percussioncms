@@ -5432,10 +5432,14 @@ function ContentExplorerShellInner({
                   }
                 : undefined
             }
-            onPasteSettled={() => {
+            onPasteSettled={(summary) => {
               // After a fully successful paste the host should refresh the list.
               setListEpoch((n) => n + 1);
-              handleClearClipboard();
+              // Paste as Link never consumes the clipboard: the same items can
+              // be linked into further folders (#8205).
+              if (summary.operation !== "link") {
+                handleClearClipboard();
+              }
             }}
           />
         </section>
