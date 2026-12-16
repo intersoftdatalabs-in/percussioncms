@@ -135,19 +135,19 @@ ARGUMENTS_PLACEHOLDER = "$ARGUMENTS"
 PRIMARY_WORK_MODEL_ID = "subq-savant-1.4-free"
 FALLBACK_WORK_MODEL_ID = "subq-savant-1.4-free"
 DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
-MUSE_EMBER_MODEL_ID = "muse-ember-1.1-free"
-MUSE_SPARK_MODEL_ID = "muse-spark-1.3-contributor"
+MUSE_EMBER_MODEL_ID = "muse-ember-1.1"
 QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 
 # Free-model fallback chain for opencode-go review/orchestration agents
 # (operator direction 2026-12-16). Mirrors
 # `.opencode/plugins/night/index.ts` (`FREE_MODEL_FALLBACK_CHAIN`).
-# Order: Muse Ember -> SubQ Savant -> DeepSeek -> Muse Spark.
+# Order: SubQ Savant -> Muse Ember -> DeepSeek.
+# Verified 2026-12-16: muse-ember-1.1-free retired; muse-spark-1.3-contributor
+# deprecated (use muse-ember-1.1).
 FREE_MODEL_CHAIN_IDS: list[str] = [
-    MUSE_EMBER_MODEL_ID,
     FALLBACK_WORK_MODEL_ID,
+    MUSE_EMBER_MODEL_ID,
     DEEPSEEK_WORK_MODEL_ID,
-    MUSE_SPARK_MODEL_ID,
 ]
 
 # Chain-pinned orchestration agents (primary model is a chain entry).
@@ -176,7 +176,7 @@ def next_free_model(current_id: str, env: Optional[dict] = None) -> Optional[str
     """Next chain entry after current_id, or None when exhausted."""
     chain = free_model_chain(env)
     if current_id not in chain:
-        return chain[1] if len(chain) > 1 else None
+        return chain[0] if chain else None
     idx = chain.index(current_id)
     return chain[idx + 1] if idx + 1 < len(chain) else None
 
@@ -198,7 +198,7 @@ GOOGLE_PLAN_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = {
     "pr-follow-up": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
     "pr-cluster": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
     "erlang-fix": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
-    "triage": {"model": {"providerID": "opencode-go", "model": "muse-ember-1.1-free"}},
+    "triage": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
 }
 
 # Per-worktree Maven local repository segment (#6707). The layout mirrors

@@ -99,7 +99,8 @@ test("applyGooglePlanFallbacks switches google-ai-plan agents to subq savant / m
   })
   assert.deepEqual(store.get("triage")?.model, {
     providerID: "opencode-go",
-    id: "muse-ember-1.1-free",
+    id: "subq-savant-1.4-free",
+    variant: "high",
   })
   assert.deepEqual(store.get("pr-follow-up")?.model, { providerID: "anthropic", id: "claude-sonnet-5-5" })
   assert.ok("pr-cluster" in GOOGLE_PLAN_FALLBACK_MODELS)
@@ -165,15 +166,14 @@ test("writeCooldownMarker and readActiveCooldown honor expiry", async () => {
   }
 })
 
-test("free-model chain order is muse-ember -> subq -> deepseek -> muse-spark", () => {
+test("free-model chain order is subq -> muse-ember-1.1 -> deepseek", () => {
   assert.deepEqual(
     FREE_MODEL_FALLBACK_CHAIN.map((s) => s.id),
-    ["muse-ember-1.1-free", "subq-savant-1.4-free", "deepseek-v4.1-flash", "muse-spark-1.3-contributor"],
+    ["subq-savant-1.4-free", "muse-ember-1.1", "deepseek-v4.1-flash"],
   )
-  assert.equal(nextFreeModelSpec("muse-ember-1.1-free")?.id, "subq-savant-1.4-free")
-  assert.equal(nextFreeModelSpec("subq-savant-1.4-free")?.id, "deepseek-v4.1-flash")
-  assert.equal(nextFreeModelSpec("deepseek-v4.1-flash")?.id, "muse-spark-1.3-contributor")
-  assert.equal(nextFreeModelSpec("muse-spark-1.3-contributor"), undefined)
+  assert.equal(nextFreeModelSpec("subq-savant-1.4-free")?.id, "muse-ember-1.1")
+  assert.equal(nextFreeModelSpec("muse-ember-1.1")?.id, "deepseek-v4.1-flash")
+  assert.equal(nextFreeModelSpec("deepseek-v4.1-flash"), undefined)
   assert.equal(nextFreeModelSpec("unknown-slug")?.id, "subq-savant-1.4-free")
 })
 

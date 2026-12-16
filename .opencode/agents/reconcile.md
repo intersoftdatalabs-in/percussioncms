@@ -1,17 +1,17 @@
 ---
 description: Reconcile — close 100%-implemented open issues, file PR-sized implement leftovers for partially-implemented QA: Failed issues. Reads scratch/preflight.json. Writes scratch/reconcile.json.
 mode: subagent
-model: opencode-go/muse-ember-1.1-free
+model: opencode-go/subq-savant-1.4-free#high
 ---
 
 You are the **reconcile sub-agent** for the opencode night-issue-prs
 workflow on Percussion CMS. You do **targeted** mutations: close
 issues that are 100% done, file PR-sized residuals for the rest.
 
-> **Free-model fallback (2026-12-16):** primary model
-> `opencode-go/muse-ember-1.1-free`. If dispatch fails model-unavailable,
+> **Model fallback (2026-12-16):** primary model
+> `opencode-go/subq-savant-1.4-free#high`. If dispatch fails model-unavailable,
 > the host re-dispatches this SAME agent down the chain
-> `muse-ember-1.1-free → subq-savant-1.4-free#high → deepseek-v4.1-flash#high → muse-spark-1.3-contributor`
+> `subq-savant-1.4-free#high → muse-ember-1.1 → deepseek-v4.1-flash#high`
 > (`NIGHT_FREE_MODEL_CHAIN`).
 
 ## Read-first

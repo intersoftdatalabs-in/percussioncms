@@ -33,8 +33,7 @@ export const OPENCODE_GO_PROVIDER_ID = "opencode-go"
 export const PRIMARY_WORK_MODEL_ID = "subq-savant-1.4-free"
 export const FALLBACK_WORK_MODEL_ID = "subq-savant-1.4-free"
 export const DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
-export const MUSE_EMBER_MODEL_ID = "muse-ember-1.1-free"
-export const MUSE_SPARK_MODEL_ID = "muse-spark-1.3-contributor"
+export const MUSE_EMBER_MODEL_ID = "muse-ember-1.1"
 export const QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 export const DEFAULT_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000
 
@@ -58,7 +57,8 @@ export interface QuotaMarker {
  * provider is unavailable on the host. Editing phases fall back to SubQ Savant 1.4 Free;
  * the DeepSeek A/B seat (`work-deepseek`) falls back to the same DeepSeek model
  * so seat parity (and its `model:deepseek-v4.1-flash` label) survives a blanket
- * override; triage falls back to Muse Ember 1.1 Free.
+ * override; triage falls back to SubQ Savant 1.4 (muse-ember-1.1-free was
+ * retired 2026-12-16).
  */
 export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelSpec>> = {
   work: { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
@@ -67,22 +67,23 @@ export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelS
   "pr-follow-up": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
   "pr-cluster": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
   "erlang-fix": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
-  triage: { providerID: "opencode-go", id: "muse-ember-1.1-free" },
+  triage: { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
 }
 
 /**
  * Free-model fallback chain for `opencode-go` review/orchestration agents
- * (operator direction 2026-12-16 — a single unavailable free model must not
- * block the cycle). Order: Muse Ember → SubQ Savant → DeepSeek → Muse Spark.
- * SubQ and DeepSeek carry `high` variant; the Muse models run without one
- * (matching their agent frontmatter pins). Proven alive 2026-12-16: SubQ +
- * DeepSeek completed Work seats 1–6 while Muse Ember dispatch failed.
+ * (operator direction 2026-12-16 — a single unavailable model must not block
+ * the cycle). Order: SubQ Savant → Muse Ember → DeepSeek.
+ *
+ * Verified 2026-12-16: `muse-ember-1.1-free` is retired ("Model unavailable")
+ * and `muse-spark-1.3-contributor` is deprecated in favor of `muse-ember-1.1`;
+ * SubQ Savant, Muse Ember 1.1, and DeepSeek V4.1 Flash all dispatch.
+ * SubQ and DeepSeek carry `high` variant; Muse Ember runs without one.
  */
 export const FREE_MODEL_FALLBACK_CHAIN: readonly FallbackModelSpec[] = [
-  { providerID: OPENCODE_GO_PROVIDER_ID, id: MUSE_EMBER_MODEL_ID },
   { providerID: OPENCODE_GO_PROVIDER_ID, id: FALLBACK_WORK_MODEL_ID, variant: "high" },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: MUSE_EMBER_MODEL_ID },
   { providerID: OPENCODE_GO_PROVIDER_ID, id: DEEPSEEK_WORK_MODEL_ID, variant: "high" },
-  { providerID: OPENCODE_GO_PROVIDER_ID, id: MUSE_SPARK_MODEL_ID },
 ]
 
 /** Sub-agents whose primary model is a chain entry (orchestration/verify/review). */
@@ -199,7 +200,7 @@ export function isFreeModelUnavailableError(error: FreeModelErrorInput): boolean
 /** Next chain entry after `currentId`, or undefined when the chain is exhausted. */
 export function nextFreeModelSpec(currentId: string): FallbackModelSpec | undefined {
   const idx = FREE_MODEL_FALLBACK_CHAIN.findIndex((s) => s.id === currentId)
-  if (idx < 0) return FREE_MODEL_FALLBACK_CHAIN[1]
+  if (idx < 0) return FREE_MODEL_FALLBACK_CHAIN[0]
   return FREE_MODEL_FALLBACK_CHAIN[idx + 1]
 }
 

@@ -1340,28 +1340,27 @@ def test_build_env_sets_google_plan_primary_and_muse_fallback(tmp_path, monkeypa
     assert cfg["agents"]["work-deepseek"]["model"]["providerID"] == "opencode-go"
     assert cfg["agents"]["work-deepseek"]["model"]["model"] == "deepseek-v4.1-flash"
     assert cfg["agents"]["work-deepseek"]["model"]["variant"] == "high"
-    assert cfg["agents"]["triage"]["model"]["model"] == "muse-ember-1.1-free"
+    assert cfg["agents"]["triage"]["model"]["model"] == "subq-savant-1.4-free"
 
 
 def test_free_model_chain_helpers():
     mod = _load_module()
     assert mod.FREE_MODEL_CHAIN_IDS == [
-        "muse-ember-1.1-free",
         "subq-savant-1.4-free",
+        "muse-ember-1.1",
         "deepseek-v4.1-flash",
-        "muse-spark-1.3-contributor",
     ]
-    assert mod.next_free_model("muse-ember-1.1-free") == "subq-savant-1.4-free"
-    assert mod.next_free_model("deepseek-v4.1-flash") == "muse-spark-1.3-contributor"
-    assert mod.next_free_model("muse-spark-1.3-contributor") is None
+    assert mod.next_free_model("subq-savant-1.4-free") == "muse-ember-1.1"
+    assert mod.next_free_model("muse-ember-1.1") == "deepseek-v4.1-flash"
+    assert mod.next_free_model("deepseek-v4.1-flash") is None
     assert mod.next_free_model("unknown-slug") == "subq-savant-1.4-free"
     assert mod.free_model_chain({"NIGHT_FREE_MODEL_CHAIN": "a,b"}) == ["a", "b"]
     override = mod.free_model_config_override("subq-savant-1.4-free")
     assert set(override) == set(mod.FREE_MODEL_CHAIN_AGENTS)
     assert override["erlang-review"]["model"]["model"] == "subq-savant-1.4-free"
     assert override["erlang-review"]["model"]["variant"] == "high"
-    spark = mod.free_model_config_override("muse-spark-1.3-contributor")
-    assert "variant" not in spark["triage"]["model"]
+    ember = mod.free_model_config_override("muse-ember-1.1")
+    assert "variant" not in ember["triage"]["model"]
 
 
 def test_build_env_sets_free_model_chain(tmp_path, monkeypatch):

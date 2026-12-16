@@ -6,7 +6,7 @@ Machine analysis found **1** finding(s) (1 suppressed), **0** blocking bug(s). L
 
 - Base: origin/main
 - Head: HEAD
-- Files: 13 analyzed
+- Files: 14 analyzed
 - In-diff: 0 finding(s); preexisting: 1
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang

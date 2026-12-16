@@ -34,7 +34,7 @@ REPO_ROOT = SCRIPT_DIR.parent
 TIMER_RUN_SH = SCRIPT_DIR / "night-timer-run.sh"
 TIMER_RUN_CMD = SCRIPT_DIR / "night-timer-run.cmd"
 
-PINNED_DEFAULT = "opencode-go/muse-spark-1.3-contributor#medium"
+PINNED_DEFAULT = "opencode-go/muse-ember-1.1#medium"
 
 POSIX_ONLY = pytest.mark.skipif(
     os.name == "nt",

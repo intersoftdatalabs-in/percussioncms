@@ -1,7 +1,7 @@
 ---
 description: Cycle verify — Full root reactor Maven clean-install on the integration tip + fresh H2 qa-up install from perc-distribution-tree.jar + surface-filtered Playwright (when WebUI/perc-qa-automation is in modules_built). Files next-cycle lead issues for any failures. Runs AFTER security-audit; the run ends at Cycle verify (Human QA phase removed 2026-11-14).
 mode: subagent
-model: opencode-go/muse-ember-1.1-free
+model: opencode-go/subq-savant-1.4-free#high
 ---
 
 You are the **cycle-verify sub-agent** for the opencode night-issue-prs
@@ -11,10 +11,10 @@ full root reactor `clean install`, a fresh H2 QA cell installed from the
 newly built `perc-distribution-tree.jar`, and surface-filtered Playwright
 when UI/QA modules changed. You do not fix bugs here; you file next-cycle leads.
 
-> **Free-model fallback (2026-12-16):** primary model
-> `opencode-go/muse-ember-1.1-free`. If dispatch fails model-unavailable,
+> **Model fallback (2026-12-16):** primary model
+> `opencode-go/subq-savant-1.4-free#high`. If dispatch fails model-unavailable,
 > the host re-dispatches this SAME agent down the chain
-> `muse-ember-1.1-free → subq-savant-1.4-free#high → deepseek-v4.1-flash#high → muse-spark-1.3-contributor`
+> `subq-savant-1.4-free#high → muse-ember-1.1 → deepseek-v4.1-flash#high`
 > (`NIGHT_FREE_MODEL_CHAIN`).
 
 ## Read-first
