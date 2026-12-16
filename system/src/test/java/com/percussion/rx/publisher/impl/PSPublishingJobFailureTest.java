@@ -21,11 +21,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -162,6 +165,90 @@ class PSPublishingJobFailureTest {
     verify(callback).notifyStatus(any());
     assertEquals(State.ABORTED, job.getState());
     assertNotNull(job.getEndTime());
+  }
+
+  @Test
+  void recordTaskFailurePersistsSpecificReasonAndSkipsDuplicateRows() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+    IPSRxPublisherServiceInternal rxpub = mock(IPSRxPublisherServiceInternal.class);
+    IPSPublisherService psvc = mock(IPSPublisherService.class);
+    PSPublishingJob job = new PSPublishingJob(903L, sender, rxpub, null);
+    String taskFailure =
+        "Failure running edition task name=perc_AntEditionTask. The underlying error is: copy failed";
+
+    job.recordTaskFailure(psvc, "   ");
+    verify(psvc, never()).recordPublishingFailureMessage(eq(903L), anyString());
+
+    when(psvc.findPublishingFailureMessage(903L)).thenReturn(null);
+    job.recordTaskFailure(psvc, taskFailure);
+    verify(psvc).recordPublishingFailureMessage(903L, taskFailure);
+
+    when(psvc.findPublishingFailureMessage(903L)).thenReturn(taskFailure);
+    job.recordTaskFailure(psvc, taskFailure);
+    verify(psvc, times(1)).recordPublishingFailureMessage(903L, taskFailure);
+  }
+
+  @Test
+  void finishEditionKeepsSpecificTaskFailureInsteadOfGenericFallback() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+    IPSRxPublisherServiceInternal rxpub = mock(IPSRxPublisherServiceInternal.class);
+    IPSPublisherService psvc = mock(IPSPublisherService.class);
+    PSPublishingJob job = new PSPublishingJob(904L, sender, rxpub, null);
+    String taskFailure =
+        "Failure running edition task name=perc_AntEditionTask. The underlying error is: copy failed";
+    when(psvc.findPublishingFailureMessage(904L)).thenReturn(null).thenReturn(taskFailure);
+
+    job.recordTaskFailure(psvc, taskFailure);
+    job.acknowledgeCommit(false);
+    PSStopwatch timer = new PSStopwatch();
+    timer.start();
+    job.finishEdition(timer, new Date(), null, null, psvc);
+
+    verify(psvc)
+        .finishedPublishingStatus(
+            eq(904L), any(Date.class), eq(EndingState.COMPLETED_W_FAILURE));
+    verify(psvc).recordPublishingFailureMessage(904L, taskFailure);
+    verify(psvc, never())
+        .recordPublishingFailureMessage(
+            eq(904L), contains("One or more items failed to publish"));
+  }
+
+  @Test
+  void finishEditionLetsExplicitFailureMessageWinOverRecordedTaskFailure() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+    IPSRxPublisherServiceInternal rxpub = mock(IPSRxPublisherServiceInternal.class);
+    IPSPublisherService psvc = mock(IPSPublisherService.class);
+    when(rxpub.flushStatusToDatabase(any())).thenThrow(new RuntimeException("flush failed"));
+    when(psvc.findPublishingFailureMessage(905L)).thenReturn("recorded task failure");
+    PSPublishingJob job = new PSPublishingJob(905L, sender, rxpub, null);
+    job.m_updates.add(mock(IPSPublisherItemStatus.class));
+
+    job.cancel(false);
+    PSStopwatch timer = new PSStopwatch();
+    timer.start();
+    job.finishEdition(timer, new Date(), null, null, psvc);
+
+    verify(psvc)
+        .recordPublishingFailureMessage(eq(905L), contains("flush failed"));
+  }
+
+  @Test
+  void finishEditionSkipsDuplicateRecordedFailureReason() {
+    IPSQueueSender sender = mock(IPSQueueSender.class);
+    IPSRxPublisherServiceInternal rxpub = mock(IPSRxPublisherServiceInternal.class);
+    IPSPublisherService psvc = mock(IPSPublisherService.class);
+    when(psvc.findPublishingFailureMessage(906L)).thenReturn("Cancelled by user.");
+    PSPublishingJob job = new PSPublishingJob(906L, sender, rxpub, null);
+
+    job.cancel(true);
+    PSStopwatch timer = new PSStopwatch();
+    timer.start();
+    job.finishEdition(timer, new Date(), null, null, psvc);
+
+    verify(psvc)
+        .finishedPublishingStatus(
+            eq(906L), any(Date.class), eq(EndingState.CANCELED_BY_USER));
+    verify(psvc, never()).recordPublishingFailureMessage(eq(906L), anyString());
   }
 
   @Test
