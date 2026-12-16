@@ -433,6 +433,14 @@ export const PATHS = {
   get FOLDERS_MOVE_ITEM() {
     return `${REST_ROOT}/folders/move/item`;
   },
+  /** Public REST item link ({@code FoldersResource#linkFolderItem}, #8205). */
+  get FOLDERS_LINK_ITEM() {
+    return `${REST_ROOT}/folders/link/item`;
+  },
+  /** Public REST item unlink ({@code FoldersResource#unlinkFolderItem}, #8205). */
+  get FOLDERS_UNLINK_ITEM() {
+    return `${REST_ROOT}/folders/unlink/item`;
+  },
   /** Public REST item rename ({@code FoldersResource#renameFolderItem}). */
   get FOLDERS_RENAME_ITEM() {
     return `${REST_ROOT}/folders/rename/item`;

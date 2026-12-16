@@ -28,13 +28,16 @@
  *             {@code POST /rest/folders/move/item} (cut).</li>
  *   <li>folder → {@code POST /rest/folders/copy/folder} (copy) or
  *             {@code POST /rest/folders/move/folder} (cut).</li>
+ *   <li>any kind → {@code POST /rest/folders/link/item} (link, #8205). The
+ *             server shares pages/assets/items and answers folders with
+ *             409 ("Use folder copy for folders") — folders stay on Copy.</li>
  * </ul>
  * <p>The dispatcher in {@code pasteClipboardItems} chooses the right
  * call per item kind, in clipboard-source order. REST maps 403 / 404 /
  * 409 on those endpoints.</p>
  */
 
-import { copyFolder, copyFolderItem, moveFolder, moveFolderItem } from "./pathApi";
+import { copyFolder, copyFolderItem, linkFolderItem, moveFolder, moveFolderItem } from "./pathApi";
 import type {
   ClipboardItem,
   ClipboardPasteResultItem,
@@ -54,11 +57,12 @@ export type ClipboardPasteTransport = (
 /**
  * Default per-kind transport. Copy/cut both honor {@code destFolderPath}
  * (the selected Explorer destination). Pages use copy/item so the
- * destination is applied (page/copy by id ignores dest).
+ * destination is applied (page/copy by id ignores dest). Link (#8205)
+ * shares the item into the destination without cloning, for every kind.
  */
 async function defaultPasteTransport(
   item: ClipboardItem,
-  operation: "copy" | "cut",
+  operation: "copy" | "cut" | "link",
   destFolderPath: string,
 ): Promise<void> {
   const dest = destFolderPath.trim();
@@ -70,6 +74,10 @@ async function defaultPasteTransport(
     throw err;
   }
   const body = { sourcePath: item.path, targetPath: dest };
+  if (operation === "link") {
+    await linkFolderItem(body);
+    return;
+  }
   switch (item.kind) {
     case "page":
     case "asset":
@@ -104,7 +112,7 @@ async function defaultPasteTransport(
  */
 export async function pasteClipboardItems(
   items: ReadonlyArray<ClipboardItem>,
-  operation: "copy" | "cut",
+  operation: "copy" | "cut" | "link",
   destFolderPath: string,
   transport?: ClipboardPasteTransport,
 ): Promise<ClipboardPasteSummary> {

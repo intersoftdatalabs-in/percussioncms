@@ -2006,6 +2006,29 @@ From the **View** menu you can also toggle:
   custom content types are Items, not Pages. Missing destination is HTTP
   **404**; non-admin callers receive **403**; pasting a folder into itself is
   **409**. Paste is not the reduced-actions Copy destination picker.
+- **Paste as Link** — share clipboard items into the destination folder
+  **without cloning them**, using public REST
+  `POST /rest/folders/link/item` (a `MoveFolderItem` body with `itemPath` +
+  `targetFolderPath`). The item keeps its existing folders and gains the
+  destination as an additional parent, so one page or asset can be listed in
+  several folders while staying a single content item. The clipboard panel
+  offers **Paste as Link** next to **Paste** whenever a destination folder is
+  selected (read-only destinations stay disabled). Linking never clears the
+  clipboard, so the same items can be linked into further folders. Missing
+  item or folder is HTTP **404**; non-admin callers receive **403**; an
+  already-linked item is **409**. Paste as Link is not Copy (which clones)
+  and not a slot link.
+- **Unlink from Folder** — remove a page, file, or asset from the open
+  folder **without recycling it**, using public REST
+  `POST /rest/folders/unlink/item` (a `MoveFolderItem` body naming the item
+  in `itemPath` and the folder to leave in `targetFolderPath`). Explorer
+  asks for an explicit confirm first; after HTTP 200 the name leaves the
+  open-folder list while the content item itself survives in its other
+  folders. Removing the item's last remaining folder is refused with HTTP
+  **409** — an item is never silently orphaned. Missing item or folder is
+  HTTP **404**; non-admin callers receive **403**. Unlink is not Delete /
+  Recycle (which moves the item to Recycling) and not Purge (which destroys
+  it).
 
 ## Recent items
 

@@ -5800,4 +5800,130 @@ describe("actionDispatch dispatcher fallthrough and thin branches (#6649)", () =
     expect(result.kind).toBe("rest");
     expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_FOLDER);
   });
+
+  it("pasteaslink shares the item into the open folder (#8205)", async () => {
+    const fetchMock = vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response("", { status: 200 }),
+    );
+    const result = await dispatchAction(action({ name: "pasteaslink" }), {
+      item: item({ path: "/Sites/Demo/page" }),
+      folderPath: "/Assets/Shared",
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toContain("/folders/link/item");
+    const posted = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    expect(posted).toEqual({
+      MoveFolderItem: {
+        itemPath: "/Sites/Demo/page",
+        targetFolderPath: "/Assets/Shared",
+      },
+    });
+  });
+
+  it("pasteaslink surfaces the already-linked 409 (#8205)", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response("conflict", { status: 409, statusText: "Conflict" }),
+    );
+    const result = await dispatchAction(action({ name: "pasteaslink" }), {
+      item: item({ path: "/Sites/Demo/page" }),
+      folderPath: "/Assets/Shared",
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_LINK_CONFLICT);
+  });
+
+  it("pasteaslink needs an item and a folder (#8205)", async () => {
+    const fetchMock = vi.spyOn(global, "fetch");
+    const noItem = await dispatchAction(action({ name: "pasteaslink" }), {
+      item: null,
+      folderPath: "/Assets/Shared",
+    });
+    expect(noItem.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_ITEM);
+    const noFolder = await dispatchAction(action({ name: "pasteaslink" }), {
+      item: item(),
+      folderPath: "  ",
+    });
+    expect(noFolder.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_ITEM);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("unlinkfromfolder confirms then unlinks without purge (#8205)", async () => {
+    const fetchMock = vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response("", { status: 200 }),
+    );
+    const result = await dispatchAction(
+      action({ name: "unlink_from_folder" }),
+      {
+        item: item({ path: "/Assets/Shared/page" }),
+        folderPath: "/Assets/Shared",
+        confirm: () => true,
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toContain("/folders/unlink/item");
+    const posted = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    expect(posted).toEqual({
+      MoveFolderItem: {
+        itemPath: "/Assets/Shared/page",
+        targetFolderPath: "/Assets/Shared",
+      },
+    });
+  });
+
+  it("unlinkfromfolder cancel does not call the server (#8205)", async () => {
+    const fetchMock = vi.spyOn(global, "fetch");
+    const result = await dispatchAction(
+      action({ name: "unlinkfromfolder" }),
+      {
+        item: item({ path: "/Assets/Shared/page" }),
+        folderPath: "/Assets/Shared",
+        confirm: () => false,
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("unlinkfromfolder surfaces the last-folder 409 (#8205)", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response("conflict", { status: 409, statusText: "Conflict" }),
+    );
+    const result = await dispatchAction(
+      action({ name: "unlinkfromfolder" }),
+      {
+        item: item({ path: "/Assets/only/page" }),
+        folderPath: "/Assets/only",
+        confirm: () => true,
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_UNLINK_CONFLICT);
+  });
+
+  it("unlinkfromfolder derives the parent folder from the item path (#8205)", async () => {
+    const fetchMock = vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response("", { status: 200 }),
+    );
+    const result = await dispatchAction(
+      action({ name: "unlink_from_folder" }),
+      {
+        item: item({ path: "/Assets/Shared/page" }),
+        confirm: () => true,
+      },
+    );
+    expect(result.refresh).toBe(true);
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    const posted = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    expect(posted).toEqual({
+      MoveFolderItem: {
+        itemPath: "/Assets/Shared/page",
+        targetFolderPath: "/Assets/Shared",
+      },
+    });
+  });
 });
