@@ -93,6 +93,7 @@ describe("assemblyHostUrl", () => {
       expect(
         withCmsContextPrefix("/Rhythmyx/assembler/render?sys_contentid=551"),
       ).toBe("/Rhythmyx/assembler/render?sys_contentid=551");
+      expect(withCmsContextPrefix("/rhythmyx")).toBe("/Rhythmyx");
     } finally {
       window.history.replaceState({}, "", original || "/");
     }

@@ -60,6 +60,9 @@ export function withCmsContextPrefix(path: string): string {
     return trimmed;
   }
   const lowerRoot = contextRoot.toLowerCase();
+  if (trimmed.toLowerCase() === lowerRoot) {
+    return contextRoot;
+  }
   if (trimmed.toLowerCase().startsWith(`${lowerRoot}/`)) {
     return `${contextRoot}${trimmed.slice(contextRoot.length)}`;
   }

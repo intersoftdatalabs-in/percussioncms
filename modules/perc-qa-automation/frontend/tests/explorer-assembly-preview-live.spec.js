@@ -47,11 +47,11 @@ function isKnownConsoleNoise(text, locationUrl) {
   if (/\/rest\/editor\/items\/\d+\/checkout/.test(url)) {
     return true;
   }
-  // The assembled FastForward preview document loads its own seeded
-  // subresources (unexpanded $rxs_navbase placeholders, assemblyurl links).
-  // Those are content-assembly issues inside the preview, not the REST wiring
-  // under test.
-  if (/\/assembler\/render/.test(url)) {
+  // Subresources of the assembled FastForward preview document (unexpanded
+  // $rxs_navbase placeholders, assemblyurl links, legacy css). They are
+  // content-assembly issues inside the preview, not the REST wiring under
+  // test; the Explorer/AA API surface (/services/assembly) is never filtered.
+  if (/\/(assembler|assemblyurl|rx_resources)(\/|\?|$)/.test(url)) {
     return true;
   }
   return false;
@@ -93,14 +93,17 @@ test.describe("Explorer assembly preview wiring (#8363)", () => {
       await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
         timeout: 60_000,
       });
-      await expect(
-        page.locator('[data-testid="assembly-preview-frame"]'),
-      ).toBeVisible({ timeout: 60_000 });
+      const previewFrame = page.locator('[data-testid="assembly-preview-frame"]');
+      await expect(previewFrame).toBeVisible({ timeout: 60_000 });
       await expect(page.locator('[data-testid="assembly-error"]')).toHaveCount(0);
 
-      expect(previewLocationStatuses.length).toBeGreaterThan(0);
+      const frameSrc = await previewFrame.getAttribute("src");
+      expect(frameSrc).toMatch(/^\/Rhythmyx\/assembler\/render/);
+      expect(frameSrc.toLowerCase()).not.toContain("/rhythmyx/rhythmyx/");
+
+      await expect.poll(() => previewLocationStatuses.length).toBeGreaterThan(0);
       expect(previewLocationStatuses.every((status) => status === 200)).toBe(true);
-      expect(slotCanvasStatuses.length).toBeGreaterThan(0);
+      await expect.poll(() => slotCanvasStatuses.length).toBeGreaterThan(0);
       expect(slotCanvasStatuses.every((status) => status === 200)).toBe(true);
       expect(consoleErrors, consoleErrors.join("\n")).toEqual([]);
     },
