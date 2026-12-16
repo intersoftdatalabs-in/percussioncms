@@ -852,6 +852,85 @@ public class PipelinesResource {
   }
 
   /**
+   * Persist selector authoring (native single-SELECT statement and/or DISTINCT flag) on native
+   * IR. Does not rewrite classic XML Applications. Unsafe SQL is 400.
+   */
+  @PUT
+  @Path("/{app}/resources/{resource}/selector")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Persist selector native statement and DISTINCT on a native pipeline resource",
+      description =
+          "Admin only. Saves the selector nativeStatement (single SELECT/WITH with :param"
+              + " bindings; DML/DDL and multi-statement SQL are 400) and/or the DISTINCT flag on"
+              + " native IR. Null fields preserve stored values; a blank statement clears native"
+              + " execution. Classic XML Applications stay read-only.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Saved",
+            content = @Content(schema = @Schema(implementation = PipelineSelector.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid statement, flag, or name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineSelector putSelector(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelineSelector body) {
+    try {
+      return requireAdaptor().putSelector(uriInfo.getBaseUri(), app, resource, body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Persist Page Data Tank authoring (schema source URL and action-type XML field) on native IR.
+   * Does not rewrite classic XML Applications.
+   */
+  @PUT
+  @Path("/{app}/resources/{resource}/pageTank")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Persist Page Data Tank schema source and action-type field on a resource",
+      description =
+          "Admin only. Saves the page tank schemaSource (absolute http(s)/file URL) and"
+              + " actionTypeXmlField (max 255 chars) on native IR. Null fields preserve stored"
+              + " values; blank values clear them. Classic XML Applications stay read-only.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Saved",
+            content = @Content(schema = @Schema(implementation = PipelinePageDataTank.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid schema source, field, or name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelinePageDataTank putPageTank(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelinePageDataTank body) {
+    try {
+      return requireAdaptor().putPageTank(uriInfo.getBaseUri(), app, resource, body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Persist native IR mapper mappings (ordered document to backend rows) on a resource. An
    * empty list clears the stage (explicit clear). Does not rewrite classic XML Applications.
    * Persisted rows feed HTTP execute projection.

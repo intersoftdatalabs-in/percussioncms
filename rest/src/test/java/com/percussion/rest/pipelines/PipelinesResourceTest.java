@@ -474,6 +474,58 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void putSelectorDelegatesToAdaptor() {
+    PipelineSelector body = new PipelineSelector();
+    body.setNativeStatement("SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id");
+    body.setUnique(true);
+    when(adaptor.putSelector(any(), eq("lookupApp"), eq("DatasetQ"), eq(body))).thenReturn(body);
+
+    PipelineSelector out = resource.putSelector("lookupApp", "DatasetQ", body);
+    assertEquals(true, out.getUnique());
+    assertTrue(out.getNativeStatement().startsWith("SELECT"));
+    verify(adaptor).putSelector(any(), eq("lookupApp"), eq("DatasetQ"), eq(body));
+  }
+
+  @Test
+  public void putSelectorMapsIllegalArgumentTo400() {
+    when(adaptor.putSelector(any(), eq("app"), eq("res"), any()))
+        .thenThrow(new IllegalArgumentException("Native SQL escape hatch rejects multi-statement"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.putSelector("app", "res", new PipelineSelector()));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals("Native SQL escape hatch rejects multi-statement", ex.getMessage());
+  }
+
+  @Test
+  public void putPageTankDelegatesToAdaptor() {
+    PipelinePageDataTank body = new PipelinePageDataTank();
+    body.setSchemaSource("http://localhost/schema/content.dtd");
+    body.setActionTypeXmlField("action");
+    when(adaptor.putPageTank(any(), eq("lookupApp"), eq("DatasetQ"), eq(body))).thenReturn(body);
+
+    PipelinePageDataTank out = resource.putPageTank("lookupApp", "DatasetQ", body);
+    assertEquals("action", out.getActionTypeXmlField());
+    assertEquals("http://localhost/schema/content.dtd", out.getSchemaSource());
+    verify(adaptor).putPageTank(any(), eq("lookupApp"), eq("DatasetQ"), eq(body));
+  }
+
+  @Test
+  public void putPageTankMapsIllegalArgumentTo400() {
+    when(adaptor.putPageTank(any(), eq("app"), eq("res"), any()))
+        .thenThrow(new IllegalArgumentException("schemaSource must be an absolute URL"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.putPageTank("app", "res", new PipelinePageDataTank()));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals("schemaSource must be an absolute URL", ex.getMessage());
+  }
+
+  @Test
   public void deleteDatasourceBackendDelegatesToAdaptor() {
     PipelineDatasourceBackend removed = new PipelineDatasourceBackend();
     removed.setAdapterType("JDBC");

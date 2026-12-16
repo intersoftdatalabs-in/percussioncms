@@ -665,6 +665,22 @@ export interface PipelineSqlBackendTank {
   joins?: PipelineSqlBackendJoin[];
 }
 
+/** Body/result for PUT /services/pipelines/{app}/resources/{resource}/selector. */
+export interface PipelineSelector {
+  /** Single SELECT/WITH statement with :param bindings; null preserves, blank clears. */
+  nativeStatement?: string | null;
+  /** SELECT DISTINCT for generated selects; null preserves the stored flag. */
+  unique?: boolean | null;
+}
+
+/** Body/result for PUT /services/pipelines/{app}/resources/{resource}/pageTank. */
+export interface PipelinePageDataTank {
+  /** DTD/XML schema URL (absolute http(s)/file); null preserves, blank clears. */
+  schemaSource?: string | null;
+  /** XML field carrying the per-object action type (max 255 chars); null preserves, blank clears. */
+  actionTypeXmlField?: string | null;
+}
+
 /** Body/result for PUT /services/pipelines/{app}/resources/{resource}/binaryResource. */
 export interface PipelineBinaryResource {
   path?: string;
@@ -739,6 +755,8 @@ export interface PipelineIrMapper extends PipelineIrStagePresence {
 export interface PipelineIrSelector extends PipelineIrStagePresence {
   unique?: boolean;
   method?: string;
+  /** Single-SELECT escape hatch with :param bindings (SEL-05). */
+  nativeStatement?: string;
   whereClauseCount?: number;
   sortedColumnCount?: number;
   filterGroup?: PipelineFilterGroup;

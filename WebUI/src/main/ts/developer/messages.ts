@@ -1506,6 +1506,31 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Enter a resource name before saving the SQL backend tank.",
   PIPE_SQL_TANK_TABLE_REQUIRED:
     "perc.ui.developer@Add at least one backend table before saving.",
+  PIPE_SELECTOR: "perc.ui.developer@Selector",
+  PIPE_SELECTOR_HINT:
+    "perc.ui.developer@Author a native single-SELECT statement (with :param bindings) and/or the DISTINCT flag. DML/DDL, multi-statement, and non-SELECT SQL are rejected. Blank statement clears native execution; saving reloads the IR.",
+  PIPE_SELECTOR_NATIVE: "perc.ui.developer@Native statement",
+  PIPE_SELECTOR_NATIVE_PLACEHOLDER:
+    "perc.ui.developer@SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id",
+  PIPE_SELECTOR_DISTINCT: "perc.ui.developer@DISTINCT",
+  PIPE_SELECTOR_SAVE: "perc.ui.developer@Save selector",
+  PIPE_SELECTOR_SAVING: "perc.ui.developer@Saving…",
+  PIPE_SELECTOR_SAVED: "perc.ui.developer@Selector saved.",
+  PIPE_SELECTOR_SAVE_ERROR: "perc.ui.developer@Could not save selector.",
+  PIPE_SELECTOR_RESOURCE_REQUIRED:
+    "perc.ui.developer@Enter a resource name before saving the selector.",
+  PIPE_PAGE_TANK: "perc.ui.developer@Page Data Tank",
+  PIPE_PAGE_TANK_HINT:
+    "perc.ui.developer@Author the page document schema source (absolute http(s)/file URL) and the XML field carrying the per-object action type. Blank values clear the binding; saving reloads the IR.",
+  PIPE_PAGE_TANK_SCHEMA: "perc.ui.developer@Schema source URL",
+  PIPE_PAGE_TANK_SCHEMA_PLACEHOLDER: "perc.ui.developer@http://localhost/schema/content.dtd",
+  PIPE_PAGE_TANK_ACTION_FIELD: "perc.ui.developer@Action type XML field",
+  PIPE_PAGE_TANK_SAVE: "perc.ui.developer@Save Page Data Tank",
+  PIPE_PAGE_TANK_SAVING: "perc.ui.developer@Saving…",
+  PIPE_PAGE_TANK_SAVED: "perc.ui.developer@Page Data Tank saved.",
+  PIPE_PAGE_TANK_SAVE_ERROR: "perc.ui.developer@Could not save Page Data Tank.",
+  PIPE_PAGE_TANK_RESOURCE_REQUIRED:
+    "perc.ui.developer@Enter a resource name before saving the Page Data Tank.",
   PIPE_WEBHOOK: "perc.ui.developer@HTTP webhook hooks",
   PIPE_WEBHOOK_HINT:
     "perc.ui.developer@Attach loopback or bundled local HTTP webhooks as pre/post execute hooks. Cloud URLs and credentials are rejected. Missing URL skips that hook (no invented delivery).",

@@ -390,6 +390,29 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    fails closed until a **JDBC datasource backend** is bound. Classic XML
    Applications are not rewritten.
 
+## Product path — selector & Page Data Tank
+
+1. As **Admin**, open an application detail page and enter a **resource** name
+   in **Test invoke**.
+2. In **Selector**, enter a **Native statement** with `:param` bindings (for
+   example `SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id`) and/or
+   check **DISTINCT**. The statement must be a single `SELECT`/`WITH` query;
+   DML/DDL keywords, multi-statement (semicolon) SQL, and non-query statements
+   fail closed with a clear **400** error before anything is stored. A blank
+   statement clears native execution and falls back to the WHERE-based
+   selector; leaving a field unchanged preserves the stored value.
+3. Choose **Save selector**. Success shows a saved notice and the stored
+   native statement and DISTINCT flag reload into the editor. Executing the
+   resource binds `:param` placeholders from request parameters and applies
+   `DISTINCT` to generated selects.
+4. In **Page Data Tank**, enter the **Schema source URL** (absolute
+   `http(s)` or `file` URL to the DTD/XML schema describing the page document)
+   and the **Action type XML field** (the document field carrying the
+   per-object action type, at most 255 characters). A relative URL or an
+   over-long field is **400**; blank values clear the binding.
+5. Choose **Save Page Data Tank**. Success shows a saved notice and both
+   values reload into the editor. Classic XML Applications are not rewritten.
+
 ## Product path — nested filter groups
 
 1. As **Admin**, open an application detail page and enter a **resource** name
@@ -624,6 +647,7 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
   this chrome; hidden rows are not started or stopped here.
 - Pipe IR has no graph editor or drag-drop tanks. Admins may persist an HTTP
   backend tank, a JDBC datasource backend, SQL backend tables & joins,
+  selector native statements + DISTINCT, Page Data Tank schema bindings,
   nested selector filter groups, field mappings, HTTP webhook hooks, a binary
   resource, and an HTML result-page binding (native IR overlay) only.
 - Enable/disable ships in this chrome (Admin toolbar toggle + REST below).
@@ -646,6 +670,9 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
 - Surface-filtered Playwright for SQL backend tables & joins authoring + reload
   persistence + fail-closed validation lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-sql-backend.spec.js`.
+- Surface-filtered Playwright for selector (native statement + DISTINCT) and
+  Page Data Tank authoring + reload persistence + fail-closed validation lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-selector-page-tank.spec.js`.
 - Surface-filtered Playwright for nested filter groups save + Test invoke lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-nested-filter-groups.spec.js`.
 - Surface-filtered Playwright for field mappings save + Test invoke projection lives under
@@ -689,6 +716,8 @@ The chrome calls:
 | OpenAPI | `GET /services/pipelines/{idOrName}/openapi` (`format=yaml` default, or `json`) |
 | HTTP tank | `PUT /services/pipelines/{app}/resources/{resource}/backendTank` (**Admin**) |
 | SQL backend tank | `PUT /services/pipelines/{app}/resources/{resource}/sqlBackendTank` (**Admin**; tables + ANSI joins; optional allow-listed `datasourceId` routes execution) |
+| Selector | `PUT /services/pipelines/{app}/resources/{resource}/selector` (**Admin**; `nativeStatement` single-SELECT validated + `unique` DISTINCT) |
+| Page Data Tank | `PUT /services/pipelines/{app}/resources/{resource}/pageTank` (**Admin**; `schemaSource` absolute URL + `actionTypeXmlField`) |
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
 | Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**) |

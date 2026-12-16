@@ -40,9 +40,11 @@ import {
   putDatasourceBackend,
   putFilterGroup,
   putMapper,
+  putPageTank,
   putPager,
   putResultPage,
   putHttpBackendTank,
+  putSelector,
   putSqlBackendTank,
   putTracing,
   putTransactionMode,
@@ -79,10 +81,12 @@ import type {
   PipelineIrStages,
   PipelineMapper,
   PipelineMapperEntry,
+  PipelinePageDataTank,
   PipelinePager,
   PipelinePagingMeta,
   PipelineRequestTrace,
   PipelineResultPage,
+  PipelineSelector,
   PipelineSqlBackendJoin,
   PipelineSqlBackendTable,
   PipelineSqlBackendTank,
@@ -1004,6 +1008,10 @@ interface PipelineDraftSnapshot {
   dsId: string;
   sqlTables: PipelineSqlBackendTable[];
   sqlJoins: PipelineSqlBackendJoin[];
+  selectorNative: string;
+  selectorUnique: boolean;
+  pageTankSchema: string;
+  pageTankActionField: string;
   webhookPreUrl: string;
   webhookPostUrl: string;
   filterGroup: PipelineFilterGroup;
@@ -1092,6 +1100,16 @@ export function PipelineDetailPanel({
   const [sqlBusy, setSqlBusy] = useState(false);
   const [sqlError, setSqlError] = useState<string | null>(null);
   const [sqlNotice, setSqlNotice] = useState<string | null>(null);
+  const [selectorNative, setSelectorNative] = useState("");
+  const [selectorUnique, setSelectorUnique] = useState(false);
+  const [selectorBusy, setSelectorBusy] = useState(false);
+  const [selectorError, setSelectorError] = useState<string | null>(null);
+  const [selectorNotice, setSelectorNotice] = useState<string | null>(null);
+  const [pageTankSchema, setPageTankSchema] = useState("");
+  const [pageTankActionField, setPageTankActionField] = useState("");
+  const [pageTankBusy, setPageTankBusy] = useState(false);
+  const [pageTankError, setPageTankError] = useState<string | null>(null);
+  const [pageTankNotice, setPageTankNotice] = useState<string | null>(null);
   const [webhookPreUrl, setWebhookPreUrl] = useState(
     "http://127.0.0.1/pipeline-webhook-fixture",
   );
@@ -1181,6 +1199,8 @@ export function PipelineDetailPanel({
   const httpInflight = useRef(false);
   const dsInflight = useRef(false);
   const sqlInflight = useRef(false);
+  const selectorInflight = useRef(false);
+  const pageTankInflight = useRef(false);
   const webhookInflight = useRef(false);
   const filterInflight = useRef(false);
   const mapperInflight = useRef(false);
@@ -1238,6 +1258,16 @@ export function PipelineDetailPanel({
     setSqlBusy(false);
     setSqlError(null);
     setSqlNotice(null);
+    setSelectorNative("");
+    setSelectorUnique(false);
+    setSelectorBusy(false);
+    setSelectorError(null);
+    setSelectorNotice(null);
+    setPageTankSchema("");
+    setPageTankActionField("");
+    setPageTankBusy(false);
+    setPageTankError(null);
+    setPageTankNotice(null);
     setWebhookPreUrl("http://127.0.0.1/pipeline-webhook-fixture");
     setWebhookPostUrl("http://127.0.0.1/pipeline-webhook-fixture");
     setWebhookBusy(false);
@@ -1509,6 +1539,32 @@ export function PipelineDetailPanel({
     });
   }, [ir, resourceName]);
 
+  // Derive selector / page tank authoring inputs from the selected resource
+  // (parent #1690 SEL-05/SEL-06, PDT-01..04). A missing resource resets to
+  // empty so the form never shows another resource's stages.
+  useEffect(() => {
+    if (suppressIrSyncForRef.current === ir) return;
+    const key = resourceName.trim();
+    if (!ir || !key) return;
+    const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
+    const selector = match?.stages?.selector;
+    const native = selector?.nativeStatement?.trim() || "";
+    setSelectorNative((current) => (current === native ? current : native));
+    const unique = selector?.unique === true;
+    setSelectorUnique((current) => (current === unique ? current : unique));
+    const pageTank = match?.stages?.pageTank;
+    const schema = pageTank?.schemaSource?.trim() || "";
+    setPageTankSchema((current) => (current === schema ? current : schema));
+    const actionField = pageTank?.actionTypeXmlField?.trim() || "";
+    setPageTankActionField((current) => (current === actionField ? current : actionField));
+    if (!match) {
+      setSelectorError((current) => (current === null ? current : null));
+      setSelectorNotice((current) => (current === null ? current : null));
+      setPageTankError((current) => (current === null ? current : null));
+      setPageTankNotice((current) => (current === null ? current : null));
+    }
+  }, [ir, resourceName]);
+
   useEffect(() => {
     if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
@@ -1577,6 +1633,10 @@ export function PipelineDetailPanel({
         ...base,
         sqlTables: [emptySqlTableRow()],
         sqlJoins: [],
+        selectorNative: "",
+        selectorUnique: false,
+        pageTankSchema: "",
+        pageTankActionField: "",
         updaterInsert: false,
         updaterUpdate: false,
         updaterDelete: false,
@@ -1595,6 +1655,10 @@ export function PipelineDetailPanel({
       dsId: storedTank?.datasourceId?.trim() || "",
       sqlTables: savedSqlTableRows(storedTank).map((r) => ({ ...r })),
       sqlJoins: savedSqlJoinRows(storedTank).map((r) => ({ ...r })),
+      selectorNative: match.stages?.selector?.nativeStatement?.trim() || "",
+      selectorUnique: match.stages?.selector?.unique === true,
+      pageTankSchema: match.stages?.pageTank?.schemaSource?.trim() || "",
+      pageTankActionField: match.stages?.pageTank?.actionTypeXmlField?.trim() || "",
       mapperRows: savedMapperRows(match.stages?.mapper).map((r) => ({ ...r })),
       mapperAllowEmpty: match.stages?.mapper?.allowEmptyDocReturn === true,
       updaterInsert: storedUpdater?.allowInsert === true,
@@ -2531,6 +2595,128 @@ export function PipelineDetailPanel({
     }
   }
 
+  async function onSaveSelector(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || selectorInflight.current) return false;
+    const resource = resourceName.trim();
+    if (!resource) {
+      setSelectorError(DEV_MSG.PIPE_SELECTOR_RESOURCE_REQUIRED);
+      setSelectorNotice(null);
+      return false;
+    }
+    selectorInflight.current = true;
+    setSelectorBusy(true);
+    setSelectorError(null);
+    setSelectorNotice(null);
+    try {
+      // Partial update (REST contract): send only fields changed since the
+      // draft snapshot so an untouched stored value (e.g. a classic-imported
+      // native statement) is never revalidated or rewritten.
+      const snap = draftSnapshotRef.current;
+      const native = selectorNative.trim();
+      const body: PipelineSelector = {};
+      if (snap == null || native !== snap.selectorNative) {
+        body.nativeStatement = native;
+      }
+      if (snap == null || selectorUnique !== snap.selectorUnique) {
+        body.unique = selectorUnique;
+      }
+      if (Object.keys(body).length === 0) {
+        return true;
+      }
+      const saved = await putSelector(idOrName, resource, body);
+      if (!mountedRef.current) return false;
+      setSelectorNative(saved.nativeStatement?.trim() || "");
+      setSelectorUnique(saved.unique === true);
+      setSelectorNotice(DEV_MSG.PIPE_SELECTOR_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          selectorNative: saved.nativeStatement?.trim() || "",
+          selectorUnique: saved.unique === true,
+        };
+      }
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
+    } catch (err: unknown) {
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
+      setSelectorError(lifecycleErrMsg(err, DEV_MSG.PIPE_SELECTOR_SAVE_ERROR));
+      return false;
+    } finally {
+      selectorInflight.current = false;
+      if (mountedRef.current) setSelectorBusy(false);
+    }
+  }
+
+  async function onSavePageTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || pageTankInflight.current) return false;
+    const resource = resourceName.trim();
+    if (!resource) {
+      setPageTankError(DEV_MSG.PIPE_PAGE_TANK_RESOURCE_REQUIRED);
+      setPageTankNotice(null);
+      return false;
+    }
+    pageTankInflight.current = true;
+    setPageTankBusy(true);
+    setPageTankError(null);
+    setPageTankNotice(null);
+    try {
+      // Partial update (REST contract): send only changed fields. A classic
+      // import stores an opaque `file:name.dtd` schema source that the strict
+      // authoring validation rejects, so editing only the action field must
+      // not resend it.
+      const snap = draftSnapshotRef.current;
+      const schema = pageTankSchema.trim();
+      const actionField = pageTankActionField.trim();
+      const body: PipelinePageDataTank = {};
+      if (snap == null || schema !== snap.pageTankSchema) {
+        body.schemaSource = schema;
+      }
+      if (snap == null || actionField !== snap.pageTankActionField) {
+        body.actionTypeXmlField = actionField;
+      }
+      if (Object.keys(body).length === 0) {
+        return true;
+      }
+      const saved = await putPageTank(idOrName, resource, body);
+      if (!mountedRef.current) return false;
+      setPageTankSchema(saved.schemaSource?.trim() || "");
+      setPageTankActionField(saved.actionTypeXmlField?.trim() || "");
+      setPageTankNotice(DEV_MSG.PIPE_PAGE_TANK_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          pageTankSchema: saved.schemaSource?.trim() || "",
+          pageTankActionField: saved.actionTypeXmlField?.trim() || "",
+        };
+      }
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
+    } catch (err: unknown) {
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
+      setPageTankError(lifecycleErrMsg(err, DEV_MSG.PIPE_PAGE_TANK_SAVE_ERROR));
+      return false;
+    } finally {
+      pageTankInflight.current = false;
+      if (mountedRef.current) setPageTankBusy(false);
+    }
+  }
+
   async function onSaveWebhookHooks(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || webhookInflight.current) return false;
     const resource = resourceName.trim();
@@ -3258,6 +3444,8 @@ export function PipelineDetailPanel({
     httpBusy ||
     dsBusy ||
     sqlBusy ||
+    selectorBusy ||
+    pageTankBusy ||
     webhookBusy ||
     filterBusy ||
     mapperBusy ||
@@ -3280,6 +3468,10 @@ export function PipelineDetailPanel({
       dsId,
       sqlTables: sqlTables.map((r) => ({ ...r })),
       sqlJoins: sqlJoins.map((r) => ({ ...r })),
+      selectorNative,
+      selectorUnique,
+      pageTankSchema,
+      pageTankActionField,
       webhookPreUrl,
       webhookPostUrl,
       filterGroup: JSON.parse(JSON.stringify(filterGroup)) as PipelineFilterGroup,
@@ -3320,6 +3512,12 @@ export function PipelineDetailPanel({
     snap != null &&
     (JSON.stringify(sqlTables) !== JSON.stringify(snap.sqlTables) ||
       JSON.stringify(sqlJoins) !== JSON.stringify(snap.sqlJoins));
+  const selectorDirty =
+    snap != null &&
+    (selectorNative !== snap.selectorNative || selectorUnique !== snap.selectorUnique);
+  const pageTankDirty =
+    snap != null &&
+    (pageTankSchema !== snap.pageTankSchema || pageTankActionField !== snap.pageTankActionField);
   const webhookDirty =
     snap != null &&
     (webhookPreUrl !== snap.webhookPreUrl || webhookPostUrl !== snap.webhookPostUrl);
@@ -3360,6 +3558,8 @@ export function PipelineDetailPanel({
     httpDirty ||
     dsDirty ||
     sqlTankDirty ||
+    selectorDirty ||
+    pageTankDirty ||
     webhookDirty ||
     filterDirty ||
     mapperDirty ||
@@ -3402,6 +3602,10 @@ export function PipelineDetailPanel({
       setDsId(savedSnap.dsId);
       setSqlTables(savedSnap.sqlTables.map((r) => ({ ...r })));
       setSqlJoins(savedSnap.sqlJoins.map((r) => ({ ...r })));
+      setSelectorNative(savedSnap.selectorNative);
+      setSelectorUnique(savedSnap.selectorUnique);
+      setPageTankSchema(savedSnap.pageTankSchema);
+      setPageTankActionField(savedSnap.pageTankActionField);
       setWebhookPreUrl(savedSnap.webhookPreUrl);
       setWebhookPostUrl(savedSnap.webhookPostUrl);
       setFilterGroup(savedSnap.filterGroup);
@@ -3446,6 +3650,8 @@ export function PipelineDetailPanel({
       if (httpDirty && !(await onSaveHttpTank(opts))) return;
       if (dsDirty && !(await onSaveDatasourceBackend(opts))) return;
       if (sqlTankDirty && !(await onSaveSqlBackendTank(opts))) return;
+      if (selectorDirty && !(await onSaveSelector(opts))) return;
+      if (pageTankDirty && !(await onSavePageTank(opts))) return;
       if (webhookDirty && !(await onSaveWebhookHooks(opts))) return;
       if (filterDirty && !(await onSaveFilterGroup(opts))) return;
       if (mapperDirty && !(await onSaveMapper(opts))) return;
@@ -4284,6 +4490,140 @@ export function PipelineDetailPanel({
                   style={{ ...errorAlert, marginTop: "12px" }}
                 >
                   {sqlError}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {isAdmin ? (
+            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-selector">
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_SELECTOR}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_SELECTOR_HINT}
+              </p>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-selector-native" style={fieldLabel}>
+                  {DEV_MSG.PIPE_SELECTOR_NATIVE}
+                </label>
+                <textarea
+                  id="developer-pipe-selector-native"
+                  data-testid="developer-pipe-selector-native"
+                  value={selectorNative}
+                  onChange={(e) => setSelectorNative(e.target.value)}
+                  disabled={fieldsLocked || selectorBusy}
+                  style={jsonTextarea}
+                  placeholder={DEV_MSG.PIPE_SELECTOR_NATIVE_PLACEHOLDER}
+                  spellCheck={false}
+                />
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label
+                  htmlFor="developer-pipe-selector-distinct"
+                  style={{ display: "flex", alignItems: "center", gap: "6px" }}
+                >
+                  <input
+                    id="developer-pipe-selector-distinct"
+                    type="checkbox"
+                    data-testid="developer-pipe-selector-distinct"
+                    checked={selectorUnique}
+                    onChange={(e) => setSelectorUnique(e.target.checked)}
+                    disabled={fieldsLocked || selectorBusy}
+                  />
+                  {DEV_MSG.PIPE_SELECTOR_DISTINCT}
+                </label>
+              </div>
+              <button
+                type="button"
+                data-testid="developer-pipe-selector-save"
+                aria-label={DEV_MSG.PIPE_SELECTOR_SAVE}
+                disabled={fieldsLocked || selectorBusy}
+                onClick={() => void onSaveSelector()}
+                style={fieldsLocked || selectorBusy ? disabledPrimary : primaryButton}
+              >
+                {selectorBusy ? DEV_MSG.PIPE_SELECTOR_SAVING : DEV_MSG.PIPE_SELECTOR_SAVE}
+              </button>
+              {selectorNotice ? (
+                <div
+                  role="status"
+                  data-testid="developer-pipe-selector-notice"
+                  style={{ ...successNotice, marginTop: "12px" }}
+                >
+                  {selectorNotice}
+                </div>
+              ) : null}
+              {selectorError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-pipe-selector-error"
+                  style={{ ...errorAlert, marginTop: "12px" }}
+                >
+                  {selectorError}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {isAdmin ? (
+            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-page-tank">
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_PAGE_TANK}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_PAGE_TANK_HINT}
+              </p>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-page-tank-schema" style={fieldLabel}>
+                  {DEV_MSG.PIPE_PAGE_TANK_SCHEMA}
+                </label>
+                <input
+                  id="developer-pipe-page-tank-schema"
+                  data-testid="developer-pipe-page-tank-schema"
+                  value={pageTankSchema}
+                  onChange={(e) => setPageTankSchema(e.target.value)}
+                  disabled={fieldsLocked || pageTankBusy}
+                  style={textInput}
+                  placeholder={DEV_MSG.PIPE_PAGE_TANK_SCHEMA_PLACEHOLDER}
+                  autoComplete="off"
+                />
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-page-tank-action-field" style={fieldLabel}>
+                  {DEV_MSG.PIPE_PAGE_TANK_ACTION_FIELD}
+                </label>
+                <input
+                  id="developer-pipe-page-tank-action-field"
+                  data-testid="developer-pipe-page-tank-action-field"
+                  value={pageTankActionField}
+                  onChange={(e) => setPageTankActionField(e.target.value)}
+                  disabled={fieldsLocked || pageTankBusy}
+                  style={textInput}
+                  autoComplete="off"
+                />
+              </div>
+              <button
+                type="button"
+                data-testid="developer-pipe-page-tank-save"
+                aria-label={DEV_MSG.PIPE_PAGE_TANK_SAVE}
+                disabled={fieldsLocked || pageTankBusy}
+                onClick={() => void onSavePageTank()}
+                style={fieldsLocked || pageTankBusy ? disabledPrimary : primaryButton}
+              >
+                {pageTankBusy ? DEV_MSG.PIPE_PAGE_TANK_SAVING : DEV_MSG.PIPE_PAGE_TANK_SAVE}
+              </button>
+              {pageTankNotice ? (
+                <div
+                  role="status"
+                  data-testid="developer-pipe-page-tank-notice"
+                  style={{ ...successNotice, marginTop: "12px" }}
+                >
+                  {pageTankNotice}
+                </div>
+              ) : null}
+              {pageTankError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-pipe-page-tank-error"
+                  style={{ ...errorAlert, marginTop: "12px" }}
+                >
+                  {pageTankError}
                 </div>
               ) : null}
             </section>
