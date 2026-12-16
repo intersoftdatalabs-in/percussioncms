@@ -526,6 +526,10 @@ export const PATHS = {
   get ASSEMBLY_PREVIEW_LOCATION() {
     return `${SERVICES_ROOT}/assembly/preview-location`;
   },
+  /** React Action Page item state (#8206). Append {@code /{contentId}}. */
+  get ACTION_PAGE_ITEM() {
+    return `${SERVICES_ROOT}/actionpage/item`;
+  },
   /**
    * Assembly revision compare (field + slot diff and both render URLs).
    * {@code GET ?contentId=&templateId=&rev1=&rev2=}

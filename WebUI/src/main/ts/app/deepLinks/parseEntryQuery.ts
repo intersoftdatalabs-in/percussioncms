@@ -65,6 +65,16 @@ export interface ParsedSpaEntry {
   rev2?: string;
   /** Content Editor mode ({@code edit} or {@code view}). */
   mode?: string;
+  /** Action Page folder context. */
+  folderId?: string;
+  /** Action Page chooser marker. */
+  choose?: boolean;
+  /** Action Page no-access marker. */
+  noAccess?: boolean;
+  /** Action Page item title (display only). */
+  title?: string;
+  /** Action Page return URL (where the item was opened from). */
+  returnUrl?: string;
 }
 
 /**
@@ -272,6 +282,33 @@ function buildEditorEntry(src: EntryFieldSource): ParsedSpaEntry {
   };
 }
 
+function buildActionPageEntry(src: EntryFieldSource): ParsedSpaEntry {
+  const contentId = normalizeId(src.params.get("contentId"));
+  const folderId = normalizeId(src.params.get("folderId"));
+  const siteId = normalizeId(src.params.get("siteId"));
+  const qs = new URLSearchParams();
+  if (contentId) qs.set("contentId", contentId);
+  if (folderId) qs.set("folderId", folderId);
+  if (siteId) qs.set("siteId", siteId);
+  if (src.params.get("choose") === "true") qs.set("choose", "true");
+  if (src.params.get("noAccess") === "true") qs.set("noAccess", "true");
+  const title = (src.params.get("title") ?? "").trim();
+  if (title) qs.set("title", title);
+  const returnUrl = (src.params.get("returnUrl") ?? "").trim();
+  if (returnUrl) qs.set("returnUrl", returnUrl);
+  return {
+    entry: "actionpage",
+    contentId,
+    folderId,
+    siteId,
+    choose: src.params.get("choose") === "true" ? true : undefined,
+    noAccess: src.params.get("noAccess") === "true" ? true : undefined,
+    title: title || undefined,
+    returnUrl: returnUrl || undefined,
+    clientPath: withQueryString("/actionpage", qs),
+  };
+}
+
 /**
  * Per-entry builders behind both parse entry points. A dispatch table keeps
  * the entry points flat (no switch) so no single function accumulates the
@@ -290,6 +327,7 @@ const ENTRY_BUILDERS: Record<SpaEntry, (src: EntryFieldSource) => ParsedSpaEntry
   profile: () => ({ entry: "profile", clientPath: "/profile" }),
   assembly: buildAssemblyEntry,
   editor: buildEditorEntry,
+  actionpage: buildActionPageEntry,
   unavailable: () => ({ entry: "unavailable", clientPath: "/unavailable" }),
 };
 
@@ -336,6 +374,11 @@ export function toSpaEntryUrl(parsed: ParsedSpaEntry): string {
   if (parsed.mode) params.set("mode", parsed.mode);
   if (parsed.rev1) params.set("rev1", parsed.rev1);
   if (parsed.rev2) params.set("rev2", parsed.rev2);
+  if (parsed.folderId) params.set("folderId", parsed.folderId);
+  if (parsed.choose) params.set("choose", "true");
+  if (parsed.noAccess) params.set("noAccess", "true");
+  if (parsed.title) params.set("title", parsed.title);
+  if (parsed.returnUrl) params.set("returnUrl", parsed.returnUrl);
   return `/cm/app/spa.jsp?${params.toString()}`;
 }
 
