@@ -438,10 +438,24 @@ import {
   type KeywordOption,
 } from "./widgets/KeywordFieldWidget";
 import { MultiChoiceFieldWidget } from "./widgets/MultiChoiceFieldWidget";
+import { CheckboxTreeFieldWidget } from "./widgets/CheckboxTreeFieldWidget";
 import { PromoteForm } from "./widgets/PromoteForm";
 import { SingleChoiceFieldWidget } from "./widgets/SingleChoiceFieldWidget";
+import { isFieldReadOnly, isFieldVisible } from "./fieldRulesEval";
+import {
+  getContentTypeFieldRuleExpressions,
+  type ContentTypeFieldRuleExpressions,
+} from "../api/developer/contentTypeFieldRules";
+import { fetchCategoryTree } from "../api/categoryTree";
+import type { CategoryNode } from "../workflowAdmin/category/CategoriesSection";
 
 export { mergeEditorRows } from "./controlKinds";
+
+/** Default taxonomy loader for {@code sys_CheckBoxTree} rows (#8341). */
+async function defaultLoadCategoryTree(): Promise<CategoryNode[]> {
+  const tree = await fetchCategoryTree();
+  return tree.topLevelNodes;
+}
 
 /**
  * Render one compare cell with word-level inline diff spans (#6533).
@@ -759,6 +773,16 @@ export interface EditorHostProps {
     childFieldSets?: string[];
     allowedTemplates?: unknown[];
   }>;
+  /**
+   * Test seam: field-level visibility / read-only rules (#8341). Defaults to
+   * {@code GET /services/contenttypes/{type}/fields/{field}/ruleExpressions}.
+   */
+  loadFieldRules?: (
+    contentType: string,
+    fieldName: string,
+  ) => Promise<ContentTypeFieldRuleExpressions>;
+  /** Test seam: taxonomy tree for {@code sys_CheckBoxTree} rows (#8341). */
+  loadCategoryTree?: () => Promise<CategoryNode[]>;
   uploadBinary?: (
     itemId: string,
     field: string,
@@ -968,6 +992,7 @@ function EditorFieldControl({
   loadCommunities,
   loadBinaryMeta,
   downloadBinary,
+  loadCategoryTree,
   linkPreview,
   onBrowseLink,
   onResolveLink,
@@ -1012,6 +1037,8 @@ function EditorFieldControl({
   labelledById?: string;
   loadCommunities?: () => Promise<CommunitySummary[]>;
   loadBinaryMeta?: (itemId: string, field: string) => Promise<ItemEditorBinaryMeta>;
+  /** Taxonomy tree loader for checkbox-tree rows (#8341). */
+  loadCategoryTree?: () => Promise<CategoryNode[]>;
   /** Test seam: stored binary GET ({@code binary/{id}/{field}/content}). */
   downloadBinary?: (
     itemId: string,
@@ -1074,6 +1101,7 @@ function EditorFieldControl({
         describedById={describedById}
         loadMeta={loadBinaryMeta}
         downloadBinary={downloadBinary}
+        showClear={row.showClearBinary !== false}
         onFile={(file) => onFile(row.name, file)}
         onClear={(hadStored) => onClear(row.name, hadStored)}
       />
@@ -1175,6 +1203,21 @@ function EditorFieldControl({
             ? (options) => onChoiceChoices(row.name, options)
             : undefined
         }
+        onChange={(value) => onChange(row.name, value)}
+      />
+    );
+  }
+  if (row.kind === "checkboxtree") {
+    return (
+      <CheckboxTreeFieldWidget
+        name={row.name}
+        value={fieldValueAsString(row.value)}
+        readOnly={locked}
+        invalid={invalid}
+        describedById={describedById}
+        required={row.required}
+        labelledById={labelledById}
+        loadTree={loadCategoryTree ?? defaultLoadCategoryTree}
         onChange={(value) => onChange(row.name, value)}
       />
     );
@@ -1344,11 +1387,26 @@ function EditorFieldControl({
           name={row.name}
           value={row.value}
           readOnly={locked}
+          maxLength={row.maxLength}
           aria-invalid={invalid ? true : undefined}
           aria-required={ariaRequired ? true : undefined}
           aria-describedby={describedById}
           onChange={(e) => onChange(row.name, e.target.value)}
         />
+        {row.maxLength !== undefined ? (
+          <span
+            className={styles.fieldCounter}
+            data-testid={`editor-field-counter-${row.name}`}
+            data-over-limit={
+              row.value.length > row.maxLength ? "true" : "false"
+            }
+          >
+            {message(EDITOR_MSG.FIELD_LENGTH_COUNTER, [
+              row.value.length,
+              row.maxLength,
+            ])}
+          </span>
+        ) : null}
         {showClear ? (
           <button
             type="button"
@@ -1373,11 +1431,24 @@ function EditorFieldControl({
         name={row.name}
         value={row.value}
         readOnly={locked}
+        maxLength={row.maxLength}
         aria-invalid={invalid ? true : undefined}
         aria-required={ariaRequired ? true : undefined}
         aria-describedby={describedById}
         onChange={(e) => onChange(row.name, e.target.value)}
       />
+      {row.maxLength !== undefined ? (
+        <span
+          className={styles.fieldCounter}
+          data-testid={`editor-field-counter-${row.name}`}
+          data-over-limit={row.value.length > row.maxLength ? "true" : "false"}
+        >
+          {message(EDITOR_MSG.FIELD_LENGTH_COUNTER, [
+            row.value.length,
+            row.maxLength,
+          ])}
+        </span>
+      ) : null}
       {showTextClear ? (
         <button
           type="button"
@@ -1426,6 +1497,8 @@ export function EditorHost({
   forceCheckin = forceCheckInItem,
   confirmForceCheckin,
   loadType = getContentTypeDetail,
+  loadFieldRules = getContentTypeFieldRuleExpressions,
+  loadCategoryTree = defaultLoadCategoryTree,
   uploadBinary = uploadItemEditorBinary,
   clearBinary = clearItemEditorBinary,
   loadKeywords = defaultLoadKeywords,
@@ -1664,6 +1737,54 @@ export function EditorHost({
   useEffect(() => {
     choiceChoicesRef.current = {};
   }, [choiceContentType]);
+  /**
+   * Field-level visibility / read-only rules by field (#8341, parent #4530).
+   * Fetched once per content type + field and cached across items; a failed
+   * fetch leaves that field's rules unknown (visible, editable).
+   */
+  const ruleContentType = payload?.contentType ?? "";
+  const [fieldRules, setFieldRules] = useState<
+    Record<string, ContentTypeFieldRuleExpressions>
+  >({});
+  const fieldRulesCacheRef = useRef<
+    Record<string, ContentTypeFieldRuleExpressions>
+  >({});
+  useEffect(() => {
+    if (ruleContentType === "") {
+      setFieldRules({});
+      return;
+    }
+    let cancelled = false;
+    const names = schema
+      .map((field) => (field.name ?? "").trim())
+      .filter((name) => name !== "");
+    void Promise.allSettled(
+      names.map(async (fieldName) => {
+        const cacheKey = `${ruleContentType}\u0000${fieldName}`;
+        const cached = fieldRulesCacheRef.current[cacheKey];
+        if (cached) {
+          return [fieldName, cached] as const;
+        }
+        const rules = await loadFieldRules(ruleContentType, fieldName);
+        fieldRulesCacheRef.current[cacheKey] = rules;
+        return [fieldName, rules] as const;
+      }),
+    ).then((results) => {
+      if (cancelled) {
+        return;
+      }
+      const next: Record<string, ContentTypeFieldRuleExpressions> = {};
+      for (const result of results) {
+        if (result.status === "fulfilled") {
+          next[result.value[0]] = result.value[1];
+        }
+      }
+      setFieldRules(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ruleContentType, schema, loadFieldRules]);
   const focusInvalidRef = useRef<Record<string, string> | null>(null);
   /**
    * Async per-field server validation state (#7960, parent #4532). The
@@ -2448,18 +2569,31 @@ export function EditorHost({
         .filter((row) => row.kind === "image")
         .map((row) => imageAltFieldName(row.name)),
     );
+    const ruleValues: Record<string, string> = {};
+    for (const field of payload.fields) {
+      ruleValues[field.name] = fieldValueAsString(field.value);
+    }
+    Object.assign(ruleValues, draft);
     return merged
       .filter(
         (row) =>
           row.kind === "image" || row.kind === "file" || !altNames.has(row.name),
       )
-      .map((row) => ({
-        ...row,
-        value: row.readOnly
-          ? (storedByName.get(row.name) ?? "")
-          : fieldValueAsString(draft[row.name] ?? row.value),
-      }));
-  }, [payload, draft, schema, schemaReadOnlyNames, childFieldSets]);
+      .map((row) => {
+        const rules = fieldRules[row.name];
+        const previewHidden = mode === "view" && row.showInPreview === false;
+        const ruleHidden = previewHidden || !isFieldVisible(rules, ruleValues);
+        const ruleReadOnly = isFieldReadOnly(rules, ruleValues);
+        return {
+          ...row,
+          value: row.readOnly
+            ? (storedByName.get(row.name) ?? "")
+            : fieldValueAsString(draft[row.name] ?? row.value),
+          ...(ruleHidden ? { ruleHidden: true } : {}),
+          ...(ruleReadOnly ? { ruleReadOnly: true } : {}),
+        };
+      });
+  }, [payload, draft, schema, schemaReadOnlyNames, childFieldSets, fieldRules, mode]);
 
   /**
    * Per-field dirty tracking (#5889): names whose draft differs from the
@@ -2703,7 +2837,7 @@ export function EditorHost({
       <EditorFieldControl
         row={row}
         itemId={String(contentId)}
-        locked={readOnly || !canEdit || row.readOnly}
+        locked={readOnly || !canEdit || row.readOnly || row.ruleReadOnly === true}
         invalid={Boolean(fieldErrors[row.name])}
         describedById={
           fieldErrors[row.name] ? editorFieldErrorId(row.name) : undefined
@@ -2729,6 +2863,7 @@ export function EditorHost({
         loadCommunities={loadCommunities}
         loadBinaryMeta={loadBinaryMeta}
         downloadBinary={downloadBinary}
+        loadCategoryTree={loadCategoryTree}
         linkPreview={linkPreviews[row.name]}
         onBrowseLink={setLinkPickerField}
         onResolveLink={resolveLinkTarget}
@@ -2775,9 +2910,10 @@ export function EditorHost({
     const key = `${row.name}:${discardEpoch}:${
       isBinaryRow ? binaryEpoch + (binaryRemountEpoch[row.name] ?? 0) : 0
     }`;
-    // Hidden fields (#8204) keep their value in the form so save round-trips
-    // it, but render no label, control chrome, or error slot.
-    if (row.kind === "hidden") {
+    // Hidden fields (#8204) and rule-/preview-hidden rows (#8341) keep their
+    // value in the form so save round-trips it, but render no label, control
+    // chrome, or error slot.
+    if (row.kind === "hidden" || row.ruleHidden) {
       return (
         <input
           key={key}
@@ -2785,7 +2921,7 @@ export function EditorHost({
           name={row.name}
           value={row.value}
           data-testid={`editor-field-${row.name}`}
-          data-editor-kind="hidden"
+          data-editor-kind={row.kind === "hidden" ? "hidden" : "rule-hidden"}
         />
       );
     }
@@ -3262,7 +3398,7 @@ export function EditorHost({
       // hidden value must never block Save with nothing the author can see
       // or fix. Server gates still validate the value on the PUT.
       rows
-        .filter((row) => row.kind !== "hidden")
+        .filter((row) => row.kind !== "hidden" && !row.ruleHidden)
         .map((row) => ({
           name: row.name,
           kind: row.kind,

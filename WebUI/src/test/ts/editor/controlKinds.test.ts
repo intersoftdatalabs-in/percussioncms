@@ -22,6 +22,7 @@ import {
   classifyEditorControl,
   isEditorFieldRequired,
   isSchemaInjectedKind,
+  maxLengthFromStorageSize,
   mergeEditorRows,
 } from "../../../main/ts/editor/controlKinds";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
@@ -321,5 +322,61 @@ describe("choice catalog controls (#8170)", () => {
       { name: "color", label: "Color", control: "sys_EditBox" },
     ]).find((r) => r.name === "color");
     expect(title?.choiceVariant).toBeUndefined();
+  });
+});
+
+describe("checkbox tree and CD-05 schema fidelity (#8341)", () => {
+  it("classifies sys_CheckBoxTree / sys_CheckBoxTreeJS as the tree widget", () => {
+    expect(classifyEditorControl({ control: "sys_CheckBoxTree" }, "categories")).toBe(
+      "checkboxtree",
+    );
+    expect(classifyEditorControl({ control: "sys_CheckBoxTreeJS" }, "categories")).toBe(
+      "checkboxtree",
+    );
+    // The plain checkbox still maps to yes/no: only tree controls move.
+    expect(classifyEditorControl({ control: "sys_SingleCheckBox" }, "flag")).toBe("yesno");
+    expect(isSchemaInjectedKind("checkboxtree")).toBe(true);
+  });
+
+  it("parses a bounded storageSize and ignores unbounded formats", () => {
+    expect(maxLengthFromStorageSize("255")).toBe(255);
+    expect(maxLengthFromStorageSize("varchar(40)")).toBe(40);
+    expect(maxLengthFromStorageSize(" maxtext ")).toBeUndefined();
+    expect(maxLengthFromStorageSize("CLOB")).toBeUndefined();
+    expect(maxLengthFromStorageSize("long")).toBeUndefined();
+    expect(maxLengthFromStorageSize("")).toBeUndefined();
+    expect(maxLengthFromStorageSize(undefined)).toBeUndefined();
+    expect(maxLengthFromStorageSize("0")).toBeUndefined();
+  });
+
+  it("carries storageSize / showInPreview / showClearBinary onto rows", () => {
+    const payload: ItemEditorFields = {
+      contentId: "42",
+      contentType: "percDoc",
+      name: "Doc",
+      checkoutUser: "admin",
+      fields: [{ name: "body", value: "hello" }],
+    };
+    const rows = mergeEditorRows(payload, [
+      {
+        name: "body",
+        label: "Body",
+        control: "sys_TextArea",
+        storageSize: "255",
+        showInPreview: false,
+        showClearBinary: false,
+      },
+    ]);
+    const body = rows.find((row) => row.name === "body");
+    expect(body?.maxLength).toBe(255);
+    expect(body?.showInPreview).toBe(false);
+    expect(body?.showClearBinary).toBe(false);
+    // Omitted metadata keeps the default (show) shape.
+    const plain = mergeEditorRows(payload, [
+      { name: "body", label: "Body", control: "sys_TextArea" },
+    ]).find((row) => row.name === "body");
+    expect(plain?.maxLength).toBeUndefined();
+    expect(plain?.showInPreview).toBeUndefined();
+    expect(plain?.showClearBinary).toBeUndefined();
   });
 });
