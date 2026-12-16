@@ -4,7 +4,23 @@
                xsi:schemaLocation="urn:activemq /schema/artemis-server.xsd">
   <core xmlns="urn:activemq:core">
     <name>localhost</name>
-    <persistence-enabled>true</persistence-enabled>
+    <!--
+      Non-durable by design: the CMS uses this embedded broker only for its
+      in-VM work queues (publishing, notifications, email) and every CMS
+      sender sends NON_PERSISTENT messages (PSQueueSender), so nothing in the
+      journal could survive a restart anyway. The addresses/queues are
+      declared below, so the journal holds no state the broker cannot rebuild.
+
+      Keeping the journal enabled also breaks broker startup on JDK 25:
+      Artemis' NIO journal load calls Netty PlatformDependent.freeDirectBuffer,
+      which CleanerJava25 rejects for arbitrary ByteBuffers
+      ("Cannot clean arbitrary ByteBuffer instances", AMQ224000), so every
+      restart with a non-empty journal aborts the webapp (#8319). A journal
+      also arms Artemis' FileStoreMonitor, which blocks producers forever once
+      the filesystem passes max-disk-usage (default 90%, AMQ222210) - the
+      silent producer-credit stall that hung the first publish (#8319).
+    -->
+    <persistence-enabled>false</persistence-enabled>
     <security-enabled>false</security-enabled>
 
     <bindings-directory>data/artemis-data/bindings</bindings-directory>
