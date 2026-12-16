@@ -17,7 +17,8 @@
 package com.percussion.sitemanage.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -86,17 +87,17 @@ class PSSitePublishStatusServiceJobDetailTest {
   void failedJobCopiesEditionNameAndErrorText() throws Exception {
     PSPublisherJobStatus status = liveStatus(State.ABORTED, "disk full");
     PSSitePublishJob job = service.buildJob(42L, status);
-    assertEquals("Nightly Full", job.getEditionName().orElseThrow());
-    assertEquals("disk full", job.getErrorMessage().orElseThrow());
-    assertEquals("Failed", job.getStatus().orElseThrow());
+    assertEquals("Nightly Full", job.getEditionName());
+    assertEquals("disk full", job.getErrorMessage());
+    assertEquals("Failed", job.getStatus());
   }
 
   @Test
   void runningJobKeepsEditionButOmitsErrorText() throws Exception {
     PSPublisherJobStatus status = liveStatus(State.WORKING, "still going");
     PSSitePublishJob job = service.buildJob(7L, status);
-    assertEquals("Nightly Full", job.getEditionName().orElseThrow());
-    assertTrue(job.getErrorMessage().isEmpty());
+    assertEquals("Nightly Full", job.getEditionName());
+    assertNull(job.getErrorMessage());
   }
 
   @Test
@@ -106,8 +107,8 @@ class PSSitePublishStatusServiceJobDetailTest {
     when(rxPubSvc.getPublishingJobStatus(42L)).thenReturn(status);
     List<PSSitePublishJob> jobs = service.buildCurrentJobs(null);
     assertEquals(1, jobs.size());
-    assertEquals("disk full", jobs.get(0).getErrorMessage().orElseThrow());
-    assertEquals("Failed", jobs.get(0).getStatus().orElseThrow());
+    assertEquals("disk full", jobs.get(0).getErrorMessage());
+    assertEquals("Failed", jobs.get(0).getStatus());
   }
 
   @Test
@@ -126,8 +127,8 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     assertEquals(1, jobs.size());
     assertEquals(4807L, jobs.get(0).getJobId());
-    assertEquals("Completed with failures", jobs.get(0).getStatus().orElseThrow());
-    assertEquals("Nightly Full", jobs.get(0).getEditionName().orElseThrow());
+    assertEquals("Completed with failures", jobs.get(0).getStatus());
+    assertEquals("Nightly Full", jobs.get(0).getEditionName());
   }
 
   @Test
@@ -147,8 +148,8 @@ class PSSitePublishStatusServiceJobDetailTest {
     List<PSSitePublishJob> jobs = service.buildCurrentJobs("");
 
     assertEquals(2, jobs.size());
-    assertEquals("Failed", jobs.get(0).getStatus().orElseThrow());
-    assertEquals("Failed", jobs.get(1).getStatus().orElseThrow());
+    assertEquals("Failed", jobs.get(0).getStatus());
+    assertEquals("Failed", jobs.get(1).getStatus());
     assertEquals(3L, jobs.get(0).getJobId());
     assertEquals(4L, jobs.get(1).getJobId());
   }
@@ -169,9 +170,9 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     assertEquals(2, jobs.size());
     assertEquals(7L, jobs.get(0).getJobId());
-    assertEquals("Running", jobs.get(0).getStatus().orElseThrow());
+    assertEquals("Running", jobs.get(0).getStatus());
     assertEquals(4807L, jobs.get(1).getJobId());
-    assertEquals("Completed with failures", jobs.get(1).getStatus().orElseThrow());
+    assertEquals("Completed with failures", jobs.get(1).getStatus());
   }
 
   @Test
@@ -188,8 +189,8 @@ class PSSitePublishStatusServiceJobDetailTest {
     List<PSSitePublishJob> jobs = service.buildCurrentJobs(null);
 
     assertEquals(1, jobs.size());
-    assertEquals("Failed", jobs.get(0).getStatus().orElseThrow());
-    assertEquals("disk full", jobs.get(0).getErrorMessage().orElseThrow());
+    assertEquals("Failed", jobs.get(0).getStatus());
+    assertEquals("disk full", jobs.get(0).getErrorMessage());
   }
 
   @Test
@@ -222,8 +223,8 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     PSSitePublishJob job = service.buildJob(failedPersisted);
 
-    assertEquals("Completed with failures", job.getStatus().orElseThrow());
-    assertEquals("HQL UnknownPathException", job.getErrorMessage().orElseThrow());
+    assertEquals("Completed with failures", job.getStatus());
+    assertEquals("HQL UnknownPathException", job.getErrorMessage());
   }
 
   @Test
@@ -233,10 +234,10 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     PSSitePublishJob job = service.buildJob(failedPersisted);
 
-    assertEquals("Failed", job.getStatus().orElseThrow());
+    assertEquals("Failed", job.getStatus());
     assertEquals(
         "The publish job did not complete. Check the server log for details.",
-        job.getErrorMessage().orElseThrow());
+        job.getErrorMessage());
   }
 
   @Test
@@ -246,8 +247,8 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     PSSitePublishJob job = service.buildJob(cancelledPersisted);
 
-    assertEquals("Cancelled", job.getStatus().orElseThrow());
-    assertEquals("Cancelled by user.", job.getErrorMessage().orElseThrow());
+    assertEquals("Cancelled", job.getStatus());
+    assertEquals("Cancelled by user.", job.getErrorMessage());
   }
 
   @Test
@@ -259,10 +260,10 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     PSSitePublishJob job = service.buildJob(startedPersisted);
 
-    assertEquals("Failed", job.getStatus().orElseThrow());
+    assertEquals("Failed", job.getStatus());
     assertEquals(
         "Publishing job was interrupted before it finished.",
-        job.getErrorMessage().orElseThrow());
+        job.getErrorMessage());
   }
 
   @Test
@@ -275,8 +276,8 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     PSSitePublishJob job = service.buildJob(startedPersisted);
 
-    assertEquals("Running", job.getStatus().orElseThrow());
-    assertTrue(job.getErrorMessage().isEmpty());
+    assertEquals("Running", job.getStatus());
+    assertNull(job.getErrorMessage());
   }
 
   @Test
@@ -290,10 +291,10 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     PSSitePublishJob job = service.buildJob(startedPersisted);
 
-    assertEquals("Failed", job.getStatus().orElseThrow());
+    assertEquals("Failed", job.getStatus());
     assertEquals(
         "Publishing job was interrupted before it finished.",
-        job.getErrorMessage().orElseThrow());
+        job.getErrorMessage());
   }
 
   @Test
@@ -305,7 +306,7 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     PSSitePublishJob job = service.buildJob(failedPersisted);
 
-    assertEquals("node-1:9992", job.getPubServerName().orElseThrow());
+    assertEquals("node-1:9992", job.getPubServerName());
   }
 
   @Test
@@ -323,8 +324,8 @@ class PSSitePublishStatusServiceJobDetailTest {
 
     assertEquals(1, jobs.size());
     assertEquals(55L, jobs.get(0).getJobId());
-    assertEquals("Failed", jobs.get(0).getStatus().orElseThrow());
-    assertTrue(jobs.get(0).getErrorMessage().isPresent());
+    assertEquals("Failed", jobs.get(0).getStatus());
+    assertNotNull(jobs.get(0).getErrorMessage());
   }
 
   @Test
@@ -332,8 +333,8 @@ class PSSitePublishStatusServiceJobDetailTest {
     when(edition.getName()).thenReturn("  ");
     PSPublisherJobStatus status = liveStatus(State.WORKING, null);
     PSSitePublishJob job = service.buildJob(8L, status);
-    assertTrue(job.getEditionName().isEmpty());
-    assertTrue(job.getErrorMessage().isEmpty());
+    assertNull(job.getEditionName());
+    assertNull(job.getErrorMessage());
   }
 
   private void stubEnding(IPSPubStatus status, long jobId, EndingState ending) {
