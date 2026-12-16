@@ -577,27 +577,45 @@ http://www.springframework.org/schema/context/spring-context.xsd">
 		class="org.springframework.jndi.JndiObjectFactoryBean">
 		<property name="jndiName"
 			value="java:comp/env/queue/emailQueue" />
-		<property name="lookupOnStartup" value="false" />
+		<!-- lookupOnStartup must stay true and proxyInterface absent:
+		     Artemis sessions reject JDK-proxy destinations with
+		     InvalidDestinationException (issue #8309), and Spring throws
+		     IllegalStateException for lookupOnStartup=false without a
+		     proxyInterface/expectedType. Jetty binds the ENC before Spring
+		     starts, so eager lookup is safe and fails fast when the
+		     broker wiring is absent. -->
+		<property name="lookupOnStartup" value="true" />
 		<property name="cache" value="true" />
-		<property name="proxyInterface" value="jakarta.jms.Queue" />
 	</bean>
 
 	<bean id="sys_notificationQueueDestination"
 		class="org.springframework.jndi.JndiObjectFactoryBean">
 		<property name="jndiName"
 			value="java:comp/env/queue/notificationQueue" />
-		<property name="lookupOnStartup" value="false" />
+		<!-- lookupOnStartup must stay true and proxyInterface absent:
+		     Artemis sessions reject JDK-proxy destinations with
+		     InvalidDestinationException (issue #8309), and Spring throws
+		     IllegalStateException for lookupOnStartup=false without a
+		     proxyInterface/expectedType. Jetty binds the ENC before Spring
+		     starts, so eager lookup is safe and fails fast when the
+		     broker wiring is absent. -->
+		<property name="lookupOnStartup" value="true" />
 		<property name="cache" value="true" />
-		<property name="proxyInterface" value="jakarta.jms.Queue" />
 	</bean>
 
 	<bean id="sys_publishQueueDestination"
 		class="org.springframework.jndi.JndiObjectFactoryBean">
 		<property name="jndiName"
 			value="java:comp/env/queue/publishQueue" />
-		<property name="lookupOnStartup" value="false" />
+		<!-- lookupOnStartup must stay true and proxyInterface absent:
+		     Artemis sessions reject JDK-proxy destinations with
+		     InvalidDestinationException (issue #8309), and Spring throws
+		     IllegalStateException for lookupOnStartup=false without a
+		     proxyInterface/expectedType. Jetty binds the ENC before Spring
+		     starts, so eager lookup is safe and fails fast when the
+		     broker wiring is absent. -->
+		<property name="lookupOnStartup" value="true" />
 		<property name="cache" value="true" />
-		<property name="proxyInterface" value="jakarta.jms.Queue" />
 	</bean>
 
 	<bean id="sys_managedNavService"
