@@ -27,7 +27,9 @@ import com.percussion.rest.pipelines.PipelineBinaryResource;
 import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
+import com.percussion.rest.pipelines.PipelinePageDataTank;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
+import com.percussion.rest.pipelines.PipelineSelector;
 import com.percussion.rest.pipelines.PipelineSqlBackendTank;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResultPage;
@@ -211,6 +213,18 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
       out.setAdapterType("SQL");
     }
     return out;
+  }
+
+  @Override
+  public PipelineSelector putSelector(
+      URI baseUri, String appName, String resourceName, PipelineSelector selector) {
+    return selector != null ? selector : new PipelineSelector();
+  }
+
+  @Override
+  public PipelinePageDataTank putPageTank(
+      URI baseUri, String appName, String resourceName, PipelinePageDataTank tank) {
+    return tank != null ? tank : new PipelinePageDataTank();
   }
 
   @Override

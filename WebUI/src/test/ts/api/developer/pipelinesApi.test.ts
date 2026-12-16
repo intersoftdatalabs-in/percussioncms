@@ -8,6 +8,12 @@ import {
   wrapPipelineSqlBackendTankForWire,
   unwrapPipelineSqlBackendTank,
   putSqlBackendTank,
+  wrapPipelineSelectorForWire,
+  unwrapPipelineSelector,
+  putSelector,
+  wrapPipelinePageDataTankForWire,
+  unwrapPipelinePageDataTank,
+  putPageTank,
   executeResource,
   getApplicationDetail,
   getApplicationValidation,
@@ -629,6 +635,71 @@ describe("pipelinesApi datasource backend", () => {
     expect(() => unwrapPipelineSqlBackendTank(null)).toThrow();
     expect(() => unwrapPipelineSqlBackendTank([])).toThrow();
     expect(() => unwrapPipelineSqlBackendTank("nope")).toThrow();
+  });
+
+  it("putSelector PUTs encoded path with WRAP_ROOT body", async () => {
+    const spy = vi.spyOn(client, "put").mockResolvedValue({
+      nativeStatement: "SELECT contentid FROM CONTENTSTATUS",
+      unique: true,
+    });
+    const out = await putSelector("app with spaces", "res/one", {
+      nativeStatement: "SELECT contentid FROM CONTENTSTATUS",
+      unique: true,
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/selector`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineSelector: {
+        nativeStatement: "SELECT contentid FROM CONTENTSTATUS",
+        unique: true,
+      },
+    });
+    expect(out.unique).toBe(true);
+    expect(out.nativeStatement).toBe("SELECT contentid FROM CONTENTSTATUS");
+  });
+
+  it("unwrapPipelineSelector unwraps camelCase root and rejects bad payloads", () => {
+    expect(unwrapPipelineSelector({ pipelineSelector: { unique: false } })).toEqual({
+      unique: false,
+    });
+    expect(wrapPipelineSelectorForWire({ nativeStatement: "SELECT 1" })).toEqual({
+      PipelineSelector: { nativeStatement: "SELECT 1" },
+    });
+    expect(() => unwrapPipelineSelector(null)).toThrow();
+    expect(() => unwrapPipelineSelector([])).toThrow();
+  });
+
+  it("putPageTank PUTs encoded path with WRAP_ROOT body", async () => {
+    const spy = vi.spyOn(client, "put").mockResolvedValue({
+      schemaSource: "http://localhost/schema/content.dtd",
+      actionTypeXmlField: "action",
+    });
+    const out = await putPageTank("app with spaces", "res/one", {
+      schemaSource: "http://localhost/schema/content.dtd",
+      actionTypeXmlField: "action",
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/pageTank`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelinePageDataTank: {
+        schemaSource: "http://localhost/schema/content.dtd",
+        actionTypeXmlField: "action",
+      },
+    });
+    expect(out.actionTypeXmlField).toBe("action");
+  });
+
+  it("unwrapPipelinePageDataTank unwraps camelCase root and rejects bad payloads", () => {
+    expect(
+      unwrapPipelinePageDataTank({ pipelinePageDataTank: { schemaSource: "file:///tmp/a.dtd" } }),
+    ).toEqual({ schemaSource: "file:///tmp/a.dtd" });
+    expect(wrapPipelinePageDataTankForWire({ actionTypeXmlField: "action" })).toEqual({
+      PipelinePageDataTank: { actionTypeXmlField: "action" },
+    });
+    expect(() => unwrapPipelinePageDataTank(null)).toThrow();
+    expect(() => unwrapPipelinePageDataTank("nope")).toThrow();
   });
 
   it("testDatasourceBackendConnection POSTs encoded test path", async () => {

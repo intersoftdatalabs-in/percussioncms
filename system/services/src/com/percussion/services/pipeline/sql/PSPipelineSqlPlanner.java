@@ -827,8 +827,23 @@ public final class PSPipelineSqlPlanner {
     }
   }
 
-  private static PSPipelineSqlPlan planNativeSelect(String nativeSql, PipelineExecuteRequest request)
+  /**
+   * Validate the native selector SQL escape hatch (parent #1690, SEL-05). This is the single
+   * source of truth shared by execution ({@link #planNativeSelect}) and the save-time authoring
+   * endpoint so a persisted statement always plans: non-blank, one statement (no semicolon),
+   * {@code SELECT} or {@code WITH} only, and no mutation/DDL keyword outside string literals.
+   *
+   * @param nativeSql candidate statement, may be {@code null}
+   * @return the trimmed statement
+   * @throws PSPipelineIrException when the statement is blank, multi-statement, not a query, or
+   *     contains an unsafe keyword
+   */
+  public static String validateNativeSelectStatement(String nativeSql)
       throws PSPipelineIrException {
+    if (nativeSql == null || nativeSql.isBlank()) {
+      throw new PSPipelineIrException(
+          "Native SQL escape hatch requires a non-blank SELECT statement");
+    }
     String trimmed = nativeSql.trim();
     if (trimmed.indexOf(';') >= 0) {
       throw new PSPipelineIrException(
@@ -856,6 +871,12 @@ public final class PSPipelineSqlPlanner {
         || containsWord(upperOutsideLiterals, "CALL")) {
       throw new PSPipelineIrException("Native SQL escape hatch rejected unsafe keyword in statement");
     }
+    return trimmed;
+  }
+
+  private static PSPipelineSqlPlan planNativeSelect(String nativeSql, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
+    String trimmed = validateNativeSelectStatement(nativeSql);
 
     List<Object> binds = new ArrayList<>();
     Matcher m = NAMED_PARAM.matcher(trimmed);

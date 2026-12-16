@@ -49,8 +49,10 @@ import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
+import com.percussion.rest.pipelines.PipelinePageDataTank;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
+import com.percussion.rest.pipelines.PipelineSelector;
 import com.percussion.rest.pipelines.PipelineSqlBackendJoin;
 import com.percussion.rest.pipelines.PipelineSqlBackendTable;
 import com.percussion.rest.pipelines.PipelineSqlBackendTank;
@@ -111,6 +113,7 @@ import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
 import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
+import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
 import com.percussion.services.pipeline.model.UpdaterStageIr;
 import com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter;
@@ -132,6 +135,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
@@ -188,8 +192,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   /** Hard cap to avoid unbounded payloads on large servers. */
   public static final int MAX_LIMIT = 1000;
 
+  /** Classic {@code PSPageDataTank} action-type XML field name cap (parity). */
+  static final int MAX_PAGE_TANK_XML_FIELD_LEN = 255;
+
   static final String ADMIN_REQUIRED =
-      "Admin role required to start, stop, enable, disable, validate, import or export applications, persist HTTP backend tanks, persist filter groups, persist binary resources, persist result pages, or manage request tracing";
+      "Admin role required to start, stop, enable, disable, validate, import or export applications, persist HTTP backend tanks, persist selector or Page Data Tank authoring, persist filter groups, persist binary resources, persist result pages, or manage request tracing";
 
   static final String HIDDEN_NOT_ALLOWED =
       "Hidden applications cannot be started, stopped, enabled, disabled, validated, or documented via this API";
@@ -1353,6 +1360,223 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
       throw new WebApplicationException(msg, 400);
     }
+  }
+
+  /**
+   * Admin: persist selector authoring (native single-SELECT statement and/or DISTINCT flag) on
+   * one native pipeline resource (parent #1690, SEL-05 / SEL-06). The statement is validated
+   * against the planner before it is stored so a saved selector always plans. Classic XML
+   * Applications are not mutated.
+   */
+  @Override
+  public PipelineSelector putSelector(
+      URI baseUri, String appName, String resourceName, PipelineSelector selector) {
+    requireAdmin();
+    String app = requireValidApplicationName(appName);
+    String resource = requireValidResourceName(resourceName);
+    if (selector == null) {
+      throw new WebApplicationException("Selector body is required", 400);
+    }
+    String nativeStatement = selector.getNativeStatement();
+    boolean clearNative = nativeStatement != null && nativeStatement.isBlank();
+    if (nativeStatement != null && !nativeStatement.isBlank()) {
+      try {
+        nativeStatement = PSPipelineSqlPlanner.validateNativeSelectStatement(nativeStatement);
+      } catch (PSPipelineIrException e) {
+        throw new WebApplicationException(
+            e.getMessage() != null ? e.getMessage() : "Invalid native statement", 400);
+      }
+    }
+
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline selector persist");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    String name = resolveApplicationName(app, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadPipelineDocumentForWrite(ir, name, tok);
+      PipelineResourceIr resourceIr = findOrCreatePipelineResource(doc, resource);
+      SelectorStageIr stage =
+          attachSelector(resourceIr, nativeStatement, clearNative, selector.getUnique());
+      ir.save(doc);
+      return toSelectorResponse(stage);
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist selector";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /**
+   * Apply a selector write to the resource. Native execution wins when a statement is present; a
+   * cleared statement falls back to the WHERE selector when filter predicates remain, otherwise
+   * to unknown. {@code unique} is the {@code DISTINCT} flag for generated selects.
+   */
+  private static SelectorStageIr attachSelector(
+      PipelineResourceIr resourceIr, String nativeStatement, boolean clearNative, Boolean unique) {
+    PipelineStagesIr stages =
+        resourceIr.getStages() != null ? resourceIr.getStages() : new PipelineStagesIr();
+    SelectorStageIr selector =
+        stages.getSelector() != null ? stages.getSelector() : new SelectorStageIr();
+    selector.setPresent(true);
+    if (unique != null) {
+      selector.setUnique(unique);
+    }
+    if (nativeStatement != null && !clearNative) {
+      selector.setNativeStatement(nativeStatement);
+      selector.setMethod(SelectorStageIr.METHOD_NATIVE);
+    } else if (clearNative) {
+      selector.setNativeStatement(null);
+      boolean hasWhere =
+          selector.getFilterGroup() != null
+              || (selector.getWhereClauses() != null && !selector.getWhereClauses().isEmpty());
+      selector.setMethod(hasWhere ? SelectorStageIr.METHOD_WHERE : SelectorStageIr.METHOD_UNKNOWN);
+    }
+    stages.setSelector(selector);
+    resourceIr.setStages(stages);
+    return selector;
+  }
+
+  /** Echo shape for a saved selector (native statement + DISTINCT flag). */
+  static PipelineSelector toSelectorResponse(SelectorStageIr stage) {
+    PipelineSelector out = new PipelineSelector();
+    if (stage != null) {
+      out.setNativeStatement(stage.getNativeStatement());
+      out.setUnique(stage.isUnique());
+    }
+    return out;
+  }
+
+  /**
+   * Admin: persist Page Data Tank authoring (schema source URL and action-type XML field) on one
+   * native pipeline resource (parent #1690, PDT-01..PDT-04). Classic XML Applications are not
+   * mutated.
+   */
+  @Override
+  public PipelinePageDataTank putPageTank(
+      URI baseUri, String appName, String resourceName, PipelinePageDataTank tank) {
+    requireAdmin();
+    String app = requireValidApplicationName(appName);
+    String resource = requireValidResourceName(resourceName);
+    if (tank == null) {
+      throw new WebApplicationException("Page Data Tank body is required", 400);
+    }
+    String schemaSource = tank.getSchemaSource();
+    boolean clearSchema = schemaSource != null && schemaSource.isBlank();
+    if (schemaSource != null && !schemaSource.isBlank()) {
+      schemaSource = requireValidSchemaSource(schemaSource.trim());
+    }
+    String actionField = tank.getActionTypeXmlField();
+    boolean clearAction = actionField != null && actionField.isBlank();
+    if (actionField != null && !actionField.isBlank()) {
+      actionField = actionField.trim();
+      if (actionField.length() > MAX_PAGE_TANK_XML_FIELD_LEN) {
+        throw new WebApplicationException(
+            "actionTypeXmlField must be at most "
+                + MAX_PAGE_TANK_XML_FIELD_LEN
+                + " characters",
+            400);
+      }
+    }
+
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline page tank persist");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    String name = resolveApplicationName(app, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadPipelineDocumentForWrite(ir, name, tok);
+      PipelineResourceIr resourceIr = findOrCreatePipelineResource(doc, resource);
+      PageTankStageIr stage =
+          attachPageTank(resourceIr, schemaSource, clearSchema, actionField, clearAction);
+      ir.save(doc);
+      return toPageTankResponse(stage);
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist page tank";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /** Apply a Page Data Tank write to the resource (null preserves, blank clears each field). */
+  private static PageTankStageIr attachPageTank(
+      PipelineResourceIr resourceIr,
+      String schemaSource,
+      boolean clearSchema,
+      String actionField,
+      boolean clearAction) {
+    PipelineStagesIr stages =
+        resourceIr.getStages() != null ? resourceIr.getStages() : new PipelineStagesIr();
+    PageTankStageIr stage = stages.getPageTank() != null ? stages.getPageTank() : new PageTankStageIr();
+    stage.setPresent(true);
+    if (schemaSource != null && !clearSchema) {
+      stage.setSchemaSource(schemaSource);
+    } else if (clearSchema) {
+      stage.setSchemaSource(null);
+    }
+    if (actionField != null && !clearAction) {
+      stage.setActionTypeXmlField(actionField);
+    } else if (clearAction) {
+      stage.setActionTypeXmlField(null);
+    }
+    stages.setPageTank(stage);
+    resourceIr.setStages(stages);
+    return stage;
+  }
+
+  /** Echo shape for a saved page tank (schema source + action-type field). */
+  static PipelinePageDataTank toPageTankResponse(PageTankStageIr stage) {
+    PipelinePageDataTank out = new PipelinePageDataTank();
+    if (stage != null) {
+      out.setSchemaSource(stage.getSchemaSource());
+      out.setActionTypeXmlField(stage.getActionTypeXmlField());
+    }
+    return out;
+  }
+
+  /**
+   * Validate a page tank schema source fail-closed: an absolute, hierarchical (non-opaque)
+   * http(s) or file URL without embedded credentials. Classic {@code PSPageDataTank} loads a
+   * DTD/XML schema from the CMS file system or a reachable web location, so hostless HTTP URLs,
+   * opaque forms such as {@code http:foo} / {@code file:relative.dtd}, and credentialed URLs are
+   * rejected.
+   */
+  static String requireValidSchemaSource(String source) {
+    URI uri;
+    try {
+      uri = new URI(source);
+    } catch (URISyntaxException e) {
+      throw new WebApplicationException("schemaSource must be an absolute http(s) or file URL", 400);
+    }
+    String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+    boolean allowedScheme =
+        "http".equals(scheme) || "https".equals(scheme) || "file".equals(scheme);
+    if (!uri.isAbsolute() || uri.isOpaque() || uri.getUserInfo() != null || !allowedScheme) {
+      throw new WebApplicationException("schemaSource must be an absolute http(s) or file URL", 400);
+    }
+    if (("http".equals(scheme) || "https".equals(scheme))
+        && (uri.getHost() == null || uri.getHost().isBlank())) {
+      throw new WebApplicationException("schemaSource must be an absolute http(s) or file URL", 400);
+    }
+    if ("file".equals(scheme)
+        && (uri.getPath() == null || uri.getPath().isBlank() || "/".equals(uri.getPath()))) {
+      throw new WebApplicationException("schemaSource must name a file URL path", 400);
+    }
+    return uri.toString();
   }
 
   /** Load native IR for write, importing the classic application (or scaffolding) when absent. */

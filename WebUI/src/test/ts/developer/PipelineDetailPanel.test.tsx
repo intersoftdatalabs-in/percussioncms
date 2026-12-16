@@ -54,6 +54,8 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
     `${app}.openapi.${format === "json" ? "json" : "yaml"}`,
   putHttpBackendTank: vi.fn(),
   putSqlBackendTank: vi.fn(),
+  putSelector: vi.fn(),
+  putPageTank: vi.fn(),
   putDatasourceBackend: vi.fn(),
   deleteDatasourceBackend: vi.fn(),
   testDatasourceBackendConnection: vi.fn(),
@@ -94,6 +96,8 @@ const publishPipelineOpenApi = pipelinesApi.publishPipelineOpenApi as ReturnType
 >;
 const putHttpBackendTank = pipelinesApi.putHttpBackendTank as ReturnType<typeof vi.fn>;
 const putSqlBackendTank = pipelinesApi.putSqlBackendTank as ReturnType<typeof vi.fn>;
+const putSelector = pipelinesApi.putSelector as ReturnType<typeof vi.fn>;
+const putPageTank = pipelinesApi.putPageTank as ReturnType<typeof vi.fn>;
 const putDatasourceBackend = pipelinesApi.putDatasourceBackend as ReturnType<typeof vi.fn>;
 const deleteDatasourceBackend = pipelinesApi.deleteDatasourceBackend as ReturnType<
   typeof vi.fn
@@ -195,6 +199,8 @@ describe("PipelineDetailPanel", () => {
     publishPipelineOpenApi.mockReset();
     putHttpBackendTank.mockReset();
     putSqlBackendTank.mockReset();
+    putSelector.mockReset();
+    putPageTank.mockReset();
     putDatasourceBackend.mockReset();
     deleteDatasourceBackend.mockReset();
     testDatasourceBackendConnection.mockReset();
@@ -220,6 +226,8 @@ describe("PipelineDetailPanel", () => {
       httpMethod: "GET",
     });
     putSqlBackendTank.mockImplementation(async (_app: string, _resource: string, body: unknown) => body);
+    putSelector.mockImplementation(async (_app: string, _resource: string, body: unknown) => body);
+    putPageTank.mockImplementation(async (_app: string, _resource: string, body: unknown) => body);
     putDatasourceBackend.mockResolvedValue({
       adapterType: "JDBC",
       datasourceId: "cms",
@@ -1377,6 +1385,215 @@ describe("PipelineDetailPanel", () => {
     expect(dropped.ok).toBe(false);
   });
 
+  it("Admin saves selector native statement and DISTINCT", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-selector")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-selector-native"), {
+      target: { value: "SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-selector-distinct"));
+    fireEvent.click(screen.getByTestId("developer-pipe-selector-save"));
+    await waitFor(() => {
+      expect(putSelector).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        nativeStatement: "SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id",
+        unique: true,
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-selector-notice")).toBeTruthy();
+    });
+  });
+
+  it("selector save surfaces server validation errors", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putSelector.mockRejectedValue({
+      status: 400,
+      statusText: "Bad Request",
+      body: { message: "Native SQL escape hatch rejects multi-statement / semicolon SQL" },
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-selector")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-selector-native"), {
+      target: { value: "SELECT 1; DELETE FROM CONTENTSTATUS" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-selector-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-selector-error").textContent).toMatch(
+        /multi-statement/i,
+      );
+    });
+  });
+
+  it("selector hydrates native statement and DISTINCT from the IR", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            selector: {
+              present: true,
+              method: "nativeStatement",
+              nativeStatement: "SELECT contentid FROM CONTENTSTATUS",
+              unique: true,
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-selector-native") as HTMLTextAreaElement).value,
+      ).toBe("SELECT contentid FROM CONTENTSTATUS");
+      expect(
+        (screen.getByTestId("developer-pipe-selector-distinct") as HTMLInputElement).checked,
+      ).toBe(true);
+    });
+  });
+
+  it("Admin saves Page Data Tank schema and action field", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-page-tank")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-page-tank-schema"), {
+      target: { value: "http://localhost/schema/content.dtd" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-page-tank-action-field"), {
+      target: { value: "action" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-page-tank-save"));
+    await waitFor(() => {
+      expect(putPageTank).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        schemaSource: "http://localhost/schema/content.dtd",
+        actionTypeXmlField: "action",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-page-tank-notice")).toBeTruthy();
+    });
+  });
+
+  it("page tank hydrates schema source and action field from the IR", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            pageTank: {
+              present: true,
+              schemaSource: "http://localhost/schema/content.dtd",
+              actionTypeXmlField: "action",
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-page-tank-schema") as HTMLInputElement).value,
+      ).toBe("http://localhost/schema/content.dtd");
+      expect(
+        (screen.getByTestId("developer-pipe-page-tank-action-field") as HTMLInputElement).value,
+      ).toBe("action");
+    });
+  });
+
+  it("selector saves only the changed field so an untouched native statement is preserved", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            selector: {
+              present: true,
+              method: "nativeStatement",
+              nativeStatement: "SELECT contentid FROM CONTENTSTATUS",
+              unique: true,
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-selector-native") as HTMLTextAreaElement).value,
+      ).toBe("SELECT contentid FROM CONTENTSTATUS");
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-selector-distinct"));
+    fireEvent.click(screen.getByTestId("developer-pipe-selector-save"));
+    await waitFor(() => {
+      expect(putSelector).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        unique: false,
+      });
+    });
+    const sent = putSelector.mock.calls[0][2] as Record<string, unknown>;
+    expect("nativeStatement" in sent).toBe(false);
+  });
+
+  it("page tank saves only the changed field so a classic schema source is preserved", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            pageTank: {
+              present: true,
+              schemaSource: "file:sys_Lookup.dtd",
+              actionTypeXmlField: "action",
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-page-tank-schema") as HTMLInputElement).value,
+      ).toBe("file:sys_Lookup.dtd");
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-page-tank-action-field"), {
+      target: { value: "newAction" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-page-tank-save"));
+    await waitFor(() => {
+      expect(putPageTank).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        actionTypeXmlField: "newAction",
+      });
+    });
+    const sent = putPageTank.mock.calls[0][2] as Record<string, unknown>;
+    expect("schemaSource" in sent).toBe(false);
+  });
+
   it("sql tank resets to blank for a resource with no stored tank", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     getPipelineIr.mockResolvedValue({
@@ -1462,6 +1679,63 @@ describe("PipelineDetailPanel", () => {
       ).toBe("");
     });
     expect(screen.queryByTestId("developer-pipe-sql-join-type-0")).toBeNull();
+  });
+
+  it("cancel after switching to a new resource keeps the blank selector and page tank", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            selector: {
+              present: true,
+              method: "nativeStatement",
+              nativeStatement: "SELECT contentid FROM CONTENTSTATUS",
+              unique: true,
+            },
+            pageTank: {
+              present: true,
+              schemaSource: "http://localhost/schema/content.dtd",
+              actionTypeXmlField: "action",
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-selector-native") as HTMLTextAreaElement).value,
+      ).toBe("SELECT contentid FROM CONTENTSTATUS");
+    });
+    // Hold the edit lock, then switch to a brand-new resource: the editor and
+    // the draft snapshot reset together, so cancel must not restore the
+    // previous resource's selector or page tank.
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-resource"), {
+      target: { value: "brandnew" },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-selector-native") as HTMLTextAreaElement).value,
+      ).toBe("");
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-cancel"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-selector-native") as HTMLTextAreaElement).value,
+      ).toBe("");
+      expect(
+        (screen.getByTestId("developer-pipe-page-tank-schema") as HTMLInputElement).value,
+      ).toBe("");
+      expect(
+        (screen.getByTestId("developer-pipe-page-tank-action-field") as HTMLInputElement).value,
+      ).toBe("");
+    });
   });
 
   it("Admin saves webhook hooks for the selected resource", async () => {

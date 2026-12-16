@@ -34,10 +34,12 @@ import type {
   PipelineHttpBackendTank,
   PipelineIrDocument,
   PipelineMapper,
+  PipelinePageDataTank,
   PipelinePager,
   PipelineRequestTrace,
   PipelineResourceRequest,
   PipelineIrResource,
+  PipelineSelector,
   PipelineSqlBackendJoin,
   PipelineSqlBackendTable,
   PipelineSqlBackendTank,
@@ -413,7 +415,6 @@ export async function putHttpBackendTank(
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineDatasourceBackend}. */
 export const PIPELINE_DATASOURCE_BACKEND_ROOT = "PipelineDatasourceBackend";
-
 export function wrapPipelineDatasourceBackendForWire(
   body: PipelineDatasourceBackend,
 ): { PipelineDatasourceBackend: PipelineDatasourceBackend } {
@@ -615,6 +616,84 @@ export async function putFilterGroup(
     wrapPipelineFilterGroupForWire(body),
   );
   return unwrapPipelineFilterGroup(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineSelector}. */
+export const PIPELINE_SELECTOR_ROOT = "PipelineSelector";
+
+export function wrapPipelineSelectorForWire(body: PipelineSelector): {
+  PipelineSelector: PipelineSelector;
+} {
+  return { [PIPELINE_SELECTOR_ROOT]: body ?? {} };
+}
+
+export function unwrapPipelineSelector(payload: unknown): PipelineSelector {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Selector not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineSelector ?? root.pipelineSelector;
+  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
+    return nested as PipelineSelector;
+  }
+  return root as PipelineSelector;
+}
+
+/**
+ * PUT /services/pipelines/{app}/resources/{resource}/selector — Admin selector native statement
+ * and DISTINCT flag. Unsafe SQL (DML/DDL, multi-statement, non-SELECT) is HTTP 400.
+ */
+export async function putSelector(
+  app: string,
+  resource: string,
+  body: PipelineSelector,
+): Promise<PipelineSelector> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/selector`,
+    wrapPipelineSelectorForWire(body),
+  );
+  return unwrapPipelineSelector(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelinePageDataTank}. */
+export const PIPELINE_PAGE_DATA_TANK_ROOT = "PipelinePageDataTank";
+
+export function wrapPipelinePageDataTankForWire(body: PipelinePageDataTank): {
+  PipelinePageDataTank: PipelinePageDataTank;
+} {
+  return { [PIPELINE_PAGE_DATA_TANK_ROOT]: body ?? {} };
+}
+
+export function unwrapPipelinePageDataTank(payload: unknown): PipelinePageDataTank {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Page Data Tank not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelinePageDataTank ?? root.pipelinePageDataTank;
+  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
+    return nested as PipelinePageDataTank;
+  }
+  return root as PipelinePageDataTank;
+}
+
+/**
+ * PUT /services/pipelines/{app}/resources/{resource}/pageTank — Admin Page Data Tank schema
+ * source URL and action-type XML field. Invalid URL or over-long field is HTTP 400.
+ */
+export async function putPageTank(
+  app: string,
+  resource: string,
+  body: PipelinePageDataTank,
+): Promise<PipelinePageDataTank> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/pageTank`,
+    wrapPipelinePageDataTankForWire(body),
+  );
+  return unwrapPipelinePageDataTank(payload);
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineMapper}. */

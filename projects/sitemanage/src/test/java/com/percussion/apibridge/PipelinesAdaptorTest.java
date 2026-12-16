@@ -53,9 +53,11 @@ import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
+import com.percussion.rest.pipelines.PipelinePageDataTank;
 import com.percussion.rest.pipelines.PipelinePagerSort;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
+import com.percussion.rest.pipelines.PipelineSelector;
 import com.percussion.rest.pipelines.PipelineSqlBackendJoin;
 import com.percussion.rest.pipelines.PipelineSqlBackendTable;
 import com.percussion.rest.pipelines.PipelineSqlBackendTank;
@@ -88,6 +90,9 @@ import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
+import com.percussion.services.pipeline.model.PageTankStageIr;
+import com.percussion.services.pipeline.model.SelectorStageIr;
+import com.percussion.services.pipeline.model.WhereClauseIr;
 import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.UpdaterStageIr;
 import com.percussion.services.pipeline.IPSPipelineIrService;
@@ -2195,6 +2200,332 @@ class PipelinesAdaptorTest {
       assertEquals(409, ex.getResponse().getStatus());
       verify(ir, never()).save(any());
     }
+  }
+
+  @Test
+  void putSelector_persistsNativeStatementAndDistinct() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSelector body = new PipelineSelector();
+      body.setNativeStatement("  SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id  ");
+      body.setUnique(true);
+      PipelineSelector saved =
+          adaptor.putSelector(URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals(
+          "SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id", saved.getNativeStatement());
+      assertEquals(Boolean.TRUE, saved.getUnique());
+
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      SelectorStageIr stage = cap.getValue().findResource("items").getStages().getSelector();
+      assertTrue(stage.isPresent());
+      assertTrue(stage.isUnique());
+      assertEquals(SelectorStageIr.METHOD_NATIVE, stage.getMethod());
+      assertEquals(
+          "SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id", stage.getNativeStatement());
+    }
+  }
+
+  @Test
+  void putSelector_rejectsUnsafeNativeStatement() {
+    PipelinesAdaptor adaptor = selectorAdaptor(null, mock(IPSPipelineIrService.class));
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSelector body = new PipelineSelector();
+      body.setNativeStatement("SELECT 1 FROM DUAL; DELETE FROM CONTENTSTATUS");
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putSelector(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("multi-statement"), ex.getMessage());
+
+      PipelineSelector dml = new PipelineSelector();
+      dml.setNativeStatement("DELETE FROM CONTENTSTATUS");
+      WebApplicationException dmlEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putSelector(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", dml));
+      assertEquals(400, dmlEx.getResponse().getStatus());
+      assertTrue(dmlEx.getMessage().contains("SELECT/WITH"), dmlEx.getMessage());
+    }
+  }
+
+  @Test
+  void putSelector_blankStatementClearsToWhereWhenFilterRemains() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resourceIr = new PipelineResourceIr();
+    resourceIr.setName("items");
+    resourceIr.setKind(PipelineResourceIr.KIND_QUERY);
+    SelectorStageIr stored = new SelectorStageIr();
+    stored.setPresent(true);
+    stored.setMethod(SelectorStageIr.METHOD_NATIVE);
+    stored.setNativeStatement("SELECT contentid FROM CONTENTSTATUS");
+    stored.setUnique(true);
+    stored.setWhereClauses(List.of(new WhereClauseIr()));
+    resourceIr.getStages().setSelector(stored);
+    nativeDoc.getResources().add(resourceIr);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSelector body = new PipelineSelector();
+      body.setNativeStatement("   ");
+      PipelineSelector saved =
+          adaptor.putSelector(URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertNull(saved.getNativeStatement());
+      SelectorStageIr stage = nativeDoc.findResource("items").getStages().getSelector();
+      assertNull(stage.getNativeStatement());
+      assertEquals(SelectorStageIr.METHOD_WHERE, stage.getMethod());
+      // null unique preserves the stored DISTINCT flag
+      assertTrue(stage.isUnique());
+    }
+  }
+
+  @Test
+  void putSelector_uniqueOnlyPreservesStoredNativeStatement() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resourceIr = new PipelineResourceIr();
+    resourceIr.setName("items");
+    resourceIr.setKind(PipelineResourceIr.KIND_QUERY);
+    SelectorStageIr stored = new SelectorStageIr();
+    stored.setPresent(true);
+    stored.setMethod(SelectorStageIr.METHOD_NATIVE);
+    stored.setNativeStatement("SELECT contentid FROM CONTENTSTATUS");
+    stored.setUnique(true);
+    resourceIr.getStages().setSelector(stored);
+    nativeDoc.getResources().add(resourceIr);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSelector body = new PipelineSelector();
+      body.setUnique(false);
+      PipelineSelector saved =
+          adaptor.putSelector(URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals("SELECT contentid FROM CONTENTSTATUS", saved.getNativeStatement());
+      assertEquals(Boolean.FALSE, saved.getUnique());
+      SelectorStageIr stage = nativeDoc.findResource("items").getStages().getSelector();
+      assertEquals(SelectorStageIr.METHOD_NATIVE, stage.getMethod());
+      assertEquals("SELECT contentid FROM CONTENTSTATUS", stage.getNativeStatement());
+      assertFalse(stage.isUnique());
+    }
+  }
+
+  @Test
+  void putPageTank_persistsSchemaSourceAndActionField() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelinePageDataTank body = new PipelinePageDataTank();
+      body.setSchemaSource("http://localhost/schema/content.dtd");
+      body.setActionTypeXmlField("action");
+      PipelinePageDataTank saved =
+          adaptor.putPageTank(URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals("http://localhost/schema/content.dtd", saved.getSchemaSource());
+      assertEquals("action", saved.getActionTypeXmlField());
+
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PageTankStageIr stage = cap.getValue().findResource("items").getStages().getPageTank();
+      assertTrue(stage.isPresent());
+      assertEquals("http://localhost/schema/content.dtd", stage.getSchemaSource());
+      assertEquals("action", stage.getActionTypeXmlField());
+    }
+  }
+
+  @Test
+  void putPageTank_rejectsInvalidSchemaAndLongActionField() {
+    PipelinesAdaptor adaptor = selectorAdaptor(null, mock(IPSPipelineIrService.class));
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelinePageDataTank relative = new PipelinePageDataTank();
+      relative.setSchemaSource("schema/content.dtd");
+      WebApplicationException urlEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putPageTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", relative));
+      assertEquals(400, urlEx.getResponse().getStatus());
+      assertTrue(urlEx.getMessage().contains("schemaSource"), urlEx.getMessage());
+
+      PipelinePageDataTank tooLong = new PipelinePageDataTank();
+      tooLong.setActionTypeXmlField("x".repeat(256));
+      WebApplicationException fieldEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putPageTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", tooLong));
+      assertEquals(400, fieldEx.getResponse().getStatus());
+      assertTrue(fieldEx.getMessage().contains("actionTypeXmlField"), fieldEx.getMessage());
+    }
+  }
+
+  @Test
+  void putPageTank_blankFieldsClearStoredValues() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resourceIr = new PipelineResourceIr();
+    resourceIr.setName("items");
+    PageTankStageIr stored = new PageTankStageIr();
+    stored.setPresent(true);
+    stored.setSchemaSource("file:///opt/perc/schema/content.dtd");
+    stored.setActionTypeXmlField("action");
+    resourceIr.getStages().setPageTank(stored);
+    nativeDoc.getResources().add(resourceIr);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelinePageDataTank body = new PipelinePageDataTank();
+      body.setSchemaSource(" ");
+      body.setActionTypeXmlField("");
+      PipelinePageDataTank saved =
+          adaptor.putPageTank(URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertNull(saved.getSchemaSource());
+      assertNull(saved.getActionTypeXmlField());
+      PageTankStageIr stage = nativeDoc.findResource("items").getStages().getPageTank();
+      assertNull(stage.getSchemaSource());
+      assertNull(stage.getActionTypeXmlField());
+    }
+  }
+
+  @Test
+  void putSelectorAndPageTank_rejectMissingBodyAndNonAdmin() {
+    PipelinesAdaptor adminAdaptor = selectorAdaptor(null, mock(IPSPipelineIrService.class));
+    PipelinesAdaptor nonAdmin =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> false,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            java.util.Map::of,
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException selectorMissing =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adminAdaptor.putSelector(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", null));
+      assertEquals(400, selectorMissing.getResponse().getStatus());
+      WebApplicationException pageTankMissing =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adminAdaptor.putPageTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", null));
+      assertEquals(400, pageTankMissing.getResponse().getStatus());
+
+      WebApplicationException selectorForbidden =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  nonAdmin.putSelector(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      new PipelineSelector()));
+      assertEquals(403, selectorForbidden.getResponse().getStatus());
+      WebApplicationException pageTankForbidden =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  nonAdmin.putPageTank(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      new PipelinePageDataTank()));
+      assertEquals(403, pageTankForbidden.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void requireValidSchemaSource_rejectsOpaqueHostlessAndCredentialedUrls() {
+    assertEquals(
+        "http://localhost/schema/content.dtd",
+        PipelinesAdaptor.requireValidSchemaSource("http://localhost/schema/content.dtd"));
+    assertEquals(
+        "file:///opt/perc/schema/content.dtd",
+        PipelinesAdaptor.requireValidSchemaSource("file:///opt/perc/schema/content.dtd"));
+    for (String bad :
+        List.of(
+            "http:foo",
+            "file:relative/content.dtd",
+            "http:///schema.dtd",
+            "http://user:pass@localhost/schema.dtd",
+            "file:///",
+            "schema/content.dtd",
+            "ftp://localhost/schema.dtd")) {
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () -> PipelinesAdaptor.requireValidSchemaSource(bad),
+              bad);
+      assertEquals(400, ex.getResponse().getStatus(), bad);
+    }
+  }
+
+  /** Adaptor wired for selector / page tank writes; {@code sum} may be null for rejection tests. */
+  private static PipelinesAdaptor selectorAdaptor(
+      PSApplicationSummary sum, IPSPipelineIrService ir) {
+    return new PipelinesAdaptor(
+        tok -> sum == null ? new PSApplicationSummary[0] : new PSApplicationSummary[] {sum},
+        () -> mock(IPSPipelineRuntimeService.class),
+        () -> ir,
+        (name, tok) -> mock(PSApplication.class),
+        () -> true,
+        noopLifecycle(),
+        (name, tok) -> detailNamed(name, true),
+        null,
+        null,
+        java.util.Map::of,
+        cmsName -> null);
   }
 
   private static void assertSqlTankRejected(

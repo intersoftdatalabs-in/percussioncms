@@ -143,6 +143,31 @@ public interface IPipelinesAdaptor {
       URI baseUri, String appName, String resourceName, PipelineFilterGroup group);
 
   /**
+   * Admin: persist selector authoring on a native pipeline resource (parent #1690, SEL-05 /
+   * SEL-06). A non-blank {@code nativeStatement} is validated fail-closed against the planner
+   * (single {@code SELECT}/{@code WITH}, no DML/DDL or multi-statement SQL) and switches the
+   * selector to native execution; {@code unique} toggles {@code DISTINCT}. A {@code null} field
+   * preserves the stored value and a blank statement clears native execution back to the
+   * WHERE-based selector. Classic XML Applications are not mutated.
+   *
+   * @return saved selector (native statement + distinct flag), never {@code null}
+   */
+  PipelineSelector putSelector(
+      URI baseUri, String appName, String resourceName, PipelineSelector selector);
+
+  /**
+   * Admin: persist Page Data Tank authoring on a native pipeline resource (parent #1690,
+   * PDT-01..PDT-04). {@code schemaSource} must be an absolute http(s)/file URL and {@code
+   * actionTypeXmlField} at most 255 characters (classic {@code PSPageDataTank} parity). A {@code
+   * null} field preserves the stored value and a blank value clears it. Classic XML Applications
+   * are not mutated.
+   *
+   * @return saved tank (schema source + action-type field), never {@code null}
+   */
+  PipelinePageDataTank putPageTank(
+      URI baseUri, String appName, String resourceName, PipelinePageDataTank tank);
+
+  /**
    * Admin: persist native IR binary resource (content type + portable-safe local fixture path).
    * Cloud URLs, credentials, and path traversal are rejected. Classic XML Applications are not
    * mutated.
