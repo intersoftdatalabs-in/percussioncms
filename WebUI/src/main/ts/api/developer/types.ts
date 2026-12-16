@@ -494,6 +494,13 @@ export interface PipelineIrBackendTable {
   datasource?: string;
 }
 
+/** Backend ANSI join edge inside a pipeline IR backend tank. */
+export interface PipelineIrBackendJoin {
+  joinType?: string;
+  left?: string;
+  right?: string;
+}
+
 /** Document ↔ backend mapping row inside a pipeline IR mapper stage. */
 export interface PipelineIrMappingEntry {
   documentField?: string;
@@ -558,6 +565,7 @@ export interface PipelineIrPageTank extends PipelineIrStagePresence {
 
 export interface PipelineIrBackendTank extends PipelineIrStagePresence {
   tables?: PipelineIrBackendTable[];
+  joins?: PipelineIrBackendJoin[];
   joinCount?: number;
   /** SQL (default) or HTTP / REST (Slice C). */
   adapterType?: string;
@@ -628,6 +636,33 @@ export interface PipelineDatasourceBackend {
   connectionOk?: boolean;
   /** Named connection-test message. */
   connectionMessage?: string;
+}
+
+/** One SQL backend table row for PUT /services/pipelines/{app}/resources/{resource}/sqlBackendTank. */
+export interface PipelineSqlBackendTable {
+  alias?: string;
+  table?: string;
+  datasource?: string;
+}
+
+/** One ANSI join edge for PUT /services/pipelines/{app}/resources/{resource}/sqlBackendTank. */
+export interface PipelineSqlBackendJoin {
+  /** INNER, LEFT, RIGHT, or FULL (case-insensitive; blank means INNER). */
+  joinType?: string;
+  /** Left side qualified column (alias.column). */
+  left?: string;
+  /** Right side qualified column (alias.column). */
+  right?: string;
+}
+
+/** Body/result for PUT /services/pipelines/{app}/resources/{resource}/sqlBackendTank. */
+export interface PipelineSqlBackendTank {
+  /** SQL (or JDBC for a datasource-bound tank); blank preserves the stored value. */
+  adapterType?: string;
+  /** Allow-listed datasource catalog id; null preserves, blank clears. */
+  datasourceId?: string | null;
+  tables?: PipelineSqlBackendTable[];
+  joins?: PipelineSqlBackendJoin[];
 }
 
 /** Body/result for PUT /services/pipelines/{app}/resources/{resource}/binaryResource. */

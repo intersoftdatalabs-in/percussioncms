@@ -729,6 +729,50 @@ public class PipelinesResource {
   }
 
   /**
+   * Persist a validated SQL backend tank (tables and ANSI joins) on a native pipeline resource
+   * (create or update). Identifiers are validated fail-closed; multi-table tanks require joins
+   * and single-table tanks reject them. An optional allow-listed datasource id routes execution
+   * at runtime. Resources already backed by an HTTP tank are 409. Does not rewrite classic XML
+   * Applications.
+   */
+  @PUT
+  @Path("/{app}/resources/{resource}/sqlBackendTank")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Persist SQL backend tank tables and joins on a native pipeline resource",
+      description =
+          "Admin only. Saves validated SQL backend tables and ANSI join edges on native IR."
+              + " Multi-table tanks require joins; single-table tanks reject them. An optional"
+              + " allow-listed datasource id routes execution at runtime. Resources already"
+              + " backed by an HTTP tank are 409. Classic XML Applications stay read-only.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Saved",
+            content = @Content(schema = @Schema(implementation = PipelineSqlBackendTank.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid tables, joins, or names"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "409", description = "Resource has an HTTP backend tank"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineSqlBackendTank putSqlBackendTank(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelineSqlBackendTank body) {
+    try {
+      return requireAdaptor().putSqlBackendTank(uriInfo.getBaseUri(), app, resource, body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Persist native IR HTTP webhook pre/post execute hooks (loopback/local fixture URL). Does not
    * rewrite classic XML Applications. Missing URL is skip (no invented delivery).
    */

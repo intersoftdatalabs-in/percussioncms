@@ -38,6 +38,9 @@ import type {
   PipelineRequestTrace,
   PipelineResourceRequest,
   PipelineIrResource,
+  PipelineSqlBackendJoin,
+  PipelineSqlBackendTable,
+  PipelineSqlBackendTank,
   PipelineTestInvokeRequest,
   PipelineTestInvokeResult,
   PipelineTracingSettings,
@@ -481,6 +484,59 @@ export async function testDatasourceBackendConnection(
     wrapPipelineDatasourceBackendForWire(body),
   );
   return unwrapPipelineDatasourceBackend(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineSqlBackendTank}. */
+export const PIPELINE_SQL_BACKEND_TANK_ROOT = "PipelineSqlBackendTank";
+
+export function wrapPipelineSqlBackendTankForWire(
+  body: PipelineSqlBackendTank,
+): { PipelineSqlBackendTank: PipelineSqlBackendTank } {
+  const normalized: PipelineSqlBackendTank = {
+    ...(body ?? {}),
+    tables: Array.isArray(body?.tables) ? body.tables : [],
+    joins: Array.isArray(body?.joins) ? body.joins : [],
+  };
+  return { [PIPELINE_SQL_BACKEND_TANK_ROOT]: normalized };
+}
+
+export function unwrapPipelineSqlBackendTank(payload: unknown): PipelineSqlBackendTank {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("SQL backend tank not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineSqlBackendTank ?? root.pipelineSqlBackendTank;
+  const tank = (
+    nested != null && typeof nested === "object" && !Array.isArray(nested)
+      ? nested
+      : root
+  ) as PipelineSqlBackendTank;
+  // The CXF JSON provider collapses single-element lists to bare objects;
+  // normalize so one table/join never breaks array handling downstream.
+  return {
+    ...tank,
+    tables: jacksonSingularAsList<PipelineSqlBackendTable>(tank?.tables),
+    joins: jacksonSingularAsList<PipelineSqlBackendJoin>(tank?.joins),
+  };
+}
+
+/**
+ * PUT /services/pipelines/{app}/resources/{resource}/sqlBackendTank — Admin SQL backend
+ * tables and ANSI joins. Multi-table tanks require joins; single-table tanks reject them.
+ * An optional allow-listed datasource id routes execution at runtime.
+ */
+export async function putSqlBackendTank(
+  app: string,
+  resource: string,
+  body: PipelineSqlBackendTank,
+): Promise<PipelineSqlBackendTank> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/sqlBackendTank`,
+    wrapPipelineSqlBackendTankForWire(body),
+  );
+  return unwrapPipelineSqlBackendTank(payload);
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineWebhookHooks}. */

@@ -22,7 +22,9 @@ import com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter;
 import com.percussion.services.pipeline.sql.PSPipelineSqlPlan;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 /**
  * Thread-safe locator for {@link IPSPipelineRuntimeService}.
@@ -57,6 +59,32 @@ public final class PSPipelineRuntimeServiceLocator {
       }
     }
     return svc;
+  }
+
+  /**
+   * Production runtime with datasource routing (parent #1690, BDT slice): a SQL resource whose
+   * backend tank carries an allow-listed {@code datasourceId} executes on the adapter the
+   * resolver returns for that id; a {@code null} resolution fails closed. Tanks without a
+   * datasource id keep the unconfigured default adapter (same legacy behavior as {@link
+   * #getPipelineRuntimeService()}).
+   *
+   * <p>The resolver owns the allow-list lookup; this locator never reads JDBC URLs or
+   * credentials.
+   *
+   * @param datasourceAdapterResolver maps an allow-listed datasource id to its SQL adapter, or
+   *     {@code null} when the id is unknown/disallowed; never {@code null}
+   * @return a new runtime service wired with the resolver
+   */
+  public static IPSPipelineRuntimeService createPipelineRuntimeService(
+      Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver) {
+    Objects.requireNonNull(datasourceAdapterResolver, "datasourceAdapterResolver");
+    return new PSPipelineRuntimeService(
+        PSPipelineIrServiceLocator.getPipelineIrService(),
+        new UnconfiguredSqlAdapter(),
+        new PSPipelineHttpAdapter(),
+        List.of(),
+        List.of(),
+        datasourceAdapterResolver);
   }
 
   /**

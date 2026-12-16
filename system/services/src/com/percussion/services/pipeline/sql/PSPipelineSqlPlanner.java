@@ -1671,6 +1671,15 @@ public final class PSPipelineSqlPlanner {
     return findParamKey(params, name) != null;
   }
 
+  /**
+   * Planner identifier shape for generated SQL (parent #1690, BDT slice):
+   * {@code [A-Za-z_][A-Za-z0-9_]*}. Save-time authoring endpoints validate against this
+   * predicate so persisted tanks always plan (fail-closed parity).
+   */
+  public static boolean isSafePipelineIdent(String ident) {
+    return ident != null && SAFE_IDENT.matcher(ident).matches();
+  }
+
   private static String requireSafeIdent(String ident, String label) throws PSPipelineIrException {
     if (ident == null || !SAFE_IDENT.matcher(ident).matches()) {
       throw new PSPipelineIrException(

@@ -25,7 +25,8 @@ last-save timestamp) alongside the Admin lifecycle toolbar (**Start**, **Stop**,
 - **Overview** — Application metadata, **data set** catalog, **pipe IR**
   summary, **OpenAPI** viewer/exporter/publisher, and design gaps.
 - **Endpoints & I/O** — **HTTP datasource**, **JDBC datasource backend**,
-  **HTTP webhook hooks**, **binary resource**, and **result page (HTML)**.
+  **SQL backend tables & joins**, **HTTP webhook hooks**, **binary resource**,
+  and **result page (HTML)**.
 - **Processing & Data** — **Nested filter groups**, **field mappings**,
   **updater**, **transaction scope**, and **results paging**.
 - **Runtime & Diagnostics** — **Request tracing** (and last trace), **Test
@@ -362,6 +363,33 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
 5. Choose **Remove datasource backend** to clear the binding. Removing a
    resource with no datasource backend is **404**.
 
+## Product path — SQL backend tables & joins
+
+1. As **Admin**, open an application detail page and enter a **resource** name
+   in **Test invoke**.
+2. In **SQL backend tables & joins**, set each table row's **Alias**
+   (the qualifier used by join edges and mapper backends) and **Table**
+   (the physical table or view name). Both must be safe SQL names; the alias
+   defaults to the table name when blank. Use **Add table** for more tables.
+3. For multi-table tanks, use **Add join** and set each edge's **Type**
+   (`INNER`, `LEFT`, `RIGHT`, or `FULL`) plus qualified **Left** and **Right**
+   columns (`alias.column`) whose qualifiers match a saved table alias (the alias
+   defaults to the table name when left blank).
+4. Choose **Save SQL backend tank**. Single-table tanks reject joins and
+   multi-table tanks require at least one join — violations fail closed with
+   a clear **400** error, as do bad identifiers, unknown aliases, and
+   non-allow-listed datasource ids. Success shows a saved notice and the
+   stored tank (tables, joins, `joinCount`) reloads into the editor.
+   A resource already backed by an HTTP tank returns **409** (the HTTP tank
+   is never clobbered). The optional datasource binding stays owned by
+   **JDBC datasource backend** — saving tables never clears it.
+5. At execution time the Pipelines runtime routes SQL for a resource whose
+   tank carries an allow-listed **Datasource id** to that JDBC datasource;
+   unknown or disallowed ids fail closed and execute nothing. A resource
+   without a datasource binding keeps the unconfigured default adapter and
+   fails closed until a **JDBC datasource backend** is bound. Classic XML
+   Applications are not rewritten.
+
 ## Product path — nested filter groups
 
 1. As **Admin**, open an application detail page and enter a **resource** name
@@ -595,8 +623,8 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
 - Catalog and detail omit **hidden** applications from the list contract used by
   this chrome; hidden rows are not started or stopped here.
 - Pipe IR has no graph editor or drag-drop tanks. Admins may persist an HTTP
-  backend tank, a JDBC datasource backend, nested selector filter groups, field
-  mappings, HTTP webhook hooks, a binary
+  backend tank, a JDBC datasource backend, SQL backend tables & joins,
+  nested selector filter groups, field mappings, HTTP webhook hooks, a binary
   resource, and an HTML result-page binding (native IR overlay) only.
 - Enable/disable ships in this chrome (Admin toolbar toggle + REST below).
   Classic application transfer is XML export/import (above) plus bundle
@@ -615,6 +643,9 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-webhook-hooks.spec.js`.
 - Surface-filtered Playwright for JDBC datasource backend write lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-datasource-backend.spec.js`.
+- Surface-filtered Playwright for SQL backend tables & joins authoring + reload
+  persistence + fail-closed validation lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-sql-backend.spec.js`.
 - Surface-filtered Playwright for nested filter groups save + Test invoke lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-nested-filter-groups.spec.js`.
 - Surface-filtered Playwright for field mappings save + Test invoke projection lives under
@@ -657,6 +688,7 @@ The chrome calls:
 | Pipe IR | `GET /services/pipelines/{idOrName}/ir` |
 | OpenAPI | `GET /services/pipelines/{idOrName}/openapi` (`format=yaml` default, or `json`) |
 | HTTP tank | `PUT /services/pipelines/{app}/resources/{resource}/backendTank` (**Admin**) |
+| SQL backend tank | `PUT /services/pipelines/{app}/resources/{resource}/sqlBackendTank` (**Admin**; tables + ANSI joins; optional allow-listed `datasourceId` routes execution) |
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
 | Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**) |

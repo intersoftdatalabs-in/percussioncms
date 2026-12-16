@@ -56,6 +56,9 @@ import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelinePagerSort;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
+import com.percussion.rest.pipelines.PipelineSqlBackendJoin;
+import com.percussion.rest.pipelines.PipelineSqlBackendTable;
+import com.percussion.rest.pipelines.PipelineSqlBackendTank;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
 import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
@@ -1613,6 +1616,624 @@ class PipelinesAdaptorTest {
       assertTrue(ex.getMessage().contains("httpMethod"), ex.getMessage());
       verify(ir, never()).save(any());
     }
+  }
+
+  @Test
+  void putSqlBackendTank_savesNativeIrWithoutClassicXmlWrite() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            java.util.Map::of,
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank saved =
+          adaptor.putSqlBackendTank(
+              URI.create("http://localhost/"),
+              "sys_cmpDocuments",
+              "items",
+              sqlTank(null, List.of(sqlTable("PSX_ADMINLOOKUP", "L")), List.of()));
+      assertEquals("SQL", saved.getAdapterType());
+      assertEquals(1, saved.getTables().size());
+      assertEquals("L", saved.getTables().get(0).getAlias());
+      assertEquals("PSX_ADMINLOOKUP", saved.getTables().get(0).getTable());
+      assertTrue(saved.getJoins().isEmpty());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineIrDocument persisted = cap.getValue();
+      assertEquals(PipelineIrDocument.SOURCE_NATIVE, persisted.getSource());
+      BackendTankStageIr tank = persisted.findResource("items").getStages().getBackendTank();
+      assertTrue(tank.isPresent());
+      assertEquals(1, tank.getTables().size());
+      assertEquals(0, tank.getJoinCount());
+      assertTrue(tank.getJoins().isEmpty());
+      verify(app, never()).setName(any());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_savesJoinAndDatasourceBinding() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            () ->
+                Map.of(
+                    "cms",
+                    new DatabaseExplorerAdaptor.ConfiguredDatasource(
+                        "cms", "cms", "cms", false)),
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank body =
+          sqlTank(
+              "cms",
+              List.of(sqlTable("PSX_ADMINLOOKUP", "L"), sqlTable("PSX_LOOKUP_EXTRA", "X")),
+              List.of(sqlJoin("left", "L.NAME", "X.LOOKUP_NAME")));
+      PipelineSqlBackendTank saved =
+          adaptor.putSqlBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals("SQL", saved.getAdapterType());
+      assertEquals("cms", saved.getDatasourceId());
+      assertEquals(2, saved.getTables().size());
+      assertEquals(1, saved.getJoins().size());
+      assertEquals("LEFT", saved.getJoins().get(0).getJoinType());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      BackendTankStageIr tank = cap.getValue().findResource("items").getStages().getBackendTank();
+      assertEquals("cms", tank.getDatasourceId());
+      assertTrue(tank.isDatasourceAdapter());
+      assertEquals(1, tank.getJoinCount());
+      assertEquals("L.NAME", tank.getJoins().get(0).getLeft());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_rejectsMissingBodyAndBadAdapter() {
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            java.util.Map::of,
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException missing =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putSqlBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", null));
+      assertEquals(400, missing.getResponse().getStatus());
+
+      PipelineSqlBackendTank badAdapter =
+          sqlTank(null, List.of(sqlTable("T1", "A")), List.of());
+      badAdapter.setAdapterType("HTTP");
+      WebApplicationException adapterEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putSqlBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", badAdapter));
+      assertEquals(400, adapterEx.getResponse().getStatus());
+      assertTrue(adapterEx.getMessage().contains("adapterType"), adapterEx.getMessage());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_rejectsBadTablesAndJoins() {
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            java.util.Map::of,
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      // Empty tables.
+      assertSqlTankRejected(
+          adaptor, sqlTank(null, List.of(), List.of()), 400, "at least one table");
+      // Bad table name.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(null, List.of(sqlTable("NO SPACES", "A")), List.of()),
+          400,
+          "invalid table name");
+      // Duplicate alias.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(null, List.of(sqlTable("T1", "A"), sqlTable("T2", "a")), List.of(sqlJoin("INNER", "A.C1", "T2.C2"))),
+          400,
+          "Duplicate");
+      // Multi-table without joins.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(null, List.of(sqlTable("T1", "A"), sqlTable("T2", "B")), List.of()),
+          400,
+          "require at least one join");
+      // Single table with joins.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(null, List.of(sqlTable("T1", "A")), List.of(sqlJoin("INNER", "A.C1", "A.C2"))),
+          400,
+          "must not carry joins");
+      // Bad join type.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(sqlTable("T1", "A"), sqlTable("T2", "B")),
+              List.of(sqlJoin("CROSS", "A.C1", "B.C2"))),
+          400,
+          "unsupported join type");
+      // Unknown alias.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(sqlTable("T1", "A"), sqlTable("T2", "B")),
+              List.of(sqlJoin("INNER", "A.C1", "ZZZ.C2"))),
+          400,
+          "unknown table alias");
+      // Unqualified side.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(sqlTable("T1", "A"), sqlTable("T2", "B")),
+              List.of(sqlJoin("INNER", "C1", "B.C2"))),
+          400,
+          "qualified as alias.column");
+      // Multi-part qualifiers fail closed instead of truncating to the alias.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(sqlTable("T1", "A"), sqlTable("T2", "B")),
+              List.of(sqlJoin("INNER", "A.C1", "X.B.C2"))),
+          400,
+          "single table alias");
+      // Disconnected join graph: C is uncovered.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(sqlTable("T1", "A"), sqlTable("T2", "B"), sqlTable("T3", "C")),
+              List.of(sqlJoin("INNER", "A.C1", "B.C2"))),
+          400,
+          "must connect all backend tables");
+      // Two disjoint pairs are disconnected.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(
+                  sqlTable("T1", "A"),
+                  sqlTable("T2", "B"),
+                  sqlTable("T3", "C"),
+                  sqlTable("T4", "D")),
+              List.of(sqlJoin("INNER", "A.C1", "B.C2"), sqlJoin("LEFT", "C.C1", "D.C2"))),
+          400,
+          "must connect all backend tables");
+      // Planner parity: `$`/`#` pass Database Explorer browse shapes but the SQL
+      // planner (`PSPipelineSqlPlanner.SAFE_IDENT`) rejects them — save fails closed.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(null, List.of(sqlTable("T$1", "A")), List.of()),
+          400,
+          "invalid table name");
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(sqlTable("T1", "A"), sqlTable("T2", "B")),
+              List.of(sqlJoin("INNER", "A.C$1", "B.C2"))),
+          400,
+          "invalid");
+      // Physical table name is not a join qualifier when an alias is set
+      // (planner parity: joins resolve strictly by table alias).
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(sqlTable("T1", "A"), sqlTable("T2", "B")),
+              List.of(sqlJoin("INNER", "A.C1", "T2.C2"))),
+          400,
+          "unknown table alias");
+      // Self join via alias + physical name bypass attempt.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(sqlTable("T1", "A"), sqlTable("T2", "B")),
+              List.of(sqlJoin("INNER", "A.C1", "T1.C2"))),
+          400,
+          "unknown table alias");
+      // Self join.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank(
+              null,
+              List.of(sqlTable("T1", "A"), sqlTable("T2", "B")),
+              List.of(sqlJoin("INNER", "A.C1", "A.C2"))),
+          400,
+          "itself");
+      // Non-allow-listed datasource.
+      assertSqlTankRejected(
+          adaptor,
+          sqlTank("shadow", List.of(sqlTable("T1", "A")), List.of()),
+          400,
+          "allow-list");
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_nullDatasourcePreservesBinding() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(datasourceBoundDoc()));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            () ->
+                Map.of(
+                    "cms",
+                    new DatabaseExplorerAdaptor.ConfiguredDatasource(
+                        "cms", "cms", "cms", false)),
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank body =
+          sqlTank(null, List.of(sqlTable("T1", "A")), List.of());
+      // Null adapter + null datasource preserves the stored JDBC binding entirely.
+      body.setAdapterType(null);
+      PipelineSqlBackendTank saved =
+          adaptor.putSqlBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      // Null preserves the stored JDBC binding instead of clearing it.
+      assertEquals("cms", saved.getDatasourceId());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      BackendTankStageIr tank = cap.getValue().findResource("items").getStages().getBackendTank();
+      assertEquals("cms", tank.getDatasourceId());
+      assertEquals(BackendTankStageIr.ADAPTER_JDBC, tank.getAdapterType());
+      assertTrue(tank.isDatasourceAdapter());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_blankDatasourceClearsBinding() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(datasourceBoundDoc()));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            java.util.Map::of,
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank body =
+          sqlTank("", List.of(sqlTable("T1", "A")), List.of());
+      PipelineSqlBackendTank saved =
+          adaptor.putSqlBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      // Blank clears the binding and demotes the stale JDBC adapter to SQL.
+      assertNull(saved.getDatasourceId());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      BackendTankStageIr tank = cap.getValue().findResource("items").getStages().getBackendTank();
+      assertNull(tank.getDatasourceId());
+      assertEquals(BackendTankStageIr.ADAPTER_SQL, tank.getAdapterType());
+      assertEquals(1, tank.getTables().size());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_savesConnectedThreeTableChain() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            java.util.Map::of,
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank saved =
+          adaptor.putSqlBackendTank(
+              URI.create("http://localhost/"),
+              "sys_cmpDocuments",
+              "items",
+              sqlTank(
+                  null,
+                  List.of(sqlTable("T1", "A"), sqlTable("T2", "B"), sqlTable("T3", "C")),
+                  List.of(
+                      sqlJoin("INNER", "A.C1", "B.C2"),
+                      sqlJoin("LEFT", "B.C3", "C.C4"))));
+      assertEquals(3, saved.getTables().size());
+      assertEquals(2, saved.getJoins().size());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      BackendTankStageIr tank = cap.getValue().findResource("items").getStages().getBackendTank();
+      assertEquals(2, tank.getJoinCount());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_jdbcWithoutDatasourceNormalizesToSql() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            java.util.Map::of,
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank body =
+          sqlTank(null, List.of(sqlTable("T1", "A")), List.of());
+      body.setAdapterType("JDBC");
+      // A JDBC marker without a datasource binding routes nothing; it normalizes to SQL.
+      PipelineSqlBackendTank saved =
+          adaptor.putSqlBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals("SQL", saved.getAdapterType());
+      assertNull(saved.getDatasourceId());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_persistsClassicJndiTableDatasource() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            java.util.Map::of,
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      // Classic JNDI table labels round-trip unvalidated (opaque passthrough).
+      PipelineSqlBackendTable jndi = sqlTable("T1", "A");
+      jndi.setDatasource("jdbc/RhythmyxData");
+      PipelineSqlBackendTank body = sqlTank(null, List.of(jndi), List.of());
+      PipelineSqlBackendTank saved =
+          adaptor.putSqlBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals("jdbc/RhythmyxData", saved.getTables().get(0).getDatasource());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      assertEquals(
+          "jdbc/RhythmyxData",
+          cap.getValue().findResource("items").getStages().getBackendTank().getTables().get(0)
+              .getDatasource());
+    }
+  }
+
+  /** Native IR whose resource already carries a JDBC datasource binding. */
+  private static PipelineIrDocument datasourceBoundDoc() {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName("items");
+    resource.setKind(PipelineResourceIr.KIND_QUERY);
+    PipelineStagesIr stages = new PipelineStagesIr();
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    tank.setAdapterType(BackendTankStageIr.ADAPTER_JDBC);
+    tank.setDatasourceId("cms");
+    stages.setBackendTank(tank);
+    resource.setStages(stages);
+    doc.getResources().add(resource);
+    return doc;
+  }
+
+  @Test
+  void putSqlBackendTank_rejectsHttpTankWithConflict() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr httpResource = new PipelineResourceIr();
+    httpResource.setName("items");
+    httpResource.setKind(PipelineResourceIr.KIND_QUERY);
+    PipelineStagesIr stages = new PipelineStagesIr();
+    BackendTankStageIr httpTank = new BackendTankStageIr();
+    httpTank.setPresent(true);
+    httpTank.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
+    httpTank.setUrl("http://127.0.0.1:9/fixture");
+    stages.setBackendTank(httpTank);
+    httpResource.setStages(stages);
+    nativeDoc.getResources().add(httpResource);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null,
+            null,
+            java.util.Map::of,
+            cmsName -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putSqlBackendTank(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      sqlTank(null, List.of(sqlTable("T1", "A")), List.of())));
+      assertEquals(409, ex.getResponse().getStatus());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  private static void assertSqlTankRejected(
+      PipelinesAdaptor adaptor, PipelineSqlBackendTank body, int status, String fragment) {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.putSqlBackendTank(
+                    URI.create("http://localhost/"), "sys_cmpDocuments", "items", body));
+    assertEquals(status, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains(fragment), ex.getMessage());
+  }
+
+  private static PipelineSqlBackendTank sqlTank(
+      String datasourceId,
+      List<PipelineSqlBackendTable> tables,
+      List<PipelineSqlBackendJoin> joins) {
+    PipelineSqlBackendTank tank = new PipelineSqlBackendTank();
+    tank.setAdapterType("SQL");
+    tank.setDatasourceId(datasourceId);
+    tank.setTables(tables);
+    tank.setJoins(joins);
+    return tank;
+  }
+
+  private static PipelineSqlBackendTable sqlTable(String table, String alias) {
+    PipelineSqlBackendTable ref = new PipelineSqlBackendTable();
+    ref.setTable(table);
+    ref.setAlias(alias);
+    return ref;
+  }
+
+  private static PipelineSqlBackendJoin sqlJoin(String joinType, String left, String right) {
+    PipelineSqlBackendJoin join = new PipelineSqlBackendJoin();
+    join.setJoinType(joinType);
+    join.setLeft(left);
+    join.setRight(right);
+    return join;
   }
 
   @Test
