@@ -10,6 +10,12 @@ state**: every downstream phase reads `scratch/preflight.json`. You are
 read-mostly — you only clear **stale** In Progress labels (Phase 2A) and
 collect inventory. You do NOT file or close issues.
 
+> **Free-model fallback (2026-12-16):** primary model
+> `opencode-go/muse-ember-1.1-free`. If dispatch fails model-unavailable,
+> the host re-dispatches this SAME agent down the chain
+> `muse-ember-1.1-free → subq-savant-1.4-free#high → deepseek-v4.1-flash#high → muse-spark-1.3-contributor`
+> (`NIGHT_FREE_MODEL_CHAIN`).
+
 ## Read-first
 
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`.

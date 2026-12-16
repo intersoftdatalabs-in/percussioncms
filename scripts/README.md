@@ -122,7 +122,18 @@ vars actually reach the plugin and the bash tool.
   (the `work-deepseek` A/B seat stays on `opencode-go/deepseek-v4.1-flash#high`;
   `triage` to `opencode-go/muse-ember-1.1-free`); the launcher also
   honors that marker via `OPENCODE_CONFIG_CONTENT` and retries once if a
-  cycle aborts on quota exhaustion.
+  cycle aborts on quota exhaustion. Separately, an unavailable
+  `opencode-go` free model no longer blocks the cycle (operator direction
+  2026-12-16): review/orchestration agents (`triage`, `preflight`,
+  `reconcile`, `peer-pr-review`, `erlang-review`, `cycle-verify`) retry
+  down `NIGHT_FREE_MODEL_CHAIN` (`muse-ember-1.1-free →
+  subq-savant-1.4-free#high → deepseek-v4.1-flash#high →
+  muse-spark-1.3-contributor`; helpers `free_model_chain` /
+  `next_free_model` / `free_model_config_override` in
+  `scripts/opencode-night-issue-prs.py`, `FREE_MODEL_FALLBACK_CHAIN` /
+  `isFreeModelUnavailableError` / `applyFreeModelFallback` in
+  `.opencode/plugins/night/index.ts`). `erlang-review` never runs inline —
+  it retries down the chain.
 - **Usage**:
 
   ```bash

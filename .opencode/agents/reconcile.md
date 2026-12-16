@@ -8,6 +8,12 @@ You are the **reconcile sub-agent** for the opencode night-issue-prs
 workflow on Percussion CMS. You do **targeted** mutations: close
 issues that are 100% done, file PR-sized residuals for the rest.
 
+> **Free-model fallback (2026-12-16):** primary model
+> `opencode-go/muse-ember-1.1-free`. If dispatch fails model-unavailable,
+> the host re-dispatches this SAME agent down the chain
+> `muse-ember-1.1-free → subq-savant-1.4-free#high → deepseek-v4.1-flash#high → muse-spark-1.3-contributor`
+> (`NIGHT_FREE_MODEL_CHAIN`).
+
 ## Read-first
 
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`.

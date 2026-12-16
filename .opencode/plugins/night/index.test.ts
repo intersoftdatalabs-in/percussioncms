@@ -21,11 +21,17 @@ import { dirname, join, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import {
+  applyFreeModelFallback,
   applyGooglePlanFallbacks,
   applyNightDefaults,
   deniedShellReason,
+  FREE_MODEL_CHAIN_AGENTS,
+  FREE_MODEL_FALLBACK_CHAIN,
+  freeModelChainFromEnv,
   GOOGLE_PLAN_FALLBACK_MODELS,
+  isFreeModelUnavailableError,
   isGoogleQuotaExhaustedError,
+  nextFreeModelSpec,
   readActiveCooldown,
   shouldPreemptivelyFallbackFromCatalog,
   writeCooldownMarker,
@@ -157,6 +163,67 @@ test("writeCooldownMarker and readActiveCooldown honor expiry", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test("free-model chain order is muse-ember -> subq -> deepseek -> muse-spark", () => {
+  assert.deepEqual(
+    FREE_MODEL_FALLBACK_CHAIN.map((s) => s.id),
+    ["muse-ember-1.1-free", "subq-savant-1.4-free", "deepseek-v4.1-flash", "muse-spark-1.3-contributor"],
+  )
+  assert.equal(nextFreeModelSpec("muse-ember-1.1-free")?.id, "subq-savant-1.4-free")
+  assert.equal(nextFreeModelSpec("subq-savant-1.4-free")?.id, "deepseek-v4.1-flash")
+  assert.equal(nextFreeModelSpec("deepseek-v4.1-flash")?.id, "muse-spark-1.3-contributor")
+  assert.equal(nextFreeModelSpec("muse-spark-1.3-contributor"), undefined)
+  assert.equal(nextFreeModelSpec("unknown-slug")?.id, "subq-savant-1.4-free")
+})
+
+test("isFreeModelUnavailableError detects model outage, ignores other providers", () => {
+  assert.equal(isFreeModelUnavailableError({ status: 404, message: "model muse-ember-1.1-free unavailable" }), true)
+  assert.equal(
+    isFreeModelUnavailableError({ status: 503, message: "provider opencode-go unavailable for model X" }),
+    true,
+  )
+  assert.equal(
+    isFreeModelUnavailableError({ status: 429, message: "Too many requests", providerID: "opencode-go" }),
+    false,
+  )
+  assert.equal(
+    isFreeModelUnavailableError({ status: 404, message: "model unavailable", providerID: "anthropic" }),
+    false,
+  )
+})
+
+test("applyFreeModelFallback rewrites chain agents, preserves other providers", () => {
+  const store = new Map<string, { model?: unknown }>([
+    ["triage", { model: { providerID: "opencode-go", id: "muse-ember-1.1-free" } }],
+    ["erlang-review", { model: { providerID: "opencode-go", id: "muse-ember-1.1-free" } }],
+    ["preflight", { model: { providerID: "anthropic", id: "claude-sonnet-5-5" } }],
+  ])
+  const editor = {
+    get: (id: string) => store.get(id),
+    update: (id: string, fn: (agent: { model?: unknown }) => void) => {
+      const item = store.get(id)
+      if (item) fn(item)
+    },
+  }
+  const updated = applyFreeModelFallback(editor, "subq-savant-1.4-free")
+  assert.ok(updated.includes("triage"))
+  assert.ok(updated.includes("erlang-review"))
+  assert.deepEqual(store.get("triage")?.model, {
+    providerID: "opencode-go",
+    id: "subq-savant-1.4-free",
+    variant: "high",
+  })
+  assert.deepEqual(store.get("preflight")?.model, { providerID: "anthropic", id: "claude-sonnet-5-5" })
+  assert.ok(FREE_MODEL_CHAIN_AGENTS.includes("cycle-verify"))
+})
+
+test("freeModelChainFromEnv honors csv override", () => {
+  assert.deepEqual(freeModelChainFromEnv({}), FREE_MODEL_FALLBACK_CHAIN.map((s) => s.id))
+  assert.deepEqual(freeModelChainFromEnv({ NIGHT_FREE_MODEL_CHAIN: "subq-savant-1.4-free,deepseek-v4.1-flash" }), [
+    "subq-savant-1.4-free",
+    "deepseek-v4.1-flash",
+  ])
 })
 
 test("deniedShellReason blocks -DskipTests and protected branch pushes", () => {

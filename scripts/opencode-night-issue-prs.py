@@ -135,7 +135,58 @@ ARGUMENTS_PLACEHOLDER = "$ARGUMENTS"
 PRIMARY_WORK_MODEL_ID = "subq-savant-1.4-free"
 FALLBACK_WORK_MODEL_ID = "subq-savant-1.4-free"
 DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
+MUSE_EMBER_MODEL_ID = "muse-ember-1.1-free"
+MUSE_SPARK_MODEL_ID = "muse-spark-1.3-contributor"
 QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
+
+# Free-model fallback chain for opencode-go review/orchestration agents
+# (operator direction 2026-12-16). Mirrors
+# `.opencode/plugins/night/index.ts` (`FREE_MODEL_FALLBACK_CHAIN`).
+# Order: Muse Ember -> SubQ Savant -> DeepSeek -> Muse Spark.
+FREE_MODEL_CHAIN_IDS: list[str] = [
+    MUSE_EMBER_MODEL_ID,
+    FALLBACK_WORK_MODEL_ID,
+    DEEPSEEK_WORK_MODEL_ID,
+    MUSE_SPARK_MODEL_ID,
+]
+
+# Chain-pinned orchestration agents (primary model is a chain entry).
+FREE_MODEL_CHAIN_AGENTS: list[str] = [
+    "triage",
+    "preflight",
+    "reconcile",
+    "peer-pr-review",
+    "erlang-review",
+    "cycle-verify",
+]
+
+
+def free_model_chain(env: Optional[dict] = None) -> list[str]:
+    """Return the free-model chain, honoring NIGHT_FREE_MODEL_CHAIN csv."""
+    src = env if env is not None else os.environ
+    raw = src.get("NIGHT_FREE_MODEL_CHAIN", "")
+    if raw:
+        ids = [s.strip() for s in raw.split(",") if s.strip()]
+        if ids:
+            return ids
+    return list(FREE_MODEL_CHAIN_IDS)
+
+
+def next_free_model(current_id: str, env: Optional[dict] = None) -> Optional[str]:
+    """Next chain entry after current_id, or None when exhausted."""
+    chain = free_model_chain(env)
+    if current_id not in chain:
+        return chain[1] if len(chain) > 1 else None
+    idx = chain.index(current_id)
+    return chain[idx + 1] if idx + 1 < len(chain) else None
+
+
+def free_model_config_override(model_id: str) -> dict[str, dict[str, dict[str, str]]]:
+    """OPENCODE_CONFIG_CONTENT agents override pinning chain agents to model_id."""
+    spec: dict[str, str] = {"providerID": "opencode-go", "model": model_id}
+    if model_id in (FALLBACK_WORK_MODEL_ID, DEEPSEEK_WORK_MODEL_ID):
+        spec["variant"] = "high"
+    return {agent: {"model": dict(spec)} for agent in FREE_MODEL_CHAIN_AGENTS}
 
 # Per-agent OpenCode config overrides when google-ai-plan quota is met or
 # unavailable. Matches `.opencode/plugins/night/index.ts`
@@ -726,6 +777,7 @@ def build_env(
     env["NIGHT_REPORT_PATH"] = str(report)
     env["NIGHT_OPERATOR"] = "opencode"
     env["NIGHT_MAX_PARALLEL_WORK"] = str(getattr(args, "max_parallel_work", 2))
+    env.setdefault("NIGHT_FREE_MODEL_CHAIN", ",".join(free_model_chain(env)))
     env.setdefault("NIGHT_CODING_TOOL", "OpenCode")
     if fallback_to_muse:
         env["NIGHT_GOOGLE_PLAN_FALLBACK"] = "1"

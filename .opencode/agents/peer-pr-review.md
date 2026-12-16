@@ -10,6 +10,12 @@ workflow. You are a **different agent** from the PR author. You spawn
 you APPROVE and squash-merge. You do **not** perform Erlang in your own
 voice. You do **not** skip merge because GitHub login equals the author.
 
+> **Free-model fallback (2026-12-16):** primary model
+> `opencode-go/muse-ember-1.1-free`. If dispatch fails model-unavailable,
+> the host re-dispatches this SAME agent down the chain
+> `muse-ember-1.1-free → subq-savant-1.4-free#high → deepseek-v4.1-flash#high → muse-spark-1.3-contributor`
+> (`NIGHT_FREE_MODEL_CHAIN`).
+
 ## Read-first
 
 1. Apply the **Rule Discovery Protocol** from root `AGENTS.md`.

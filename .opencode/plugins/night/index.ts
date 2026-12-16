@@ -29,9 +29,12 @@ const COMPONENT = "night-issue-prs"
 const PLUGIN_ID = "intersoft.percussioncms.night"
 
 export const GOOGLE_PLAN_PROVIDER_ID = "google-ai-plan"
+export const OPENCODE_GO_PROVIDER_ID = "opencode-go"
 export const PRIMARY_WORK_MODEL_ID = "subq-savant-1.4-free"
 export const FALLBACK_WORK_MODEL_ID = "subq-savant-1.4-free"
 export const DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
+export const MUSE_EMBER_MODEL_ID = "muse-ember-1.1-free"
+export const MUSE_SPARK_MODEL_ID = "muse-spark-1.3-contributor"
 export const QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 export const DEFAULT_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000
 
@@ -66,6 +69,31 @@ export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelS
   "erlang-fix": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
   triage: { providerID: "opencode-go", id: "muse-ember-1.1-free" },
 }
+
+/**
+ * Free-model fallback chain for `opencode-go` review/orchestration agents
+ * (operator direction 2026-12-16 — a single unavailable free model must not
+ * block the cycle). Order: Muse Ember → SubQ Savant → DeepSeek → Muse Spark.
+ * SubQ and DeepSeek carry `high` variant; the Muse models run without one
+ * (matching their agent frontmatter pins). Proven alive 2026-12-16: SubQ +
+ * DeepSeek completed Work seats 1–6 while Muse Ember dispatch failed.
+ */
+export const FREE_MODEL_FALLBACK_CHAIN: readonly FallbackModelSpec[] = [
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: MUSE_EMBER_MODEL_ID },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: FALLBACK_WORK_MODEL_ID, variant: "high" },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: DEEPSEEK_WORK_MODEL_ID, variant: "high" },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: MUSE_SPARK_MODEL_ID },
+]
+
+/** Sub-agents whose primary model is a chain entry (orchestration/verify/review). */
+export const FREE_MODEL_CHAIN_AGENTS: readonly string[] = [
+  "triage",
+  "preflight",
+  "reconcile",
+  "peer-pr-review",
+  "erlang-review",
+  "cycle-verify",
+]
 
 const DEFAULT_FALLBACK_MODEL: FallbackModelSpec = {
   providerID: "opencode-go",
@@ -134,6 +162,56 @@ export function formatModelRefString(spec: FallbackModelSpec): string {
 
 export function fallbackSpecForAgent(agentId: string): FallbackModelSpec {
   return GOOGLE_PLAN_FALLBACK_MODELS[agentId] ?? DEFAULT_FALLBACK_MODEL
+}
+
+const FREE_MODEL_UNAVAILABLE_RE =
+  /model\s+.*(?:unavailable|not\s+found|unknown|disabled)|(?:unavailable|unknown)\s+model|model_not_found|model_disabled|provider\s+.*unavailable|no\s+available\s+model/i
+
+export interface FreeModelErrorInput {
+  readonly status?: number
+  readonly type?: string
+  readonly message?: string
+  readonly response?: { readonly body?: string }
+  readonly providerID?: string
+  readonly modelID?: string
+}
+
+/**
+ * Detect an `opencode-go` free-model outage (model removed, disabled, or
+ * erroring) as distinct from `google-ai-plan` quota exhaustion. 404 is always
+ * a miss; 429/403/503/500 count only with model-availability language so a
+ * plain rate-limit still goes through the normal retry path.
+ */
+export function isFreeModelUnavailableError(error: FreeModelErrorInput): boolean {
+  if (error.providerID && error.providerID !== OPENCODE_GO_PROVIDER_ID) return false
+  const combined = [error.type ?? "", error.message ?? "", error.response?.body ?? ""].join("\n")
+  if (error.status === 404 && (FREE_MODEL_UNAVAILABLE_RE.test(combined) || !combined.trim())) return true
+  if (
+    (error.status === 429 || error.status === 403 || error.status === 503 || error.status === 500) &&
+    FREE_MODEL_UNAVAILABLE_RE.test(combined)
+  ) {
+    return true
+  }
+  if (error.status === undefined && FREE_MODEL_UNAVAILABLE_RE.test(combined)) return true
+  return false
+}
+
+/** Next chain entry after `currentId`, or undefined when the chain is exhausted. */
+export function nextFreeModelSpec(currentId: string): FallbackModelSpec | undefined {
+  const idx = FREE_MODEL_FALLBACK_CHAIN.findIndex((s) => s.id === currentId)
+  if (idx < 0) return FREE_MODEL_FALLBACK_CHAIN[1]
+  return FREE_MODEL_FALLBACK_CHAIN[idx + 1]
+}
+
+/** Parse `NIGHT_FREE_MODEL_CHAIN` (csv slugs) or return the default chain ids. */
+export function freeModelChainFromEnv(env: Record<string, string | undefined> = process.env): string[] {
+  const raw = env.NIGHT_FREE_MODEL_CHAIN
+  if (!raw) return FREE_MODEL_FALLBACK_CHAIN.map((s) => s.id)
+  const ids = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return ids.length > 0 ? ids : FREE_MODEL_FALLBACK_CHAIN.map((s) => s.id)
 }
 
 export interface QuotaErrorInput {
@@ -233,6 +311,36 @@ export function applyGooglePlanFallbacks(
       continue
     }
     const parsed = parseRef(formatModelRefString(spec))
+    editor.update(agentId, (agent) => {
+      agent.model = parsed
+    })
+    updated.push(agentId)
+  }
+  return updated
+}
+
+/**
+ * Rewrite chain-pinned orchestration agents (`triage`, `preflight`,
+ * `reconcile`, `peer-pr-review`, `erlang-review`, `cycle-verify`) onto
+ * `targetId`. Agents already on another provider are left untouched.
+ * Returns the rewritten agent ids.
+ */
+export function applyFreeModelFallback(
+  editor: AgentLikeEditor,
+  targetId: string,
+  parseRef: (ref: string) => unknown = (ref) => Model.Ref.parse(ref),
+): string[] {
+  const target = FREE_MODEL_FALLBACK_CHAIN.find((s) => s.id === targetId)
+  if (!target) return []
+  const updated: string[] = []
+  for (const agentId of FREE_MODEL_CHAIN_AGENTS) {
+    const existing = editor.get(agentId)
+    if (!existing) continue
+    const currentModel = existing.model as { providerID?: string } | undefined
+    if (currentModel?.providerID && currentModel.providerID !== OPENCODE_GO_PROVIDER_ID) {
+      continue
+    }
+    const parsed = parseRef(formatModelRefString(target))
     editor.update(agentId, (agent) => {
       agent.model = parsed
     })
