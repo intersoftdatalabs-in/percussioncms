@@ -684,6 +684,34 @@ export function resolveSavedHttpTankState(
   };
 }
 
+/**
+ * Per-stage save callback used by the toolbar Save fan-out in
+ * `handleToolbarSave` (issue #8321): returns true when the stage persisted (or
+ * needed no request) and false when the user must fix validation/conflict
+ * errors before the remaining stages run.
+ */
+export type PipelineStageSaveCallback = (options?: {
+  skipIrRefresh?: boolean;
+}) => Promise<boolean>;
+
+/**
+ * Run the dirty per-stage save callbacks in toolbar order (issue #8321):
+ * awaits each callback sequentially, skips clean stages, and stops at the
+ * first dirty stage that returns false. Preserves the pre-refactor
+ * short-circuit behavior of `handleToolbarSave` so later stages are not
+ * saved after an earlier stage fails.
+ */
+export async function runDirtyPipelineStageSaves(
+  stages: ReadonlyArray<readonly [boolean, PipelineStageSaveCallback]>,
+  options: { skipIrRefresh?: boolean },
+): Promise<boolean> {
+  for (const [dirty, save] of stages) {
+    if (!dirty) continue;
+    if (!(await save(options))) return false;
+  }
+  return true;
+}
+
 function formatExecuteResult(result: PipelineExecuteResult): string {
   try {
     return JSON.stringify(result, null, 2);
@@ -1538,6 +1566,16 @@ export function PipelineDetailPanel({
       return storedJoins;
     });
   }, [ir, resourceName]);
+
+  // Clear a prior resource's SQL tank error/notice when the selected resource
+  // name changes (issue #8321): the sync effect above only reset the banner
+  // for an unknown resource, so it lingered when switching between existing
+  // resources. Keyed on resourceName so an IR refresh for the same resource
+  // (e.g. after a standalone SQL tank save) keeps its success notice.
+  useEffect(() => {
+    setSqlError((current) => (current === null ? current : null));
+    setSqlNotice((current) => (current === null ? current : null));
+  }, [resourceName]);
 
   // Derive selector / page tank authoring inputs from the selected resource
   // (parent #1690 SEL-05/SEL-06, PDT-01..04). A missing resource resets to
@@ -3646,22 +3684,27 @@ export function PipelineDetailPanel({
     inflight.current = true;
     setBusy(true);
     try {
-      const opts = { skipIrRefresh: true };
-      if (httpDirty && !(await onSaveHttpTank(opts))) return;
-      if (dsDirty && !(await onSaveDatasourceBackend(opts))) return;
-      if (sqlTankDirty && !(await onSaveSqlBackendTank(opts))) return;
-      if (selectorDirty && !(await onSaveSelector(opts))) return;
-      if (pageTankDirty && !(await onSavePageTank(opts))) return;
-      if (webhookDirty && !(await onSaveWebhookHooks(opts))) return;
-      if (filterDirty && !(await onSaveFilterGroup(opts))) return;
-      if (mapperDirty && !(await onSaveMapper(opts))) return;
-      if (updaterDirty && !(await onSaveUpdater(opts))) return;
-      if (txDirty && !(await onSaveTransactionMode(opts))) return;
-      if (binaryDirty && !(await onSaveBinaryResource(opts))) return;
-      if (resultPageDirty && !(await onSaveResultPage(opts))) return;
-      if (tracingDirty && !(await onSaveTracing(opts))) return;
-      if (pagerDirty && !(await onSavePager(opts))) return;
-      if (cacheDirty && !(await onSaveCache(opts))) return;
+      const saved = await runDirtyPipelineStageSaves(
+        [
+          [httpDirty, onSaveHttpTank],
+          [dsDirty, onSaveDatasourceBackend],
+          [sqlTankDirty, onSaveSqlBackendTank],
+          [selectorDirty, onSaveSelector],
+          [pageTankDirty, onSavePageTank],
+          [webhookDirty, onSaveWebhookHooks],
+          [filterDirty, onSaveFilterGroup],
+          [mapperDirty, onSaveMapper],
+          [updaterDirty, onSaveUpdater],
+          [txDirty, onSaveTransactionMode],
+          [binaryDirty, onSaveBinaryResource],
+          [resultPageDirty, onSaveResultPage],
+          [tracingDirty, onSaveTracing],
+          [pagerDirty, onSavePager],
+          [cacheDirty, onSaveCache],
+        ],
+        { skipIrRefresh: true },
+      );
+      if (!saved) return;
 
       await refreshIrSilently({ suppressSync: true });
 
