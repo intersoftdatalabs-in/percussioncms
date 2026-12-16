@@ -62,14 +62,18 @@ import {
   columnsEditEqual,
   columnSourceKey,
   defaultSortSource,
+  DISPLAY_FORMAT_RENDER_TYPES,
   isColumnAscendingSort,
   isPackagedDisplayFormat,
   isSysTitleColumn,
   isValidColumnSource,
+  normalizeColumnRenderType,
+  parseColumnWidth,
   SYS_TITLE_SOURCE,
   moveDisplayFormatColumn,
   reindexColumns,
   removeDisplayFormatColumn,
+  updateDisplayFormatColumn,
 } from "./displayFormatColumns";
 import {
   communityWireKey,
@@ -180,6 +184,11 @@ export function DisplayFormatDetailPanel({
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const [draftColumns, setDraftColumns] = useState<DisplayFormatColumn[]>([]);
+  const [draftValidForFolder, setDraftValidForFolder] = useState(false);
+  const [draftValidForViewsAndSearches, setDraftValidForViewsAndSearches] =
+    useState(false);
+  const [draftValidForRelatedContent, setDraftValidForRelatedContent] =
+    useState(false);
   const [sortSource, setSortSource] = useState("");
   const [addSource, setAddSource] = useState("");
   const [communityCatalog, setCommunityCatalog] = useState<CommunitySummary[]>([]);
@@ -208,6 +217,9 @@ export function DisplayFormatDetailPanel({
     setError(null);
     setNotice(null);
     setDraftColumns([]);
+    setDraftValidForFolder(false);
+    setDraftValidForViewsAndSearches(false);
+    setDraftValidForRelatedContent(false);
     setSortSource("");
     setAddSource("");
     setLoadedCommunityMap({});
@@ -234,6 +246,9 @@ export function DisplayFormatDetailPanel({
         setDescriptionNotice(null);
         const cols = reindexColumns(normalizeColumns(d.columns));
         setDraftColumns(cols);
+        setDraftValidForFolder(d.validForFolder === true);
+        setDraftValidForViewsAndSearches(d.validForViewsAndSearches === true);
+        setDraftValidForRelatedContent(d.validForRelatedContent === true);
         setSortSource(defaultSortSource(cols, d.sortedColumnNames));
         setAddSource(catalogFieldsNotInUse(cols)[0]?.source || "");
         const communities = normalizeAllowedCommunities(d.allowedCommunities);
@@ -290,11 +305,21 @@ export function DisplayFormatDetailPanel({
   const loadedName = normalizeDisplayFormatName(detail?.name || detail?.internalName || idOrName || "");
   const loadedLabel = detail?.label || detail?.displayName || "";
   const loadedDescription = storedDisplayFormatDescription(detail?.description);
+  const loadedValidForFolder = detail?.validForFolder === true;
+  const loadedValidForViewsAndSearches = detail?.validForViewsAndSearches === true;
+  const loadedValidForRelatedContent = detail?.validForRelatedContent === true;
+  const usageDirty =
+    !isNew &&
+    detail != null &&
+    (draftValidForFolder !== loadedValidForFolder ||
+      draftValidForViewsAndSearches !== loadedValidForViewsAndSearches ||
+      draftValidForRelatedContent !== loadedValidForRelatedContent);
   const dirty =
     isNew ||
     normalizeDisplayFormatName(name) !== loadedName ||
     label !== loadedLabel ||
-    description !== loadedDescription;
+    description !== loadedDescription ||
+    usageDirty;
   const hasCreateColumn =
     !isNew || draftColumns.some((c) => isValidColumnSource(c.source));
   const canSave =
@@ -381,6 +406,10 @@ export function DisplayFormatDetailPanel({
       body.sortedColumnNames = defaultSource || undefined;
       body.ascendingSort = ascending;
       body.descendingSort = !ascending;
+    } else if (usageDirty) {
+      body.validForFolder = draftValidForFolder;
+      body.validForViewsAndSearches = draftValidForViewsAndSearches;
+      body.validForRelatedContent = draftValidForRelatedContent;
     }
     return body;
   }
@@ -421,6 +450,12 @@ export function DisplayFormatDetailPanel({
     }));
   }
 
+  function syncUsageDraftsFrom(format: DisplayFormat | null): void {
+    setDraftValidForFolder(format?.validForFolder === true);
+    setDraftValidForViewsAndSearches(format?.validForViewsAndSearches === true);
+    setDraftValidForRelatedContent(format?.validForRelatedContent === true);
+  }
+
   function handleCancelEdit(): void {
     if (isNew || busy || inflight.current) return;
     setHeldLock(false);
@@ -431,6 +466,7 @@ export function DisplayFormatDetailPanel({
     if (detail) {
       setName(detail.name || detail.internalName || idOrName || "");
       setLabel(detail.label || detail.displayName || "");
+      syncUsageDraftsFrom(detail);
       setLabelShown(storedDisplayFormatLabel(detail.label || detail.displayName));
       setLabelEditing(false);
       setLabelDraft("");
@@ -469,6 +505,7 @@ export function DisplayFormatDetailPanel({
     setDescriptionShown(savedDescription);
     setDescriptionEditing(false);
     setDescriptionDraft("");
+    syncUsageDraftsFrom(saved);
   }
 
   function applySavedColumnsState(saved: DisplayFormat): void {
@@ -497,6 +534,7 @@ export function DisplayFormatDetailPanel({
     onStepSaved?: (saved: DisplayFormat) => void,
   ): Promise<DisplayFormat | null> {
     let saved: DisplayFormat | null = null;
+    const usageDirtyBefore = usageDirty;
     if (isNew || !writeKey || dirty) {
       saved =
         isNew || !writeKey
@@ -545,6 +583,9 @@ export function DisplayFormatDetailPanel({
         descendingSort: !ascending,
       });
       applySavedColumnsState(saved);
+      if (!usageDirtyBefore) {
+        syncUsageDraftsFrom(saved);
+      }
       if (!communitiesDirty) {
         applySavedCommunitiesState(saved);
       }
@@ -913,6 +954,18 @@ export function DisplayFormatDetailPanel({
     setDraftColumns(applyColumnSortDirection(draftColumns, source, ascending));
   }
 
+  function handleColumnPropertyChange(
+    index: number,
+    patch: Partial<
+      Pick<DisplayFormatColumn, "displayName" | "renderType" | "width" | "categorized">
+    >,
+  ): void {
+    if (packaged || busy || fieldsLocked) {
+      return;
+    }
+    setDraftColumns((prev) => updateDisplayFormatColumn(prev, index, patch));
+  }
+
   async function handleSaveColumns(): Promise<void> {
     if (
       !canSaveColumns ||
@@ -928,6 +981,7 @@ export function DisplayFormatDetailPanel({
     setBusy(true);
     setError(null);
     setNotice(null);
+    const usageDirtyBefore = usageDirty;
     try {
       const persistedColumns = reindexColumns(draftColumns);
       const defaultSource = defaultSortSource(persistedColumns, sortSource);
@@ -948,6 +1002,9 @@ export function DisplayFormatDetailPanel({
       setDetail(saved);
       const cols = reindexColumns(normalizeColumns(saved.columns));
       setDraftColumns(cols);
+      if (!usageDirtyBefore) {
+        syncUsageDraftsFrom(saved);
+      }
       setSortSource(defaultSortSource(cols, saved.sortedColumnNames || defaultSource));
       setNotice(DEV_MSG.DF_COLUMNS_SAVED);
       onColumnsSaved?.(saved);
@@ -1320,6 +1377,52 @@ export function DisplayFormatDetailPanel({
           )}
         </section>
       ) : null}
+
+      {!isNew && detail ? (
+        <section
+          data-testid="developer-df-usage-flags"
+          aria-label={DEV_MSG.DF_USAGE_TITLE}
+          style={{ marginBottom: "16px" }}
+        >
+          <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DEV_MSG.DF_USAGE_TITLE}</h3>
+          <p style={{ color: catalogColors.muted, marginTop: 0, fontSize: "0.9rem" }}>
+            {DEV_MSG.DF_USAGE_HINT}
+          </p>
+          <label style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+            <input
+              type="checkbox"
+              data-testid="developer-df-usage-folder"
+              aria-label={DEV_MSG.DF_USAGE_FOLDER}
+              checked={draftValidForFolder}
+              disabled={busy || fieldsLocked}
+              onChange={(e) => setDraftValidForFolder(e.target.checked)}
+            />
+            {DEV_MSG.DF_USAGE_FOLDER}
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+            <input
+              type="checkbox"
+              data-testid="developer-df-usage-views"
+              aria-label={DEV_MSG.DF_USAGE_VIEWS}
+              checked={draftValidForViewsAndSearches}
+              disabled={busy || fieldsLocked}
+              onChange={(e) => setDraftValidForViewsAndSearches(e.target.checked)}
+            />
+            {DEV_MSG.DF_USAGE_VIEWS}
+          </label>
+          <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <input
+              type="checkbox"
+              data-testid="developer-df-usage-related"
+              aria-label={DEV_MSG.DF_USAGE_RELATED}
+              checked={draftValidForRelatedContent}
+              disabled={busy || fieldsLocked}
+              onChange={(e) => setDraftValidForRelatedContent(e.target.checked)}
+            />
+            {DEV_MSG.DF_USAGE_RELATED}
+          </label>
+        </section>
+      ) : null}
     </>
   );
   const saveRow = (
@@ -1408,6 +1511,7 @@ export function DisplayFormatDetailPanel({
                 <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_COL_LABEL}</th>
                 <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_RENDER}</th>
                 <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_WIDTH}</th>
+                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_CATEGORIZED}</th>
                 <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SORT}</th>
                 <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SORT_DIR}</th>
                 {!packaged ? (
@@ -1429,10 +1533,92 @@ export function DisplayFormatDetailPanel({
                   <td style={{ padding: "8px", fontFamily: "monospace" }}>
                     {c.source || "—"}
                   </td>
-                  <td style={{ padding: "8px" }}>{c.displayName || "—"}</td>
-                  <td style={{ padding: "8px" }}>{c.renderType || "—"}</td>
                   <td style={{ padding: "8px" }}>
-                    {c.width != null && c.width > 0 ? String(c.width) : "—"}
+                    {packaged ? (
+                      c.displayName || "—"
+                    ) : (
+                      <input
+                        type="text"
+                        data-testid={`developer-df-column-label-${i}`}
+                        aria-label={DEV_MSG.DF_COL_COL_LABEL}
+                        style={inputStyle}
+                        value={c.displayName || ""}
+                        disabled={busy || fieldsLocked}
+                        onChange={(e) =>
+                          handleColumnPropertyChange(i, { displayName: e.target.value })
+                        }
+                      />
+                    )}
+                  </td>
+                  <td style={{ padding: "8px" }}>
+                    {packaged ? (
+                      c.renderType || "—"
+                    ) : (
+                      <select
+                        data-testid={`developer-df-column-render-${i}`}
+                        aria-label={DEV_MSG.DF_COL_RENDER}
+                        style={inputStyle}
+                        value={normalizeColumnRenderType(c.renderType)}
+                        disabled={busy || fieldsLocked}
+                        onChange={(e) =>
+                          handleColumnPropertyChange(i, { renderType: e.target.value })
+                        }
+                      >
+                        {DISPLAY_FORMAT_RENDER_TYPES.map((renderType) => (
+                          <option key={renderType} value={renderType}>
+                            {renderType === "Text"
+                              ? DEV_MSG.DF_RENDER_TEXT
+                              : renderType === "Number"
+                                ? DEV_MSG.DF_RENDER_NUMBER
+                                : renderType === "Date"
+                                  ? DEV_MSG.DF_RENDER_DATE
+                                  : DEV_MSG.DF_RENDER_IMAGE}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
+                  <td style={{ padding: "8px" }}>
+                    {packaged ? (
+                      c.width != null && c.width > 0 ? String(c.width) : "—"
+                    ) : (
+                      <input
+                        type="number"
+                        min={0}
+                        inputMode="numeric"
+                        data-testid={`developer-df-column-width-${i}`}
+                        aria-label={DEV_MSG.DF_COL_WIDTH}
+                        style={{ ...inputStyle, width: "84px" }}
+                        value={c.width != null && c.width > 0 ? String(c.width) : ""}
+                        disabled={busy || fieldsLocked}
+                        onChange={(e) =>
+                          handleColumnPropertyChange(i, {
+                            width: parseColumnWidth(e.target.value),
+                          })
+                        }
+                      />
+                    )}
+                  </td>
+                  <td style={{ padding: "8px" }}>
+                    {packaged ? (
+                      c.categorized ? DEV_MSG.DF_GROUP_CATEGORIZED : DEV_MSG.DF_GROUP_FLAT
+                    ) : (
+                      <select
+                        data-testid={`developer-df-column-categorized-${i}`}
+                        aria-label={DEV_MSG.DF_COL_CATEGORIZED}
+                        style={inputStyle}
+                        value={c.categorized ? "categorized" : "flat"}
+                        disabled={busy || fieldsLocked}
+                        onChange={(e) =>
+                          handleColumnPropertyChange(i, {
+                            categorized: e.target.value === "categorized",
+                          })
+                        }
+                      >
+                        <option value="flat">{DEV_MSG.DF_GROUP_FLAT}</option>
+                        <option value="categorized">{DEV_MSG.DF_GROUP_CATEGORIZED}</option>
+                      </select>
+                    )}
                   </td>
                   <td style={{ padding: "8px" }}>
                     {packaged ? (

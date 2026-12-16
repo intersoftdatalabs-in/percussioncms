@@ -59,9 +59,19 @@ export function normalizeDisplayFormatColumns(
 ): DisplayFormatColumn[] {
   if (columns == null) return [];
   if (Array.isArray(columns)) return columns;
-  const wrapped = columns.DisplayFormatColumn;
-  if (wrapped == null) return [];
-  return Array.isArray(wrapped) ? wrapped : [wrapped];
+  if (typeof columns !== "object") return [];
+  const record = columns as Record<string, unknown>;
+  const wrapped = record.DisplayFormatColumn;
+  if (wrapped == null) {
+    // JAXB/CXF can serialize a one-element column collection as a bare object.
+    if ("source" in record || "displayName" in record) {
+      return [columns as DisplayFormatColumn];
+    }
+    return [];
+  }
+  return Array.isArray(wrapped)
+    ? (wrapped as DisplayFormatColumn[])
+    : [wrapped as DisplayFormatColumn];
 }
 
 export interface ListDisplayFormatsParams {
