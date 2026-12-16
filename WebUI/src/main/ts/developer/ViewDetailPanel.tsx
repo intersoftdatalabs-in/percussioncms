@@ -78,6 +78,7 @@ import {
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
+import { applyFtsOptions } from "./ftsOptions";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
 import { ViewRenameSection } from "./ViewRenameSection";
@@ -326,25 +327,27 @@ export function ViewDetailPanel({
       body.displayFormatId = df.trim();
     }
     if (optionsDirty) {
-      body.searchEngineType = searchEngineType;
-      body.searchMode = searchMode;
-      body.fullTextQuery = fullTextQuery;
-      body.queryType = queryType;
-      body.expansionLevel = expansionLevel;
-      body.bodyFilter = bodyFilter;
-      body.folderPath = folderPath;
-      if (includeSubFolders !== null) {
-        body.includeSubFolders = includeSubFolders;
-      }
+      applyFtsOptions(body, true, {
+        searchEngineType,
+        searchMode,
+        fullTextQuery,
+        queryType,
+        expansionLevel,
+        bodyFilter,
+        folderPath,
+        includeSubFolders,
+      });
     } else {
-      if (searchEngineType) body.searchEngineType = searchEngineType;
-      if (searchMode) body.searchMode = searchMode;
-      if (fullTextQuery) body.fullTextQuery = fullTextQuery;
-      if (queryType) body.queryType = queryType;
-      if (expansionLevel) body.expansionLevel = expansionLevel;
-      if (bodyFilter) body.bodyFilter = bodyFilter;
-      if (folderPath) body.folderPath = folderPath;
-      if (includeSubFolders !== null) body.includeSubFolders = includeSubFolders;
+      applyFtsOptions(body, false, {
+        searchEngineType,
+        searchMode,
+        fullTextQuery,
+        queryType,
+        expansionLevel,
+        bodyFilter,
+        folderPath,
+        includeSubFolders,
+      });
     }
     if (isCustomViewType(type)) {
       body.customView = true;
