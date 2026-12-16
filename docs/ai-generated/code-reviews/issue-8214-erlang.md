@@ -6,7 +6,7 @@ Machine analysis found **2** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 19 analyzed
+- Files: 20 analyzed
 - In-diff: 1 finding(s); preexisting: 1
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -44,11 +44,12 @@ approve
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-Reviewed `git diff origin/main...HEAD` (commit `0397d9eef4`, 19 files) against repo `AGENTS.md` (including change-class completeness, product-docs gate, Apache/copyright headers, cross-platform path portability, and behavioral test coverage).
-
 **Verdict:** `no actionable regressions`
+
+No `[BLOCK]` findings. Change-class companions (REST DTOs, `IPipelinesAdaptor`, `PipelinesResource`, `TestPipelinesAdaptor`, `PipelinesAdaptor`, shared `PSPipelineSqlPlanner.validateNativeSelectStatement`, WebUI API/panel/messages, unit + wire + Playwright tests, `product-docs/8.2`, and 2026 Intersoft Apache 2.0 headers) are complete and consistent.
 
 ### Findings
 
-- `[NON-BLOCKING]` [PipelinesAdaptor.java:1559-1579](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261216/projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java#L1559-L1579): `requireValidSchemaSource` allows `file://` URIs with a non-empty authority/host (e.g., `file://host/share/content.dtd`). Because `PageTankStageIr.schemaSource` is stored as metadata and not dereferenced at runtime, this is not an active SSRF/UNC risk today, but rejecting `uri.getHost() != null && !uri.getHost().isBlank()` for `file` URLs would harden it if a future consumer resolves schema sources.
-- `[NON-BLOCKING]` [PipelineDetailPanel.tsx:2614-2625](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261216/WebUI/src/main/ts/developer/PipelineDetailPanel.tsx#L2614-L2625) and [PipelineDetailPanel.tsx:2674-2685](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261216/WebUI/src/main/ts/developer/PipelineDetailPanel.tsx#L2674-L2685): When clicking **Save selector** or **Save Page Data Tank** with no effective field changes (`Object.keys(body).length === 0`), `setSelectorNotice(null)` / `setPageTankNotice(null)` clears any prior saved notice and returns `true` without feedback. Minor UX nit only; partial-update behavior is correct.
+- `[NON-BLOCKING]` [PipelinesAdaptor.java:1559-1579](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261216/projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java#L1559-L1579): `requireValidSchemaSource` accepts `file://` URIs with a non-empty host/authority (e.g., `file://host/share/content.dtd`). `PageTankStageIr.schemaSource` is stored as metadata and not dereferenced at runtime today, so there is no active SSRF/UNC defect, but rejecting a non-blank `uri.getHost()` for `file` URIs would harden it against future consumers.
+- `[NON-BLOCKING]` [PipelineDetailPanel.tsx:2614-2625](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261216/WebUI/src/main/ts/developer/PipelineDetailPanel.tsx#L2614-L2625) and [PipelineDetailPanel.tsx:2674-2685](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261216/WebUI/src/main/ts/developer/PipelineDetailPanel.tsx#L2674-L2685): Clicking **Save selector** or **Save Page Data Tank** with no effective field changes (`Object.keys(body).length === 0`) clears any prior saved notice and returns `true` without user feedback. Pure UX nit; partial-update behavior is sound.
+- `[NON-BLOCKING]` [issue-8214-erlang.md:47](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261216/docs/ai-generated/code-reviews/issue-8214-erlang.md#L47): The recorded Erlang report references an earlier commit (`0397d9eef4`, 19 files) prior to commit `94350bc4a9` on [developer-pipelines-selector-page-tank.spec.js](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-20261216/modules/perc-qa-automation/frontend/tests/developer-pipelines-selector-page-tank.spec.js). Process/doc freshness nit only.

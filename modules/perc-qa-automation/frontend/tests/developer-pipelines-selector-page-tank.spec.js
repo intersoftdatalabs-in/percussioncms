@@ -163,6 +163,20 @@ function waitForPut(page, surface) {
   );
 }
 
+/**
+ * Section saves trigger a best-effort GET /ir reload after the PUT response.
+ * Wait for that refresh so the next section's inputs are not reset while the
+ * test is typing into them.
+ */
+function waitForIrRefresh(page) {
+  return page.waitForResponse(
+    (r) =>
+      /\/services\/pipelines\/[^/?#]+\/ir(?:\?|$)/i.test(r.url()) &&
+      r.request().method() === "GET",
+    { timeout: 45_000 },
+  );
+}
+
 test.describe("Developer Pipelines selector + Page Data Tank (#8214 / #1690)", () => {
   test(
     "Admin authors native SELECT + DISTINCT and page tank schema, reload proves persistence, unsafe SQL is 400",
@@ -187,6 +201,7 @@ test.describe("Developer Pipelines selector + Page Data Tank (#8214 / #1690)", (
         "SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id";
       await page.locator('[data-testid="developer-pipe-selector-native"]').fill(nativeStatement);
       await page.locator('[data-testid="developer-pipe-selector-distinct"]').check();
+      const selectorIrWait = waitForIrRefresh(page);
       const selectorSaveWait = waitForPut(page, "selector");
       await page.locator('[data-testid="developer-pipe-selector-save"]').click();
       const selectorSaveResp = await selectorSaveWait;
@@ -202,6 +217,7 @@ test.describe("Developer Pipelines selector + Page Data Tank (#8214 / #1690)", (
       await expect(page.locator('[data-testid="developer-pipe-selector-notice"]')).toBeVisible({
         timeout: 15_000,
       });
+      await selectorIrWait;
 
       // Page Data Tank: schema URL + action-type field.
       const schemaSource = "http://localhost/schema/content.dtd";
@@ -209,6 +225,7 @@ test.describe("Developer Pipelines selector + Page Data Tank (#8214 / #1690)", (
       await page
         .locator('[data-testid="developer-pipe-page-tank-action-field"]')
         .fill("action");
+      const pageTankIrWait = waitForIrRefresh(page);
       const pageTankSaveWait = waitForPut(page, "pageTank");
       await page.locator('[data-testid="developer-pipe-page-tank-save"]').click();
       const pageTankSaveResp = await pageTankSaveWait;
@@ -224,6 +241,7 @@ test.describe("Developer Pipelines selector + Page Data Tank (#8214 / #1690)", (
       await expect(page.locator('[data-testid="developer-pipe-page-tank-notice"]')).toBeVisible({
         timeout: 15_000,
       });
+      await pageTankIrWait;
 
       // Reload proves persistence for both stages.
       await page.reload({ waitUntil: "networkidle" });
