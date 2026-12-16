@@ -100,4 +100,18 @@ class PSSitePublishJobWireTest {
     assertFalse(json.contains("\"present\""), json);
     assertFalse(json.contains("\"empty\""), json);
   }
+
+  @Test
+  void unsetJobDetailsStayOffTheXmlWire() throws Exception {
+    var job = new PSSitePublishJob();
+    job.setJobId(1001L);
+    job.setSiteName("FastForward");
+
+    String xml = PSSerializerUtils.marshal(job);
+
+    assertFalse(xml.contains("<status>"), xml);
+    assertFalse(xml.contains("<errorMessage>"), xml);
+    assertFalse(xml.contains("<pubServerName>"), xml);
+    assertFalse(xml.contains("<editionName>"), xml);
+  }
 }

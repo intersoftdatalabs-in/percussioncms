@@ -26,6 +26,11 @@ import net.sf.oval.constraint.NotNull;
 /**
  * Represents a publishing job for a site. Contains job metadata and progress information.
  *
+ * <p>Optional details are plain nullable {@code String}/{@code Boolean} properties — never
+ * {@code Optional} getters. The CXF/JAXB wire drops {@code Optional}-typed properties, so a
+ * previous {@code Optional} form silently stripped status, server name, and failure reason from
+ * every Status/Logs/history response (#8353).
+ *
  * @author DavidBenua
  */
 @XmlRootElement(name = "SitePublishJob")
