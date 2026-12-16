@@ -80,7 +80,7 @@ export type LogStatusFilter = "all" | "failed" | "success";
 
 export function isFailedLogStatus(status: string | undefined | null): boolean {
   const s = String(status ?? "").trim().toLowerCase();
-  return s.includes("fail") || s.includes("error") || s === "aborted";
+  return s.includes("fail") || s.includes("error") || s.includes("cancel") || s === "aborted";
 }
 
 export function isSuccessLogStatus(status: string | undefined | null): boolean {
@@ -123,6 +123,7 @@ export function filterLogEntries(
       log.serverName,
       log.pubServerName,
       log.status,
+      log.errorMessage,
       log.startDate,
     ]
       .map((x) => String(x ?? "").toLowerCase())

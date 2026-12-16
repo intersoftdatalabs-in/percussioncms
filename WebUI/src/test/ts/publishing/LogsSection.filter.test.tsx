@@ -85,9 +85,32 @@ describe("LogsSection search and filter", () => {
     await waitFor(() => {
       expect(fetchPublishingLogs).toHaveBeenCalled();
     });
-    const req = fetchPublishingLogs.mock.calls[0][0] as {
+    const req = fetchPublishingLogs.mock.calls[
+      fetchPublishingLogs.mock.calls.length - 1
+    ][0] as {
       showOnlyFailures?: boolean;
     };
     expect(req.showOnlyFailures).toBe(true);
+  });
+
+  it("loads logs when opened and shows the failure reason on the row", async () => {
+    fetchPublishingLogs.mockResolvedValue([
+      {
+        jobId: 11,
+        siteName: "Marketing",
+        serverName: "stage",
+        status: "Failed",
+        errorMessage: "HQL UnknownPathException: owner_id",
+      },
+    ]);
+    render(<LogsSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("publish-log-row-11")).toBeTruthy();
+    });
+    expect(fetchPublishingLogs).toHaveBeenCalled();
+    expect(screen.getByTestId("publish-log-error-11").textContent).toContain(
+      "HQL UnknownPathException",
+    );
+    expect(screen.queryByTestId("publish-logs-empty")).toBeNull();
   });
 });

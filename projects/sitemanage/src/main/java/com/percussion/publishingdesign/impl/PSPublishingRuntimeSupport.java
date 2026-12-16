@@ -184,7 +184,13 @@ public class PSPublishingRuntimeSupport {
       long jobId = rxPublisherService.startPublishingJob(edGuid, null);
       return jobResponse(jobId, editionId, null);
     } catch (IllegalStateException e) {
-      throw conflict(e.getMessage() != null ? e.getMessage() : "Edition already running");
+      String raw = e.getMessage();
+      if (raw != null && raw.contains("currently running")) {
+        throw conflict(
+            "A publish job for this edition is already running. Wait for it to finish or stop it"
+                + " before starting another.");
+      }
+      throw conflict(raw != null ? raw : "Edition already running");
     } catch (WebApplicationException e) {
       throw e;
     } catch (Exception e) {

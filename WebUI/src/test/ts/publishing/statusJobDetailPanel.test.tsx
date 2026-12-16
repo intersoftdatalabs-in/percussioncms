@@ -49,6 +49,7 @@ vi.mock("@/api/publishing/itemHistoryApi", () => ({
 }));
 
 const serversApi = await import("@/api/publishing/serversApi");
+const statusApi = await import("@/api/publishing/statusApi");
 
 describe("StatusSection job detail (#4789)", () => {
   it("opens detail fields and close does not stop the job", async () => {
@@ -107,6 +108,49 @@ describe("StatusSection job detail (#4789)", () => {
       "",
     );
     expect(screen.queryByTestId("publish-status-detail-error")).toBeNull();
+  });
+
+  it("shows the failure reason on the status row and deep-links to logs", async () => {
+    const onOpenLogsForJob = vi.fn();
+    render(<StatusSection onOpenLogsForJob={onOpenLogsForJob} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("publish-status-error-4789").textContent).toBe(
+        "disk full",
+      );
+    });
+    fireEvent.click(screen.getByTestId("publish-status-job-4789"));
+    await waitFor(() => {
+      expect(screen.getByTestId("publish-status-open-logs")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("publish-status-open-logs"));
+    expect(onOpenLogsForJob).toHaveBeenCalledWith("4789");
+  });
+
+  it("shows the status-row error only for failed or cancelled jobs", async () => {
+    vi.mocked(statusApi.fetchCurrentJobs).mockResolvedValueOnce([
+      {
+        jobId: 77,
+        status: "Running",
+        errorMessage: "not a failure reason",
+        completedItems: 0,
+        totalItems: 1,
+      },
+      {
+        jobId: 78,
+        status: "Cancelled",
+        errorMessage: "Cancelled by user.",
+        completedItems: 0,
+        totalItems: 1,
+      },
+    ]);
+    render(<StatusSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("publish-status-job-78")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("publish-status-error-77")).toBeNull();
+    expect(screen.getByTestId("publish-status-error-78").textContent).toBe(
+      "Cancelled by user.",
+    );
   });
 
   it("stop stays a row action and does not require the detail panel", async () => {

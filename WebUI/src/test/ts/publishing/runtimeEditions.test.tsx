@@ -146,6 +146,60 @@ describe("RuntimeSection", () => {
     });
   });
 
+  it("maps a raw running-edition conflict to readable busy words", async () => {
+    vi.mocked(runtimeApi.startEditionJob).mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: {
+        Errors: {
+          globalError: {
+            code: "java.lang.IllegalStateException",
+            defaultMessage:
+              "Cannot start edition that is currently running: 99",
+          },
+        },
+      },
+    });
+    render(<RuntimeSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("runtime-start-10")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("runtime-start-10"));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "A publish job for this site is already running.",
+      );
+    });
+    expect(screen.getByRole("alert").textContent).not.toContain(
+      "Cannot start edition",
+    );
+  });
+
+  it("keeps a server publish-job message that already names the job", async () => {
+    vi.mocked(runtimeApi.startEditionJob).mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: {
+        Errors: {
+          globalError: {
+            defaultMessage:
+              "A publish job for this site is already running (job 99).",
+          },
+        },
+      },
+    });
+    render(<RuntimeSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("runtime-start-10")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("runtime-start-10"));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "job 99",
+      );
+    });
+  });
+
   it("opens a running job and hides the control on idle editions", async () => {
     const onOpenRunningJob = vi.fn();
     render(<RuntimeSection onOpenRunningJob={onOpenRunningJob} />);

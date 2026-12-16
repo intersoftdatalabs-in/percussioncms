@@ -45,6 +45,8 @@ import type { PublishingJob } from "../types";
 export interface StatusJobDetailPanelProps {
   job: PublishingJob;
   onClose: () => void;
+  /** Deep-link to the Logs section filtered to this job when provided. */
+  onViewLogs?: (jobId: string) => void;
   /** Test seam. Production posts {@code /pubstatus/details}. */
   loadItems?: (jobId: string | number) => Promise<unknown>;
   /** Test seam. Production uses {@link openLogItemInEditor}. */
@@ -87,6 +89,7 @@ function openFailureMessage(reason: OpenLogItemReason): string {
 export function StatusJobDetailPanel({
   job,
   onClose,
+  onViewLogs,
   loadItems = fetchLogDetails,
   openItem = (contentId, reservedWindow) =>
     openLogItemInEditor(contentId, { reservedWindow }),
@@ -142,14 +145,26 @@ export function StatusJobDetailPanel({
         <h3 style={{ margin: 0, fontSize: "1rem" }} data-testid="publish-status-detail-heading">
           {message(MSG.PUBLISH.STATUS_DETAIL.HEADING)}
         </h3>
-        <button
-          type="button"
-          style={buttonStyle}
-          data-testid="publish-status-job-detail-close"
-          onClick={onClose}
-        >
-          {message(MSG.PUBLISH_BACK)}
-        </button>
+        <div style={{ display: "flex", gap: 8 }}>
+          {onViewLogs && detail.jobId !== "" && (
+            <button
+              type="button"
+              style={buttonStyle}
+              data-testid="publish-status-open-logs"
+              onClick={() => onViewLogs(detail.jobId)}
+            >
+              {message(MSG.PUBLISH_VIEW_LOGS)}
+            </button>
+          )}
+          <button
+            type="button"
+            style={buttonStyle}
+            data-testid="publish-status-job-detail-close"
+            onClick={onClose}
+          >
+            {message(MSG.PUBLISH_BACK)}
+          </button>
+        </div>
       </div>
       <dl style={{ fontSize: "0.9rem", margin: 0 }}>
         <dt style={labelStyle} data-testid="publish-status-detail-job-id-label">

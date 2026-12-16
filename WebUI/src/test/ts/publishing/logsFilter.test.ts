@@ -91,17 +91,25 @@ describe("logs table search and status filter", () => {
       pubServerName: "ftp",
       status: "Success",
     },
+    {
+      jobId: 4,
+      siteName: "Marketing",
+      serverName: "stage",
+      status: "Cancelled",
+      errorMessage: "broker down",
+    },
   ];
 
   it("filters by free-text across site, server, job, and status", () => {
-    expect(filterLogEntries(rows, { query: "market" })).toHaveLength(1);
+    expect(filterLogEntries(rows, { query: "market" })).toHaveLength(2);
     expect(filterLogEntries(rows, { query: "ftp" })[0].jobId).toBe(3);
+    expect(filterLogEntries(rows, { query: "broker" })[0].jobId).toBe(4);
     expect(filterLogEntries(rows, { query: "1" })).toHaveLength(1);
-    expect(filterLogEntries(rows, { query: "" })).toHaveLength(3);
+    expect(filterLogEntries(rows, { query: "" })).toHaveLength(4);
   });
 
-  it("filters by status including combined with query", () => {
-    expect(filterLogEntries(rows, { status: "failed" })).toHaveLength(1);
+  it("filters by status including cancelled in failed", () => {
+    expect(filterLogEntries(rows, { status: "failed" })).toHaveLength(2);
     expect(filterLogEntries(rows, { status: "success" })).toHaveLength(2);
     expect(
       filterLogEntries(rows, { status: "success", query: "Fast" }),

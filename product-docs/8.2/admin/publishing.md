@@ -31,6 +31,12 @@ channels (static files, FTP, database, custom locations).
 
 Directory / Faculty Directory pages list people by **query** (organization and department on `percPerson`), not by unlinking members from the Directory asset. After a person is correctly non-matching, use full site publish or an explicit page publish, then purge CDN if disk HTML is clean but HTTP is stale. Procedure: [Faculty Directory membership and publish](id:admin-faculty-directory).
 
+### Diagnose a failed or cancelled publish (Publishing shell)
+
+From **Publish** (`spa.jsp?entry=publish`), **Status** lists active jobs plus recent failed or interrupted jobs with a **Failed** / **Cancelled** state and the failure reason. A failed job row keeps its **Retry** action when the site and publish server are known, and opening its job detail (**View logs**) jumps to **Logs** with that job's details open. **Logs** loads the recent publish log window automatically when the section opens, shows a **Reason** column for failed or cancelled rows, and includes cancelled jobs in the **Failed** status filter. Jobs that were interrupted before writing a completion state appear as **Failed** with an interruption reason instead of a blank row.
+
+If you start a full or incremental publish while the same edition is still running, the shell shows a plain-language message that a publish job is already running; stop the running job from **Status** (or **Runtime**) or wait for it to finish, then retry. Cancelled or error-aborted jobs no longer stay stuck as the current job, and a failed queue/cancel signal still ends the job in a terminal failed state so a new publish is not blocked.
+
 ### Operate the Publishing shell by keyboard (Publishing shell)
 
 From **Publish** (`spa.jsp?entry=publish`), the section nav (**Sites**, **Status**, **Logs**,

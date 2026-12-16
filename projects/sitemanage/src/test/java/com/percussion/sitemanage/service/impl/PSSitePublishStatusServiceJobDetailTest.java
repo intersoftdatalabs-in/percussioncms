@@ -64,6 +64,7 @@ class PSSitePublishStatusServiceJobDetailTest {
   @Mock private IPSPubStatus failedPersisted;
   @Mock private IPSPubStatus cleanPersisted;
   @Mock private IPSPubStatus cancelledPersisted;
+  @Mock private IPSPubStatus startedPersisted;
 
   private PSSitePublishStatusService service;
 
@@ -214,6 +215,119 @@ class PSSitePublishStatusServiceJobDetailTest {
   }
 
   @Test
+  void persistedFailedJobUsesRecordedFailureMessage() throws Exception {
+    stubEnding(failedPersisted, 4807L, EndingState.COMPLETED_W_FAILURE);
+    stubBuilt(failedPersisted);
+    when(pubSvc.findPublishingFailureMessage(4807L)).thenReturn("HQL UnknownPathException");
+
+    PSSitePublishJob job = service.buildJob(failedPersisted);
+
+    assertEquals("Completed with failures", job.getStatus().orElseThrow());
+    assertEquals("HQL UnknownPathException", job.getErrorMessage().orElseThrow());
+  }
+
+  @Test
+  void persistedFailedJobWithoutMessageGetsFallbackReason() throws Exception {
+    stubEnding(failedPersisted, 4807L, EndingState.ABORTED);
+    stubBuilt(failedPersisted);
+
+    PSSitePublishJob job = service.buildJob(failedPersisted);
+
+    assertEquals("Failed", job.getStatus().orElseThrow());
+    assertEquals(
+        "The publish job did not complete. Check the server log for details.",
+        job.getErrorMessage().orElseThrow());
+  }
+
+  @Test
+  void persistedCancelledHistoryRowCarriesStatusAndReason() throws Exception {
+    stubEnding(cancelledPersisted, 12L, EndingState.CANCELED_BY_USER);
+    stubBuilt(cancelledPersisted);
+
+    PSSitePublishJob job = service.buildJob(cancelledPersisted);
+
+    assertEquals("Cancelled", job.getStatus().orElseThrow());
+    assertEquals("Cancelled by user.", job.getErrorMessage().orElseThrow());
+  }
+
+  @Test
+  void persistedStartedRowWithoutActiveJobSurfacesInterruptedFailure() throws Exception {
+    stubEnding(startedPersisted, 55L, EndingState.STARTED);
+    when(startedPersisted.getEndDate()).thenReturn(null);
+    stubBuilt(startedPersisted);
+    when(rxPubSvc.getActiveJobIds()).thenReturn(List.of());
+
+    PSSitePublishJob job = service.buildJob(startedPersisted);
+
+    assertEquals("Failed", job.getStatus().orElseThrow());
+    assertEquals(
+        "Publishing job was interrupted before it finished.",
+        job.getErrorMessage().orElseThrow());
+  }
+
+  @Test
+  void persistedStartedRowForActiveJobStaysRunning() throws Exception {
+    stubEnding(startedPersisted, 56L, EndingState.STARTED);
+    stubBuilt(startedPersisted);
+    when(rxPubSvc.getActiveJobIds()).thenReturn(List.of(56L));
+    when(rxPubSvc.getPublishingJobStatus(56L))
+        .thenReturn(liveStatus(State.WORKING, null));
+
+    PSSitePublishJob job = service.buildJob(startedPersisted);
+
+    assertEquals("Running", job.getStatus().orElseThrow());
+    assertTrue(job.getErrorMessage().isEmpty());
+  }
+
+  @Test
+  void persistedStartedRowWithTerminalLiveJobSurfacesInterruptedFailure() throws Exception {
+    stubEnding(startedPersisted, 57L, EndingState.STARTED);
+    when(startedPersisted.getEndDate()).thenReturn(null);
+    stubBuilt(startedPersisted);
+    when(rxPubSvc.getActiveJobIds()).thenReturn(List.of(57L));
+    when(rxPubSvc.getPublishingJobStatus(57L))
+        .thenReturn(liveStatus(State.ABORTED, "broker down"));
+
+    PSSitePublishJob job = service.buildJob(startedPersisted);
+
+    assertEquals("Failed", job.getStatus().orElseThrow());
+    assertEquals(
+        "Publishing job was interrupted before it finished.",
+        job.getErrorMessage().orElseThrow());
+  }
+
+  @Test
+  void persistedRowFallsBackToStoredServerWhenServerIdMissing() throws Exception {
+    stubEnding(failedPersisted, 4807L, EndingState.ABORTED);
+    stubBuilt(failedPersisted);
+    when(failedPersisted.getPubServerId()).thenReturn(null);
+    when(failedPersisted.getServer()).thenReturn("node-1:9992");
+
+    PSSitePublishJob job = service.buildJob(failedPersisted);
+
+    assertEquals("node-1:9992", job.getPubServerName().orElseThrow());
+  }
+
+  @Test
+  void staleStartedPersistedRowsStayOnCurrentStatusList() throws Exception {
+    stubEnding(startedPersisted, 55L, EndingState.STARTED);
+    when(startedPersisted.getEndDate()).thenReturn(null);
+    stubBuilt(startedPersisted);
+    when(rxPubSvc.getActiveJobIds()).thenReturn(List.of());
+    when(pubSvc.findAllPubStatusWithFilters(
+            PSSitePublishStatusService.FAILED_JOB_LOOKBACK_DAYS,
+            PSSitePublishStatusService.FAILED_JOB_SCAN_MAX))
+        .thenReturn(List.of(startedPersisted));
+
+    List<PSSitePublishJob> jobs = service.buildCurrentJobs(null);
+
+    assertEquals(1, jobs.size());
+    assertEquals(55L, jobs.get(0).getJobId());
+    assertEquals("Failed", jobs.get(0).getStatus().orElseThrow());
+    assertTrue(jobs.get(0).getErrorMessage().isPresent());
+  }
+
+  @Test
   void blankEditionNameStaysEmpty() throws Exception {
     when(edition.getName()).thenReturn("  ");
     PSPublisherJobStatus status = liveStatus(State.WORKING, null);
@@ -223,8 +337,8 @@ class PSSitePublishStatusServiceJobDetailTest {
   }
 
   private void stubEnding(IPSPubStatus status, long jobId, EndingState ending) {
-    when(status.getStatusId()).thenReturn(jobId);
-    when(status.getEndingState()).thenReturn(ending);
+    org.mockito.Mockito.lenient().when(status.getStatusId()).thenReturn(jobId);
+    org.mockito.Mockito.lenient().when(status.getEndingState()).thenReturn(ending);
   }
 
   private void stubBuilt(IPSPubStatus status) {

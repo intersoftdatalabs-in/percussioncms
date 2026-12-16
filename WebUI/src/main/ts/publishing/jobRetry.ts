@@ -81,6 +81,9 @@ export function jobRetryKind(
 }
 
 function retryMessage(result: PublishActionResult): string {
+  if (result.token === "EDITION_BUSY") {
+    return message(MSG.PUBLISH_EDITION_BUSY);
+  }
   if (result.message && result.message !== result.token) {
     return result.message;
   }

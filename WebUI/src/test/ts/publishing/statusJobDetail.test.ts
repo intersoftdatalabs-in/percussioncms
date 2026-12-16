@@ -58,6 +58,13 @@ describe("statusJobDetail (#4789)", () => {
         errorMessage: "ignored",
       }).errorText,
     ).toBe("");
+    expect(
+      statusJobDetail({
+        jobId: 4,
+        status: "Cancelled",
+        errorMessage: "Cancelled by user.",
+      }).errorText,
+    ).toBe("Cancelled by user.");
   });
 
   it("renders missing optional fields as empty without throwing", () => {

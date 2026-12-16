@@ -426,6 +426,10 @@ export const MSG = {
   PUBLISH_EMPTY_SERVERS: "perc.ui.publish.modern@No Servers",
   PUBLISH_EMPTY_JOBS: "perc.ui.publish.modern@No Active Jobs",
   PUBLISH_EMPTY_LOGS: "perc.ui.publish.modern@No Logs",
+  PUBLISH_FAILURE_REASON: "perc.ui.publish.modern@Reason",
+  PUBLISH_VIEW_LOGS: "perc.ui.publish.modern@View logs",
+  PUBLISH_EDITION_BUSY:
+    "perc.ui.publish.modern@A publish job for this site is already running. Wait for it to finish or stop it before starting another.",
   PUBLISH_SITE_HISTORY: "perc.ui.publish.modern@Publish history",
   PUBLISH_SITE_HISTORY_HINT:
     "perc.ui.publish.modern@Recent publish jobs for this site",

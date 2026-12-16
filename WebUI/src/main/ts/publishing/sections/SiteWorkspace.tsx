@@ -180,6 +180,9 @@ function unwrapServer(data: unknown): PublishServer {
 }
 
 function caughtErrorMessage(result: PublishActionResult): string {
+  if (result.token === "EDITION_BUSY") {
+    return message(MSG.PUBLISH_EDITION_BUSY);
+  }
   if (result.state === "forbidden") {
     return message(MSG.PUBLISH_FORBIDDEN);
   }
@@ -190,6 +193,9 @@ function caughtErrorMessage(result: PublishActionResult): string {
 }
 
 function preflightErrorMessage(result: PublishActionResult): string {
+  if (result.token === "EDITION_BUSY") {
+    return message(MSG.PUBLISH_EDITION_BUSY);
+  }
   if (result.message && result.message !== result.token) {
     return result.message;
   }

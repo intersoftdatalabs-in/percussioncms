@@ -864,6 +864,29 @@ public interface IPSPublisherService extends IPSCataloger {
 
     void saveEditionTaskLog(IPSEditionTaskLog log);
 
+    /**
+     * Records a job-level failure reason for a finished publish job so the
+     * Status tab and publish history can show why a failed or cancelled job
+     * stopped. Implementations store the text in durable existing storage; the
+     * default is a no-op for compatibility.
+     *
+     * @param statusid the publish job id
+     * @param message the failure reason; blank values are ignored
+     */
+    default void recordPublishingFailureMessage(long statusid, String message) {
+        // no-op default for compatibility
+    }
+
+    /**
+     * Returns the durably recorded job-level failure reason for a publish job.
+     *
+     * @param statusid the publish job id
+     * @return the recorded reason, or {@code null} when none was recorded
+     */
+    default String findPublishingFailureMessage(long statusid) {
+        return null;
+    }
+
     void cancelUnfinishedJobItems(long jobId);
 
     List<IPSPubItemStatus> findPubItemStatusForJob(long jobid);

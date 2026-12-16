@@ -49,6 +49,7 @@ export interface LogDetailsPanelProps {
     siteName?: string;
     serverName?: string;
     status?: string;
+    errorMessage?: string;
   };
   onClose: () => void;
   /** Test seam. Production uses {@link openLogItemInEditor}. */
@@ -153,6 +154,16 @@ export function LogDetailsPanel({
                 {message(MSG.PUBLISH_SECTION_STATUS)}
               </dt>
               <dd>{jobSummary.status}</dd>
+            </>
+          )}
+          {jobSummary.errorMessage && jobSummary.errorMessage.trim() !== "" && (
+            <>
+              <dt style={{ fontWeight: 600 }}>
+                {message(MSG.PUBLISH_FAILURE_REASON)}
+              </dt>
+              <dd data-testid="publish-log-detail-error">
+                {jobSummary.errorMessage}
+              </dd>
             </>
           )}
         </dl>

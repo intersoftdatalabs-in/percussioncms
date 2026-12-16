@@ -231,6 +231,23 @@ describe("SitePublishingHistoryPanel (#6473)", () => {
     expect(headers[0]).toBe("Job");
   });
 
+  it("shows the failure reason on a failed history row", async () => {
+    fetchPublishingLogs.mockResolvedValue([
+      {
+        jobId: 11,
+        siteName: "Marketing",
+        serverName: "stage",
+        status: "Failed",
+        errorMessage: "HQL UnknownPathException",
+      },
+    ]);
+    render(<SitePublishingHistoryPanel siteId={42} siteName="FastForward" />);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("publish-site-history-row")).toHaveLength(1);
+    });
+    expect(screen.getByText("HQL UnknownPathException")).toBeTruthy();
+  });
+
   it("renders the empty state with zero serious/critical a11y violations (#6595)", async () => {
     fetchPublishingLogs.mockResolvedValue([]);
     const { container } = render(

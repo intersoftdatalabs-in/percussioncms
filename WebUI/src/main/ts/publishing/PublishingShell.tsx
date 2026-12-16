@@ -136,6 +136,7 @@ function PublishingShellInner({
     id: string;
     token: number;
   } | null>(null);
+  const [logsJobFocus, setLogsJobFocus] = useState<string | null>(null);
   const { confirmIfDirty } = useDirtyForm();
   /**
    * Section-nav buttons in render order (#4531). Arrow-key traversal
@@ -162,6 +163,7 @@ function PublishingShellInner({
     if (!confirmIfDirty()) {
       return false;
     }
+    setLogsJobFocus(null);
     setActive(next);
     return true;
   }
@@ -199,6 +201,18 @@ function PublishingShellInner({
     }
     setStatusJobFocus({ id, token: Date.now() });
     setActive("status");
+  }
+
+  function openJobLogs(jobId: string): void {
+    const id = jobId.trim();
+    if (id === "") {
+      return;
+    }
+    if (!confirmIfDirty()) {
+      return;
+    }
+    setLogsJobFocus(id);
+    setActive("logs");
   }
 
   return (
@@ -258,6 +272,7 @@ function PublishingShellInner({
             onOpenSection={navigate}
             focusJob={statusJobFocus}
             onFocusJobClear={() => setStatusJobFocus(null)}
+            onOpenLogsForJob={openJobLogs}
             initialRequestId={safeRequestId || undefined}
           />
         )}
@@ -266,7 +281,7 @@ function PublishingShellInner({
             itemId={historyItemId}
             onItemIdChange={setHistoryItemId}
             onOpenSection={navigate}
-            initialJobId={safeJobId || undefined}
+            initialJobId={logsJobFocus ?? (safeJobId || undefined)}
           />
         )}
         {active === "design" && showDesign && <DesignSection />}

@@ -204,6 +204,21 @@ class PSPublishingRuntimeSupportTest {
   }
 
   @Test
+  void startEdition_busyEditionConflictUsesReadableMessage() {
+    when(guidManager.makeGuid(eq("10"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    when(rxPublisherService.startPublishingJob(eq(editionGuid), isNull()))
+        .thenThrow(
+            new IllegalStateException("Cannot start edition that is currently running: 10"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> support.startEdition("10"));
+    assertEquals(409, ex.getResponse().getStatus());
+    assertEquals(
+        "A publish job for this edition is already running. Wait for it to finish or stop it before starting another.",
+        ex.getMessage());
+  }
+
+  @Test
   void stopJob_cancels() {
     PSRuntimeJobResponse res = support.stopJob("99");
     verify(rxPublisherService).cancelPublishingJob(99L);
