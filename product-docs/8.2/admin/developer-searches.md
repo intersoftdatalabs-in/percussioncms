@@ -34,8 +34,29 @@ search from this chrome. Packaged/system searches (for example
 `Default_Search` and `RC_Search`) stay read-only (identity and field criteria).
 When **Type** is **Custom**, a required **URL** field is shown; field criteria
 are hidden because the search is a custom URL, not a field query. Custom-URL
-searches are not executed from this chrome. This is **not** the
-full Workbench FTS query designer.
+searches are not executed from this chrome.
+
+## Full-text search & folder scope
+
+The General tab also exposes the CX full-text search (FTS) and folder-scope
+properties under **Full-text search & folder scope**. The controls follow the
+same lock as field criteria: they are read-only until **Edit** is clicked and
+are persisted by **Save**.
+
+| Control | Stored property | Notes |
+|---------|-----------------|-------|
+| **Search engine** | `searchEngineType` (`internal` / `external`) | Empty means the product default (internal). `external` enables the full-text engine; custom URL searches always run internally. |
+| **Search mode** | `searchMode` (`simple` / `advanced`) | `simple` ignores field criteria and uses only the full-text query. |
+| **Full-text query** | `FullTextQuery` | Query text used by the external engine (and by `simple` mode). |
+| **Folder scope path** | `folderPath` | Folder path or folder id that limits results. Blank means all folders. |
+| **Include sub-folders** | `includeSubFolders` | Only meaningful when a folder scope path is set. |
+| **Query type** / **Expansion level** / **Body filter** | `querytype` / `expansionlevel` / `bodyfilter` | Legacy CX FTS tuning values; leave blank unless an integrator specifies them. |
+
+On **Save**, a changed control is written to the search definition. Clearing a
+text control removes that property; leaving it untouched keeps the stored
+value. The REST payload carries the same names (`searchEngineType`,
+`useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`,
+`expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`).
 
 ## Product path — create, delete, field criteria, custom URL
 
@@ -117,6 +138,8 @@ surface coverage lives in
 - Views are a separate Developer catalog (UI-07).
 - Custom URL is collected on create/save (`url` + `customSearch`) and is not
   executed from this chrome.
+- FTS and folder-scope options are edited under the same design lock as field
+  criteria; packaged/system searches stay read-only.
 
 ## REST
 
@@ -127,7 +150,7 @@ The chrome calls:
 | List | `GET /services/searches` (views omitted) |
 | Load | `GET /services/searches/{idOrName}` |
 | Create | `POST /services/searches` (`name` required; unique, no spaces; CustomSearch also sends `url` and `customSearch`) |
-| Save | `PUT /services/searches/{idOrName}` (label, description, type, display format, custom `url`; `fields` replaces criteria when present) |
+| Save | `PUT /services/searches/{idOrName}` (label, description, type, display format, custom `url`; `fields` replaces criteria when present; FTS/folder-scope options: `searchEngineType`, `useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`, `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`) |
 | Rename | `POST /services/searches/{idOrName}/rename` (new `name` only; packaged/system is `403`; duplicate is `409`) |
 | Delete | `DELETE /services/searches/{idOrName}` (`204` on success) |
 

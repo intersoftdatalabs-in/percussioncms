@@ -43,6 +43,27 @@ custom-URL views in the `sys_cxViews`
 family stay protected. User-created custom URL views hide the field-criteria
 editor and collect a **URL** instead.
 
+## Full-text search & folder scope
+
+The General tab also exposes the CX full-text search (FTS) and folder-scope
+properties under **Full-text search & folder scope**. The controls follow the
+same lock as field criteria: they are read-only until **Edit** is clicked and
+are persisted by **Save**. Packaged/protected views keep them read-only.
+
+| Control | Stored property | Notes |
+|---------|-----------------|-------|
+| **Search engine** | `searchEngineType` (`internal` / `external`) | Empty means the product default (internal). |
+| **Search mode** | `searchMode` (`simple` / `advanced`) | `simple` uses only the full-text query. |
+| **Full-text query** | `FullTextQuery` | Query text for the external engine. |
+| **Folder scope path** | `folderPath` | Folder path or folder id that limits results. Blank means all folders. |
+| **Include sub-folders** | `includeSubFolders` | Only meaningful when a folder scope path is set. |
+| **Query type** / **Expansion level** / **Body filter** | `querytype` / `expansionlevel` / `bodyfilter` | Legacy CX FTS tuning values. |
+
+Clearing a text control removes that property; leaving it untouched keeps the
+stored value. The REST payload carries the same names (`searchEngineType`,
+`useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`,
+`expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`).
+
 ## Product path — create, delete
 
 1. Sign in as **Admin** (write calls require the Admin role).
@@ -161,7 +182,7 @@ The chrome calls:
 | List | `GET /services/views` |
 | Load | `GET /services/views/{idOrName}` |
 | Create | `POST /services/views` (`name` required; unique, no spaces; CustomView requires `url`) |
-| Save | `PUT /services/views/{idOrName}` (label, description, type, display format, `url` for user custom URL views; optional `fields`) |
+| Save | `PUT /services/views/{idOrName}` (label, description, type, display format, `url` for user custom URL views; optional `fields`; FTS/folder-scope options: `searchEngineType`, `useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`, `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`) |
 | Rename | `POST /services/views/{idOrName}/rename` (new `name` only; packaged/system is `403`; duplicate is `409`) |
 | Delete | `DELETE /services/views/{idOrName}` (`204` on success) |
 | Execute | `POST /services/views/{idOrName}/execute` (**Admin** for user custom URL views; Inbox-family stays operator-executable) |

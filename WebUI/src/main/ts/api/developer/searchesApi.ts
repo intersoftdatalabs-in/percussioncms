@@ -35,6 +35,16 @@ export type SearchWriteBody = Pick<
 > & {
   /** Omit to leave stored criteria unchanged. Empty array clears criteria. */
   fields?: SearchDef["fields"];
+  /** FTS / folder-scope options; omit to leave stored values unchanged. */
+  searchEngineType?: SearchDef["searchEngineType"];
+  useExternalSearch?: SearchDef["useExternalSearch"];
+  searchMode?: SearchDef["searchMode"];
+  fullTextQuery?: SearchDef["fullTextQuery"];
+  queryType?: SearchDef["queryType"];
+  expansionLevel?: SearchDef["expansionLevel"];
+  bodyFilter?: SearchDef["bodyFilter"];
+  folderPath?: SearchDef["folderPath"];
+  includeSubFolders?: SearchDef["includeSubFolders"];
 };
 
 /** Jackson / JAXB root for SearchDef (UNWRAP_ROOT_VALUE on POST/PUT). */

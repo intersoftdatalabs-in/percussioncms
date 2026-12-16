@@ -31,7 +31,18 @@ export { resolveViewObjectGuid };
 export type ViewWriteBody = Pick<
   ViewDef,
   "name" | "label" | "description" | "type" | "displayFormatId" | "fields" | "url" | "customView"
->;
+> & {
+  /** FTS / folder-scope options; omit to leave stored values unchanged. */
+  searchEngineType?: ViewDef["searchEngineType"];
+  useExternalSearch?: ViewDef["useExternalSearch"];
+  searchMode?: ViewDef["searchMode"];
+  fullTextQuery?: ViewDef["fullTextQuery"];
+  queryType?: ViewDef["queryType"];
+  expansionLevel?: ViewDef["expansionLevel"];
+  bodyFilter?: ViewDef["bodyFilter"];
+  folderPath?: ViewDef["folderPath"];
+  includeSubFolders?: ViewDef["includeSubFolders"];
+};
 
 /** Jackson / JAXB root for ViewDef (UNWRAP_ROOT_VALUE on POST/PUT). */
 export const VIEW_DEF_ROOT = "ViewDef";

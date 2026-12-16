@@ -32,6 +32,64 @@ public class SearchDef {
   private boolean caseSensitive;
 
   /**
+   * Search engine type, {@code internal} or {@code external} ({@link
+   * com.percussion.cms.objectstore.PSSearch#PROP_SEARCH_ENGINE_TYPE}). Null on PUT leaves the stored
+   * value unchanged.
+   */
+  private String searchEngineType;
+
+  /**
+   * Read-only convenience derived from {@link #searchEngineType} and the search kind ({@link
+   * com.percussion.cms.objectstore.PSSearch#useExternalSearch()}). Custom searches/views are never
+   * external.
+   */
+  private boolean useExternalSearch;
+
+  /**
+   * Search mode, {@code simple} or {@code advanced} ({@link
+   * com.percussion.cms.objectstore.PSSearch#PROP_SEARCH_MODE}). Null on PUT leaves it unchanged.
+   */
+  private String searchMode;
+
+  /**
+   * Full-text query text ({@link com.percussion.cms.objectstore.PSSearch#PROP_FULLTEXTQUERY}). Null
+   * on PUT leaves it unchanged; empty clears it.
+   */
+  private String fullTextQuery;
+
+  /**
+   * Query type (legacy Convera; {@link com.percussion.cms.objectstore.PSSearch#PROP_QUERYTYPE}).
+   * Null on PUT leaves it unchanged.
+   */
+  private String queryType;
+
+  /**
+   * Expansion level ({@link com.percussion.cms.objectstore.PSSearch#PROP_EXPANSIONLEVEL}). Null on
+   * PUT leaves it unchanged.
+   */
+  private String expansionLevel;
+
+  /**
+   * "Filter with" body text ({@link com.percussion.cms.objectstore.PSSearch#PROP_BODYFILTER}). Null
+   * on PUT leaves it unchanged; empty clears it.
+   */
+  private String bodyFilter;
+
+  /**
+   * Folder-scope root path or folder id ({@link
+   * com.percussion.cms.objectstore.PSSearch#PROP_FOLDER_PATH}). Null on PUT leaves it unchanged;
+   * empty clears the folder scope.
+   */
+  private String folderPath;
+
+  /**
+   * Include sub-folders under {@link #folderPath} ({@link
+   * com.percussion.cms.objectstore.PSSearch#PROP_FOLDER_PATH_RECURSE}). Null on PUT leaves it
+   * unchanged.
+   */
+  private Boolean includeSubFolders;
+
+  /**
    * Field criteria. {@code null} on PUT leaves existing criteria unchanged. Empty list clears all
    * criteria. Unknown field name is 400. Packaged/system searches reject field mutation with 409.
    */
@@ -161,6 +219,78 @@ public class SearchDef {
 
   public void setCaseSensitive(boolean caseSensitive) {
     this.caseSensitive = caseSensitive;
+  }
+
+  public String getSearchEngineType() {
+    return searchEngineType;
+  }
+
+  public void setSearchEngineType(String searchEngineType) {
+    this.searchEngineType = searchEngineType;
+  }
+
+  public boolean isUseExternalSearch() {
+    return useExternalSearch;
+  }
+
+  public void setUseExternalSearch(boolean useExternalSearch) {
+    this.useExternalSearch = useExternalSearch;
+  }
+
+  public String getSearchMode() {
+    return searchMode;
+  }
+
+  public void setSearchMode(String searchMode) {
+    this.searchMode = searchMode;
+  }
+
+  public String getFullTextQuery() {
+    return fullTextQuery;
+  }
+
+  public void setFullTextQuery(String fullTextQuery) {
+    this.fullTextQuery = fullTextQuery;
+  }
+
+  public String getQueryType() {
+    return queryType;
+  }
+
+  public void setQueryType(String queryType) {
+    this.queryType = queryType;
+  }
+
+  public String getExpansionLevel() {
+    return expansionLevel;
+  }
+
+  public void setExpansionLevel(String expansionLevel) {
+    this.expansionLevel = expansionLevel;
+  }
+
+  public String getBodyFilter() {
+    return bodyFilter;
+  }
+
+  public void setBodyFilter(String bodyFilter) {
+    this.bodyFilter = bodyFilter;
+  }
+
+  public String getFolderPath() {
+    return folderPath;
+  }
+
+  public void setFolderPath(String folderPath) {
+    this.folderPath = folderPath;
+  }
+
+  public Boolean getIncludeSubFolders() {
+    return includeSubFolders;
+  }
+
+  public void setIncludeSubFolders(Boolean includeSubFolders) {
+    this.includeSubFolders = includeSubFolders;
   }
 
   public List<SearchFieldSummary> getFields() {

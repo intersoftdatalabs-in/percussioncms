@@ -2367,6 +2367,21 @@ export const DEV_MSG_KEYS = {
   SR_FORM_TYPE: "perc.ui.developer@Type",
   SR_FORM_URL: "perc.ui.developer@URL",
   SR_FORM_DF: "perc.ui.developer@Display format id",
+  FTS_SECTION: "perc.ui.developer@Full-text search & folder scope",
+  FTS_ENGINE: "perc.ui.developer@Search engine",
+  FTS_ENGINE_INTERNAL: "perc.ui.developer@Internal (database)",
+  FTS_ENGINE_EXTERNAL: "perc.ui.developer@External (full-text)",
+  FTS_MODE: "perc.ui.developer@Search mode",
+  FTS_MODE_SIMPLE: "perc.ui.developer@Simple (full text only)",
+  FTS_MODE_ADVANCED: "perc.ui.developer@Advanced (fields + full text)",
+  FTS_FULLTEXT: "perc.ui.developer@Full-text query",
+  FTS_QUERYTYPE: "perc.ui.developer@Query type",
+  FTS_EXPANSION: "perc.ui.developer@Expansion level",
+  FTS_BODYFILTER: "perc.ui.developer@Body filter",
+  FTS_FOLDER: "perc.ui.developer@Folder scope path",
+  FTS_SUBFOLDERS: "perc.ui.developer@Include sub-folders",
+  FTS_HINT:
+    "perc.ui.developer@Folder scope limits results to a folder. Leave blank for all folders.",
   SR_URL_HINT:
     "perc.ui.developer@Required for a custom search. Relative or absolute URI, no spaces.",
   SR_INVALID_URL:

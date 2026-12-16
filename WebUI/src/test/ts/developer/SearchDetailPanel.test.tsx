@@ -389,6 +389,53 @@ describe("SearchDetailPanel", () => {
     );
   });
 
+  it("lock-gates FTS & folder-scope controls and persists them on save (#8346)", async () => {
+    getSearchDetail.mockResolvedValue(sampleDetail);
+    saveSearch.mockResolvedValue(sampleDetail);
+    const onSaved = vi.fn();
+    render(
+      <SearchDetailPanel idOrName="All Content" onBack={() => undefined} onSaved={onSaved} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-fts")).toBeTruthy();
+    });
+    // Locked until Edit.
+    expect((screen.getByTestId("developer-sr-engine") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-sr-folder-path") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    expect((screen.getByTestId("developer-sr-engine") as HTMLSelectElement).disabled).toBe(false);
+
+    fireEvent.change(screen.getByTestId("developer-sr-engine"), {
+      target: { value: "external" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sr-mode"), { target: { value: "simple" } });
+    fireEvent.change(screen.getByTestId("developer-sr-fulltext"), {
+      target: { value: "foo bar" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sr-folder-path"), {
+      target: { value: "//Sites/Default" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-include-subfolders"));
+
+    fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
+    await waitFor(() => {
+      expect(saveSearch).toHaveBeenCalled();
+    });
+    expect(saveSearch).toHaveBeenCalledWith(
+      "All Content",
+      expect.objectContaining({
+        searchEngineType: "external",
+        searchMode: "simple",
+        fullTextQuery: "foo bar",
+        folderPath: "//Sites/Default",
+        includeSubFolders: true,
+      }),
+    );
+  });
+
   it("deletes after confirm and omits delete chrome in create mode", async () => {
     getSearchDetail.mockResolvedValue(sampleDetail);
     deleteSearch.mockResolvedValue(undefined);

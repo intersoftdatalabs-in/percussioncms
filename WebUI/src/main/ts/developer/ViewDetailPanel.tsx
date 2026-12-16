@@ -157,6 +157,14 @@ export function ViewDetailPanel({
   const [type, setType] = useState(VIEW_TYPE_STANDARD);
   const [url, setUrl] = useState("");
   const [displayFormatId, setDisplayFormatId] = useState("");
+  const [searchEngineType, setSearchEngineType] = useState("");
+  const [searchMode, setSearchMode] = useState("");
+  const [fullTextQuery, setFullTextQuery] = useState("");
+  const [queryType, setQueryType] = useState("");
+  const [expansionLevel, setExpansionLevel] = useState("");
+  const [bodyFilter, setBodyFilter] = useState("");
+  const [folderPath, setFolderPath] = useState("");
+  const [includeSubFolders, setIncludeSubFolders] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -215,6 +223,14 @@ export function ViewDetailPanel({
         setType(typeFromDetail(d, VIEW_TYPE_STANDARD));
         setUrl(d.url || "");
         setDisplayFormatId(d.displayFormatId || "");
+        setSearchEngineType(d.searchEngineType || "");
+        setSearchMode(d.searchMode || "");
+        setFullTextQuery(d.fullTextQuery || "");
+        setQueryType(d.queryType || "");
+        setExpansionLevel(d.expansionLevel || "");
+        setBodyFilter(d.bodyFilter || "");
+        setFolderPath(d.folderPath || "");
+        setIncludeSubFolders(d.includeSubFolders ?? null);
         const nextFields = normalizeViewFields(d.fields);
         setDraftFields(nextFields);
         setAddFieldName(catalogViewFieldsNotInUse(nextFields)[0]?.source || "");
@@ -239,12 +255,29 @@ export function ViewDetailPanel({
   const loadedType = typeFromDetail(detail, VIEW_TYPE_STANDARD);
   const loadedUrl = detail?.url || "";
   const loadedDf = detail?.displayFormatId || "";
+  const loadedEngine = detail?.searchEngineType || "";
+  const loadedMode = detail?.searchMode || "";
+  const loadedFullText = detail?.fullTextQuery || "";
+  const loadedQueryType = detail?.queryType || "";
+  const loadedExpansion = detail?.expansionLevel || "";
+  const loadedBodyFilter = detail?.bodyFilter || "";
+  const loadedFolder = detail?.folderPath || "";
+  const loadedSubFolders = detail?.includeSubFolders ?? null;
   const customUrl = isCustomViewType(type) || Boolean(detail?.customView);
   const protectedWrite = isProtectedViewWrite({
     name: isNew ? name : detail?.name || name,
     url: customUrl ? url : detail?.url || url,
     customView: customUrl,
   });
+  const optionsDirty =
+    searchEngineType !== loadedEngine ||
+    searchMode !== loadedMode ||
+    fullTextQuery !== loadedFullText ||
+    queryType !== loadedQueryType ||
+    expansionLevel !== loadedExpansion ||
+    bodyFilter !== loadedBodyFilter ||
+    folderPath !== loadedFolder ||
+    includeSubFolders !== loadedSubFolders;
   const dirty =
     isNew ||
     normalizeViewName(name) !== loadedName ||
@@ -252,7 +285,8 @@ export function ViewDetailPanel({
     description !== loadedDescription ||
     canonicalViewType(type) !== canonicalViewType(loadedType) ||
     normalizeViewUrl(url) !== normalizeViewUrl(loadedUrl) ||
-    displayFormatId !== loadedDf;
+    displayFormatId !== loadedDf ||
+    optionsDirty;
   const objectGuid = resolveViewObjectGuid(detail, catalogGuid);
   const writeKey = objectGuid || idOrName || createdKey || normalizeViewName(name);
   const loadedFields = useMemo(
@@ -290,6 +324,27 @@ export function ViewDetailPanel({
     };
     if (df.trim()) {
       body.displayFormatId = df.trim();
+    }
+    if (optionsDirty) {
+      body.searchEngineType = searchEngineType;
+      body.searchMode = searchMode;
+      body.fullTextQuery = fullTextQuery;
+      body.queryType = queryType;
+      body.expansionLevel = expansionLevel;
+      body.bodyFilter = bodyFilter;
+      body.folderPath = folderPath;
+      if (includeSubFolders !== null) {
+        body.includeSubFolders = includeSubFolders;
+      }
+    } else {
+      if (searchEngineType) body.searchEngineType = searchEngineType;
+      if (searchMode) body.searchMode = searchMode;
+      if (fullTextQuery) body.fullTextQuery = fullTextQuery;
+      if (queryType) body.queryType = queryType;
+      if (expansionLevel) body.expansionLevel = expansionLevel;
+      if (bodyFilter) body.bodyFilter = bodyFilter;
+      if (folderPath) body.folderPath = folderPath;
+      if (includeSubFolders !== null) body.includeSubFolders = includeSubFolders;
     }
     if (isCustomViewType(type)) {
       body.customView = true;
@@ -409,6 +464,14 @@ export function ViewDetailPanel({
     setType(typeFromDetail(saved, VIEW_TYPE_STANDARD));
     setUrl(saved.url || "");
     setDisplayFormatId(saved.displayFormatId || "");
+    setSearchEngineType(saved.searchEngineType || "");
+    setSearchMode(saved.searchMode || "");
+    setFullTextQuery(saved.fullTextQuery || "");
+    setQueryType(saved.queryType || "");
+    setExpansionLevel(saved.expansionLevel || "");
+    setBodyFilter(saved.bodyFilter || "");
+    setFolderPath(saved.folderPath || "");
+    setIncludeSubFolders(saved.includeSubFolders ?? null);
     const nextFields = normalizeViewFields(saved.fields);
     setDraftFields(nextFields);
     setAddFieldName(catalogViewFieldsNotInUse(nextFields)[0]?.source || "");
@@ -656,6 +719,117 @@ export function ViewDetailPanel({
           autoComplete="off"
         />
       </div>
+
+      <fieldset
+        data-testid="developer-vw-fts"
+        style={{ border: `1px solid ${catalogColors.softBorder}`, borderRadius: "4px", marginBottom: "12px" }}
+      >
+        <legend style={{ padding: "0 4px" }}>{DEV_MSG.FTS_SECTION}</legend>
+        <div style={fieldStyle}>
+          <label htmlFor="vw-engine">{DEV_MSG.FTS_ENGINE}</label>
+          <select
+            id="vw-engine"
+            data-testid="developer-vw-engine"
+            style={inputStyle}
+            value={searchEngineType}
+            disabled={fieldDisabled}
+            onChange={(e) => setSearchEngineType(e.target.value)}
+          >
+            <option value="">{DEV_MSG.FTS_ENGINE_INTERNAL}</option>
+            <option value="internal">{DEV_MSG.FTS_ENGINE_INTERNAL}</option>
+            <option value="external">{DEV_MSG.FTS_ENGINE_EXTERNAL}</option>
+          </select>
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="vw-mode">{DEV_MSG.FTS_MODE}</label>
+          <select
+            id="vw-mode"
+            data-testid="developer-vw-mode"
+            style={inputStyle}
+            value={searchMode}
+            disabled={fieldDisabled}
+            onChange={(e) => setSearchMode(e.target.value)}
+          >
+            <option value="">{DEV_MSG.FTS_MODE_ADVANCED}</option>
+            <option value="simple">{DEV_MSG.FTS_MODE_SIMPLE}</option>
+            <option value="advanced">{DEV_MSG.FTS_MODE_ADVANCED}</option>
+          </select>
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="vw-fulltext">{DEV_MSG.FTS_FULLTEXT}</label>
+          <input
+            id="vw-fulltext"
+            data-testid="developer-vw-fulltext"
+            style={inputStyle}
+            value={fullTextQuery}
+            disabled={fieldDisabled}
+            onChange={(e) => setFullTextQuery(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="vw-folder">{DEV_MSG.FTS_FOLDER}</label>
+          <input
+            id="vw-folder"
+            data-testid="developer-vw-folder-path"
+            style={{ ...inputStyle, fontFamily: "monospace" }}
+            value={folderPath}
+            disabled={fieldDisabled}
+            onChange={(e) => setFolderPath(e.target.value)}
+            autoComplete="off"
+          />
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.FTS_HINT}
+          </span>
+        </div>
+        <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+          <input
+            id="vw-subfolders"
+            data-testid="developer-vw-include-subfolders"
+            type="checkbox"
+            checked={includeSubFolders ?? false}
+            disabled={fieldDisabled}
+            onChange={(e) => setIncludeSubFolders(e.target.checked)}
+          />
+          <label htmlFor="vw-subfolders">{DEV_MSG.FTS_SUBFOLDERS}</label>
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="vw-querytype">{DEV_MSG.FTS_QUERYTYPE}</label>
+          <input
+            id="vw-querytype"
+            data-testid="developer-vw-query-type"
+            style={inputStyle}
+            value={queryType}
+            disabled={fieldDisabled}
+            onChange={(e) => setQueryType(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="vw-expansion">{DEV_MSG.FTS_EXPANSION}</label>
+          <input
+            id="vw-expansion"
+            data-testid="developer-vw-expansion-level"
+            style={inputStyle}
+            value={expansionLevel}
+            disabled={fieldDisabled}
+            onChange={(e) => setExpansionLevel(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="vw-bodyfilter">{DEV_MSG.FTS_BODYFILTER}</label>
+          <input
+            id="vw-bodyfilter"
+            data-testid="developer-vw-body-filter"
+            style={inputStyle}
+            value={bodyFilter}
+            disabled={fieldDisabled}
+            onChange={(e) => setBodyFilter(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+      </fieldset>
 
       {protectedWrite ? (
         <p
