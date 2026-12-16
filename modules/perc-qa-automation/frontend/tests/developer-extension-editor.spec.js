@@ -137,7 +137,9 @@ async function openSystemExtension(page) {
   await expect(page.locator('[data-testid="developer-ex-immutable-hint"]')).toBeVisible({
     timeout: 10_000,
   });
-  await expect(page.locator('[data-testid="developer-ex-save"]')).toBeDisabled();
+  // Edit mode renders the shared lock toolbar: save is `${prefix}-lock-save`
+  // (create-mode `developer-ex-save` lives only in the create wizard's saveRow).
+  await expect(page.locator('[data-testid="developer-ex-lock-save"]')).toBeDisabled();
   await expect(page.locator('[data-testid="developer-ex-delete"]')).toBeDisabled();
 }
 
@@ -193,7 +195,8 @@ test.describe("Developer extension editor (#4241 / SY-01)", () => {
     await loginAsAdmin(page);
     await openExtensionsCatalog(page);
 
-    // System row: Save/Delete disabled (data-immutable / exact name, not .first())
+    // System row: edit-mode lock toolbar Save/Delete disabled
+    // (data-immutable / exact name, not .first())
     await openSystemExtension(page);
     await page.locator('[data-testid="developer-ex-back"]').click();
     await expect(page.locator('[data-testid="developer-ex-panel"]')).toBeVisible({
@@ -233,9 +236,24 @@ test.describe("Developer extension editor (#4241 / SY-01)", () => {
     await expect(createdRow(page, extName)).toBeVisible({ timeout: 20_000 });
     await createdRow(page, extName).click();
     await expect(page.locator('[data-testid="developer-ex-detail"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-ex-detail-loading"]')).toHaveCount(0, {
+      timeout: 20_000,
+    });
 
+    // Re-opened user extension opens read-only; Edit starts the lock-toolbar session.
+    const editBtn = page.locator('[data-testid="developer-ex-lock-edit"]');
+    await expect(editBtn).toBeEnabled({ timeout: 20_000 });
+    await editBtn.click();
+    await expect(page.locator('[data-testid="developer-ex-lock-icon"]')).toHaveAttribute(
+      "title",
+      /Locked by/i,
+      { timeout: 10_000 },
+    );
+    await expect(page.locator('[data-testid="developer-ex-deprecated"]')).toBeEnabled();
     await page.locator('[data-testid="developer-ex-deprecated"]').check();
-    await page.locator('[data-testid="developer-ex-save"]').click();
+    const lockSaveBtn = page.locator('[data-testid="developer-ex-lock-save"]');
+    await expect(lockSaveBtn).toBeEnabled();
+    await lockSaveBtn.click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Save failed: ${(await saveError.innerText()).trim()}`);
