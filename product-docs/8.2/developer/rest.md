@@ -3570,8 +3570,10 @@ updating, or deleting a search.
 Create (`POST /services/searches`) persists immediately (Workbench Finish, not an unsaved
 stub). JSON body requires `name` (unique across searches **and** views, case-insensitive;
 **no whitespace** or wildcards). Optional `label`, `description`, `type`,
-`displayFormatId`, `url`, and `customSearch` are applied before save. Default `type` is
-`StandardSearch`. Accepted types: `StandardSearch` (`standard`), `CustomSearch`
+`displayFormatId`, `url`, `customSearch`, and `fields` are applied before save. When
+`fields` is present the criteria rows are stored with the new search and returned in the
+create echo and subsequent GET (same row shape and replacement semantics as PUT). Default
+`type` is `StandardSearch`. Accepted types: `StandardSearch` (`standard`), `CustomSearch`
 (`custom`), `Search` (user search). When `type` is `CustomSearch`, send a non-blank
 `url` (`http`/`https` or a site-relative path starting with `/`, typically
 `/Rhythmyx/…`) and `customSearch: true`. Omit `url` / `customSearch` on
@@ -3611,7 +3613,17 @@ Example create body:
     "label": "My Search",
     "description": "Created via REST",
     "type": "StandardSearch",
-    "displayFormatId": "1"
+    "displayFormatId": "1",
+    "fields": [
+      {
+        "fieldName": "sys_title",
+        "displayName": "Title",
+        "operator": "like",
+        "fieldValue": "release",
+        "fieldType": "Text",
+        "position": 0
+      }
+    ]
   }
 }
 ```
