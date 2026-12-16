@@ -16,7 +16,7 @@
  */
 
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
@@ -26,6 +26,7 @@ import {
   applyNightDefaults,
   applySubqFallbacks,
   BEAM_FALLBACK_MODEL,
+  consumeReloadSentinel,
   deniedShellReason,
   FREE_MODEL_CHAIN_AGENTS,
   FREE_MODEL_FALLBACK_CHAIN,
@@ -36,6 +37,7 @@ import {
   isSubqFallbackError,
   nextFreeModelSpec,
   readActiveCooldown,
+  reloadSentinelPath,
   shouldPreemptivelyFallbackFromCatalog,
   shouldPreemptivelyFallbackSubqFromCatalog,
   writeCooldownMarker,
@@ -250,13 +252,14 @@ test("writeCooldownMarker and readActiveCooldown honor expiry", async () => {
   }
 })
 
-test("free-model chain order is subq -> beam-contributor -> muse-ember-1.1 -> deepseek", () => {
+test("free-model chain order is subq -> beam-contributor -> iceman-contributor-free -> muse-ember-1.1 -> deepseek", () => {
   assert.deepEqual(
     FREE_MODEL_FALLBACK_CHAIN.map((s) => s.id),
-    ["subq-savant-1.4-free", "beam-contributor", "muse-ember-1.1", "deepseek-v4.1-flash"],
+    ["subq-savant-1.4-free", "beam-contributor", "iceman-contributor-free", "muse-ember-1.1", "deepseek-v4.1-flash"],
   )
   assert.equal(nextFreeModelSpec("subq-savant-1.4-free")?.id, "beam-contributor")
-  assert.equal(nextFreeModelSpec("beam-contributor")?.id, "muse-ember-1.1")
+  assert.equal(nextFreeModelSpec("beam-contributor")?.id, "iceman-contributor-free")
+  assert.equal(nextFreeModelSpec("iceman-contributor-free")?.id, "muse-ember-1.1")
   assert.equal(nextFreeModelSpec("muse-ember-1.1")?.id, "deepseek-v4.1-flash")
   assert.equal(nextFreeModelSpec("deepseek-v4.1-flash"), undefined)
   assert.equal(nextFreeModelSpec("unknown-slug")?.id, "subq-savant-1.4-free")
@@ -316,4 +319,21 @@ test("deniedShellReason blocks -DskipTests and protected branch pushes", () => {
   assert.ok(deniedShellReason(["mvn clean install -DskipTests"]))
   assert.ok(deniedShellReason(["git push origin main"]))
   assert.equal(deniedShellReason(["git push --force-with-lease origin fix/main-menu"]), undefined)
+})
+
+test("reloadSentinelPath and consumeReloadSentinel atomically consume scratch/reload-agents", async () => {
+  await mkdir(REPO_TMP, { recursive: true })
+  const dir = await mkdtemp(join(REPO_TMP, "night-reload-test-"))
+  try {
+    const sentinel = reloadSentinelPath(dir)
+    assert.equal(sentinel, join(dir, "scratch", "reload-agents"))
+    assert.equal(await consumeReloadSentinel(sentinel), false)
+
+    await mkdir(join(dir, "scratch"), { recursive: true })
+    await writeFile(sentinel, "", "utf8")
+    assert.equal(await consumeReloadSentinel(sentinel), true)
+    assert.equal(await consumeReloadSentinel(sentinel), false)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

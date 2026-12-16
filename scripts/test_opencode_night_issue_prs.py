@@ -1350,11 +1350,13 @@ def test_free_model_chain_helpers():
     assert mod.FREE_MODEL_CHAIN_IDS == [
         "subq-savant-1.4-free",
         "beam-contributor",
+        "iceman-contributor-free",
         "muse-ember-1.1",
         "deepseek-v4.1-flash",
     ]
     assert mod.next_free_model("subq-savant-1.4-free") == "beam-contributor"
-    assert mod.next_free_model("beam-contributor") == "muse-ember-1.1"
+    assert mod.next_free_model("beam-contributor") == "iceman-contributor-free"
+    assert mod.next_free_model("iceman-contributor-free") == "muse-ember-1.1"
     assert mod.next_free_model("muse-ember-1.1") == "deepseek-v4.1-flash"
     assert mod.next_free_model("deepseek-v4.1-flash") is None
     assert mod.next_free_model("unknown-slug") == "subq-savant-1.4-free"
@@ -1366,6 +1368,8 @@ def test_free_model_chain_helpers():
     assert override["erlang-review"]["model"]["variant"] == "high"
     beam = mod.free_model_config_override("beam-contributor")
     assert "variant" not in beam["triage"]["model"]
+    iceman = mod.free_model_config_override("iceman-contributor-free")
+    assert "variant" not in iceman["triage"]["model"]
     ember = mod.free_model_config_override("muse-ember-1.1")
     assert "variant" not in ember["triage"]["model"]
 

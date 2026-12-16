@@ -130,7 +130,7 @@ vars actually reach the plugin and the bash tool.
   `subq-savant-1.4-free` to `opencode-go/beam-contributor`; review/orchestration
   agents (`night-worker`, `triage`, `preflight`, `reconcile`, `peer-pr-review`,
   `erlang-review`, `cycle-verify`) retry down `NIGHT_FREE_MODEL_CHAIN`
-  (`subq-savant-1.4-free#high → beam-contributor → muse-ember-1.1 →
+  (`subq-savant-1.4-free#high → beam-contributor → iceman-contributor-free → muse-ember-1.1 →
   deepseek-v4.1-flash#high`; helpers `free_model_chain` / `next_free_model` /
   `free_model_config_override` in `scripts/opencode-night-issue-prs.py`,
   `FREE_MODEL_FALLBACK_CHAIN` / `isFreeModelUnavailableError` /
@@ -138,6 +138,12 @@ vars actually reach the plugin and the bash tool.
   `erlang-review` never runs inline — it retries down the chain. The launcher
   honors both cooldown markers via `OPENCODE_CONFIG_CONTENT` and retries once
   if a cycle aborts on exhaustion.
+- **Hot-reloading `.opencode/agents/*.md` mid-cycle**: after fast-forwarding
+  the `night-issue-prs` worktree, touch `<worktree>/scratch/reload-agents`.
+  `.opencode/plugins/night/index.ts` atomically consumes the sentinel on the
+  next turn and calls `ctx.agent.reload()` so subsequent subagent spawns pick up
+  updated agent models and prompts without interrupting the active cycle
+  (plugin JS and the initial host CLI prompt still take effect on the next cycle).
 - **Usage**:
 
   ```bash

@@ -13,7 +13,7 @@ voice. You do **not** skip merge because GitHub login equals the author.
 > **Model fallback (2026-12-16):** primary model
 > `opencode-go/subq-savant-1.4-free#high`. If dispatch fails model-unavailable,
 > the host re-dispatches this SAME agent down the chain
-> `subq-savant-1.4-free#high → beam-contributor → muse-ember-1.1 → deepseek-v4.1-flash#high`
+> `subq-savant-1.4-free#high → beam-contributor → iceman-contributor-free → muse-ember-1.1 → deepseek-v4.1-flash#high`
 > (`NIGHT_FREE_MODEL_CHAIN`).
 
 ## Read-first

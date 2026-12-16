@@ -138,15 +138,17 @@ DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
 MUSE_EMBER_MODEL_ID = "muse-ember-1.1"
 SUBQ_MODEL_ID = "subq-savant-1.4-free"
 BEAM_FALLBACK_MODEL_ID = "beam-contributor"
+ICEMAN_FALLBACK_MODEL_ID = "iceman-contributor-free"
 QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 SUBQ_QUOTA_MARKER_FILENAME = "subq-savant-quota.json"
 
 # Free-model fallback chain for opencode-go review/orchestration agents.
 # Mirrors `.opencode/plugins/night/index.ts` (`FREE_MODEL_FALLBACK_CHAIN`).
-# Order: SubQ Savant -> Beam Contributor -> Muse Ember -> DeepSeek.
+# Order: SubQ Savant -> Beam Contributor -> Iceman Contributor -> Muse Ember -> DeepSeek.
 FREE_MODEL_CHAIN_IDS: list[str] = [
     SUBQ_MODEL_ID,
     BEAM_FALLBACK_MODEL_ID,
+    ICEMAN_FALLBACK_MODEL_ID,
     MUSE_EMBER_MODEL_ID,
     DEEPSEEK_WORK_MODEL_ID,
 ]
