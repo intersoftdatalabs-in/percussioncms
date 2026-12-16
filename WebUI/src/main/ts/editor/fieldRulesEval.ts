@@ -86,7 +86,8 @@ function compareValues(left: string, right: string): number {
 function sqlPatternToRegExp(pattern: string): RegExp {
   const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const body = escaped.replace(/%/g, ".*").replace(/_/g, ".");
-  return new RegExp(`^${body}$`, "i");
+  // dotAll: `%` matches a newline too, so LIKE works on multiline text areas.
+  return new RegExp(`^${body}$`, "is");
 }
 
 function listMembers(raw: string): string[] {

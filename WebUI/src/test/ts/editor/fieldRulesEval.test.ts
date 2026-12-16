@@ -49,6 +49,13 @@ describe("field rule evaluation (#8341)", () => {
     expect(
       evaluateConditional({ variable: "tags", operator: "NOT IN", value: "z" }, values),
     ).toBe(true);
+    // LIKE wildcards span newlines in multiline text values.
+    expect(
+      evaluateConditional(
+        { variable: "body", operator: "LIKE", value: "first%second" },
+        { body: "first\nsecond" },
+      ),
+    ).toBe(true);
     // Parenthesized lists with outer whitespace still match.
     expect(
       evaluateConditional(

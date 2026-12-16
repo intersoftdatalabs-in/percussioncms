@@ -2433,6 +2433,10 @@ export function EditorHost({
               setLoadedAllowedTemplates([]);
             }
           }
+        } else {
+          // Payload without a content type: drop the previous item's rule
+          // context so its rules cannot apply to unrelated field names.
+          setSchemaContentType("");
         }
         if (!readOnly) {
           await loadWorkflowPanel(itemId, () => cancelled);
