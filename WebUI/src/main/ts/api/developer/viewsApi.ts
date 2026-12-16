@@ -387,8 +387,12 @@ const STALE_WRITE_GAPS = new Set([
 ]);
 
 /** Drop the pre-UI-07 write gap when REST still attaches it on GET detail. */
-export function withoutStaleViewWriteGap(gaps: string[] | undefined | null): string[] {
-  const incoming = gaps && gaps.length > 0 ? gaps : [...VIEW_DESIGN_GAPS];
+export function withoutStaleViewWriteGap(
+  gaps: string[] | string | undefined | null,
+): string[] {
+  // JAXB collapses a one-element list to a bare value (#7582); normalize first.
+  const list = typeof gaps === "string" ? [gaps] : Array.isArray(gaps) ? gaps : [];
+  const incoming = list.length > 0 ? list : [...VIEW_DESIGN_GAPS];
   const filtered = incoming.filter((g) => !STALE_WRITE_GAPS.has(g));
   return filtered.length > 0 ? filtered : [...VIEW_DESIGN_GAPS];
 }
