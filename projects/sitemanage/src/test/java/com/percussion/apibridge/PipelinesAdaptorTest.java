@@ -2493,6 +2493,10 @@ class PipelinesAdaptorTest {
     assertEquals(
         "file:///opt/perc/schema/content.dtd",
         PipelinesAdaptor.requireValidSchemaSource("file:///opt/perc/schema/content.dtd"));
+    // RFC 8089: "localhost" is the local-host alias for a file URL.
+    assertEquals(
+        "file://localhost/opt/perc/schema/content.dtd",
+        PipelinesAdaptor.requireValidSchemaSource("file://localhost/opt/perc/schema/content.dtd"));
     for (String bad :
         List.of(
             "http:foo",
@@ -2500,6 +2504,12 @@ class PipelinesAdaptorTest {
             "http:///schema.dtd",
             "http://user:pass@localhost/schema.dtd",
             "file:///",
+            "file://server/share/content.dtd",
+            "file://my_server/share/content.dtd",
+            "file://%73erver/share/content.dtd",
+            "file://user@my_server/share/content.dtd",
+            "file://localhost:8080/opt/perc/schema/content.dtd",
+            "file:////server/share/content.dtd",
             "schema/content.dtd",
             "ftp://localhost/schema.dtd")) {
       WebApplicationException ex =
