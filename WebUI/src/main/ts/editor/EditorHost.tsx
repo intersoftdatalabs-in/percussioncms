@@ -1760,8 +1760,11 @@ export function EditorHost({
     Record<string, ContentTypeFieldRuleExpressions>
   >({});
   useEffect(() => {
+    // Reset before fetching: an item switch between content types must not
+    // keep the previous type's rules active on same-named fields while the
+    // new requests settle.
+    setFieldRules({});
     if (ruleContentType === "") {
-      setFieldRules({});
       return;
     }
     let cancelled = false;
@@ -3468,7 +3471,7 @@ export function EditorHost({
       {
         collect: () => {
           const imageNames = rows
-            .filter((row) => row.kind === "image")
+            .filter((row) => row.kind === "image" && !row.ruleHidden)
             .map((row) => row.name);
           // Blank or whitespace-only alt on a required image refuses the
           // save before the PUT with a named entry on the image row (#6263).

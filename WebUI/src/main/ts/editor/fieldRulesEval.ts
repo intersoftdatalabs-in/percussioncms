@@ -85,6 +85,7 @@ function sqlPatternToRegExp(pattern: string): RegExp {
 
 function listMembers(raw: string): string[] {
   return raw
+    .trim()
     .replace(/^\(|\)$/g, "")
     .split(",")
     .map((part) => part.trim().replace(/^['"]|['"]$/g, ""))

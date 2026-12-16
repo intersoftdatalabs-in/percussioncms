@@ -568,7 +568,7 @@ export function maxLengthFromStorageSize(
   if (/(maxtext|clob|long|blob|unlimited|max)/.test(raw)) {
     return undefined;
   }
-  const match = raw.match(/\d+/);
+  const match = raw.match(/-?\d+/);
   if (!match) {
     return undefined;
   }

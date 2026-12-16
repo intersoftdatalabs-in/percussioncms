@@ -347,6 +347,8 @@ describe("checkbox tree and CD-05 schema fidelity (#8341)", () => {
     expect(maxLengthFromStorageSize("")).toBeUndefined();
     expect(maxLengthFromStorageSize(undefined)).toBeUndefined();
     expect(maxLengthFromStorageSize("0")).toBeUndefined();
+    // A negative width is not a positive limit (the sign must not be dropped).
+    expect(maxLengthFromStorageSize("-5")).toBeUndefined();
   });
 
   it("carries storageSize / showInPreview / showClearBinary onto rows", () => {

@@ -49,6 +49,13 @@ describe("field rule evaluation (#8341)", () => {
     expect(
       evaluateConditional({ variable: "tags", operator: "NOT IN", value: "z" }, values),
     ).toBe(true);
+    // Parenthesized lists with outer whitespace still match.
+    expect(
+      evaluateConditional(
+        { variable: "tags", operator: "IN", value: " (a, b) " },
+        values,
+      ),
+    ).toBe(true);
     expect(
       evaluateConditional({ variable: "missing", operator: "IS NULL", value: "" }, values),
     ).toBe(true);
