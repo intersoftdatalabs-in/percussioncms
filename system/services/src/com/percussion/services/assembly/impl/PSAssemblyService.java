@@ -2258,6 +2258,20 @@ public class PSAssemblyService implements IPSAssemblyService
       }
    }
 
+   /**
+    * {@inheritDoc}
+    *
+    * <p>Matches the typed interface signature so the landing-page link implementation below is
+    * invoked through {@link IPSAssemblyService} during publish rendering (#8338).
+    */
+   @Transactional
+   @Override
+   public String getLandingPageLink(IPSAssemblyResult result, IPSNode node, IPSGuid templateId)
+         throws PSAssemblyException
+   {
+      return getLandingPageLink((IPSAssemblyItem) result, (Node) node, templateId);
+   }
+
    @Transactional
    public String getLandingPageLink(IPSAssemblyItem parentItem, Node landingPage, IPSGuid templateId)
          throws PSAssemblyException

@@ -103,10 +103,16 @@ import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.boot.model.naming.ImplicitNamingStrategyLegacyHbmImpl;
 import org.hibernate.cfg.Configuration;
+import org.hibernate.engine.jdbc.connections.spi.ConnectionProvider;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.hibernate.query.Query;
+import org.hibernate.resource.jdbc.internal.LogicalConnectionProvidedImpl;
+import org.hibernate.resource.jdbc.spi.LogicalConnectionImplementor;
 import org.hibernate.transform.Transformers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -123,6 +129,7 @@ import javax.jcr.query.InvalidQueryException;
 import javax.jcr.query.QueryResult;
 import javax.jcr.query.RowIterator;
 import javax.naming.NamingException;
+import javax.sql.DataSource;
 import jakarta.persistence.Column;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -185,18 +192,99 @@ public class PSContentRepository
     @PersistenceContext
     private EntityManager entityManager;
 
-    private Session getSession(){
-        if(ctypeFactory != null)
-            return ctypeFactory.getCurrentSession();
-        else
-            return entityManager.unwrap(Session.class);
+    /**
+     * Returns the Hibernate session for the dynamic content-type session factory.
+     *
+     * <p>The content-type factory is a separate Hibernate {@link SessionFactory} built from the
+     * dynamically generated content-type entities. {@link org.springframework.orm.jpa.hibernate.SpringSessionContext}
+     * binds its session to the current Spring transaction with a provided connection. When a
+     * nested {@code REQUIRES_NEW} transaction suspends the caller transaction, Spring's
+     * {@code SpringSessionSynchronization.suspend()} disconnects that provided connection and
+     * {@code resume()} only rebinds the session holder (it does not reconnect it). Reconnect the
+     * session from the transaction-aware data source here so lazy slot/property loading during
+     * publish assembly does not run on a connectionless session (#8338).
+     */
+    Session getSession(){
+        SessionFactory factory = ctypeFactory;
+        if (factory != null)
+        {
+            Session session = factory.getCurrentSession();
+            reconnectCtypeSessionIfNeeded(session, factory);
+            return session;
+        }
+        return entityManager.unwrap(Session.class);
+    }
+
+    private void reconnectCtypeSessionIfNeeded(Session session, SessionFactory factory)
+    {
+        if (!(session instanceof SessionImplementor impl))
+        {
+            return;
+        }
+        LogicalConnectionImplementor logicalConnection =
+                impl.getJdbcCoordinator().getLogicalConnection();
+        if (!(logicalConnection instanceof LogicalConnectionProvidedImpl)
+                || logicalConnection.isPhysicallyConnected())
+        {
+            return;
+        }
+        DataSource dataSource = resolveCtypeDataSource(factory);
+        if (dataSource == null)
+        {
+            ms_log.warn("Content-type session lost its provided connection and no DataSource is available to reconnect it");
+            return;
+        }
+        logicalConnection.manualReconnect(DataSourceUtils.getConnection(dataSource));
+    }
+
+    private DataSource resolveCtypeDataSource(SessionFactory factory)
+    {
+        DataSource resolved = ctypeDataSource;
+        if (resolved != null)
+        {
+            return resolved;
+        }
+        var properties = factory.getProperties();
+        if (properties != null)
+        {
+            Object nonJtaDataSource =
+                    properties.get("jakarta.persistence.nonJtaDataSource");
+            if (nonJtaDataSource instanceof DataSource ds)
+            {
+                ctypeDataSource = ds;
+                return ds;
+            }
+        }
+        if (factory instanceof SessionFactoryImplementor sfi)
+        {
+            ConnectionProvider provider =
+                    sfi.getServiceRegistry().getService(ConnectionProvider.class);
+            if (provider != null)
+            {
+                try
+                {
+                    resolved = provider.unwrap(DataSource.class);
+                    if (resolved != null)
+                    {
+                        ctypeDataSource = resolved;
+                    }
+                }
+                catch (RuntimeException e)
+                {
+                    ms_log.debug("Content-type connection provider cannot unwrap a DataSource", e);
+                }
+            }
+        }
+        return resolved;
     }
 
     public SessionFactory getSessionFactory(){
         return getSession().getSessionFactory();
     }
 
-    private SessionFactory ctypeFactory;
+    private volatile SessionFactory ctypeFactory;
+
+    private volatile DataSource ctypeDataSource;
 
     /**
      * Logger used for the content repository
@@ -1483,6 +1571,7 @@ public class PSContentRepository
         hibConfig.setImplicitNamingStrategy(new ImplicitNamingStrategyLegacyHbmImpl());
         // Note, getSessionFactory().close() does not release resources or
         // the heap memories by the existing session factory
+        this.ctypeDataSource = null;
         this.ctypeFactory = hibConfig.buildSessionFactory();
 
     }
