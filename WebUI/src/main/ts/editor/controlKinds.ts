@@ -35,6 +35,7 @@ export type EditorWidgetKind =
   | "table"
   | "singlechoice"
   | "multichoice"
+  | "checkboxtree"
   | "hidden";
 
 /** Presentation for a choice-catalog widget, derived from the control name. */
@@ -71,6 +72,34 @@ export interface EditorFieldRow extends ItemEditorField {
    * field's error message when the field is invalid.
    */
   errorLabel?: string;
+  /**
+   * Maximum input length parsed from the content-type {@code storageSize}
+   * (CD-05, #8341). Populated whenever the catalog carries a positive
+   * numeric storage size; only text-bearing controls consume it.
+   * {@code maxtext}/{@code clob} and non-numeric formats leave it undefined.
+   */
+  maxLength?: number;
+  /**
+   * {@code showInPreview === false} hides the row in view/preview mode
+   * (#8341). Undefined means the catalog omitted it (shown).
+   */
+  showInPreview?: boolean;
+  /**
+   * {@code showClearBinary === false} hides the binary Clear action on
+   * file/image rows (#8341). Undefined means the catalog omitted it (shown).
+   */
+  showClearBinary?: boolean;
+  /**
+   * Computed by the editor host from the field's visibility rules for the
+   * current draft (#8341). A rule-hidden row still round-trips its value on
+   * save, exactly like a {@code hidden} control.
+   */
+  ruleHidden?: boolean;
+  /**
+   * Computed by the editor host from the field's read-only (editability)
+   * rules for the current draft (#8341).
+   */
+  ruleReadOnly?: boolean;
 }
 
 function norm(value: string | undefined | null): string {
@@ -112,6 +141,7 @@ export function classifyEditorControl(
     keywordKind(signals) ??
     singleChoiceKind(signals) ??
     multiChoiceKind(signals) ??
+    checkboxTreeKind(signals) ??
     imageKind(signals) ??
     fileKind(signals) ??
     dateTimeKind(signals) ??
@@ -206,6 +236,19 @@ function multiChoiceKind({ control }: ControlSignals): EditorWidgetKind | null {
 }
 
 /**
+ * Taxonomy tree controls (#8341): {@code sys_CheckBoxTree} and
+ * {@code sys_CheckBoxTreeJS} render the category tree with checkboxes. Runs
+ * before the yes-no family, which explicitly excludes tree checkboxes
+ * ({@link isYesNoControl}), so the tree never degrades to a plain checkbox.
+ */
+function checkboxTreeKind({ control }: ControlSignals): EditorWidgetKind | null {
+  if (control.includes("checkboxtree") || control.includes("treecheckbox")) {
+    return "checkboxtree";
+  }
+  return null;
+}
+
+/**
  * Presentation for a choice row, derived from the raw control name. Single
  * list boxes render as a sized select; the widget picks select vs
  * select-multiple from the row kind.
@@ -238,6 +281,7 @@ export function isGroupedChoiceRow(
   variant: ChoiceControlVariant | undefined,
 ): boolean {
   return (
+    kind === "checkboxtree" ||
     (kind === "singlechoice" && variant === "radio") ||
     (kind === "multichoice" && variant === "checkbox")
   );
@@ -416,6 +460,7 @@ export function isSchemaInjectedKind(kind: EditorWidgetKind): boolean {
     kind === "keyword" ||
     kind === "singlechoice" ||
     kind === "multichoice" ||
+    kind === "checkboxtree" ||
     kind === "html" ||
     kind === "date" ||
     kind === "datetime"
@@ -453,6 +498,7 @@ export function mergeEditorRows(
       ...numericRowFields(schema, kind),
       ...choiceRowFields(schema, kind),
       ...orderAndErrorFields(schema),
+      ...schemaFidelityFields(schema),
     });
   }
 
@@ -474,6 +520,7 @@ export function mergeEditorRows(
       kind,
       ...choiceRowFields(schema, kind),
       ...orderAndErrorFields(schema),
+      ...schemaFidelityFields(schema),
     });
   }
   return rows.sort(compareEditorRows);
@@ -498,6 +545,60 @@ function orderAndErrorFields(
   const errorLabel = schema?.errorLabel ?? "";
   if (errorLabel.trim() !== "") {
     out.errorLabel = errorLabel;
+  }
+  return out;
+}
+
+/**
+ * Maximum text length implied by a content-type {@code storageSize}
+ * (CD-05, #8341). The catalog echoes the field's backend data format, which
+ * is a positive integer for sized text columns and a symbolic token
+ * ({@code maxtext}, {@code clob}, {@code long}, {@code blob}, ...) for
+ * unbounded ones. A number embedded in a sized format
+ * ({@code varchar(255)}, {@code 255}) wins; symbolic/unbounded formats and
+ * blanks resolve to undefined so the input stays unlimited.
+ */
+export function maxLengthFromStorageSize(
+  storageSize: string | number | undefined | null,
+): number | undefined {
+  // CXF/JAXB JSON can emit numeric-looking DTO strings as JSON numbers.
+  const raw = String(storageSize ?? "").trim().toLowerCase();
+  if (!raw) {
+    return undefined;
+  }
+  if (/(maxtext|clob|long|blob|unlimited|max)/.test(raw)) {
+    return undefined;
+  }
+  const match = raw.match(/-?\d+/);
+  if (!match) {
+    return undefined;
+  }
+  const size = Number(match[0]);
+  return Number.isInteger(size) && size > 0 ? size : undefined;
+}
+
+/**
+ * Remaining CD-05 field-schema metadata honored by the editor (#8341):
+ * storage size, preview visibility, and the binary Clear flag. Optional
+ * fields are emitted only when the catalog sets a limiting value, so rows
+ * without the metadata keep their existing shape (defaults are "show").
+ */
+function schemaFidelityFields(
+  schema: ContentTypeFieldSummary | undefined,
+): Pick<EditorFieldRow, "maxLength" | "showInPreview" | "showClearBinary"> {
+  const out: Pick<
+    EditorFieldRow,
+    "maxLength" | "showInPreview" | "showClearBinary"
+  > = {};
+  const maxLength = maxLengthFromStorageSize(schema?.storageSize);
+  if (maxLength !== undefined) {
+    out.maxLength = maxLength;
+  }
+  if (schema?.showInPreview === false) {
+    out.showInPreview = false;
+  }
+  if (schema?.showClearBinary === false) {
+    out.showClearBinary = false;
   }
   return out;
 }

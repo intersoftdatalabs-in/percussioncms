@@ -15,6 +15,7 @@
  */
 package com.percussion.rx.publisher.impl;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -211,6 +212,9 @@ class PSPublishingJobFailureTest {
     verify(psvc, never())
         .recordPublishingFailureMessage(
             eq(904L), contains("One or more items failed to publish"));
+    // The retained live job must also carry the specific reason, not the generic
+    // fallback: Status reads getMessage() while the job is retained after finish.
+    assertEquals(taskFailure, ((PSPublisherJobStatus) job.getStatus()).getMessage());
   }
 
   @Test
@@ -274,5 +278,95 @@ class PSPublishingJobFailureTest {
         "One or more items failed to publish.",
         PSPublishingJobFailureSupport.failureMessageForEnding(
             EndingState.COMPLETED_W_FAILURE, null));
+  }
+
+  @Test
+  void recordTaskFailureMessagePersistsSpecificCause() {
+    IPSPublisherService psvc = mock(IPSPublisherService.class);
+
+    PSPublishingJobFailureSupport.recordTaskFailureMessage(
+        psvc, 1011L, "Failure running edition task name=X. The underlying error is: copy failed");
+
+    verify(psvc)
+        .recordPublishingFailureMessage(
+            eq(1011L),
+            contains("Failure running edition task name=X. The underlying error is: copy failed"));
+  }
+
+  @Test
+  void recordTaskFailureMessageIgnoresBlankAndNullSender() {
+    IPSPublisherService psvc = mock(IPSPublisherService.class);
+
+    assertDoesNotThrow(
+        () -> {
+          PSPublishingJobFailureSupport.recordTaskFailureMessage(psvc, 1012L, null);
+          PSPublishingJobFailureSupport.recordTaskFailureMessage(psvc, 1012L, "  ");
+          PSPublishingJobFailureSupport.recordTaskFailureMessage(null, 1012L, "boom");
+        });
+
+    verify(psvc, never())
+        .recordPublishingFailureMessage(any(Long.class), any(String.class));
+  }
+
+  @Test
+  void recordTaskFailureMessageNeverThrows() {
+    IPSPublisherService psvc = mock(IPSPublisherService.class);
+    doThrow(new RuntimeException("store down"))
+        .when(psvc)
+        .recordPublishingFailureMessage(any(Long.class), any(String.class));
+
+    assertDoesNotThrow(
+        () ->
+            PSPublishingJobFailureSupport.recordTaskFailureMessage(
+                psvc, 1013L, "Failure running edition task"));
+  }
+
+  @Test
+  void finishFailureMessageKeepsSpecificTaskReasonOverGenericFallback() {
+    // Generic fallback must not bury a specific task reason recorded earlier.
+    assertNull(
+        PSPublishingJobFailureSupport.finishFailureMessage(
+            "Failure running edition task name=X. The underlying error is: copy failed",
+            EndingState.COMPLETED_W_FAILURE,
+            null));
+    assertNull(
+        PSPublishingJobFailureSupport.finishFailureMessage(
+            "Failure running edition task name=X. The underlying error is: copy failed",
+            EndingState.COMPLETED_W_FAILURE,
+            "  "));
+  }
+
+  @Test
+  void finishFailureMessagePrefersExplicitMessageAndSkipsDuplicates() {
+    // Explicit job messages (cancel/abort) always win, even over a recorded task reason.
+    assertEquals(
+        "Cancelled by user.",
+        PSPublishingJobFailureSupport.finishFailureMessage(
+            "Failure running edition task name=X",
+            EndingState.CANCELED_BY_USER,
+            "Cancelled by user."));
+    // Nothing recorded yet: the fallback is stored.
+    assertEquals(
+        "One or more items failed to publish.",
+        PSPublishingJobFailureSupport.finishFailureMessage(
+            null, EndingState.COMPLETED_W_FAILURE, null));
+    // Clean endings never record.
+    assertNull(
+        PSPublishingJobFailureSupport.finishFailureMessage(null, EndingState.COMPLETED, "ignored"));
+    // Identical message already stored: skip the duplicate row.
+    assertNull(
+        PSPublishingJobFailureSupport.finishFailureMessage(
+            "Cancelled by user.", EndingState.CANCELED_BY_USER, "Cancelled by user."));
+    // A plain user cancel carries no job message; the canonical cancel/abort reasons
+    // must win over a task failure recorded earlier (only the generic
+    // completed-with-failures fallback yields to the recorded task reason).
+    assertEquals(
+        "Cancelled by user.",
+        PSPublishingJobFailureSupport.finishFailureMessage(
+            "Failure running edition task name=X", EndingState.CANCELED_BY_USER, null));
+    assertEquals(
+        "Publishing job was aborted before it completed.",
+        PSPublishingJobFailureSupport.finishFailureMessage(
+            "Failure running edition task name=X", EndingState.ABORTED, " "));
   }
 }

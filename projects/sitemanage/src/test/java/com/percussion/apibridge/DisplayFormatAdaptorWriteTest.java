@@ -1164,6 +1164,96 @@ class DisplayFormatAdaptorWriteTest {
     assertNull(DisplayFormatAdaptor.toIpsGuid(null));
   }
 
+  @Test
+  void update_persists_usage_flags_and_round_trips() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    body.setValidForFolder(false);
+    body.setValidForViewsAndSearches(false);
+    body.setValidForRelatedContent(true);
+
+    DisplayFormat out = adaptor.updateDisplayFormat("MyFmt", body);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<PSDisplayFormat>> saved = ArgumentCaptor.forClass(List.class);
+    verify(designWs).saveDisplayFormats(saved.capture(), eq(true), eq("test-session"), eq("Admin"));
+    PSDisplayFormat persisted = saved.getValue().get(0);
+    assertFalse(persisted.isValidForFolder());
+    assertFalse(persisted.isValidForViewsAndSearches());
+    assertTrue(persisted.isValidForRelatedContent());
+    assertFalse(out.isValidForFolder());
+    assertFalse(out.isValidForViewsAndSearches());
+    assertTrue(out.isValidForRelatedContent());
+  }
+
+  @Test
+  void update_omitted_usage_flags_keep_derived_flags() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    body.setLabel("Updated label");
+
+    DisplayFormat out = adaptor.updateDisplayFormat("MyFmt", body);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<PSDisplayFormat>> saved = ArgumentCaptor.forClass(List.class);
+    verify(designWs).saveDisplayFormats(saved.capture(), eq(true), eq("test-session"), eq("Admin"));
+    PSDisplayFormat persisted = saved.getValue().get(0);
+    assertFalse(persisted.hasProperty(PSDisplayFormat.PROP_FOLDER));
+    assertFalse(persisted.hasProperty(PSDisplayFormat.PROP_VIEWSANDSEARCHES));
+    assertFalse(persisted.hasProperty(PSDisplayFormat.PROP_RELATEDCONTENT));
+    assertTrue(persisted.isValidForFolder());
+    assertTrue(persisted.isValidForViewsAndSearches());
+    assertFalse(persisted.isValidForRelatedContent());
+    assertTrue(out.isValidForFolder());
+    assertTrue(out.isValidForViewsAndSearches());
+    assertFalse(out.isValidForRelatedContent());
+  }
+
+  @Test
+  void update_persists_column_properties_and_reads_back() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    DisplayFormatColumnList cols = new DisplayFormatColumnList();
+    DisplayFormatColumn title = new DisplayFormatColumn();
+    title.setSource("sys_title");
+    title.setDisplayName("Headline");
+    title.setRenderType(PSDisplayColumn.DATATYPE_NUMBER);
+    title.setWidth(220);
+    title.setCategorized(true);
+    title.setPosition(0);
+    cols.add(title);
+    body.setColumns(cols);
+
+    DisplayFormat out = adaptor.updateDisplayFormat("MyFmt", body);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<PSDisplayFormat>> saved = ArgumentCaptor.forClass(List.class);
+    verify(designWs).saveDisplayFormats(saved.capture(), eq(true), eq("test-session"), eq("Admin"));
+    PSDisplayColumn persistedCol =
+        (PSDisplayColumn) saved.getValue().get(0).getColumnContainer().get(0);
+    assertEquals("Headline", persistedCol.getDisplayName());
+    assertEquals(PSDisplayColumn.DATATYPE_NUMBER, persistedCol.getRenderType());
+    assertEquals(220, persistedCol.getWidth());
+    assertTrue(persistedCol.isCategorized());
+    DisplayFormatColumn readBack = out.getColumns().get(0);
+    assertEquals("Headline", readBack.getDisplayName());
+    assertEquals(PSDisplayColumn.DATATYPE_NUMBER, readBack.getRenderType());
+    assertEquals(220, readBack.getWidth());
+    assertTrue(readBack.isCategorized());
+  }
+
   private PSErrorResultsException lockResultsException() {
     PSErrorResultsException e = new PSErrorResultsException();
     e.addError(guid, new PSErrorException("Object is locked by another user"));

@@ -29326,6 +29326,19 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="en-us"><seg>Site navigation</seg></tuv>
     <tuv xml:lang="hi"><seg>साइट नेविगेशन</seg></tuv><tuv xml:lang="bn"><seg>সাইট নেভিগেশন</seg></tuv><tuv xml:lang="te"><seg>సైట్ నావిగేషన్</seg></tuv><tuv xml:lang="tr"><seg>Sitede gezinme</seg></tuv><tuv xml:lang="es"><seg>Navegación del sitio</seg></tuv><tuv xml:lang="fr"><seg>Navigation sur les sites</seg></tuv><tuv xml:lang="de"><seg>Site-Navigation</seg></tuv><tuv xml:lang="zh-cn"><seg>站点导航</seg></tuv><tuv xml:lang="ar"><seg>التنقل في الموقع</seg></tuv><tuv xml:lang="he"><seg>ניווט באתר</seg></tuv><tuv xml:lang="it"><seg>Navigazione del sito</seg></tuv><tuv xml:lang="ja-jp"><seg>サイトナビゲーション</seg></tuv><tuv xml:lang="nb"><seg>Nettstednavigering</seg></tuv><tuv xml:lang="nl"><seg>Sitenavigatie</seg></tuv><tuv xml:lang="pl"><seg>Nawigacja witryny</seg></tuv><tuv xml:lang="pt"><seg>Navegação no site</seg></tuv><tuv xml:lang="ru"><seg>Навигация по сайту</seg></tuv><tuv xml:lang="sv"><seg>Webbplatsnavigering</seg></tuv><tuv xml:lang="zh-tw"><seg>站點導航</seg></tuv><tuv xml:lang="uk"><seg>Навігація сайту</seg></tuv><tuv xml:lang="lou"><seg>Sit navigation</seg></tuv></tu>
 
+    <!-- #8341: Content Editor schema fidelity + taxonomy checkbox tree. -->
+    <tu tuid="perc.ui.editor@Loading categories…">
+      <tuv xml:lang="en-us"><seg>Loading categories…</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Could not load the category tree; editing the stored value as text.">
+      <tuv xml:lang="en-us"><seg>Could not load the category tree; editing the stored value as text.</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@No selectable categories.">
+      <tuv xml:lang="en-us"><seg>No selectable categories.</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Category selections">
+      <tuv xml:lang="en-us"><seg>Category selections</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Maximum length {0}">
+      <tuv xml:lang="en-us"><seg>Maximum length {0}</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@{0}/{1}">
+      <tuv xml:lang="en-us"><seg>{0}/{1}</seg></tuv></tu>
     <!-- #5732: TipTap toolbar + dialog keys follow the session locale via tmx.jsp (prefix perc.ui.). -->
     <tu tuid="perc.ui.editor@Rich text">
       <tuv xml:lang="en-us"><seg>Rich text</seg></tuv>

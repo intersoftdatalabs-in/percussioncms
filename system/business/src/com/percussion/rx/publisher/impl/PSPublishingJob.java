@@ -1218,21 +1218,25 @@ public class PSPublishingJob implements Runnable
     */
    private void persistEndingFailureReason(IPSPublisherService psvc, EndingState endStatus)
    {
-      String failureMessage = failureMessageForEnding(endStatus, m_message);
-      if (failureMessage == null)
+      if (failureMessageForEnding(endStatus, m_message) == null)
       {
          return;
       }
-      String existing = findRecordedFailureMessage(psvc);
-      if (StringUtils.isBlank(m_message) && StringUtils.isNotBlank(existing))
+      String recordedMessage = findRecordedFailureMessage(psvc);
+      String failureMessage =
+            PSPublishingJobFailureSupport.finishFailureMessage(
+                  recordedMessage, endStatus, m_message);
+      if (StringUtils.isBlank(m_message))
       {
-         return;
+         // Surface the resolved reason on the live job too: retained finished jobs are
+         // read through getStatus()/getMessage(), not the persisted failure row, so
+         // Status would otherwise show the generic fallback while Logs shows the cause.
+         m_message = failureMessage != null ? failureMessage : recordedMessage;
       }
-      if (existing != null && existing.trim().equals(failureMessage))
+      if (failureMessage != null)
       {
-         return;
+         writeFailureMessage(psvc, failureMessage);
       }
-      writeFailureMessage(psvc, failureMessage);
    }
 
    /**
@@ -1253,7 +1257,7 @@ public class PSPublishingJob implements Runnable
       {
          return;
       }
-      writeFailureMessage(psvc, trimmed);
+      PSPublishingJobFailureSupport.recordTaskFailureMessage(psvc, m_jobid, trimmed);
    }
 
    private String findRecordedFailureMessage(IPSPublisherService psvc)

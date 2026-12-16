@@ -114,6 +114,9 @@ public final class PSDisplayFormat extends PSVersionableDbComponent
    *     <code>false</code>
    */
   public boolean isValidForRelatedContent() {
+    Boolean override = usageFlagOverride(PROP_RELATEDCONTENT);
+    if (override != null) return override;
+
     boolean ctTypeExists = false;
     boolean variantExists = false;
 
@@ -129,6 +132,32 @@ public final class PSDisplayFormat extends PSVersionableDbComponent
     }
 
     return ctTypeExists && variantExists;
+  }
+
+  /**
+   * Persist an explicit related-content usage flag. When set, this value overrides the column-derived
+   * flag; when omitted (no property), the historical column-derived behavior applies.
+   *
+   * @param validForRelatedContent the explicit flag value
+   */
+  public void setValidForRelatedContent(boolean validForRelatedContent) {
+    setProperty(PROP_RELATEDCONTENT, validForRelatedContent ? XML_TRUE : XML_FALSE);
+  }
+
+  /**
+   * Read an explicit usage-flag override property.
+   *
+   * @param propertyName property name, assumed not {@code null}
+   * @return override value or {@code null} when the property is absent/unrecognized (derive)
+   */
+  private Boolean usageFlagOverride(String propertyName) {
+    String raw = getPropertyValue(propertyName);
+    if (raw == null || raw.trim().length() == 0) return null;
+    String value = raw.trim();
+    if (value.equalsIgnoreCase(XML_TRUE) || value.equalsIgnoreCase("true")) return Boolean.TRUE;
+    if (value.equalsIgnoreCase(XML_FALSE) || value.equalsIgnoreCase("false"))
+      return Boolean.FALSE;
+    return null;
   }
 
   /**
@@ -329,7 +358,18 @@ public final class PSDisplayFormat extends PSVersionableDbComponent
    * @return <code>true</code> if it is valid, otherwise<code>false</code>
    */
   public boolean isValidForViewsAndSearches() {
+    Boolean override = usageFlagOverride(PROP_VIEWSANDSEARCHES);
+    if (override != null) return override;
     return !isValidForRelatedContent();
+  }
+
+  /**
+   * Persist an explicit views-and-searches usage flag.
+   *
+   * @param validForViewsAndSearches the explicit flag value
+   */
+  public void setValidForViewsAndSearches(boolean validForViewsAndSearches) {
+    setProperty(PROP_VIEWSANDSEARCHES, validForViewsAndSearches ? XML_TRUE : XML_FALSE);
   }
 
   /**
@@ -340,6 +380,9 @@ public final class PSDisplayFormat extends PSVersionableDbComponent
    * @return <code>true</code> if it is valid, otherwise<code>false</code>
    */
   public boolean isValidForFolder() {
+    Boolean override = usageFlagOverride(PROP_FOLDER);
+    if (override != null) return override;
+
     boolean valid = !isValidForRelatedContent();
 
     Iterator<PSDisplayColumn> columns = getColumns();
@@ -356,6 +399,15 @@ public final class PSDisplayFormat extends PSVersionableDbComponent
     }
 
     return valid;
+  }
+
+  /**
+   * Persist an explicit folders usage flag.
+   *
+   * @param validForFolder the explicit flag value
+   */
+  public void setValidForFolder(boolean validForFolder) {
+    setProperty(PROP_FOLDER, validForFolder ? XML_TRUE : XML_FALSE);
   }
 
   /**
@@ -1093,9 +1145,23 @@ public final class PSDisplayFormat extends PSVersionableDbComponent
   public static final String PROP_COMMUNITY = "sys_community";
   public static final String PROP_COMMUNITY_ALL = "-1";
 
-  // public static final String PROP_RELATEDCONTENT = "RelatedContent";
-  // public static final String PROP_VIEWSANDSEARCHES = "ViewsAndSearches";
-  // public static final String PROP_FOLDER = "folders";
+  /**
+   * Optional explicit related-content usage flag. Absent means derive from columns
+   * ({@link #isValidForRelatedContent()}).
+   */
+  public static final String PROP_RELATEDCONTENT = "RelatedContent";
+
+  /**
+   * Optional explicit views-and-searches usage flag. Absent means derive from related-content
+   * ({@link #isValidForViewsAndSearches()}).
+   */
+  public static final String PROP_VIEWSANDSEARCHES = "ViewsAndSearches";
+
+  /**
+   * Optional explicit folders usage flag. Absent means derive from columns ({@link
+   * #isValidForFolder()}).
+   */
+  public static final String PROP_FOLDER = "folders";
 
   /**
    * Defines the column used for initial sorting of results rendered by a display format. Value is
