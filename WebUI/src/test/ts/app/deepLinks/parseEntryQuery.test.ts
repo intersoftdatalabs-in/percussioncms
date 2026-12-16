@@ -286,6 +286,26 @@ describe("parseEntryQuery", () => {
     );
   });
 
+  it("maps actionpage entry to the chooser and no-access contract", () => {
+    const chooser = parseEntryQuery("?entry=actionpage&contentId=42&choose=true");
+    expect(chooser.entry).toBe("actionpage");
+    expect(chooser.contentId).toBe("42");
+    expect(chooser.choose).toBe(true);
+    expect(chooser.clientPath).toBe("/actionpage?contentId=42&choose=true");
+    expect(parseClientPath("/actionpage", "?contentId=42&choose=true").entry).toBe(
+      "actionpage",
+    );
+
+    const denied = parseEntryQuery(
+      "?entry=actionpage&contentId=42&noAccess=true&title=Secret",
+    );
+    expect(denied.noAccess).toBe(true);
+    expect(denied.title).toBe("Secret");
+    expect(toSpaEntryUrl(denied)).toBe(
+      "/cm/app/spa.jsp?entry=actionpage&contentId=42&noAccess=true&title=Secret",
+    );
+  });
+
   it("keeps the assembly compare mode and revision pair on the deep link", () => {
     const p = parseEntryQuery(
       "?entry=assembly&mode=compare&contentId=42&templateId=7&rev1=2&rev2=5",

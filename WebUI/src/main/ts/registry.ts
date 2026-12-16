@@ -113,6 +113,10 @@ const loaders: Record<string, Loader> = {
     import("./design").then((m) => ({ default: m.DesignShell })),
   ArchitectureShell: () =>
     import("./architecture").then((m) => ({ default: m.ArchitectureShell })),
+  ActionPageHost: () =>
+    import("./actionPage/ActionPageHost").then((m) => ({
+      default: m.ActionPageHost,
+    })),
 };
 
 const cache = new Map<string, Promise<ComponentType<any>>>();

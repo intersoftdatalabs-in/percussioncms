@@ -27,7 +27,7 @@ function isChromeLessPath(pathname: string): boolean {
   const segments = pathname.split("/").filter(Boolean);
   return (
     segments.length === 1 &&
-    (segments[0] === "assembly" || segments[0] === "editor")
+    (segments[0] === "assembly" || segments[0] === "editor" || segments[0] === "actionpage")
   );
 }
 

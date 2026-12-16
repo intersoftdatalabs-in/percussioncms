@@ -82,6 +82,18 @@ public class PSWebUiSpaFallbackFilterTest {
   }
 
   @Test
+  public void forwardsActionPageEntry() {
+    assertEquals(
+        "/cm/app/spa.jsp?entry=actionpage&contentId=42&folderId=10&siteId=7",
+        PSWebUiSpaFallbackFilter.buildSpaForwardPath(
+            "/cm/app/actionpage", "contentId=42&folderId=10&siteId=7"));
+    assertEquals(
+        "/cm/app/spa.jsp?entry=actionpage&contentId=42&choose=true",
+        PSWebUiSpaFallbackFilter.buildSpaForwardPath(
+            "/cm/app/actionpage", "contentId=42&choose=true"));
+  }
+
+  @Test
   public void forwardsProfileEntry() {
     assertEquals(
         "/cm/app/spa.jsp?entry=profile",
