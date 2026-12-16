@@ -955,7 +955,8 @@ public class SearchAdaptor implements ISearchAdaptor {
   }
 
   /** Read folder-scope include-sub-folders; {@code null} when the property is absent. */
-  static Boolean readIncludeSubFolders(PSSearch s) {    String recurse = s.getProperty(PSSearch.PROP_FOLDER_PATH_RECURSE);
+  static Boolean readIncludeSubFolders(PSSearch s) {
+    String recurse = s.getProperty(PSSearch.PROP_FOLDER_PATH_RECURSE);
     return recurse == null ? null : Boolean.valueOf(!"false".equalsIgnoreCase(recurse.trim()));
   }
 
