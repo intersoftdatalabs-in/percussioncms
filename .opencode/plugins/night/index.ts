@@ -16,7 +16,7 @@
  */
 
 import { Model, Plugin } from "@opencode/plugin"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, posix } from "node:path"
 
@@ -38,6 +38,7 @@ export const DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
 export const MUSE_EMBER_MODEL_ID = "muse-ember-1.1"
 export const QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
 export const SUBQ_QUOTA_MARKER_FILENAME = "subq-savant-quota.json"
+export const RELOAD_SENTINEL_FILENAME = "reload-agents"
 export const DEFAULT_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000
 
 export interface FallbackModelSpec {
@@ -136,6 +137,23 @@ export function quotaMarkerPath(worktreePath = process.env.NIGHT_WORKTREE_PATH |
 
 export function subqQuotaMarkerPath(worktreePath = process.env.NIGHT_WORKTREE_PATH || defaultWorktreePath()): string {
   return join(worktreePath, "scratch", SUBQ_QUOTA_MARKER_FILENAME)
+}
+
+export function reloadSentinelPath(worktreePath = process.env.NIGHT_WORKTREE_PATH || defaultWorktreePath()): string {
+  return join(worktreePath, "scratch", RELOAD_SENTINEL_FILENAME)
+}
+
+/**
+ * Atomically check and clear the operator reload sentinel (`scratch/reload-agents`).
+ * Returns true if the sentinel existed and was removed.
+ */
+export async function consumeReloadSentinel(sentinelPath: string): Promise<boolean> {
+  try {
+    await unlink(sentinelPath)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function parseCooldownEnv(raw: string | undefined): number {
@@ -715,6 +733,36 @@ async function registerSubqFallbackHooks(
   })
 }
 
+async function registerAgentReloadHook(
+  ctx: Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0],
+  sentinelPath: string,
+): Promise<void> {
+  let reloading: Promise<boolean> | undefined
+
+  await ctx.session.hook("context", async (event) => {
+    reloading ??= (async () => {
+      const triggered = await consumeReloadSentinel(sentinelPath)
+      if (!triggered) return false
+      try {
+        await ctx.agent.reload()
+        return true
+      } catch {
+        return false
+      }
+    })().finally(() => {
+      reloading = undefined
+    })
+
+    const reloaded = await reloading
+    if (reloaded) {
+      event.system.push({
+        type: "text",
+        text: "Runtime notice: reloaded .opencode/agents definitions on operator sentinel (scratch/reload-agents); subsequent subagent spawns will use the updated agent files.",
+      })
+    }
+  })
+}
+
 async function registerNightSafetyHooks(
   ctx: Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0],
   controller: FallbackController,
@@ -788,6 +836,7 @@ export default Plugin.define({
     await registerQuotaHooks(ctx, isNight, controller)
     await registerSubqFallbackHooks(ctx, isNight, subqController)
     if (isNight) {
+      await registerAgentReloadHook(ctx, reloadSentinelPath())
       await registerNightSafetyHooks(ctx, controller, subqController)
     }
   },

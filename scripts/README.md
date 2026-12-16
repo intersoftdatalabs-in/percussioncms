@@ -138,6 +138,12 @@ vars actually reach the plugin and the bash tool.
   `erlang-review` never runs inline — it retries down the chain. The launcher
   honors both cooldown markers via `OPENCODE_CONFIG_CONTENT` and retries once
   if a cycle aborts on exhaustion.
+- **Hot-reloading `.opencode/agents/*.md` mid-cycle**: after fast-forwarding
+  the `night-issue-prs` worktree, touch `<worktree>/scratch/reload-agents`.
+  `.opencode/plugins/night/index.ts` atomically consumes the sentinel on the
+  next turn and calls `ctx.agent.reload()` so subsequent subagent spawns pick up
+  updated agent models and prompts without interrupting the active cycle
+  (plugin JS and the initial host CLI prompt still take effect on the next cycle).
 - **Usage**:
 
   ```bash
