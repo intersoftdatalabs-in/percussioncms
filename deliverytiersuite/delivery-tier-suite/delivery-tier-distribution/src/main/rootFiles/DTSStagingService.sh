@@ -124,6 +124,12 @@ function checkForDTSService() {
 	while read -r line; do
 		service=$(basename "${line}")
 		echo "Found DTS service $service in $line"
+		# GH-1976: the legacy install being migrated is this service's own
+		# defaults entry; it is torn down after pre-flight, so do not let
+		# the already-starts-this-CATALINA_HOME check below refuse it.
+		if [ "${legacyMigration:-false}" = "true" ] && [ "$service" = "$SERVICE_NAME" ]; then
+			continue
+		fi
 		serviceHome=$(bash -c "source ${line} >/dev/null 2>&1 ; echo \${CATALINA_HOME}")
 		if [ "$serviceHome" == "$CATALINA_HOME" ]; then
 			currentService=${service}
@@ -166,16 +172,20 @@ function removeServiceScript() {
 	rm -rf "${TOMCAT_RUN}"
 }
 
-function migrateLegacyInitdInstall() {
-	# GH-1976 (slice 4): migrate a legacy init.d-only install (helper present,
-	# no systemd unit) to the native unit instead of refusing with
-	# "uninstall first". Ops decision recorded on #1976: REPLACE init.d with
-	# systemd; reinstall required; the installer migrates the existing
-	# service. Stops the legacy service, removes its SysV boot registration
-	# and files, then the normal install path regenerates the helper (kept
-	# for ExecStart), defaults, and the native unit. A pre-existing systemd
-	# unit is NOT migrated here - the caller keeps the uninstall-first
-	# refusal for that case.
+legacyMigration=false
+legacyCatalinaHome=""
+
+function validateLegacyInitdInstall() {
+	# GH-1976 (slice 4): recognize a legacy init.d-only install (helper
+	# present, no systemd unit) for migration to the native unit instead of
+	# refusing with "uninstall first". Ops decision recorded on #1976:
+	# REPLACE init.d with systemd; reinstall required; the installer
+	# migrates the existing service. READ-ONLY: marker + CATALINA_HOME
+	# ownership checks only. Destructive teardown runs later
+	# (teardownLegacyInitdInstall), after every pre-flight check succeeds,
+	# so a failed pre-flight leaves the working legacy service intact. A
+	# pre-existing systemd unit is NOT migrated here - the caller keeps
+	# the uninstall-first refusal for that case.
 	local helper="/etc/init.d/${SERVICE_NAME}"
 	if [ ! -f "$helper" ] || [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
 		return 0
@@ -187,26 +197,106 @@ function migrateLegacyInitdInstall() {
 	# Ownership: only migrate a legacy install belonging to this install
 	# tree (same CATALINA_HOME). A same-named service from another tree on
 	# a co-hosted host keeps the historical uninstall-first refusal.
-	local legacy_catalina_home=""
+	legacyCatalinaHome=""
 	if [ -f "/etc/default/${SERVICE_NAME}" ]; then
-		legacy_catalina_home=$(bash -c "source \"/etc/default/${SERVICE_NAME}\" >/dev/null 2>&1; echo \${CATALINA_HOME}" 2>/dev/null || true)
+		legacyCatalinaHome=$(bash -c "source \"/etc/default/${SERVICE_NAME}\" >/dev/null 2>&1; echo \${CATALINA_HOME}" 2>/dev/null || true)
 	fi
-	if [ -n "$legacy_catalina_home" ] && [ "$legacy_catalina_home" != "$CATALINA_HOME" ]; then
-		echo "Legacy service ${SERVICE_NAME} belongs to a different install tree (CATALINA_HOME=${legacy_catalina_home} != ${CATALINA_HOME}). Uninstall it first." 1>&2
+	if [ -n "$legacyCatalinaHome" ] && [ "$legacyCatalinaHome" != "$CATALINA_HOME" ]; then
+		echo "Legacy service ${SERVICE_NAME} belongs to a different install tree (CATALINA_HOME=${legacyCatalinaHome} != ${CATALINA_HOME}). Uninstall it first." 1>&2
 		exit 1
 	fi
-	echo "Migrating legacy init.d-only service ${SERVICE_NAME} to systemd (GH-1976, CATALINA_HOME=${legacy_catalina_home:-unknown})..."
-	if ${serviceCmd} status 2>/dev/null | grep -qi running; then
-		echo "Legacy service still running, stopping...."
-		if ! ${serviceCmd} stop; then
-			echo "Failed to stop legacy service ${SERVICE_NAME}; refusing migration." 1>&2
+	legacyMigration=true
+}
+
+function legacyCatalinaPidFile() {
+	# CATALINA_PID from the legacy defaults file, falling back to the
+	# standard run location. Parsed, not sourced: the defaults file is
+	# only read here, the stop subshell below sources it on purpose.
+	local pid_file=""
+	if [ -f "/etc/default/${SERVICE_NAME}" ]; then
+		pid_file=$(grep -E '^[[:space:]]*(export[[:space:]]+)?CATALINA_PID=' "/etc/default/${SERVICE_NAME}" 2>/dev/null | head -n 1 | cut -d '=' -f 2- | sed -e "s/^[[:space:]'\"]*//" -e "s/[[:space:]'\"]*$//")
+	fi
+	if [ -z "$pid_file" ] || { [ ! -f "$pid_file" ] && [ -f "${TOMCAT_RUN}/${PID_BASENAME}" ]; }; then
+		pid_file="${TOMCAT_RUN}/${PID_BASENAME}"
+	fi
+	printf '%s\n' "$pid_file"
+}
+
+function legacyPidAlive() {
+	# $1 = pid: alive means kill -0 succeeds and the process is not a
+	# zombie (a zombie is already stopped; its parent simply has not
+	# reaped it yet, e.g. a session leader that is slow to wait()).
+	local pid="$1"
+	[ -n "$pid" ] || return 1
+	kill -0 "$pid" 2>/dev/null || return 1
+	local state=""
+	if [ -r "/proc/${pid}/stat" ]; then
+		state=$(awk '{print $3}' "/proc/${pid}/stat" 2>/dev/null || true)
+	fi
+	[ "$state" != "Z" ]
+}
+
+function stopLegacyDtsService() {
+	# Stop a running legacy DTS Tomcat without trusting
+	# `${serviceCmd} status | grep -qi running`: catalina.sh has no
+	# `status` subcommand and its usage text contains "running" (always
+	# false-positive), while on systemd hosts `service` delegates to
+	# `systemctl status` ("inactive (dead)" for an init.d-started
+	# process). Use `systemctl is-active` for a generated unit, else the
+	# CATALINA_PID file + a direct helper stop. Refuses (exit 1) when the
+	# service cannot be stopped.
+	local helper="/etc/init.d/${SERVICE_NAME}"
+	if systemctl is-active --quiet "${SERVICE_NAME}.service" 2>/dev/null; then
+		echo "Legacy service still running (systemd-sysv-generator unit), stopping...."
+		if ! systemctl stop "${SERVICE_NAME}.service"; then
+			echo "Failed to stop legacy service ${SERVICE_NAME}; refusing to proceed." 1>&2
 			exit 1
 		fi
-		if ${serviceCmd} status 2>/dev/null | grep -qi running; then
-			echo "Legacy service ${SERVICE_NAME} still running after stop; refusing migration." 1>&2
+		if systemctl is-active --quiet "${SERVICE_NAME}.service" 2>/dev/null; then
+			echo "Legacy service ${SERVICE_NAME} still running after stop; refusing to proceed." 1>&2
+			exit 1
+		fi
+		# Fall through to the PID check: a generated unit reporting
+		# inactive while Tomcat survived its ExecStop must not let
+		# teardown delete files under the still-running process.
+	fi
+	local pid_file pid
+	pid_file="$(legacyCatalinaPidFile)"
+	pid=""
+	if [ -n "$pid_file" ] && [ -f "$pid_file" ]; then
+		pid=$(tr -d ' \t\r\n' < "$pid_file")
+	fi
+	if legacyPidAlive "$pid"; then
+		echo "Legacy service still running (pid ${pid}), stopping...."
+		if ! (
+			. "/etc/default/${SERVICE_NAME}" >/dev/null 2>&1 || true
+			export CATALINA_PID="$pid_file"
+			export CATALINA_HOME="${CATALINA_HOME}"
+			[ -n "${JAVA_HOME:-}" ] && export JAVA_HOME="${JAVA_HOME}"
+			"${helper}" stop 30
+		); then
+			echo "Failed to stop legacy service ${SERVICE_NAME}; refusing to proceed." 1>&2
+			exit 1
+		fi
+		if legacyPidAlive "$pid"; then
+			echo "Legacy service ${SERVICE_NAME} still running after stop; refusing to proceed." 1>&2
 			exit 1
 		fi
 	fi
+}
+
+function teardownLegacyInitdInstall() {
+	# GH-1976 migration teardown: stop the legacy service, remove its SysV
+	# boot registration and files; the normal install path then regenerates
+	# the helper (kept for ExecStart), defaults, and the native unit. Only
+	# runs when validateLegacyInitdInstall marked a migratable legacy
+	# install AND all pre-flight checks succeeded.
+	if [ "$legacyMigration" != "true" ]; then
+		return 0
+	fi
+	local helper="/etc/init.d/${SERVICE_NAME}"
+	echo "Migrating legacy init.d-only service ${SERVICE_NAME} to systemd (GH-1976, CATALINA_HOME=${legacyCatalinaHome:-unknown})..."
+	stopLegacyDtsService
 	removeServiceFromStartup "${SERVICE_NAME}"
 	rm -f "$helper" "/etc/default/${SERVICE_NAME}" "${TOMCAT_RUN}/${PID_BASENAME}"
 }
@@ -305,12 +395,6 @@ RX_USER=$(ls -ld "${INSTALL_ROOT}" | awk '{print $3}')
 RX_GROUP=$(ls -ld "${INSTALL_ROOT}" | awk '{print $4}')
 TOMCAT_RUN=${RUN_PARENT}/${SERVICE_NAME}
 
-if command -v service >/dev/null 2>&1; then
-	serviceCmd="service ${SERVICE_NAME}"
-else
-	serviceCmd="/etc/init.d/${SERVICE_NAME}"
-fi
-
 if [ "$uninstall" != "true" ]; then
 	# GH-1976 fail-closed: require systemd BEFORE any mutation (legacy
 	# migration, helper/defaults writes, tree chown) so a non-systemd host
@@ -322,8 +406,10 @@ if [ "$uninstall" != "true" ]; then
 		exit 1
 	fi
 	# GH-1976: a legacy init.d-only install (helper, no unit) is migrated
-	# in place instead of requiring a manual uninstall first.
-	migrateLegacyInitdInstall
+	# in place instead of requiring a manual uninstall first. Validation is
+	# read-only here; destructive teardown runs after all pre-flight checks
+	# below (checkForDTSService, java resolution, catalina/template checks).
+	validateLegacyInitdInstall
 
 	checkForDTSService
 	if [ -n "${currentService}" ]; then
@@ -364,6 +450,22 @@ if [ "$uninstall" != "true" ]; then
 	fi
 	echo "Service Java home resolved via ${RESOLVE_SOURCE:-unknown}: ${JAVA_HOME}"
 
+	# GH-1976 pre-flight: catalina.sh and the unit template must exist before
+	# legacy teardown destroys the working legacy install.
+	if [ ! -f "${CATALINA_HOME}/bin/catalina.sh" ]; then
+		echo "Missing ${CATALINA_HOME}/bin/catalina.sh" 1>&2
+		exit 1
+	fi
+	unit_template="$(dirname "$(abspath "$0")")/dts-tomcat.service.in"
+	if [ ! -f "$unit_template" ]; then
+		echo "Missing systemd unit template: $unit_template" 1>&2
+		exit 1
+	fi
+
+	# GH-1976: all pre-flight checks succeeded — now stop/remove the legacy
+	# init.d-only install (no-op when none).
+	teardownLegacyInitdInstall
+
 	echo "Ensuring permissions on ${rxDir} user=${RX_USER} group=${RX_GROUP}"
 	chown -R "${RX_USER}:${RX_GROUP}" "${rxDir}"
 
@@ -400,9 +502,11 @@ else
 			echo "Service at /etc/init.d/${SERVICE_NAME} is not a Percussion Staging DTS service"
 			exit 1
 		fi
-		if ${serviceCmd} status 2>/dev/null | grep -qi running; then
-			${serviceCmd} stop || true
-		fi
+		# Stop via systemctl/CATALINA_PID + direct helper (never
+		# `${serviceCmd} status`, whose output false-positives on
+		# catalina.sh usage text); refuses rather than deleting files
+		# under a still-running Tomcat.
+		stopLegacyDtsService
 		removeServiceFromStartup "${SERVICE_NAME}"
 	fi
 

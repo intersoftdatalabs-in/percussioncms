@@ -93,7 +93,8 @@ class ServiceSystemdOnlyPackagingTest {
     Path script = serviceDir.resolve("install-jetty-service.sh");
     String text = Files.readString(script, StandardCharsets.UTF_8);
     assertTrue(text.contains("--initd is removed"), "--initd removal message (GH-1976)");
-    assertTrue(text.contains("migrateLegacyInitdInstall"), "legacy migration present");
+    assertTrue(text.contains("validateLegacyInitdInstall"), "legacy migration validation present");
+    assertTrue(text.contains("teardownLegacyInitdInstall"), "legacy migration teardown present");
     assertTrue(text.contains("is_systemd_available"), "systemd path present");
     assertTrue(text.contains("installSystemdUnit"), "native unit install present");
     assertTrue(text.contains("/etc/init.d/"), "ExecStart helper path present");

@@ -67,7 +67,8 @@ class DtsLinuxServiceSystemdOnlyPackagingTest {
     for (String name : new String[] {"DTSProductionService.sh", "DTSStagingService.sh"}) {
       String text = Files.readString(ROOT_FILES.resolve(name), StandardCharsets.UTF_8);
       assertTrue(text.contains("--initd is removed"), name + " must reject --initd (GH-1976)");
-      assertTrue(text.contains("migrateLegacyInitdInstall"), name + " legacy migration");
+      assertTrue(text.contains("validateLegacyInitdInstall"), name + " legacy validation");
+      assertTrue(text.contains("teardownLegacyInitdInstall"), name + " legacy teardown");
       assertFalse(text.contains("function enableSysV"), name + " SysV registration removed");
       assertTrue(text.contains("/etc/init.d/"), name + " ExecStart helper path");
       assertTrue(text.contains("installSystemdUnit"), name + " systemd unit install");

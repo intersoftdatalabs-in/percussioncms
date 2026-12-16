@@ -85,12 +85,42 @@ class InstallJettyServiceScriptTest {
   void script_rejectsInitdFlagAndMigratesLegacyInstall() {
     assertTrue(script.contains("--initd is removed"), "--initd removed rejection (GH-1976)");
     assertTrue(script.contains("--systemd"), "force systemd flag");
-    assertTrue(script.contains("migrateLegacyInitdInstall"), "legacy init.d-only migration");
+    assertTrue(script.contains("validateLegacyInitdInstall"), "legacy init.d-only validation");
+    assertTrue(script.contains("teardownLegacyInitdInstall"), "legacy init.d-only teardown");
     assertTrue(script.contains("Migrating legacy init.d-only"), "migration log line");
     assertFalse(script.contains("function enableSysV"), "SysV registration removed");
     assertTrue(script.contains("removeSystemdUnit"), "uninstall systemd unit");
     assertTrue(
         script.contains("disable --now") || script.contains("systemctl disable"), "disable unit");
+  }
+
+  @Test
+  void script_legacyMigrationValidatesBeforeTeardownAndStopsSafely() {
+    // Read-only validation (marker + JETTY_BASE ownership) is split from
+    // destructive teardown: teardown runs only after checkForJbossService,
+    // checkForJettyService, java resolution, the operator prompt, and the
+    // template checks, so a failed pre-flight leaves the legacy service up.
+    assertTrue(script.contains("function validateLegacyInitdInstall()"), "read-only validation");
+    assertTrue(script.contains("function teardownLegacyInitdInstall()"), "deferred teardown");
+    int prompt = script.indexOf("read -r suppliedUser");
+    int teardown = script.indexOf("\n    teardownLegacyInitdInstall\n");
+    assertTrue(prompt > 0 && teardown > prompt, "teardown after operator prompt");
+    // Stop detection must not trust `service <name> status` (delegates to
+    // systemctl on systemd hosts): is-active first, then the helper's own
+    // PID-file status, verified after stop.
+    assertTrue(script.contains("function stopLegacyJettyService()"), "legacy stop helper");
+    assertTrue(
+        script.contains("systemctl is-active --quiet \"${SERVICE_NAME}.service\""),
+        "systemctl is-active stop check");
+    assertTrue(script.contains("\"$helper\" status"), "direct helper status");
+    assertTrue(script.contains("\"$helper\" stop"), "direct helper stop");
+    assertFalse(script.contains("if ${serviceCmd} status"), "no service-cmd status probes");
+    // cleanupJBoss has its own branch: it must exit before systemd gating,
+    // the unit-present refusal, and any legacy migration.
+    assertTrue(
+        script.contains("if [ \"$cleanupJBoss\" = \"true\" ]; then"), "cleanupJBoss branch");
+    assertTrue(
+        script.contains("checkForJbossService\n        exit 0"), "cleanupJBoss exits after check");
   }
 
   @Test

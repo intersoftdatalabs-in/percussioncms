@@ -554,25 +554,76 @@ def initd_only_layout_check_exec_argv(container: str, unit: str) -> List[str]:
     return ["docker", "exec", container, "bash", "-lc", checks]
 
 
-def legacy_seed_exec_argv(
-    container: str, *, product: str, unit: str
-) -> List[str]:
-    """Seed a legacy init.d-only layout in the container (GH-1976).
+def _legacy_pid_file(product: str, unit: str) -> str:
+    """PID-file path the legacy seed/installer uses for ``unit``."""
+    if product == "cms":
+        return f"/var/run/rxjetty/{unit}/rxjetty.pid"
+    if "Staging" in unit:
+        parent = "PercussionStagingService"
+    else:
+        parent = "PercussionProductionService"
+    return f"/var/run/{parent}/{unit}/{unit}.pid"
 
-    Writes a minimal start-helper stub (CMS marker ``jetty`` / DTS marker
-    ``catalina``) plus a default file and SysV rc links, with no native
-    systemd unit — the shape the pre-GH-1976 ``--initd`` install produced.
-    The next plain installer ``install`` must migrate it to systemd.
+
+def _legacy_seed_script(product: str, unit: str, *, running: bool) -> str:
+    """Legacy init.d-only layout script (helper + defaults + SysV links).
+
+    The seed helpers mimic the real legacy helpers closely enough that the
+    migration stop logic is exercised as on a real host: the CMS helper is
+    PID-file based like ``rxjetty.sh`` (``status`` prints "Jetty running"
+    only for a live PID), and the DTS helper is catalina-shaped (no
+    ``status`` subcommand; usage text mentions "running", ``stop`` kills
+    the ``CATALINA_PID`` process). With ``running`` a ``sleep`` process is
+    left alive as the legacy service process, its PID recorded both in the
+    PID file and in ``/tmp/<unit>-legacy.pid`` for the dead-check step.
     """
-    validate_container_name(container)
+    pid_file = _legacy_pid_file(product, unit)
     if product == "cms":
         marker = "jetty legacy start helper seed (GH-1976 migration soak)"
-        status_line = 'echo "Jetty not running"; exit 3'
-        default_content = f"JETTY_BASE={CMS_INSTALL_ROOT}/jetty/base"
+        helper_body = (
+            f'pid_file="{pid_file}"\n'
+            'case "$1" in\n'
+            "    status)\n"
+            '        pid=$(cat "$pid_file" 2>/dev/null)\n'
+            '        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then\n'
+            '            echo "Jetty running pid=$pid"; exit 0\n'
+            "        fi\n"
+            '        echo "Jetty not running"; exit 3 ;;\n'
+            "    stop)\n"
+            '        pid=$(cat "$pid_file" 2>/dev/null)\n'
+            '        [ -n "$pid" ] && kill "$pid" 2>/dev/null\n'
+            '        rm -f "$pid_file"\n'
+            "        exit 0 ;;\n"
+            "    *) exit 0 ;;\n"
+            "esac\n"
+        )
+        default_content = (
+            f"JETTY_BASE={CMS_INSTALL_ROOT}/jetty/base\n"
+            f"JETTY_PID={pid_file}"
+        )
     elif product == "dts":
         marker = "catalina legacy start helper seed (GH-1976 migration soak)"
-        status_line = 'echo "stopped"; exit 3'
-        default_content = f"CATALINA_HOME={CMS_INSTALL_ROOT}/Deployment/Server"
+        helper_body = (
+            'case "$1" in\n'
+            "    stop)\n"
+            '        if [ -n "${CATALINA_PID:-}" ] && [ -f "$CATALINA_PID" ]; then\n'
+            '            kill "$(cat "$CATALINA_PID")" 2>/dev/null\n'
+            "        fi\n"
+            "        exit 0 ;;\n"
+            "    *)\n"
+            '        echo "Usage: catalina.sh ( commands ... )" >&2\n'
+            '        echo "commands:" >&2\n'
+            '        echo "  run             Start Catalina in the current window" >&2\n'
+            '        echo "  start           Start Catalina in a separate window" >&2\n'
+            '        echo "  stop            Stop Catalina (waiting for the process to end) - if still running" >&2\n'
+            '        echo "  version         What version of tomcat are you running?" >&2\n'
+            "        exit 1 ;;\n"
+            "esac\n"
+        )
+        default_content = (
+            f"CATALINA_HOME={CMS_INSTALL_ROOT}/Deployment/Server\n"
+            f"CATALINA_PID={pid_file}"
+        )
     else:
         raise ValueError(f"Unknown product: {product}")
     helper = f"/etc/init.d/{unit}"
@@ -581,15 +632,67 @@ def legacy_seed_exec_argv(
         f"cat > {shlex.quote(helper)} <<'EOF'\n"
         "#!/bin/bash\n"
         f"# {marker}\n"
-        'case "$1" in\n'
-        f"    status) {status_line} ;;\n"
-        "    *) exit 0 ;;\n"
-        "esac\n"
+        f"{helper_body}"
         "EOF\n"
         f"chmod 755 {shlex.quote(helper)}\n"
         f"printf '%s\\n' {shlex.quote(default_content)} > /etc/default/{unit}\n"
         f"ln -sfn ../init.d/{unit} /etc/rc2.d/S99{unit}\n"
         f"ln -sfn ../init.d/{unit} /etc/rc0.d/K99{unit}\n"
+    )
+    if running:
+        pid_dir = pid_file.rsplit("/", 1)[0]
+        script += (
+            f"mkdir -p {shlex.quote(pid_dir)}\n"
+            "nohup sleep 600 >/dev/null 2>&1 &\n"
+            f"echo $! > {shlex.quote(pid_file)}\n"
+            f"cp {shlex.quote(pid_file)} /tmp/{unit}-legacy.pid\n"
+        )
+    return script
+
+
+def legacy_seed_exec_argv(
+    container: str, *, product: str, unit: str
+) -> List[str]:
+    """Seed a legacy init.d-only layout in the container (GH-1976).
+
+    Writes a realistic legacy start helper (CMS marker ``jetty`` / DTS
+    marker ``catalina``) plus a default file and SysV rc links, with no
+    native systemd unit — the shape the pre-GH-1976 ``--initd`` install
+    produced. The next plain installer ``install`` must migrate it.
+    """
+    validate_container_name(container)
+    script = _legacy_seed_script(product, unit, running=False)
+    return ["docker", "exec", container, "bash", "-lc", script]
+
+
+def legacy_running_seed_exec_argv(
+    container: str, *, product: str, unit: str
+) -> List[str]:
+    """Seed a legacy init.d-only layout with a live service process.
+
+    Same layout as :func:`legacy_seed_exec_argv`, plus a ``sleep`` process
+    recorded in the PID file: migration must stop it (not delete files
+    under a running JVM/Tomcat). The PID is also copied to
+    ``/tmp/<unit>-legacy.pid`` so a later step can assert it is dead even
+    though migration removes the PID file itself.
+    """
+    validate_container_name(container)
+    script = _legacy_seed_script(product, unit, running=True)
+    return ["docker", "exec", container, "bash", "-lc", script]
+
+
+def legacy_pid_dead_check_exec_argv(container: str, *, unit: str) -> List[str]:
+    """Assert the seeded legacy process (``/tmp/<unit>-legacy.pid``) is dead.
+
+    Passes when the PID is gone or a not-yet-reaped zombie (``/proc``
+    state ``Z``): kill -0 alone would race the parent's wait().
+    """
+    validate_container_name(container)
+    script = (
+        f"test -f /tmp/{unit}-legacy.pid && "
+        f"pid=$(cat /tmp/{unit}-legacy.pid) && "
+        "state=$(awk '{print $3}' \"/proc/$pid/stat\" 2>/dev/null || true) && "
+        "{ [ -z \"$state\" ] || [ \"$state\" = \"Z\" ]; } # legacy-pid-dead-check"
     )
     return ["docker", "exec", container, "bash", "-lc", script]
 
@@ -1497,6 +1600,9 @@ def _phase_legacy_migration(
     result.steps.append(step)
     if step.returncode == 0:
         return "--initd install must be rejected (GH-1976 systemd-only)"
+    if "--initd is removed" not in step.output_tail:
+        return ("--initd rejection missing removed-message (rc alone can hide "
+                f"timeouts/127/shell errors): {step.output_tail[-500:]}")
     step = _run_step(
         run, "seed-legacy-initd",
         legacy_seed_exec_argv(container, product=product, unit=unit),
@@ -1567,6 +1673,56 @@ def _phase_legacy_migration(
     result.steps.append(step)
     if step.returncode != 0:
         return (f"leftover units/links after migration uninstall: "
+                f"{step.output_tail[-500:]}")
+    # Running legacy leg: seed a live legacy process; migration must stop
+    # it (real helpers: rxjetty.sh PID check / catalina CATALINA_PID) and
+    # only then remove files and install the native unit.
+    step = _run_step(
+        run, "seed-legacy-running",
+        legacy_running_seed_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"legacy running seed failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "migration-running-install",
+        service_install_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"running legacy migration install failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "migration-running-assert-stopped",
+        legacy_pid_dead_check_exec_argv(container, unit=unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"running legacy process not stopped by migration: "
+                f"{step.output_tail[-500:]}")
+    step = _run_step(run, "migration-running-assert-unit-file",
+                     systemd_unit_file_check_exec_argv(container, unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"running migration systemd unit file missing: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "migration-running-uninstall",
+        service_uninstall_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"running migration uninstall failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "assert-no-leftovers-migration-running",
+        leftover_check_exec_argv(container, unit), timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"leftover units/links after running migration uninstall: "
                 f"{step.output_tail[-500:]}")
     return None
 

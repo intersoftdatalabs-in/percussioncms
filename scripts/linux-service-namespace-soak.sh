@@ -187,13 +187,24 @@ run_cms() {
     cat > "/etc/init.d/${name}" <<'EOF'
 #!/bin/bash
 # jetty legacy start helper seed (GH-1976 migration soak)
+pid_file="/var/run/rxjetty/PercussionCMS/rxjetty.pid"
 case "$1" in
-    status) echo "Jetty not running"; exit 3 ;;
+    status)
+        pid=$(cat "$pid_file" 2>/dev/null)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            echo "Jetty running pid=$pid"; exit 0
+        fi
+        echo "Jetty not running"; exit 3 ;;
+    stop)
+        pid=$(cat "$pid_file" 2>/dev/null)
+        [ -n "$pid" ] && kill "$pid" 2>/dev/null
+        rm -f "$pid_file"
+        exit 0 ;;
     *) exit 0 ;;
 esac
 EOF
     chmod 755 "/etc/init.d/${name}" || fail "cms legacy seed chmod"
-    printf 'JETTY_BASE=%s/jetty/base\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+    printf 'JETTY_BASE=%s/jetty/base\nJETTY_PID=/var/run/rxjetty/PercussionCMS/rxjetty.pid\n' "$INSTALL_ROOT" > "/etc/default/${name}"
     ln -s "../init.d/${name}" "/etc/rc2.d/S99${name}"
     ln -s "../init.d/${name}" "/etc/rc0.d/K99${name}"
     chkconfig "${name}" on || fail "cms legacy seed chkconfig on"
@@ -219,7 +230,7 @@ EOF
     [ -f "/etc/default/${name}" ] || fail "cms wrong-tree refusal removed legacy defaults"
     [ -e "/etc/rc2.d/S99${name}" ] || fail "cms wrong-tree refusal removed legacy rc links"
     [ ! -f "/etc/systemd/system/${name}.service" ] || fail "cms wrong-tree refusal wrote a unit"
-    printf 'JETTY_BASE=%s/jetty/base\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+    printf 'JETTY_BASE=%s/jetty/base\nJETTY_PID=/var/run/rxjetty/PercussionCMS/rxjetty.pid\n' "$INSTALL_ROOT" > "/etc/default/${name}"
 
     : > "$CHKLOG"
     printf 'root\n' | bash "$script" "$name" install > "$EVIDENCE/cms-migration.log" 2>&1 || fail "cms legacy migration install"
@@ -235,6 +246,49 @@ EOF
     bash "$script" "$name" uninstall || fail "cms migration uninstall"
     if leftovers "$name"; then
         fail "cms migration leftovers"
+    fi
+
+    # GH-1976 running legacy: migration must stop the live legacy process
+    # via the helper's PID-file status + direct stop, never delete files
+    # under a running JVM.
+    cat > "/etc/init.d/${name}" <<'EOF'
+#!/bin/bash
+# jetty legacy start helper seed (GH-1976 migration soak)
+pid_file="/var/run/rxjetty/PercussionCMS/rxjetty.pid"
+case "$1" in
+    status)
+        pid=$(cat "$pid_file" 2>/dev/null)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            echo "Jetty running pid=$pid"; exit 0
+        fi
+        echo "Jetty not running"; exit 3 ;;
+    stop)
+        pid=$(cat "$pid_file" 2>/dev/null)
+        [ -n "$pid" ] && kill "$pid" 2>/dev/null
+        rm -f "$pid_file"
+        exit 0 ;;
+    *) exit 0 ;;
+esac
+EOF
+    chmod 755 "/etc/init.d/${name}" || fail "cms running legacy seed chmod"
+    printf 'JETTY_BASE=%s/jetty/base\nJETTY_PID=/var/run/rxjetty/PercussionCMS/rxjetty.pid\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+    ln -s "../init.d/${name}" "/etc/rc2.d/S99${name}"
+    ln -s "../init.d/${name}" "/etc/rc0.d/K99${name}"
+    chkconfig "${name}" on || fail "cms running legacy seed chkconfig on"
+    mkdir -p "/var/run/rxjetty/${name}"
+    sleep 600 & legacy_pid=$!
+    printf '%s\n' "$legacy_pid" > "/var/run/rxjetty/${name}/rxjetty.pid"
+    : > "$CHKLOG"
+    printf 'root\n' | bash "$script" "$name" install > "$EVIDENCE/cms-running-migration.log" 2>&1 || fail "cms running legacy migration install"
+    grep -q "Migrating legacy init.d-only" "$EVIDENCE/cms-running-migration.log" || fail "cms running migration did not run"
+    if kill -0 "$legacy_pid" 2>/dev/null; then
+        state=$(awk '{print $3}' "/proc/${legacy_pid}/stat" 2>/dev/null)
+        [ "$state" != "Z" ] && fail "cms running legacy process not stopped by migration"
+    fi
+    [ -f "/etc/systemd/system/${name}.service" ] || fail "cms running migration unit missing"
+    bash "$script" "$name" uninstall || fail "cms running migration uninstall"
+    if leftovers "$name"; then
+        fail "cms running migration leftovers"
     fi
     echo cms-ok > "$EVIDENCE/result.txt"
 }
@@ -277,12 +331,23 @@ run_dts() {
 #!/bin/bash
 # catalina legacy start helper seed (GH-1976 migration soak)
 case "$1" in
-    status) echo "stopped"; exit 3 ;;
-    *) exit 0 ;;
+    stop)
+        if [ -n "${CATALINA_PID:-}" ] && [ -f "$CATALINA_PID" ]; then
+            kill "$(cat "$CATALINA_PID")" 2>/dev/null
+        fi
+        exit 0 ;;
+    *)
+        echo "Usage: catalina.sh ( commands ... )" >&2
+        echo "commands:" >&2
+        echo "  run             Start Catalina in the current window" >&2
+        echo "  start           Start Catalina in a separate window" >&2
+        echo "  stop            Stop Catalina (waiting for the process to end) - if still running" >&2
+        echo "  version         What version of tomcat are you running?" >&2
+        exit 1 ;;
 esac
 EOF
     chmod 755 "/etc/init.d/${name}" || fail "dts legacy seed chmod"
-    printf 'CATALINA_HOME=%s/Deployment/Server\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+    printf 'CATALINA_HOME=%s/Deployment/Server\nCATALINA_PID=/var/run/PercussionProductionService/PercussionProductionDTS/PercussionProductionDTS.pid\n' "$INSTALL_ROOT" > "/etc/default/${name}"
     ln -s "../init.d/${name}" "/etc/rc2.d/S99${name}"
     ln -s "../init.d/${name}" "/etc/rc0.d/K99${name}"
     chkconfig "${name}" on || fail "dts legacy seed chkconfig on"
@@ -308,7 +373,7 @@ EOF
     [ -f "/etc/default/${name}" ] || fail "dts wrong-tree refusal removed legacy defaults"
     [ -e "/etc/rc2.d/S99${name}" ] || fail "dts wrong-tree refusal removed legacy rc links"
     [ ! -f "/etc/systemd/system/${name}.service" ] || fail "dts wrong-tree refusal wrote a unit"
-    printf 'CATALINA_HOME=%s/Deployment/Server\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+    printf 'CATALINA_HOME=%s/Deployment/Server\nCATALINA_PID=/var/run/PercussionProductionService/PercussionProductionDTS/PercussionProductionDTS.pid\n' "$INSTALL_ROOT" > "/etc/default/${name}"
 
     : > "$CHKLOG"
     bash "$script" "$name" install > "$EVIDENCE/dts-migration.log" 2>&1 || fail "dts legacy migration install"
@@ -323,6 +388,50 @@ EOF
     bash "$script" "$name" uninstall || fail "dts migration uninstall"
     if leftovers "$name"; then
         fail "dts migration leftovers"
+    fi
+
+    # GH-1976 running legacy: migration must stop the live legacy process
+    # via CATALINA_PID + direct helper stop. The seeded helper has no
+    # `status` subcommand (real catalina.sh usage text mentions "running"
+    # repeatedly), so status-grep based detection would false-positive.
+    cat > "/etc/init.d/${name}" <<'EOF'
+#!/bin/bash
+# catalina legacy start helper seed (GH-1976 migration soak)
+case "$1" in
+    stop)
+        if [ -n "${CATALINA_PID:-}" ] && [ -f "$CATALINA_PID" ]; then
+            kill "$(cat "$CATALINA_PID")" 2>/dev/null
+        fi
+        exit 0 ;;
+    *)
+        echo "Usage: catalina.sh ( commands ... )" >&2
+        echo "commands:" >&2
+        echo "  run             Start Catalina in the current window" >&2
+        echo "  start           Start Catalina in a separate window" >&2
+        echo "  stop            Stop Catalina (waiting for the process to end) - if still running" >&2
+        echo "  version         What version of tomcat are you running?" >&2
+        exit 1 ;;
+esac
+EOF
+    chmod 755 "/etc/init.d/${name}" || fail "dts running legacy seed chmod"
+    printf 'CATALINA_HOME=%s/Deployment/Server\nCATALINA_PID=/var/run/PercussionProductionService/PercussionProductionDTS/PercussionProductionDTS.pid\n' "$INSTALL_ROOT" > "/etc/default/${name}"
+    ln -s "../init.d/${name}" "/etc/rc2.d/S99${name}"
+    ln -s "../init.d/${name}" "/etc/rc0.d/K99${name}"
+    chkconfig "${name}" on || fail "dts running legacy seed chkconfig on"
+    mkdir -p "/var/run/PercussionProductionService/${name}"
+    sleep 600 & legacy_pid=$!
+    printf '%s\n' "$legacy_pid" > "/var/run/PercussionProductionService/${name}/${name}.pid"
+    : > "$CHKLOG"
+    bash "$script" "$name" install > "$EVIDENCE/dts-running-migration.log" 2>&1 || fail "dts running legacy migration install"
+    grep -q "Migrating legacy init.d-only" "$EVIDENCE/dts-running-migration.log" || fail "dts running migration did not run"
+    if kill -0 "$legacy_pid" 2>/dev/null; then
+        state=$(awk '{print $3}' "/proc/${legacy_pid}/stat" 2>/dev/null)
+        [ "$state" != "Z" ] && fail "dts running legacy process not stopped by migration"
+    fi
+    [ -f "/etc/systemd/system/${name}.service" ] || fail "dts running migration unit missing"
+    bash "$script" "$name" uninstall || fail "dts running migration uninstall"
+    if leftovers "$name"; then
+        fail "dts running migration leftovers"
     fi
     echo dts-ok > "$EVIDENCE/result.txt"
 }

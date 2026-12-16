@@ -120,6 +120,12 @@ function checkForJettyService() {
         while read -r line; do
             service=$(basename "${line}")
             echo "Found Jetty service $service in $line"
+            # GH-1976: the legacy install being migrated is this service's own
+            # defaults entry; it is torn down after pre-flight, so do not let
+            # the already-set-up check below refuse the migration.
+            if [ "${legacyMigration:-false}" = "true" ] && [ "$service" = "$SERVICE_NAME" ]; then
+                continue
+            fi
             serviceHome=$(bash -c "source ${line} >/dev/null 2>&1 ; echo \${JETTY_BASE}")
             if [ "$serviceHome" == "$JETTY_BASE" ]; then
                 currentService=$service
@@ -198,16 +204,20 @@ function removeServiceScript() {
     rm -f "$JETTY_BASE/${SERVICE_NAME}.state"
 }
 
-function migrateLegacyInitdInstall() {
-    # GH-1976 (slice 4): migrate a legacy init.d-only install (start helper
-    # present, no systemd unit) to the native unit instead of refusing with
-    # "uninstall first". Ops decision recorded on #1976: REPLACE init.d with
-    # systemd; reinstall required; the installer migrates the existing
-    # service. Stops the legacy service, removes its SysV boot registration
-    # and files, then the normal install path regenerates the helper (kept
-    # for ExecStart), defaults, and the native unit. A pre-existing systemd
-    # unit is NOT migrated here — the caller keeps the uninstall-first
-    # refusal for that case.
+legacyMigration=false
+legacyBase=""
+
+function validateLegacyInitdInstall() {
+    # GH-1976 (slice 4): recognize a legacy init.d-only install (start helper
+    # present, no systemd unit) for migration to the native unit instead of
+    # refusing with "uninstall first". Ops decision recorded on #1976:
+    # REPLACE init.d with systemd; reinstall required; the installer migrates
+    # the existing service. READ-ONLY: marker + JETTY_BASE ownership checks
+    # only. Destructive teardown runs later (teardownLegacyInitdInstall),
+    # after every pre-flight check and the operator prompt succeed, so a
+    # failed pre-flight leaves the working legacy service intact. A
+    # pre-existing systemd unit is NOT migrated here — the caller keeps the
+    # uninstall-first refusal for that case.
     local helper="/etc/init.d/${SERVICE_NAME}"
     if [ ! -f "$helper" ] || [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
         return 0
@@ -219,26 +229,63 @@ function migrateLegacyInitdInstall() {
     # Ownership: only migrate a legacy install belonging to this install
     # tree (same JETTY_BASE). A same-named service from another tree on a
     # co-hosted host keeps the historical uninstall-first refusal.
-    local legacy_base=""
+    legacyBase=""
     if [ -f "/etc/default/${SERVICE_NAME}" ]; then
-        legacy_base=$(bash -c "source \"/etc/default/${SERVICE_NAME}\" >/dev/null 2>&1; echo \${JETTY_BASE}" 2>/dev/null || true)
+        legacyBase=$(bash -c "source \"/etc/default/${SERVICE_NAME}\" >/dev/null 2>&1; echo \${JETTY_BASE}" 2>/dev/null || true)
     fi
-    if [ -n "$legacy_base" ] && [ "$legacy_base" != "$JETTY_BASE" ]; then
-        echo "Legacy service ${SERVICE_NAME} belongs to a different install tree (JETTY_BASE=${legacy_base} != ${JETTY_BASE}). Uninstall it first." 1>&2
+    if [ -n "$legacyBase" ] && [ "$legacyBase" != "$JETTY_BASE" ]; then
+        echo "Legacy service ${SERVICE_NAME} belongs to a different install tree (JETTY_BASE=${legacyBase} != ${JETTY_BASE}). Uninstall it first." 1>&2
         exit 1
     fi
-    echo "Migrating legacy init.d-only service ${SERVICE_NAME} to systemd (GH-1976, JETTY_BASE=${legacy_base:-unknown})..."
-    if ${serviceCmd} status 2>/dev/null | grep -q "Jetty running"; then
-        echo "Legacy service still running, shutting down...."
-        if ! ${serviceCmd} stop; then
-            echo "Failed to stop legacy service ${SERVICE_NAME}; refusing migration." 1>&2
+    legacyMigration=true
+}
+
+function stopLegacyJettyService() {
+    # Stop a running legacy Jetty without trusting `service <name> status`:
+    # on systemd hosts that delegates to `systemctl status` (which prints
+    # "Active: active (running)", never "Jetty running"), and the helper
+    # itself is the authority (rxjetty.sh PID-file check prints
+    # "Jetty running"). Refuses (exit 1) when the service cannot be stopped.
+    local helper="/etc/init.d/${SERVICE_NAME}"
+    if systemctl is-active --quiet "${SERVICE_NAME}.service" 2>/dev/null; then
+        echo "Legacy service still running (systemd-sysv-generator unit), shutting down...."
+        if ! systemctl stop "${SERVICE_NAME}.service"; then
+            echo "Failed to stop legacy service ${SERVICE_NAME}; refusing to proceed." 1>&2
             exit 1
         fi
-        if ${serviceCmd} status 2>/dev/null | grep -q "Jetty running"; then
-            echo "Legacy service ${SERVICE_NAME} still running after stop; refusing migration." 1>&2
+        if systemctl is-active --quiet "${SERVICE_NAME}.service" 2>/dev/null; then
+            echo "Legacy service ${SERVICE_NAME} still running after stop; refusing to proceed." 1>&2
+            exit 1
+        fi
+        # Fall through to the helper PID check: a generated unit reporting
+        # inactive while the JVM survived its ExecStop must not let
+        # teardown delete files under the still-running process.
+    fi
+    if bash "$helper" status 2>/dev/null | grep -q "Jetty running"; then
+        echo "Legacy service still running, shutting down...."
+        if ! bash "$helper" stop; then
+            echo "Failed to stop legacy service ${SERVICE_NAME}; refusing to proceed." 1>&2
+            exit 1
+        fi
+        if bash "$helper" status 2>/dev/null | grep -q "Jetty running"; then
+            echo "Legacy service ${SERVICE_NAME} still running after stop; refusing to proceed." 1>&2
             exit 1
         fi
     fi
+}
+
+function teardownLegacyInitdInstall() {
+    # GH-1976 migration teardown: stop the legacy service, remove its SysV
+    # boot registration and files; the normal install path then regenerates
+    # the helper (kept for ExecStart), defaults, and the native unit. Only
+    # runs when validateLegacyInitdInstall marked a migratable legacy
+    # install AND all pre-flight checks + the operator prompt succeeded.
+    if [ "$legacyMigration" != "true" ]; then
+        return 0
+    fi
+    local helper="/etc/init.d/${SERVICE_NAME}"
+    echo "Migrating legacy init.d-only service ${SERVICE_NAME} to systemd (GH-1976, JETTY_BASE=${legacyBase:-unknown})..."
+    stopLegacyJettyService
     removeServiceFromStartup "${SERVICE_NAME}"
     rm -f "$helper" "/etc/default/${SERVICE_NAME}" "${JETTY_RUN}/rxjetty.pid" "${JETTY_BASE}/${SERVICE_NAME}.state"
 }
@@ -315,30 +362,33 @@ RX_USER=$(ls -ld "${rxDir}" | awk '{print $3}')
 RX_GROUP=$(ls -ld "${rxDir}" | awk '{print $4}')
 JETTY_RUN=/var/run/rxjetty/${SERVICE_NAME}
 
-if command -v service >/dev/null 2>&1; then
-    serviceCmd="service ${SERVICE_NAME}"
-else
-    serviceCmd="/etc/init.d/${SERVICE_NAME}"
-fi
-
 if [ "$uninstall" != "true" ]; then
     # ----- install -----
+    # cleanupJBoss installs nothing (it only removes legacy JBoss scripts),
+    # so it gets its own branch: never gated on systemd, and it must never
+    # trigger legacy Jetty migration, the systemd-unit refusal, or fall
+    # through into a Jetty install. checkForJbossService exits 0 itself
+    # after cleaning up a found JBoss service.
+    if [ "$cleanupJBoss" = "true" ]; then
+        checkForJbossService
+        exit 0
+    fi
+
     # GH-1976 fail-closed: require systemd BEFORE any mutation (legacy
     # migration, helper/defaults writes, tree chown) so a non-systemd host
     # keeps a working legacy service untouched instead of aborting midway.
-    # cleanupJBoss installs nothing (it only removes legacy JBoss scripts),
-    # so it stays available on non-systemd hosts.
-    if [ "$cleanupJBoss" != "true" ]; then
-        use_systemd_install
-    fi
+    use_systemd_install
 
     if [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
         echo "Service ${SERVICE_NAME} already installed (systemd unit present). Uninstall first."
         exit 1
     fi
     # GH-1976: a legacy init.d-only install (helper, no unit) is migrated
-    # in place instead of requiring a manual uninstall first.
-    migrateLegacyInitdInstall
+    # in place instead of requiring a manual uninstall first. Validation is
+    # read-only here; destructive teardown runs after all pre-flight checks
+    # below (checkForJbossService/JettyService, java resolution, operator
+    # prompt, template checks) succeed.
+    validateLegacyInitdInstall
 
     checkForJbossService
     checkForJettyService
@@ -382,6 +432,25 @@ if [ "$uninstall" != "true" ]; then
         suppliedUser=root
     fi
     echo "Using user id: ${suppliedUser}"
+
+    # GH-1976 pre-flight: both templates must exist before legacy teardown
+    # destroys the working legacy install. Teardown also runs before the
+    # rx_user.id write and tree chown below, so a refused stop leaves the
+    # legacy install (service, files, ownership) untouched.
+    if [ ! -f "${JETTY_DEFAULTS}/bin/rxjetty.sh" ]; then
+        echo "Missing Jetty service template: ${JETTY_DEFAULTS}/bin/rxjetty.sh" 1>&2
+        exit 1
+    fi
+    unit_template="$(dirname "$(readlink -f "$0")")/percussion-cms.service.in"
+    if [ ! -f "$unit_template" ]; then
+        echo "Missing systemd unit template: $unit_template" 1>&2
+        exit 1
+    fi
+
+    # GH-1976: all pre-flight checks and the operator prompt succeeded —
+    # now stop/remove the legacy init.d-only install (no-op when none).
+    teardownLegacyInitdInstall
+
     echo "Generating ${rxDir}/rx_user.id file"
     echo "SYSTEM_USER_ID=${suppliedUser}" > "${rxDir}/rx_user.id"
     RX_USER=${suppliedUser}
@@ -431,10 +500,11 @@ else
             echo "Service installed to /etc/init.d/${SERVICE_NAME} is not a Rhythmyx Jetty Service"
             exit 1
         fi
-        if ${serviceCmd} status 2>/dev/null | grep -q "Jetty running"; then
-            echo "Service still running, shutting down...."
-            ${serviceCmd} stop || true
-        fi
+        # Stop via systemctl/helper directly (never `service ... status`,
+        # which delegates to systemctl on systemd hosts and would miss a
+        # running legacy Jetty); refuses rather than deleting files under
+        # a still-running JVM.
+        stopLegacyJettyService
         removeServiceFromStartup "${SERVICE_NAME}"
     fi
 
