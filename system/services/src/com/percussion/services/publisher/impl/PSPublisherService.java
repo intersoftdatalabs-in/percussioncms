@@ -2541,7 +2541,10 @@ public class PSPublisherService
       }
       catch(Exception e)
       {
-         log.error("Problem updating publishing info", PSExceptionUtils.getMessageForLog(e));
+         log.error(
+               "Problem updating publishing info: {}",
+               PSExceptionUtils.getMessageForLog(e),
+               e);
          log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       }
 
@@ -2745,7 +2748,7 @@ public class PSPublisherService
     * 
     * @return the created Site Item, never <code>null</code>.
     */
-   private PSSiteItem createSiteItem(IPSPublisherItemStatus status,
+   PSSiteItem createSiteItem(IPSPublisherItemStatus status,
          PSPubItem pubItem, Session s)
    {
       int contentId = pubItem.getContentId();
@@ -2791,22 +2794,27 @@ public class PSPublisherService
       }
       else if (found.size() == 1)
       {
-         siteItem = found.get(0);
-      }
-      if (siteItem != null)
-      {
-         s.remove(siteItem);
-         // Make this a new item
-         siteItem.referenceId = status.getReferenceId();
+         PSSiteItem existing = found.get(0);
+         if (existing.referenceId == status.getReferenceId())
+         {
+            // Same publish job re-delivery: update the managed row in place so we
+            // never remove and re-merge the same primary key in one transaction.
+            siteItem = existing;
+         }
+         else
+         {
+            // The site item keeps its own primary key (referenceId) per publish job.
+            // Remove the old row and create a fresh entity: merging the removed
+            // instance after changing its id throws ObjectDeletedException and marks
+            // the status transaction rollback-only (#8332).
+            s.remove(existing);
+            siteItem = newSiteItemForStatus(status, existing);
+         }
       }
       else
       {
          // Or create the site item
-         siteItem = new PSSiteItem();
-         siteItem.referenceId = status.getReferenceId();
-         siteItem.contextId = status.getDeliveryContext();
-         siteItem.siteId = status.getSiteId().longValue();
-         siteItem.serverId = status.getPubServerId();
+         siteItem = newSiteItemForStatus(status, null);
       }
       
       if (status.getUnpublishingInformation() != null)
@@ -2825,6 +2833,34 @@ public class PSPublisherService
       siteItem.page = page;
       siteItem.deliveryType = pubItem.getDeliveryType();
       siteItem.unpublishRefId = pubItem.getUnpublishRefId();
+      return siteItem;
+   }
+
+   /**
+    * Builds the replacement/insert site item row for a delivered status. When replacing an existing
+    * row for the same content/template/site/context, preserve its unpublishing information and
+    * site/server fallbacks when the incoming status omits them.
+    *
+    * @param status the delivered item status, never {@code null}
+    * @param existing the row being replaced, or {@code null} when inserting the first row
+    * @return a new, unmanaged site item entity, never {@code null}
+    */
+   static PSSiteItem newSiteItemForStatus(
+         IPSPublisherItemStatus status, PSSiteItem existing)
+   {
+      PSSiteItem siteItem = new PSSiteItem();
+      siteItem.referenceId = status.getReferenceId();
+      siteItem.contextId = status.getDeliveryContext();
+      if (status.getSiteId() != null)
+         siteItem.siteId = status.getSiteId().longValue();
+      else if (existing != null)
+         siteItem.siteId = existing.siteId;
+      siteItem.serverId =
+            status.getPubServerId() != null
+                  ? status.getPubServerId()
+                  : existing != null ? existing.serverId : null;
+      if (existing != null)
+         siteItem.unpublishInfo = existing.unpublishInfo;
       return siteItem;
    }
    

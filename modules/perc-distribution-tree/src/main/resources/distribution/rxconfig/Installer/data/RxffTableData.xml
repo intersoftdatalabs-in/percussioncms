@@ -1857,6 +1857,7 @@
   &lt;body&gt;
     &lt;div id="MainContent"&gt;
       #initslot("rffAutoCalendarEvents" $slot_params)
+      #if($month)
       $month.setEvents($sys.currentslot.relresults)
 
       &lt;table class="calendar" border="0" cellpadding="0" cellspacing="0"&gt;
@@ -1896,6 +1897,7 @@
 	&lt;/tr&gt;
 	#end
       &lt;/table&gt;
+      #end
     &lt;/div&gt;
   &lt;/body&gt;
 &lt;/html&gt;

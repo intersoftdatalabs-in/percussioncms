@@ -22,6 +22,7 @@ import com.percussion.security.xml.PSXmlSecurityOptions;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParser;
 import javax.xml.parsers.SAXParserFactory;
+import javax.xml.validation.Schema;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.xml.sax.SAXException;
@@ -191,7 +192,71 @@ public class PSSaxParserFactoryImpl extends SAXParserFactory {
       requireFactory().setXIncludeAware(state);
     } catch (java.lang.UnsupportedOperationException e) {
       log.warn(PSExceptionUtils.getMessageForLog(e));
-      log.debug(PSExceptionUtils.getMessageForLog(e), e);
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e), e);
+    }
+  }
+
+  /**
+   * Delegates schema configuration to the secured underlying factory. Commons Digester calls
+   * {@code setSchema(null)} while configuring its parser; the JDK base implementation always throws
+   * {@link UnsupportedOperationException}, which Digester logs as an ERROR even though no schema
+   * was requested.
+   *
+   * @param schema the schema to use, or {@code null} for none
+   */
+  @Override
+  public void setSchema(Schema schema) {
+    applySchema(requireFactory(), schema);
+  }
+
+  /**
+   * Applies schema validation to the supplied factory. A {@code null} schema is ignored when the
+   * factory does not implement JAXP schema support (Commons Digester's default); a non-null schema
+   * failure is propagated so callers are never silently left without requested validation.
+   *
+   * @param factory underlying factory, never {@code null}
+   * @param schema schema to apply, or {@code null} for none
+   */
+  static void applySchema(SAXParserFactory factory, Schema schema) {
+    try {
+      factory.setSchema(schema);
+    } catch (java.lang.UnsupportedOperationException e) {
+      if (schema != null) {
+        log.warn(
+            "Underlying SAXParserFactory does not support schema validation: {}", e.getMessage());
+        log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+        throw e;
+      }
+    }
+  }
+
+  /**
+   * Returns the schema configured on the underlying factory, or {@code null} when unsupported or
+   * unset.
+   *
+   * @return the configured schema, may be {@code null}
+   */
+  @Override
+  public Schema getSchema() {
+    try {
+      return requireFactory().getSchema();
+    } catch (java.lang.UnsupportedOperationException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Returns whether the underlying factory uses XInclude processing, defaulting to {@code false}
+   * when unsupported by the implementation.
+   *
+   * @return {@code true} when XInclude is enabled on the underlying factory
+   */
+  @Override
+  public boolean isXIncludeAware() {
+    try {
+      return requireFactory().isXIncludeAware();
+    } catch (java.lang.UnsupportedOperationException e) {
+      return false;
     }
   }
 }
