@@ -19,8 +19,8 @@
  * React Content Editor schema-driven field fidelity (#8204, parent #4530):
  * rows follow the content-type {@code sequence}, {@code sys_HiddenInput}
  * fields stay invisible while round-tripping on save, the catalog
- * {@code errorLabel} replaces the generic validation message, and a
- * managed-link row offers the Content Picker plus a resolved target preview.
+ * {@code errorLabel} prefixes the validation message, and a managed-link row
+ * offers the Content Picker plus a resolved target preview.
  *
  * <p>Tags: {@code @explorer-content-editor} {@code @editor}</p>
  *

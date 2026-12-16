@@ -18,7 +18,7 @@
 /**
  * Schema-driven field fidelity in the React Content Editor (#8204, parent
  * #4530): sys_HiddenInput rows stay invisible but round-trip on save, the
- * content-type errorLabel replaces the generic message, and managed-link rows
+ * content-type errorLabel prefixes the field message, and managed-link rows
  * offer the Content Picker browse action.
  */
 
@@ -26,6 +26,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorHost } from "../../../main/ts/editor/EditorHost";
+import { fetchInlineRenderLink } from "../../../main/ts/api/contentExplorer/renderLinkApi";
 
 vi.mock("../../../main/ts/api/contentExplorer/pathApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../main/ts/api/contentExplorer/pathApi")>()),
@@ -135,9 +136,11 @@ describe("EditorHost schema fidelity", () => {
     await screen.findByTestId("editor-field-displaytitle");
     fireEvent.click(screen.getByTestId("editor-save"));
     await waitFor(() => {
-      expect(
-        screen.getByTestId("editor-field-error-displaytitle").textContent,
-      ).toContain("Display title is not valid");
+      const text =
+        screen.getByTestId("editor-field-error-displaytitle").textContent ?? "";
+      // The catalog label prefixes the real message; neither is dropped.
+      expect(text).toContain("Display title is not valid:");
+      expect(text.length).toBeGreaterThan("Display title is not valid:".length);
     });
   });
 
@@ -190,6 +193,44 @@ describe("EditorHost schema fidelity", () => {
     });
     // The invisible required gate never produces a hidden-only error.
     expect(screen.queryByTestId("editor-field-error-secret_token")).toBeNull();
+  });
+
+  it("drops an in-flight link preview after a discard", async () => {
+    let resolvePreview: (value: { title: string; url: string } | null) => void =
+      () => {};
+    vi.mocked(fetchInlineRenderLink).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePreview = resolve;
+        }),
+    );
+    render(
+      host({
+        loadFields,
+        loadType: async () => ({
+          fields: [
+            { name: "sys_title", label: "Title", control: "sys_EditBox" },
+            {
+              name: "target",
+              label: "Target",
+              control: "sys_PageLink",
+              dataType: "link",
+            },
+          ],
+        }),
+        saveFields: vi.fn(),
+        checkout: vi.fn().mockResolvedValue(undefined),
+      }),
+    );
+    const input = await screen.findByTestId("editor-field-target");
+    fireEvent.change(input, { target: { value: "42" } });
+    fireEvent.blur(input);
+    // Discard while the resolve is still pending, then let it settle.
+    fireEvent.click(screen.getByTestId("editor-revert"));
+    resolvePreview({ title: "Home", url: "/home" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-link-preview-target")).toBeNull();
+    });
   });
 
   it("orders rows by content-type sequence", async () => {

@@ -226,6 +226,18 @@ describe("mergeEditorRows", () => {
     );
     expect(seeded).toEqual({ title: "Untitled", body: "stored", upload: "" });
 
+    // Complex-child columns never seed the scalar draft (#8204).
+    expect(
+      applyContentTypeDefaults(
+        { title: "" },
+        [
+          { name: "title", defaultValue: "Untitled" },
+          { name: "childTitle", fieldSet: "related", defaultValue: "child" },
+        ],
+        ["related"],
+      ),
+    ).toEqual({ title: "Untitled" });
+
     const untouched = { title: "kept" };
     expect(applyContentTypeDefaults(untouched, [{ name: "title", defaultValue: "x" }])).toBe(
       untouched,

@@ -536,12 +536,21 @@ export function compareEditorRows(a: EditorFieldRow, b: EditorFieldRow): number 
 export function applyContentTypeDefaults(
   draft: Readonly<Record<string, string>>,
   schemaFields: readonly ContentTypeFieldSummary[],
+  childFieldSets: readonly string[] = [],
 ): Record<string, string> {
+  const childSets = new Set(
+    childFieldSets.map((name) => (name ?? "").trim()).filter(Boolean),
+  );
   let next: Record<string, string> | null = null;
   for (const schema of schemaFields) {
     const name = (schema.name ?? "").trim();
     const defaultValue = schema.defaultValue ?? "";
     if (!name || defaultValue.trim() === "") {
+      continue;
+    }
+    // A complex-child column is edited in its repeatable grid, never as a
+    // scalar draft slot: its default must not pollute the scalar form.
+    if (childSets.has((schema.fieldSet ?? "").trim())) {
       continue;
     }
     if ((draft[name] ?? "") !== "") {

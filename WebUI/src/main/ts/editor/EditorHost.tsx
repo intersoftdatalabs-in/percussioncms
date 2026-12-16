@@ -1559,6 +1559,12 @@ export function EditorHost({
   const [linkPickerField, setLinkPickerField] = useState<string | null>(null);
   const [linkPreviews, setLinkPreviews] = useState<Record<string, string>>({});
   const linkPreviewSeq = useRef<Record<string, number>>({});
+  /**
+   * Generation of the current item/draft. Bumped on item switch and discard so
+   * an in-flight resolve started before the change can never write its preview
+   * onto the next item, even when no newer resolve for that field has started.
+   */
+  const linkPreviewEpoch = useRef(0);
   /** Item id just created from the editor; defaults seed its first load only. */
   const createdItemIdRef = useRef<string | null>(null);
   /** Remounts file/image widgets after a saved replace so meta reload shows the new name. */
@@ -2152,9 +2158,9 @@ export function EditorHost({
     // and an in-flight resolve must not land on the new one.
     setLinkPickerField(null);
     setLinkPreviews({});
-    // The sequence map is deliberately NOT reset: it is monotonic per field
-    // name, so an in-flight resolve from the previous item can never match a
-    // later request (a reset would restart at 1 and let it through).
+    // Bump the generation (and never reset the per-field sequence): an
+    // in-flight resolve from the previous item can no longer match.
+    linkPreviewEpoch.current += 1;
     // Per-field save errors belong to the previous item too (#7842): a stale
     // summary must not bleed across items before the fresh load restores its
     // own persisted anchors. The post-notice freshness flag (#7878) resets
@@ -2269,8 +2275,16 @@ export function EditorHost({
               // Stored values always win; the flag is consumed here.
               if (createdItemIdRef.current === itemId) {
                 createdItemIdRef.current = null;
+                const childSetsForDefaults = [
+                  ...(detail.childFieldSets ?? []),
+                  ...(fields.childTables ?? []).map((table) => table?.name ?? ""),
+                ];
                 setDraft((prev) =>
-                  applyContentTypeDefaults(prev, detail.fields ?? []),
+                  applyContentTypeDefaults(
+                    prev,
+                    detail.fields ?? [],
+                    childSetsForDefaults,
+                  ),
                 );
               }
             }
@@ -3203,12 +3217,16 @@ export function EditorHost({
   function resolveLinkTarget(name: string, value: string): void {
     const seq = (linkPreviewSeq.current[name] ?? 0) + 1;
     linkPreviewSeq.current[name] = seq;
+    const epoch = linkPreviewEpoch.current;
     if ((value ?? "").trim() === "") {
       setLinkPreviews((prev) => withLinkPreview(prev, name, null));
       return;
     }
     void resolveLinkPreview(value).then((resolved) => {
-      if (linkPreviewSeq.current[name] !== seq) {
+      if (
+        linkPreviewEpoch.current !== epoch ||
+        linkPreviewSeq.current[name] !== seq
+      ) {
         return;
       }
       setLinkPreviews((prev) => withLinkPreview(prev, name, resolved));
@@ -5596,9 +5614,10 @@ export function EditorHost({
     setPendingFiles({});
     setPendingClears({});
     // A discarded link edit takes its resolved preview and open picker with
-    // it (#8204). The sequence map stays monotonic (see the item-load reset).
+    // it (#8204); the epoch bump drops any resolve still in flight.
     setLinkPickerField(null);
     setLinkPreviews({});
+    linkPreviewEpoch.current += 1;
     setDiscardEpoch((epoch) => epoch + 1);
     // A changed page-template selection is unsaved state too (#7523):
     // discarding restores the loaded template instead of keeping a
