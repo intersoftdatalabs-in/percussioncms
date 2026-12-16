@@ -32,6 +32,7 @@ export const GOOGLE_PLAN_PROVIDER_ID = "google-ai-plan"
 export const OPENCODE_GO_PROVIDER_ID = "opencode-go"
 export const SUBQ_MODEL_ID = "subq-savant-1.4-free"
 export const BEAM_FALLBACK_MODEL_ID = "beam-contributor"
+export const ICEMAN_FALLBACK_MODEL_ID = "iceman-contributor-free"
 export const PRIMARY_WORK_MODEL_ID = "muse-ember-1.1"
 export const FALLBACK_WORK_MODEL_ID = "muse-ember-1.1"
 export const DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
@@ -81,11 +82,12 @@ export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelS
 
 /**
  * Free-model fallback chain for `opencode-go` review/orchestration agents.
- * Order: SubQ Savant → Beam Contributor → Muse Ember → DeepSeek.
+ * Order: SubQ Savant → Beam Contributor → Iceman Contributor → Muse Ember → DeepSeek.
  */
 export const FREE_MODEL_FALLBACK_CHAIN: readonly FallbackModelSpec[] = [
   { providerID: OPENCODE_GO_PROVIDER_ID, id: SUBQ_MODEL_ID, variant: "high" },
   { providerID: OPENCODE_GO_PROVIDER_ID, id: BEAM_FALLBACK_MODEL_ID },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: ICEMAN_FALLBACK_MODEL_ID },
   { providerID: OPENCODE_GO_PROVIDER_ID, id: MUSE_EMBER_MODEL_ID },
   { providerID: OPENCODE_GO_PROVIDER_ID, id: DEEPSEEK_WORK_MODEL_ID, variant: "high" },
 ]

@@ -130,7 +130,7 @@ vars actually reach the plugin and the bash tool.
   `subq-savant-1.4-free` to `opencode-go/beam-contributor`; review/orchestration
   agents (`night-worker`, `triage`, `preflight`, `reconcile`, `peer-pr-review`,
   `erlang-review`, `cycle-verify`) retry down `NIGHT_FREE_MODEL_CHAIN`
-  (`subq-savant-1.4-free#high → beam-contributor → muse-ember-1.1 →
+  (`subq-savant-1.4-free#high → beam-contributor → iceman-contributor-free → muse-ember-1.1 →
   deepseek-v4.1-flash#high`; helpers `free_model_chain` / `next_free_model` /
   `free_model_config_override` in `scripts/opencode-night-issue-prs.py`,
   `FREE_MODEL_FALLBACK_CHAIN` / `isFreeModelUnavailableError` /

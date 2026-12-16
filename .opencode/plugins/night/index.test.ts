@@ -252,13 +252,14 @@ test("writeCooldownMarker and readActiveCooldown honor expiry", async () => {
   }
 })
 
-test("free-model chain order is subq -> beam-contributor -> muse-ember-1.1 -> deepseek", () => {
+test("free-model chain order is subq -> beam-contributor -> iceman-contributor-free -> muse-ember-1.1 -> deepseek", () => {
   assert.deepEqual(
     FREE_MODEL_FALLBACK_CHAIN.map((s) => s.id),
-    ["subq-savant-1.4-free", "beam-contributor", "muse-ember-1.1", "deepseek-v4.1-flash"],
+    ["subq-savant-1.4-free", "beam-contributor", "iceman-contributor-free", "muse-ember-1.1", "deepseek-v4.1-flash"],
   )
   assert.equal(nextFreeModelSpec("subq-savant-1.4-free")?.id, "beam-contributor")
-  assert.equal(nextFreeModelSpec("beam-contributor")?.id, "muse-ember-1.1")
+  assert.equal(nextFreeModelSpec("beam-contributor")?.id, "iceman-contributor-free")
+  assert.equal(nextFreeModelSpec("iceman-contributor-free")?.id, "muse-ember-1.1")
   assert.equal(nextFreeModelSpec("muse-ember-1.1")?.id, "deepseek-v4.1-flash")
   assert.equal(nextFreeModelSpec("deepseek-v4.1-flash"), undefined)
   assert.equal(nextFreeModelSpec("unknown-slug")?.id, "subq-savant-1.4-free")
