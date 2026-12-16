@@ -622,6 +622,27 @@ describe("actionDispatch", () => {
     expect(openWindow).toHaveBeenCalled();
   });
 
+  it("maps a failed template preview lookup to product copy, not a raw HTTP error", async () => {
+    const openWindow = vi.fn();
+    const fetchPreview = vi
+      .fn()
+      .mockRejectedValue(new Error("HTTP 404 Not Found"));
+    const result = await dispatchAction(
+      action({
+        name: "rffSnTitle",
+        url: "../assembler/render?sys_template=7",
+      }),
+      {
+        item: item({ id: "1-101-708" }),
+        openWindow,
+        fetchPreview,
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.PREVIEW_UNAVAILABLE);
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
   it("purge confirms then calls onPurge", async () => {
     const onPurge = vi.fn().mockResolvedValue(undefined);
     const confirm = vi.fn().mockReturnValue(true);
