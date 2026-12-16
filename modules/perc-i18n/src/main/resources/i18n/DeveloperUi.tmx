@@ -4809,5 +4809,30 @@
     <tu tuid="perc.ui.developer@Could not delete template.">
       <tuv xml:lang="en-us"><seg>Could not delete template.</seg></tuv>
     </tu>
+    <!-- #8347: display-format column properties and usage flags (parent #1690). en-us + lou. -->
+    <tu tuid="perc.ui.developer@Usage flags">
+      <tuv xml:lang="en-us"><seg>Usage flags</seg></tuv>
+    <tuv xml:lang="lou"><seg>Usage flags</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Choose where this display format is available. Usage flags are saved with the format.">
+      <tuv xml:lang="en-us"><seg>Choose where this display format is available. Usage flags are saved with the format.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Chwazi kote display format sa-a disponib. Usage flags sé sové ak format la.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Categorized">
+      <tuv xml:lang="en-us"><seg>Categorized</seg></tuv>
+    <tuv xml:lang="lou"><seg>Categorized</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Flat">
+      <tuv xml:lang="en-us"><seg>Flat</seg></tuv>
+    <tuv xml:lang="lou"><seg>Flat</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Text">
+      <tuv xml:lang="en-us"><seg>Text</seg></tuv>
+    <tuv xml:lang="lou"><seg>Text</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Number">
+      <tuv xml:lang="en-us"><seg>Number</seg></tuv>
+    <tuv xml:lang="lou"><seg>Number</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Date">
+      <tuv xml:lang="en-us"><seg>Date</seg></tuv>
+    <tuv xml:lang="lou"><seg>Date</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Image">
+      <tuv xml:lang="en-us"><seg>Image</seg></tuv>
+    <tuv xml:lang="lou"><seg>Image</seg></tuv></tu>
   </body>
 </tmx>

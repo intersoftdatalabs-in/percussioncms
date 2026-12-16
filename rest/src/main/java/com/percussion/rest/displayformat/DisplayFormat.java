@@ -17,9 +17,11 @@
 
 package com.percussion.rest.displayformat;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.percussion.rest.Guid;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import jakarta.xml.bind.annotation.XmlTransient;
 import java.util.List;
 import java.util.Objects;
 
@@ -48,6 +50,9 @@ public class DisplayFormat {
   private boolean descendingSort;
   private boolean validForViewsAndSearches;
   private boolean validForFolder;
+  private boolean validForRelatedContentPresent;
+  private boolean validForViewsAndSearchesPresent;
+  private boolean validForFolderPresent;
   private String invalidFolderFieldNames;
   private int displayId;
   private DisplayFormatPropertyList properties;
@@ -80,12 +85,18 @@ public class DisplayFormat {
     }
     copy.setName(source.getName());
     copy.setLabel(source.getLabel());
-    copy.setValidForRelatedContent(source.isValidForRelatedContent());
+    if (source.isValidForRelatedContentSpecified()) {
+      copy.setValidForRelatedContent(source.isValidForRelatedContent());
+    }
     copy.setSortedColumnNames(source.getSortedColumnNames());
     copy.setAscendingSort(source.isAscendingSort());
     copy.setDescendingSort(source.isDescendingSort());
-    copy.setValidForViewsAndSearches(source.isValidForViewsAndSearches());
-    copy.setValidForFolder(source.isValidForFolder());
+    if (source.isValidForViewsAndSearchesSpecified()) {
+      copy.setValidForViewsAndSearches(source.isValidForViewsAndSearches());
+    }
+    if (source.isValidForFolderSpecified()) {
+      copy.setValidForFolder(source.isValidForFolder());
+    }
     copy.setInvalidFolderFieldNames(source.getInvalidFolderFieldNames());
     copy.setProperties(source.getProperties());
     copy.setColumns(source.getColumns());
@@ -150,6 +161,14 @@ public class DisplayFormat {
 
   public void setValidForRelatedContent(boolean validForRelatedContent) {
     this.validForRelatedContent = validForRelatedContent;
+    this.validForRelatedContentPresent = true;
+  }
+
+  /** True when the write body explicitly carried {@code validForRelatedContent}. */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isValidForRelatedContentSpecified() {
+    return validForRelatedContentPresent;
   }
 
   public String getSortedColumnNames() {
@@ -182,6 +201,14 @@ public class DisplayFormat {
 
   public void setValidForViewsAndSearches(boolean validForViewsAndSearches) {
     this.validForViewsAndSearches = validForViewsAndSearches;
+    this.validForViewsAndSearchesPresent = true;
+  }
+
+  /** True when the write body explicitly carried {@code validForViewsAndSearches}. */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isValidForViewsAndSearchesSpecified() {
+    return validForViewsAndSearchesPresent;
   }
 
   public boolean isValidForFolder() {
@@ -190,6 +217,14 @@ public class DisplayFormat {
 
   public void setValidForFolder(boolean validForFolder) {
     this.validForFolder = validForFolder;
+    this.validForFolderPresent = true;
+  }
+
+  /** True when the write body explicitly carried {@code validForFolder}. */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isValidForFolderSpecified() {
+    return validForFolderPresent;
   }
 
   public String getInvalidFolderFieldNames() {

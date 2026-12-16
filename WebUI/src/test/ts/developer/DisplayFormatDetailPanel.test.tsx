@@ -1670,6 +1670,213 @@ describe("DisplayFormatDetailPanel", () => {
     );
   });
 
+  it("edits column displayName, renderType, width, and categorized under lock and PUTs them", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa8347fmt",
+      label: "User format",
+      columns: [
+        {
+          source: "sys_title",
+          displayName: "Title",
+          position: 0,
+          renderType: "Text",
+          width: 200,
+          categorized: false,
+        },
+      ],
+    };
+    const savedDetail = {
+      ...userDetail,
+      columns: [
+        {
+          source: "sys_title",
+          displayName: "Headline",
+          position: 0,
+          renderType: "Number",
+          width: 275,
+          categorized: true,
+        },
+      ],
+    };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    updateDisplayFormat.mockResolvedValue(savedDetail);
+    const onColumnsSaved = vi.fn();
+    render(
+      <DisplayFormatDetailPanel
+        idOrName="qa8347fmt"
+        onBack={() => undefined}
+        onColumnsSaved={onColumnsSaved}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-column-label-0")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("developer-df-column-label-0") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-df-column-render-0") as HTMLSelectElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-df-column-width-0") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-df-column-categorized-0") as HTMLSelectElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-df-column-label-0"), {
+      target: { value: "Headline" },
+    });
+    fireEvent.change(screen.getByTestId("developer-df-column-render-0"), {
+      target: { value: "Number" },
+    });
+    fireEvent.change(screen.getByTestId("developer-df-column-width-0"), {
+      target: { value: "275" },
+    });
+    fireEvent.change(screen.getByTestId("developer-df-column-categorized-0"), {
+      target: { value: "categorized" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-columns-save"));
+    await waitFor(() => {
+      expect(updateDisplayFormat).toHaveBeenCalled();
+    });
+    const [, body] = updateDisplayFormat.mock.calls[0];
+    expect(body.columns[0]).toMatchObject({
+      source: "sys_title",
+      displayName: "Headline",
+      renderType: "Number",
+      width: 275,
+      categorized: true,
+    });
+    await waitFor(() => {
+      expect(onColumnsSaved).toHaveBeenCalledWith(savedDetail);
+    });
+  });
+
+  it("shows packaged column properties read-only without inputs", async () => {
+    getDisplayFormatDetail.mockResolvedValue({
+      ...sampleDetail,
+      columns: [
+        {
+          source: "sys_title",
+          displayName: "Title",
+          position: 0,
+          renderType: "Text",
+          width: 200,
+          categorized: true,
+        },
+      ],
+    });
+    render(<DisplayFormatDetailPanel idOrName="Default" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-columns-table")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-df-column-label-0")).toBeNull();
+    expect(screen.queryByTestId("developer-df-column-render-0")).toBeNull();
+    expect(screen.queryByTestId("developer-df-column-width-0")).toBeNull();
+    expect(screen.queryByTestId("developer-df-column-categorized-0")).toBeNull();
+    const row = screen.getByTestId("developer-df-column-row-0");
+    expect(row.textContent).toContain("Title");
+    expect(row.textContent).toContain("Text");
+    expect(row.textContent).toContain("200");
+    expect(row.textContent).toContain(DEV_MSG.DF_GROUP_CATEGORIZED);
+  });
+
+  it("edits usage flags under lock, PUTs them, and ignores them on label-only save", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa8347usage",
+      label: "Usage format",
+      validForFolder: true,
+      validForViewsAndSearches: true,
+      validForRelatedContent: false,
+    };
+    const savedUsage = {
+      ...userDetail,
+      validForFolder: false,
+      validForViewsAndSearches: false,
+      validForRelatedContent: true,
+    };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    saveDisplayFormat.mockResolvedValue(savedUsage);
+    const onSaved = vi.fn();
+    render(
+      <DisplayFormatDetailPanel
+        idOrName="qa8347usage"
+        onBack={() => undefined}
+        onSaved={onSaved}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-usage-folder")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("developer-df-usage-folder") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-df-usage-related") as HTMLInputElement).checked,
+    ).toBe(false);
+
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-df-usage-folder"));
+    fireEvent.click(screen.getByTestId("developer-df-usage-views"));
+    fireEvent.click(screen.getByTestId("developer-df-usage-related"));
+    fireEvent.click(screen.getByTestId("developer-df-lock-save"));
+    await waitFor(() => {
+      expect(saveDisplayFormat).toHaveBeenCalled();
+    });
+    expect(saveDisplayFormat).toHaveBeenCalledWith(
+      "qa8347usage",
+      expect.objectContaining({
+        validForFolder: false,
+        validForViewsAndSearches: false,
+        validForRelatedContent: true,
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-df-usage-related") as HTMLInputElement).checked,
+      ).toBe(true);
+    });
+  });
+
+  it("does not send usage flags on a label-only save", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa8347label",
+      label: "Old label",
+      validForFolder: true,
+      validForViewsAndSearches: true,
+      validForRelatedContent: false,
+    };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    saveDisplayFormat.mockResolvedValue({ ...userDetail, label: "New label" });
+    render(<DisplayFormatDetailPanel idOrName="qa8347label" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-df-label"), {
+      target: { value: "New label" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-save"));
+    await waitFor(() => {
+      expect(saveDisplayFormat).toHaveBeenCalled();
+    });
+    const [, body] = saveDisplayFormat.mock.calls[0];
+    expect(body.label).toBe("New label");
+    expect("validForFolder" in body).toBe(false);
+    expect("validForViewsAndSearches" in body).toBe(false);
+    expect("validForRelatedContent" in body).toBe(false);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-editor-notice")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-df-lock-edit") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
   it("releases lock and offers Retry on 409 conflict", async () => {
     getDisplayFormatDetail.mockResolvedValue({
       name: "User_Format",

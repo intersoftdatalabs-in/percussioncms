@@ -28,7 +28,10 @@ import {
   isPackagedDisplayFormat,
   isValidColumnSource,
   moveDisplayFormatColumn,
+  normalizeColumnRenderType,
+  parseColumnWidth,
   removeDisplayFormatColumn,
+  updateDisplayFormatColumn,
 } from "../../../main/ts/developer/displayFormatColumns";
 
 const title: DisplayFormatColumn = {
@@ -139,5 +142,60 @@ describe("default sort column and direction", () => {
     expect(columnsOrderEqual(two, desc)).toBe(true);
     expect(columnsEditEqual(two, desc)).toBe(false);
     expect(columnsEditEqual(two, addDisplayFormatColumn([title], "sys_workflow"))).toBe(true);
+  });
+});
+
+describe("editable column properties (#8347)", () => {
+  it("normalizes render types to canonical wire values", () => {
+    expect(normalizeColumnRenderType("text")).toBe("Text");
+    expect(normalizeColumnRenderType("NUMBER")).toBe("Number");
+    expect(normalizeColumnRenderType("date")).toBe("Date");
+    expect(normalizeColumnRenderType("Image")).toBe("Image");
+    expect(normalizeColumnRenderType("unknown")).toBe("Text");
+    expect(normalizeColumnRenderType(undefined)).toBe("Text");
+  });
+
+  it("parses widths as positive integers or 0 when unset", () => {
+    expect(parseColumnWidth("220")).toBe(220);
+    expect(parseColumnWidth(" 80 ")).toBe(80);
+    expect(parseColumnWidth("0")).toBe(0);
+    expect(parseColumnWidth("-5")).toBe(0);
+    expect(parseColumnWidth("")).toBe(0);
+    expect(parseColumnWidth("abc")).toBe(0);
+    expect(parseColumnWidth(null)).toBe(0);
+  });
+
+  it("updates one column's editable properties without mutating others", () => {
+    const two = addDisplayFormatColumn([title], "sys_workflow");
+    const next = updateDisplayFormatColumn(two, 0, {
+      displayName: "Headline",
+      renderType: "Number",
+      width: 180,
+      categorized: true,
+    });
+    expect(next[0]).toMatchObject({
+      displayName: "Headline",
+      renderType: "Number",
+      width: 180,
+      categorized: true,
+    });
+    expect(next[1]).toEqual(two[1]);
+    expect(updateDisplayFormatColumn(two, 9, { displayName: "x" })).toEqual(two);
+  });
+
+  it("treats property changes as column edits but ignores equivalent render casing", () => {
+    const base: DisplayFormatColumn = {
+      source: "sys_title",
+      displayName: "Title",
+      position: 0,
+      renderType: "Text",
+      width: 0,
+      categorized: false,
+    };
+    expect(columnsEditEqual([base], [{ ...base, renderType: "text" }])).toBe(true);
+    expect(columnsEditEqual([base], [{ ...base, displayName: "Headline" }])).toBe(false);
+    expect(columnsEditEqual([base], [{ ...base, renderType: "Number" }])).toBe(false);
+    expect(columnsEditEqual([base], [{ ...base, width: 200 }])).toBe(false);
+    expect(columnsEditEqual([base], [{ ...base, categorized: true }])).toBe(false);
   });
 });
