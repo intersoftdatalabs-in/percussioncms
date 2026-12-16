@@ -1322,45 +1322,83 @@ def test_build_env_sets_google_plan_primary_and_muse_fallback(tmp_path, monkeypa
     monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
     monkeypatch.delenv("NIGHT_WORK_MODEL_ID", raising=False)
     monkeypatch.delenv("NIGHT_GOOGLE_PLAN_FALLBACK", raising=False)
+    monkeypatch.delenv("NIGHT_SUBQ_FALLBACK", raising=False)
 
     wt = tmp_path / "wt"
     args = mod.parse_args([])
     normal = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=False)
     assert normal["NIGHT_GOOGLE_PLAN_FALLBACK"] == "0"
-    assert normal["NIGHT_WORK_MODEL_ID"] == "subq-savant-1.4-free"
+    assert normal["NIGHT_SUBQ_FALLBACK"] == "0"
+    assert normal["NIGHT_WORK_MODEL_ID"] == "muse-ember-1.1"
     assert "agents" not in json.loads(normal["OPENCODE_CONFIG_CONTENT"])
 
     fallback = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=True)
     assert fallback["NIGHT_GOOGLE_PLAN_FALLBACK"] == "1"
-    assert fallback["NIGHT_WORK_MODEL_ID"] == "subq-savant-1.4-free"
+    assert fallback["NIGHT_WORK_MODEL_ID"] == "muse-ember-1.1"
     cfg = json.loads(fallback["OPENCODE_CONFIG_CONTENT"])
     assert cfg["compaction"]["background"] is True
     assert cfg["agents"]["work"]["model"]["providerID"] == "opencode-go"
-    assert cfg["agents"]["work"]["model"]["model"] == "subq-savant-1.4-free"
+    assert cfg["agents"]["work"]["model"]["model"] == "muse-ember-1.1"
     assert cfg["agents"]["work-deepseek"]["model"]["providerID"] == "opencode-go"
     assert cfg["agents"]["work-deepseek"]["model"]["model"] == "deepseek-v4.1-flash"
     assert cfg["agents"]["work-deepseek"]["model"]["variant"] == "high"
-    assert cfg["agents"]["triage"]["model"]["model"] == "subq-savant-1.4-free"
+    assert cfg["agents"]["triage"]["model"]["model"] == "beam-contributor"
 
 
 def test_free_model_chain_helpers():
     mod = _load_module()
     assert mod.FREE_MODEL_CHAIN_IDS == [
         "subq-savant-1.4-free",
+        "beam-contributor",
         "muse-ember-1.1",
         "deepseek-v4.1-flash",
     ]
-    assert mod.next_free_model("subq-savant-1.4-free") == "muse-ember-1.1"
+    assert mod.next_free_model("subq-savant-1.4-free") == "beam-contributor"
+    assert mod.next_free_model("beam-contributor") == "muse-ember-1.1"
     assert mod.next_free_model("muse-ember-1.1") == "deepseek-v4.1-flash"
     assert mod.next_free_model("deepseek-v4.1-flash") is None
     assert mod.next_free_model("unknown-slug") == "subq-savant-1.4-free"
     assert mod.free_model_chain({"NIGHT_FREE_MODEL_CHAIN": "a,b"}) == ["a", "b"]
+    assert "night-worker" in mod.FREE_MODEL_CHAIN_AGENTS
     override = mod.free_model_config_override("subq-savant-1.4-free")
     assert set(override) == set(mod.FREE_MODEL_CHAIN_AGENTS)
     assert override["erlang-review"]["model"]["model"] == "subq-savant-1.4-free"
     assert override["erlang-review"]["model"]["variant"] == "high"
+    beam = mod.free_model_config_override("beam-contributor")
+    assert "variant" not in beam["triage"]["model"]
     ember = mod.free_model_config_override("muse-ember-1.1")
     assert "variant" not in ember["triage"]["model"]
+
+
+def test_build_env_subq_fallback_injects_beam_contributor(tmp_path, monkeypatch):
+    mod = _load_module()
+    monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
+    monkeypatch.delenv("NIGHT_SUBQ_FALLBACK", raising=False)
+
+    wt = tmp_path / "wt"
+    args = mod.parse_args([])
+    env = mod.build_env(
+        args,
+        wt,
+        "main",
+        wt / "scratch" / "night-report.md",
+        fallback_subq_to_beam=True,
+    )
+    assert env["NIGHT_SUBQ_FALLBACK"] == "1"
+    cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    for agent in ("night-worker", "preflight", "reconcile", "triage", "peer-pr-review", "erlang-review", "cycle-verify"):
+        assert cfg["agents"][agent]["model"] == {"providerID": "opencode-go", "model": "beam-contributor"}
+
+
+def test_subq_quota_cooldown_active(tmp_path):
+    mod = _load_module()
+    wt = tmp_path / "wt"
+    assert mod.subq_quota_cooldown_active(wt, now_ms=1000) is False
+    marker = mod.subq_quota_marker_path(wt)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"cooldown_until": 5000}), encoding="utf-8")
+    assert mod.subq_quota_cooldown_active(wt, now_ms=4000) is True
+    assert mod.subq_quota_cooldown_active(wt, now_ms=5000) is False
 
 
 def test_build_env_sets_free_model_chain(tmp_path, monkeypatch):
@@ -1381,7 +1419,7 @@ def test_build_env_fallback_merges_caller_opencode_config_content(tmp_path, monk
     env = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=True)
     cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
     assert cfg["compaction"]["background"] is False
-    assert cfg["agents"]["work"]["model"]["model"] == "subq-savant-1.4-free"
+    assert cfg["agents"]["work"]["model"]["model"] == "muse-ember-1.1"
 
 
 def test_main_retries_once_on_mid_run_google_quota_exhaustion(tmp_path, monkeypatch):
@@ -1415,10 +1453,47 @@ def test_main_retries_once_on_mid_run_google_quota_exhaustion(tmp_path, monkeypa
     assert rc == 0
     assert len(invocations) == 2
     assert invocations[0]["NIGHT_GOOGLE_PLAN_FALLBACK"] == "0"
-    assert invocations[0]["NIGHT_WORK_MODEL_ID"] == "subq-savant-1.4-free"
+    assert invocations[0]["NIGHT_WORK_MODEL_ID"] == "muse-ember-1.1"
     assert invocations[1]["NIGHT_GOOGLE_PLAN_FALLBACK"] == "1"
-    assert invocations[1]["NIGHT_WORK_MODEL_ID"] == "subq-savant-1.4-free"
-    assert json.loads(invocations[1]["OPENCODE_CONFIG_CONTENT"])["agents"]["work"]["model"]["model"] == "subq-savant-1.4-free"
+    assert invocations[1]["NIGHT_WORK_MODEL_ID"] == "muse-ember-1.1"
+    assert json.loads(invocations[1]["OPENCODE_CONFIG_CONTENT"])["agents"]["work"]["model"]["model"] == "muse-ember-1.1"
+
+
+def test_main_retries_once_on_mid_run_subq_exhaustion(tmp_path, monkeypatch):
+    mod = _load_module()
+    seed = _seed_repo(tmp_path)
+    wt = tmp_path / "wt"
+    mod.ensure_worktree(wt, "main", seed, sync_from_local=True)
+
+    monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
+    monkeypatch.delenv("NIGHT_WORK_MODEL_ID", raising=False)
+    monkeypatch.delenv("NIGHT_SUBQ_FALLBACK", raising=False)
+
+    invocations: list[dict[str, str]] = []
+
+    def fake_run_opencode(cmd, *, cwd, env, timeout_secs):
+        invocations.append(dict(env))
+        if len(invocations) == 1:
+            marker = mod.subq_quota_marker_path(wt)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(json.dumps({"cooldown_until": 9_999_999_999_999}), encoding="utf-8")
+            return 1
+        return 0
+
+    monkeypatch.setattr(mod, "_run_opencode_with_timeout", fake_run_opencode)
+    rc = mod.main([
+        "--worktree", str(wt),
+        "--no-worktree-create",
+        "--no-cleanup",
+        "--no-m2-isolate",
+    ])
+    assert rc == 0
+    assert len(invocations) == 2
+    assert invocations[0]["NIGHT_SUBQ_FALLBACK"] == "0"
+    assert invocations[1]["NIGHT_SUBQ_FALLBACK"] == "1"
+    cfg = json.loads(invocations[1]["OPENCODE_CONFIG_CONTENT"])
+    assert cfg["agents"]["night-worker"]["model"]["model"] == "beam-contributor"
+    assert cfg["agents"]["triage"]["model"]["model"] == "beam-contributor"
 
 
 def test_cycle_timeout_secs_parsing(monkeypatch):

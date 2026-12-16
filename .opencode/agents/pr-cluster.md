@@ -1,7 +1,7 @@
 ---
 description: PR cluster — absorb same-file thrash PRs into one union branch when many owned open PRs share hot paths (sitemanage-beans.xml, paths.ts, package.json, etc.). B1/B2/B3 build gate on the union tip before open. Writes scratch/pr-cluster.json.
 mode: subagent
-model: opencode-go/subq-savant-1.4-free#high
+model: opencode-go/muse-ember-1.1
 ---
 
 You are the **pr-cluster sub-agent** for the opencode night-issue-prs

@@ -30,17 +30,25 @@ const PLUGIN_ID = "intersoft.percussioncms.night"
 
 export const GOOGLE_PLAN_PROVIDER_ID = "google-ai-plan"
 export const OPENCODE_GO_PROVIDER_ID = "opencode-go"
-export const PRIMARY_WORK_MODEL_ID = "subq-savant-1.4-free"
-export const FALLBACK_WORK_MODEL_ID = "subq-savant-1.4-free"
+export const SUBQ_MODEL_ID = "subq-savant-1.4-free"
+export const BEAM_FALLBACK_MODEL_ID = "beam-contributor"
+export const PRIMARY_WORK_MODEL_ID = "muse-ember-1.1"
+export const FALLBACK_WORK_MODEL_ID = "muse-ember-1.1"
 export const DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
 export const MUSE_EMBER_MODEL_ID = "muse-ember-1.1"
 export const QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
+export const SUBQ_QUOTA_MARKER_FILENAME = "subq-savant-quota.json"
 export const DEFAULT_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000
 
 export interface FallbackModelSpec {
   readonly providerID: string
   readonly id: string
   readonly variant?: string
+}
+
+export const BEAM_FALLBACK_MODEL: FallbackModelSpec = {
+  providerID: OPENCODE_GO_PROVIDER_ID,
+  id: BEAM_FALLBACK_MODEL_ID,
 }
 
 export interface QuotaMarker {
@@ -61,33 +69,29 @@ export interface QuotaMarker {
  * retired 2026-12-16).
  */
 export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelSpec>> = {
-  work: { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
-  "work-deepseek": { providerID: "opencode-go", id: DEEPSEEK_WORK_MODEL_ID, variant: "high" },
-  "security-audit": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
-  "pr-follow-up": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
-  "pr-cluster": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
-  "erlang-fix": { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
-  triage: { providerID: "opencode-go", id: FALLBACK_WORK_MODEL_ID, variant: "high" },
+  work: { providerID: OPENCODE_GO_PROVIDER_ID, id: FALLBACK_WORK_MODEL_ID },
+  "work-deepseek": { providerID: OPENCODE_GO_PROVIDER_ID, id: DEEPSEEK_WORK_MODEL_ID, variant: "high" },
+  "security-audit": { providerID: OPENCODE_GO_PROVIDER_ID, id: FALLBACK_WORK_MODEL_ID },
+  "pr-follow-up": { providerID: OPENCODE_GO_PROVIDER_ID, id: FALLBACK_WORK_MODEL_ID },
+  "pr-cluster": { providerID: OPENCODE_GO_PROVIDER_ID, id: FALLBACK_WORK_MODEL_ID },
+  "erlang-fix": { providerID: OPENCODE_GO_PROVIDER_ID, id: FALLBACK_WORK_MODEL_ID },
+  triage: { providerID: OPENCODE_GO_PROVIDER_ID, id: BEAM_FALLBACK_MODEL_ID },
 }
 
 /**
- * Free-model fallback chain for `opencode-go` review/orchestration agents
- * (operator direction 2026-12-16 — a single unavailable model must not block
- * the cycle). Order: SubQ Savant → Muse Ember → DeepSeek.
- *
- * Verified 2026-12-16: `muse-ember-1.1-free` is retired ("Model unavailable")
- * and `muse-spark-1.3-contributor` is deprecated in favor of `muse-ember-1.1`;
- * SubQ Savant, Muse Ember 1.1, and DeepSeek V4.1 Flash all dispatch.
- * SubQ and DeepSeek carry `high` variant; Muse Ember runs without one.
+ * Free-model fallback chain for `opencode-go` review/orchestration agents.
+ * Order: SubQ Savant → Beam Contributor → Muse Ember → DeepSeek.
  */
 export const FREE_MODEL_FALLBACK_CHAIN: readonly FallbackModelSpec[] = [
-  { providerID: OPENCODE_GO_PROVIDER_ID, id: FALLBACK_WORK_MODEL_ID, variant: "high" },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: SUBQ_MODEL_ID, variant: "high" },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: BEAM_FALLBACK_MODEL_ID },
   { providerID: OPENCODE_GO_PROVIDER_ID, id: MUSE_EMBER_MODEL_ID },
   { providerID: OPENCODE_GO_PROVIDER_ID, id: DEEPSEEK_WORK_MODEL_ID, variant: "high" },
 ]
 
-/** Sub-agents whose primary model is a chain entry (orchestration/verify/review). */
+/** Sub-agents whose primary model is a chain entry (host/orchestration/verify/review). */
 export const FREE_MODEL_CHAIN_AGENTS: readonly string[] = [
+  "night-worker",
   "triage",
   "preflight",
   "reconcile",
@@ -96,10 +100,19 @@ export const FREE_MODEL_CHAIN_AGENTS: readonly string[] = [
   "cycle-verify",
 ]
 
+export const ALL_NIGHT_AGENTS: readonly string[] = [
+  ...FREE_MODEL_CHAIN_AGENTS,
+  "work",
+  "work-deepseek",
+  "security-audit",
+  "pr-follow-up",
+  "pr-cluster",
+  "erlang-fix",
+]
+
 const DEFAULT_FALLBACK_MODEL: FallbackModelSpec = {
-  providerID: "opencode-go",
+  providerID: OPENCODE_GO_PROVIDER_ID,
   id: FALLBACK_WORK_MODEL_ID,
-  variant: "high",
 }
 
 const EXPLICIT_QUOTA_EXHAUSTED_RE =
@@ -121,12 +134,23 @@ export function quotaMarkerPath(worktreePath = process.env.NIGHT_WORKTREE_PATH |
   return join(worktreePath, "scratch", QUOTA_MARKER_FILENAME)
 }
 
-export function resolveCooldownMs(env: Record<string, string | undefined> = process.env): number {
-  const raw = env.NIGHT_GOOGLE_QUOTA_COOLDOWN_SECS
+export function subqQuotaMarkerPath(worktreePath = process.env.NIGHT_WORKTREE_PATH || defaultWorktreePath()): string {
+  return join(worktreePath, "scratch", SUBQ_QUOTA_MARKER_FILENAME)
+}
+
+function parseCooldownEnv(raw: string | undefined): number {
   if (!raw) return DEFAULT_QUOTA_COOLDOWN_MS
   const parsed = Number(raw)
   if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_QUOTA_COOLDOWN_MS
   return Math.floor(parsed * 1000)
+}
+
+export function resolveCooldownMs(env: Record<string, string | undefined> = process.env): number {
+  return parseCooldownEnv(env.NIGHT_GOOGLE_QUOTA_COOLDOWN_SECS)
+}
+
+export function resolveSubqCooldownMs(env: Record<string, string | undefined> = process.env): number {
+  return parseCooldownEnv(env.NIGHT_SUBQ_QUOTA_COOLDOWN_SECS)
 }
 
 function detectNightSession(): boolean {
@@ -140,6 +164,7 @@ function detectNightSession(): boolean {
 export function applyNightDefaults(
   env: Record<string, string | undefined>,
   fallbackActive = false,
+  subqFallbackActive = false,
 ): void {
   if (!env.NIGHT_WORKTREE_PATH) env.NIGHT_WORKTREE_PATH = defaultWorktreePath()
   if (!env.NIGHT_BASE_BRANCH) env.NIGHT_BASE_BRANCH = "main"
@@ -154,6 +179,11 @@ export function applyNightDefaults(
   } else {
     if (!("NIGHT_GOOGLE_PLAN_FALLBACK" in env)) env.NIGHT_GOOGLE_PLAN_FALLBACK = "0"
     if (!env.NIGHT_WORK_MODEL_ID) env.NIGHT_WORK_MODEL_ID = PRIMARY_WORK_MODEL_ID
+  }
+  if (subqFallbackActive) {
+    env.NIGHT_SUBQ_FALLBACK = "1"
+  } else if (!("NIGHT_SUBQ_FALLBACK" in env)) {
+    env.NIGHT_SUBQ_FALLBACK = "0"
   }
 }
 
@@ -249,6 +279,28 @@ export function isGoogleQuotaExhaustedError(
   return false
 }
 
+export function isSubqFallbackError(
+  error: QuotaErrorInput,
+  responseBody?: string,
+  attempt?: number,
+): boolean {
+  const combined = [error.type ?? "", error.message ?? "", error.response?.body ?? "", responseBody ?? ""].join("\n")
+
+  if (EXPLICIT_QUOTA_EXHAUSTED_RE.test(combined) || FREE_MODEL_UNAVAILABLE_RE.test(combined)) {
+    return error.status === undefined || error.status >= 400
+  }
+
+  if ((error.status === 429 || error.status === 503) && attempt !== undefined && attempt >= 2) {
+    return true
+  }
+
+  if (RATE_LIMIT_TEXT_RE.test(combined) && attempt !== undefined && attempt >= 2) {
+    return true
+  }
+
+  return false
+}
+
 export async function readActiveCooldown(
   markerPath: string,
   nowMs = Date.now(),
@@ -270,14 +322,16 @@ export async function writeCooldownMarker(
   reason: string,
   nowMs = Date.now(),
   cooldownMs = resolveCooldownMs(),
+  provider = GOOGLE_PLAN_PROVIDER_ID,
+  fallbackWorkModel = FALLBACK_WORK_MODEL_ID,
 ): Promise<QuotaMarker | undefined> {
   const marker: QuotaMarker = {
-    provider: GOOGLE_PLAN_PROVIDER_ID,
+    provider,
     exhausted_at: nowMs,
     cooldown_until: nowMs + cooldownMs,
     reason,
-    fallback_provider: "opencode-go",
-    fallback_work_model: FALLBACK_WORK_MODEL_ID,
+    fallback_provider: OPENCODE_GO_PROVIDER_ID,
+    fallback_work_model: fallbackWorkModel,
   }
   try {
     await mkdir(dirname(markerPath), { recursive: true })
@@ -350,6 +404,31 @@ export function applyFreeModelFallback(
   return updated
 }
 
+/**
+ * Rewrite any night agent currently on `opencode-go/subq-savant-1.4-free` onto
+ * `opencode-go/beam-contributor` across all phases.
+ */
+export function applySubqFallbacks(
+  editor: AgentLikeEditor,
+  parseRef: (ref: string) => unknown = (ref) => Model.Ref.parse(ref),
+): string[] {
+  const updated: string[] = []
+  const beamRef = parseRef(formatModelRefString(BEAM_FALLBACK_MODEL))
+  for (const agentId of ALL_NIGHT_AGENTS) {
+    const existing = editor.get(agentId)
+    if (!existing) continue
+    const currentModel = existing.model as { providerID?: string; id?: string } | undefined
+    if (currentModel?.providerID !== OPENCODE_GO_PROVIDER_ID || currentModel?.id !== SUBQ_MODEL_ID) {
+      continue
+    }
+    editor.update(agentId, (agent) => {
+      agent.model = beamRef
+    })
+    updated.push(agentId)
+  }
+  return updated
+}
+
 export function shouldPreemptivelyFallbackFromCatalog(
   models: ReadonlyArray<{ readonly providerID: string; readonly id: string; readonly enabled?: boolean }>,
 ): boolean {
@@ -363,8 +442,27 @@ export function shouldPreemptivelyFallbackFromCatalog(
 
   return models.some(
     (m) =>
-      m.providerID === "opencode-go" &&
+      m.providerID === OPENCODE_GO_PROVIDER_ID &&
       m.id === FALLBACK_WORK_MODEL_ID &&
+      m.enabled !== false,
+  )
+}
+
+export function shouldPreemptivelyFallbackSubqFromCatalog(
+  models: ReadonlyArray<{ readonly providerID: string; readonly id: string; readonly enabled?: boolean }>,
+): boolean {
+  const hasSubq = models.some(
+    (m) =>
+      m.providerID === OPENCODE_GO_PROVIDER_ID &&
+      m.id === SUBQ_MODEL_ID &&
+      m.enabled !== false,
+  )
+  if (hasSubq) return false
+
+  return models.some(
+    (m) =>
+      m.providerID === OPENCODE_GO_PROVIDER_ID &&
+      m.id === BEAM_FALLBACK_MODEL_ID &&
       m.enabled !== false,
   )
 }
@@ -430,30 +528,49 @@ async function resolveInitialFallbackState(
   ctx: Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0],
   isNight: boolean,
   markerPath: string,
+  catalogCheck: (
+    models: ReadonlyArray<{ readonly providerID: string; readonly id: string; readonly enabled?: boolean }>,
+  ) => boolean,
 ): Promise<boolean> {
   if (!isNight) return false
   const activeCooldown = await readActiveCooldown(markerPath)
   if (activeCooldown) return true
   try {
     const catalog = await ctx.model.list()
-    return shouldPreemptivelyFallbackFromCatalog(catalog.data)
+    return catalogCheck(catalog.data)
   } catch {
     return false
   }
 }
 
+interface FallbackControllerOptions {
+  readonly markerPath: string
+  readonly initialActive: boolean
+  readonly storageKey: string
+  readonly provider: string
+  readonly fallbackWorkModel: string
+  readonly cooldownMs: number
+  readonly getFallbackSpec: (agentId: string) => FallbackModelSpec
+}
+
 function createFallbackController(
   ctx: Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0],
-  markerPath: string,
-  initialActive: boolean,
+  options: FallbackControllerOptions,
 ): FallbackController {
-  let fallbackActive = initialActive
+  let fallbackActive = options.initialActive
   let activating: Promise<void> | undefined
 
   const triggerReloadAndMarker = async (reason: string): Promise<void> => {
-    await writeCooldownMarker(markerPath, reason)
+    await writeCooldownMarker(
+      options.markerPath,
+      reason,
+      Date.now(),
+      options.cooldownMs,
+      options.provider,
+      options.fallbackWorkModel,
+    )
     try {
-      await ctx.storage.set("google-ai-plan-quota", {
+      await ctx.storage.set(options.storageKey, {
         exhausted_at: Date.now(),
         reason,
       })
@@ -473,7 +590,7 @@ function createFallbackController(
         })
         await activating
       }
-      const fallback = fallbackSpecForAgent(agentId)
+      const fallback = options.getFallbackSpec(agentId)
       try {
         await ctx.session.switchModel({
           sessionID,
@@ -491,7 +608,7 @@ function createFallbackController(
 }
 
 function isWatchedAgent(isNight: boolean, agentId: string): boolean {
-  return isNight || agentId in GOOGLE_PLAN_FALLBACK_MODELS
+  return isNight || agentId in GOOGLE_PLAN_FALLBACK_MODELS || ALL_NIGHT_AGENTS.includes(agentId)
 }
 
 async function readResponseBodySafe(response: Response): Promise<string> {
@@ -533,7 +650,7 @@ async function registerQuotaHooks(
         `retry_${event.error.status ?? event.error.type}`,
       )
       // Stop burning retry delays against an exhausted provider so the host
-      // or launcher can immediately re-dispatch on SubQ Savant 1.4 Free.
+      // or launcher can immediately re-dispatch on the fallback model.
       event.decision = { retry: false }
     },
     { providerID: GOOGLE_PLAN_PROVIDER_ID },
@@ -548,12 +665,63 @@ async function registerQuotaHooks(
   })
 }
 
+async function registerSubqFallbackHooks(
+  ctx: Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0],
+  isNight: boolean,
+  subqController: FallbackController,
+): Promise<void> {
+  await ctx.session.hook(
+    "http.response",
+    async (event) => {
+      if (!isWatchedAgent(isNight, event.agent)) return
+      if (event.model?.id !== SUBQ_MODEL_ID) return
+      const status = event.response.status
+      if (status !== 429 && status !== 403 && status !== 404 && status !== 503) return
+      const bodyText = await readResponseBodySafe(event.response)
+      if (isSubqFallbackError({ status }, bodyText)) {
+        await subqController.activate(event.sessionID, event.agent, `http_${status}`)
+      }
+    },
+    { providerID: OPENCODE_GO_PROVIDER_ID },
+  )
+
+  await ctx.session.hook(
+    "retry",
+    async (event) => {
+      if (!isWatchedAgent(isNight, event.agent)) return
+      if (event.model?.id !== SUBQ_MODEL_ID) return
+      if (!subqController.isActive() && !isSubqFallbackError(event.error, undefined, event.attempt)) {
+        return
+      }
+      await subqController.activate(
+        event.sessionID,
+        event.agent,
+        `retry_${event.error.status ?? event.error.type}`,
+      )
+      event.decision = { retry: false }
+    },
+    { providerID: OPENCODE_GO_PROVIDER_ID },
+  )
+
+  await ctx.session.hook("context", (event) => {
+    if (!subqController.isActive()) return
+    if (event.model.providerID !== OPENCODE_GO_PROVIDER_ID || event.model.id !== BEAM_FALLBACK_MODEL_ID) {
+      return
+    }
+    event.system.push({
+      type: "text",
+      text: `Runtime notice: subq-savant-1.4-free fallback is active; this session is running on ${event.model.providerID}/${event.model.id}.`,
+    })
+  })
+}
+
 async function registerNightSafetyHooks(
   ctx: Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0],
   controller: FallbackController,
+  subqController: FallbackController,
 ): Promise<void> {
   await ctx.shell.hook("create.before", (event) => {
-    applyNightDefaults(event.env, controller.isActive())
+    applyNightDefaults(event.env, controller.isActive(), subqController.isActive())
   })
 
   await ctx.permission.hook("evaluate", (event) => {
@@ -572,22 +740,55 @@ export default Plugin.define({
   async setup(ctx) {
     const isNight = detectNightSession()
     const markerPath = quotaMarkerPath()
-    const initialFallback = await resolveInitialFallbackState(ctx, isNight, markerPath)
-    const controller = createFallbackController(ctx, markerPath, initialFallback)
+    const subqMarkerPath = subqQuotaMarkerPath()
+    const initialFallback = await resolveInitialFallbackState(
+      ctx,
+      isNight,
+      markerPath,
+      shouldPreemptivelyFallbackFromCatalog,
+    )
+    const initialSubqFallback = await resolveInitialFallbackState(
+      ctx,
+      isNight,
+      subqMarkerPath,
+      shouldPreemptivelyFallbackSubqFromCatalog,
+    )
+    const controller = createFallbackController(ctx, {
+      markerPath,
+      initialActive: initialFallback,
+      storageKey: "google-ai-plan-quota",
+      provider: GOOGLE_PLAN_PROVIDER_ID,
+      fallbackWorkModel: FALLBACK_WORK_MODEL_ID,
+      cooldownMs: resolveCooldownMs(),
+      getFallbackSpec: fallbackSpecForAgent,
+    })
+    const subqController = createFallbackController(ctx, {
+      markerPath: subqMarkerPath,
+      initialActive: initialSubqFallback,
+      storageKey: "subq-savant-quota",
+      provider: OPENCODE_GO_PROVIDER_ID,
+      fallbackWorkModel: BEAM_FALLBACK_MODEL_ID,
+      cooldownMs: resolveSubqCooldownMs(),
+      getFallbackSpec: () => BEAM_FALLBACK_MODEL,
+    })
 
     await ctx.agent.transform((editor) => {
       if (controller.isActive()) {
         applyGooglePlanFallbacks(editor)
       }
+      if (subqController.isActive()) {
+        applySubqFallbacks(editor)
+      }
     })
 
-    if (initialFallback) {
+    if (initialFallback || initialSubqFallback) {
       await ctx.agent.reload()
     }
 
     await registerQuotaHooks(ctx, isNight, controller)
+    await registerSubqFallbackHooks(ctx, isNight, subqController)
     if (isNight) {
-      await registerNightSafetyHooks(ctx, controller)
+      await registerNightSafetyHooks(ctx, controller, subqController)
     }
   },
 })

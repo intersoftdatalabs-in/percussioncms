@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Low-water-mark OpenSpec backlog refill runner via `agy`."""
+"""Low-water-mark OpenSpec backlog refill runner via `agy` (with `codex` fallback)."""
 
 from __future__ import annotations
 
@@ -34,6 +34,9 @@ DEFAULT_MAX_ISSUES = 18
 DEFAULT_COOLDOWN_SECS = 21600
 DEFAULT_MODEL = "gemini-pro-orchestrator-neon"
 DEFAULT_EFFORT = ""
+DEFAULT_CODEX_MODEL = ""
+DEFAULT_CODEX_REASONING_EFFORT = "medium"
+DEFAULT_CODEX_SANDBOX = "danger-full-access"
 DEFAULT_TIMEOUT_SECS = 1800
 DEFAULT_PRINT_TIMEOUT = "25m"
 DEFAULT_EXPECTED_GH_ACCOUNT = "natechadwick-intsof"
@@ -150,11 +153,19 @@ def build_refill_prompt(
     deficit: int,
     epics: list[dict[str, Any]],
     actionable_count: int,
+    *,
+    runner: str = "agy",
 ) -> str:
-    """Build the self-contained OpenSpec backlog refill prompt for `agy`."""
+    """Build the self-contained OpenSpec backlog refill prompt."""
     epic_lines = "\n".join(
         f"- #{e['number']}: {e.get('title', '')}" for e in epics[:20]
     ) or "- (none listed — audit specs/*/tasks.md and docs/ai-generated/tasks/#000-unified-ui-plan/)"
+
+    footer = (
+        "`> Co-Authored by Codex CLI with agent night-backlog-refill.`"
+        if runner == "codex"
+        else "`> Co-Authored by Antigravity CLI using Gemini 4 Neon (Medium) with agent Antigravity.`"
+    )
 
     return (
         f"You are running an automated OpenSpec backlog refill for `{repo}`.\n"
@@ -176,9 +187,25 @@ def build_refill_prompt(
         f"5. File up to {deficit} FAT GitHub issues via `gh issue create --repo {repo}` "
         "(`--milestone 8.2`, unassigned, unblocked, `p2`, labeled `backlog-refill`), citing `Parent: #<epic>`, "
         "exact `file:line` scope, acceptance criteria, verification commands, and ending with:\n"
-        "`> Co-Authored by Antigravity CLI using Gemini 4 Neon (Medium) with agent Antigravity.`\n"
+        f"{footer}\n"
         "6. If zero genuine gaps remain, print `backlog_exhausted` instead of inventing filler.\n"
     )
+
+
+def build_codex_command(
+    prompt: str,
+    model: str = DEFAULT_CODEX_MODEL,
+    reasoning_effort: str = DEFAULT_CODEX_REASONING_EFFORT,
+    sandbox: str = DEFAULT_CODEX_SANDBOX,
+) -> list[str]:
+    """Construct the non-interactive `codex exec` fallback invocation."""
+    cmd = ["codex", "exec", "--sandbox", sandbox]
+    if model:
+        cmd.extend(["--model", model])
+    if reasoning_effort:
+        cmd.extend(["-c", f"model_reasoning_effort={reasoning_effort}"])
+    cmd.append(prompt)
+    return cmd
 
 
 def build_agy_command(
@@ -232,6 +259,37 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _run_cli_subprocess(
+    cmd: list[str],
+    run_cwd: Path,
+    t_secs: int,
+    lf: Path,
+    *,
+    label: str,
+    deficit: int,
+    now_fn: Callable[[], float],
+) -> int:
+    with lf.open("a", encoding="utf-8") as fh:
+        fh.write(f"\n=== night-backlog-refill ({label}) start {int(now_fn())} deficit={deficit} ===\n")
+        fh.flush()
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(run_cwd),
+                stdout=fh,
+                stderr=subprocess.STDOUT,
+                timeout=t_secs,
+                check=False,
+            )
+            return proc.returncode
+        except FileNotFoundError:
+            fh.write(f"\n=== night-backlog-refill ({label}) command not found: {cmd[0]} ===\n")
+            return 127
+        except subprocess.TimeoutExpired:
+            fh.write(f"\n=== night-backlog-refill ({label}) timeout after {t_secs}s ===\n")
+            return 124
+
+
 def run_refill(
     *,
     repo: str,
@@ -245,14 +303,19 @@ def run_refill(
     effort: str,
     timeout_secs: int,
     expected_gh_account: str,
+    codex_model: str = DEFAULT_CODEX_MODEL,
+    codex_effort: str = DEFAULT_CODEX_REASONING_EFFORT,
+    codex_sandbox: str = DEFAULT_CODEX_SANDBOX,
+    enable_codex_fallback: bool = True,
     dry_run: bool = False,
     force: bool = False,
     get_auth_output: Callable[[], str] | None = None,
     fetch_open_issues: Callable[[str], list[dict[str, Any]]] | None = None,
     invoke_agy: Callable[[list[str], Path, int, Path], int] | None = None,
+    invoke_codex: Callable[[list[str], Path, int, Path], int] | None = None,
     now_fn: Callable[[], float] = time.time,
 ) -> tuple[int, dict[str, Any]]:
-    """Evaluate low-water-mark, cooldown, and auth; run `agy` refill if needed."""
+    """Evaluate low-water-mark, cooldown, and auth; run `agy` (with `codex` fallback) if needed."""
     if get_auth_output is None:
         def get_auth_output() -> str:
             proc = subprocess.run(
@@ -316,12 +379,12 @@ def run_refill(
             "open_issues": len(issues),
         }
 
-    prompt = build_refill_prompt(repo, deficit, epics, len(actionable))
+    prompt = build_refill_prompt(repo, deficit, epics, len(actionable), runner="agy")
     cmd = build_agy_command(prompt, model=model, effort=effort)
     cwd = worktree if worktree.is_dir() else Path(__file__).resolve().parent.parent
 
     if dry_run:
-        return 0, {
+        payload: dict[str, Any] = {
             "status": "dry_run_would_refill",
             "actionable_count": len(actionable),
             "low_water": low_water,
@@ -331,34 +394,89 @@ def run_refill(
             "cwd": str(cwd),
             "agy_cmd_preview": cmd[:-1] + ["--print=<prompt>"],
         }
+        if enable_codex_fallback:
+            codex_preview_cmd = build_codex_command(
+                "<prompt>",
+                model=codex_model,
+                reasoning_effort=codex_effort,
+                sandbox=codex_sandbox,
+            )
+            payload["codex_cmd_preview"] = codex_preview_cmd[:-1] + ["<prompt>"]
+        return 0, payload
 
     state_dir.mkdir(parents=True, exist_ok=True)
 
     if invoke_agy is None:
-        def invoke_agy(c: list[str], run_cwd: Path, t_secs: int, lf: Path) -> int:
-            with lf.open("a", encoding="utf-8") as fh:
-                fh.write(f"\n=== night-backlog-refill start {int(now_fn())} deficit={deficit} ===\n")
-                fh.flush()
-                try:
-                    proc = subprocess.run(
-                        c,
-                        cwd=str(run_cwd),
-                        stdout=fh,
-                        stderr=subprocess.STDOUT,
-                        timeout=t_secs,
-                        check=False,
-                    )
-                    return proc.returncode
-                except subprocess.TimeoutExpired:
-                    fh.write(f"\n=== night-backlog-refill timeout after {t_secs}s ===\n")
-                    return 124
+        agy_runner: Callable[[list[str], Path, int, Path], int] = lambda c, run_cwd, t_secs, lf: _run_cli_subprocess(
+            c,
+            run_cwd,
+            t_secs,
+            lf,
+            label="agy",
+            deficit=deficit,
+            now_fn=now_fn,
+        )
+        codex_runner: Callable[[list[str], Path, int, Path], int] = (
+            invoke_codex
+            if invoke_codex is not None
+            else lambda c, run_cwd, t_secs, lf: _run_cli_subprocess(
+                c,
+                run_cwd,
+                t_secs,
+                lf,
+                label="codex",
+                deficit=deficit,
+                now_fn=now_fn,
+            )
+        )
+    else:
+        agy_runner = invoke_agy
+        codex_runner = invoke_codex if invoke_codex is not None else invoke_agy
 
-    rc = invoke_agy(cmd, cwd, timeout_secs, log_file)
-    if rc == 0:
+    agy_rc = agy_runner(cmd, cwd, timeout_secs, log_file)
+    if agy_rc == 0:
         state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
-    return (0 if rc == 0 else rc), {
-        "status": "refill_completed" if rc == 0 else "refill_failed",
-        "exit_code": rc,
+        return 0, {
+            "status": "refill_completed",
+            "runner": "agy",
+            "fallback_used": False,
+            "exit_code": 0,
+            "actionable_count": len(actionable),
+            "deficit": deficit,
+            "model": model,
+            "effort": effort,
+            "log_file": str(log_file),
+        }
+
+    if enable_codex_fallback:
+        codex_prompt = build_refill_prompt(repo, deficit, epics, len(actionable), runner="codex")
+        codex_cmd = build_codex_command(
+            codex_prompt,
+            model=codex_model,
+            reasoning_effort=codex_effort,
+            sandbox=codex_sandbox,
+        )
+        codex_rc = codex_runner(codex_cmd, cwd, timeout_secs, log_file)
+        if codex_rc == 0:
+            state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
+        return (0 if codex_rc == 0 else codex_rc), {
+            "status": "refill_completed" if codex_rc == 0 else "refill_failed",
+            "runner": "codex",
+            "fallback_used": True,
+            "agy_exit_code": agy_rc,
+            "exit_code": codex_rc,
+            "actionable_count": len(actionable),
+            "deficit": deficit,
+            "model": codex_model or "codex-default",
+            "effort": codex_effort,
+            "log_file": str(log_file),
+        }
+
+    return agy_rc, {
+        "status": "refill_failed",
+        "runner": "agy",
+        "fallback_used": False,
+        "exit_code": agy_rc,
         "actionable_count": len(actionable),
         "deficit": deficit,
         "model": model,
@@ -380,6 +498,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--worktree", type=Path, default=_default_worktree())
     parser.add_argument("--model", default=os.environ.get("NIGHT_REFILL_MODEL", DEFAULT_MODEL))
     parser.add_argument("--effort", default=os.environ.get("NIGHT_REFILL_EFFORT", DEFAULT_EFFORT))
+    parser.add_argument("--codex-model", default=os.environ.get("NIGHT_REFILL_CODEX_MODEL", DEFAULT_CODEX_MODEL))
+    parser.add_argument(
+        "--codex-effort",
+        default=os.environ.get("NIGHT_REFILL_CODEX_EFFORT", DEFAULT_CODEX_REASONING_EFFORT),
+    )
+    parser.add_argument(
+        "--codex-sandbox",
+        default=os.environ.get("NIGHT_REFILL_CODEX_SANDBOX", DEFAULT_CODEX_SANDBOX),
+    )
+    parser.add_argument("--no-codex-fallback", action="store_true")
     parser.add_argument("--timeout-secs", type=int, default=_env_int("NIGHT_REFILL_TIMEOUT_SECS", DEFAULT_TIMEOUT_SECS))
     parser.add_argument(
         "--expected-gh-account",
@@ -399,6 +527,10 @@ def main(argv: list[str] | None = None) -> int:
         worktree=args.worktree,
         model=args.model,
         effort=args.effort,
+        codex_model=args.codex_model,
+        codex_effort=args.codex_effort,
+        codex_sandbox=args.codex_sandbox,
+        enable_codex_fallback=not args.no_codex_fallback,
         timeout_secs=args.timeout_secs,
         expected_gh_account=args.expected_gh_account,
         dry_run=args.dry_run,

@@ -215,4 +215,122 @@ def test_run_refill_does_not_stamp_cooldown_on_failure(tmp_path):
     )
     assert rc == 1
     assert payload["status"] == "refill_failed"
+    assert payload["runner"] == "codex"
+    assert payload["fallback_used"] is True
+    assert payload["agy_exit_code"] == 1
     assert not (tmp_path / "night-refill.state").exists()
+
+
+def test_build_codex_command_defaults_and_overrides():
+    mod = _load_module()
+    assert mod.build_codex_command("hello") == [
+        "codex",
+        "exec",
+        "--sandbox",
+        "danger-full-access",
+        "-c",
+        "model_reasoning_effort=medium",
+        "hello",
+    ]
+    assert mod.build_codex_command(
+        "hello",
+        model="gpt-5-codex",
+        reasoning_effort="high",
+        sandbox="workspace-write",
+    ) == [
+        "codex",
+        "exec",
+        "--sandbox",
+        "workspace-write",
+        "--model",
+        "gpt-5-codex",
+        "-c",
+        "model_reasoning_effort=high",
+        "hello",
+    ]
+
+
+def test_run_refill_falls_back_to_codex_when_agy_fails(tmp_path):
+    mod = _load_module()
+    ok_auth = lambda: "✓ Logged in to github.com account natechadwick-intsof\n- Active account: true\n"
+    issues = [{"number": 1, "title": "Task 1", "labels": [], "assignees": []}]
+    agy_calls: list[list[str]] = []
+    codex_calls: list[list[str]] = []
+
+    rc, payload = mod.run_refill(
+        repo="org/repo",
+        low_water=12,
+        target=24,
+        max_issues=18,
+        cooldown_secs=21600,
+        state_dir=tmp_path,
+        worktree=tmp_path,
+        model="gemini-pro-orchestrator-neon",
+        effort="",
+        timeout_secs=1800,
+        expected_gh_account="natechadwick-intsof",
+        dry_run=False,
+        get_auth_output=ok_auth,
+        fetch_open_issues=lambda r: issues,
+        invoke_agy=lambda c, w, t, l: agy_calls.append(c) or 124,
+        invoke_codex=lambda c, w, t, l: codex_calls.append(c) or 0,
+        now_fn=lambda: 700000.0,
+    )
+    assert rc == 0
+    assert payload["status"] == "refill_completed"
+    assert payload["runner"] == "codex"
+    assert payload["fallback_used"] is True
+    assert payload["agy_exit_code"] == 124
+    assert len(agy_calls) == 1
+    assert len(codex_calls) == 1
+    assert codex_calls[0][:4] == ["codex", "exec", "--sandbox", "danger-full-access"]
+    assert "Co-Authored by Codex CLI" in codex_calls[0][-1]
+    assert (tmp_path / "night-refill.state").read_text(encoding="utf-8").strip() == "700000"
+
+
+def test_run_refill_no_codex_fallback_stops_after_agy_failure(tmp_path):
+    mod = _load_module()
+    ok_auth = lambda: "✓ Logged in to github.com account natechadwick-intsof\n- Active account: true\n"
+    issues = [{"number": 1, "title": "Task 1", "labels": [], "assignees": []}]
+    codex_calls: list[list[str]] = []
+
+    rc, payload = mod.run_refill(
+        repo="org/repo",
+        low_water=12,
+        target=24,
+        max_issues=18,
+        cooldown_secs=21600,
+        state_dir=tmp_path,
+        worktree=tmp_path,
+        model="gemini-pro-orchestrator-neon",
+        effort="",
+        timeout_secs=1800,
+        expected_gh_account="natechadwick-intsof",
+        enable_codex_fallback=False,
+        dry_run=False,
+        get_auth_output=ok_auth,
+        fetch_open_issues=lambda r: issues,
+        invoke_agy=lambda c, w, t, l: 1,
+        invoke_codex=lambda c, w, t, l: codex_calls.append(c) or 0,
+    )
+    assert rc == 1
+    assert payload["status"] == "refill_failed"
+    assert payload["runner"] == "agy"
+    assert payload["fallback_used"] is False
+    assert codex_calls == []
+
+
+def test_run_cli_subprocess_returns_127_on_missing_binary(tmp_path):
+    mod = _load_module()
+    log_file = tmp_path / "night-refill.log"
+    rc = mod._run_cli_subprocess(
+        ["definitely-missing-agy-binary-xyz"],
+        tmp_path,
+        10,
+        log_file,
+        label="agy",
+        deficit=3,
+        now_fn=lambda: 123.0,
+    )
+    assert rc == 127
+    assert "command not found" in log_file.read_text(encoding="utf-8")
