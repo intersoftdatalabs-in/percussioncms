@@ -436,6 +436,33 @@ describe("SearchDetailPanel", () => {
     );
   });
 
+  it("coerces a numeric displayFormatId from the wire before save (#8346)", async () => {
+    // The REST catalog can return displayFormatId as a JSON number; save must
+    // not throw "trim is not a function" and should send the string form.
+    getSearchDetail.mockResolvedValue({
+      ...sampleDetail,
+      displayFormatId: 1 as unknown as string,
+    });
+    saveSearch.mockResolvedValue({ ...sampleDetail, displayFormatId: "1" });
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-sr-label"), {
+      target: { value: "Numeric df" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
+    await waitFor(() => {
+      expect(saveSearch).toHaveBeenCalled();
+    });
+    expect(saveSearch).toHaveBeenCalledWith(
+      "All Content",
+      expect.objectContaining({ displayFormatId: "1" }),
+    );
+    expect(screen.queryByTestId("developer-sr-detail-error")).toBeNull();
+  });
+
   it("deletes after confirm and omits delete chrome in create mode", async () => {
     getSearchDetail.mockResolvedValue(sampleDetail);
     deleteSearch.mockResolvedValue(undefined);

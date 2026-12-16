@@ -294,14 +294,18 @@ export function SearchDetailPanel({
   const canSaveFields = !busy && heldLock && fieldsDirty && detail != null;
 
   function writeBody(): SearchWriteBody {
+    // The REST catalog can return displayFormatId as a JSON number (legacy
+    // int-typed wire value); coerce before trim so save never throws
+    // "trim is not a function". Mirrors ViewDetailPanel.
+    const df = displayFormatId == null ? "" : String(displayFormatId);
     const body: SearchWriteBody = {
       name: isNew ? normalizeSearchName(name) : detail?.name || normalizeSearchName(name),
       label,
       description,
       type: canonicalSearchType(type),
     };
-    if (displayFormatId.trim()) {
-      body.displayFormatId = displayFormatId.trim();
+    if (df.trim()) {
+      body.displayFormatId = df.trim();
     }
     // FTS / folder scope: when dirty send every option (empty clears), otherwise
     // carry only the non-empty values so create keeps them.
@@ -382,7 +386,8 @@ export function SearchDetailPanel({
         label: detail?.label,
         description: detail?.description,
         type: typeFromDetail(detail, type),
-        displayFormatId: detail?.displayFormatId,
+        displayFormatId:
+          detail?.displayFormatId == null ? undefined : String(detail.displayFormatId),
         fields: draftFields,
       });
       setDetail(saved);

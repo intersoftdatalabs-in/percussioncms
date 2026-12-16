@@ -171,7 +171,9 @@ async function deleteRow(page, cfg, name) {
     await expect(page.locator(`[data-testid="${cfg.detailTestId}"]`)).toBeVisible();
   }
   const cancel = page.locator(`[data-testid="${cfg.cancelEditTestId}"]`);
-  if (await cancel.isVisible().catch(() => false)) {
+  // Cancel is disabled unless edit lock is held (after a successful save it is
+  // not); clicking it would wait for enabled until the test timeout.
+  if (await cancel.isEnabled().catch(() => false)) {
     await cancel.click();
   }
   await deleteBtn.click();
