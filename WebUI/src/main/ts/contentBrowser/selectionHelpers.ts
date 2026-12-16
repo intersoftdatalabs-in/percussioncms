@@ -22,10 +22,23 @@
 
 import type {
   PSItemProperties,
+  PSPathItem,
   SelectionItem,
 } from "../api/contentExplorer/types";
 
 export type SelectableId = { id: string };
+
+/** Map a CMS path item row into a ContentBrowser {@link SelectionItem}. */
+export function toSelectionItem(item: PSPathItem): SelectionItem {
+  return {
+    id: item.id ?? item.path,
+    path: item.path,
+    name: item.name ?? item.path,
+    type: item.type,
+    category: item.category,
+    contentTypeIds: undefined,
+  };
+}
 
 /**
  * Append {@code item} to a multi-select list if its id is not already present.

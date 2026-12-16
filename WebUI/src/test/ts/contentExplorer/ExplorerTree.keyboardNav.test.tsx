@@ -330,6 +330,20 @@ describe("ExplorerTree visible-row tab stop (#7045)", () => {
     ).toEqual(["/Sites/Foo", "/Sites/Leaf"]);
   });
 
+  it("collectVisibleExplorerTreeKeys applies rootPaths to nested rows (#8340)", () => {
+    expect(
+      collectVisibleExplorerTreeKeys(
+        [FOO, LEAF],
+        { "/Sites/Foo": true },
+        {
+          "/Sites": { loaded: true, loading: false, error: null, children: [FOO, LEAF] },
+          "/Sites/Foo": { loaded: true, loading: false, error: null, children: [BAR] },
+        },
+        ["/Sites/Foo/Bar"],
+      ),
+    ).toEqual(["/Sites/Foo", "/Sites/Foo/Bar"]);
+  });
+
   it("collapsing an ancestor keeps exactly one tab stop on a visible row", { timeout: KEYBOARD_NAV_TEST_TIMEOUT }, async () => {
     mockFetch(async (input) => {
       const url = typeof input === "string" ? input : (input as Request).url;

@@ -32751,6 +32751,15 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Active Assembly Table Editor was retired. Open the item in Active Assembly instead.">
       <tuv xml:lang="en-us"><seg>Active Assembly Table Editor was retired. Open the item in Active Assembly instead.</seg></tuv>
     <tuv xml:lang="lou"><seg>Aktif Assembly Table Editor was retired. Open la item nan Aktif Assembly instead.</seg></tuv></tu>
+    <tu tuid="perc.ui.contentBrowser@Preview">
+      <tuv xml:lang="en-us"><seg>Preview</seg></tuv>
+    <tuv xml:lang="lou"><seg>Prévi</seg></tuv><tuv xml:lang="de"><seg>Vorschau</seg></tuv></tu>
+    <tu tuid="perc.ui.contentBrowser@Select an item to preview">
+      <tuv xml:lang="en-us"><seg>Select an item to preview</seg></tuv>
+    <tuv xml:lang="lou"><seg>Chwazi yon item pou prévi</seg></tuv><tuv xml:lang="de"><seg>Wählen Sie ein Element für die Vorschau aus</seg></tuv></tu>
+    <tu tuid="perc.ui.contentBrowser@Loading preview">
+      <tuv xml:lang="en-us"><seg>Loading preview</seg></tuv>
+    <tuv xml:lang="lou"><seg>Ap chaje prévi</seg></tuv><tuv xml:lang="de"><seg>Vorschau wird geladen</seg></tuv></tu>
 
   </body>
 </tmx>
