@@ -233,6 +233,19 @@ public interface IPipelinesAdaptor {
       URI baseUri, String appName, String resourceName, PipelineDatasourceBackend backend);
 
   /**
+   * Admin: persist a validated SQL backend tank (tables and ANSI joins) on one native pipeline
+   * resource (create or update, parent #1690 BDT slice). Table and column identifiers are
+   * validated against the safe-SQL shape and join edges must reference persisted table aliases;
+   * an optional allow-listed {@code datasourceId} is validated against the catalog. Resources
+   * already backed by an HTTP tank are rejected. Classic XML Applications are not mutated.
+   *
+   * @return saved tank (tables, joins, effective adapter type and datasource id), never {@code
+   *     null}
+   */
+  PipelineSqlBackendTank putSqlBackendTank(
+      URI baseUri, String appName, String resourceName, PipelineSqlBackendTank tank);
+
+  /**
    * Admin: read-only result-pager settings for one pipeline resource (PAG-01 page size / max
    * pages, PAG-02 sort columns). Native IR pager stage wins; classic {@code PSResultPager} +
    * query-pipe sorted columns fill the gap for resources without a native stage. Resources

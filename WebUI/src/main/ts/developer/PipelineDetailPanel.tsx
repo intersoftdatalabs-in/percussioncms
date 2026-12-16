@@ -19,6 +19,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { isApiError } from "../api/client";
 import {
+  jacksonSingularAsList,
   createPipelineResource,
   deleteDatasourceBackend,
   deletePipelineApplication,
@@ -42,6 +43,7 @@ import {
   putPager,
   putResultPage,
   putHttpBackendTank,
+  putSqlBackendTank,
   putTracing,
   putTransactionMode,
   putUpdater,
@@ -71,6 +73,7 @@ import type {
   PipelineExecuteResult,
   PipelineFilterGroup,
   PipelineHttpBackendTank,
+  PipelineIrBackendTable,
   PipelineIrDocument,
   PipelineIrResource,
   PipelineIrStages,
@@ -80,6 +83,9 @@ import type {
   PipelinePagingMeta,
   PipelineRequestTrace,
   PipelineResultPage,
+  PipelineSqlBackendJoin,
+  PipelineSqlBackendTable,
+  PipelineSqlBackendTank,
   PipelineTransactionMode,
   PipelineUpdater,
 } from "../api/developer/types";
@@ -452,6 +458,100 @@ export function savedMapperRows(saved: PipelineMapper | null | undefined): Pipel
   return rows.length > 0 ? rows : [emptyMapperRow()];
 }
 
+/** Blank SQL backend table editor row. */
+export function emptySqlTableRow(): PipelineSqlBackendTable {
+  return { alias: "", table: "", datasource: "" };
+}
+
+/** Blank SQL backend join editor row (INNER between two qualified columns). */
+export function emptySqlJoinRow(): PipelineSqlBackendJoin {
+  return { joinType: "INNER", left: "", right: "" };
+}
+
+/**
+ * Normalize a saved SQL backend tank echo into table editor rows (single
+ * empty row when the tank has no tables so the form never renders row-less).
+ */
+export function savedSqlTableRows(
+  saved: PipelineSqlBackendTank | null | undefined,
+): PipelineSqlBackendTable[] {
+  // jacksonSingularAsList: the CXF JSON provider collapses single-element
+  // lists to bare objects on the wire.
+  const rows = jacksonSingularAsList<PipelineSqlBackendTable>(saved?.tables).map((t) => ({
+    alias: t?.alias || "",
+    table: t?.table || "",
+    datasource: t?.datasource || "",
+  }));
+  return rows.length > 0 ? rows : [emptySqlTableRow()];
+}
+
+/**
+ * Normalize a saved SQL backend tank echo into join editor rows (empty when
+ * the tank has no joins — single-table tanks carry none).
+ */
+export function savedSqlJoinRows(
+  saved: PipelineSqlBackendTank | null | undefined,
+): PipelineSqlBackendJoin[] {
+  return jacksonSingularAsList<PipelineSqlBackendJoin>(saved?.joins).map((j) => ({
+    joinType: (j?.joinType || "INNER").toUpperCase(),
+    left: j?.left || "",
+    right: j?.right || "",
+  }));
+}
+
+/**
+ * True when the save error is the HTTP-backend-tank 409: save validation, not
+ * a lost edit lock, so the handler must not release the user's lock.
+ */
+export function isSqlHttpTankConflict(err: unknown): boolean {
+  if (!isApiError(err) || err.status !== 409) return false;
+  return lifecycleErrMsg(err, "").includes("HTTP backend tank");
+}
+
+/**
+ * Client-side SQL backend tank check: at least one table with a table name.
+ * Join edges are validated server-side (fail-closed 400).
+ */
+export function clientSqlTankError(tables: PipelineSqlBackendTable[]): string | null {
+  const named = (tables || []).filter((t) => (t?.table || "").trim() !== "");
+  if (named.length === 0) return DEV_MSG.PIPE_SQL_TANK_TABLE_REQUIRED;
+  return null;
+}
+
+type SqlTankSavePayload =
+  | { ok: true; tables: PipelineSqlBackendTable[]; joins: PipelineSqlBackendJoin[] }
+  | { ok: false; error: string };
+
+/**
+ * Build the PUT sqlBackendTank payload from editor rows: trim, drop fully
+ * blank rows, and fail closed when no table carries a table name.
+ */
+export function buildSqlBackendTankSavePayload(
+  rows: PipelineSqlBackendTable[],
+  edgeRows: PipelineSqlBackendJoin[],
+): SqlTankSavePayload {
+  const tables = (rows || [])
+    .map((t) => ({
+      alias: (t?.alias || "").trim(),
+      table: (t?.table || "").trim(),
+      // Round-tripped, never edited here: per-table datasource is an opaque
+      // classic-import label (often JNDI). Blank-ness ignores it so clearing
+      // the visible inputs drops the row instead of failing on a hidden value.
+      datasource: (t?.datasource || "").trim(),
+    }))
+    .filter((t) => t.alias !== "" || t.table !== "");
+  const joins = (edgeRows || [])
+    .map((j) => ({
+      joinType: ((j?.joinType || "INNER").trim() || "INNER").toUpperCase(),
+      left: (j?.left || "").trim(),
+      right: (j?.right || "").trim(),
+    }))
+    .filter((j) => j.left !== "" || j.right !== "");
+  const error = clientSqlTankError(tables);
+  if (error) return { ok: false, error };
+  return { ok: true, tables, joins };
+}
+
 function parseExecuteBody(raw: string):
   | { ok: true; body: PipelineExecuteRequest }
   | { ok: false; message: string } {
@@ -651,7 +751,9 @@ function IrResourceCard({
 }): React.ReactElement {
   const stages = resource.stages;
   const present = presentStageLabels(stages);
-  const tables = stages?.backendTank?.present ? stages.backendTank.tables || [] : [];
+  const tables = stages?.backendTank?.present
+    ? jacksonSingularAsList<PipelineIrBackendTable>(stages.backendTank.tables)
+    : [];
   const mappings = stages?.mapper?.present ? stages.mapper.mappings || [] : [];
   const pageTank = stages?.pageTank?.present ? stages.pageTank : null;
   const selector = stages?.selector?.present ? stages.selector : null;
@@ -900,6 +1002,8 @@ interface PipelineDraftSnapshot {
   httpParamsText: string;
   responsePath: string;
   dsId: string;
+  sqlTables: PipelineSqlBackendTable[];
+  sqlJoins: PipelineSqlBackendJoin[];
   webhookPreUrl: string;
   webhookPostUrl: string;
   filterGroup: PipelineFilterGroup;
@@ -983,6 +1087,11 @@ export function PipelineDetailPanel({
   const [dsBusy, setDsBusy] = useState(false);
   const [dsError, setDsError] = useState<string | null>(null);
   const [dsNotice, setDsNotice] = useState<string | null>(null);
+  const [sqlTables, setSqlTables] = useState<PipelineSqlBackendTable[]>([emptySqlTableRow()]);
+  const [sqlJoins, setSqlJoins] = useState<PipelineSqlBackendJoin[]>([]);
+  const [sqlBusy, setSqlBusy] = useState(false);
+  const [sqlError, setSqlError] = useState<string | null>(null);
+  const [sqlNotice, setSqlNotice] = useState<string | null>(null);
   const [webhookPreUrl, setWebhookPreUrl] = useState(
     "http://127.0.0.1/pipeline-webhook-fixture",
   );
@@ -1071,6 +1180,7 @@ export function PipelineDetailPanel({
   const invokeInflight = useRef(false);
   const httpInflight = useRef(false);
   const dsInflight = useRef(false);
+  const sqlInflight = useRef(false);
   const webhookInflight = useRef(false);
   const filterInflight = useRef(false);
   const mapperInflight = useRef(false);
@@ -1123,6 +1233,11 @@ export function PipelineDetailPanel({
     setDsBusy(false);
     setDsError(null);
     setDsNotice(null);
+    setSqlTables([emptySqlTableRow()]);
+    setSqlJoins([]);
+    setSqlBusy(false);
+    setSqlError(null);
+    setSqlNotice(null);
     setWebhookPreUrl("http://127.0.0.1/pipeline-webhook-fixture");
     setWebhookPostUrl("http://127.0.0.1/pipeline-webhook-fixture");
     setWebhookBusy(false);
@@ -1205,6 +1320,7 @@ export function PipelineDetailPanel({
     invokeInflight.current = false;
     httpInflight.current = false;
     dsInflight.current = false;
+    sqlInflight.current = false;
     webhookInflight.current = false;
     filterInflight.current = false;
     binaryInflight.current = false;
@@ -1336,6 +1452,63 @@ export function PipelineDetailPanel({
     setMapperAllowEmpty((current) => (current === storedAllow ? current : storedAllow));
   }, [ir, resourceName]);
 
+  // Derive the SQL backend tables/joins inputs from the currently selected
+  // resource so the form never shows a tank that belongs to a different
+  // resource (parent #1690 BDT slice). A brand-new resource (or application
+  // switch) without stored tables resets to one blank row; joins reset to
+  // empty — mirroring the updater reset for unknown resources.
+  useEffect(() => {
+    if (suppressIrSyncForRef.current === ir) return;
+    const key = resourceName.trim();
+    if (!ir || !key) return;
+    const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
+    if (!match) {
+      setSqlTables((current) =>
+        current.length === 1 &&
+        (current[0].alias || "") === "" &&
+        (current[0].table || "") === "" &&
+        (current[0].datasource || "") === ""
+          ? current
+          : [emptySqlTableRow()],
+      );
+      setSqlJoins((current) => (current.length === 0 ? current : []));
+      setSqlError((current) => (current === null ? current : null));
+      setSqlNotice((current) => (current === null ? current : null));
+      return;
+    }
+    const storedTank = match.stages?.backendTank;
+    const candidateTables = savedSqlTableRows(storedTank);
+    setSqlTables((current) => {
+      if (
+        current.length === candidateTables.length &&
+        current.every(
+          (c, i) =>
+            c.alias === candidateTables[i].alias &&
+            c.table === candidateTables[i].table &&
+            (c.datasource || "") === candidateTables[i].datasource,
+        )
+      ) {
+        return current;
+      }
+      return candidateTables;
+    });
+    const storedJoins = savedSqlJoinRows(storedTank);
+    setSqlJoins((current) => {
+      if (
+        current.length === storedJoins.length &&
+        current.every(
+          (c, i) =>
+            (c.joinType || "INNER").toUpperCase() === storedJoins[i].joinType &&
+            c.left === storedJoins[i].left &&
+            c.right === storedJoins[i].right,
+        )
+      ) {
+        return current;
+      }
+      return storedJoins;
+    });
+  }, [ir, resourceName]);
+
   useEffect(() => {
     if (suppressIrSyncForRef.current === ir) return;
     const key = resourceName.trim();
@@ -1402,6 +1575,8 @@ export function PipelineDetailPanel({
     if (!match) {
       draftSnapshotRef.current = {
         ...base,
+        sqlTables: [emptySqlTableRow()],
+        sqlJoins: [],
         updaterInsert: false,
         updaterUpdate: false,
         updaterDelete: false,
@@ -1418,6 +1593,8 @@ export function PipelineDetailPanel({
       httpParamsText: formatNameValueLines(storedTank?.httpParams ?? null, "="),
       responsePath: storedTank?.responsePath?.trim() || "",
       dsId: storedTank?.datasourceId?.trim() || "",
+      sqlTables: savedSqlTableRows(storedTank).map((r) => ({ ...r })),
+      sqlJoins: savedSqlJoinRows(storedTank).map((r) => ({ ...r })),
       mapperRows: savedMapperRows(match.stages?.mapper).map((r) => ({ ...r })),
       mapperAllowEmpty: match.stages?.mapper?.allowEmptyDocReturn === true,
       updaterInsert: storedUpdater?.allowInsert === true,
@@ -2289,6 +2466,71 @@ export function PipelineDetailPanel({
     }
   }
 
+  async function onSaveSqlBackendTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || sqlInflight.current) return false;
+    const resource = resourceName.trim();
+    if (!resource) {
+      setSqlError(DEV_MSG.PIPE_SQL_TANK_RESOURCE_REQUIRED);
+      setSqlNotice(null);
+      return false;
+    }
+    const payload = buildSqlBackendTankSavePayload(sqlTables, sqlJoins);
+    if (!payload.ok) {
+      setSqlError(payload.error);
+      setSqlNotice(null);
+      return false;
+    }
+    const { tables, joins } = payload;
+    sqlInflight.current = true;
+    setSqlBusy(true);
+    setSqlError(null);
+    setSqlNotice(null);
+    try {
+      // datasourceId and adapterType are owned by the JDBC datasource backend
+      // section; omitting both here preserves the stored binding (fresh tanks
+      // default to SQL server-side) instead of clobbering JDBC back to SQL.
+      const saved = await putSqlBackendTank(idOrName, resource, {
+        tables,
+        joins,
+      });
+      if (!mountedRef.current) return false;
+      const nextTables = savedSqlTableRows(saved);
+      const nextJoins = savedSqlJoinRows(saved);
+      setSqlTables(nextTables.map((r) => ({ ...r })));
+      setSqlJoins(nextJoins.map((r) => ({ ...r })));
+      setSqlNotice(DEV_MSG.PIPE_SQL_TANK_SAVED);
+      if (draftSnapshotRef.current) {
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          sqlTables: nextTables.map((r) => ({ ...r })),
+          sqlJoins: nextJoins.map((r) => ({ ...r })),
+        };
+      }
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
+    } catch (err: unknown) {
+      // A 409 naming the HTTP backend tank is save validation, not a lost edit
+      // lock: keep holding the lock so the user can fix and retry. Only real
+      // lock conflicts (locker-attributed 409s) release it.
+      if (!isSqlHttpTankConflict(err)) {
+        handleStageLockConflict(err);
+      }
+      if (!mountedRef.current) return false;
+      setSqlError(lifecycleErrMsg(err, DEV_MSG.PIPE_SQL_TANK_SAVE_ERROR));
+      return false;
+    } finally {
+      sqlInflight.current = false;
+      if (mountedRef.current) setSqlBusy(false);
+    }
+  }
+
   async function onSaveWebhookHooks(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || webhookInflight.current) return false;
     const resource = resourceName.trim();
@@ -2409,6 +2651,14 @@ export function PipelineDetailPanel({
       [next[index], next[target]] = [next[target], next[index]];
       return next;
     });
+  }
+
+  function updateSqlTableRow(index: number, patch: Partial<PipelineSqlBackendTable>): void {
+    setSqlTables((rows) => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  }
+
+  function updateSqlJoinRow(index: number, patch: Partial<PipelineSqlBackendJoin>): void {
+    setSqlJoins((rows) => rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
   }
 
   async function onSaveMapper(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
@@ -3007,6 +3257,7 @@ export function PipelineDetailPanel({
   const stageBusy =
     httpBusy ||
     dsBusy ||
+    sqlBusy ||
     webhookBusy ||
     filterBusy ||
     mapperBusy ||
@@ -3027,6 +3278,8 @@ export function PipelineDetailPanel({
       httpParamsText,
       responsePath,
       dsId,
+      sqlTables: sqlTables.map((r) => ({ ...r })),
+      sqlJoins: sqlJoins.map((r) => ({ ...r })),
       webhookPreUrl,
       webhookPostUrl,
       filterGroup: JSON.parse(JSON.stringify(filterGroup)) as PipelineFilterGroup,
@@ -3063,6 +3316,10 @@ export function PipelineDetailPanel({
       httpParamsText !== snap.httpParamsText ||
       responsePath !== snap.responsePath);
   const dsDirty = snap != null && dsId !== snap.dsId;
+  const sqlTankDirty =
+    snap != null &&
+    (JSON.stringify(sqlTables) !== JSON.stringify(snap.sqlTables) ||
+      JSON.stringify(sqlJoins) !== JSON.stringify(snap.sqlJoins));
   const webhookDirty =
     snap != null &&
     (webhookPreUrl !== snap.webhookPreUrl || webhookPostUrl !== snap.webhookPostUrl);
@@ -3102,6 +3359,7 @@ export function PipelineDetailPanel({
   const anyStageDirty =
     httpDirty ||
     dsDirty ||
+    sqlTankDirty ||
     webhookDirty ||
     filterDirty ||
     mapperDirty ||
@@ -3142,6 +3400,8 @@ export function PipelineDetailPanel({
       setHttpParamsText(savedSnap.httpParamsText);
       setResponsePath(savedSnap.responsePath);
       setDsId(savedSnap.dsId);
+      setSqlTables(savedSnap.sqlTables.map((r) => ({ ...r })));
+      setSqlJoins(savedSnap.sqlJoins.map((r) => ({ ...r })));
       setWebhookPreUrl(savedSnap.webhookPreUrl);
       setWebhookPostUrl(savedSnap.webhookPostUrl);
       setFilterGroup(savedSnap.filterGroup);
@@ -3185,6 +3445,7 @@ export function PipelineDetailPanel({
       const opts = { skipIrRefresh: true };
       if (httpDirty && !(await onSaveHttpTank(opts))) return;
       if (dsDirty && !(await onSaveDatasourceBackend(opts))) return;
+      if (sqlTankDirty && !(await onSaveSqlBackendTank(opts))) return;
       if (webhookDirty && !(await onSaveWebhookHooks(opts))) return;
       if (filterDirty && !(await onSaveFilterGroup(opts))) return;
       if (mapperDirty && !(await onSaveMapper(opts))) return;
@@ -3869,6 +4130,160 @@ export function PipelineDetailPanel({
                   style={{ ...errorAlert, marginTop: "12px" }}
                 >
                   {dsError}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {isAdmin ? (
+            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-sql-tank">
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_SQL_TANK}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_SQL_TANK_HINT}
+              </p>
+              <h4 style={{ fontSize: "0.95rem" }}>{DEV_MSG.PIPE_SQL_TANK_TABLES}</h4>
+              {sqlTables.map((row, i) => (
+                <div
+                  key={i}
+                  style={{ marginBottom: "12px", display: "flex", flexWrap: "wrap", gap: "8px" }}
+                >
+                  <input
+                    data-testid={`developer-pipe-sql-table-alias-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_SQL_TANK_TABLE_ALIAS} ${i + 1}`}
+                    value={row.alias || ""}
+                    onChange={(e) => updateSqlTableRow(i, { alias: e.target.value })}
+                    disabled={fieldsLocked || sqlBusy}
+                    style={{ ...textInput, maxWidth: "140px" }}
+                    placeholder={DEV_MSG.PIPE_SQL_TANK_TABLE_ALIAS}
+                    autoComplete="off"
+                  />
+                  <input
+                    data-testid={`developer-pipe-sql-table-name-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_SQL_TANK_TABLE_NAME} ${i + 1}`}
+                    value={row.table || ""}
+                    onChange={(e) => updateSqlTableRow(i, { table: e.target.value })}
+                    disabled={fieldsLocked || sqlBusy}
+                    style={{ ...textInput, maxWidth: "220px" }}
+                    placeholder={DEV_MSG.PIPE_SQL_TANK_TABLE_NAME}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    data-testid={`developer-pipe-sql-table-remove-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_SQL_TANK_TABLE_REMOVE} ${i + 1}`}
+                    disabled={fieldsLocked || sqlBusy || sqlTables.length <= 1}
+                    onClick={() =>
+                      setSqlTables((rows) => rows.filter((_, ri) => ri !== i))
+                    }
+                    style={
+                      sqlBusy || sqlTables.length <= 1 ? disabledSecondary : secondaryButton
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+              <div style={{ marginBottom: "12px" }}>
+                <button
+                  type="button"
+                  data-testid="developer-pipe-sql-table-add"
+                  aria-label={DEV_MSG.PIPE_SQL_TANK_TABLE_ADD}
+                  disabled={fieldsLocked || sqlBusy}
+                  onClick={() => setSqlTables((rows) => [...rows, emptySqlTableRow()])}
+                  style={sqlBusy ? disabledSecondary : secondaryButton}
+                >
+                  {DEV_MSG.PIPE_SQL_TANK_TABLE_ADD}
+                </button>
+              </div>
+              <h4 style={{ fontSize: "0.95rem" }}>{DEV_MSG.PIPE_SQL_TANK_JOINS}</h4>
+              {sqlJoins.map((row, i) => (
+                <div
+                  key={i}
+                  style={{ marginBottom: "12px", display: "flex", flexWrap: "wrap", gap: "8px" }}
+                >
+                  <select
+                    data-testid={`developer-pipe-sql-join-type-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_SQL_TANK_JOIN_TYPE} ${i + 1}`}
+                    value={(row.joinType || "INNER").toUpperCase()}
+                    onChange={(e) => updateSqlJoinRow(i, { joinType: e.target.value })}
+                    disabled={fieldsLocked || sqlBusy}
+                    style={{ ...textInput, maxWidth: "140px" }}
+                  >
+                    <option value="INNER">INNER</option>
+                    <option value="LEFT">LEFT</option>
+                    <option value="RIGHT">RIGHT</option>
+                    <option value="FULL">FULL</option>
+                  </select>
+                  <input
+                    data-testid={`developer-pipe-sql-join-left-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_SQL_TANK_JOIN_LEFT} ${i + 1}`}
+                    value={row.left || ""}
+                    onChange={(e) => updateSqlJoinRow(i, { left: e.target.value })}
+                    disabled={fieldsLocked || sqlBusy}
+                    style={{ ...textInput, maxWidth: "180px" }}
+                    placeholder={DEV_MSG.PIPE_SQL_TANK_JOIN_LEFT}
+                    autoComplete="off"
+                  />
+                  <input
+                    data-testid={`developer-pipe-sql-join-right-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_SQL_TANK_JOIN_RIGHT} ${i + 1}`}
+                    value={row.right || ""}
+                    onChange={(e) => updateSqlJoinRow(i, { right: e.target.value })}
+                    disabled={fieldsLocked || sqlBusy}
+                    style={{ ...textInput, maxWidth: "180px" }}
+                    placeholder={DEV_MSG.PIPE_SQL_TANK_JOIN_RIGHT}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    data-testid={`developer-pipe-sql-join-remove-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_SQL_TANK_JOIN_REMOVE} ${i + 1}`}
+                    disabled={fieldsLocked || sqlBusy}
+                    onClick={() => setSqlJoins((rows) => rows.filter((_, ri) => ri !== i))}
+                    style={sqlBusy ? disabledSecondary : secondaryButton}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+              <div style={{ marginBottom: "12px" }}>
+                <button
+                  type="button"
+                  data-testid="developer-pipe-sql-join-add"
+                  aria-label={DEV_MSG.PIPE_SQL_TANK_JOIN_ADD}
+                  disabled={fieldsLocked || sqlBusy}
+                  onClick={() => setSqlJoins((rows) => [...rows, emptySqlJoinRow()])}
+                  style={sqlBusy ? disabledSecondary : secondaryButton}
+                >
+                  {DEV_MSG.PIPE_SQL_TANK_JOIN_ADD}
+                </button>
+              </div>
+              <button
+                type="button"
+                data-testid="developer-pipe-sql-tank-save"
+                aria-label={DEV_MSG.PIPE_SQL_TANK_SAVE}
+                disabled={fieldsLocked || sqlBusy}
+                onClick={() => void onSaveSqlBackendTank()}
+                style={sqlBusy ? disabledPrimary : primaryButton}
+              >
+                {sqlBusy ? DEV_MSG.PIPE_SQL_TANK_SAVING : DEV_MSG.PIPE_SQL_TANK_SAVE}
+              </button>
+              {sqlNotice ? (
+                <div
+                  role="status"
+                  data-testid="developer-pipe-sql-tank-notice"
+                  style={{ ...successNotice, marginTop: "12px" }}
+                >
+                  {sqlNotice}
+                </div>
+              ) : null}
+              {sqlError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-pipe-sql-tank-error"
+                  style={{ ...errorAlert, marginTop: "12px" }}
+                >
+                  {sqlError}
                 </div>
               ) : null}
             </section>

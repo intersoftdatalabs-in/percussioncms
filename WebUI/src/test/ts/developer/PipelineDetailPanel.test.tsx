@@ -17,8 +17,10 @@ import {
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { PipelineDetailPanel } from "../../../main/ts/developer/PipelineDetailPanel";
 import {
+  buildSqlBackendTankSavePayload,
   clientMapperRowError,
   emptyMapperRow,
+  isSqlHttpTankConflict,
   formatNameValueLines,
   normalizePipelineHttpMethod,
   parseNameValueLines,
@@ -51,6 +53,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   openApiDownloadFilename: (app: string, format = "yaml") =>
     `${app}.openapi.${format === "json" ? "json" : "yaml"}`,
   putHttpBackendTank: vi.fn(),
+  putSqlBackendTank: vi.fn(),
   putDatasourceBackend: vi.fn(),
   deleteDatasourceBackend: vi.fn(),
   testDatasourceBackendConnection: vi.fn(),
@@ -90,6 +93,7 @@ const publishPipelineOpenApi = pipelinesApi.publishPipelineOpenApi as ReturnType
   typeof vi.fn
 >;
 const putHttpBackendTank = pipelinesApi.putHttpBackendTank as ReturnType<typeof vi.fn>;
+const putSqlBackendTank = pipelinesApi.putSqlBackendTank as ReturnType<typeof vi.fn>;
 const putDatasourceBackend = pipelinesApi.putDatasourceBackend as ReturnType<typeof vi.fn>;
 const deleteDatasourceBackend = pipelinesApi.deleteDatasourceBackend as ReturnType<
   typeof vi.fn
@@ -190,6 +194,7 @@ describe("PipelineDetailPanel", () => {
     getPipelineOpenApi.mockReset();
     publishPipelineOpenApi.mockReset();
     putHttpBackendTank.mockReset();
+    putSqlBackendTank.mockReset();
     putDatasourceBackend.mockReset();
     deleteDatasourceBackend.mockReset();
     testDatasourceBackendConnection.mockReset();
@@ -214,6 +219,7 @@ describe("PipelineDetailPanel", () => {
       url: "http://127.0.0.1/pipeline-http-fixture",
       httpMethod: "GET",
     });
+    putSqlBackendTank.mockImplementation(async (_app: string, _resource: string, body: unknown) => body);
     putDatasourceBackend.mockResolvedValue({
       adapterType: "JDBC",
       datasourceId: "cms",
@@ -1230,6 +1236,232 @@ describe("PipelineDetailPanel", () => {
         (screen.getByTestId("developer-pipe-datasource-id") as HTMLInputElement).value,
       ).toBe("cms");
     });
+  });
+
+  it("Admin saves SQL backend tables and joins for the selected resource", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-tank")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-sql-table-alias-0"), {
+      target: { value: "L" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-sql-table-name-0"), {
+      target: { value: "PSX_ADMINLOOKUP" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-sql-table-add"));
+    fireEvent.change(screen.getByTestId("developer-pipe-sql-table-alias-1"), {
+      target: { value: "X" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-sql-table-name-1"), {
+      target: { value: "PSX_LOOKUP_EXTRA" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-sql-join-add"));
+    fireEvent.change(screen.getByTestId("developer-pipe-sql-join-type-0"), {
+      target: { value: "LEFT" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-sql-join-left-0"), {
+      target: { value: "L.NAME" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-sql-join-right-0"), {
+      target: { value: "X.LOOKUP_NAME" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-sql-tank-save"));
+    await waitFor(() => {
+      expect(putSqlBackendTank).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        tables: [
+          { alias: "L", table: "PSX_ADMINLOOKUP", datasource: "" },
+          { alias: "X", table: "PSX_LOOKUP_EXTRA", datasource: "" },
+        ],
+        joins: [{ joinType: "LEFT", left: "L.NAME", right: "X.LOOKUP_NAME" }],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-tank-notice")).toBeTruthy();
+    });
+  });
+
+  it("sql tank save fail-closes with no named table", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-tank")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-sql-tank-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-tank-error").textContent).toBe(
+        DEV_MSG.PIPE_SQL_TANK_TABLE_REQUIRED,
+      );
+    });
+    expect(putSqlBackendTank).not.toHaveBeenCalled();
+  });
+
+  it("sql tank hydrates tables and joins from the IR", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            backendTank: {
+              present: true,
+              adapterType: "SQL",
+              tables: [
+                { alias: "L", table: "PSX_ADMINLOOKUP" },
+                { alias: "X", table: "PSX_LOOKUP_EXTRA" },
+              ],
+              joins: [{ joinType: "LEFT", left: "L.NAME", right: "X.LOOKUP_NAME" }],
+              joinCount: 1,
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-table-name-0")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-sql-table-name-0") as HTMLInputElement).value,
+      ).toBe("PSX_ADMINLOOKUP");
+      expect(
+        (screen.getByTestId("developer-pipe-sql-table-name-1") as HTMLInputElement).value,
+      ).toBe("PSX_LOOKUP_EXTRA");
+      expect(
+        (screen.getByTestId("developer-pipe-sql-join-left-0") as HTMLInputElement).value,
+      ).toBe("L.NAME");
+      expect(
+        (screen.getByTestId("developer-pipe-sql-join-right-0") as HTMLInputElement).value,
+      ).toBe("X.LOOKUP_NAME");
+    });
+  });
+
+  it("isSqlHttpTankConflict only matches the HTTP tank validation 409", () => {
+    expect(
+      isSqlHttpTankConflict({
+        status: 409,
+        body: { message: "Resource already has an HTTP backend tank" },
+      }),
+    ).toBe(true);
+    expect(
+      isSqlHttpTankConflict({
+        status: 409,
+        body: { message: "Application locked by admin2" },
+      }),
+    ).toBe(false);
+    expect(isSqlHttpTankConflict({ status: 400, body: { message: "x" } })).toBe(false);
+    expect(isSqlHttpTankConflict(null)).toBe(false);
+  });
+
+  it("buildSqlBackendTankSavePayload round-trips table datasource and drops cleared rows", () => {
+    const kept = buildSqlBackendTankSavePayload(
+      [{ alias: "L", table: "PSX_ADMINLOOKUP", datasource: "jdbc/RhythmyxData" }],
+      [],
+    );
+    expect(kept).toEqual({
+      ok: true,
+      tables: [{ alias: "L", table: "PSX_ADMINLOOKUP", datasource: "jdbc/RhythmyxData" }],
+      joins: [],
+    });
+    const dropped = buildSqlBackendTankSavePayload(
+      [{ alias: "", table: "", datasource: "jdbc/RhythmyxData" }],
+      [],
+    );
+    expect(dropped.ok).toBe(false);
+  });
+
+  it("sql tank resets to blank for a resource with no stored tank", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            backendTank: {
+              present: true,
+              adapterType: "SQL",
+              tables: [{ alias: "L", table: "PSX_ADMINLOOKUP" }],
+              joins: [],
+              joinCount: 0,
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-sql-table-name-0") as HTMLInputElement).value,
+      ).toBe("PSX_ADMINLOOKUP");
+    });
+    // A brand-new resource name with no stored tank resets the editor instead
+    // of leaking the previously viewed resource's tables.
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-resource"), {
+      target: { value: "brandnew" },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-sql-table-name-0") as HTMLInputElement).value,
+      ).toBe("");
+    });
+  });
+
+  it("cancel after switching to a new resource keeps the blank sql tank", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            backendTank: {
+              present: true,
+              adapterType: "SQL",
+              tables: [{ alias: "L", table: "PSX_ADMINLOOKUP" }],
+              joins: [],
+              joinCount: 0,
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-sql-table-name-0") as HTMLInputElement).value,
+      ).toBe("PSX_ADMINLOOKUP");
+    });
+    // Hold the edit lock, then switch to a brand-new resource with no stored
+    // tank: the editor resets to blank and the snapshot follows, so cancel
+    // must not restore the previous resource's tables.
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-resource"), {
+      target: { value: "brandnew" },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-sql-table-name-0") as HTMLInputElement).value,
+      ).toBe("");
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-cancel"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-sql-table-name-0") as HTMLInputElement).value,
+      ).toBe("");
+    });
+    expect(screen.queryByTestId("developer-pipe-sql-join-type-0")).toBeNull();
   });
 
   it("Admin saves webhook hooks for the selected resource", async () => {

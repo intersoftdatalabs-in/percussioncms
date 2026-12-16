@@ -57,6 +57,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
  * Default {@link IPSPipelineRuntimeService}: load IR → pre hooks → HTTP or SQL adapter → post
@@ -70,6 +71,13 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   private final PSPipelineBinaryAdapter binaryAdapter;
   private final List<IPSPipelinePreExecuteHook> preHooks;
   private final List<IPSPipelinePostExecuteHook> postHooks;
+  /**
+   * Optional datasource routing (parent #1690, BDT slice): maps a validated allow-listed
+   * backend-tank {@code datasourceId} to its JDBC adapter. {@code null} keeps the legacy
+   * single-adapter behavior (datasource tanks run on the default adapter); a present resolver
+   * fails closed on unknown ids.
+   */
+  private final Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver;
   private record QueryCacheKey(
       String appName,
       String resourceName,
@@ -117,14 +125,36 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       IPSPipelineHttpAdapter httpAdapter,
       List<IPSPipelinePreExecuteHook> preHooks,
       List<IPSPipelinePostExecuteHook> postHooks) {
-    this.irService = Objects.requireNonNull(irService, "irService");
-    this.sqlAdapter = Objects.requireNonNull(sqlAdapter, "sqlAdapter");
-    this.httpAdapter = httpAdapter != null ? httpAdapter : new PSPipelineHttpAdapter();
-    this.binaryAdapter = new PSPipelineBinaryAdapter();
-    this.preHooks = preHooks != null ? List.copyOf(preHooks) : List.of();
-    this.postHooks = postHooks != null ? List.copyOf(postHooks) : List.of();
-    this.webhookInvoker = new PSPipelineHttpWebhookInvoker();
-    this.traceStore = PSPipelineRequestTraceStore.getInstance();
+    this(
+        irService,
+        sqlAdapter,
+        httpAdapter,
+        preHooks,
+        postHooks,
+        (Function<String, IPSPipelineSqlAdapter>) null);
+  }
+
+  /**
+   * Full constructor with datasource routing (parent #1690, BDT slice): SQL resources whose
+   * backend tank carries an allow-listed {@code datasourceId} execute on the resolved adapter
+   * instead of {@code sqlAdapter}. Unknown ids fail closed; a {@code null} resolver keeps the
+   * legacy single-adapter behavior.
+   */
+  public PSPipelineRuntimeService(
+      IPSPipelineIrService irService,
+      IPSPipelineSqlAdapter sqlAdapter,
+      IPSPipelineHttpAdapter httpAdapter,
+      List<IPSPipelinePreExecuteHook> preHooks,
+      List<IPSPipelinePostExecuteHook> postHooks,
+      Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver) {
+    this(
+        irService,
+        sqlAdapter,
+        httpAdapter,
+        preHooks,
+        postHooks,
+        datasourceAdapterResolver,
+        PSPipelineRequestTraceStore.getInstance());
   }
 
   /**
@@ -137,6 +167,25 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       List<IPSPipelinePreExecuteHook> preHooks,
       List<IPSPipelinePostExecuteHook> postHooks,
       PSPipelineRequestTraceStore traceStore) {
+    this(
+        irService,
+        sqlAdapter,
+        httpAdapter,
+        preHooks,
+        postHooks,
+        null,
+        traceStore != null ? traceStore : PSPipelineRequestTraceStore.getInstance());
+  }
+
+  /** Package-visible for tests that combine a resolver with an isolated trace store. */
+  PSPipelineRuntimeService(
+      IPSPipelineIrService irService,
+      IPSPipelineSqlAdapter sqlAdapter,
+      IPSPipelineHttpAdapter httpAdapter,
+      List<IPSPipelinePreExecuteHook> preHooks,
+      List<IPSPipelinePostExecuteHook> postHooks,
+      Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver,
+      PSPipelineRequestTraceStore traceStore) {
     this.irService = Objects.requireNonNull(irService, "irService");
     this.sqlAdapter = Objects.requireNonNull(sqlAdapter, "sqlAdapter");
     this.httpAdapter = httpAdapter != null ? httpAdapter : new PSPipelineHttpAdapter();
@@ -145,6 +194,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     this.postHooks = postHooks != null ? List.copyOf(postHooks) : List.of();
     this.webhookInvoker = new PSPipelineHttpWebhookInvoker();
     this.traceStore = traceStore != null ? traceStore : PSPipelineRequestTraceStore.getInstance();
+    this.datasourceAdapterResolver = datasourceAdapterResolver;
   }
 
   @Override
@@ -445,15 +495,47 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     }
   }
 
-  private void executeSqlQuery(
-      PipelineResourceIr resource, PipelineExecuteRequest req, PipelineExecuteResult result)
+  /**
+   * Resolve the SQL adapter for a resource (parent #1690, BDT slice). A backend tank carrying
+   * an allow-listed {@code datasourceId} routes to the configured resolver; unknown ids fail
+   * closed. Tanks without a datasource id (or no resolver configured) keep the default adapter.
+   */
+  private IPSPipelineSqlAdapter adapterFor(PipelineResourceIr resource)
       throws PSPipelineIrException {
+    BackendTankStageIr tank =
+        resource.getStages() != null ? resource.getStages().getBackendTank() : null;
+    if (tank != null && tank.isDatasourceAdapter() && datasourceAdapterResolver != null) {
+      String id = tank.getDatasourceId() != null ? tank.getDatasourceId().trim() : "";
+      IPSPipelineSqlAdapter routed;
+      try {
+        routed = datasourceAdapterResolver.apply(id);
+      } catch (RuntimeException e) {
+        throw new PSPipelineIrException(
+            "Pipeline datasource routing failed for '" + id + "'", e);
+      }
+      if (routed == null) {
+        throw new PSPipelineIrException("Unknown or disallowed pipeline datasource: '" + id + "'");
+      }
+      return routed;
+    }
+    return sqlAdapter;
+  }
+
+  private void executeSqlQuery(
+      PipelineResourceIr resource,
+      PipelineExecuteRequest req,
+      PipelineExecuteResult result)
+      throws PSPipelineIrException {
+    IPSPipelineSqlAdapter adapter = adapterFor(resource);
     PSPipelineSqlPlan plan = PSPipelineSqlPlanner.planQuery(resource, req);
-    List<Map<String, Object>> rows = sqlAdapter.query(plan);
+    List<Map<String, Object>> rows = adapter.query(plan);
     result.setOperation("query");
     result.setRows(rows);
     result.getMeta().put("sqlDescription", plan.getDescription());
     result.getMeta().put("parameterCount", plan.getParameters().size());
+    if (datasourceAdapterResolver != null) {
+      recordDatasourceMeta(resource, result);
+    }
   }
 
   private void executeBinary(
@@ -470,12 +552,15 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   }
 
   private void executeMutation(
-      PipelineResourceIr resource, PipelineExecuteRequest req, PipelineExecuteResult result)
+      PipelineResourceIr resource,
+      PipelineExecuteRequest req,
+      PipelineExecuteResult result)
       throws PSPipelineIrException {
+    IPSPipelineSqlAdapter adapter = adapterFor(resource);
     String mutation = PSPipelineSqlPlanner.resolveMutationOperation(resource, req);
     List<PSPipelineSqlPlan> plans = planMutation(resource, req, mutation);
     String txMode = resource.getTransactionMode();
-    int affected = sqlAdapter.updateAll(plans, txMode);
+    int affected = adapter.updateAll(plans, txMode);
     result.setOperation(mutation);
     result.setAffectedRows(affected);
     result.setRowCount(0);
@@ -485,6 +570,23 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
         txMode != null && !txMode.isBlank()
             ? txMode.trim().toLowerCase(Locale.ROOT)
             : "none");
+    if (datasourceAdapterResolver != null) {
+      recordDatasourceMeta(resource, result);
+    }
+  }
+
+  /**
+   * Surface the allow-listed datasource id bound to the tank on the result metadata. Only
+   * recorded when a datasource resolver is configured, so legacy single-adapter executions
+   * carry no routing claim.
+   */
+  private static void recordDatasourceMeta(
+      PipelineResourceIr resource, PipelineExecuteResult result) {
+    BackendTankStageIr tank =
+        resource.getStages() != null ? resource.getStages().getBackendTank() : null;
+    if (tank != null && tank.isDatasourceAdapter()) {
+      result.getMeta().put("datasourceId", tank.getDatasourceId().trim());
+    }
   }
 
   private static List<PSPipelineSqlPlan> planMutation(

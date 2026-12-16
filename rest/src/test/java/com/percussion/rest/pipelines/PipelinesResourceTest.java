@@ -444,6 +444,36 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void putSqlBackendTankDelegatesToAdaptor() {
+    PipelineSqlBackendTank body = new PipelineSqlBackendTank();
+    body.setAdapterType("SQL");
+    PipelineSqlBackendTable table = new PipelineSqlBackendTable();
+    table.setTable("PSX_ADMINLOOKUP");
+    table.setAlias("L");
+    body.setTables(List.of(table));
+    when(adaptor.putSqlBackendTank(any(), eq("lookupApp"), eq("DatasetQ"), eq(body)))
+        .thenReturn(body);
+
+    PipelineSqlBackendTank out = resource.putSqlBackendTank("lookupApp", "DatasetQ", body);
+    assertEquals("SQL", out.getAdapterType());
+    assertEquals(1, out.getTables().size());
+    verify(adaptor).putSqlBackendTank(any(), eq("lookupApp"), eq("DatasetQ"), eq(body));
+  }
+
+  @Test
+  public void putSqlBackendTankMapsIllegalArgumentTo400() {
+    when(adaptor.putSqlBackendTank(any(), eq("app"), eq("res"), any()))
+        .thenThrow(new IllegalArgumentException("multi-table tanks require joins"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.putSqlBackendTank("app", "res", new PipelineSqlBackendTank()));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals("multi-table tanks require joins", ex.getMessage());
+  }
+
+  @Test
   public void deleteDatasourceBackendDelegatesToAdaptor() {
     PipelineDatasourceBackend removed = new PipelineDatasourceBackend();
     removed.setAdapterType("JDBC");

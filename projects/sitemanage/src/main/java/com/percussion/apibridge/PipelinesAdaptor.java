@@ -51,6 +51,9 @@ import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
+import com.percussion.rest.pipelines.PipelineSqlBackendJoin;
+import com.percussion.rest.pipelines.PipelineSqlBackendTable;
+import com.percussion.rest.pipelines.PipelineSqlBackendTank;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
 import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
@@ -88,6 +91,8 @@ import com.percussion.services.pipeline.xsl.PSPipelineResultPagePath;
 import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
 import com.percussion.services.pipeline.http.PSPipelineHttpHeaders;
 import com.percussion.services.pipeline.http.PSPipelineHttpUrl;
+import com.percussion.services.pipeline.model.BackendJoinIr;
+import com.percussion.services.pipeline.model.BackendTableRefIr;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.CacheStageIr;
 import com.percussion.services.pipeline.model.FilterGroupIr;
@@ -108,6 +113,7 @@ import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
 import com.percussion.services.pipeline.model.UpdaterStageIr;
+import com.percussion.services.pipeline.sql.PSPipelineSqlPlanner;
 import com.percussion.services.pipeline.model.WhereClauseIr;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.system.utils.PSSiteManageBean;
@@ -1290,6 +1296,434 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       outcome.setConnectionMessage("Datasource connection test failed for '" + id + "'");
     }
     return outcome;
+  }
+
+  /**
+   * Admin: persist a validated SQL backend tank (tables and ANSI joins) on one native pipeline
+   * resource (create or update, parent #1690 BDT slice). Identifiers are validated fail-closed;
+   * multi-table tanks require joins and single-table tanks reject them. An optional allow-listed
+   * {@code datasourceId} routes execution at runtime. Resources already backed by an HTTP tank
+   * are 409. Classic XML Applications are not mutated.
+   */
+  @Override
+  public PipelineSqlBackendTank putSqlBackendTank(
+      URI baseUri, String appName, String resourceName, PipelineSqlBackendTank tank) {
+    requireAdmin();
+    String app = requireValidApplicationName(appName);
+    String resource = requireValidResourceName(resourceName);
+    if (tank == null) {
+      throw new WebApplicationException("SQL backend tank body is required", 400);
+    }
+    String adapterType = requireValidSqlAdapterType(tank.getAdapterType());
+    List<BackendTableRefIr> tables = requireValidSqlTables(tank.getTables());
+    List<BackendJoinIr> joins = requireValidSqlJoins(tank.getJoins(), tables, resource);
+    String datasourceId = tank.getDatasourceId();
+    boolean clearDatasource = datasourceId != null && datasourceId.isBlank();
+    if (datasourceId != null && !datasourceId.isBlank()) {
+      requireAllowListedDatasource(datasourceId.trim());
+      datasourceId = datasourceId.trim();
+    }
+
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline SQL backend persist");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    String name = resolveApplicationName(app, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    String safeResource = resource;
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadPipelineDocumentForWrite(ir, name, tok);
+      PipelineResourceIr resourceIr = findOrCreatePipelineResource(doc, safeResource);
+      BackendTankStageIr backend =
+          attachSqlBackendTank(
+              resourceIr, adapterType, datasourceId, clearDatasource, tables, joins);
+      ir.save(doc);
+
+      return toSqlBackendTankResponse(backend);
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist SQL backend tank";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /** Load native IR for write, importing the classic application (or scaffolding) when absent. */
+  private PipelineIrDocument loadPipelineDocumentForWrite(
+      IPSPipelineIrService ir, String name, PSSecurityToken tok) throws PSPipelineIrException {
+    PipelineIrDocument doc = ir.load(name).orElse(null);
+    if (doc == null) {
+      PSApplication appObj = applicationLoader.apply(name, tok);
+      if (appObj != null) {
+        doc = ir.importClassicApplication(appObj);
+      } else {
+        doc = new PipelineIrDocument();
+        doc.getApp().setName(name);
+      }
+    }
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    if (doc.getApp() == null || StringUtils.isBlank(doc.getApp().getName())) {
+      doc.getApp().setName(name);
+    }
+    return doc;
+  }
+
+  /** Find the named pipeline resource, scaffolding it as QUERY (and normalizing UNKNOWN). */
+  private static PipelineResourceIr findOrCreatePipelineResource(
+      PipelineIrDocument doc, String resource) {
+    PipelineResourceIr resourceIr = doc.findResource(resource);
+    if (resourceIr == null) {
+      resourceIr = new PipelineResourceIr();
+      resourceIr.setName(resource);
+      resourceIr.setKind(PipelineResourceIr.KIND_QUERY);
+      doc.getResources().add(resourceIr);
+    }
+    if (resourceIr.getKind() == null
+        || PipelineResourceIr.KIND_UNKNOWN.equals(resourceIr.getKind())) {
+      resourceIr.setKind(PipelineResourceIr.KIND_QUERY);
+    }
+    return resourceIr;
+  }
+
+  /**
+   * Attach a validated SQL backend tank to the resource. Resources already backed by an HTTP
+   * tank fail closed with 409 so the SQL write never clobbers them.
+   */
+  private static BackendTankStageIr attachSqlBackendTank(
+      PipelineResourceIr resourceIr,
+      String adapterType,
+      String datasourceId,
+      boolean clearDatasource,
+      List<BackendTableRefIr> tables,
+      List<BackendJoinIr> joins) {
+    PipelineStagesIr stages =
+        resourceIr.getStages() != null ? resourceIr.getStages() : new PipelineStagesIr();
+    BackendTankStageIr backend =
+        stages.getBackendTank() != null ? stages.getBackendTank() : new BackendTankStageIr();
+    if (backend.isHttpAdapter()) {
+      throw new WebApplicationException(
+          "Resource already has an HTTP backend tank", Response.Status.CONFLICT);
+    }
+    backend.setPresent(true);
+    if (adapterType != null) {
+      backend.setAdapterType(adapterType);
+    } else if (backend.getAdapterType() == null || backend.getAdapterType().isBlank()) {
+      backend.setAdapterType(BackendTankStageIr.ADAPTER_SQL);
+    }
+    if (datasourceId != null && !clearDatasource) {
+      backend.setDatasourceId(datasourceId);
+    } else if (clearDatasource) {
+      backend.setDatasourceId(null);
+    }
+    String effectiveDatasourceId =
+        backend.getDatasourceId() != null ? backend.getDatasourceId().trim() : "";
+    if (effectiveDatasourceId.isEmpty()
+        && BackendTankStageIr.ADAPTER_JDBC.equalsIgnoreCase(
+            backend.getAdapterType() != null ? backend.getAdapterType().trim() : "")) {
+      // A JDBC adapter marker without a datasource binding routes nothing; normalize
+      // to SQL so direct REST callers cannot persist a dangling JDBC adapter.
+      backend.setAdapterType(BackendTankStageIr.ADAPTER_SQL);
+    }
+    backend.setTables(tables);
+    backend.setJoins(joins);
+    backend.setJoinCount(joins.size());
+    stages.setBackendTank(backend);
+    resourceIr.setStages(stages);
+    return backend;
+  }
+
+  /**
+   * Normalize the operator SQL tank adapter type. Blank preserves the stored value (fresh tanks
+   * default to SQL); anything outside SQL / JDBC fails closed with a named 400.
+   */
+  static String requireValidSqlAdapterType(String adapterType) {
+    if (adapterType == null || adapterType.isBlank()) {
+      return null;
+    }
+    String n = adapterType.trim().toUpperCase(Locale.ROOT);
+    if (BackendTankStageIr.ADAPTER_SQL.equals(n) || BackendTankStageIr.ADAPTER_JDBC.equals(n)) {
+      return n;
+    }
+    throw new WebApplicationException(
+        "adapterType must be SQL (or JDBC for a datasource-bound tank)", 400);
+  }
+
+  /**
+   * Validate SQL backend tables fail-closed: at least one entry, safe-SQL table names, safe
+   * aliases defaulting to the table name, and no duplicate aliases (case-insensitive).
+   */
+  static List<BackendTableRefIr> requireValidSqlTables(List<PipelineSqlBackendTable> tables) {
+    if (tables == null || tables.isEmpty()) {
+      throw new WebApplicationException("SQL backend tank requires at least one table", 400);
+    }
+    List<BackendTableRefIr> out = new ArrayList<>();
+    Set<String> seenAliases = new HashSet<>();
+    for (int i = 0; i < tables.size(); i++) {
+      out.add(toBackendTableRef(tables.get(i), i, seenAliases));
+    }
+    return out;
+  }
+
+  /** Validate one SQL backend table row fail-closed and convert it to its IR shape. */
+  static BackendTableRefIr toBackendTableRef(
+      PipelineSqlBackendTable table, int index, Set<String> seenAliases) {
+    if (table == null) {
+      throw new WebApplicationException("SQL backend table " + (index + 1) + " is missing", 400);
+    }
+    String name = table.getTable() != null ? table.getTable().trim() : "";
+    if (!PSPipelineSqlPlanner.isSafePipelineIdent(name)) {
+      throw new WebApplicationException(
+          "SQL backend table " + (index + 1) + " has an invalid table name", 400);
+    }
+    String alias = table.getAlias() != null ? table.getAlias().trim() : "";
+    if (alias.isEmpty()) {
+      alias = name;
+    }
+    if (!PSPipelineSqlPlanner.isSafePipelineIdent(alias)) {
+      throw new WebApplicationException(
+          "SQL backend table " + (index + 1) + " has an invalid alias", 400);
+    }
+    if (!seenAliases.add(alias.toUpperCase(Locale.ROOT))) {
+      throw new WebApplicationException(
+          "Duplicate SQL backend table alias '" + alias + "'", 400);
+    }
+    // Per-table datasource is an opaque label carried from classic import (often a JNDI
+    // name such as jdbc/RhythmyxData, never a safe-SQL identifier). The planner never reads
+    // it and it is never interpolated into SQL, so it round-trips unvalidated rather than
+    // blocking saves on imported tanks.
+    BackendTableRefIr ref = new BackendTableRefIr();
+    ref.setTable(name);
+    ref.setAlias(alias);
+    if (table.getDatasource() != null && !table.getDatasource().isBlank()) {
+      ref.setDatasource(table.getDatasource().trim());
+    }
+    return ref;
+  }
+
+  /**
+   * Validate SQL backend join edges fail-closed: canonical INNER / LEFT / RIGHT / FULL types,
+   * qualified {@code alias.column} sides whose qualifiers match a persisted table alias
+   * (blank aliases already defaulted to the table name), no self-joins, and planner
+   * consistency (multi-table tanks require joins, single-table tanks reject them).
+   */
+  static List<BackendJoinIr> requireValidSqlJoins(
+      List<PipelineSqlBackendJoin> joins, List<BackendTableRefIr> tables, String resourceName) {
+    List<PipelineSqlBackendJoin> edges = joins != null ? joins : List.of();
+    if (tables.size() > 1 && edges.isEmpty()) {
+      throw new WebApplicationException(
+          "Multi-table SQL backend tanks require at least one join on resource: " + resourceName,
+          400);
+    }
+    if (tables.size() == 1 && !edges.isEmpty()) {
+      throw new WebApplicationException(
+          "Single-table SQL backend tanks must not carry joins on resource: " + resourceName,
+          400);
+    }
+    Set<String> qualifiers = new HashSet<>();
+    for (BackendTableRefIr t : tables) {
+      // Planner parity: joins resolve strictly by table alias (blank aliases
+      // already default to the table name), never the physical table name.
+      qualifiers.add(t.getAlias().toUpperCase(Locale.ROOT));
+    }
+    List<BackendJoinIr> out = new ArrayList<>();
+    for (int i = 0; i < edges.size(); i++) {
+      PipelineSqlBackendJoin edge = edges.get(i);
+      if (edge == null) {
+        throw new WebApplicationException("SQL backend join " + (i + 1) + " is missing", 400);
+      }
+      String type = requireValidSqlJoinType(edge.getJoinType(), i);
+      String left = requireValidJoinSide(edge.getLeft(), qualifiers, i, "left");
+      String right = requireValidJoinSide(edge.getRight(), qualifiers, i, "right");
+      if (qualifierOf(left).equalsIgnoreCase(qualifierOf(right))) {
+        throw new WebApplicationException(
+            "SQL backend join " + (i + 1) + " cannot join a table to itself", 400);
+      }
+      BackendJoinIr join = new BackendJoinIr();
+      join.setJoinType(type);
+      join.setLeft(left);
+      join.setRight(right);
+      out.add(join);
+    }
+    requireJoinGraphConnected(tables, out, resourceName);
+    return out;
+  }
+
+  /**
+   * Planner parity: every backend table must be reachable from the first table through the
+   * join edges (undirected), mirroring {@code PSPipelineSqlPlanner.appendMultiTableFrom}.
+   * Disconnected graphs and uncovered tables fail closed at save time instead of surfacing
+   * only as unexecutable tanks at runtime.
+   */
+  static void requireJoinGraphConnected(
+      List<BackendTableRefIr> tables, List<BackendJoinIr> joins, String resourceName) {
+    if (tables.size() < 2) {
+      return;
+    }
+    Map<String, Set<String>> adjacency = new LinkedHashMap<>();
+    for (BackendTableRefIr t : tables) {
+      adjacency.putIfAbsent(t.getAlias().toUpperCase(Locale.ROOT), new HashSet<>());
+    }
+    for (BackendJoinIr join : joins) {
+      String left = qualifierOf(join.getLeft()).toUpperCase(Locale.ROOT);
+      String right = qualifierOf(join.getRight()).toUpperCase(Locale.ROOT);
+      adjacency.computeIfAbsent(left, k -> new HashSet<>()).add(right);
+      adjacency.computeIfAbsent(right, k -> new HashSet<>()).add(left);
+    }
+    Set<String> visited = new HashSet<>();
+    List<String> frontier =
+        new ArrayList<>(List.of(tables.get(0).getAlias().toUpperCase(Locale.ROOT)));
+    while (!frontier.isEmpty()) {
+      String current = frontier.remove(frontier.size() - 1);
+      if (!visited.add(current)) {
+        continue;
+      }
+      Set<String> neighbors = adjacency.get(current);
+      if (neighbors != null) {
+        for (String neighbor : neighbors) {
+          if (!visited.contains(neighbor)) {
+            frontier.add(neighbor);
+          }
+        }
+      }
+    }
+    if (visited.size() != adjacency.size()) {
+      throw new WebApplicationException(
+          "SQL backend joins must connect all backend tables"
+              + " (disconnected join graph) on resource: "
+              + resourceName,
+          400);
+    }
+  }
+
+  /** Normalize a join type to its canonical form; blank means INNER, anything else is 400. */
+  static String requireValidSqlJoinType(String joinType, int index) {
+    if (joinType == null || joinType.isBlank()) {
+      return BackendJoinIr.TYPE_INNER;
+    }
+    String t = joinType.trim().toUpperCase(Locale.ROOT).replace(' ', '_');
+    if ("INNER".equals(t) || "INNERJOIN".equals(t) || "INNER_JOIN".equals(t)) {
+      return BackendJoinIr.TYPE_INNER;
+    }
+    if ("LEFT".equals(t)
+        || "LEFTOUTER".equals(t)
+        || "LEFT_OUTER".equals(t)
+        || "LEFT_OUTER_JOIN".equals(t)) {
+      return BackendJoinIr.TYPE_LEFT;
+    }
+    if ("RIGHT".equals(t)
+        || "RIGHTOUTER".equals(t)
+        || "RIGHT_OUTER".equals(t)
+        || "RIGHT_OUTER_JOIN".equals(t)) {
+      return BackendJoinIr.TYPE_RIGHT;
+    }
+    if ("FULL".equals(t)
+        || "FULLOUTER".equals(t)
+        || "FULL_OUTER".equals(t)
+        || "FULL_OUTER_JOIN".equals(t)) {
+      return BackendJoinIr.TYPE_FULL;
+    }
+    throw new WebApplicationException(
+        "SQL backend join " + (index + 1) + " has an unsupported join type", 400);
+  }
+
+  /**
+   * Validate one strictly qualified {@code alias.column} join side and return it trimmed.
+   * Multi-part qualifiers ({@code a.b.col}) fail closed: only a single table alias is
+   * accepted, never a silently truncated prefix.
+   */
+  static String requireValidJoinSide(
+      String side, Set<String> qualifiers, int index, String which) {
+    if (side == null || side.isBlank()) {
+      throw new WebApplicationException(
+          "SQL backend join " + (index + 1) + " is missing its " + which + " column", 400);
+    }
+    String trimmed = side.trim();
+    int dot = trimmed.lastIndexOf('.');
+    if (dot <= 0 || dot == trimmed.length() - 1) {
+      throw new WebApplicationException(
+          "SQL backend join "
+              + (index + 1)
+              + " "
+              + which
+              + " column must be qualified as alias.column",
+          400);
+    }
+    String qualifier = trimmed.substring(0, dot).trim();
+    if (qualifier.indexOf('.') >= 0) {
+      throw new WebApplicationException(
+          "SQL backend join "
+              + (index + 1)
+              + " "
+              + which
+              + " column must use a single table alias (alias.column)",
+          400);
+    }
+    String alias = qualifier;
+    String column = trimmed.substring(dot + 1).trim();
+    if (!PSPipelineSqlPlanner.isSafePipelineIdent(alias)
+        || !PSPipelineSqlPlanner.isSafePipelineIdent(column)) {
+      throw new WebApplicationException(
+          "SQL backend join " + (index + 1) + " " + which + " column is invalid", 400);
+    }
+    if (!qualifiers.contains(alias.toUpperCase(Locale.ROOT))) {
+      throw new WebApplicationException(
+          "SQL backend join "
+              + (index + 1)
+              + " "
+              + which
+              + " references an unknown table alias '"
+              + alias
+              + "'",
+          400);
+    }
+    return alias + "." + column;
+  }
+
+  /** Qualifier (alias) of a validated {@code alias.column} join side. */
+  static String qualifierOf(String qualified) {
+    int dot = qualified.lastIndexOf('.');
+    return dot >= 0 ? qualified.substring(0, dot) : qualified;
+  }
+
+  /** Render a persisted SQL backend tank back to its REST shape. */
+  static PipelineSqlBackendTank toSqlBackendTankResponse(BackendTankStageIr backend) {
+    PipelineSqlBackendTank saved = new PipelineSqlBackendTank();
+    saved.setAdapterType(backend.getAdapterType());
+    saved.setDatasourceId(backend.getDatasourceId());
+    List<PipelineSqlBackendTable> tables = new ArrayList<>();
+    if (backend.getTables() != null) {
+      for (BackendTableRefIr ref : backend.getTables()) {
+        if (ref == null) {
+          continue;
+        }
+        PipelineSqlBackendTable table = new PipelineSqlBackendTable();
+        table.setAlias(ref.getAlias());
+        table.setTable(ref.getTable());
+        table.setDatasource(ref.getDatasource());
+        tables.add(table);
+      }
+    }
+    saved.setTables(tables);
+    List<PipelineSqlBackendJoin> joins = new ArrayList<>();
+    if (backend.getJoins() != null) {
+      for (BackendJoinIr edge : backend.getJoins()) {
+        if (edge == null) {
+          continue;
+        }
+        PipelineSqlBackendJoin join = new PipelineSqlBackendJoin();
+        join.setJoinType(edge.getJoinType());
+        join.setLeft(edge.getLeft());
+        join.setRight(edge.getRight());
+        joins.add(join);
+      }
+    }
+    saved.setJoins(joins);
+    return saved;
   }
 
   /** True when {@code adapterType} is JDBC (or SQL) for the datasource write slice. */

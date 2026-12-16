@@ -28,6 +28,7 @@ import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
+import com.percussion.rest.pipelines.PipelineSqlBackendTank;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
@@ -198,6 +199,16 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
     }
     if (out.getConnectionMessage() == null) {
       out.setConnectionMessage("stub connection test");
+    }
+    return out;
+  }
+
+  @Override
+  public PipelineSqlBackendTank putSqlBackendTank(
+      URI baseUri, String appName, String resourceName, PipelineSqlBackendTank tank) {
+    PipelineSqlBackendTank out = tank != null ? tank : new PipelineSqlBackendTank();
+    if (out.getAdapterType() == null) {
+      out.setAdapterType("SQL");
     }
     return out;
   }

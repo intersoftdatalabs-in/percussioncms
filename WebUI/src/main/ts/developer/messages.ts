@@ -1484,6 +1484,28 @@ export const DEV_MSG_KEYS = {
   PIPE_DATASOURCE_ID_REQUIRED: "perc.ui.developer@Enter an allow-listed datasource id.",
   PIPE_DATASOURCE_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving the datasource backend.",
+  PIPE_SQL_TANK: "perc.ui.developer@SQL backend tables & joins",
+  PIPE_SQL_TANK_HINT:
+    "perc.ui.developer@Author the SQL backend tables and ANSI join edges for this resource. Identifiers must be safe SQL names; multi-table tanks require joins and single-table tanks reject them. Saving persists the tank and reloads the IR. Classic XML Applications are not rewritten.",
+  PIPE_SQL_TANK_TABLES: "perc.ui.developer@Tables",
+  PIPE_SQL_TANK_TABLE_ALIAS: "perc.ui.developer@Alias",
+  PIPE_SQL_TANK_TABLE_NAME: "perc.ui.developer@Table",
+  PIPE_SQL_TANK_TABLE_ADD: "perc.ui.developer@Add table",
+  PIPE_SQL_TANK_TABLE_REMOVE: "perc.ui.developer@Remove table",
+  PIPE_SQL_TANK_JOINS: "perc.ui.developer@Joins",
+  PIPE_SQL_TANK_JOIN_TYPE: "perc.ui.developer@Type",
+  PIPE_SQL_TANK_JOIN_LEFT: "perc.ui.developer@Left (alias.column)",
+  PIPE_SQL_TANK_JOIN_RIGHT: "perc.ui.developer@Right (alias.column)",
+  PIPE_SQL_TANK_JOIN_ADD: "perc.ui.developer@Add join",
+  PIPE_SQL_TANK_JOIN_REMOVE: "perc.ui.developer@Remove join",
+  PIPE_SQL_TANK_SAVE: "perc.ui.developer@Save SQL backend tank",
+  PIPE_SQL_TANK_SAVING: "perc.ui.developer@Saving…",
+  PIPE_SQL_TANK_SAVED: "perc.ui.developer@SQL backend tank saved.",
+  PIPE_SQL_TANK_SAVE_ERROR: "perc.ui.developer@Could not save SQL backend tank.",
+  PIPE_SQL_TANK_RESOURCE_REQUIRED:
+    "perc.ui.developer@Enter a resource name before saving the SQL backend tank.",
+  PIPE_SQL_TANK_TABLE_REQUIRED:
+    "perc.ui.developer@Add at least one backend table before saving.",
   PIPE_WEBHOOK: "perc.ui.developer@HTTP webhook hooks",
   PIPE_WEBHOOK_HINT:
     "perc.ui.developer@Attach loopback or bundled local HTTP webhooks as pre/post execute hooks. Cloud URLs and credentials are rejected. Missing URL skips that hook (no invented delivery).",

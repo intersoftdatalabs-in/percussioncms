@@ -5,6 +5,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  wrapPipelineSqlBackendTankForWire,
+  unwrapPipelineSqlBackendTank,
+  putSqlBackendTank,
   executeResource,
   getApplicationDetail,
   getApplicationValidation,
@@ -570,6 +573,62 @@ describe("pipelinesApi datasource backend", () => {
       `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/datasourceBackend`,
     );
     expect(out.datasourceId).toBe("cms");
+  });
+
+  it("putSqlBackendTank PUTs encoded path with WRAP_ROOT body and array defaults", async () => {
+    const spy = vi.spyOn(client, "put").mockResolvedValue({
+      adapterType: "SQL",
+      tables: [{ alias: "L", table: "PSX_ADMINLOOKUP" }],
+      joins: [],
+    });
+    const out = await putSqlBackendTank("app with spaces", "res/one", {
+      tables: [{ alias: "L", table: "PSX_ADMINLOOKUP" }],
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/sqlBackendTank`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineSqlBackendTank: {
+        tables: [{ alias: "L", table: "PSX_ADMINLOOKUP" }],
+        joins: [],
+      },
+    });
+    expect(out.tables).toHaveLength(1);
+    expect(out.joins).toEqual([]);
+  });
+
+  it("wrapPipelineSqlBackendTankForWire defaults missing lists to []", () => {
+    expect(
+      wrapPipelineSqlBackendTankForWire({ tables: [{ alias: "L", table: "T1" }] }),
+    ).toEqual({
+      PipelineSqlBackendTank: { tables: [{ alias: "L", table: "T1" }], joins: [] },
+    });
+  });
+
+  it("unwrapPipelineSqlBackendTank expands singular collapsed tables and joins", () => {
+    const out = unwrapPipelineSqlBackendTank({
+      PipelineSqlBackendTank: {
+        adapterType: "SQL",
+        tables: { alias: "L", table: "PSX_ADMINLOOKUP" },
+        joins: { joinType: "LEFT", left: "L.NAME", right: "X.LOOKUP_NAME" },
+      },
+    });
+    expect(out.adapterType).toBe("SQL");
+    expect(out.tables).toEqual([{ alias: "L", table: "PSX_ADMINLOOKUP" }]);
+    expect(out.joins).toEqual([
+      { joinType: "LEFT", left: "L.NAME", right: "X.LOOKUP_NAME" },
+    ]);
+  });
+
+  it("unwrapPipelineSqlBackendTank unwraps camelCase root and rejects bad payloads", () => {
+    const flat = unwrapPipelineSqlBackendTank({
+      pipelineSqlBackendTank: { adapterType: "SQL", tables: [], joins: [] },
+    });
+    expect(flat.adapterType).toBe("SQL");
+    expect(flat.tables).toEqual([]);
+    expect(() => unwrapPipelineSqlBackendTank(null)).toThrow();
+    expect(() => unwrapPipelineSqlBackendTank([])).toThrow();
+    expect(() => unwrapPipelineSqlBackendTank("nope")).toThrow();
   });
 
   it("testDatasourceBackendConnection POSTs encoded test path", async () => {
