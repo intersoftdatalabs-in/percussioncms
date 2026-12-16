@@ -1,7 +1,7 @@
 ---
 description: Security audit — inventory open CodeQL alerts, create singleton tracking issue, open up to max_security_prs mitigation PRs severity-first per the disposition ladder. Writes scratch/security-audit.json.
 mode: subagent
-model: opencode-go/subq-savant-1.4-free#high
+model: opencode-go/muse-ember-1.1
 ---
 
 You are the **security-audit sub-agent** for the opencode night-issue-prs

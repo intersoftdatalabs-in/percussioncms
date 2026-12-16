@@ -18,8 +18,8 @@ LOCK_FILE="${LOCK_FILE:-${REPO_ROOT}/tmp/night-issue-prs.lock}"
 MAX_ISSUES="${MAX_ISSUES:-5}"
 MAX_PARALLEL_WORK="${MAX_PARALLEL_WORK:-1}"
 # Optional model override; leave empty by default so agent frontmatter routes
-# non-editing phases to free models and Work seats alternating SubQ Savant /
-# DeepSeek (A/B split). Override with
+# non-editing phases to SubQ Savant (with Beam Contributor fallback) and
+# fixing/Work seats alternating Muse Ember / DeepSeek (A/B split). Override with
 # MODEL="<provider>/<model>#<variant>" (format of `opencode run --model`).
 MODEL="${MODEL:-}"
 

@@ -132,26 +132,28 @@ DEFAULT_BASE_BRANCH = "main"
 AGENT_NAME = "night-worker"
 COMMAND_DIR = Path(".opencode") / "commands"
 ARGUMENTS_PLACEHOLDER = "$ARGUMENTS"
-PRIMARY_WORK_MODEL_ID = "subq-savant-1.4-free"
-FALLBACK_WORK_MODEL_ID = "subq-savant-1.4-free"
+PRIMARY_WORK_MODEL_ID = "muse-ember-1.1"
+FALLBACK_WORK_MODEL_ID = "muse-ember-1.1"
 DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
 MUSE_EMBER_MODEL_ID = "muse-ember-1.1"
+SUBQ_MODEL_ID = "subq-savant-1.4-free"
+BEAM_FALLBACK_MODEL_ID = "beam-contributor"
 QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
+SUBQ_QUOTA_MARKER_FILENAME = "subq-savant-quota.json"
 
-# Free-model fallback chain for opencode-go review/orchestration agents
-# (operator direction 2026-12-16). Mirrors
-# `.opencode/plugins/night/index.ts` (`FREE_MODEL_FALLBACK_CHAIN`).
-# Order: SubQ Savant -> Muse Ember -> DeepSeek.
-# Verified 2026-12-16: muse-ember-1.1-free retired; muse-spark-1.3-contributor
-# deprecated (use muse-ember-1.1).
+# Free-model fallback chain for opencode-go review/orchestration agents.
+# Mirrors `.opencode/plugins/night/index.ts` (`FREE_MODEL_FALLBACK_CHAIN`).
+# Order: SubQ Savant -> Beam Contributor -> Muse Ember -> DeepSeek.
 FREE_MODEL_CHAIN_IDS: list[str] = [
-    FALLBACK_WORK_MODEL_ID,
+    SUBQ_MODEL_ID,
+    BEAM_FALLBACK_MODEL_ID,
     MUSE_EMBER_MODEL_ID,
     DEEPSEEK_WORK_MODEL_ID,
 ]
 
 # Chain-pinned orchestration agents (primary model is a chain entry).
 FREE_MODEL_CHAIN_AGENTS: list[str] = [
+    "night-worker",
     "triage",
     "preflight",
     "reconcile",
@@ -184,7 +186,7 @@ def next_free_model(current_id: str, env: Optional[dict] = None) -> Optional[str
 def free_model_config_override(model_id: str) -> dict[str, dict[str, dict[str, str]]]:
     """OPENCODE_CONFIG_CONTENT agents override pinning chain agents to model_id."""
     spec: dict[str, str] = {"providerID": "opencode-go", "model": model_id}
-    if model_id in (FALLBACK_WORK_MODEL_ID, DEEPSEEK_WORK_MODEL_ID):
+    if model_id in (SUBQ_MODEL_ID, DEEPSEEK_WORK_MODEL_ID):
         spec["variant"] = "high"
     return {agent: {"model": dict(spec)} for agent in FREE_MODEL_CHAIN_AGENTS}
 
@@ -192,14 +194,18 @@ def free_model_config_override(model_id: str) -> dict[str, dict[str, dict[str, s
 # unavailable. Matches `.opencode/plugins/night/index.ts`
 # (`GOOGLE_PLAN_FALLBACK_MODELS`).
 GOOGLE_PLAN_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = {
-    "work": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
+    "work": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID}},
     "work-deepseek": {"model": {"providerID": "opencode-go", "model": DEEPSEEK_WORK_MODEL_ID, "variant": "high"}},
-    "security-audit": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
-    "pr-follow-up": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
-    "pr-cluster": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
-    "erlang-fix": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
-    "triage": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID, "variant": "high"}},
+    "security-audit": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID}},
+    "pr-follow-up": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID}},
+    "pr-cluster": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID}},
+    "erlang-fix": {"model": {"providerID": "opencode-go", "model": FALLBACK_WORK_MODEL_ID}},
+    "triage": {"model": {"providerID": "opencode-go", "model": BEAM_FALLBACK_MODEL_ID}},
 }
+
+# Per-agent OpenCode config overrides when opencode-go/subq-savant-1.4-free
+# hits quota or unavailability. Matches `.opencode/plugins/night/index.ts`.
+SUBQ_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = free_model_config_override(BEAM_FALLBACK_MODEL_ID)
 
 # Per-worktree Maven local repository segment (#6707). The layout mirrors
 # docker/scripts/maven_local_repo.worktree_local_repository so the launcher
@@ -745,9 +751,12 @@ def quota_marker_path(worktree: Path) -> Path:
     return worktree / "scratch" / QUOTA_MARKER_FILENAME
 
 
-def google_quota_cooldown_active(worktree: Path, now_ms: int | None = None) -> bool:
-    """Return True when the worktree holds an unexpired google-ai-plan cooldown."""
-    marker = quota_marker_path(worktree)
+def subq_quota_marker_path(worktree: Path) -> Path:
+    """Return the path to the subq-savant-1.4-free cooldown marker file."""
+    return worktree / "scratch" / SUBQ_QUOTA_MARKER_FILENAME
+
+
+def _marker_cooldown_active(marker: Path, now_ms: int | None = None) -> bool:
     if not marker.is_file():
         return False
     try:
@@ -763,6 +772,16 @@ def google_quota_cooldown_active(worktree: Path, now_ms: int | None = None) -> b
     return cooldown_until > current_ms
 
 
+def google_quota_cooldown_active(worktree: Path, now_ms: int | None = None) -> bool:
+    """Return True when the worktree holds an unexpired google-ai-plan cooldown."""
+    return _marker_cooldown_active(quota_marker_path(worktree), now_ms=now_ms)
+
+
+def subq_quota_cooldown_active(worktree: Path, now_ms: int | None = None) -> bool:
+    """Return True when the worktree holds an unexpired subq-savant cooldown."""
+    return _marker_cooldown_active(subq_quota_marker_path(worktree), now_ms=now_ms)
+
+
 def build_env(
     args: argparse.Namespace,
     worktree: Path,
@@ -770,6 +789,7 @@ def build_env(
     report: Path,
     *,
     fallback_to_muse: bool = False,
+    fallback_subq_to_beam: bool = False,
 ) -> dict[str, str]:
     env = os.environ.copy()
     env["NIGHT_WORKTREE_PATH"] = str(worktree)
@@ -785,6 +805,10 @@ def build_env(
     else:
         env.setdefault("NIGHT_GOOGLE_PLAN_FALLBACK", "0")
         env.setdefault("NIGHT_WORK_MODEL_ID", PRIMARY_WORK_MODEL_ID)
+    if fallback_subq_to_beam:
+        env["NIGHT_SUBQ_FALLBACK"] = "1"
+    else:
+        env.setdefault("NIGHT_SUBQ_FALLBACK", "0")
     if getattr(args, "m2_isolate", True):
         # Per-worktree Maven local repo (#6707): record NIGHT_M2_REPO for
         # observability, but do NOT inject -Dmaven.repo.local into MAVEN_ARGS
@@ -805,23 +829,29 @@ def build_env(
     # best-effort sync for POSIX shells and most modern Windows tools.
     env["PWD"] = str(worktree)
     keep_mcp = getattr(args, "keep_mcp", False)
+    fallback_agents: dict[str, dict[str, dict[str, str]]] = {}
+    if fallback_to_muse:
+        fallback_agents.update(GOOGLE_PLAN_FALLBACK_AGENTS)
+    if fallback_subq_to_beam:
+        fallback_agents.update(SUBQ_FALLBACK_AGENTS)
+
     if "OPENCODE_CONFIG_CONTENT" not in env:
         config_override: dict[str, object] = {}
         if not keep_mcp:
             # Enable background compaction in unattended runs unless the operator
             # already supplied OPENCODE_CONFIG_CONTENT or passed --keep-mcp.
             config_override["compaction"] = {"background": True}
-        if fallback_to_muse:
-            config_override["agents"] = GOOGLE_PLAN_FALLBACK_AGENTS
+        if fallback_agents:
+            config_override["agents"] = fallback_agents
         if config_override:
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config_override)
-    elif fallback_to_muse:
+    elif fallback_agents:
         try:
             caller_cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
         except ValueError:
             caller_cfg = None
         if isinstance(caller_cfg, dict) and "agents" not in caller_cfg:
-            caller_cfg["agents"] = GOOGLE_PLAN_FALLBACK_AGENTS
+            caller_cfg["agents"] = fallback_agents
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps(caller_cfg)
     return env
 
@@ -1164,13 +1194,27 @@ def main(argv: list[str] | None = None) -> int:
     LOGGER.info("repo_root=%s worktree=%s base_branch=%s report=%s", repo_root, worktree, base_branch, report)
 
     cooldown_active = (not args.model) and google_quota_cooldown_active(worktree)
+    subq_cooldown_active = (not args.model) and subq_quota_cooldown_active(worktree)
     if cooldown_active:
         LOGGER.warning(
             "google-ai-plan quota cooldown active (%s); launching with %s fallback",
             quota_marker_path(worktree),
             FALLBACK_WORK_MODEL_ID,
         )
-    env = build_env(args, worktree, base_branch, report, fallback_to_muse=cooldown_active)
+    if subq_cooldown_active:
+        LOGGER.warning(
+            "subq-savant-1.4-free cooldown active (%s); launching with %s fallback",
+            subq_quota_marker_path(worktree),
+            BEAM_FALLBACK_MODEL_ID,
+        )
+    env = build_env(
+        args,
+        worktree,
+        base_branch,
+        report,
+        fallback_to_muse=cooldown_active,
+        fallback_subq_to_beam=subq_cooldown_active,
+    )
 
     try:
         cmd = build_opencode_command(args, repo_root)
@@ -1244,19 +1288,41 @@ def main(argv: list[str] | None = None) -> int:
             env=env,
             timeout_secs=timeout_secs,
         )
-        if (
+        google_tripped = (
             returncode != 0
             and returncode != 124
             and not cooldown_active
             and not args.model
             and google_quota_cooldown_active(worktree)
-        ):
-            LOGGER.warning(
-                "opencode exited %d after google-ai-plan quota exhaustion; retrying once with %s fallback",
-                returncode,
-                FALLBACK_WORK_MODEL_ID,
+        )
+        subq_tripped = (
+            returncode != 0
+            and returncode != 124
+            and not subq_cooldown_active
+            and not args.model
+            and subq_quota_cooldown_active(worktree)
+        )
+        if google_tripped or subq_tripped:
+            if google_tripped:
+                LOGGER.warning(
+                    "opencode exited %d after google-ai-plan quota exhaustion; retrying once with %s fallback",
+                    returncode,
+                    FALLBACK_WORK_MODEL_ID,
+                )
+            if subq_tripped:
+                LOGGER.warning(
+                    "opencode exited %d after subq-savant-1.4-free exhaustion; retrying once with %s fallback",
+                    returncode,
+                    BEAM_FALLBACK_MODEL_ID,
+                )
+            fallback_env = build_env(
+                args,
+                worktree,
+                base_branch,
+                report,
+                fallback_to_muse=cooldown_active or google_tripped,
+                fallback_subq_to_beam=subq_cooldown_active or subq_tripped,
             )
-            fallback_env = build_env(args, worktree, base_branch, report, fallback_to_muse=True)
             returncode = _run_opencode_with_timeout(
                 cmd,
                 cwd=worktree,
