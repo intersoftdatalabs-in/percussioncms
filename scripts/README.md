@@ -114,15 +114,25 @@ vars actually reach the plugin and the bash tool.
   (night Work seats A/B-alternate: even spawns use `work-deepseek` →
   `opencode-go/deepseek-v4.1-flash#high`),
   and `triage` plus orchestration/verify/review hosts to
-  `opencode-go/muse-ember-1.1-free` (while `erlang-review` shells out to
+  `opencode-go/subq-savant-1.4-free#high` (while `erlang-review` shells out to
   `agy` `gemini-pro-orchestrator-neon` with `codex` fallback). If an
   overridden `google-ai-plan` run hits quota exhaustion, `.opencode/plugins/night/index.ts`
   records a cooldown marker at `<worktree>/scratch/google-ai-plan-quota.json`
   and switches editing agents to `opencode-go/subq-savant-1.4-free#high`
   (the `work-deepseek` A/B seat stays on `opencode-go/deepseek-v4.1-flash#high`;
-  `triage` to `opencode-go/muse-ember-1.1-free`); the launcher also
+  `triage` to `opencode-go/subq-savant-1.4-free#high`); the launcher also
   honors that marker via `OPENCODE_CONFIG_CONTENT` and retries once if a
-  cycle aborts on quota exhaustion.
+  cycle aborts on quota exhaustion. Separately, an unavailable
+  `opencode-go` free model no longer blocks the cycle (operator direction
+  2026-12-16): review/orchestration agents (`triage`, `preflight`,
+  `reconcile`, `peer-pr-review`, `erlang-review`, `cycle-verify`) retry
+  down `NIGHT_FREE_MODEL_CHAIN` (`subq-savant-1.4-free#high →
+  muse-ember-1.1 → deepseek-v4.1-flash#high`; helpers `free_model_chain` /
+  `next_free_model` / `free_model_config_override` in
+  `scripts/opencode-night-issue-prs.py`, `FREE_MODEL_FALLBACK_CHAIN` /
+  `isFreeModelUnavailableError` / `applyFreeModelFallback` in
+  `.opencode/plugins/night/index.ts`). `erlang-review` never runs inline —
+  it retries down the chain.
 - **Usage**:
 
   ```bash
