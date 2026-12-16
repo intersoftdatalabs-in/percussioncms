@@ -953,6 +953,19 @@ public class PSPublishingJob implements Runnable
          try
          {
             psvc.finishedPublishingStatus(m_jobid, end_time, endStatus);
+            String recordedMessage = null;
+            try
+            {
+               recordedMessage = psvc.findPublishingFailureMessage(m_jobid);
+            }
+            catch (RuntimeException lookupError)
+            {
+               log.debug("Unable to read recorded failure message for publishing job {}: {}",
+                     m_jobid, PSExceptionUtils.getMessageForLog(lookupError));
+            }
+            failureMessage =
+                  PSPublishingJobFailureSupport.finishFailureMessage(
+                        recordedMessage, endStatus, m_message);
             if (failureMessage != null)
             {
                psvc.recordPublishingFailureMessage(m_jobid, failureMessage);
@@ -997,6 +1010,19 @@ public class PSPublishingJob implements Runnable
          {
             psvc.finishedPublishingStatus(m_jobid, new Date(), endStatus);
             String failureMessage = failureMessageForEnding(endStatus, m_message);
+            String recordedMessage = null;
+            try
+            {
+               recordedMessage = psvc.findPublishingFailureMessage(m_jobid);
+            }
+            catch (RuntimeException persistError)
+            {
+               log.debug("Unable to read recorded failure message for publishing job {}: {}",
+                     m_jobid, PSExceptionUtils.getMessageForLog(persistError));
+            }
+            failureMessage =
+                  PSPublishingJobFailureSupport.finishFailureMessage(
+                        recordedMessage, endStatus, m_message);
             if (failureMessage != null)
             {
                psvc.recordPublishingFailureMessage(m_jobid, failureMessage);
@@ -1602,6 +1628,9 @@ public class PSPublishingJob implements Runnable
                   + task.getExtensionName()
                   + ", while running publishing Job id=" + m_jobid
                   + ", Edition " + getLogLabel(edition) + ".";
+               // Persist the specific cause at the job level so Status/Logs show it; the finish
+               // fallback below only records when nothing specific was stored.
+               PSPublishingJobFailureSupport.recordTaskFailureMessage(psvc, m_jobid, msg);
                if (task.getContinueOnFailure())
                {
                   PSPublishingJob.log.warn(serverLog, e);

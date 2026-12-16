@@ -19,13 +19,17 @@ package com.percussion.sitemanage.data;
 
 import com.percussion.share.data.PSAbstractDataObject;
 import jakarta.xml.bind.annotation.XmlRootElement;
-import java.util.Optional;
 import net.sf.oval.constraint.NotBlank;
 import net.sf.oval.constraint.NotEqual;
 import net.sf.oval.constraint.NotNull;
 
 /**
  * Represents a publishing job for a site. Contains job metadata and progress information.
+ *
+ * <p>Optional details are plain nullable {@code String}/{@code Boolean} properties — never
+ * {@code Optional} getters. The CXF/JAXB wire drops {@code Optional}-typed properties, so a
+ * previous {@code Optional} form silently stripped status, server name, and failure reason from
+ * every Status/Logs/history response (#8353).
  *
  * @author DavidBenua
  */
@@ -112,24 +116,24 @@ public class PSSitePublishJob extends PSAbstractDataObject {
     this.siteId = siteId;
   }
 
-  public Optional<String> getStatus() {
-    return Optional.ofNullable(status);
+  public String getStatus() {
+    return status;
   }
 
   public void setStatus(String status) {
     this.status = status;
   }
 
-  public Optional<String> getStartTime() {
-    return Optional.ofNullable(startTime);
+  public String getStartTime() {
+    return startTime;
   }
 
   public void setStartTime(String startTime) {
     this.startTime = startTime;
   }
 
-  public Optional<String> getStartDate() {
-    return Optional.ofNullable(startDate);
+  public String getStartDate() {
+    return startDate;
   }
 
   public void setStartDate(String startDate) {
@@ -144,8 +148,8 @@ public class PSSitePublishJob extends PSAbstractDataObject {
     this.pubServerId = pubServerId;
   }
 
-  public Optional<String> getPubServerName() {
-    return Optional.ofNullable(pubServerName);
+  public String getPubServerName() {
+    return pubServerName;
   }
 
   public void setPubServerName(String pubServerName) {
@@ -192,32 +196,32 @@ public class PSSitePublishJob extends PSAbstractDataObject {
     this.removedItems = removedItems;
   }
 
-  public Optional<Boolean> getIsStopping() {
-    return Optional.ofNullable(isStopping);
+  public Boolean getIsStopping() {
+    return isStopping;
   }
 
   public void setIsStopping(Boolean isStopping) {
     this.isStopping = isStopping;
   }
 
-  public Optional<String> getEditionName() {
-    return Optional.ofNullable(editionName);
+  public String getEditionName() {
+    return editionName;
   }
 
   public void setEditionName(String editionName) {
     this.editionName = editionName;
   }
 
-  public Optional<String> getErrorMessage() {
-    return Optional.ofNullable(errorMessage);
+  public String getErrorMessage() {
+    return errorMessage;
   }
 
   public void setErrorMessage(String errorMessage) {
     this.errorMessage = errorMessage;
   }
 
-  public Optional<String> getPublishKind() {
-    return Optional.ofNullable(publishKind);
+  public String getPublishKind() {
+    return publishKind;
   }
 
   public void setPublishKind(String publishKind) {

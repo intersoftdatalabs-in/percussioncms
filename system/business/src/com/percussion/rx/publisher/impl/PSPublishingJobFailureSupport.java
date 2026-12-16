@@ -19,8 +19,11 @@ import com.percussion.rx.publisher.IPSPublisherJobStatus.State;
 import com.percussion.rx.publisher.data.PSCancelPublishingMessage;
 import com.percussion.services.jms.IPSQueueSender;
 import com.percussion.services.publisher.IPSPubStatus.EndingState;
+import com.percussion.services.publisher.IPSPublisherService;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /**
  * Pure failure/cancel helpers for {@link PSPublishingJob} so failed jobs always
@@ -28,6 +31,8 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
  * JMS availability (#8310).
  */
 final class PSPublishingJobFailureSupport {
+
+  private static final Logger log = LogManager.getLogger(PSPublishingJobFailureSupport.class);
 
   private PSPublishingJobFailureSupport() {}
 
@@ -77,5 +82,40 @@ final class PSPublishingJobFailureSupport {
       return "Publishing server datasource changed; restart required.";
     }
     return "Publishing job was aborted before it completed.";
+  }
+
+  /**
+   * Persists an edition-task failure as the job-level reason so the specific cause (bad folder,
+   * dead host) reaches Status/Logs instead of only the generic finish fallback. Never throws:
+   * diagnostics must not break publishing.
+   */
+  static void recordTaskFailureMessage(
+      IPSPublisherService publisherService, long jobId, String taskMessage) {
+    if (publisherService == null || StringUtils.isBlank(taskMessage)) {
+      return;
+    }
+    try {
+      publisherService.recordPublishingFailureMessage(jobId, taskMessage.trim());
+    } catch (RuntimeException e) {
+      log.debug("Unable to record task failure message for publishing job {}", jobId, e);
+    }
+  }
+
+  /**
+   * Decides which failure message (if any) to persist at finish. An explicit job message always
+   * wins (cancels, aborts); a generic fallback is recorded only when no specific task reason was
+   * recorded earlier, and never duplicated.
+   */
+  static String finishFailureMessage(
+      String recordedMessage, EndingState endStatus, String jobMessage) {
+    String failureMessage = failureMessageForEnding(endStatus, jobMessage);
+    if (failureMessage == null || failureMessage.equals(recordedMessage)) {
+      return null;
+    }
+    boolean explicit = StringUtils.isNotBlank(jobMessage);
+    if (!explicit && StringUtils.isNotBlank(recordedMessage)) {
+      return null;
+    }
+    return failureMessage;
   }
 }

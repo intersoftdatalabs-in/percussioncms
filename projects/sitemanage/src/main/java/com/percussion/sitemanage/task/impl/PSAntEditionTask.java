@@ -48,6 +48,7 @@ import com.percussion.util.IOTools;
 import java.io.File;
 import java.io.IOException;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.io.FileUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -197,17 +198,35 @@ public class PSAntEditionTask implements IPSEditionTask {
 
       // Pass the siteRootTemp if the site will be published on FTP or SFTP
       var deliveryType = pubServer.getPublishType();
+      AntEditionTaskListener copyListener;
       if (isFilesystemType(deliveryType)) {
-        listeners.add(
-            new AntEditionTaskListener(site.getName(), edition.getName(), null, pubServer));
+        copyListener =
+            new AntEditionTaskListener(site.getName(), edition.getName(), null, pubServer);
       } else {
-        listeners.add(
-            new AntEditionTaskListener(site.getName(), edition.getName(), siteRootTemp, pubServer));
+        copyListener =
+            new AntEditionTaskListener(
+                site.getName(), edition.getName(), siteRootTemp, pubServer);
       }
+      listeners.add(copyListener);
 
       a.setListeners(listeners);
 
       service.runAnt(a);
+
+      // The Ant service reports build failures only to listeners; without this check a failed
+      // delivery (bad folder, dead FTP host) only logs and the publish misleadingly completes.
+      // perform() always runs blocking, so the failure is visible here when runAnt returns.
+      Throwable copyFailure = copyListener.getBuildFailure();
+      if (copyFailure != null) {
+        throw new IllegalStateException(
+            "Failed to copy files for edition '"
+                + edition.getName()
+                + "' (site '"
+                + site.getName()
+                + "'): "
+                + copyFailure.getMessage(),
+            copyFailure);
+      }
     }
   }
 
@@ -504,6 +523,18 @@ public class PSAntEditionTask implements IPSEditionTask {
 
     private IPSPubServer pubServer;
 
+    /**
+     * Build failure captured from {@link #buildFinished(BuildEvent)} so the edition task can fail
+     * the publish instead of only logging. Ant failures otherwise never reach the publisher and
+     * the job misleadingly completes (#8353 follow-up: BadLocal copy failure showed Completed).
+     */
+    private final AtomicReference<Throwable> buildFailure = new AtomicReference<>();
+
+    /** Ant build failure captured by this listener, or {@code null} when the build succeeded. */
+    Throwable getBuildFailure() {
+      return buildFailure.get();
+    }
+
     private static final Logger log = LogManager.getLogger(IPSConstants.PUBLISHING_LOG);
 
     public AntEditionTaskListener(
@@ -529,6 +560,7 @@ public class PSAntEditionTask implements IPSEditionTask {
           // we will try to republish the config files
         }
       } else {
+        buildFailure.set(event.getException());
         log.error("Failed to copy files for edition '{}'.", editionName, event.getException());
       }
 
