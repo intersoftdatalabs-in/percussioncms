@@ -32,8 +32,10 @@ import {
   isEditorFieldRequired,
   type EditorWidgetKind,
 } from "./controlKinds";
+import type { ReviewFieldDiff } from "./editorReviewDrawer";
 import type {
   ItemEditorChildCell,
+  ItemEditorChildRow,
   ItemEditorChildTable,
 } from "./itemFieldsApi";
 
@@ -444,4 +446,498 @@ export function collectChildTableNulFieldErrors(
     });
   }
   return errors;
+}
+
+/**
+ * Save-blocking required scan over child cells (#8300). Mirrors the scalar
+ * required gate so a required child column cannot save blank. Inert new rows
+ * (no values yet) drop out of the save payload, so an accidentally added
+ * blank row never blocks Save; a stored row or a new row with any value is
+ * persisted and must fill every required editable column.
+ */
+export function collectRequiredChildFieldErrors(
+  models: readonly ChildTableModel[],
+  requiredMessage: string,
+): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const model of models) {
+    model.rows.forEach((row, rowIndex) => {
+      if (isEmptyNewRow(row)) {
+        return;
+      }
+      for (const column of model.columns) {
+        if (!column.required || column.readOnly) {
+          continue;
+        }
+        if ((row.cells[column.name] ?? "").trim() === "") {
+          errors[childCellKey(model.name, rowIndex, column.name)] =
+            requiredMessage;
+        }
+      }
+    });
+  }
+  return errors;
+}
+
+/**
+ * Rehydrate child-table drafts persisted in autosave storage (#8300). Only
+ * well-formed tables, rows, and string cells survive; malformed pieces are
+ * dropped so a corrupt entry never throws or renders bogus rows. Row keys
+ * are preserved so React row identity matches the pre-reload draft.
+ */
+export function parseChildTableDrafts(raw: unknown): ChildTableDraft[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const drafts: ChildTableDraft[] = [];
+  for (const entry of raw) {
+    if (entry == null || typeof entry !== "object" || Array.isArray(entry)) {
+      continue;
+    }
+    const table = entry as Record<string, unknown>;
+    const name = typeof table["name"] === "string" ? table["name"].trim() : "";
+    if (!name) {
+      continue;
+    }
+    const displayName =
+      typeof table["displayName"] === "string" && table["displayName"].trim()
+        ? table["displayName"]
+        : name;
+    const rawRows = Array.isArray(table["rows"]) ? table["rows"] : [];
+    const rows: ChildTableRowModel[] = [];
+    rawRows.forEach((rawRow, index) => {
+      if (rawRow == null || typeof rawRow !== "object" || Array.isArray(rawRow)) {
+        return;
+      }
+      const row = rawRow as Record<string, unknown>;
+      const rawId = row["rowId"];
+      const rowId =
+        typeof rawId === "number" && Number.isInteger(rawId) && rawId > 0
+          ? rawId
+          : 0;
+      const cells: Record<string, string> = {};
+      const rawCells = row["cells"];
+      if (rawCells != null && typeof rawCells === "object" && !Array.isArray(rawCells)) {
+        for (const [cellName, value] of Object.entries(rawCells)) {
+          const trimmed = cellName.trim();
+          if (trimmed) {
+            cells[trimmed] = value == null ? "" : String(value);
+          }
+        }
+      }
+      const key =
+        typeof row["key"] === "string" && row["key"]
+          ? row["key"]
+          : rowId > 0
+            ? `row:${rowId}`
+            : `new:${name}:${index}`;
+      rows.push({ key, rowId, cells });
+    });
+    drafts.push({ name, displayName, rows });
+  }
+  return drafts;
+}
+
+/**
+ * Child-table review-drawer entries (#8300). The drawer lists scalar field
+ * diffs from {@code editorReviewDrawer.ts}; child grids add per-cell edits
+ * on stored rows plus whole-row add/delete entries so the pre-leave review
+ * never undercounts pending child saves. Each entry name is a stable key
+ * understood by {@link revertChildTableReviewEntry}.
+ */
+const CHILD_REVIEW_PREFIX = "child-review";
+
+export interface ChildReviewOptions {
+  /** Marker shown on an added row's old side; defaults to "(new row)". */
+  newRowLabel?: string;
+  /** Marker shown as the new side of a deleted row; defaults to "(removed)". */
+  removedLabel?: string;
+}
+
+export function isChildReviewEntry(name: string): boolean {
+  return name.startsWith(`${CHILD_REVIEW_PREFIX}:`);
+}
+
+function reviewPart(value: string | number): string {
+  return encodeURIComponent(String(value));
+}
+
+function childReviewName(
+  kind: "add" | "remove" | "edit",
+  table: string,
+  ...rest: Array<string | number>
+): string {
+  return [
+    CHILD_REVIEW_PREFIX,
+    kind,
+    reviewPart(table),
+    ...rest.map((part) => reviewPart(part)),
+  ].join(":");
+}
+
+interface ChildReviewName {
+  kind: "add" | "remove" | "edit";
+  table: string;
+  parts: string[];
+}
+
+function parseChildReviewName(name: string): ChildReviewName | null {
+  if (!isChildReviewEntry(name)) {
+    return null;
+  }
+  const pieces = name.split(":");
+  if (pieces.length < 4) {
+    return null;
+  }
+  const kind = pieces[1];
+  if (kind !== "add" && kind !== "remove" && kind !== "edit") {
+    return null;
+  }
+  const table = decodeURIComponent(pieces[2]);
+  const parts = pieces.slice(3).map((part) => decodeURIComponent(part));
+  return { kind, table, parts };
+}
+
+function draftTablesByName(
+  tables: readonly ChildTableDraft[] | undefined,
+): Map<string, ChildTableDraft> {
+  const byName = new Map<string, ChildTableDraft>();
+  for (const table of tables ?? []) {
+    const name = (table?.name ?? "").trim();
+    if (name && !byName.has(name)) {
+      byName.set(name, table);
+    }
+  }
+  return byName;
+}
+
+function storedTablesByName(
+  tables: readonly ItemEditorChildTable[] | undefined,
+): Map<string, ItemEditorChildTable> {
+  const byName = new Map<string, ItemEditorChildTable>();
+  for (const table of tables ?? []) {
+    const name = (table?.name ?? "").trim();
+    if (name && !byName.has(name)) {
+      byName.set(name, table);
+    }
+  }
+  return byName;
+}
+
+function storedRowModel(row: ItemEditorChildRow, index: number, tableName: string): ChildTableRowModel {
+  const rowId =
+    typeof row?.rowId === "number" && Number.isInteger(row.rowId) && row.rowId > 0
+      ? row.rowId
+      : 0;
+  const cells: Record<string, string> = {};
+  for (const cell of row?.fields ?? []) {
+    if (cell?.name) {
+      cells[cell.name] = cell.value ?? "";
+    }
+  }
+  return {
+    key: rowId > 0 ? `row:${rowId}` : `new:${tableName}:${index}`,
+    rowId,
+    cells,
+  };
+}
+
+function summarizeChildCells(
+  cells: Readonly<Record<string, string>>,
+  columns: readonly ChildTableColumn[],
+): string {
+  const labels = new Map(columns.map((column) => [column.name, column.label]));
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  const pushCell = (name: string): void => {
+    if (seen.has(name)) {
+      return;
+    }
+    seen.add(name);
+    const value = cells[name] ?? "";
+    if (value === "") {
+      return;
+    }
+    parts.push(`${labels.get(name) ?? name}: ${value}`);
+  };
+  for (const column of columns) {
+    pushCell(column.name);
+  }
+  for (const name of Object.keys(cells)) {
+    pushCell(name);
+  }
+  return parts.join("; ");
+}
+
+/**
+ * Build review-drawer entries for child-table changes. Iterates the draft
+ * rows in grid order so edited stored cells and added rows match what the
+ * operator sees, then appends deleted stored rows. Unchanged rows and inert
+ * empty new rows are omitted, mirroring the scalar drawer.
+ */
+export function childReviewDrawerEntries(
+  storedTables: readonly ItemEditorChildTable[] | undefined,
+  draft: readonly ChildTableDraft[] | undefined,
+  schemaFields: readonly ContentTypeFieldSummary[] | undefined,
+  childFieldSets: readonly string[] | undefined,
+  options: ChildReviewOptions = {},
+): ReviewFieldDiff[] {
+  const storedByName = storedTablesByName(storedTables);
+  const draftByName = draftTablesByName(draft);
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const pushName = (name: string): void => {
+    const trimmed = (name ?? "").trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      names.push(trimmed);
+    }
+  };
+  for (const name of childFieldSets ?? []) {
+    pushName(name);
+  }
+  for (const name of storedByName.keys()) {
+    pushName(name);
+  }
+  for (const name of draftByName.keys()) {
+    pushName(name);
+  }
+  const newRowLabel = options.newRowLabel ?? "(new row)";
+  const removedLabel = options.removedLabel ?? "(removed)";
+  const entries: ReviewFieldDiff[] = [];
+  for (const name of names) {
+    const storedTable = storedByName.get(name);
+    const draftTable = draftByName.get(name);
+    if (!storedTable && !draftTable) {
+      continue;
+    }
+    const storedRows = (storedTable?.rows ?? []).map((row, index) =>
+      storedRowModel(row, index, name),
+    );
+    const draftRows = draftTable?.rows ?? [];
+    const cellNames: string[] = [];
+    const collectCells = (rows: readonly ChildTableRowModel[]): void => {
+      for (const row of rows) {
+        for (const cellName of Object.keys(row.cells)) {
+          if (cellName && !cellNames.includes(cellName)) {
+            cellNames.push(cellName);
+          }
+        }
+      }
+    };
+    collectCells(storedRows);
+    collectCells(draftRows);
+    const columns = childTableColumns(name, schemaFields, cellNames);
+    const tableLabel = draftTable?.displayName || storedTable?.displayName || name;
+    const storedById = new Map(
+      storedRows.filter((row) => row.rowId > 0).map((row) => [row.rowId, row]),
+    );
+    const presentIds = new Set<number>();
+    draftRows.forEach((row, rowIndex) => {
+      const storedRow = row.rowId > 0 ? storedById.get(row.rowId) : undefined;
+      if (storedRow) {
+        presentIds.add(row.rowId);
+        for (const column of columns) {
+          const before = storedRow.cells[column.name] ?? "";
+          const after = row.cells[column.name] ?? "";
+          if (before === after) {
+            continue;
+          }
+          entries.push({
+            name: childReviewName("edit", name, row.rowId, column.name),
+            label: `${tableLabel} row ${rowIndex + 1}: ${column.label}`,
+            binary: false,
+            oldValue: before,
+            newValue: after,
+          });
+        }
+        return;
+      }
+      if (isEmptyNewRow(row)) {
+        return;
+      }
+      entries.push({
+        name: childReviewName("add", name, row.key),
+        label: `${tableLabel} row ${rowIndex + 1}: ${newRowLabel}`,
+        binary: false,
+        oldValue: "",
+        newValue: summarizeChildCells(row.cells, columns),
+      });
+    });
+    storedRows.forEach((row, storedIndex) => {
+      if (row.rowId > 0 && presentIds.has(row.rowId)) {
+        return;
+      }
+      if (row.rowId === 0) {
+        return;
+      }
+      entries.push({
+        name: childReviewName("remove", name, row.rowId),
+        label: `${tableLabel} row ${storedIndex + 1}`,
+        binary: false,
+        oldValue: summarizeChildCells(row.cells, columns),
+        newValue: removedLabel,
+      });
+    });
+  }
+  return entries;
+}
+
+function cloneChildDrafts(draft: readonly ChildTableDraft[]): ChildTableDraft[] {
+  return draft.map((table) => ({
+    ...table,
+    rows: table.rows.map((row) => ({
+      ...row,
+      cells: { ...row.cells },
+    })),
+  }));
+}
+
+/**
+ * Revert one child review entry client-side (#8300): restore an edited
+ * stored cell, drop an added row, or re-insert a deleted stored row (at its
+ * stored position clamped to the current table). Returns the next draft
+ * plus the table name for error cleanup, or null when the entry names a
+ * change that is no longer present.
+ */
+export function revertChildTableReviewEntry(
+  storedTables: readonly ItemEditorChildTable[] | undefined,
+  draft: readonly ChildTableDraft[] | undefined,
+  entryName: string,
+): { draft: ChildTableDraft[]; tableName: string } | null {
+  const parsed = parseChildReviewName(entryName);
+  if (!parsed) {
+    return null;
+  }
+  const baseDraft = cloneChildDrafts(draft ?? []);
+  const storedTable = storedTablesByName(storedTables).get(parsed.table);
+  if (parsed.kind === "add") {
+    const rowKey = parsed.parts[0] ?? "";
+    if (!rowKey) {
+      return null;
+    }
+    let removed = false;
+    const next = baseDraft.map((table) => {
+      if (table.name !== parsed.table) {
+        return table;
+      }
+      const rows = table.rows.filter((row) => row.key !== rowKey);
+      if (rows.length !== table.rows.length) {
+        removed = true;
+      }
+      return { ...table, rows };
+    });
+    if (!removed) {
+      return null;
+    }
+    if (!next.some((table) => table.name === parsed.table)) {
+      next.push({
+        name: parsed.table,
+        displayName: storedTable?.displayName || parsed.table,
+        rows: [],
+      });
+    }
+    return { draft: next, tableName: parsed.table };
+  }
+  const rowId = Number(parsed.parts[0] ?? "");
+  if (!Number.isInteger(rowId) || rowId <= 0) {
+    return null;
+  }
+  const storedRows = (storedTable?.rows ?? []).map((row, index) =>
+    storedRowModel(row, index, parsed.table),
+  );
+  const storedIndex = storedRows.findIndex((row) => row.rowId === rowId);
+  const storedRow = storedIndex >= 0 ? storedRows[storedIndex] : undefined;
+  if (!storedRow) {
+    return null;
+  }
+  if (parsed.kind === "edit") {
+    const field = parsed.parts[1] ?? "";
+    if (!field) {
+      return null;
+    }
+    let changed = false;
+    const next = baseDraft.map((table) => {
+      if (table.name !== parsed.table) {
+        return table;
+      }
+      return {
+        ...table,
+        rows: table.rows.map((row) => {
+          if (row.rowId !== rowId) {
+            return row;
+          }
+          const restored = storedRow.cells[field] ?? "";
+          if ((row.cells[field] ?? "") === restored) {
+            return row;
+          }
+          changed = true;
+          const cells = { ...row.cells };
+          if (restored === "") {
+            delete cells[field];
+          } else {
+            cells[field] = restored;
+          }
+          return { ...row, cells };
+        }),
+      };
+    });
+    return changed ? { draft: next, tableName: parsed.table } : null;
+  }
+  // remove: re-insert the stored row unless it is already present.
+  const existingIndex = baseDraft.findIndex(
+    (table) => table.name === parsed.table,
+  );
+  if (existingIndex < 0) {
+    const freshTable: ChildTableDraft = {
+      name: parsed.table,
+      displayName: storedTable?.displayName || parsed.table,
+      rows: [{ ...storedRow, cells: { ...storedRow.cells } }],
+    };
+    return { draft: [...baseDraft, freshTable], tableName: parsed.table };
+  }
+  const existingTable = baseDraft[existingIndex];
+  if (existingTable.rows.some((row) => row.rowId === rowId)) {
+    return null;
+  }
+  const rows = [...existingTable.rows];
+  const at = Math.min(storedIndex, rows.length);
+  rows.splice(at, 0, { ...storedRow, cells: { ...storedRow.cells } });
+  const next = baseDraft.map((table, index) =>
+    index === existingIndex ? { ...table, rows } : table,
+  );
+  return { draft: next, tableName: parsed.table };
+}
+
+/**
+ * Current value of one child cell by its error-map key
+ * ({@code child:<table>:<rowIndex>:<field>}). Used by the debounced async
+ * per-field check to drop a response after the cell moved on. Returns
+ * undefined when the table/row no longer exists.
+ */
+export function childCellValueForKey(
+  tables: readonly ChildTableDraft[] | undefined,
+  cellKey: string,
+): string | undefined {
+  if (!cellKey.startsWith("child:")) {
+    return undefined;
+  }
+  const rest = cellKey.slice("child:".length);
+  const first = rest.indexOf(":");
+  const last = rest.lastIndexOf(":");
+  if (first <= 0 || last <= first) {
+    return undefined;
+  }
+  const tableName = rest.slice(0, first);
+  const indexText = rest.slice(first + 1, last);
+  const field = rest.slice(last + 1);
+  if (!/^\d+$/.test(indexText) || !field) {
+    return undefined;
+  }
+  const table = (tables ?? []).find((candidate) => candidate.name === tableName);
+  const row = table?.rows[Number(indexText)];
+  if (!row) {
+    return undefined;
+  }
+  return row.cells[field] ?? "";
 }

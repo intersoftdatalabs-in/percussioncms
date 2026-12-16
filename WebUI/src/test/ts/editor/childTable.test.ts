@@ -19,10 +19,16 @@ import {
   buildChildTableModels,
   buildChildTableRenderModels,
   childCellKey,
+  childCellValueForKey,
   childDraftFromPayload,
   childDraftIsDirty,
+  childReviewDrawerEntries,
   childTablesForEditorSave,
   collectChildTableNulFieldErrors,
+  collectRequiredChildFieldErrors,
+  isChildReviewEntry,
+  parseChildTableDrafts,
+  revertChildTableReviewEntry,
   type ChildTableDraft,
 } from "../../../main/ts/editor/childTable";
 
@@ -198,5 +204,192 @@ describe("childTable models (#8202)", () => {
       "speakers",
     ]);
     expect(renderModels.map((model) => model.name)).toEqual(["speakers"]);
+  });
+});
+
+describe("childTable companions (#8300)", () => {
+  const REQUIRED_SCHEMA = [
+    {
+      name: "speaker_name",
+      label: "Speaker",
+      control: "sys_EditBox",
+      fieldSet: "speakers",
+      required: true,
+    },
+    {
+      name: "speaker_role",
+      label: "Role",
+      control: "sys_EditBox",
+      fieldSet: "speakers",
+    },
+  ];
+
+  it("blocks save on blank required child cells but exempts inert new rows", () => {
+    const draft = childDraftFromPayload([
+      {
+        name: "speakers",
+        displayName: "Speakers",
+        rows: [
+          { rowId: 7, fields: [{ name: "speaker_name", value: "Ada" }] },
+          { rowId: 9, fields: [{ name: "speaker_name", value: " " }] },
+        ],
+      },
+    ]);
+    draft[0].rows.push({
+      key: "new:speakers:3",
+      rowId: 0,
+      cells: {},
+    });
+    const models = buildChildTableRenderModels(
+      draft,
+      REQUIRED_SCHEMA,
+      ["speakers"],
+    );
+    const errors = collectRequiredChildFieldErrors(models, "Required.");
+    expect(errors).toEqual({
+      [childCellKey("speakers", 1, "speaker_name")]: "Required.",
+    });
+  });
+
+  it("parses persisted drafts and drops malformed entries", () => {
+    const parsed = parseChildTableDrafts([
+      {
+        name: "speakers",
+        displayName: "Speakers",
+        rows: [
+          {
+            key: "row:7",
+            rowId: 7,
+            cells: { speaker_name: "Ada", speaker_role: null },
+          },
+          { rowId: "bad", cells: { speaker_name: 42 } },
+        ],
+      },
+      { name: "  ", rows: [] },
+      null,
+    ]);
+    expect(parsed).toEqual([
+      {
+        name: "speakers",
+        displayName: "Speakers",
+        rows: [
+          {
+            key: "row:7",
+            rowId: 7,
+            cells: { speaker_name: "Ada", speaker_role: "" },
+          },
+          {
+            key: "new:speakers:1",
+            rowId: 0,
+            cells: { speaker_name: "42" },
+          },
+        ],
+      },
+    ]);
+    expect(parseChildTableDrafts("nope")).toEqual([]);
+  });
+
+  it("lists edited cells, added rows, and deleted rows with table/row labels", () => {
+    const draft = childDraftFromPayload(STORED);
+    draft[0].rows[0].cells.speaker_role = "Opening";
+    draft[0].rows.splice(1, 1);
+    draft[0].rows.push({
+      key: "new:speakers:local:1",
+      rowId: 0,
+      cells: { speaker_name: "Hopper" },
+    });
+    draft[0].rows.push({
+      key: "new:speakers:local:2",
+      rowId: 0,
+      cells: {},
+    });
+    const entries = childReviewDrawerEntries(
+      STORED,
+      draft,
+      SCHEMA,
+      ["speakers"],
+      { newRowLabel: "(new row)", removedLabel: "(removed)" },
+    );
+    expect(entries).toHaveLength(3);
+    expect(entries[0]).toMatchObject({
+      label: "Speakers row 1: Role",
+      binary: false,
+      oldValue: "Keynote",
+      newValue: "Opening",
+    });
+    expect(isChildReviewEntry(entries[0].name)).toBe(true);
+    expect(entries[1]).toMatchObject({
+      label: "Speakers row 2: (new row)",
+      oldValue: "",
+      newValue: "Speaker: Hopper",
+    });
+    expect(entries[2]).toMatchObject({
+      label: "Speakers row 2",
+      oldValue: "Speaker: Grace",
+      newValue: "(removed)",
+    });
+    // Unchanged payloads produce no child review noise.
+    expect(
+      childReviewDrawerEntries(
+        STORED,
+        childDraftFromPayload(STORED),
+        SCHEMA,
+        ["speakers"],
+      ),
+    ).toEqual([]);
+  });
+
+  it("reverts a cell edit, an added row, and a deleted row client-side", () => {
+    const draft = childDraftFromPayload(STORED);
+    draft[0].rows[0].cells.speaker_name = "Ada L";
+    draft[0].rows.splice(1, 1);
+    draft[0].rows.push({
+      key: "new:speakers:local:1",
+      rowId: 0,
+      cells: { speaker_name: "Hopper" },
+    });
+    const entries = childReviewDrawerEntries(STORED, draft, SCHEMA, ["speakers"]);
+    const editName = entries.find((entry) =>
+      entry.name.includes(":edit:"),
+    )?.name as string;
+    const addName = entries.find((entry) =>
+      entry.name.includes(":add:"),
+    )?.name as string;
+    const removeName = entries.find((entry) =>
+      entry.name.includes(":remove:"),
+    )?.name as string;
+
+    const afterEdit = revertChildTableReviewEntry(STORED, draft, editName);
+    expect(afterEdit?.tableName).toBe("speakers");
+    expect(afterEdit?.draft[0].rows[0].cells.speaker_name).toBe("Ada");
+
+    const afterAdd = revertChildTableReviewEntry(STORED, draft, addName);
+    expect(
+      afterAdd?.draft[0].rows.some((row) => row.key === "new:speakers:local:1"),
+    ).toBe(false);
+
+    const afterRemove = revertChildTableReviewEntry(STORED, draft, removeName);
+    expect(afterRemove?.draft[0].rows.map((row) => row.rowId)).toEqual([7, 9, 0]);
+    expect(afterRemove?.draft[0].rows[1].cells.speaker_name).toBe("Grace");
+    expect(afterRemove?.draft[0].rows[2].cells.speaker_name).toBe("Hopper");
+
+    // No-op entries return null without touching state.
+    expect(revertChildTableReviewEntry(STORED, draft, "sys_title")).toBeNull();
+    expect(
+      revertChildTableReviewEntry(STORED, draft, "child-review:remove:speakers:999"),
+    ).toBeNull();
+  });
+
+  it("reads a child cell value by its error key and rejects malformed keys", () => {
+    const draft = childDraftFromPayload(STORED);
+    draft[0].rows[0].cells.speaker_name = "Ada L";
+    expect(
+      childCellValueForKey(draft, childCellKey("speakers", 0, "speaker_name")),
+    ).toBe("Ada L");
+    expect(childCellValueForKey(draft, "sys_title")).toBeUndefined();
+    expect(
+      childCellValueForKey(draft, childCellKey("speakers", 9, "speaker_name")),
+    ).toBeUndefined();
+    expect(childCellValueForKey(draft, "child:speakers:x:speaker_name")).toBeUndefined();
   });
 });

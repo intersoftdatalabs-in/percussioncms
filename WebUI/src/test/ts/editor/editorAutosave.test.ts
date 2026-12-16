@@ -135,4 +135,71 @@ describe("editorAutosave (#6076)", () => {
     ).toBe(false);
     expect(shouldOfferAutosaveRestore(null, loaded)).toBe(false);
   });
+
+  it("persists and restores the child-table draft alongside the scalar draft (#8300)", () => {
+    const storage = memoryStorage();
+    const childTables = [
+      {
+        name: "speakers",
+        displayName: "Speakers",
+        rows: [
+          {
+            key: "row:7",
+            rowId: 7,
+            cells: { speaker_name: "Ada L" },
+          },
+          { key: "new:speakers:local:1", rowId: 0, cells: { speaker_name: "Hopper" } },
+        ],
+      },
+    ];
+    writeAutosavedEditorDraft(
+      storage,
+      "42",
+      { sys_title: "Home" },
+      2,
+      childTables,
+    );
+    const stored = readAutosavedEditorDraft(storage, "42");
+    expect(stored?.childTables).toEqual(childTables);
+    const loadedTables = [
+      {
+        name: "speakers",
+        displayName: "Speakers",
+        rows: [
+          {
+            rowId: 7,
+            fields: [{ name: "speaker_name", value: "Ada" }],
+          },
+        ],
+      },
+    ];
+    // A child-only change still offers restore.
+    expect(shouldOfferAutosaveRestore(stored, loaded, loadedTables)).toBe(true);
+    // Matching child rows stay silent.
+    const same = {
+      ...stored!,
+      childTables: [
+        {
+          ...childTables[0],
+          rows: [
+            {
+              key: "row:7",
+              rowId: 7,
+              cells: { speaker_name: "Ada" },
+            },
+          ],
+        },
+      ],
+    };
+    expect(shouldOfferAutosaveRestore(same, loaded, loadedTables)).toBe(false);
+    // A legacy scalar-only entry never invents child-table changes.
+    const legacy: AutosavedEditorDraft = {
+      version: AUTOSAVE_DRAFT_VERSION,
+      contentId: "42",
+      savedAt: "t",
+      revision: 1,
+      draft: { sys_title: "Home" },
+    };
+    expect(shouldOfferAutosaveRestore(legacy, loaded, loadedTables)).toBe(false);
+  });
 });

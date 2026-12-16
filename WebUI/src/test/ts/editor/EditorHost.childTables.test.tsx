@@ -16,8 +16,9 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorHost } from "../../../main/ts/editor/EditorHost";
+import { editorAutosaveKey } from "../../../main/ts/editor/editorAutosave";
 
 const SCHEMA = [
   { name: "sys_title", label: "Title", control: "sys_EditBox" },
@@ -67,13 +68,15 @@ function renderChildHost({
   schema = SCHEMA,
   loads,
   saves,
+  validateField,
 }: {
   mode?: string;
   stored?: unknown;
   saved?: unknown;
-  schema?: typeof SCHEMA;
+  schema?: Array<Record<string, unknown>>;
   loads?: unknown[];
   saves?: ({ resolve?: unknown } | { reject: unknown })[];
+  validateField?: (itemId: string, field: unknown) => Promise<string | null>;
 }) {
   const checkout = vi.fn().mockResolvedValue(undefined);
   const baseStored = stored ?? storedFields();
@@ -111,6 +114,7 @@ function renderChildHost({
               loadType={loadType}
               loadKeywords={async () => []}
               loadCommunities={async () => []}
+              {...(validateField ? { validateField } : {})}
             />
           }
         />
@@ -121,8 +125,15 @@ function renderChildHost({
 }
 
 describe("EditorHost child tables (#8202)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
   afterEach(() => {
     cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
     vi.restoreAllMocks();
   });
 
@@ -436,5 +447,198 @@ describe("EditorHost child tables (#8202)", () => {
       "editor-field-child:speakers:0:speaker_name",
     );
     expect((name as HTMLInputElement).readOnly).toBe(true);
+  });
+
+  it("blocks save on a blank required child cell and saves once filled (#8300)", async () => {
+    const { saveFields } = renderChildHost({
+      schema: [
+        { name: "sys_title", label: "Title", control: "sys_EditBox" },
+        {
+          name: "speaker_name",
+          label: "Speaker",
+          control: "sys_EditBox",
+          fieldSet: "speakers",
+          required: true,
+        },
+        {
+          name: "speaker_role",
+          label: "Role",
+          control: "sys_EditBox",
+          fieldSet: "speakers",
+        },
+      ],
+    });
+    await screen.findByTestId("editor-child-table-speakers");
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:speaker_name"),
+      { target: { value: "   " } },
+    );
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await screen.findByTestId("editor-field-error-summary");
+    expect(saveFields).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId(
+        "editor-field-error-child:speakers:0:speaker_name",
+      ).textContent,
+    ).toContain("required");
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:speaker_name"),
+      { target: { value: "Ada" } },
+    );
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("lists child row changes in the review drawer and reverts them (#8300)", async () => {
+    const { saveFields } = renderChildHost({});
+    await screen.findByTestId("editor-child-table-speakers");
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:speaker_name"),
+      { target: { value: "Ada L" } },
+    );
+    fireEvent.click(screen.getByTestId("editor-child-add-speakers"));
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:1:speaker_name"),
+      { target: { value: "Hopper" } },
+    );
+    fireEvent.click(screen.getByTestId("editor-review-open"));
+    const drawer = await screen.findByTestId("editor-review-drawer");
+    expect(drawer.textContent).toContain("Speakers row 1: Speaker");
+    expect(drawer.textContent).toContain("Speakers row 2: (new row)");
+    // Two entries: edited stored cell + added row.
+    const rows = drawer.querySelectorAll(
+      '[data-testid^="editor-review-row-child-review:"]',
+    );
+    expect(rows).toHaveLength(2);
+    const editRow = drawer.querySelector(
+      '[data-testid^="editor-review-row-child-review:edit:"]',
+    );
+    expect(editRow?.textContent).toContain("Ada");
+    expect(editRow?.textContent).toContain("Ada L");
+    const editButton = editRow?.querySelector("button");
+    expect(editButton).toBeTruthy();
+    fireEvent.click(editButton as HTMLButtonElement);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId(
+          "editor-field-child:speakers:0:speaker_name",
+        ) as HTMLInputElement).value,
+      ).toBe("Ada");
+    });
+    // Revert the added row: the second row disappears.
+    const addRow = drawer.querySelector(
+      '[data-testid^="editor-review-row-child-review:add:"]',
+    );
+    fireEvent.click(addRow?.querySelector("button") as HTMLButtonElement);
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("editor-field-child:speakers:1:speaker_name"),
+      ).toBeNull();
+    });
+    expect(saveFields).not.toHaveBeenCalled();
+  });
+
+  it("persists the child-table draft in autosave and rehydrates it on restore (#8300)", async () => {
+    const { saveFields } = renderChildHost({});
+    await screen.findByTestId("editor-child-table-speakers");
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:speaker_name"),
+      { target: { value: "Ada Draft" } },
+    );
+    await waitFor(() => {
+      expect(localStorage.getItem(editorAutosaveKey("42"))).not.toBeNull();
+    });
+    const stored = JSON.parse(
+      localStorage.getItem(editorAutosaveKey("42")) as string,
+    ) as {
+      childTables?: { name: string; rows: { cells: Record<string, string> }[] }[];
+    };
+    expect(stored.childTables?.[0].name).toBe("speakers");
+    expect(stored.childTables?.[0].rows[0].cells.speaker_name).toBe("Ada Draft");
+
+    // Reload the host: the stored draft re-syncs from the server payload and
+    // the notice offers restore; restoring rehydrates the grid client-side.
+    cleanup();
+    renderChildHost({ saveFields });
+    await screen.findByTestId("editor-child-table-speakers");
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-autosave-notice")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId(
+        "editor-field-child:speakers:0:speaker_name",
+      ) as HTMLInputElement).value,
+    ).toBe("Ada");
+    fireEvent.click(screen.getByTestId("editor-autosave-restore"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId(
+          "editor-field-child:speakers:0:speaker_name",
+        ) as HTMLInputElement).value,
+      ).toBe("Ada Draft");
+    });
+    expect(saveFields).not.toHaveBeenCalled();
+  });
+
+  it("runs the advisory per-field check for an edited child cell (#8300)", async () => {
+    const validateField = vi
+      .fn()
+      .mockResolvedValueOnce("Seats is out of range.")
+      .mockResolvedValue(null);
+    renderChildHost({
+      schema: [
+        ...SCHEMA,
+        {
+          name: "seats",
+          label: "Seats",
+          control: "sys_Number",
+          dataType: "integer",
+          fieldSet: "speakers",
+        },
+      ],
+      validateField,
+    });
+    await screen.findByTestId("editor-child-table-speakers");
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:seats"),
+      { target: { value: "99" } },
+    );
+    await screen.findByTestId(
+      "editor-field-error-child:speakers:0:seats",
+      {},
+      { timeout: 3000 },
+    );
+    expect(validateField).toHaveBeenCalledWith("42", {
+      name: "seats",
+      value: "99",
+      dataType: "integer",
+      key: "child:speakers:0:seats",
+    });
+    expect(
+      screen.getByTestId("editor-field-error-child:speakers:0:seats")
+        .textContent,
+    ).toContain("out of range");
+    // Correcting the cell clears the inline error and re-validates.
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:seats"),
+      { target: { value: "5" } },
+    );
+    await waitFor(
+      () => {
+        expect(validateField).toHaveBeenCalledTimes(2);
+        expect(
+          screen.queryByTestId("editor-field-error-child:speakers:0:seats"),
+        ).toBeNull();
+      },
+      { timeout: 3000 },
+    );
+    expect(validateField).toHaveBeenLastCalledWith("42", {
+      name: "seats",
+      value: "5",
+      dataType: "integer",
+      key: "child:speakers:0:seats",
+    });
   });
 });
