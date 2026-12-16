@@ -680,107 +680,10 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
           PSNotLockedException,
           PSLockedException,
           PSServerException {
-
-    if (appName == null || appName.trim().length() == 0)
-      throw new IllegalArgumentException("appName may not be null or empty");
-
-    if (appFile == null) throw new IllegalArgumentException(APPFILE_NOTNULL_ERROR);
-
-    if (tok == null) throw new IllegalArgumentException(TOK_NOT_NULL_ERROR);
-
+    validateApplicationFileSaveArgs(appName, appFile, tok);
     checkCanReadApplication(appName, tok, true);
-
-    // shouldn't be able to save files to apps that aren't locked
-    if (!isApplicationLocked(lockId, appName + "-" + appFile.getName())) {
-      throw new PSNotLockedException(ObjectStoreErrorCodes.LOCK_NOT_HELD.numericCode(), appName);
-    } else {
-      // extend the lock to be sure we keep it
-      getApplicationLock(lockId, appName + "-" + appFile.getName(), 30);
-    }
-
-    // we assume the request root is the application directory
-    PSApplicationSummary sum = m_objectStoreHandler.m_appSums.getSummary(appName);
-
-    if (sum == null) throw new PSNotFoundException(ObjectStoreErrorCodes.APP_ROOT_REQD.numericCode(), appName);
-
-    String appRoot = sum.getAppRoot();
-    File appDir = getAppRootDir(appRoot);
-    String path = PSPathUtil.getNormalizedPath(appFile.getPath());
-
-    // If this app file is flagged as a folder then just check for existance
-    // and create the directory if it does not exist.
-    if (isFolder) {
-      File appFolder = requireFileUnderRxDir(new File(appDir, path));
-      if (appFolder.exists() && appDir.isDirectory()) { // codeql[java/path-injection]
-        return true;
-      } else {
-        appFolder.mkdirs(); // codeql[java/path-injection]
-        return false;
-      }
-    }
-
-    // if the application dir does not exist, or it's not a directory,
-    // then error
-    if ((!appDir.exists() && !appDir.mkdir()) || !appDir.isDirectory()) {
-      Object[] args = {appName, appDir.getPath()};
-      throw new PSNotFoundException(ObjectStoreErrorCodes.APP_DIR_NOT_FOUND.numericCode(), args);
-    }
-
-    File appFileName = requireFileUnderRxDir(new File(appDir, path));
-    boolean exists = false;
-    if (appFileName.exists()) { // codeql[java/path-injection]
-      if (!appFileName.isFile()) { // codeql[java/path-injection]
-        Object[] args = {appName, appFileName.getPath()};
-        throw new PSNotFoundException(ObjectStoreErrorCodes.APP_FILE_NOT_FOUND.numericCode(), args);
-      }
-      exists = true;
-    } else {
-      // the file could be in a subdirectory under the application
-      // directory, so create all necessary subdirectories
-      File parentDir = appFileName.getParentFile();
-      if (parentDir != null) {
-        if ((!parentDir.exists() && !parentDir.mkdirs()) // codeql[java/path-injection]
-            || !parentDir.isDirectory()) { // codeql[java/path-injection]
-          Object[] args = {appName, appFileName.getPath()};
-          throw new PSServerException(ObjectStoreErrorCodes.APP_FILE_MKSUBDIR_ERROR.numericCode(), args);
-        }
-      }
-    }
-
-    OutputStream out = null;
-    boolean isSaved = false;
-    try {
-      if (!exists || overWrite) {
-        out = m_objectStoreHandler.lockOutputStream(appFileName);
-        IOUtils.copy(in, out);
-        isSaved = true;
-      }
-
-    } catch (IOException e) {
-      Object[] args = new Object[] {appFileName.toString(), e.toString()};
-      throw new PSServerException(ObjectStoreErrorCodes.APP_FILE_IO_ERROR.numericCode(), args);
-    } finally {
-      if (out != null) {
-        try {
-          m_objectStoreHandler.releaseOutputStream(out, appFileName);
-        } catch (IOException e) {
-          Object[] args = {appFileName.toString(), e.toString()};
-          throw new PSServerException(ObjectStoreErrorCodes.APP_FILE_IO_ERROR.numericCode(), args);
-        }
-      }
-
-      try {
-        in.close();
-      } catch (IOException e) {
-      }
-    }
-
-    if (isSaved) {
-      // notify the objects that care about file changes
-      PSNotificationHelper.notifyFile(appFileName);
-    }
-
-    return exists;
+    checkAndExtendApplicationFileLock(appName, appFile, lockId);
+    return saveApplicationFileContent(appName, appFile, in, overWrite, isFolder);
   }
 
   /**
@@ -811,64 +714,140 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
       PSSecurityToken tok,
       boolean isFolder)
       throws PSAuthorizationException, PSNotFoundException, PSServerException {
+    validateApplicationFileSaveArgs(appName, appFile, tok);
+    checkCanReadApplication(appName, tok, true);
+    return saveApplicationFileContent(appName, appFile, in, overWrite, isFolder);
+  }
+
+  /** Validates the common arguments for saving an application file or folder. */
+  private static void validateApplicationFileSaveArgs(
+      String appName, File appFile, PSSecurityToken tok) {
     if (appName == null || appName.trim().length() == 0)
       throw new IllegalArgumentException("appName may not be null or empty");
 
     if (appFile == null) throw new IllegalArgumentException(APPFILE_NOTNULL_ERROR);
 
     if (tok == null) throw new IllegalArgumentException(TOK_NOT_NULL_ERROR);
+  }
 
-    checkCanReadApplication(appName, tok, true);
+  /**
+   * Verifies that the application file lock is held by {@code lockId} and extends it by 30
+   * minutes.
+   */
+  private void checkAndExtendApplicationFileLock(
+      String appName, File appFile, IPSLockerId lockId)
+      throws PSNotLockedException, PSLockedException, PSServerException {
+    // shouldn't be able to save files to apps that aren't locked
+    String lockName = appName + "-" + appFile.getName();
+    if (!isApplicationLocked(lockId, lockName)) {
+      throw new PSNotLockedException(ObjectStoreErrorCodes.LOCK_NOT_HELD.numericCode(), appName);
+    }
+    // extend the lock to be sure we keep it
+    getApplicationLock(lockId, lockName, 30);
+  }
 
+  /**
+   * Shared implementation for saving an application file or folder, after argument validation,
+   * authorization and (when applicable) lock verification.
+   */
+  private boolean saveApplicationFileContent(
+      String appName,
+      File appFile,
+      InputStream in,
+      boolean overWrite,
+      boolean isFolder)
+      throws PSNotFoundException, PSServerException {
     // we assume the request root is the application directory
     PSApplicationSummary sum = m_objectStoreHandler.m_appSums.getSummary(appName);
 
-    if (sum == null) throw new PSNotFoundException(ObjectStoreErrorCodes.APP_ROOT_REQD.numericCode(), appName);
+    if (sum == null) {
+      throw new PSNotFoundException(ObjectStoreErrorCodes.APP_ROOT_REQD.numericCode(), appName);
+    }
 
     String appRoot = sum.getAppRoot();
     File appDir = getAppRootDir(appRoot);
     String path = PSPathUtil.getNormalizedPath(appFile.getPath());
 
-    // If this app file is flagged as a folder then just check for existance
+    // If this app file is flagged as a folder then just check for existence
     // and create the directory if it does not exist.
     if (isFolder) {
-      File appFolder = requireFileUnderRxDir(new File(appDir, path));
-      if (appFolder.exists() && appDir.isDirectory()) { // codeql[java/path-injection]
-        return true;
-      } else {
-        appFolder.mkdirs(); // codeql[java/path-injection]
-        return false;
-      }
+      return saveApplicationFolder(appDir, path);
     }
 
+    ensureApplicationDirectory(appName, appDir);
+    File appFileName = requireFileUnderRxDir(new File(appDir, path));
+    boolean exists = prepareApplicationFileTarget(appName, appFileName);
+    boolean isSaved = writeApplicationFile(appFileName, in, overWrite, exists);
+    if (isSaved) {
+      // notify the objects that care about file changes
+      PSNotificationHelper.notifyFile(appFileName);
+    }
+
+    return exists;
+  }
+
+  /** Creates the application folder if needed; returns whether it already existed. */
+  private static boolean saveApplicationFolder(File appDir, String path) {
+    File appFolder = requireFileUnderRxDir(new File(appDir, path));
+    if (appFolder.exists() && appDir.isDirectory()) { // codeql[java/path-injection]
+      return true;
+    }
+    appFolder.mkdirs(); // codeql[java/path-injection]
+    return false;
+  }
+
+  /** Ensures the application directory exists and is a directory. */
+  private static void ensureApplicationDirectory(String appName, File appDir)
+      throws PSNotFoundException {
     // if the application dir does not exist, or it's not a directory,
     // then error
     if ((!appDir.exists() && !appDir.mkdir()) || !appDir.isDirectory()) {
       Object[] args = {appName, appDir.getPath()};
       throw new PSNotFoundException(ObjectStoreErrorCodes.APP_DIR_NOT_FOUND.numericCode(), args);
     }
+  }
 
-    File appFileName = requireFileUnderRxDir(new File(appDir, path));
-    boolean exists = false;
+  /**
+   * Checks an existing application file target or creates its parent directories. Returns {@code
+   * true} when the file already exists.
+   */
+  private static boolean prepareApplicationFileTarget(String appName, File appFileName)
+      throws PSNotFoundException, PSServerException {
     if (appFileName.exists()) { // codeql[java/path-injection]
       if (!appFileName.isFile()) { // codeql[java/path-injection]
         Object[] args = {appName, appFileName.getPath()};
         throw new PSNotFoundException(ObjectStoreErrorCodes.APP_FILE_NOT_FOUND.numericCode(), args);
       }
-      exists = true;
-    } else {
-      // the file could be in a subdirectory under the application
-      // directory, so create all necessary subdirectories
-      File parentDir = appFileName.getParentFile();
-      if (parentDir != null) {
-        if ((!parentDir.exists() && !parentDir.mkdirs()) // codeql[java/path-injection]
-            || !parentDir.isDirectory()) { // codeql[java/path-injection]
-          Object[] args = {appName, appFileName.getPath()};
-          throw new PSServerException(ObjectStoreErrorCodes.APP_FILE_MKSUBDIR_ERROR.numericCode(), args);
-        }
-      }
+      return true;
     }
+    // the file could be in a subdirectory under the application
+    // directory, so create all necessary subdirectories
+    ensureApplicationFileParentDirectory(appName, appFileName);
+    return false;
+  }
 
+  /** Creates the parent directories for a new application file when needed. */
+  private static void ensureApplicationFileParentDirectory(String appName, File appFileName)
+      throws PSServerException {
+    File parentDir = appFileName.getParentFile();
+    if (parentDir == null) {
+      return;
+    }
+    if ((!parentDir.exists() && !parentDir.mkdirs()) // codeql[java/path-injection]
+        || !parentDir.isDirectory()) { // codeql[java/path-injection]
+      Object[] args = {appName, appFileName.getPath()};
+      throw new PSServerException(
+          ObjectStoreErrorCodes.APP_FILE_MKSUBDIR_ERROR.numericCode(), args);
+    }
+  }
+
+  /**
+   * Copies {@code in} to the locked application file when needed and closes the stream. Returns
+   * {@code true} if the file was written.
+   */
+  private boolean writeApplicationFile(
+      File appFileName, InputStream in, boolean overWrite, boolean exists)
+      throws PSServerException {
     OutputStream out = null;
     boolean isSaved = false;
     try {
@@ -882,27 +861,33 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
       Object[] args = new Object[] {appFileName.toString(), e.toString()};
       throw new PSServerException(ObjectStoreErrorCodes.APP_FILE_IO_ERROR.numericCode(), args);
     } finally {
-      if (out != null) {
-        try {
-          m_objectStoreHandler.releaseOutputStream(out, appFileName);
-        } catch (IOException e) {
-          Object[] args = {appFileName.toString(), e.toString()};
-          throw new PSServerException(ObjectStoreErrorCodes.APP_FILE_IO_ERROR.numericCode(), args);
-        }
-      }
-
-      try {
-        in.close();
-      } catch (IOException e) {
-      }
+      releaseApplicationOutputStream(out, appFileName);
+      closeApplicationInputStreamQuietly(in);
     }
+    return isSaved;
+  }
 
-    if (isSaved) {
-      // notify the objects that care about file changes
-      PSNotificationHelper.notifyFile(appFileName);
+  /** Releases a locked application output stream, translating IO failures. */
+  private void releaseApplicationOutputStream(OutputStream out, File appFileName)
+      throws PSServerException {
+    if (out == null) {
+      return;
     }
+    try {
+      m_objectStoreHandler.releaseOutputStream(out, appFileName);
+    } catch (IOException e) {
+      Object[] args = {appFileName.toString(), e.toString()};
+      throw new PSServerException(ObjectStoreErrorCodes.APP_FILE_IO_ERROR.numericCode(), args);
+    }
+  }
 
-    return exists;
+  /** Closes the application input stream, ignoring IO errors. */
+  private static void closeApplicationInputStreamQuietly(InputStream in) {
+    try {
+      in.close();
+    } catch (IOException e) {
+      // ignored
+    }
   }
 
   /**
@@ -1291,24 +1276,11 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
           PSAuthorizationException,
           PSAuthenticationRequiredException,
           PSNotFoundException {
-    boolean renameRoot = false;
-    boolean renameApp = false;
-    boolean isNewApp = false;
     String curName = app.getName();
     String curRoot = app.getRequestRoot();
-    File newAppDir = null;
-
     File appFile = m_objectStoreHandler.getApplicationFile(curName);
 
-    // validate inputs
-    if (app == null) throw new IllegalArgumentException("app may not be null");
-
-    if (lockId == null) throw new IllegalArgumentException(LOCKID_NOT_NULL_ERROR);
-
-    if (tok == null) throw new IllegalArgumentException(TOK_NOT_NULL_ERROR);
-
-    if ((curName == null) || (curName.length() == 0))
-      throw new IllegalArgumentException("app name may not be null");
+    validateSaveApplicationArgs(app, lockId, tok, curName);
 
     if (validate) {
       m_objectStoreHandler.validateApplicationObject(app);
@@ -1322,6 +1294,9 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
     // see if renaming app or root
     PSApplicationSummaryCollection appSums = m_objectStoreHandler.m_appSums;
     PSApplicationSummary curSum = appSums.getSummary(app.getId());
+    boolean renameRoot = false;
+    boolean renameApp = false;
+    boolean isNewApp = false;
     if (curSum != null) {
       curName = curSum.getName();
       curRoot = curSum.getAppRoot();
@@ -1335,16 +1310,11 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
      * Check to see if app is locked - be sure it's the current app in case of
      * a rename.
      */
-    if (!isApplicationLocked(lockId, curName)) {
-      Object[] args = {curName};
-      throw new PSNotLockedException(ObjectStoreErrorCodes.LOCK_NOT_HELD.numericCode(), args);
-    } else {
-      // extend the lock to be sure we keep it
-      getApplicationLock(lockId, curName, 30);
-    }
+    checkAndExtendApplicationLock(lockId, curName);
 
     RecoverableFile curAppFile = null;
     RecoverableFile curAppRoot = null;
+    File newAppDir = null;
 
     boolean success = false;
     try {
@@ -1359,18 +1329,7 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
        */
       if (renameRoot) {
         curAppRoot = new RecoverableFile(getAppRootDir(curRoot));
-
-        File newRoot = getAppRootDir(app.getRequestRoot());
-
-        // pre-emptively create the new request root directory to
-        // hold the name for later (we will
-        // delete it if there is an error)
-        if (!newRoot.mkdir()) { // codeql[java/path-injection]
-          Object[] args = {curSum.getAppRoot(), app.getRequestRoot()};
-          throw new PSNonUniqueException(ObjectStoreErrorCodes.APP_ROOT_RENAME_FAILED.numericCode(), args);
-        }
-
-        newAppDir = newRoot;
+        newAppDir = createNewRequestRootDirectory(curSum, app);
       }
 
       /*
@@ -1385,62 +1344,18 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
       // if this is a new application or a newly validated application,
       // then generate an ID for it
       if (isNewApp || app.getId() < 1) {
-        synchronized (appSums) {
-          // set the ID, it will get written out to disk with the obj
-          int id = appSums.addSummary(app, true);
-          app.setId(id);
-          curSum = appSums.getSummary(id);
-
-          String reqRoot = app.getRequestRoot();
-          if (reqRoot != null && reqRoot.length() > 0) {
-            // add a virtual directory entry for this new app
-            m_objectStoreHandler.addVirtualAppDirectory(reqRoot, getAppRootDir(reqRoot));
-          }
-
-          com.percussion.server.PSConsole.printMsg(
-              "ObjectStore",
-              "Allocated application ID: " + id + " for application " + app.getName(),
-              null);
-        }
+        curSum = allocateApplicationId(app, appSums);
       }
 
       // finally, write it to the disk file
-      OutputStream fout = new BufferedOutputStream(m_objectStoreHandler.lockOutputStream(appFile));
-      try {
-        PSXmlDocumentBuilder.write(app.toXml(), fout);
-      } finally {
-        m_objectStoreHandler.releaseOutputStream(fout, appFile);
-      }
+      writeApplicationXml(app, appFile);
 
       synchronized (appSums) {
         /*
          * and rename the application's request root if necessary and not
          * renaming the app
          */
-        if (renameRoot || renameApp) {
-          // if renaming also change the app name and aclhandler
-          if (renameApp) {
-            // need to remove and re-add the summary under the new key
-            appSums.removeSummary(app.getId());
-            appSums.addSummary(app, false);
-            curSum = appSums.getSummary(app.getName());
-          }
-
-          if (renameRoot) {
-            if (!curAppRoot.renameTo(getAppRootDir(app.getRequestRoot()))) {
-              Object[] args = {curSum.getAppRoot(), app.getRequestRoot()};
-              throw new PSNonUniqueException(ObjectStoreErrorCodes.APP_ROOT_RENAME_FAILED.numericCode(), args);
-            }
-
-            // if also renaming, already fixed up the summary, otherwise
-            // do it now
-            if (!renameApp) curSum.setAppRoot(app.getRequestRoot());
-          }
-
-          // add the new virtual directory
-          String reqRoot = app.getRequestRoot();
-          m_objectStoreHandler.addVirtualAppDirectory(reqRoot, getAppRootDir(reqRoot));
-        }
+        curSum = applyApplicationRename(app, appSums, curSum, renameApp, renameRoot, curAppRoot);
 
         // create a new ACL handler for the app, whether new or renamed etc.
         curSum.setAclHandler(new PSAclHandler(app.getAcl()));
@@ -1459,15 +1374,136 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
       throw new PSServerException(e);
     } finally {
       if (!success) {
-        // undo our preemptive creation of the new dir
-        if (newAppDir != null) newAppDir.delete(); // codeql[java/path-injection]
-        newAppDir = null;
-
-        // recover both application file and directory if needed
-        if (curAppFile != null) curAppFile.recover();
-        if (curAppRoot != null) curAppRoot.recover();
+        cleanupFailedApplicationSave(newAppDir, curAppFile, curAppRoot);
       }
     }
+  }
+
+  /** Validates the non-null inputs for {@link #saveApplication}. */
+  private static void validateSaveApplicationArgs(
+      PSApplication app, IPSLockerId lockId, PSSecurityToken tok, String curName) {
+    if (app == null) throw new IllegalArgumentException("app may not be null");
+
+    if (lockId == null) throw new IllegalArgumentException(LOCKID_NOT_NULL_ERROR);
+
+    if (tok == null) throw new IllegalArgumentException(TOK_NOT_NULL_ERROR);
+
+    if ((curName == null) || (curName.length() == 0))
+      throw new IllegalArgumentException("app name may not be null");
+  }
+
+  /** Verifies the application lock is held by {@code lockId} and extends it by 30 minutes. */
+  private void checkAndExtendApplicationLock(IPSLockerId lockId, String curName)
+      throws PSNotLockedException, PSLockedException, PSServerException {
+    if (!isApplicationLocked(lockId, curName)) {
+      Object[] args = {curName};
+      throw new PSNotLockedException(ObjectStoreErrorCodes.LOCK_NOT_HELD.numericCode(), args);
+    }
+    // extend the lock to be sure we keep it
+    getApplicationLock(lockId, curName, 30);
+  }
+
+  /** Creates the new request-root directory for a renamed application root. */
+  private File createNewRequestRootDirectory(PSApplicationSummary curSum, PSApplication app)
+      throws PSNonUniqueException {
+    File newRoot = getAppRootDir(app.getRequestRoot());
+    // pre-emptively create the new request root directory to hold the name for
+    // later (we will delete it if there is an error)
+    if (!newRoot.mkdir()) { // codeql[java/path-injection]
+      Object[] args = {curSum.getAppRoot(), app.getRequestRoot()};
+      throw new PSNonUniqueException(
+          ObjectStoreErrorCodes.APP_ROOT_RENAME_FAILED.numericCode(), args);
+    }
+    return newRoot;
+  }
+
+  /** Allocates an application ID and virtual directory entry for a new application. */
+  private PSApplicationSummary allocateApplicationId(
+      PSApplication app, PSApplicationSummaryCollection appSums) {
+    synchronized (appSums) {
+      // set the ID, it will get written out to disk with the obj
+      int id = appSums.addSummary(app, true);
+      app.setId(id);
+      PSApplicationSummary newSum = appSums.getSummary(id);
+
+      String reqRoot = app.getRequestRoot();
+      if (reqRoot != null && reqRoot.length() > 0) {
+        // add a virtual directory entry for this new app
+        m_objectStoreHandler.addVirtualAppDirectory(reqRoot, getAppRootDir(reqRoot));
+      }
+
+      com.percussion.server.PSConsole.printMsg(
+          "ObjectStore",
+          "Allocated application ID: " + id + " for application " + app.getName(),
+          null);
+      return newSum;
+    }
+  }
+
+  /** Writes the application XML to its locked object-store file. */
+  private void writeApplicationXml(PSApplication app, File appFile) throws IOException {
+    OutputStream fout = new BufferedOutputStream(m_objectStoreHandler.lockOutputStream(appFile));
+    try {
+      PSXmlDocumentBuilder.write(app.toXml(), fout);
+    } finally {
+      m_objectStoreHandler.releaseOutputStream(fout, appFile);
+    }
+  }
+
+  /** Applies an application and/or request-root rename to the summaries and virtual dirs. */
+  private PSApplicationSummary applyApplicationRename(
+      PSApplication app,
+      PSApplicationSummaryCollection appSums,
+      PSApplicationSummary curSum,
+      boolean renameApp,
+      boolean renameRoot,
+      RecoverableFile curAppRoot)
+      throws PSNonUniqueException {
+    if (!renameRoot && !renameApp) {
+      return curSum;
+    }
+
+    if (renameApp) {
+      // need to remove and re-add the summary under the new key
+      appSums.removeSummary(app.getId());
+      appSums.addSummary(app, false);
+      curSum = appSums.getSummary(app.getName());
+    }
+
+    if (renameRoot) {
+      renameRequestRoot(app, curSum, curAppRoot, renameApp);
+    }
+
+    // add the new virtual directory
+    String reqRoot = app.getRequestRoot();
+    m_objectStoreHandler.addVirtualAppDirectory(reqRoot, getAppRootDir(reqRoot));
+    return curSum;
+  }
+
+  /** Renames the recoverable request root and updates the summary when the app is not renamed. */
+  private void renameRequestRoot(
+      PSApplication app, PSApplicationSummary curSum, RecoverableFile curAppRoot, boolean renameApp)
+      throws PSNonUniqueException {
+    if (!curAppRoot.renameTo(getAppRootDir(app.getRequestRoot()))) {
+      Object[] args = {curSum.getAppRoot(), app.getRequestRoot()};
+      throw new PSNonUniqueException(
+          ObjectStoreErrorCodes.APP_ROOT_RENAME_FAILED.numericCode(), args);
+    }
+
+    // if also renaming, already fixed up the summary, otherwise
+    // do it now
+    if (!renameApp) curSum.setAppRoot(app.getRequestRoot());
+  }
+
+  /** Undoes preemptive changes when saving the application fails. */
+  private static void cleanupFailedApplicationSave(
+      File newAppDir, RecoverableFile curAppFile, RecoverableFile curAppRoot) {
+    // undo our preemptive creation of the new dir
+    if (newAppDir != null) newAppDir.delete(); // codeql[java/path-injection]
+
+    // recover both application file and directory if needed
+    if (curAppFile != null) curAppFile.recover();
+    if (curAppRoot != null) curAppRoot.recover();
   }
 
   /**
@@ -2433,31 +2469,13 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
      * bModifiedOnDisk is set to true since we need to update the map
      * m_SharedDefFilesAndModifedDates, if required.
      */
-    File curFile = null;
     String curFilePath = null;
-    long dateTimeCurrent = 0;
-    long dateTime = 0;
-    long size = 0;
-    long sizeCurrent = 0;
     Vector filesOnDisk = new Vector(defs.length);
     for (int i = 0; i < defs.length; i++) {
-      curFile = new File(m_cfgDirShared, defs[i].getName());
+      File curFile = new File(m_cfgDirShared, defs[i].getName());
       curFilePath = curFile.getPath();
       filesOnDisk.add(i, curFilePath);
-      dateTimeCurrent = curFile.lastModified();
-      sizeCurrent = curFile.length();
-      if (m_SharedDefFilesAndModifedDates.containsKey(curFilePath)) {
-        PSPair timeAndSize = m_SharedDefFilesAndModifedDates.get(curFilePath);
-        dateTime = (Long) timeAndSize.getFirst();
-        size = (Long) timeAndSize.getSecond();
-        if (dateTimeCurrent != dateTime || size != sizeCurrent) {
-          m_SharedDefFilesAndModifedDates.put(
-              curFilePath, new PSPair(curFile.lastModified(), curFile.length()));
-          isModifiedOnDisk = true;
-        }
-      } else {
-        m_SharedDefFilesAndModifedDates.put(
-            curFilePath, new PSPair(curFile.lastModified(), curFile.length()));
+      if (refreshSharedDefFileTracking(curFilePath, curFile)) {
         isModifiedOnDisk = true;
       }
     }
@@ -2494,43 +2512,7 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
       // merge it into the def to return
       if (resultDef == null) resultDef = tmpDef;
       else {
-        // first copy app flow
-        PSApplicationFlow resAppFlow = resultDef.getApplicationFlow();
-        PSApplicationFlow curAppFlow = tmpDef.getApplicationFlow();
-        if (resAppFlow != null) {
-          if (curAppFlow != null) {
-            Iterator flows = curAppFlow.getCommandHandlerNames();
-            while (flows.hasNext()) {
-              String name = (String) flows.next();
-              PSCollection coll = new PSCollection(curAppFlow.getRedirects(name));
-              resAppFlow.addRedirects(name, coll);
-            }
-          }
-        } else if (curAppFlow != null) resultDef.setApplicationFlow(curAppFlow);
-
-        // copy field groups
-        Iterator<PSSharedFieldGroup> resFields = resultDef.getFieldGroups();
-        PSCollection<PSSharedFieldGroup> curFields = new PSCollection<>(tmpDef.getFieldGroups());
-        if (resFields.hasNext()) {
-          if (curFields != null) {
-            PSCollection<PSSharedFieldGroup> resFieldColl = new PSCollection<>(resFields);
-            resFieldColl.addAll(curFields);
-            resultDef.setFieldGroups(resFieldColl);
-          }
-        } else if (curFields != null) resultDef.setFieldGroups(curFields);
-
-        // copy stylesheets
-        PSCommandHandlerStylesheets resSheets = resultDef.getStylesheetSet();
-        PSCommandHandlerStylesheets curSheets = tmpDef.getStylesheetSet();
-        if (resSheets != null) {
-          if (curSheets != null) {
-            Iterator sheets = curSheets.getCommandHandlerNames();
-            while (sheets.hasNext()) {
-              String name = (String) sheets.next();
-              resSheets.addStylesheets(name, new PSCollection(curSheets.getStylesheets(name)));
-            }
-          }
-        } else if (curSheets != null) resultDef.setStylesheetSet(curSheets);
+        mergeSharedDef(resultDef, tmpDef);
       }
 
       // now set the permanent version to the one we've created
@@ -2538,6 +2520,87 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
     }
 
     return m_contentEditorSharedDef;
+  }
+
+  /**
+   * Updates the tracked modified time/size for {@code curFilePath}. Returns {@code true} when the
+   * file is new or changed on disk.
+   */
+  private boolean refreshSharedDefFileTracking(String curFilePath, File curFile) {
+    long dateTimeCurrent = curFile.lastModified();
+    long sizeCurrent = curFile.length();
+    if (m_SharedDefFilesAndModifedDates.containsKey(curFilePath)) {
+      PSPair timeAndSize = m_SharedDefFilesAndModifedDates.get(curFilePath);
+      long dateTime = (Long) timeAndSize.getFirst();
+      long size = (Long) timeAndSize.getSecond();
+      if (dateTimeCurrent != dateTime || size != sizeCurrent) {
+        m_SharedDefFilesAndModifedDates.put(
+            curFilePath, new PSPair(curFile.lastModified(), curFile.length()));
+        return true;
+      }
+      return false;
+    }
+    m_SharedDefFilesAndModifedDates.put(
+        curFilePath, new PSPair(curFile.lastModified(), curFile.length()));
+    return true;
+  }
+
+  /** Merges {@code tmpDef} into {@code resultDef} preserving the legacy combine order. */
+  private static void mergeSharedDef(
+      PSContentEditorSharedDef resultDef, PSContentEditorSharedDef tmpDef) {
+    mergeApplicationFlow(resultDef, tmpDef);
+    mergeFieldGroups(resultDef, tmpDef);
+    mergeStylesheets(resultDef, tmpDef);
+  }
+
+  /** Merges the application flow of {@code tmpDef} into {@code resultDef}. */
+  private static void mergeApplicationFlow(
+      PSContentEditorSharedDef resultDef, PSContentEditorSharedDef tmpDef) {
+    // first copy app flow
+    PSApplicationFlow resAppFlow = resultDef.getApplicationFlow();
+    PSApplicationFlow curAppFlow = tmpDef.getApplicationFlow();
+    if (resAppFlow != null) {
+      if (curAppFlow != null) {
+        Iterator flows = curAppFlow.getCommandHandlerNames();
+        while (flows.hasNext()) {
+          String name = (String) flows.next();
+          PSCollection coll = new PSCollection(curAppFlow.getRedirects(name));
+          resAppFlow.addRedirects(name, coll);
+        }
+      }
+    } else if (curAppFlow != null) resultDef.setApplicationFlow(curAppFlow);
+  }
+
+  /** Merges the field groups of {@code tmpDef} into {@code resultDef}. */
+  private static void mergeFieldGroups(
+      PSContentEditorSharedDef resultDef, PSContentEditorSharedDef tmpDef) {
+    // copy field groups
+    Iterator<PSSharedFieldGroup> resFields = resultDef.getFieldGroups();
+    PSCollection<PSSharedFieldGroup> curFields = new PSCollection<>(tmpDef.getFieldGroups());
+    if (resFields.hasNext()) {
+      if (curFields != null) {
+        PSCollection<PSSharedFieldGroup> resFieldColl = new PSCollection<>(resFields);
+        resFieldColl.addAll(curFields);
+        resultDef.setFieldGroups(resFieldColl);
+      }
+    } else if (curFields != null) resultDef.setFieldGroups(curFields);
+  }
+
+  /** Merges the stylesheets of {@code tmpDef} into {@code resultDef}. */
+  private static void mergeStylesheets(
+      PSContentEditorSharedDef resultDef, PSContentEditorSharedDef tmpDef) {
+    // copy stylesheets
+    PSCommandHandlerStylesheets resSheets = resultDef.getStylesheetSet();
+    PSCommandHandlerStylesheets curSheets = tmpDef.getStylesheetSet();
+    if (resSheets != null) {
+      if (curSheets != null) {
+        Iterator sheets = curSheets.getCommandHandlerNames();
+        while (sheets.hasNext()) {
+          String name = (String) sheets.next();
+          resSheets.addStylesheets(name, new PSCollection(curSheets.getStylesheets(name)));
+        }
+      }
+    } else if (curSheets != null) resultDef.setStylesheetSet(curSheets);
   }
 
   /**
@@ -2656,42 +2719,60 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
     Map<String, PSContentEditorSharedDef> sharedDefs = new HashMap<>();
 
     // put the application flow into the correct file
-    PSApplicationFlow applicationFlow = def.getApplicationFlow();
-    if (applicationFlow != null) {
-      String filename = applicationFlow.getFilename();
-      if (StringUtils.isBlank(filename))
-        throw new IllegalArgumentException(
-            "missing filename in merged shared definition application flow");
-
-      PSContentEditorSharedDef sharedDef = sharedDefs.get(filename);
-      if (sharedDef == null) {
-        sharedDef = new PSContentEditorSharedDef();
-        sharedDefs.put(filename, sharedDef);
-      }
-
-      sharedDef.setApplicationFlow(applicationFlow);
-    }
+    addApplicationFlowToSharedDefs(def.getApplicationFlow(), sharedDefs);
 
     // put the stylesheets into the correct file
-    PSCommandHandlerStylesheets stylesheets = def.getStylesheetSet();
-    if (stylesheets != null) {
-      String filename = stylesheets.getFilename();
-      if (StringUtils.isBlank(filename))
-        throw new IllegalArgumentException(
-            "missing filename in merged shared definition stylesheets");
+    addStylesheetsToSharedDefs(def.getStylesheetSet(), sharedDefs);
 
-      PSContentEditorSharedDef sharedDef = sharedDefs.get(filename);
-      if (sharedDef == null) {
-        sharedDef = new PSContentEditorSharedDef();
-        sharedDefs.put(filename, sharedDef);
-      }
-
-      sharedDef.setStylesheetSet(stylesheets);
-    }
-
-    // create the field group mappings
+    // create the field group mappings and put them into the correct file
     Map<String, PSCollection<PSSharedFieldGroup>> fieldGroupMappings = new HashMap<>();
+    buildFieldGroupMappings(def, fieldGroupMappings);
+    attachFieldGroupMappings(sharedDefs, fieldGroupMappings);
 
+    // save all shared definitions
+    saveSharedDefsAndDeleteRemoved(sharedDefs);
+  }
+
+  /** Adds the merged application flow under its target filename. */
+  private static void addApplicationFlowToSharedDefs(
+      PSApplicationFlow applicationFlow, Map<String, PSContentEditorSharedDef> sharedDefs) {
+    if (applicationFlow == null) return;
+
+    String filename = applicationFlow.getFilename();
+    if (StringUtils.isBlank(filename))
+      throw new IllegalArgumentException(
+          "missing filename in merged shared definition application flow");
+
+    getOrCreateSharedDef(sharedDefs, filename).setApplicationFlow(applicationFlow);
+  }
+
+  /** Adds the merged stylesheet set under its target filename. */
+  private static void addStylesheetsToSharedDefs(
+      PSCommandHandlerStylesheets stylesheets, Map<String, PSContentEditorSharedDef> sharedDefs) {
+    if (stylesheets == null) return;
+
+    String filename = stylesheets.getFilename();
+    if (StringUtils.isBlank(filename))
+      throw new IllegalArgumentException("missing filename in merged shared definition stylesheets");
+
+    getOrCreateSharedDef(sharedDefs, filename).setStylesheetSet(stylesheets);
+  }
+
+  /** Returns the shared def for {@code filename}, creating it when absent. */
+  private static PSContentEditorSharedDef getOrCreateSharedDef(
+      Map<String, PSContentEditorSharedDef> sharedDefs, String filename) {
+    PSContentEditorSharedDef sharedDef = sharedDefs.get(filename);
+    if (sharedDef == null) {
+      sharedDef = new PSContentEditorSharedDef();
+      sharedDefs.put(filename, sharedDef);
+    }
+    return sharedDef;
+  }
+
+  /** Groups the merged shared def's field groups by their target filename. */
+  private static void buildFieldGroupMappings(
+      PSContentEditorSharedDef def,
+      Map<String, PSCollection<PSSharedFieldGroup>> fieldGroupMappings) {
     Iterator<PSSharedFieldGroup> fieldGroups = def.getFieldGroups();
     while (fieldGroups.hasNext()) {
       PSSharedFieldGroup fieldGroup = fieldGroups.next();
@@ -2709,26 +2790,22 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
 
       fieldGroupMapping.add(fieldGroup);
     }
+  }
 
-    // put the field group mappings into the correct file
-    Iterator filenames = fieldGroupMappings.keySet().iterator();
-    while (filenames.hasNext()) {
-      String filename = (String) filenames.next();
-
-      PSContentEditorSharedDef sharedDef = sharedDefs.get(filename);
-      if (sharedDef == null) {
-        sharedDef = new PSContentEditorSharedDef();
-        sharedDefs.put(filename, sharedDef);
-      }
-
-      sharedDef.setFieldGroups(fieldGroupMappings.get(filename));
+  /** Attaches each filename's field groups to its shared def. */
+  private static void attachFieldGroupMappings(
+      Map<String, PSContentEditorSharedDef> sharedDefs,
+      Map<String, PSCollection<PSSharedFieldGroup>> fieldGroupMappings) {
+    for (String filename : fieldGroupMappings.keySet()) {
+      getOrCreateSharedDef(sharedDefs, filename).setFieldGroups(fieldGroupMappings.get(filename));
     }
+  }
 
-    // save all shared definitions
-    filenames = sharedDefs.keySet().iterator();
+  /** Saves every shared def file and deletes def files that are no longer represented. */
+  private void saveSharedDefsAndDeleteRemoved(Map<String, PSContentEditorSharedDef> sharedDefs)
+      throws IOException {
     Set<String> newFiles = new HashSet<>();
-    while (filenames.hasNext()) {
-      String filename = (String) filenames.next();
+    for (String filename : sharedDefs.keySet()) {
       saveContentEditorSharedDefFile(sharedDefs.get(filename), filename);
       newFiles.add(filename);
     }
@@ -2737,12 +2814,17 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
     for (File f : existing) {
       // Does every shared file on the disk exists in the set submitted?
       if (!newFiles.contains(f.getName())) {
-        File defFile = new File(m_cfgDirShared, f.getName());
-        // no - try deleting, if fails log to console
-        if (!defFile.delete()) {
-          PSConsole.printMsg("ObjectStore", "Failed to delete the shared def file: " + f.getName());
-        }
+        deleteSharedDefFile(f);
       }
+    }
+  }
+
+  /** Deletes a shared def file, logging to the console on failure. */
+  private void deleteSharedDefFile(File f) {
+    File defFile = new File(m_cfgDirShared, f.getName());
+    // no - try deleting, if fails log to console
+    if (!defFile.delete()) {
+      PSConsole.printMsg("ObjectStore", "Failed to delete the shared def file: " + f.getName());
     }
   }
 
