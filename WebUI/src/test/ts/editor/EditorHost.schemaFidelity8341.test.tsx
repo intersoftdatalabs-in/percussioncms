@@ -228,15 +228,74 @@ describe("EditorHost schema fidelity and field rules (#8341)", () => {
     expect(screen.queryByTestId("editor-file-clear-attachment")).toBeNull();
   });
 
-  it("applies visibility and read-only rules and still round-trips hidden values", async () => {
-    const saveFields = vi.fn(async () => baseFields());
+  it("honors showClearBinary=false on a present image", async () => {
+    const loadBinaryMeta = vi.fn(async (itemId: string, field: string) => ({
+      contentId: itemId,
+      field,
+      filename: "pic.png",
+      contentType: "image/png",
+      present: true,
+    }));
+    const loadFieldsWithImage = async () => ({
+      ...(await baseFields()),
+      fields: [...(await baseFields()).fields, { name: "photo", value: "" }],
+    });
+    const loadTypeWithImage = async () => ({
+      fields: [
+        ...(await loadType()).fields,
+        {
+          name: "photo",
+          label: "Photo",
+          control: "sys_webImageFX",
+          showClearBinary: false,
+          sequence: 7,
+        },
+      ],
+    });
     render(
       host(EDIT_URL, {
-        loadFields: baseFields,
-        loadType,
+        loadFields: loadFieldsWithImage,
+        loadType: loadTypeWithImage,
+        saveFields: vi.fn(),
+        checkout: checkout(),
+        loadBinaryMeta,
+        loadFieldRules: rulesFor({}),
+      }),
+    );
+    await screen.findByTestId("editor-field-photo");
+    await waitFor(() => {
+      expect(loadBinaryMeta).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId("editor-file-clear-photo")).toBeNull();
+  });
+
+  it("applies visibility and read-only rules and still round-trips hidden values", async () => {
+    const saveFields = vi.fn(async () => baseFields());
+    const loadFieldsWithDate = async () => ({
+      ...(await baseFields()),
+      fields: [...(await baseFields()).fields, { name: "event_date", value: "not-a-date" }],
+    });
+    const loadTypeWithDate = async () => ({
+      fields: [
+        ...(await loadType()).fields,
+        { name: "event_date", label: "Event date", control: "sys_CalendarSimple", sequence: 7 },
+      ],
+    });
+    render(
+      host(EDIT_URL, {
+        loadFields: loadFieldsWithDate,
+        loadType: loadTypeWithDate,
         saveFields,
         checkout: checkout(),
         loadFieldRules: rulesFor({
+          event_date: {
+            visibility: [
+              {
+                type: "conditional",
+                conditionals: [{ variable: "status", operator: "=", value: "published" }],
+              },
+            ],
+          },
           secret: {
             visibility: [
               {

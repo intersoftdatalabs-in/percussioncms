@@ -45,7 +45,7 @@ function lookupValue(values: FieldRuleValues, variable: string | undefined): str
   if (key === "") {
     return "";
   }
-  if (key in values) {
+  if (Object.prototype.hasOwnProperty.call(values, key)) {
     return String(values[key] ?? "");
   }
   const lower = key.toLowerCase();

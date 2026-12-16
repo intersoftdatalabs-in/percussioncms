@@ -1115,6 +1115,7 @@ function EditorFieldControl({
         readOnly={locked}
         invalid={invalid}
         describedById={describedById}
+        showClear={row.showClearBinary !== false}
         altValue={imageAltValue ?? ""}
         onAlt={(value) => onImageAlt?.(row.name, value)}
         loadMeta={loadBinaryMeta}
@@ -3443,8 +3444,12 @@ export function EditorHost({
    * save side effects.
    */
   function firstSaveValidationFailure(): SaveValidationFailure | null {
+    // Rule-hidden rows (#8341) render an invisible input with no control or
+    // error slot: validating them would block Save on an error the author
+    // cannot see or fix. Their values still round-trip through the PUT.
+    const visibleRows = rows.filter((row) => !row.ruleHidden);
     const invalidDates = collectInvalidDateFieldErrors(
-      rows.map((row) => ({
+      visibleRows.map((row) => ({
         name: row.name,
         kind: row.kind,
         required: row.required,
@@ -3470,8 +3475,8 @@ export function EditorHost({
       },
       {
         collect: () => {
-          const imageNames = rows
-            .filter((row) => row.kind === "image" && !row.ruleHidden)
+          const imageNames = visibleRows
+            .filter((row) => row.kind === "image")
             .map((row) => row.name);
           // Blank or whitespace-only alt on a required image refuses the
           // save before the PUT with a named entry on the image row (#6263).
@@ -3481,7 +3486,7 @@ export function EditorHost({
             managedImageAltNames(imageNames, payload?.fields),
           );
           return collectImageAltRequiredFieldErrors(
-            rows
+            visibleRows
               .filter((row) => managed.has(row.name))
               .map((row) => ({
                 name: row.name,
@@ -3500,7 +3505,7 @@ export function EditorHost({
       {
         collect: () =>
           collectDateNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3513,7 +3518,7 @@ export function EditorHost({
       {
         collect: () =>
           collectDatetimeNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3532,7 +3537,7 @@ export function EditorHost({
       {
         collect: () =>
           collectUnsafeHtmlFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3545,7 +3550,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidLongTextFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3558,7 +3563,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidSingleLineTextFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3571,7 +3576,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidHtmlFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3584,7 +3589,7 @@ export function EditorHost({
       {
         collect: () =>
           collectNumberNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3600,7 +3605,7 @@ export function EditorHost({
       {
         collect: () =>
           collectDecimalNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3616,7 +3621,7 @@ export function EditorHost({
       {
         collect: () =>
           collectYesNoNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3629,7 +3634,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidNumericFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3646,7 +3651,7 @@ export function EditorHost({
       {
         collect: () =>
           collectLinkNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3659,7 +3664,7 @@ export function EditorHost({
       {
         collect: () =>
           collectInvalidLinkFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3672,7 +3677,7 @@ export function EditorHost({
       {
         collect: () =>
           collectTableNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3694,7 +3699,7 @@ export function EditorHost({
       {
         collect: () =>
           collectKeywordNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3707,7 +3712,7 @@ export function EditorHost({
       {
         collect: () =>
           collectFileNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3721,7 +3726,7 @@ export function EditorHost({
       {
         collect: () =>
           collectImageNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3735,7 +3740,7 @@ export function EditorHost({
       {
         collect: () =>
           collectCommunityNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3748,7 +3753,7 @@ export function EditorHost({
       {
         collect: () =>
           collectKeywordOutsideCatalogErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               label: row.label,
@@ -3763,7 +3768,7 @@ export function EditorHost({
       {
         collect: () =>
           collectChoiceNulFieldErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               value: row.value,
@@ -3776,7 +3781,7 @@ export function EditorHost({
       {
         collect: () =>
           collectChoiceOutsideCatalogErrors(
-            rows.map((row) => ({
+            visibleRows.map((row) => ({
               name: row.name,
               kind: row.kind,
               label: row.label,

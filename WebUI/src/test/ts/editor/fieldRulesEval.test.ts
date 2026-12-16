@@ -62,6 +62,22 @@ describe("field rule evaluation (#8341)", () => {
     expect(
       evaluateConditional({ variable: "title", operator: "IS NOT NULL", value: "" }, values),
     ).toBe(true);
+    expect(
+      evaluateConditional(
+        { variable: "sys_workflowid", operator: "BETWEEN", value: "1,10" },
+        values,
+      ),
+    ).toBe(true);
+    expect(
+      evaluateConditional(
+        { variable: "sys_workflowid", operator: "NOT BETWEEN", value: "6,10" },
+        values,
+      ),
+    ).toBe(true);
+    // Prototype names are not field values.
+    expect(
+      evaluateConditional({ variable: "toString", operator: "=", value: "" }, values),
+    ).toBe(true);
   });
 
   it("binds AND tighter than OR inside one rule", () => {
