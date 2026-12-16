@@ -1,7 +1,7 @@
 ---
 id: admin-developer-templates
 title: Developer Templates
-description: Lock, save, and unlock assembly templates from Developer Templates; browse and persist content-type associations; export and import design XML; edit source with Velocity snippet insert, bindings, and slots; assembler choice lives on Design
+description: Lock, save, and unlock assembly templates from Developer Templates; create with the New template wizard, delete with confirmation, edit General assembly/publishing properties, browse and persist content-type associations; export and import design XML; edit source with Velocity snippet insert, bindings, and slots
 version: "8.2"
 order: 45
 tags: [admin, developer, templates]
@@ -11,11 +11,12 @@ tags: [admin, developer, templates]
 
 **Developer → Templates** lists assembly templates from the public REST catalog
 (`GET /services/templates`). Open a row to **lock**, edit label, description, source, JEXL
-bindings, contained slots, and **content-type associations**, **save while the lock is held**,
-then **unlock**. This catalog is **list + open** plus **AS-08 import and export**,
-**design-session lock**, **content-type associations**, and **AS-09 snippet library** insert
-into template source. Create and delete of modern templates stay on
-[Design templates](id:admin-design-templates) (`POST` / `DELETE /services/templates`).
+bindings, contained slots, **content-type associations**, and **assembly/publishing
+properties**, **save while the lock is held**, then **unlock**. The catalog also exposes
+**New template** (a create wizard backed by `POST /services/templates`) and detail
+**Delete template** with an in-app confirmation (`DELETE /services/templates/{idOrName}`),
+plus **AS-08 import and export**, **design-session lock**, **content-type associations**,
+and **AS-09 snippet library** insert into template source.
 
 ## Product path — catalog
 
@@ -33,7 +34,7 @@ shell's right context rail for full editing width):
 | Tab | Contents |
 |-----|----------|
 | **Source** | Velocity/XSL source editor with line-number gutter, syntax preview, **Insert snippet**, and **Copy source** (default tab when a non-variant template has source; omitted for legacy variants). |
-| **General** | **Label** and **Description** (plus inline **Set label** / **Set description** quick saves), assembler, output format, template type, active assembly format, MIME type, legacy variant indicator, and any design gaps. |
+| **General** | **Label** and **Description** (plus inline **Set label** / **Set description** quick saves), and editable lock-gated **Assembly and publishing properties** (assembler, template type, output format, active assembly, MIME type, character set, location prefix/suffix, publish when, global template usage, and global template GUID); legacy variant indicator and any design gaps. |
 | **Bindings** | Ordered JEXL variable bindings table (omitted for legacy variants). |
 | **Database publishing** | Editable database publishing connection properties (`$db.database`, `$db.drivertype`, `$db.resource`, `$db.origin`, `$db.action`, `$db.parent`) and target table rows (`$db.parent`, `$db.child[n]`) persisted via template bindings (omitted for legacy variants). |
 | **Slots** | Dual-list **Available** / **Selected** slush-bucket picker with per-pane filtering, bulk **Add all** / **Remove all**, and **Unassign** confirmation. |
@@ -45,11 +46,10 @@ shell's right context rail for full editing width):
 sticky header toolbar across all tabs, and unsaved edits persist when switching
 tabs.
 
-If the catalog is empty, **Import XML** is still available so you can create the
-first template from a design document. The empty state itself stays a neutral
-named message (**No templates returned**): this catalog has no New action
-(create stays on [Design templates](id:admin-design-templates)), so no
-create button is rendered there.
+If the catalog is empty, **New template** and **Import XML** are still available so you
+can create the first template. The empty state itself stays a neutral named message
+(**No templates returned**); **New template** sits in the catalog header and opens the
+create wizard.
 
 ## Load failure and retry
 
@@ -61,6 +61,33 @@ behind this screen: both the thin list (`GET /services/templates`) and the
 row detail (`GET /services/templates/{idOrName}`) are public REST. Write and
 design-lock gaps (label/description save, source, bindings, slots,
 associations) are documented under their own sections below, not here.
+
+## Create template wizard
+
+Choose **New template** in the catalog header to open the four-step create wizard
+(`DeveloperCreateWizardShell`), backed by `POST /services/templates`
+(`TemplateDetail`, no Widget XML). **Cancel** / **Back** or `Escape` exits without
+posting; **Continue** on the first step stays disabled until a valid unique name is
+entered (must start with a letter; letters, digits, `.`, `_`, or `-` only; no spaces).
+
+1. **Template type** — **Shared**, **Local**, or **Global** (Global creates a
+   Shared template with output format Global), plus **Name**, **Label**, and
+   **Description**.
+2. **Output properties** — output format (`Snippet`, `Page`, `Binary`, `Database`,
+   `Global`; forced to `Global` for Global kind), active assembly (`Normal`,
+   `AutoIndex`, `NonHtml`), MIME type (default `text/html`), character set, and
+   optional assembler (defaults to HTML-first when omitted).
+3. **General and publishing** — location prefix, location suffix, publish when
+   (`Unspecified`, `Default`, `Always`, `Never`), global template usage
+   (`None`, `Default`, `Defined`, `Legacy`), and optional global template GUID
+   (for example `0-4-42`).
+4. **Slots and content types** — optional slot and content-type selections, then
+   **Create template**.
+
+On success the new template opens in the detail editor. Missing/invalid name,
+enum, global-template GUID, or unknown content-type validation failures and a
+duplicate name return **400** (no overwrite). Integrators can call
+`POST /services/templates` with a root-wrapped `TemplateDetail` JSON body.
 
 ## Readback
 
@@ -123,10 +150,9 @@ surfaces together: export an assembly template, import it under a unique
 name, click **Edit** on the imported template, add a content type under
 [Content-type associations](#content-type-associations), click **Save**,
 and confirm the [Contained slots](#contained-slots) table renders. Removing
-the association and saving again restores the template; deleting the
-imported template is `DELETE /services/templates/{idOrName}` (the Developer
-detail ships no delete control — removal is proven through the catalog
-list). Automated H2 surface coverage lives in
+the association and saving again restores the template; delete the imported
+template with detail **Delete template** (`DELETE /services/templates/{idOrName}`,
+confirmed in-app). Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-create-wizard-journeys-bcd.spec.js`
 (`npm run test:surface -- --path tests/developer-create-wizard-journeys-bcd.spec.js`).
 
@@ -140,13 +166,45 @@ click it for a toast with lock user, lock time, and last save.
 1. Open a template from the catalog.
 2. Choose **Edit** to acquire the lock. The icon shows the locked state.
    Another user's lock disables **Edit** with a **Retry** option.
-3. Change label, description, source, bindings, slots, or **content-type associations**, then
-   **Save**. Save persists and releases the lock, returning to read-only.
+3. Change label, description, source, bindings, slots, **content-type associations**,
+   or **Assembly and publishing properties**, then **Save**. Save persists and releases
+   the lock, returning to read-only.
 4. Choose **Cancel** to discard unsaved edits instead of saving: the lock is
    released and drafts revert. **Back** also releases a lock you still hold.
 
 Unlocked save is refused (**409**). A lock held by another designer is **409** and is not
 stolen. Non-Admin sessions are **403**. Unknown names are **404**.
+
+## Assembly and publishing properties (General tab)
+
+The **General** tab shows a lock-gated **Assembly and publishing properties** form:
+**Assembler**, **Template type** (`Shared`, `Local`), **Output format**
+(`Snippet`, `Page`, `Binary`, `Database`, `Global`), **Active assembly** (`Normal`,
+`AutoIndex`, `NonHtml`), **MIME type**, **Character set**, **Location prefix**,
+**Location suffix**, **Publish when** (`Unspecified`, `Default`, `Always`, `Never`),
+**Global template usage** (`None`, `Default`, `Defined`, `Legacy`), and **Global
+template** GUID. The controls stay disabled until **Edit** acquires the design lock
+and become editable while the lock is held.
+
+Choose **Save template** to send changed properties on `PUT /services/templates/{idOrName}`
+(unchanged fields are omitted); save releases the lock. After a successful save and
+reload, the same values read back from `GET`. An unknown enum value, a blank required
+enum value, or a `globalTemplate` that is not an existing template GUID is **400** and
+persists nothing; send an empty Guid to clear the global template reference. Non-Admin
+sessions are **403**; unlocked or stolen locks are **409**.
+
+## Delete template
+
+The detail toolbar offers **Delete template**. Choosing it opens the shared in-app
+confirmation dialog; **Cancel** (or `Escape`) closes the dialog and posts nothing.
+Confirming releases a held design lock, calls `DELETE /services/templates/{idOrName}`,
+returns to the catalog, and reloads the list so the deleted row is gone. Reading the
+deleted name back is **404**; unknown names are **404**.
+
+Automated H2 surface coverage for the create wizard, General property edit/reload
+persistence, and confirmed delete lives in
+`modules/perc-qa-automation/frontend/tests/developer-template-wizard-properties-delete.spec.js`
+(`npm run test:surface -- --path tests/developer-template-wizard-properties-delete.spec.js`).
 
 Integrators can call `POST /services/templates/{idOrName}/lock`, `PUT
 /services/templates/{idOrName}`, and `POST /services/templates/{idOrName}/unlock`.
@@ -177,8 +235,9 @@ Integrators can call `POST /services/templates/{idOrName}/lock`, `PUT
 ## Edit from detail
 
 Open a template row and click **Edit** to acquire the design lock, then change label, description, template source, JEXL
-bindings, contained slots, and **content-type associations**, then click **Save**.
-**Export XML** is available on the same toolbar. Object ACL for the template is on the
+bindings, contained slots, **content-type associations**, and **Assembly and publishing
+properties**, then click **Save**.
+**Export XML** and **Delete template** are available on the same toolbar. Object ACL for the template is on the
 detail panel.
 
 ### Assembler label
@@ -188,8 +247,9 @@ raw extension path: **Velocity (power path)**, **HTML-first**, **Markdown**,
 **Legacy XSL**, **Page**, **Page variant**, **Page database**, **Binary**, **Dispatch**, **Database**,
 **Resource**, or **Debug**. A custom assembler outside this catalog still shows its stored
 value so existing templates round-trip; a blank assembler shows an em-dash. The label is
-display-only — it never changes the stored value. To change the assembler, use
-[Design templates](id:admin-design-templates).
+display-only — it never changes the stored value. To change the assembler, lock the
+template and edit **Assembler** under **Assembly and publishing properties** in the
+**General** tab, or use [Design templates](id:admin-design-templates) for new work.
 
 Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-template-assembler-label.spec.js`
@@ -279,16 +339,18 @@ and
 (`npm run test:surface -- --path tests/developer-template-slot-unassign.spec.js`).
 
 The **assembler** extension name (for example
-`Java/global/percussion/assembly/htmlAssembler`) is **read-only** on this
-catalog. To create a template or to switch **HTML-first**, **Markdown**, or
-**Velocity** (and to avoid **Legacy / XSL** for new work), use
-[Design templates](id:admin-design-templates). Existing XSL variants that still
-work stay on Legacy / XSL until you follow
+`Java/global/percussion/assembly/htmlAssembler`) can be changed under **Assembly and
+publishing properties** in the **General** tab while the design lock is held (see
+[Assembly and publishing properties](#assembly-and-publishing-properties-general-tab)),
+or from [Design templates](id:admin-design-templates) for new work / switching
+**HTML-first**, **Markdown**, or **Velocity** (avoid **Legacy / XSL** for new work).
+Existing XSL variants that still work stay on Legacy / XSL until you follow
 [XSL and legacyAssembler support](id:admin-xsl-legacy-assembler).
 
-Create and delete of modern assembly templates remain on
-[Design templates](id:admin-design-templates) — this Developer catalog does not
-add those actions.
+Modern assembly templates can be created with **New template** and removed with
+**Delete template** in this catalog (see [Create template wizard](#create-template-wizard)
+and [Delete template](#delete-template)); [Design templates](id:admin-design-templates)
+keeps the equivalent Design SPA create/delete path.
 
 ### Site associations
 

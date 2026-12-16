@@ -20,12 +20,15 @@ import { isApiError } from "../api/client";
 import { isValidContentTypeName } from "../api/developer/contentTypesApi";
 import { resolveTemplateObjectGuid } from "../api/displayFormatGuid";
 import {
+  deleteTemplate,
   getTemplateDetail,
   listSlots,
   lockTemplate,
   unlockTemplate,
   updateTemplateDetail,
+  type TemplateUpdateBody,
 } from "../api/developer/assemblyApi";
+import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { downloadXmlFile, exportTemplate } from "../api/developer/templateImportExport";
 import { isValidSiteName } from "../api/developer/sitesApi";
 import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
@@ -101,6 +104,15 @@ import {
   templateLabelWrite,
 } from "./templateLabel";
 import { TPL_LABEL_MSG } from "./templateLabelMessages";
+import {
+  TEMPLATE_AA_TYPE_VALUES,
+  TEMPLATE_GLOBAL_USAGE_VALUES,
+  TEMPLATE_OUTPUT_FORMAT_VALUES,
+  TEMPLATE_PUBLISH_WHEN_VALUES,
+  TEMPLATE_TYPE_VALUES,
+  enumOptions,
+  globalTemplateValue,
+} from "./templateProperties";
 import {
   SOURCE_TOKEN_COLORS,
   copyTextToClipboard,
@@ -452,6 +464,7 @@ export function TemplateDetailPanel({
   catalogGuid,
   onBack,
   onSaved,
+  onDeleted,
 }: {
   idOrName: string;
   /** GUID from catalog list (templateId synthesis) when detail omits Guid (#3319). */
@@ -459,6 +472,8 @@ export function TemplateDetailPanel({
   onBack: () => void;
   /** Refresh the catalog after a successful template update. */
   onSaved?: (detail: TemplateDetail) => void;
+  /** Return to the catalog after a successful delete. */
+  onDeleted?: () => void;
 }): React.ReactElement {
   const [detail, setDetail] = useState<TemplateDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -480,6 +495,17 @@ export function TemplateDetailPanel({
   const [descriptionNotice, setDescriptionNotice] = useState<string | null>(null);
   const [descriptionBusy, setDescriptionBusy] = useState(false);
   const [source, setSource] = useState("");
+  const [assembler, setAssembler] = useState("");
+  const [templateType, setTemplateType] = useState("");
+  const [outputFormat, setOutputFormat] = useState("");
+  const [aaType, setAaType] = useState("");
+  const [mimeType, setMimeType] = useState("");
+  const [charset, setCharset] = useState("");
+  const [locationPrefix, setLocationPrefix] = useState("");
+  const [locationSuffix, setLocationSuffix] = useState("");
+  const [publishWhen, setPublishWhen] = useState("");
+  const [globalTemplateUsage, setGlobalTemplateUsage] = useState("");
+  const [globalTemplate, setGlobalTemplate] = useState("");
   const [bindings, setBindings] = useState<BindingRow[]>([]);
   const [slotKeys, setSlotKeys] = useState<Set<string>>(new Set());
   const [allSlots, setAllSlots] = useState<SlotSummary[]>([]);
@@ -496,6 +522,7 @@ export function TemplateDetailPanel({
   /** Slot key awaiting unassign confirm; the mapping stays until the server succeeds. */
   const [pendingUnassign, setPendingUnassign] = useState<string | null>(null);
   const [unassignBusy, setUnassignBusy] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [heldLock, setHeldLock] = useState(false);
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
@@ -579,6 +606,7 @@ export function TemplateDetailPanel({
     setLockConflict(null);
     heldLockRef.current = false;
     setHeldLock(false);
+    setConfirmDeleteOpen(false);
     Promise.all([getTemplateDetail(idOrName), listSlots().catch(() => [] as SlotSummary[])])
       .then(([d, slots]) => {
         if (cancelled) return;
@@ -599,6 +627,17 @@ export function TemplateDetailPanel({
           setDescriptionError(null);
           setDescriptionNotice(null);
           setSource(sourceText);
+          setAssembler(d?.assembler || "");
+          setTemplateType(d?.templateType || "");
+          setOutputFormat(d?.outputFormat || "");
+          setAaType(d?.aaType || "");
+          setMimeType(d?.mimeType || "");
+          setCharset(d?.charset || "");
+          setLocationPrefix(d?.locationPrefix || "");
+          setLocationSuffix(d?.locationSuffix || "");
+          setPublishWhen(d?.publishWhen || "");
+          setGlobalTemplateUsage(d?.globalTemplateUsage || "");
+          setGlobalTemplate(globalTemplateValue(d));
           setBindings(baselineBindingRows(d?.bindings));
           setExpandedExprRows(new Set());
           setSlotKeys(
@@ -717,6 +756,17 @@ export function TemplateDetailPanel({
     (label !== (detail.label || "") ||
       description !== (detail.description || "") ||
       source !== asSourceText(detail.templateSource) ||
+      assembler !== (detail.assembler || "") ||
+      templateType !== (detail.templateType || "") ||
+      outputFormat !== (detail.outputFormat || "") ||
+      aaType !== (detail.aaType || "") ||
+      mimeType !== (detail.mimeType || "") ||
+      charset !== (detail.charset || "") ||
+      locationPrefix !== (detail.locationPrefix || "") ||
+      locationSuffix !== (detail.locationSuffix || "") ||
+      publishWhen !== (detail.publishWhen || "") ||
+      globalTemplateUsage !== (detail.globalTemplateUsage || "") ||
+      globalTemplate !== globalTemplateValue(detail) ||
       !bindingsEqual(bindings, initialBindings) ||
       !slotsEqual(slotKeys, initialSlotKeys) ||
       !namedObjectRefsEqual(contentTypes, initialContentTypes) ||
@@ -1013,6 +1063,17 @@ export function TemplateDetailPanel({
     setDescriptionError(null);
     setDescriptionNotice(null);
     setSource(asSourceText(next.templateSource));
+    setAssembler(next.assembler || "");
+    setTemplateType(next.templateType || "");
+    setOutputFormat(next.outputFormat || "");
+    setAaType(next.aaType || "");
+    setMimeType(next.mimeType || "");
+    setCharset(next.charset || "");
+    setLocationPrefix(next.locationPrefix || "");
+    setLocationSuffix(next.locationSuffix || "");
+    setPublishWhen(next.publishWhen || "");
+    setGlobalTemplateUsage(next.globalTemplateUsage || "");
+    setGlobalTemplate(globalTemplateValue(next));
     setBindings(baselineBindingRows(next.bindings));
     setExpandedExprRows(new Set());
     setSlotKeys(
@@ -1386,19 +1447,40 @@ export function TemplateDetailPanel({
     return slotPayload;
   }
 
-  function templateSavePayload(keys: Set<string>): {
-    label: string;
-    description: string;
-    templateSource: string;
-    bindings?: { executionOrder: number; variable: string; expression: string }[];
-    slots?: TemplateSlotSummary[];
-    associatedContentTypes?: ReturnType<typeof toNamedObjectRefPayload>;
-    associatedSites?: ReturnType<typeof toNamedObjectRefPayload>;
-  } {
+  function templateSavePayload(keys: Set<string>): TemplateUpdateBody {
     return {
       label,
       description,
       templateSource: source,
+      ...(assembler !== (detail?.assembler || "")
+        ? { assembler: assembler.trim() }
+        : {}),
+      ...(templateType !== (detail?.templateType || "")
+        ? { templateType }
+        : {}),
+      ...(outputFormat !== (detail?.outputFormat || "")
+        ? { outputFormat }
+        : {}),
+      ...(aaType !== (detail?.aaType || "") ? { aaType } : {}),
+      ...(mimeType !== (detail?.mimeType || "")
+        ? { mimeType: mimeType.trim() }
+        : {}),
+      ...(charset !== (detail?.charset || "")
+        ? { charset: charset.trim() }
+        : {}),
+      ...(locationPrefix !== (detail?.locationPrefix || "")
+        ? { locationPrefix: locationPrefix.trim() }
+        : {}),
+      ...(locationSuffix !== (detail?.locationSuffix || "")
+        ? { locationSuffix: locationSuffix.trim() }
+        : {}),
+      ...(publishWhen !== (detail?.publishWhen || "") ? { publishWhen } : {}),
+      ...(globalTemplateUsage !== (detail?.globalTemplateUsage || "")
+        ? { globalTemplateUsage }
+        : {}),
+      ...(globalTemplate !== globalTemplateValue(detail)
+        ? { globalTemplate: { stringValue: globalTemplate.trim() } }
+        : {}),
       ...(bindingsEqual(bindings, initialBindings)
         ? {}
         : {
@@ -1434,6 +1516,17 @@ export function TemplateDetailPanel({
     setDescriptionError(null);
     setDescriptionNotice(null);
     setSource(asSourceText(saved.templateSource));
+    setAssembler(saved.assembler || "");
+    setTemplateType(saved.templateType || "");
+    setOutputFormat(saved.outputFormat || "");
+    setAaType(saved.aaType || "");
+    setMimeType(saved.mimeType || "");
+    setCharset(saved.charset || "");
+    setLocationPrefix(saved.locationPrefix || "");
+    setLocationSuffix(saved.locationSuffix || "");
+    setPublishWhen(saved.publishWhen || "");
+    setGlobalTemplateUsage(saved.globalTemplateUsage || "");
+    setGlobalTemplate(globalTemplateValue(saved));
     setBindings(baselineBindingRows(saved.bindings));
     setSlotKeys(
       new Set(
@@ -1606,6 +1699,51 @@ export function TemplateDetailPanel({
     }
   }
 
+  function deleteErrMsg(err: unknown): string {
+    if (isApiError(err)) {
+      if (err.status === 403) return DEV_MSG.TPL_WRITE_FORBIDDEN;
+      if (err.status === 404) return DEV_MSG.TPL_EXPORT_NOT_FOUND;
+    }
+    return panelErrMsg(err, DEV_MSG.TPL_DELETE_ERROR);
+  }
+
+  function requestDelete(ev: React.MouseEvent<HTMLElement>): void {
+    if (!detail || busy || inflight.current) return;
+    captureDialogOpener(ev.currentTarget);
+    setConfirmDeleteOpen(true);
+  }
+
+  async function handleDelete(): Promise<void> {
+    if (!detail || busy || inflight.current) return;
+    setConfirmDeleteOpen(false);
+    inflight.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (heldLockRef.current) {
+        try {
+          await unlockTemplate(idOrName);
+        } catch (unlockErr) {
+          if (!(isApiError(unlockErr) && unlockErr.status === 404)) {
+            throw unlockErr;
+          }
+        }
+        heldLockRef.current = false;
+        setHeldLock(false);
+        setLockConflict(null);
+      }
+      await deleteTemplate(idOrName);
+      setNotice(DEV_MSG.TPL_DELETED);
+      onDeleted?.();
+    } catch (err: unknown) {
+      setError(deleteErrMsg(err));
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+
   useEffect(() => {
     setSelectedTab(null);
   }, [idOrName]);
@@ -1726,23 +1864,42 @@ export function TemplateDetailPanel({
       onCancel={() => void handleCancel()}
       onRetry={() => void handleEdit()}
       extra={
-        <button
-          type="button"
-          data-testid="developer-tpl-export"
-          aria-label={DEV_MSG.TPL_EXPORT}
-          disabled={busy || detail == null}
-          onClick={() => void handleExport()}
-          style={{
-            padding: "6px 12px",
-            background: "transparent",
-            color: "inherit",
-            border: `1px solid ${catalogColors.softBorder}`,
-            borderRadius: "4px",
-            cursor: busy || detail == null ? "not-allowed" : "pointer",
-          }}
-        >
-          {DEV_MSG.TPL_EXPORT}
-        </button>
+        <>
+          <button
+            type="button"
+            data-testid="developer-tpl-export"
+            aria-label={DEV_MSG.TPL_EXPORT}
+            disabled={busy || detail == null}
+            onClick={() => void handleExport()}
+            style={{
+              padding: "6px 12px",
+              background: "transparent",
+              color: "inherit",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              cursor: busy || detail == null ? "not-allowed" : "pointer",
+            }}
+          >
+            {DEV_MSG.TPL_EXPORT}
+          </button>
+          <button
+            type="button"
+            data-testid="developer-tpl-delete"
+            aria-label={DEV_MSG.TPL_DELETE}
+            disabled={busy || detail == null}
+            onClick={requestDelete}
+            style={{
+              padding: "6px 12px",
+              background: busy || detail == null ? catalogColors.disabled : "#c53030",
+              color: "#fff",
+              border: "none",
+              borderRadius: "4px",
+              cursor: busy || detail == null ? "not-allowed" : "pointer",
+            }}
+          >
+            {DEV_MSG.TPL_DELETE}
+          </button>
+        </>
       }
     />
   );
@@ -2251,6 +2408,249 @@ export function TemplateDetailPanel({
                     <dt style={{ color: catalogColors.muted }}>{DEV_MSG.TPL_META_VARIANT}</dt>
                     <dd style={{ margin: 0 }}>{detail.variant ? DEV_MSG.YES : DEV_MSG.NO}</dd>
                   </dl>
+                </div>
+              </div>
+
+              <div
+                data-testid="developer-tpl-props"
+                style={{ ...detailSectionGroup, padding: "16px" }}
+              >
+                <h3 style={cardHeadingStyle}>{DEV_MSG.TPL_PROPS_HEADING}</h3>
+                <p
+                  style={{
+                    color: catalogColors.muted,
+                    fontSize: "0.9rem",
+                    marginTop: 0,
+                  }}
+                >
+                  {DEV_MSG.TPL_PROPS_HINT}
+                </p>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                    gap: "12px",
+                  }}
+                >
+                  <div>
+                    <label htmlFor="tpl-prop-assembler" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_META_ASSEMBLER}
+                    </label>
+                    <input
+                      id="tpl-prop-assembler"
+                      data-testid="developer-tpl-prop-assembler"
+                      style={{ ...inputStyle, fontFamily: "monospace" }}
+                      value={assembler}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setAssembler(e.target.value);
+                        setNotice(null);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-template-type" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_META_TYPE}
+                    </label>
+                    <select
+                      id="tpl-prop-template-type"
+                      data-testid="developer-tpl-prop-template-type"
+                      style={inputStyle}
+                      value={templateType}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setTemplateType(e.target.value);
+                        setNotice(null);
+                      }}
+                    >
+                      {templateType === "" ? <option value="">—</option> : null}
+                      {enumOptions(TEMPLATE_TYPE_VALUES, templateType).map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-output-format" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_META_OUTPUT}
+                    </label>
+                    <select
+                      id="tpl-prop-output-format"
+                      data-testid="developer-tpl-prop-output-format"
+                      style={inputStyle}
+                      value={outputFormat}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setOutputFormat(e.target.value);
+                        setNotice(null);
+                      }}
+                    >
+                      {outputFormat === "" ? <option value="">—</option> : null}
+                      {enumOptions(TEMPLATE_OUTPUT_FORMAT_VALUES, outputFormat).map(
+                        (v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-aa-type" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_META_AA}
+                    </label>
+                    <select
+                      id="tpl-prop-aa-type"
+                      data-testid="developer-tpl-prop-aa-type"
+                      style={inputStyle}
+                      value={aaType}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setAaType(e.target.value);
+                        setNotice(null);
+                      }}
+                    >
+                      {aaType === "" ? <option value="">—</option> : null}
+                      {enumOptions(TEMPLATE_AA_TYPE_VALUES, aaType).map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-mime-type" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_META_MIME}
+                    </label>
+                    <input
+                      id="tpl-prop-mime-type"
+                      data-testid="developer-tpl-prop-mime-type"
+                      style={inputStyle}
+                      value={mimeType}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setMimeType(e.target.value);
+                        setNotice(null);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-charset" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_FORM_CHARSET}
+                    </label>
+                    <input
+                      id="tpl-prop-charset"
+                      data-testid="developer-tpl-prop-charset"
+                      style={inputStyle}
+                      value={charset}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setCharset(e.target.value);
+                        setNotice(null);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-location-prefix" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_FORM_LOCATION_PREFIX}
+                    </label>
+                    <input
+                      id="tpl-prop-location-prefix"
+                      data-testid="developer-tpl-prop-location-prefix"
+                      style={inputStyle}
+                      value={locationPrefix}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setLocationPrefix(e.target.value);
+                        setNotice(null);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-location-suffix" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_FORM_LOCATION_SUFFIX}
+                    </label>
+                    <input
+                      id="tpl-prop-location-suffix"
+                      data-testid="developer-tpl-prop-location-suffix"
+                      style={inputStyle}
+                      value={locationSuffix}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setLocationSuffix(e.target.value);
+                        setNotice(null);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-publish-when" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_FORM_PUBLISH_WHEN}
+                    </label>
+                    <select
+                      id="tpl-prop-publish-when"
+                      data-testid="developer-tpl-prop-publish-when"
+                      style={inputStyle}
+                      value={publishWhen}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setPublishWhen(e.target.value);
+                        setNotice(null);
+                      }}
+                    >
+                      {publishWhen === "" ? <option value="">—</option> : null}
+                      {enumOptions(TEMPLATE_PUBLISH_WHEN_VALUES, publishWhen).map(
+                        (v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-global-usage" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_FORM_GLOBAL_USAGE}
+                    </label>
+                    <select
+                      id="tpl-prop-global-usage"
+                      data-testid="developer-tpl-prop-global-usage"
+                      style={inputStyle}
+                      value={globalTemplateUsage}
+                      disabled={!heldLock || busy}
+                      onChange={(e) => {
+                        setGlobalTemplateUsage(e.target.value);
+                        setNotice(null);
+                      }}
+                    >
+                      {globalTemplateUsage === "" ? <option value="">—</option> : null}
+                      {enumOptions(
+                        TEMPLATE_GLOBAL_USAGE_VALUES,
+                        globalTemplateUsage,
+                      ).map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="tpl-prop-global-template" style={fieldLabelStyle}>
+                      {DEV_MSG.TPL_FORM_GLOBAL_TEMPLATE}
+                    </label>
+                    <input
+                      id="tpl-prop-global-template"
+                      data-testid="developer-tpl-prop-global-template"
+                      style={{ ...inputStyle, fontFamily: "monospace" }}
+                      value={globalTemplate}
+                      disabled={!heldLock || busy}
+                      placeholder={DEV_MSG.TPL_FORM_GLOBAL_TEMPLATE_PLACEHOLDER}
+                      onChange={(e) => {
+                        setGlobalTemplate(e.target.value);
+                        setNotice(null);
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -3008,6 +3408,13 @@ export function TemplateDetailPanel({
               }
               onCancel={cancelUnassign}
               onConfirm={() => void handleUnassignConfirm()}
+            />
+            <CatalogConfirmDialog
+              open={confirmDeleteOpen}
+              busy={busy}
+              message={DEV_MSG.TPL_DELETE_CONFIRM}
+              onCancel={() => setConfirmDeleteOpen(false)}
+              onConfirm={() => void handleDelete()}
             />
           </>
         ) : undefined

@@ -324,6 +324,8 @@ export interface TemplateDetail {
   publishWhen?: string;
   templateType?: string;
   globalTemplateUsage?: string;
+  /** Global template reference GUID (type TEMPLATE). Omit on PUT preserves; empty clears. */
+  globalTemplate?: RestGuid;
   variant?: boolean;
   templateSource?: string;
   bindings?: TemplateBindingSummary[];

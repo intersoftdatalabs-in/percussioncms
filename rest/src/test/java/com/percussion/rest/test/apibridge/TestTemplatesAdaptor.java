@@ -34,6 +34,9 @@ import org.springframework.stereotype.Component;
 @Component
 @Lazy
 public class TestTemplatesAdaptor implements ITemplatesAdaptor {
+  // Keep the Spring test stub source-compatible when TemplateDetail /
+  // ITemplatesAdaptor gain template property fields; the template create/update
+  // read-back lives in TemplateAdaptor unit tests.
 
   @Override
   public List<TemplateSummary> listAllTemplateSummaries(URI baseUri) {

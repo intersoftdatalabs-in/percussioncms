@@ -27,16 +27,20 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.intsof.percussioncms.auditlog.codes.AssemblyErrorCodes;
 import com.percussion.rest.Guid;
 import com.percussion.rest.contenttypes.NamedObjectRef;
 import com.percussion.rest.templates.TemplateDetail;
 import com.percussion.services.assembly.IPSAssemblyService;
+import com.percussion.services.assembly.PSAssemblyException;
 import com.percussion.services.assembly.data.PSAssemblyTemplate;
 import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.services.catalog.PSTypeEnum;
@@ -45,6 +49,8 @@ import com.percussion.services.contentmgr.data.PSContentTemplateDesc;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.request.PSRequestInfo;
+import com.percussion.webservices.PSErrorException;
+import com.percussion.webservices.PSErrorsException;
 import com.percussion.webservices.assembly.IPSAssemblyDesignWs;
 import com.percussion.webservices.assembly.data.PSAssemblyTemplateWs;
 import com.percussion.webservices.content.IPSContentDesignWs;
@@ -450,6 +456,205 @@ class TemplateAdaptorContentTypesTest {
         assertThrows(
             WebApplicationException.class, () -> denied.updateTemplate(null, "perc.page", body));
     assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void createTemplate_persistsAssociatedContentTypes() throws Exception {
+    PSAssemblyTemplate created = mockTemplate("qa.new.tpl");
+    when(asm.createTemplate()).thenReturn(created);
+    when(asm.findTemplateByName("qa.new.tpl"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "qa.new.tpl"))
+        .thenReturn(created);
+    IPSGuid pageGuid = new PSGuid(PSTypeEnum.NODEDEF, 311L);
+    IPSCatalogSummary page = mockCtSummary(pageGuid, "percPage", "Page");
+    when(contentDesign.findContentTypes(null)).thenReturn(List.of(page));
+    when(contentDesign.loadAssociatedTemplates(isNull(), eq(false), eq(false), any(), any()))
+        .thenReturn(List.of());
+    when(contentDesign.loadAssociatedTemplates(
+            eq(pageGuid), eq(true), eq(true), any(), any()))
+        .thenReturn(List.of());
+
+    NamedObjectRef want = new NamedObjectRef();
+    want.setName("percPage");
+    TemplateDetail body = new TemplateDetail();
+    body.setName("qa.new.tpl");
+    body.setAssociatedContentTypes(List.of(want));
+
+    TemplateDetail out = adaptor.createTemplate(null, body);
+
+    assertNotNull(out);
+    verify(asm).saveTemplate(created);
+    verify(contentDesign)
+        .saveAssociatedTemplates(
+            eq(pageGuid), eq(List.of(templateGuid)), eq(true), any(), any());
+  }
+
+  @Test
+  void createTemplate_multiAssocLockConflict_rollsBackEarlierLinksAndTemplate() throws Exception {
+    PSAssemblyTemplate created = mockTemplate("qa.multi.tpl");
+    when(asm.createTemplate()).thenReturn(created);
+    when(asm.findTemplateByName("qa.multi.tpl"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "qa.multi.tpl"))
+        .thenReturn(created);
+    IPSGuid pageGuid = new PSGuid(PSTypeEnum.NODEDEF, 311L);
+    IPSGuid imageGuid = new PSGuid(PSTypeEnum.NODEDEF, 312L);
+    IPSCatalogSummary page = mockCtSummary(pageGuid, "percPage", "Page");
+    IPSCatalogSummary image = mockCtSummary(imageGuid, "percImageAsset", "Image Asset");
+    when(contentDesign.findContentTypes(null)).thenReturn(List.of(page, image));
+    final boolean[] pageLinked = {false};
+    when(contentDesign.loadAssociatedTemplates(isNull(), eq(false), eq(false), any(), any()))
+        .thenAnswer(
+            inv -> pageLinked[0] ? List.of(desc(pageGuid, templateGuid)) : List.of());
+    when(contentDesign.loadAssociatedTemplates(
+            eq(pageGuid), eq(true), eq(true), any(), any()))
+        .thenAnswer(inv -> pageLinked[0] ? List.of(desc(pageGuid, templateGuid)) : List.of());
+    when(contentDesign.loadAssociatedTemplates(
+            eq(imageGuid), eq(true), eq(true), any(), any()))
+        .thenReturn(List.of());
+    doAnswer(
+            inv -> {
+              pageLinked[0] = true;
+              return null;
+            })
+        .when(contentDesign)
+        .saveAssociatedTemplates(eq(pageGuid), anyList(), eq(true), any(), any());
+    PSErrorsException errors = new PSErrorsException();
+    errors.addError(
+        imageGuid, new PSErrorException("Template Links object 0-2-312 is not locked"));
+    doThrow(errors)
+        .when(contentDesign)
+        .saveAssociatedTemplates(eq(imageGuid), anyList(), eq(true), any(), any());
+
+    NamedObjectRef wantPage = new NamedObjectRef();
+    wantPage.setName("percPage");
+    NamedObjectRef wantImage = new NamedObjectRef();
+    wantImage.setName("percImageAsset");
+    TemplateDetail body = new TemplateDetail();
+    body.setName("qa.multi.tpl");
+    body.setAssociatedContentTypes(List.of(wantPage, wantImage));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.createTemplate(null, body));
+
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(contentDesign)
+        .saveAssociatedTemplates(eq(pageGuid), eq(List.of()), eq(true), any(), any());
+    // Rollback must not probe/lock an unlinked content type again (only add attempted it).
+    verify(contentDesign, times(1))
+        .loadAssociatedTemplates(eq(imageGuid), eq(true), eq(true), any(), any());
+    verify(asm).deleteTemplate(templateGuid);
+  }
+
+  @Test
+  void createTemplate_associationRollbackLoadFailure_stillDeletesTemplate() throws Exception {
+    PSAssemblyTemplate created = mockTemplate("qa.rollback.fail");
+    when(asm.createTemplate()).thenReturn(created);
+    when(asm.findTemplateByName("qa.rollback.fail"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "qa.rollback.fail"))
+        .thenReturn(created);
+    IPSCatalogSummary page = mockCtSummary(311L, "percPage", "Page");
+    when(contentDesign.findContentTypes(null)).thenReturn(List.of(page));
+    when(contentDesign.loadAssociatedTemplates(isNull(), eq(false), eq(false), any(), any()))
+        .thenThrow(new RuntimeException("design ws down"));
+
+    NamedObjectRef want = new NamedObjectRef();
+    want.setName("percPage");
+    TemplateDetail body = new TemplateDetail();
+    body.setName("qa.rollback.fail");
+    body.setAssociatedContentTypes(List.of(want));
+
+    assertThrows(IllegalStateException.class, () -> adaptor.createTemplate(null, body));
+    verify(asm).deleteTemplate(templateGuid);
+  }
+
+  @Test
+  void createTemplate_emptyAssociatedContentTypes_skipsAssociationWrites() throws Exception {
+    PSAssemblyTemplate created = mockTemplate("qa.empty.assoc");
+    when(asm.createTemplate()).thenReturn(created);
+    when(asm.findTemplateByName("qa.empty.assoc"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "qa.empty.assoc"))
+        .thenReturn(created);
+    TemplateDetail body = new TemplateDetail();
+    body.setName("qa.empty.assoc");
+    body.setAssociatedContentTypes(List.of());
+
+    TemplateDetail out = adaptor.createTemplate(null, body);
+
+    assertNotNull(out);
+    verify(asm).saveTemplate(created);
+    verify(contentDesign, never())
+        .saveAssociatedTemplates(any(), anyList(), anyBoolean(), any(), any());
+    verify(asm, never()).deleteTemplate(any());
+  }
+
+  @Test
+  void createTemplate_unknownContentType_is400AndDoesNotCreate() throws Exception {
+    when(asm.findTemplateByName("qa.unknown.tpl"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "qa.unknown.tpl"));
+    when(contentDesign.findContentTypes(null)).thenReturn(List.of());
+
+    NamedObjectRef want = new NamedObjectRef();
+    want.setName("noSuchType");
+    TemplateDetail body = new TemplateDetail();
+    body.setName("qa.unknown.tpl");
+    body.setAssociatedContentTypes(List.of(want));
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.createTemplate(null, body));
+    assertTrue(ex.getMessage().toLowerCase().contains("not found"));
+    verify(asm, never()).createTemplate();
+    verify(asm, never()).saveTemplate(any());
+    verify(contentDesign, never())
+        .saveAssociatedTemplates(any(), anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void createTemplate_associationLockConflict_maps409AndRollsBackTemplate() throws Exception {
+    PSAssemblyTemplate created = mockTemplate("qa.locked.tpl");
+    when(asm.createTemplate()).thenReturn(created);
+    when(asm.findTemplateByName("qa.locked.tpl"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "qa.locked.tpl"))
+        .thenReturn(created);
+    IPSGuid pageGuid = new PSGuid(PSTypeEnum.NODEDEF, 311L);
+    IPSCatalogSummary page = mockCtSummary(pageGuid, "percPage", "Page");
+    when(contentDesign.findContentTypes(null)).thenReturn(List.of(page));
+    when(contentDesign.loadAssociatedTemplates(isNull(), eq(false), eq(false), any(), any()))
+        .thenReturn(List.of());
+    when(contentDesign.loadAssociatedTemplates(
+            eq(pageGuid), eq(true), eq(true), any(), any()))
+        .thenReturn(List.of());
+    PSErrorsException errors = new PSErrorsException();
+    errors.addError(
+        pageGuid, new PSErrorException("Template Links object 0-2-311 is not locked"));
+    doThrow(errors)
+        .when(contentDesign)
+        .saveAssociatedTemplates(any(), anyList(), anyBoolean(), any(), any());
+
+    NamedObjectRef want = new NamedObjectRef();
+    want.setName("percPage");
+    TemplateDetail body = new TemplateDetail();
+    body.setName("qa.locked.tpl");
+    body.setAssociatedContentTypes(List.of(want));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.createTemplate(null, body));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(asm).deleteTemplate(templateGuid);
   }
 
   @Test

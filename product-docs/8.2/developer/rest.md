@@ -465,13 +465,13 @@ Assembly templates used by the [Design SPA](id:admin-design-templates) are expos
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/services/templates` | List template summaries (label, name, id, description) |
-| `GET` | `/services/templates/{idOrName}` | Design detail (source, bindings, slots, associated content types, assembler, `designGaps`) |
+| `GET` | `/services/templates/{idOrName}` | Design detail (source, bindings, slots, associated content types, assembler, `templateType`, `outputFormat`, `aaType`, `mimeType`, `charset`, `locationPrefix`, `locationSuffix`, `publishWhen`, `globalTemplateUsage`, `globalTemplate`, `designGaps`) |
 | `GET` | `/services/templates/{idOrName}/export` | **Admin.** AS-08 export: Workbench-equivalent design XML (no lock steal). Import is not on this path |
-| `PUT` | `/services/templates/{idOrName}` | **Admin.** Update label, description, templateSource, assembler, bindings, slots, and/or associated content types. Requires a held design-session lock |
+| `PUT` | `/services/templates/{idOrName}` | **Admin.** Update label, description, templateSource, assembler, `templateType`, `outputFormat`, `aaType`, `mimeType`, `charset`, `locationPrefix`, `locationSuffix`, `publishWhen`, `globalTemplateUsage`, `globalTemplate`, bindings, slots, and/or associated content types. Requires a held design-session lock |
 | `POST` | `/services/templates/{idOrName}/lock` | **Admin.** Acquire a self-only design-session lock (does not save; does not steal) |
 | `POST` | `/services/templates/{idOrName}/unlock` | **Admin.** Release a lock owned by this session (does not save; does not steal) |
-| `POST` | `/services/templates` | Create a modern assembly template (**when installed**) — no Widget XML |
-| `DELETE` | `/services/templates/{idOrName}` | Delete a modern assembly template — no Widget XML |
+| `POST` | `/services/templates` | Create a modern assembly template (**when installed**) — no Widget XML; validates assembly/publishing properties |
+| `DELETE` | `/services/templates/{idOrName}` | Delete a modern assembly template — no Widget XML (Developer detail Delete template confirm dialog) |
 | `POST` | `/services/templates/import` | **Admin.** Import one Workbench-equivalent `assembly-template` design XML (AS-08) |
 | `GET` | `/services/templates/variants` | List legacy-variant template summaries only (AS-10); every row carries `variant: true` |
 | `POST` | `/services/templates/summaries-by-filter` | List summaries matching a `TemplateFilter` |
@@ -489,8 +489,23 @@ before template save). Guid-only refs may omit `name`. GET may include runtime
 `designGaps` code `TPL_CT_ASSOC_LOAD` when association load fails (empty list is
 then incomplete, not “none”). The former `designGaps` code `TPL_CONTENT_TYPE_ASSOC`
 is no longer emitted.
-Create (`POST /services/templates`) is the Design **Create template** contract when that
-slice is on the server; otherwise create stays on residual classic hosts.
+
+Assembly/publishing properties on `PUT` (and `POST /services/templates`): enum fields
+`templateType` (`Local` | `Shared`), `outputFormat` (`Binary` | `Page` | `Snippet` |
+`Database` | `Global`), `aaType` (`Normal` | `AutoIndex` | `NonHtml`), `publishWhen`
+(`Unspecified` | `Default` | `Always` | `Never`), and `globalTemplateUsage` (`None` |
+`Default` | `Defined` | `Legacy`) accept the canonical names case-insensitively; unknown
+or blank values are **400** and persist nothing. Optional text fields `mimeType`,
+`charset`, `locationPrefix`, and `locationSuffix` are trimmed; blank clears them (create
+keeps the `text/html` MIME default). `globalTemplate` is a template GUID (`Guid`
+object, for example `{ "stringValue": "0-4-42" }` or `type: 4` + `uuid`); it must be
+type TEMPLATE and resolve to an existing template (**400** otherwise; an empty Guid
+clears the reference). Omitted fields leave values unchanged. Create defaults to
+`templateType: Shared` and `outputFormat: Snippet`. The Developer **New template**
+wizard sends these fields and opens the created template; the **General** tab edits
+them while the design lock is held, and **Delete template** confirms a `DELETE`.
+Create (`POST /services/templates`) is also the Design **Create template** contract when
+that slice is on the server.
 
 **AS-08 export:** `GET /services/templates/{idOrName}/export` downloads Workbench-equivalent
 design XML (Admin only). Unknown templates are `404`; non-Admin callers are `403`. The
@@ -1844,10 +1859,10 @@ Create uses the modern package/manifest model — **no Widget definition XML**.
 |--------|------|---------|
 | `GET` | `/services/templates` | List template summaries (design catalog) |
 | `POST` | `/services/templates/summaries-by-filter` | Filter summaries (for example by content id) |
-| `GET` | `/services/templates/{idOrName}` | Load design detail (source, bindings, slots, associated content types, assembler) |
+| `GET` | `/services/templates/{idOrName}` | Load design detail (source, bindings, slots, associated content types, assembler, assembly/publishing properties) |
 | `GET` | `/services/templates/{idOrName}/export` | **Admin.** AS-08 export of Workbench-equivalent design XML |
 | `POST` | `/services/templates/import` | **Admin.** AS-08 import of one Workbench-equivalent `assembly-template` XML |
-| `PUT` | `/services/templates/{idOrName}` | **Admin.** Update label, description, source, assembler, bindings, slots, associated content types (held lock required) |
+| `PUT` | `/services/templates/{idOrName}` | **Admin.** Update label, description, source, assembler, assembly/publishing properties, bindings, slots, associated content types (held lock required) |
 | `POST` | `/services/templates/{idOrName}/lock` | **Admin.** Self-only design-session lock |
 | `POST` | `/services/templates/{idOrName}/unlock` | **Admin.** Release a lock owned by this session |
 | `POST` | `/services/templates` | Create a modern assembly template (`name` required, unique, no spaces) |
@@ -1861,18 +1876,36 @@ Create body is a Jackson-wrapped `TemplateDetail`:
     "name": "site.html.snippet",
     "label": "HTML snippet",
     "description": "Modern HTML-first template",
-    "assembler": "Java/global/percussion/assembly/htmlAssembler"
+    "assembler": "Java/global/percussion/assembly/htmlAssembler",
+    "templateType": "Local",
+    "outputFormat": "Page",
+    "aaType": "AutoIndex",
+    "mimeType": "text/html",
+    "charset": "UTF-8",
+    "locationPrefix": "/prefix/",
+    "locationSuffix": ".html",
+    "publishWhen": "Always",
+    "globalTemplateUsage": "Defined",
+    "globalTemplate": { "stringValue": "0-4-42" }
   }
 }
 ```
 
 When `assembler` is omitted, the server defaults to HTML-first
-(`Java/global/percussion/assembly/htmlAssembler`). `400` is returned for a missing or
-invalid name or a duplicate name.
-
-`DELETE /services/templates/{idOrName}` removes the template from the assembly catalog
+(`Java/global/percussion/assembly/htmlAssembler`); omitted `templateType`/`outputFormat`
+default to `Shared`/`Snippet` and blank `mimeType` to `text/html`. Enum fields validate
+against their canonical names (case-insensitive; **400** on unknown/blank). `globalTemplate`
+accepts a template GUID (`{ "stringValue": "0-4-42" }` or `type` 4 + `uuid`) that must
+resolve to an existing template; `{}` clears it on `PUT`. Optional `charset`,
+`locationPrefix`, `locationSuffix`, and `mimeType` blank on `PUT` clear the stored value.
+`400` is returned for a missing/invalid name, a duplicate name, invalid enum/globalTemplate,
+or (when present) unknown content-type association refs or slots. `POST` may include
+`bindings`, `slots`, and `associatedContentTypes`; the Developer **New template** wizard
+posts these properties plus optional slot/content-type selections. `DELETE`
+`/services/templates/{idOrName}` removes the template from the assembly catalog
 and returns **204**. It does **not** write Widget definition XML. `404` means the name
-or id was not found. Reading a deleted template back
+or id was not found (the Developer detail **Delete template** action confirms in-app
+before calling it and releases any held lock first). Reading a deleted template back
 (`GET /services/templates/{idOrName}`) also returns **404** with no server error —
 the missing-template assembly failure maps to not-found instead of `500`.
 

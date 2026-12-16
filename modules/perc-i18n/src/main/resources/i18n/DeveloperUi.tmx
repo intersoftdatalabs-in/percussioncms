@@ -4742,5 +4742,72 @@
     <tu tuid="perc.ui.developer@Hide from menu">
       <tuv xml:lang="en-us"><seg>Hide from menu</seg></tuv>
     <tuv xml:lang="ar"><seg>إخفاء من القائمة</seg></tuv><tuv xml:lang="bn"><seg>মেনু থেকে লুকান</seg></tuv><tuv xml:lang="de"><seg>Aus Menü ausblenden</seg></tuv><tuv xml:lang="es"><seg>Ocultar del menú</seg></tuv><tuv xml:lang="fr"><seg>Masquer du menu</seg></tuv><tuv xml:lang="he"><seg>הסתר מהתפריט</seg></tuv><tuv xml:lang="hi"><seg>मेनू से छिपाएँ</seg></tuv><tuv xml:lang="it"><seg>Nascondi dal menu</seg></tuv><tuv xml:lang="ja-jp"><seg>メニューから隠す</seg></tuv><tuv xml:lang="nb"><seg>Skjul fra menyen</seg></tuv><tuv xml:lang="nl"><seg>Verbergen in menu</seg></tuv><tuv xml:lang="pl"><seg>Ukryj w menu</seg></tuv><tuv xml:lang="pt"><seg>Ocultar do menu</seg></tuv><tuv xml:lang="ru"><seg>Скрыть из меню</seg></tuv><tuv xml:lang="sv"><seg>Göm från menyn</seg></tuv><tuv xml:lang="te"><seg>మెను నుండి దాచు</seg></tuv><tuv xml:lang="tr"><seg>Menüden gizle</seg></tuv><tuv xml:lang="uk"><seg>Приховати в меню</seg></tuv><tuv xml:lang="zh-cn"><seg>从菜单中隐藏</seg></tuv><tuv xml:lang="zh-tw"><seg>從菜單中隱藏</seg></tuv><tuv xml:lang="lou"><seg>Kaché dépi menu</seg></tuv></tu>
+    <!-- #8345: Developer Templates create wizard, General properties, delete (parent #1690). en-us only. -->
+    <tu tuid="perc.ui.developer@New template">
+      <tuv xml:lang="en-us"><seg>New template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Output properties">
+      <tuv xml:lang="en-us"><seg>Output properties</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@General and publishing">
+      <tuv xml:lang="en-us"><seg>General and publishing</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Slots and content types">
+      <tuv xml:lang="en-us"><seg>Slots and content types</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Create template">
+      <tuv xml:lang="en-us"><seg>Create template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Template created.">
+      <tuv xml:lang="en-us"><seg>Template created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create template.">
+      <tuv xml:lang="en-us"><seg>Could not create template.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to create or delete templates.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to create or delete templates.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Template name is required, must start with a letter, and use only letters, digits, '.', '_' or '-'.">
+      <tuv xml:lang="en-us"><seg>Template name is required, must start with a letter, and use only letters, digits, '.', '_' or '-'.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Assembly and publishing properties">
+      <tuv xml:lang="en-us"><seg>Assembly and publishing properties</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock the template to edit assembler, output, active assembly, MIME/charset, location, publishing, and global template properties.">
+      <tuv xml:lang="en-us"><seg>Lock the template to edit assembler, output, active assembly, MIME/charset, location, publishing, and global template properties.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Character set">
+      <tuv xml:lang="en-us"><seg>Character set</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Location prefix">
+      <tuv xml:lang="en-us"><seg>Location prefix</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Location suffix">
+      <tuv xml:lang="en-us"><seg>Location suffix</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Publish when">
+      <tuv xml:lang="en-us"><seg>Publish when</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Global template usage">
+      <tuv xml:lang="en-us"><seg>Global template usage</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Global template">
+      <tuv xml:lang="en-us"><seg>Global template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Global template GUID (for example 0-4-42)">
+      <tuv xml:lang="en-us"><seg>Global template GUID (for example 0-4-42)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Delete template">
+      <tuv xml:lang="en-us"><seg>Delete template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Delete this template?">
+      <tuv xml:lang="en-us"><seg>Delete this template?</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Template deleted.">
+      <tuv xml:lang="en-us"><seg>Template deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete template.">
+      <tuv xml:lang="en-us"><seg>Could not delete template.</seg></tuv>
+    </tu>
   </body>
 </tmx>

@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import {
+  deleteTemplate,
   getTemplateDetail,
   listSlots,
   lockTemplate,
@@ -29,6 +30,7 @@ vi.mock("../../../main/ts/api/developer/assemblyApi", () => ({
   getTemplateDetail: vi.fn(),
   listSlots: vi.fn().mockResolvedValue([]),
   updateTemplateDetail: vi.fn(),
+  deleteTemplate: vi.fn(),
   lockTemplate: vi.fn(),
   unlockTemplate: vi.fn(),
 }));
@@ -72,6 +74,7 @@ vi.mock("../../../main/ts/developer/ObjectAclSection", () => ({
 const getTemplateDetailMock = vi.mocked(getTemplateDetail);
 const listSlotsMock = vi.mocked(listSlots);
 const updateTemplateDetailMock = vi.mocked(updateTemplateDetail);
+const deleteTemplateMock = vi.mocked(deleteTemplate);
 const lockTemplateMock = vi.mocked(lockTemplate);
 const unlockTemplateMock = vi.mocked(unlockTemplate);
 const exportTemplate = importExportApi.exportTemplate as ReturnType<typeof vi.fn>;
@@ -98,6 +101,7 @@ describe("TemplateDetailPanel", () => {
     listSlotsMock.mockReset();
     listSlotsMock.mockResolvedValue([]);
     updateTemplateDetailMock.mockReset();
+    deleteTemplateMock.mockReset();
     lockTemplateMock.mockReset();
     unlockTemplateMock.mockReset();
     lockTemplateMock.mockResolvedValue({ locker: "Admin", remainingTime: 30 });
@@ -2623,5 +2627,263 @@ describe("TemplateDetailPanel", () => {
     expect(
       screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
     ).toMatch(/Locked by/i);
+  });
+
+  it("renders lock-gated assembly and publishing property controls and saves changes", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      assembler: "Java/global/percussion/assembly/htmlAssembler",
+      templateType: "Shared",
+      outputFormat: "Snippet",
+      aaType: "Normal",
+      mimeType: "text/html",
+      charset: "UTF-8",
+      locationPrefix: "/a/",
+      locationSuffix: ".html",
+      publishWhen: "Default",
+      globalTemplateUsage: "Defined",
+      globalTemplate: { stringValue: "0-4-42", uuid: 42 },
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
+    const output = screen.getByTestId(
+      "developer-tpl-prop-output-format",
+    ) as HTMLSelectElement;
+    expect(output.disabled).toBe(true);
+    expect(output.value).toBe("Snippet");
+    expect(
+      (screen.getByTestId("developer-tpl-prop-global-template") as HTMLInputElement)
+        .value,
+    ).toBe("0-4-42");
+
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    expect(output.disabled).toBe(false);
+    fireEvent.change(output, { target: { value: "Page" } });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-template-type"), {
+      target: { value: "Local" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-aa-type"), {
+      target: { value: "AutoIndex" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-mime-type"), {
+      target: { value: "application/xhtml+xml" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-charset"), {
+      target: { value: "ISO-8859-1" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-location-prefix"), {
+      target: { value: "/p/" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-location-suffix"), {
+      target: { value: ".htm" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-publish-when"), {
+      target: { value: "Never" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-global-usage"), {
+      target: { value: "None" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-global-template"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-save"));
+    await waitFor(() => {
+      expect(updateTemplateDetailMock).toHaveBeenCalled();
+    });
+    const body = updateTemplateDetailMock.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    expect(body.outputFormat).toBe("Page");
+    expect(body.templateType).toBe("Local");
+    expect(body.aaType).toBe("AutoIndex");
+    expect(body.mimeType).toBe("application/xhtml+xml");
+    expect(body.charset).toBe("ISO-8859-1");
+    expect(body.locationPrefix).toBe("/p/");
+    expect(body.locationSuffix).toBe(".htm");
+    expect(body.publishWhen).toBe("Never");
+    expect(body.globalTemplateUsage).toBe("None");
+    expect(body.globalTemplate).toEqual({ stringValue: "" });
+  });
+
+  it("Cancel discards edited assembly and publishing properties", async () => {
+    getTemplateDetailMock.mockResolvedValue({
+      ...sampleDetail,
+      templateType: "Shared",
+      outputFormat: "Snippet",
+      aaType: "Normal",
+      mimeType: "text/html",
+      charset: "UTF-8",
+      locationPrefix: "/a/",
+      locationSuffix: ".html",
+      publishWhen: "Default",
+      globalTemplateUsage: "Defined",
+      globalTemplate: { stringValue: "0-4-42", uuid: 42 },
+    });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-tab-general"));
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-output-format"), {
+      target: { value: "Page" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-template-type"), {
+      target: { value: "Local" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-mime-type"), {
+      target: { value: "application/xhtml+xml" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-charset"), {
+      target: { value: "ISO-8859-1" },
+    });
+    fireEvent.change(screen.getByTestId("developer-tpl-prop-global-template"), {
+      target: { value: "0-4-99" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockTemplateMock).toHaveBeenCalledWith("perc.page");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-tpl-prop-output-format") as HTMLSelectElement)
+          .value,
+      ).toBe("Snippet");
+    });
+    expect(
+      (screen.getByTestId("developer-tpl-prop-template-type") as HTMLSelectElement)
+        .value,
+    ).toBe("Shared");
+    expect(
+      (screen.getByTestId("developer-tpl-prop-mime-type") as HTMLInputElement).value,
+    ).toBe("text/html");
+    expect(
+      (screen.getByTestId("developer-tpl-prop-charset") as HTMLInputElement).value,
+    ).toBe("UTF-8");
+    expect(
+      (screen.getByTestId("developer-tpl-prop-global-template") as HTMLInputElement)
+        .value,
+    ).toBe("0-4-42");
+    expect(updateTemplateDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("confirms delete and notifies catalog on success", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    deleteTemplateMock.mockResolvedValue(undefined);
+    const onDeleted = vi.fn();
+    render(
+      <TemplateDetailPanel
+        idOrName="perc.page"
+        onBack={() => undefined}
+        onDeleted={onDeleted}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-delete")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-delete"));
+    expect(screen.getByTestId("developer-catalog-confirm-dialog")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-cancel"));
+    expect(screen.queryByTestId("developer-catalog-confirm-dialog")).toBeNull();
+    expect(deleteTemplateMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("developer-tpl-delete"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    await waitFor(() => {
+      expect(deleteTemplateMock).toHaveBeenCalledWith("perc.page");
+    });
+    expect(onDeleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("unlocks a held design lock before deleting", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    deleteTemplateMock.mockResolvedValue(undefined);
+    const onDeleted = vi.fn();
+    render(
+      <TemplateDetailPanel
+        idOrName="perc.page"
+        onBack={() => undefined}
+        onDeleted={onDeleted}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-delete"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    await waitFor(() => {
+      expect(deleteTemplateMock).toHaveBeenCalledWith("perc.page");
+    });
+    expect(unlockTemplateMock).toHaveBeenCalledWith("perc.page");
+    expect(
+      unlockTemplateMock.mock.invocationCallOrder[0],
+    ).toBeLessThan(deleteTemplateMock.mock.invocationCallOrder[0]);
+    expect(onDeleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not delete when releasing the held lock fails", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    deleteTemplateMock.mockResolvedValue(undefined);
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    unlockTemplateMock.mockRejectedValueOnce({
+      status: 500,
+      statusText: "Internal Server Error",
+      body: null,
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-delete"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-detail-error")).toBeTruthy();
+    });
+    expect(deleteTemplateMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId("developer-tpl-detail-error").textContent).toContain(
+      DEV_MSG.TPL_DELETE_ERROR,
+    );
+    expect(
+      screen.getByTestId("developer-tpl-lock-icon").getAttribute("title"),
+    ).toMatch(/Locked by/i);
+  });
+
+  it("surfaces 403 on delete", async () => {
+    getTemplateDetailMock.mockResolvedValue(sampleDetail);
+    deleteTemplateMock.mockRejectedValue({ status: 403, statusText: "Forbidden", body: null });
+    render(<TemplateDetailPanel idOrName="perc.page" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-delete")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-delete"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-detail-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-tpl-detail-error").textContent).toContain(
+      DEV_MSG.TPL_WRITE_FORBIDDEN,
+    );
   });
 });
