@@ -383,12 +383,12 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    A resource already backed by an HTTP tank returns **409** (the HTTP tank
    is never clobbered). The optional datasource binding stays owned by
    **JDBC datasource backend** — saving tables never clears it.
-5. At execution time the runtime routes SQL for a resource whose tank carries
-   an allow-listed **Datasource id** to that JDBC datasource; unknown or
-   disallowed ids fail closed and execute nothing. Routing activates when the
-   runtime is wired with a datasource resolver; the default service locator
-   keeps the legacy single-adapter behavior. Classic XML Applications are not
-   rewritten.
+5. At execution time the Pipelines runtime routes SQL for a resource whose
+   tank carries an allow-listed **Datasource id** to that JDBC datasource;
+   unknown or disallowed ids fail closed and execute nothing. A resource
+   without a datasource binding keeps the unconfigured default adapter and
+   fails closed until a **JDBC datasource backend** is bound. Classic XML
+   Applications are not rewritten.
 
 ## Product path — nested filter groups
 

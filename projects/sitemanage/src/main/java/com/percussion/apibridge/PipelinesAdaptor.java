@@ -113,6 +113,8 @@ import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
 import com.percussion.services.pipeline.model.UpdaterStageIr;
+import com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter;
+import com.percussion.services.pipeline.sql.PSJdbcPipelineSqlAdapter;
 import com.percussion.services.pipeline.sql.PSPipelineSqlPlanner;
 import com.percussion.services.pipeline.model.WhereClauseIr;
 import com.percussion.servlets.PSSecurityFilter;
@@ -138,6 +140,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -152,6 +155,7 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import javax.naming.NamingException;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -212,7 +216,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   public PipelinesAdaptor() {
     this(
         tok -> PSServerXmlObjectStore.getInstance().getApplicationSummaryObjects(tok, false),
-        PSPipelineRuntimeServiceLocator::getPipelineRuntimeService,
+        defaultRuntimeSupplier(),
         PSPipelineIrServiceLocator::getPipelineIrService,
         PipelinesAdaptor::loadApplicationObject,
         null,
@@ -225,7 +229,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   PipelinesAdaptor(Function<PSSecurityToken, PSApplicationSummary[]> summaryLoader) {
     this(
         summaryLoader,
-        PSPipelineRuntimeServiceLocator::getPipelineRuntimeService,
+        defaultRuntimeSupplier(),
         PSPipelineIrServiceLocator::getPipelineIrService,
         PipelinesAdaptor::loadApplicationObject,
         null,
@@ -460,9 +464,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       ApplicationBundleIo bundleIo) {
     this.summaryLoader = summaryLoader;
     this.runtimeSupplier =
-        runtimeSupplier != null
-            ? runtimeSupplier
-            : PSPipelineRuntimeServiceLocator::getPipelineRuntimeService;
+        runtimeSupplier != null ? runtimeSupplier : defaultRuntimeSupplier();
     this.irSupplier =
         irSupplier != null ? irSupplier : PSPipelineIrServiceLocator::getPipelineIrService;
     this.applicationLoader =
@@ -1769,6 +1771,44 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       log.debug("Pipeline datasource connection test failed: {}", e.toString());
       return e.toString();
     }
+  }
+
+  /**
+   * Production SQL adapter resolver for backend-tank datasource ids (parent #1690, BDT slice).
+   * The id must be in the operator allow-list ({@code databaseExplorer.allowListedDatasources},
+   * the same catalog the datasource write path validates against); the adapter opens CMS
+   * datasource connections through {@link PSConnectionHelper}. Unknown or disallowed ids resolve
+   * to {@code null} so the runtime fails closed. Never exposes JDBC URLs or credentials.
+   */
+  static IPSPipelineSqlAdapter pipelineDatasourceAdapter(String datasourceId) {
+    DatabaseExplorerAdaptor.ConfiguredDatasource configured =
+        DatabaseExplorerAdaptor.loadDatasourcesFromServerProperties().get(datasourceId);
+    if (configured == null) {
+      return null;
+    }
+    IPSConnectionInfo info =
+        configured.repository() ? null : new PSConnectionInfo(configured.cmsDatasourceName());
+    return new PSJdbcPipelineSqlAdapter(
+        () -> {
+          try {
+            return PSConnectionHelper.getDbConnection(info);
+          } catch (NamingException | SQLException e) {
+            throw new IllegalStateException(
+                "Pipeline datasource connection failed for '" + datasourceId + "'", e);
+          }
+        });
+  }
+
+  /** Production runtime supplier: SQL execution routes allow-listed datasource ids. */
+  static Supplier<IPSPipelineRuntimeService> defaultRuntimeSupplier() {
+    return () -> DefaultPipelineRuntime.SERVICE;
+  }
+
+  /** Lazy holder: one runtime (and its query cache) per process. */
+  private static final class DefaultPipelineRuntime {
+    static final IPSPipelineRuntimeService SERVICE =
+        PSPipelineRuntimeServiceLocator.createPipelineRuntimeService(
+            PipelinesAdaptor::pipelineDatasourceAdapter);
   }
 
   @Override
