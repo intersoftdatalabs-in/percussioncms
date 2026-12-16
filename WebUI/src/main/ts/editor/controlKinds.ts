@@ -281,6 +281,7 @@ export function isGroupedChoiceRow(
   variant: ChoiceControlVariant | undefined,
 ): boolean {
   return (
+    kind === "checkboxtree" ||
     (kind === "singlechoice" && variant === "radio") ||
     (kind === "multichoice" && variant === "checkbox")
   );

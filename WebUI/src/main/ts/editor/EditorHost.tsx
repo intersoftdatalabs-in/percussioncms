@@ -1397,6 +1397,7 @@ function EditorFieldControl({
           <span
             className={styles.fieldCounter}
             data-testid={`editor-field-counter-${row.name}`}
+            aria-label={message(EDITOR_MSG.FIELD_MAX_LENGTH, [row.maxLength])}
             data-over-limit={
               row.value.length > row.maxLength ? "true" : "false"
             }
@@ -1441,6 +1442,7 @@ function EditorFieldControl({
         <span
           className={styles.fieldCounter}
           data-testid={`editor-field-counter-${row.name}`}
+          aria-label={message(EDITOR_MSG.FIELD_MAX_LENGTH, [row.maxLength])}
           data-over-limit={row.value.length > row.maxLength ? "true" : "false"}
         >
           {message(EDITOR_MSG.FIELD_LENGTH_COUNTER, [
@@ -1587,6 +1589,14 @@ export function EditorHost({
 
   const [payload, setPayload] = useState<ItemEditorFields | null>(null);
   const [schema, setSchema] = useState<ContentTypeFieldSummary[]>([]);
+  /**
+   * Content type the loaded {@code schema} belongs to (#8341). Rules are
+   * fetched for a (type, field) pair, so keying the fetch on this instead of
+   * the just-opened payload avoids a transient fan-out of the previous
+   * type's field names against the new type while the detail GET is in
+   * flight.
+   */
+  const [schemaContentType, setSchemaContentType] = useState("");
   const schemaReadOnlyNames = useMemo(
     () => schemaReadOnlyFieldNames(schema),
     [schema],
@@ -1742,7 +1752,7 @@ export function EditorHost({
    * Fetched once per content type + field and cached across items; a failed
    * fetch leaves that field's rules unknown (visible, editable).
    */
-  const ruleContentType = payload?.contentType ?? "";
+  const ruleContentType = schemaContentType;
   const [fieldRules, setFieldRules] = useState<
     Record<string, ContentTypeFieldRuleExpressions>
   >({});
@@ -2386,6 +2396,7 @@ export function EditorHost({
             const detail = await loadType(fields.contentType);
             if (!cancelled) {
               setSchema(detail.fields ?? []);
+              setSchemaContentType(fields.contentType);
               setChildFieldSets(detail.childFieldSets ?? []);
               setAllowedTemplateCount(detail.allowedTemplates?.length ?? 0);
               setLoadedAllowedTemplates(
@@ -2412,6 +2423,7 @@ export function EditorHost({
           } catch {
             if (!cancelled) {
               setSchema([]);
+              setSchemaContentType("");
               setChildFieldSets([]);
               setAllowedTemplateCount(0);
               setLoadedAllowedTemplates([]);

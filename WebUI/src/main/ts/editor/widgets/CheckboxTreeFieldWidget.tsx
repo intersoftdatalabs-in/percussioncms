@@ -102,17 +102,23 @@ export function CheckboxTreeFieldWidget({
 
   if (!loaded) {
     return (
-      <input
-        className={`${styles.input} ${styles.readonly}`}
-        data-testid={`editor-field-${name}`}
-        data-editor-kind="checkboxtree"
-        name={name}
-        value={value}
-        disabled
-        aria-busy="true"
-        aria-describedby={describedById}
-        readOnly
-      />
+      <div className={styles.linkRow}>
+        <input
+          className={`${styles.input} ${styles.readonly}`}
+          data-testid={`editor-field-${name}`}
+          data-editor-kind="checkboxtree"
+          name={name}
+          value={value}
+          disabled
+          aria-busy="true"
+          aria-labelledby={labelledById}
+          aria-describedby={describedById}
+          readOnly
+        />
+        <span className={styles.status} role="status">
+          {message(EDITOR_MSG.CHECKBOXTREE_LOADING)}
+        </span>
+      </div>
     );
   }
 
@@ -129,6 +135,7 @@ export function CheckboxTreeFieldWidget({
           readOnly={readOnly}
           aria-invalid={invalid ? true : undefined}
           aria-required={required ? true : undefined}
+          aria-labelledby={labelledById}
           aria-describedby={describedById}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -175,7 +182,8 @@ export function CheckboxTreeFieldWidget({
       aria-labelledby={labelledById}
       aria-describedby={describedById}
       aria-invalid={invalid ? true : undefined}
-      data-testid={`editor-checkboxtree-${name}`}
+      data-testid={`editor-field-${name}`}
+      data-editor-kind="checkboxtree"
     >
       {hasSelectable ? (
         <ul className={styles.checkboxTreeList}>
