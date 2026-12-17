@@ -73,6 +73,7 @@ import {
   collectInvalidDateFieldErrors,
   collectRequiredFieldErrors,
   dropPersistedEditorFieldError,
+  dropPersistedEditorFieldErrorsByPrefix,
   editorFieldErrorId,
   editorFieldLabelId,
   firstInvalidEditorFieldName,
@@ -3110,6 +3111,25 @@ export function EditorHost({
   }
 
   /**
+   * Drop one child table's persisted cell-error anchors when its
+   * in-memory errors clear (#8300): child-cell errors persist through the
+   * same anchors as scalar fields, so clearing only React state would
+   * resurrect them on the next load. Writes directly instead of going
+   * through persistFieldErrorAnchors so a clear never flips the
+   * fresh-errors flag for the autosave recovery notice.
+   */
+  function dropPersistedChildTableErrorAnchors(tableName: string): void {
+    if (contentId == null) {
+      return;
+    }
+    dropPersistedEditorFieldErrorsByPrefix(
+      browserFieldErrorAnchorStorage(),
+      String(contentId),
+      `child:${tableName}:`,
+    );
+  }
+
+  /**
    * Render models for the repeatable child-table sections (#8202): draft
    * rows joined with the content-type schema columns.
    */
@@ -3201,6 +3221,10 @@ export function EditorHost({
       tracker,
       Object.keys(tracker.next).filter((key) => key.startsWith(prefix)),
     );
+    // Persisted anchors must clear with the in-memory errors (#8300):
+    // otherwise a cleared child-cell error resurrects on the next load,
+    // unlike scalar fields whose clears drop their anchor.
+    dropPersistedChildTableErrorAnchors(tableName);
     setFieldErrors((prev) => {
       let touched = false;
       const next = { ...prev };

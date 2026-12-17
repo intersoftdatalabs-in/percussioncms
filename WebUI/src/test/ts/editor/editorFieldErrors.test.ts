@@ -23,6 +23,7 @@ import {
   collectInvalidDateFieldErrors,
   collectRequiredFieldErrors,
   dropPersistedEditorFieldError,
+  dropPersistedEditorFieldErrorsByPrefix,
   editorFieldErrorAnchorsKey,
   firstInvalidEditorFieldName,
   focusInvalidEditorField,
@@ -649,6 +650,46 @@ describe("persisted per-field error anchors across reload (#7842)", () => {
     dropPersistedEditorFieldError(storage, "42", "headline");
     expect(storage.dump()).toEqual({});
     expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+  });
+
+  it("drops every anchor with a prefix, keeping scalar and other-table errors (#8300)", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      headline: "This field is required.",
+      "child:speakers:0:speaker_name": "Required.",
+      "child:speakers:1:speaker_name": "Required.",
+      "child:sessions:0:topic": "Required.",
+    });
+    dropPersistedEditorFieldErrorsByPrefix(storage, "42", "child:speakers:");
+    expect(readPersistedEditorFieldErrors(storage, "42")).toEqual({
+      headline: "This field is required.",
+      "child:sessions:0:topic": "Required.",
+    });
+  });
+
+  it("dropping a prefix that removes the last anchor removes the entry (#8300)", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      "child:speakers:0:speaker_name": "Required.",
+    });
+    dropPersistedEditorFieldErrorsByPrefix(storage, "42", "child:speakers:");
+    expect(storage.dump()).toEqual({});
+    expect(readPersistedEditorFieldErrors(storage, "42")).toBeNull();
+  });
+
+  it("dropping an unknown prefix, an empty prefix, or a missing entry is a no-op (#8300)", () => {
+    const storage = fakeStorage();
+    writePersistedEditorFieldErrors(storage, "42", {
+      qty: "Enter a valid number.",
+    });
+    const before = storage.dump();
+    dropPersistedEditorFieldErrorsByPrefix(storage, "42", "child:speakers:");
+    dropPersistedEditorFieldErrorsByPrefix(storage, "42", "");
+    dropPersistedEditorFieldErrorsByPrefix(storage, "43", "child:speakers:");
+    expect(storage.dump()).toEqual(before);
+    expect(() =>
+      dropPersistedEditorFieldErrorsByPrefix(null, "42", "child:speakers:"),
+    ).not.toThrow();
   });
 
   it("exposes tab-scoped sessionStorage in a browser", () => {

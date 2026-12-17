@@ -19,6 +19,10 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorHost } from "../../../main/ts/editor/EditorHost";
 import { editorAutosaveKey } from "../../../main/ts/editor/editorAutosave";
+import {
+  browserFieldErrorAnchorStorage,
+  readPersistedEditorFieldErrors,
+} from "../../../main/ts/editor/editorFieldErrors";
 
 const SCHEMA = [
   { name: "sys_title", label: "Title", control: "sys_EditBox" },
@@ -436,6 +440,53 @@ describe("EditorHost child tables (#8202)", () => {
     ).toBeNull();
     expect(
       screen.queryByTestId("editor-field-error-summary"),
+    ).toBeNull();
+  });
+
+  it("does not resurrect a cleared child-cell error after a simulated reload (#8300)", async () => {
+    renderChildHost({});
+    await screen.findByTestId("editor-child-table-speakers");
+    // Two rows so the errored row can move.
+    fireEvent.click(screen.getByTestId("editor-child-add-speakers"));
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:speaker_name"),
+      { target: { value: "bad\0cell" } },
+    );
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await screen.findByTestId("editor-field-error-summary");
+    // The save-blocked child error is persisted for a tab reload (#7842).
+    expect(
+      readPersistedEditorFieldErrors(
+        browserFieldErrorAnchorStorage(),
+        "42",
+      ),
+    ).toEqual(
+      expect.objectContaining({
+        "child:speakers:0:speaker_name": expect.any(String),
+      }),
+    );
+    // Moving the row clears the in-memory error; the persisted anchor
+    // must clear with it or the error resurrects on the next load.
+    fireEvent.click(screen.getByTestId("editor-child-down-speakers-0"));
+    expect(screen.queryByTestId("editor-field-error-summary")).toBeNull();
+    expect(
+      readPersistedEditorFieldErrors(browserFieldErrorAnchorStorage(), "42"),
+    ).toBeNull();
+    // Simulated tab reload: sessionStorage survives the remount, so a
+    // stale anchor would restore the error summary here.
+    cleanup();
+    renderChildHost({});
+    await screen.findByTestId("editor-child-table-speakers");
+    expect(screen.queryByTestId("editor-field-error-summary")).toBeNull();
+    expect(
+      screen.queryByTestId(
+        "editor-field-error-child:speakers:0:speaker_name",
+      ),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId(
+        "editor-field-error-child:speakers:1:speaker_name",
+      ),
     ).toBeNull();
   });
 
