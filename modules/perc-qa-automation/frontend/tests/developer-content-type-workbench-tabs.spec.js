@@ -91,6 +91,21 @@ test.describe("Developer Content Types Workbench tabs", () => {
       timeout: 20_000,
     });
 
+    // #8426: horizontally scrollable Fields table wrapper must be
+    // keyboard-focusable (axe scrollable-region-focusable) as a named region.
+    const fieldsScrollRegion = page.getByTestId(
+      "developer-ct-fields-scroll-region",
+    );
+    await expect(fieldsScrollRegion).toBeVisible();
+    await expect(fieldsScrollRegion).toHaveAttribute("role", "region");
+    await expect(fieldsScrollRegion).toHaveAttribute("tabindex", "0");
+    await expect(fieldsScrollRegion).toHaveAttribute(
+      "aria-label",
+      /Fields table/,
+    );
+    await fieldsScrollRegion.focus();
+    await expect(fieldsScrollRegion).toBeFocused();
+
     await expectNoSeriousA11yViolations(page, {
       scope: '[data-testid="perc-developer-shell"]',
     });

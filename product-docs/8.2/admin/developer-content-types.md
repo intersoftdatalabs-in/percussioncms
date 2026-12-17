@@ -16,7 +16,7 @@ and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's
 
 | Tab | Contents |
 |-----|----------|
-| **Fields** | Default tab: local fields table and add form, **Include system or shared field**, and inline **Field required** / **Field searchable** quick-save controls. |
+| **Fields** | Default tab: local fields table and add form, **Include system or shared field**, and inline **Field required** / **Field searchable** quick-save controls. The fields table scrolls horizontally when needed and its scroll region can be focused with the keyboard (arrow keys scroll it). |
 | **Field config** | **Field properties** (storage size, default value, mime type mode/value, mnemonic, error label, summary/preview/clear-binary flags, and full-text search flags: multi-field query, enable search transformation, tokenize search content, user customizable), **Control properties**, **Field choices** (including lookup URL parameters), and **Field rules**. |
 | **Child sets** | Child field sets associated with the content type. |
 | **Templates & Workflows** | **Allowed templates** and **Allowed workflows** associations. |

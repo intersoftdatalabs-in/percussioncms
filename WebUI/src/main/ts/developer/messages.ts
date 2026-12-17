@@ -360,6 +360,7 @@ export const DEV_MSG_KEYS = {
   CT_SAVED: "perc.ui.developer@Content type saved.",
   CT_SAVE_ERROR: "perc.ui.developer@Could not save content type.",
   CT_FIELDS: "perc.ui.developer@Fields",
+  CT_FIELDS_TABLE_REGION: "perc.ui.developer@Fields table (scrollable horizontally)",
   CT_FIELDS_HINT:
     "perc.ui.developer@Lock to add or delete a local field (POST/DELETE .../fields; origin always local). After lock, edit a local field display label, move parent fields up or down, and toggle searchable / required. Include an existing system or shared field from the picker (origin stays system/shared). Save writes order and labels while the lock is held and does not unlock. Reset order discards unsaved moves. Child field sets are not reordered here. System and shared labels stay read-only.",
   CT_FIELD_LABEL_BLANK: "perc.ui.developer@Enter a display label for the local field.",

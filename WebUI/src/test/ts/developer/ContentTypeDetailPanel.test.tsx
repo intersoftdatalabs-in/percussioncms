@@ -317,6 +317,15 @@ describe("ContentTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-ct-detail-title").textContent).toContain("Page");
     expect(screen.getByTestId("developer-ct-detail-name").textContent).toBe("percPage");
     expect(screen.getByTestId("developer-ct-fields-table")).toBeTruthy();
+    // #8426: horizontally scrollable Fields table wrapper must be
+    // keyboard-focusable (axe scrollable-region-focusable) as a named region.
+    const fieldsScrollRegion = screen.getByTestId("developer-ct-fields-scroll-region");
+    expect(fieldsScrollRegion.getAttribute("role")).toBe("region");
+    expect(fieldsScrollRegion.getAttribute("tabindex")).toBe("0");
+    expect(fieldsScrollRegion.getAttribute("aria-label")).toBe(DEV_MSG.CT_FIELDS_TABLE_REGION);
+    expect(fieldsScrollRegion.contains(screen.getByTestId("developer-ct-fields-table"))).toBe(true);
+    fieldsScrollRegion.focus();
+    expect(document.activeElement).toBe(fieldsScrollRegion);
     expect(screen.getByTestId("developer-ct-wf-empty")).toBeTruthy();
     expect(screen.getByTestId("developer-ct-tpl-empty")).toBeTruthy();
     const back = screen.getByTestId("developer-ct-back");
