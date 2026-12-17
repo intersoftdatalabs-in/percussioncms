@@ -239,32 +239,12 @@ export interface PipelineCatalogState {
   reload: () => void;
 }
 
-/**
- * Live design-time catalog hook (CAT-01..CAT-03): loads allow-listed Database
- * Explorer datasources, tables for the active datasource, columns for each
- * referenced SQL table, and the application-files schema catalog. Failures are
- * non-fatal — pickers empty and manual entry remains available. {@code reload}
- * refreshes every catalog after a schema/datasource change.
- */
-export function usePipelineCatalog(params: {
-  enabled: boolean;
-  appName: string;
-  datasourceId: string;
-  tableNames: string[];
-}): PipelineCatalogState {
-  const { enabled, appName, datasourceId, tableNames } = params;
+function useCatalogDatasources(
+  enabled: boolean,
+  reloadSeq: number,
+): { datasources: DatabaseExplorerDatasource[]; error: boolean } {
   const [datasources, setDatasources] = useState<DatabaseExplorerDatasource[]>([]);
-  const [tables, setTables] = useState<DatabaseExplorerTable[]>([]);
-  const [columnsByTable, setColumnsByTable] = useState<
-    Record<string, DatabaseExplorerColumn[]>
-  >({});
-  const [schemaFiles, setSchemaFiles] = useState<CatalogPickerOption[]>([]);
   const [error, setError] = useState(false);
-  const [reloadSeq, setReloadSeq] = useState(0);
-  const appKey = (appName || "").trim();
-  const dsKey = (datasourceId || "").trim();
-  const tableKey = uniqueSqlTableNames(tableNames).join("|");
-
   useEffect(() => {
     if (!enabled) {
       setDatasources([]);
@@ -273,22 +253,28 @@ export function usePipelineCatalog(params: {
     let cancelled = false;
     listDatabaseExplorerDatasources()
       .then((list) => {
-        if (!cancelled) {
-          setDatasources(list);
-          setError(false);
-        }
+        if (cancelled) return;
+        setDatasources(list);
+        setError(false);
       })
       .catch(() => {
-        if (!cancelled) {
-          setDatasources([]);
-          setError(true);
-        }
+        if (cancelled) return;
+        setDatasources([]);
+        setError(true);
       });
     return () => {
       cancelled = true;
     };
   }, [enabled, reloadSeq]);
+  return { datasources, error };
+}
 
+function useCatalogSchemaFiles(
+  enabled: boolean,
+  appKey: string,
+  reloadSeq: number,
+): CatalogPickerOption[] {
+  const [schemaFiles, setSchemaFiles] = useState<CatalogPickerOption[]>([]);
   useEffect(() => {
     if (!enabled || !appKey) {
       setSchemaFiles([]);
@@ -306,7 +292,15 @@ export function usePipelineCatalog(params: {
       cancelled = true;
     };
   }, [enabled, appKey, reloadSeq]);
+  return schemaFiles;
+}
 
+function useCatalogTables(
+  enabled: boolean,
+  dsKey: string,
+  reloadSeq: number,
+): DatabaseExplorerTable[] {
+  const [tables, setTables] = useState<DatabaseExplorerTable[]>([]);
   useEffect(() => {
     if (!enabled || !isSafeDatabaseExplorerId(dsKey)) {
       setTables([]);
@@ -315,16 +309,30 @@ export function usePipelineCatalog(params: {
     let cancelled = false;
     listDatabaseExplorerTables(dsKey)
       .then((list) => {
-        if (!cancelled) setTables(list);
+        if (cancelled) return;
+        setTables(list);
       })
       .catch(() => {
-        if (!cancelled) setTables([]);
+        if (cancelled) return;
+        setTables([]);
       });
     return () => {
       cancelled = true;
     };
   }, [enabled, dsKey, reloadSeq]);
+  return tables;
+}
 
+function useCatalogColumnsByTable(
+  enabled: boolean,
+  dsKey: string,
+  tableKey: string,
+  tables: DatabaseExplorerTable[],
+  reloadSeq: number,
+): Record<string, DatabaseExplorerColumn[]> {
+  const [columnsByTable, setColumnsByTable] = useState<
+    Record<string, DatabaseExplorerColumn[]>
+  >({});
   useEffect(() => {
     const names = splitTableKey(tableKey);
     if (!enabled || !isSafeDatabaseExplorerId(dsKey) || names.length === 0) {
@@ -339,9 +347,38 @@ export function usePipelineCatalog(params: {
       cancelled = true;
     };
   }, [enabled, dsKey, tableKey, tables, reloadSeq]);
+  return columnsByTable;
+}
 
+/**
+ * Live design-time catalog hook (CAT-01..CAT-03): loads allow-listed Database
+ * Explorer datasources, tables for the active datasource, columns for each
+ * referenced SQL table, and the application-files schema catalog. Failures are
+ * non-fatal — pickers empty and manual entry remains available. {@code reload}
+ * refreshes every catalog after a schema/datasource change.
+ */
+export function usePipelineCatalog(params: {
+  enabled: boolean;
+  appName: string;
+  datasourceId: string;
+  tableNames: string[];
+}): PipelineCatalogState {
+  const { enabled, appName, datasourceId, tableNames } = params;
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const appKey = (appName || "").trim();
+  const dsKey = (datasourceId || "").trim();
+  const tableKey = uniqueSqlTableNames(tableNames).join("|");
+  const { datasources, error } = useCatalogDatasources(enabled, reloadSeq);
+  const schemaFiles = useCatalogSchemaFiles(enabled, appKey, reloadSeq);
+  const tables = useCatalogTables(enabled, dsKey, reloadSeq);
+  const columnsByTable = useCatalogColumnsByTable(
+    enabled,
+    dsKey,
+    tableKey,
+    tables,
+    reloadSeq,
+  );
   const reload = useCallback(() => setReloadSeq((n) => n + 1), []);
-
   return { datasources, tables, columnsByTable, schemaFiles, error, reload };
 }
 
