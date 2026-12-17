@@ -30,7 +30,7 @@ const PLUGIN_ID = "intersoft.percussioncms.night"
 
 export const GOOGLE_PLAN_PROVIDER_ID = "google-ai-plan"
 export const OPENCODE_GO_PROVIDER_ID = "opencode-go"
-export const ICEMAN_MODEL_ID = "iceman-contributor-free"
+export const ICEMAN_FALLBACK_MODEL_ID = "iceman-contributor-free"
 export const BEAM_FALLBACK_MODEL_ID = "beam-contributor"
 export const SUBQ_FALLBACK_MODEL_ID = "subq-savant-1.4-free"
 export const PRIMARY_WORK_MODEL_ID = "muse-ember-1.1"
@@ -38,7 +38,7 @@ export const FALLBACK_WORK_MODEL_ID = "muse-ember-1.1"
 export const DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
 export const MUSE_EMBER_MODEL_ID = "muse-ember-1.1"
 export const QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
-export const ICEMAN_QUOTA_MARKER_FILENAME = "iceman-contributor-quota.json"
+export const MUSE_EMBER_QUOTA_MARKER_FILENAME = "muse-ember-quota.json"
 export const RELOAD_SENTINEL_FILENAME = "reload-agents"
 export const DEFAULT_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1000
 
@@ -82,13 +82,13 @@ export const GOOGLE_PLAN_FALLBACK_MODELS: Readonly<Record<string, FallbackModelS
 
 /**
  * Free-model fallback chain for `opencode-go` review/orchestration agents.
- * Order: Iceman Contributor → Beam Contributor → SubQ Savant → Muse Ember → DeepSeek.
+ * Order: Muse Ember → Beam Contributor → Iceman Contributor → SubQ Savant → DeepSeek.
  */
 export const FREE_MODEL_FALLBACK_CHAIN: readonly FallbackModelSpec[] = [
-  { providerID: OPENCODE_GO_PROVIDER_ID, id: ICEMAN_MODEL_ID },
-  { providerID: OPENCODE_GO_PROVIDER_ID, id: BEAM_FALLBACK_MODEL_ID },
-  { providerID: OPENCODE_GO_PROVIDER_ID, id: SUBQ_FALLBACK_MODEL_ID, variant: "high" },
   { providerID: OPENCODE_GO_PROVIDER_ID, id: MUSE_EMBER_MODEL_ID },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: BEAM_FALLBACK_MODEL_ID },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: ICEMAN_FALLBACK_MODEL_ID },
+  { providerID: OPENCODE_GO_PROVIDER_ID, id: SUBQ_FALLBACK_MODEL_ID, variant: "high" },
   { providerID: OPENCODE_GO_PROVIDER_ID, id: DEEPSEEK_WORK_MODEL_ID, variant: "high" },
 ]
 
@@ -137,8 +137,8 @@ export function quotaMarkerPath(worktreePath = process.env.NIGHT_WORKTREE_PATH |
   return join(worktreePath, "scratch", QUOTA_MARKER_FILENAME)
 }
 
-export function icemanQuotaMarkerPath(worktreePath = process.env.NIGHT_WORKTREE_PATH || defaultWorktreePath()): string {
-  return join(worktreePath, "scratch", ICEMAN_QUOTA_MARKER_FILENAME)
+export function museQuotaMarkerPath(worktreePath = process.env.NIGHT_WORKTREE_PATH || defaultWorktreePath()): string {
+  return join(worktreePath, "scratch", MUSE_EMBER_QUOTA_MARKER_FILENAME)
 }
 
 export function reloadSentinelPath(worktreePath = process.env.NIGHT_WORKTREE_PATH || defaultWorktreePath()): string {
@@ -169,8 +169,8 @@ export function resolveCooldownMs(env: Record<string, string | undefined> = proc
   return parseCooldownEnv(env.NIGHT_GOOGLE_QUOTA_COOLDOWN_SECS)
 }
 
-export function resolveIcemanCooldownMs(env: Record<string, string | undefined> = process.env): number {
-  return parseCooldownEnv(env.NIGHT_ICEMAN_QUOTA_COOLDOWN_SECS)
+export function resolveMuseCooldownMs(env: Record<string, string | undefined> = process.env): number {
+  return parseCooldownEnv(env.NIGHT_MUSE_QUOTA_COOLDOWN_SECS)
 }
 
 function detectNightSession(): boolean {
@@ -184,7 +184,7 @@ function detectNightSession(): boolean {
 export function applyNightDefaults(
   env: Record<string, string | undefined>,
   fallbackActive = false,
-  icemanFallbackActive = false,
+  museFallbackActive = false,
 ): void {
   if (!env.NIGHT_WORKTREE_PATH) env.NIGHT_WORKTREE_PATH = defaultWorktreePath()
   if (!env.NIGHT_BASE_BRANCH) env.NIGHT_BASE_BRANCH = "main"
@@ -200,10 +200,10 @@ export function applyNightDefaults(
     if (!("NIGHT_GOOGLE_PLAN_FALLBACK" in env)) env.NIGHT_GOOGLE_PLAN_FALLBACK = "0"
     if (!env.NIGHT_WORK_MODEL_ID) env.NIGHT_WORK_MODEL_ID = PRIMARY_WORK_MODEL_ID
   }
-  if (icemanFallbackActive) {
-    env.NIGHT_ICEMAN_FALLBACK = "1"
-  } else if (!("NIGHT_ICEMAN_FALLBACK" in env)) {
-    env.NIGHT_ICEMAN_FALLBACK = "0"
+  if (museFallbackActive) {
+    env.NIGHT_MUSE_FALLBACK = "1"
+  } else if (!("NIGHT_MUSE_FALLBACK" in env)) {
+    env.NIGHT_MUSE_FALLBACK = "0"
   }
 }
 
@@ -299,7 +299,7 @@ export function isGoogleQuotaExhaustedError(
   return false
 }
 
-export function isIcemanFallbackError(
+export function isMuseFallbackError(
   error: QuotaErrorInput,
   responseBody?: string,
   attempt?: number,
@@ -425,10 +425,10 @@ export function applyFreeModelFallback(
 }
 
 /**
- * Rewrite any night agent currently on `opencode-go/iceman-contributor-free` onto
+ * Rewrite any night agent currently on `opencode-go/muse-ember-1.1` onto
  * `opencode-go/beam-contributor` across all phases.
  */
-export function applyIcemanFallbacks(
+export function applyMuseFallbacks(
   editor: AgentLikeEditor,
   parseRef: (ref: string) => unknown = (ref) => Model.Ref.parse(ref),
 ): string[] {
@@ -438,7 +438,7 @@ export function applyIcemanFallbacks(
     const existing = editor.get(agentId)
     if (!existing) continue
     const currentModel = existing.model as { providerID?: string; id?: string } | undefined
-    if (currentModel?.providerID !== OPENCODE_GO_PROVIDER_ID || currentModel?.id !== ICEMAN_MODEL_ID) {
+    if (currentModel?.providerID !== OPENCODE_GO_PROVIDER_ID || currentModel?.id !== MUSE_EMBER_MODEL_ID) {
       continue
     }
     editor.update(agentId, (agent) => {
@@ -468,16 +468,16 @@ export function shouldPreemptivelyFallbackFromCatalog(
   )
 }
 
-export function shouldPreemptivelyFallbackIcemanFromCatalog(
+export function shouldPreemptivelyFallbackMuseFromCatalog(
   models: ReadonlyArray<{ readonly providerID: string; readonly id: string; readonly enabled?: boolean }>,
 ): boolean {
-  const hasIceman = models.some(
+  const hasMuse = models.some(
     (m) =>
       m.providerID === OPENCODE_GO_PROVIDER_ID &&
-      m.id === ICEMAN_MODEL_ID &&
+      m.id === MUSE_EMBER_MODEL_ID &&
       m.enabled !== false,
   )
-  if (hasIceman) return false
+  if (hasMuse) return false
 
   return models.some(
     (m) =>
@@ -685,21 +685,21 @@ async function registerQuotaHooks(
   })
 }
 
-async function registerIcemanFallbackHooks(
+async function registerMuseFallbackHooks(
   ctx: Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0],
   isNight: boolean,
-  icemanController: FallbackController,
+  museController: FallbackController,
 ): Promise<void> {
   await ctx.session.hook(
     "http.response",
     async (event) => {
       if (!isWatchedAgent(isNight, event.agent)) return
-      if (event.model?.id !== ICEMAN_MODEL_ID) return
+      if (event.model?.id !== MUSE_EMBER_MODEL_ID) return
       const status = event.response.status
       if (status !== 429 && status !== 403 && status !== 404 && status !== 503) return
       const bodyText = await readResponseBodySafe(event.response)
-      if (isIcemanFallbackError({ status }, bodyText)) {
-        await icemanController.activate(event.sessionID, event.agent, `http_${status}`)
+      if (isMuseFallbackError({ status }, bodyText)) {
+        await museController.activate(event.sessionID, event.agent, `http_${status}`)
       }
     },
     { providerID: OPENCODE_GO_PROVIDER_ID },
@@ -709,11 +709,11 @@ async function registerIcemanFallbackHooks(
     "retry",
     async (event) => {
       if (!isWatchedAgent(isNight, event.agent)) return
-      if (event.model?.id !== ICEMAN_MODEL_ID) return
-      if (!icemanController.isActive() && !isIcemanFallbackError(event.error, undefined, event.attempt)) {
+      if (event.model?.id !== MUSE_EMBER_MODEL_ID) return
+      if (!museController.isActive() && !isMuseFallbackError(event.error, undefined, event.attempt)) {
         return
       }
-      await icemanController.activate(
+      await museController.activate(
         event.sessionID,
         event.agent,
         `retry_${event.error.status ?? event.error.type}`,
@@ -724,13 +724,13 @@ async function registerIcemanFallbackHooks(
   )
 
   await ctx.session.hook("context", (event) => {
-    if (!icemanController.isActive()) return
+    if (!museController.isActive()) return
     if (event.model.providerID !== OPENCODE_GO_PROVIDER_ID || event.model.id !== BEAM_FALLBACK_MODEL_ID) {
       return
     }
     event.system.push({
       type: "text",
-      text: `Runtime notice: iceman-contributor-free fallback is active; this session is running on ${event.model.providerID}/${event.model.id}.`,
+      text: `Runtime notice: muse-ember-1.1 fallback is active; this session is running on ${event.model.providerID}/${event.model.id}.`,
     })
   })
 }
@@ -768,10 +768,10 @@ async function registerAgentReloadHook(
 async function registerNightSafetyHooks(
   ctx: Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0],
   controller: FallbackController,
-  icemanController: FallbackController,
+  museController: FallbackController,
 ): Promise<void> {
   await ctx.shell.hook("create.before", (event) => {
-    applyNightDefaults(event.env, controller.isActive(), icemanController.isActive())
+    applyNightDefaults(event.env, controller.isActive(), museController.isActive())
   })
 
   await ctx.permission.hook("evaluate", (event) => {
@@ -790,18 +790,18 @@ export default Plugin.define({
   async setup(ctx) {
     const isNight = detectNightSession()
     const markerPath = quotaMarkerPath()
-    const icemanMarkerPath = icemanQuotaMarkerPath()
+    const museMarkerPath = museQuotaMarkerPath()
     const initialFallback = await resolveInitialFallbackState(
       ctx,
       isNight,
       markerPath,
       shouldPreemptivelyFallbackFromCatalog,
     )
-    const initialIcemanFallback = await resolveInitialFallbackState(
+    const initialMuseFallback = await resolveInitialFallbackState(
       ctx,
       isNight,
-      icemanMarkerPath,
-      shouldPreemptivelyFallbackIcemanFromCatalog,
+      museMarkerPath,
+      shouldPreemptivelyFallbackMuseFromCatalog,
     )
     const controller = createFallbackController(ctx, {
       markerPath,
@@ -812,13 +812,13 @@ export default Plugin.define({
       cooldownMs: resolveCooldownMs(),
       getFallbackSpec: fallbackSpecForAgent,
     })
-    const icemanController = createFallbackController(ctx, {
-      markerPath: icemanMarkerPath,
-      initialActive: initialIcemanFallback,
-      storageKey: "iceman-contributor-quota",
+    const museController = createFallbackController(ctx, {
+      markerPath: museMarkerPath,
+      initialActive: initialMuseFallback,
+      storageKey: "muse-ember-quota",
       provider: OPENCODE_GO_PROVIDER_ID,
       fallbackWorkModel: BEAM_FALLBACK_MODEL_ID,
-      cooldownMs: resolveIcemanCooldownMs(),
+      cooldownMs: resolveMuseCooldownMs(),
       getFallbackSpec: () => BEAM_FALLBACK_MODEL,
     })
 
@@ -826,20 +826,20 @@ export default Plugin.define({
       if (controller.isActive()) {
         applyGooglePlanFallbacks(editor)
       }
-      if (icemanController.isActive()) {
-        applyIcemanFallbacks(editor)
+      if (museController.isActive()) {
+        applyMuseFallbacks(editor)
       }
     })
 
-    if (initialFallback || initialIcemanFallback) {
+    if (initialFallback || initialMuseFallback) {
       await ctx.agent.reload()
     }
 
     await registerQuotaHooks(ctx, isNight, controller)
-    await registerIcemanFallbackHooks(ctx, isNight, icemanController)
+    await registerMuseFallbackHooks(ctx, isNight, museController)
     if (isNight) {
       await registerAgentReloadHook(ctx, reloadSentinelPath())
-      await registerNightSafetyHooks(ctx, controller, icemanController)
+      await registerNightSafetyHooks(ctx, controller, museController)
     }
   },
 })

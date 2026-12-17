@@ -464,7 +464,7 @@ A single unavailable `opencode-go` free model must not block the cycle
 that id was retired 2026-12-16 and `muse-spark-1.3-contributor` is deprecated
 in favor of `muse-ember-1.1`).
 Chain (overridable via `NIGHT_FREE_MODEL_CHAIN` csv):
-`iceman-contributor-free → beam-contributor → subq-savant-1.4-free#high → muse-ember-1.1 → deepseek-v4.1-flash#high`.
+`muse-ember-1.1 → beam-contributor → iceman-contributor-free → subq-savant-1.4-free#high → deepseek-v4.1-flash#high`.
 
 For every `triage` / `preflight` / `reconcile` / `peer-pr-review` /
 `erlang-review` / `cycle-verify` dispatch: on model-unavailable signals

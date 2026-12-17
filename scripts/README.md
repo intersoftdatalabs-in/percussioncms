@@ -118,7 +118,7 @@ vars actually reach the plugin and the bash tool.
   `opencode-go/deepseek-v4.1-flash#high`), and `triage` plus
   orchestration/verify/review hosts (`night-worker`, `preflight`, `reconcile`,
   `peer-pr-review`, `erlang-review`, `cycle-verify`) to
-  `opencode-go/iceman-contributor-free` (while `erlang-review` shells out to
+  `opencode-go/muse-ember-1.1` (while `erlang-review` shells out to
   `agy` `gemini-pro-orchestrator-neon` with `codex` fallback, and
   `scripts/night-backlog-refill.py` falls back to `codex exec` when `agy`
   fails or is unavailable). If an overridden `google-ai-plan` run hits quota
@@ -126,13 +126,13 @@ vars actually reach the plugin and the bash tool.
   `<worktree>/scratch/google-ai-plan-quota.json` and switches editing/fixing
   agents to `opencode-go/muse-ember-1.1` (keeping `work-deepseek` on
   `opencode-go/deepseek-v4.1-flash#high`; `triage` to
-  `opencode-go/beam-contributor`). Separately, if `opencode-go/iceman-contributor-free`
+  `opencode-go/beam-contributor`). Separately, if `opencode-go/muse-ember-1.1`
   hits quota or unavailability, the plugin records
-  `<worktree>/scratch/iceman-contributor-quota.json` and switches all phases running
-  `iceman-contributor-free` to `opencode-go/beam-contributor`; review/orchestration
+  `<worktree>/scratch/muse-ember-quota.json` and switches all phases running
+  `muse-ember-1.1` to `opencode-go/beam-contributor`; review/orchestration
   agents (`night-worker`, `triage`, `preflight`, `reconcile`, `peer-pr-review`,
   `erlang-review`, `cycle-verify`) retry down `NIGHT_FREE_MODEL_CHAIN`
-  (`iceman-contributor-free → beam-contributor → subq-savant-1.4-free#high → muse-ember-1.1 →
+  (`muse-ember-1.1 → beam-contributor → iceman-contributor-free → subq-savant-1.4-free#high →
   deepseek-v4.1-flash#high`; helpers `free_model_chain` / `next_free_model` /
   `free_model_config_override` in `scripts/opencode-night-issue-prs.py`,
   `FREE_MODEL_FALLBACK_CHAIN` / `isFreeModelUnavailableError` /

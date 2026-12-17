@@ -294,7 +294,7 @@ gh pr create \
   --label "model:<work-model-slug>"   # Work's actual running model: host-passed work_model_id first (A/B seats), else $NIGHT_WORK_MODEL_ID / session model — NOT a free host orchestrator slug
 ```
 
-(Use Work's own running model slug — host-passed `work_model_id` first (`muse-ember-1.1` on `work` seats, `deepseek-v4.1-flash` on `work-deepseek` seats), else `$NIGHT_WORK_MODEL_ID` / your session model. The env var is session-global and names only one seat model under parallel A/B, so it must never override the host-passed arg. **Never** copy a host orchestrator slug such as `iceman-contributor-free` or `beam-contributor` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
+(Use Work's own running model slug — host-passed `work_model_id` first (`muse-ember-1.1` on `work` seats, `deepseek-v4.1-flash` on `work-deepseek` seats), else `$NIGHT_WORK_MODEL_ID` / your session model. The env var is session-global and names only one seat model under parallel A/B, so it must never override the host-passed arg. **Never** copy a host orchestrator slug such as `muse-ember-1.1` or `beam-contributor` from `$NIGHT_MODEL_ID` when Work runs on a different model, so own-model / peer-review merge gates remain accurate.)
 
 Create labels if missing (`gh label create <name> --color <hex> --description ...`).
 
