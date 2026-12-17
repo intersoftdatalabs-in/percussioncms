@@ -88,7 +88,11 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       String resourceName,
       int resourceFingerprint,
       Map<String, Object> params,
-      List<Object> additionalKeyValues) {}
+      List<Object> additionalKeyValues,
+      Map<String, Object> userContext,
+      Map<String, Object> headers,
+      Map<String, Object> cookies,
+      Map<String, Object> cmsItemStatus) {}
 
   private record CachedQueryEntry(
       String operation, List<Map<String, Object>> rows, Map<String, Object> meta) {}
@@ -846,12 +850,23 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
         extraVals.add(rawParams != null ? rawParams.get(key) : null);
       }
     }
+    // Trusted request-context bindings (#8351) select rows just like params do: two requests
+    // with different user/header/cookie/CMS-status context must never share a cached result.
+    // Full immutable map copies key the cache (no 32-bit hash collision surface).
     return new QueryCacheKey(
         appName != null ? appName : "",
         resource.getName(),
         fingerprint,
         typedParams,
-        Collections.unmodifiableList(extraVals));
+        Collections.unmodifiableList(extraVals),
+        immutableCopy(req.getUserContext()),
+        immutableCopy(req.getHeaders()),
+        immutableCopy(req.getCookies()),
+        immutableCopy(req.getCmsItemStatus()));
+  }
+
+  private static Map<String, Object> immutableCopy(Map<String, Object> map) {
+    return map != null ? Collections.unmodifiableMap(new LinkedHashMap<>(map)) : Map.of();
   }
 
   private static List<Map<String, Object>> copyRows(List<Map<String, Object>> rows) {
@@ -1114,7 +1129,6 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     if (!PSPipelineFilterGroup.isPresent(group)) {
       return rows;
     }
-    return PSPipelineFilterGroup.filterRows(
-        group, rows, req.getParams() != null ? req.getParams() : Map.of());
+    return PSPipelineFilterGroup.filterRows(group, rows, req);
   }
 }

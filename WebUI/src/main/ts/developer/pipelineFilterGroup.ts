@@ -17,6 +17,44 @@
 
 import type { PipelineFilterGroup } from "../api/developer/types";
 
+/** Right-operand Value Selector kinds (#8351, VAL-01..VAL-08). */
+export const FILTER_VALUE_KINDS = [
+  "LITERAL",
+  "PARAM",
+  "COLUMN",
+  "USER_CONTEXT",
+  "HEADER",
+  "COOKIE",
+  "CMS_ITEM_STATUS",
+  "COLLECTION",
+] as const;
+
+/** Server-trusted user-context keys the adaptor populates (VAL-04). */
+export const FILTER_USER_CONTEXT_KEYS = [
+  "name",
+  "user/name",
+  "email",
+  "roles",
+  "roles/rolename",
+  "admin",
+  "designer",
+  "currentCommunity",
+  "providerType",
+] as const;
+
+/** CMS item status references (VAL-05): TABLE.COLUMN over the classic supported tables. */
+export const FILTER_CMS_ITEM_STATUS_REFS = [
+  "CONTENTSTATUS.CONTENTID",
+  "CONTENTSTATUS.STATEID",
+  "CONTENTSTATUS.WORKFLOWID",
+  "CONTENTSTATUS.EDITREVISION",
+  "WORKFLOWAPPS.WORKFLOWAPPNAME",
+  "STATES.STATE_NAME",
+] as const;
+
+/** Typed-literal coercion types (VAL-02). */
+export const FILTER_VALUE_TYPES = ["STRING", "NUMBER", "BOOLEAN", "DATE"] as const;
+
 export function predicateNode(
   left: string,
   operator: string,
@@ -87,8 +125,64 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
   if (!String(node.operator ?? "").trim()) {
     return "Filter predicate operator is required";
   }
-  if (!String(node.right ?? "").trim()) {
+  const operator = String(node.operator).trim().replace(/\s+/g, " ").toUpperCase();
+  const rightKind = String(node.rightKind ?? "LITERAL").trim().toUpperCase();
+  if (!(FILTER_VALUE_KINDS as readonly string[]).includes(rightKind)) {
+    return "Filter predicate value type is not supported";
+  }
+  const valueType = String(node.valueType ?? "").trim().toUpperCase();
+  if (valueType && !(FILTER_VALUE_TYPES as readonly string[]).includes(valueType)) {
+    return "Filter predicate literal type must be STRING, NUMBER, BOOLEAN, or DATE";
+  }
+  const collectionOp = operator === "IN" || operator === "NOT IN";
+  const rightValues = (node.rightValues ?? []).filter((v) => String(v ?? "").trim());
+  if (rightKind === "COLLECTION") {
+    if (!collectionOp) {
+      return "Filter predicate COLLECTION value requires operator IN or NOT IN";
+    }
+    if (rightValues.length === 0 && !String(node.right ?? "").trim()) {
+      return "Filter predicate COLLECTION requires at least one value";
+    }
+  } else if (collectionOp && rightKind === "COLUMN") {
+    return "Filter predicate IN/NOT IN cannot use a column value";
+  }
+  if (rightKind === "CMS_ITEM_STATUS") {
+    if (!/^(CONTENTSTATUS|WORKFLOWAPPS|STATES)\.[A-Za-z0-9_]+$/i.test(String(node.right ?? "").trim())) {
+      return "Filter predicate CMS item status must be TABLE.COLUMN (CONTENTSTATUS, WORKFLOWAPPS, or STATES)";
+    }
+  }
+  const unary = operator === "IS NULL" || operator === "IS NOT NULL";
+  if (!unary && rightKind !== "COLLECTION" && !String(node.right ?? "").trim() && !node.omitWhenNull) {
     return "Filter predicate value is required";
+  }
+  if (
+    valueType === "NUMBER" &&
+    (rightKind === "LITERAL" || rightKind === "COLLECTION")
+  ) {
+    // COLLECTION with declared values validates those; a source-param COLLECTION
+    // (rightValues empty, right = param name) must not validate the param name numerically.
+    const literals =
+      rightKind === "COLLECTION"
+        ? rightValues.map(String)
+        : [String(node.right ?? "")];
+    for (const literal of literals) {
+      if (literal.trim() && Number.isNaN(Number(literal.trim()))) {
+        return "Filter predicate NUMBER literal is not numeric";
+      }
+    }
+  }
+  if (
+    valueType === "BOOLEAN" &&
+    (rightKind === "LITERAL" || rightKind === "COLLECTION")
+  ) {
+    const literals =
+      rightKind === "COLLECTION" ? rightValues.map(String) : [String(node.right ?? "")];
+    for (const literalRaw of literals) {
+      const literal = literalRaw.trim().toLowerCase();
+      if (literal && literal !== "true" && literal !== "false" && literal !== "1" && literal !== "0") {
+        return "Filter predicate BOOLEAN literal must be true or false";
+      }
+    }
   }
   return null;
 }

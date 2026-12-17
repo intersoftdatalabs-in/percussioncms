@@ -85,6 +85,23 @@ public class PipelineExecuteRequest {
    * Capped by the resource pager {@code maxRowsPerPage} when that stage is present.
    */
   private Integer pageSize;
+  /**
+   * Server-trusted user-context values (#8351, VAL-04: {@code name}, {@code email}, {@code roles},
+   * …) populated by the REST adaptor from the authenticated session. Client-supplied values in a
+   * request body are overwritten by the adaptor before execution — never trust this map from the
+   * wire.
+   */
+  private Map<String, Object> userContext = new LinkedHashMap<>();
+  /** Server-trusted request headers (#8351, VAL-03), keyed by header name. Adaptor-populated. */
+  private Map<String, Object> headers = new LinkedHashMap<>();
+  /** Server-trusted request cookies (#8351, VAL-03), keyed by cookie name. Adaptor-populated. */
+  private Map<String, Object> cookies = new LinkedHashMap<>();
+  /**
+   * Server-trusted CMS item status values (#8351, VAL-05), keyed {@code TABLE.COLUMN} over {@code
+   * CONTENTSTATUS}/{@code WORKFLOWAPPS}/{@code STATES}. Adaptor-populated from the classic
+   * content-item-status document for the {@code sys_contentid} in scope.
+   */
+  private Map<String, Object> cmsItemStatus = new LinkedHashMap<>();
 
   public static PipelineExecuteRequest ofParams(Map<String, Object> params) {
     PipelineExecuteRequest req = new PipelineExecuteRequest();
@@ -166,6 +183,40 @@ public class PipelineExecuteRequest {
     this.pageSize = pageSize;
   }
 
+  public Map<String, Object> getUserContext() {
+    return userContext;
+  }
+
+  public void setUserContext(Map<String, Object> userContext) {
+    this.userContext =
+      userContext != null ? new LinkedHashMap<>(userContext) : new LinkedHashMap<>();
+  }
+
+  public Map<String, Object> getHeaders() {
+    return headers;
+  }
+
+  public void setHeaders(Map<String, Object> headers) {
+    this.headers = headers != null ? new LinkedHashMap<>(headers) : new LinkedHashMap<>();
+  }
+
+  public Map<String, Object> getCookies() {
+    return cookies;
+  }
+
+  public void setCookies(Map<String, Object> cookies) {
+    this.cookies = cookies != null ? new LinkedHashMap<>(cookies) : new LinkedHashMap<>();
+  }
+
+  public Map<String, Object> getCmsItemStatus() {
+    return cmsItemStatus;
+  }
+
+  public void setCmsItemStatus(Map<String, Object> cmsItemStatus) {
+    this.cmsItemStatus =
+      cmsItemStatus != null ? new LinkedHashMap<>(cmsItemStatus) : new LinkedHashMap<>();
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -181,12 +232,16 @@ public class PipelineExecuteRequest {
         && Objects.equals(requestExtension, that.requestExtension)
         && Objects.equals(accept, that.accept)
         && Objects.equals(page, that.page)
-        && Objects.equals(pageSize, that.pageSize);
+        && Objects.equals(pageSize, that.pageSize)
+        && Objects.equals(userContext, that.userContext)
+        && Objects.equals(headers, that.headers)
+        && Objects.equals(cookies, that.cookies)
+        && Objects.equals(cmsItemStatus, that.cmsItemStatus);
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(operation, params, rows, keyColumns, requestExtension, accept, page,
-        pageSize);
+        pageSize, userContext, headers, cookies, cmsItemStatus);
   }
 }

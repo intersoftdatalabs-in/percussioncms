@@ -804,6 +804,10 @@ export interface PipelineFilterGroup {
   operator?: string;
   rightKind?: string;
   right?: string;
+  /** Collection elements when rightKind is COLLECTION, used with IN / NOT IN (#8351). */
+  rightValues?: string[];
+  /** Typed-literal coercion: STRING, NUMBER, BOOLEAN, or DATE (#8351). */
+  valueType?: string;
   omitWhenNull?: boolean;
 }
 

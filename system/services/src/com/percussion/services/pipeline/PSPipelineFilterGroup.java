@@ -18,6 +18,7 @@
 package com.percussion.services.pipeline;
 
 import com.percussion.services.pipeline.model.FilterGroupIr;
+import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.WhereClauseIr;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -102,13 +103,56 @@ public final class PSPipelineFilterGroup {
         node.getRightKind() != null ? node.getRightKind().trim().toUpperCase(Locale.ROOT) : "";
     if (!WhereClauseIr.KIND_LITERAL.equals(rightKind)
         && !WhereClauseIr.KIND_PARAM.equals(rightKind)
-        && !WhereClauseIr.KIND_COLUMN.equals(rightKind)) {
+        && !WhereClauseIr.KIND_COLUMN.equals(rightKind)
+        && !WhereClauseIr.KIND_USER_CONTEXT.equals(rightKind)
+        && !WhereClauseIr.KIND_HEADER.equals(rightKind)
+        && !WhereClauseIr.KIND_COOKIE.equals(rightKind)
+        && !WhereClauseIr.KIND_CMS_ITEM_STATUS.equals(rightKind)
+        && !WhereClauseIr.KIND_COLLECTION.equals(rightKind)) {
       throw new PSPipelineIrException(
-          "Filter predicate rightKind must be LITERAL, PARAM, or COLUMN");
+          "Filter predicate rightKind must be LITERAL, PARAM, COLUMN, USER_CONTEXT, HEADER,"
+              + " COOKIE, CMS_ITEM_STATUS, or COLLECTION");
+    }
+    String valueType =
+        node.getValueType() != null ? node.getValueType().trim().toUpperCase(Locale.ROOT) : "";
+    if (!valueType.isBlank()
+        && !WhereClauseIr.TYPE_STRING.equals(valueType)
+        && !WhereClauseIr.TYPE_NUMBER.equals(valueType)
+        && !WhereClauseIr.TYPE_BOOLEAN.equals(valueType)
+        && !WhereClauseIr.TYPE_DATE.equals(valueType)) {
+      throw new PSPipelineIrException(
+          "Filter predicate valueType must be STRING, NUMBER, BOOLEAN, or DATE");
     }
     String op = node.getOperator().trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
     boolean unary = "IS NULL".equals(op) || "IS NOT NULL".equals(op);
-    if (!unary && (node.getRight() == null || node.getRight().isBlank()) && !node.isOmitWhenNull()) {
+    boolean collectionOp =
+        WhereClauseIr.OP_IN.equals(op) || WhereClauseIr.OP_NOT_IN.equals(op);
+    if (WhereClauseIr.KIND_COLLECTION.equals(rightKind)) {
+      if (!collectionOp) {
+        throw new PSPipelineIrException(
+            "Filter predicate COLLECTION rightKind requires operator IN or NOT IN");
+      }
+      boolean hasValues =
+          node.getRightValues() != null
+              && node.getRightValues().stream().anyMatch(v -> v != null && !v.isBlank());
+      if (!hasValues && (node.getRight() == null || node.getRight().isBlank())) {
+        throw new PSPipelineIrException(
+            "Filter predicate COLLECTION requires rightValues or a source param name");
+      }
+    } else if (collectionOp && WhereClauseIr.KIND_COLUMN.equals(rightKind)) {
+      throw new PSPipelineIrException(
+          "Filter predicate IN/NOT IN cannot use a COLUMN right operand");
+    }
+    if (WhereClauseIr.KIND_CMS_ITEM_STATUS.equals(rightKind)
+        && !PSPipelineValueCoercion.isSupportedCmsItemStatus(node.getRight())) {
+      throw new PSPipelineIrException(
+          "Filter predicate CMS_ITEM_STATUS value must be TABLE.COLUMN over CONTENTSTATUS,"
+              + " WORKFLOWAPPS, or STATES");
+    }
+    if (!unary
+        && !WhereClauseIr.KIND_COLLECTION.equals(rightKind)
+        && (node.getRight() == null || node.getRight().isBlank())
+        && !node.isOmitWhenNull()) {
       throw new PSPipelineIrException("Filter predicate value is required");
     }
   }
@@ -120,6 +164,16 @@ public final class PSPipelineFilterGroup {
   public static List<Map<String, Object>> filterRows(
       FilterGroupIr group, List<Map<String, Object>> rows, Map<String, Object> params)
       throws PSPipelineIrException {
+    return filterRows(group, rows, PipelineExecuteRequest.ofParams(params));
+  }
+
+  /**
+   * Request-aware overload (#8351): PARAM reads request params; USER_CONTEXT/HEADER/COOKIE/
+   * CMS_ITEM_STATUS read the server-trusted context maps on the execute request.
+   */
+  public static List<Map<String, Object>> filterRows(
+      FilterGroupIr group, List<Map<String, Object>> rows, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
     if (group == null) {
       return rows != null ? rows : List.of();
     }
@@ -127,17 +181,18 @@ public final class PSPipelineFilterGroup {
     if (rows == null || rows.isEmpty()) {
       return List.of();
     }
-    Map<String, Object> safeParams = params != null ? params : Map.of();
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     List<Map<String, Object>> out = new ArrayList<>();
     for (Map<String, Object> row : rows) {
-      if (matches(group, row, safeParams)) {
+      if (matches(group, row, req)) {
         out.add(row);
       }
     }
     return out;
   }
 
-  static boolean matches(FilterGroupIr node, Map<String, Object> row, Map<String, Object> params)
+  static boolean matches(
+      FilterGroupIr node, Map<String, Object> row, PipelineExecuteRequest request)
       throws PSPipelineIrException {
     if (node == null) {
       return true;
@@ -153,7 +208,7 @@ public final class PSPipelineFilterGroup {
         if (child == null) {
           continue;
         }
-        Boolean childMatch = matchOrSkip(child, row, params);
+        Boolean childMatch = matchOrSkip(child, row, request);
         if (childMatch == null) {
           continue;
         }
@@ -167,24 +222,24 @@ public final class PSPipelineFilterGroup {
       }
       return acc == null || acc;
     }
-    Boolean pred = matchPredicate(node, row, params);
+    Boolean pred = matchPredicate(node, row, request);
     return pred == null || pred;
   }
 
   private static Boolean matchOrSkip(
-      FilterGroupIr node, Map<String, Object> row, Map<String, Object> params)
+      FilterGroupIr node, Map<String, Object> row, PipelineExecuteRequest request)
       throws PSPipelineIrException {
     if (node.isGroup()) {
-      return matches(node, row, params);
+      return matches(node, row, request);
     }
-    return matchPredicate(node, row, params);
+    return matchPredicate(node, row, request);
   }
 
   /**
    * @return {@code null} when omitWhenNull skipped the predicate
    */
   private static Boolean matchPredicate(
-      FilterGroupIr node, Map<String, Object> row, Map<String, Object> params)
+      FilterGroupIr node, Map<String, Object> row, PipelineExecuteRequest request)
       throws PSPipelineIrException {
     String opRaw = node.getOperator();
     String op = normalizeOperator(opRaw);
@@ -195,33 +250,40 @@ public final class PSPipelineFilterGroup {
     if ("IS NOT NULL".equals(op)) {
       return leftVal != null;
     }
-    Object rightVal;
     String rightKind =
         node.getRightKind() != null
             ? node.getRightKind().trim().toUpperCase(Locale.ROOT)
             : WhereClauseIr.KIND_LITERAL;
     if (WhereClauseIr.KIND_COLUMN.equals(rightKind)) {
-      rightVal = lookup(row, node.getRight());
-    } else if (WhereClauseIr.KIND_PARAM.equals(rightKind)) {
-      String name = node.getRight();
-      boolean present = containsKeyIgnoreCase(params, name);
-      rightVal = present ? findParamIgnoreCase(params, name) : null;
-      if (node.isOmitWhenNull() && (!present || rightVal == null)) {
-        return null;
-      }
-      if (!present) {
+      if (PSPipelineValueCoercion.isCollectionOperator(op)) {
         throw new PSPipelineIrException(
-            "Missing request param for filter group placeholder: " + name);
+            "Filter predicate IN/NOT IN cannot use a COLUMN right operand");
       }
-    } else if (WhereClauseIr.KIND_LITERAL.equals(rightKind)) {
-      rightVal = node.getRight();
-      if (node.isOmitWhenNull() && (rightVal == null || String.valueOf(rightVal).isBlank())) {
+      return compare(leftVal, op, lookup(row, node.getRight()));
+    }
+    // Blank LITERAL restores the classic omitWhenNull contract (#8351 agy BLOCK 2): a blank
+    // authored literal is skipped when omitWhenNull, else rejected as missing — never compared.
+    if (WhereClauseIr.KIND_LITERAL.equals(rightKind)
+        && (node.getRight() == null || node.getRight().isBlank())) {
+      if (node.isOmitWhenNull()) {
         return null;
       }
-    } else {
-      throw new PSPipelineIrException("Filter predicate rightKind not executable: " + rightKind);
+      throw new PSPipelineIrException("Filter predicate value is required");
     }
-    return compare(leftVal, op, rightVal);
+    WhereClauseIr clause = node.toWhereClause();
+    List<Object> values = PSPipelineValueCoercion.resolveValues(clause, request);
+    if (values.isEmpty()) {
+      if (node.isOmitWhenNull()) {
+        return null;
+      }
+      throw new PSPipelineIrException(
+          "Missing value for filter group " + rightKind + " operand: " + node.getRight());
+    }
+    if (PSPipelineValueCoercion.isCollectionOperator(op)) {
+      boolean found = values.stream().anyMatch(v -> compareValues(leftVal, v) == 0);
+      return WhereClauseIr.OP_IN.equals(op) ? found : !found;
+    }
+    return compare(leftVal, op, values.get(0));
   }
 
   private static boolean compare(Object left, String op, Object right) throws PSPipelineIrException {
@@ -251,12 +313,68 @@ public final class PSPipelineFilterGroup {
     if (right == null) {
       return 1;
     }
+    // DATE-typed literals coerce to Timestamp (#8351 agy BLOCK 3): compare temporally so an
+    // ISO date string in a row matches the coerced instant instead of its string form.
+    java.time.Instant lt = toInstant(left);
+    java.time.Instant rt = toInstant(right);
+    if (lt != null && rt != null) {
+      return lt.compareTo(rt);
+    }
+    if (left instanceof Boolean || right instanceof Boolean) {
+      return stringify(left).compareToIgnoreCase(stringify(right));
+    }
     BigDecimal ln = toNumber(left);
     BigDecimal rn = toNumber(right);
     if (ln != null && rn != null) {
       return ln.compareTo(rn);
     }
     return stringify(left).compareTo(stringify(right));
+  }
+
+  private static java.time.Instant toInstant(Object value) {
+    if (value instanceof java.sql.Timestamp ts) {
+      return ts.toInstant();
+    }
+    if (value instanceof java.util.Date d) {
+      return d.toInstant();
+    }
+    if (value instanceof java.time.Instant instant) {
+      return instant;
+    }
+    if (value instanceof java.time.LocalDateTime ldt) {
+      return ldt.atZone(java.time.ZoneId.systemDefault()).toInstant();
+    }
+    if (value instanceof java.time.LocalDate ld) {
+      return ld.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant();
+    }
+    if (value instanceof String text) {
+      String trimmed = text.trim();
+      try {
+        return java.time.Instant.parse(trimmed);
+      } catch (RuntimeException ignored) {
+        // fall through
+      }
+      try {
+        return java.time.OffsetDateTime.parse(trimmed).toInstant();
+      } catch (RuntimeException ignored) {
+        // fall through
+      }
+      try {
+        return java.time.LocalDateTime.parse(trimmed)
+            .atZone(java.time.ZoneId.systemDefault())
+            .toInstant();
+      } catch (RuntimeException ignored) {
+        // fall through
+      }
+      try {
+        return java.time.LocalDate.parse(trimmed)
+            .atStartOfDay(java.time.ZoneId.systemDefault())
+            .toInstant();
+      } catch (RuntimeException ignored) {
+        return null;
+      }
+    }
+    return null;
   }
 
   private static BigDecimal toNumber(Object value) {
@@ -334,30 +452,4 @@ public final class PSPipelineFilterGroup {
     return t.toUpperCase(Locale.ROOT);
   }
 
-  private static boolean containsKeyIgnoreCase(Map<String, Object> params, String name) {
-    if (params == null || name == null) {
-      return false;
-    }
-    if (params.containsKey(name)) {
-      return true;
-    }
-    for (String k : params.keySet()) {
-      if (k != null && k.equalsIgnoreCase(name)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private static Object findParamIgnoreCase(Map<String, Object> params, String name) {
-    if (params.containsKey(name)) {
-      return params.get(name);
-    }
-    for (Map.Entry<String, Object> e : params.entrySet()) {
-      if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) {
-        return e.getValue();
-      }
-    }
-    return null;
-  }
 }

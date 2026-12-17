@@ -101,6 +101,10 @@ import type {
 } from "../api/developer/types";
 import { PIPELINE_TRANSACTION_MODES } from "../api/developer/types";
 import {
+  FILTER_CMS_ITEM_STATUS_REFS,
+  FILTER_USER_CONTEXT_KEYS,
+  FILTER_VALUE_KINDS,
+  FILTER_VALUE_TYPES,
   clientFilterGroupError,
   defaultNestedFilterGroup,
   predicateNode,
@@ -196,6 +200,193 @@ function rebuildFilterGroup(
       },
     ],
   };
+}
+
+/**
+ * Filter-group predicate row with the #8351 Value Selector: right-operand kind
+ * (LITERAL/PARAM/COLUMN/USER_CONTEXT/HEADER/COOKIE/CMS_ITEM_STATUS/COLLECTION), typed-literal
+ * coercion type, and catalog pickers for user-context keys and CMS item status references.
+ * Request-context kinds resolve server-side from trusted context at execute time.
+ */
+function FilterPredicateRow(props: {
+  testPrefix: string;
+  node: PipelineFilterGroup;
+  disabled: boolean;
+  onChange: (patch: Partial<PipelineFilterGroup>) => void;
+  ariaLabelSuffix?: string;
+}) {
+  const { testPrefix, node, disabled, onChange, ariaLabelSuffix } = props;
+  const operator = node.operator || "=";
+  const rightKind = (node.rightKind || "LITERAL").toUpperCase();
+  const collectionOp = operator === "IN" || operator === "NOT IN";
+  const showsValueType = rightKind === "LITERAL" || rightKind === "COLLECTION";
+  // Raw collection draft (#8351 agy BLOCK 4): parsing on every keystroke stripped trailing
+  // delimiters, so a second value could not be typed. The draft keeps raw text while editing;
+  // parsed values are emitted on change and an external change (reload/kind switch) resyncs it.
+  const joinedValues = (node.rightValues || []).join(", ");
+  const [collectionDraft, setCollectionDraft] = React.useState(joinedValues);
+  const lastEmitted = React.useRef(joinedValues);
+  React.useEffect(() => {
+    if (joinedValues !== lastEmitted.current) {
+      lastEmitted.current = joinedValues;
+      setCollectionDraft(joinedValues);
+    }
+  }, [joinedValues]);
+
+  function onKindChange(nextKind: string) {
+    const patch: Partial<PipelineFilterGroup> = { rightKind: nextKind };
+    if (nextKind !== "LITERAL" && nextKind !== "COLLECTION") {
+      // Hidden stale literal type must never block later saves (#8351 agy BLOCK 5).
+      patch.valueType = undefined;
+    }
+    if (nextKind === "COLLECTION") {
+      if (!collectionOp) {
+        patch.operator = "IN";
+      }
+      if (!(node.rightValues || []).length && node.right) {
+        patch.rightValues = [node.right];
+      }
+      // Declared values own the operand; never fall back to a stale source name (#8351).
+      patch.right = undefined;
+    }
+    if (
+      nextKind === "USER_CONTEXT" &&
+      !(FILTER_USER_CONTEXT_KEYS as readonly string[]).includes(node.right || "")
+    ) {
+      patch.right = FILTER_USER_CONTEXT_KEYS[0];
+    }
+    if (
+      nextKind === "CMS_ITEM_STATUS" &&
+      !/^(CONTENTSTATUS|WORKFLOWAPPS|STATES)\./i.test(node.right || "")
+    ) {
+      patch.right = FILTER_CMS_ITEM_STATUS_REFS[0];
+    }
+    onChange(patch);
+  }
+
+  function onOperatorChange(nextOp: string) {
+    const patch: Partial<PipelineFilterGroup> = { operator: nextOp };
+    if ((nextOp === "IN" || nextOp === "NOT IN") && rightKind === "LITERAL") {
+      patch.rightKind = "COLLECTION";
+      patch.rightValues = node.right ? [node.right] : [];
+      patch.right = undefined;
+    }
+    onChange(patch);
+  }
+
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+      <input
+        data-testid={`${testPrefix}-left`}
+        aria-label={`${DEV_MSG.PIPE_FILTER_COLUMN}${ariaLabelSuffix || ""}`}
+        value={node.left || ""}
+        onChange={(e) => onChange({ left: e.target.value })}
+        disabled={disabled}
+        style={{ ...textInput, maxWidth: "160px" }}
+      />
+      <select
+        data-testid={`${testPrefix}-op`}
+        aria-label={`${DEV_MSG.PIPE_FILTER_OPERATOR}${ariaLabelSuffix || ""}`}
+        value={operator}
+        onChange={(e) => onOperatorChange(e.target.value)}
+        disabled={disabled}
+        style={{ ...textInput, maxWidth: "120px" }}
+      >
+        <option value="=">=</option>
+        <option value="<>">≠</option>
+        <option value="LIKE">LIKE</option>
+        <option value="IN">IN</option>
+        <option value="NOT IN">NOT IN</option>
+      </select>
+      <select
+        data-testid={`${testPrefix}-right-kind`}
+        aria-label={`${DEV_MSG.PIPE_FILTER_VALUE_KIND}${ariaLabelSuffix || ""}`}
+        value={rightKind}
+        onChange={(e) => onKindChange(e.target.value)}
+        disabled={disabled}
+        style={{ ...textInput, maxWidth: "170px" }}
+      >
+        {FILTER_VALUE_KINDS.map((kind) => (
+          <option key={kind} value={kind}>
+            {kind}
+          </option>
+        ))}
+      </select>
+      {rightKind === "COLLECTION" ? (
+        <input
+          data-testid={`${testPrefix}-right-values`}
+          aria-label={`${DEV_MSG.PIPE_FILTER_COLLECTION_VALUES}${ariaLabelSuffix || ""}`}
+          value={collectionDraft}
+          onChange={(e) => {
+            setCollectionDraft(e.target.value);
+            const parsed = e.target.value
+              .split(",")
+              .map((v) => v.trim())
+              .filter((v) => v.length > 0);
+            lastEmitted.current = parsed.join(", ");
+            onChange({ rightValues: parsed, right: undefined });
+          }}
+          disabled={disabled}
+          style={{ ...textInput, maxWidth: "220px" }}
+        />
+      ) : rightKind === "USER_CONTEXT" ? (
+        <select
+          data-testid={`${testPrefix}-right-user-context`}
+          aria-label={`${DEV_MSG.PIPE_FILTER_VALUE}${ariaLabelSuffix || ""}`}
+          value={node.right || FILTER_USER_CONTEXT_KEYS[0]}
+          onChange={(e) => onChange({ right: e.target.value })}
+          disabled={disabled}
+          style={{ ...textInput, maxWidth: "180px" }}
+        >
+          {FILTER_USER_CONTEXT_KEYS.map((key) => (
+            <option key={key} value={key}>
+              {key}
+            </option>
+          ))}
+        </select>
+      ) : rightKind === "CMS_ITEM_STATUS" ? (
+        <select
+          data-testid={`${testPrefix}-right-cms-status`}
+          aria-label={`${DEV_MSG.PIPE_FILTER_VALUE}${ariaLabelSuffix || ""}`}
+          value={node.right || FILTER_CMS_ITEM_STATUS_REFS[0]}
+          onChange={(e) => onChange({ right: e.target.value })}
+          disabled={disabled}
+          style={{ ...textInput, maxWidth: "220px" }}
+        >
+          {FILTER_CMS_ITEM_STATUS_REFS.map((ref) => (
+            <option key={ref} value={ref}>
+              {ref}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          data-testid={`${testPrefix}-right`}
+          aria-label={`${DEV_MSG.PIPE_FILTER_VALUE}${ariaLabelSuffix || ""}`}
+          value={node.right || ""}
+          onChange={(e) => onChange({ right: e.target.value })}
+          disabled={disabled}
+          style={{ ...textInput, maxWidth: "180px" }}
+        />
+      )}
+      {showsValueType ? (
+        <select
+          data-testid={`${testPrefix}-value-type`}
+          aria-label={`${DEV_MSG.PIPE_FILTER_VALUE_TYPE}${ariaLabelSuffix || ""}`}
+          value={(node.valueType || "STRING").toUpperCase()}
+          onChange={(e) => onChange({ valueType: e.target.value })}
+          disabled={disabled}
+          style={{ ...textInput, maxWidth: "130px" }}
+        >
+          {FILTER_VALUE_TYPES.map((valueType) => (
+            <option key={valueType} value={valueType}>
+              {valueType}
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </div>
+  );
 }
 
 function decodeBinaryPreview(bytes: Uint8Array): string {
@@ -5231,46 +5422,14 @@ export function PipelineDetailPanel({
               </div>
               <div style={{ marginBottom: "12px" }}>
                 <span style={fieldLabel}>{DEV_MSG.PIPE_FILTER_PRED}</span>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                  <input
-                    data-testid="developer-pipe-filter-pred-0-left"
-                    aria-label={DEV_MSG.PIPE_FILTER_COLUMN}
-                    value={rootPredicate(filterGroup).left || ""}
-                    onChange={(e) =>
-                      setFilterGroup((g) => rebuildFilterGroup(g, { pred: { left: e.target.value } }))
-                    }
-                    disabled={fieldsLocked || filterBusy}
-                    style={{ ...textInput, maxWidth: "160px" }}
-                  />
-                  <select
-                    data-testid="developer-pipe-filter-pred-0-op"
-                    aria-label={DEV_MSG.PIPE_FILTER_OPERATOR}
-                    value={rootPredicate(filterGroup).operator || "="}
-                    onChange={(e) =>
-                      setFilterGroup((g) =>
-                        rebuildFilterGroup(g, { pred: { operator: e.target.value } }),
-                      )
-                    }
-                    disabled={fieldsLocked || filterBusy}
-                    style={{ ...textInput, maxWidth: "120px" }}
-                  >
-                    <option value="=">=</option>
-                    <option value="<>">≠</option>
-                    <option value="LIKE">LIKE</option>
-                  </select>
-                  <input
-                    data-testid="developer-pipe-filter-pred-0-right"
-                    aria-label={DEV_MSG.PIPE_FILTER_VALUE}
-                    value={rootPredicate(filterGroup).right || ""}
-                    onChange={(e) =>
-                      setFilterGroup((g) =>
-                        rebuildFilterGroup(g, { pred: { right: e.target.value } }),
-                      )
-                    }
-                    disabled={fieldsLocked || filterBusy}
-                    style={{ ...textInput, maxWidth: "180px" }}
-                  />
-                </div>
+                <FilterPredicateRow
+                  testPrefix="developer-pipe-filter-pred-0"
+                  node={rootPredicate(filterGroup)}
+                  disabled={fieldsLocked || filterBusy}
+                  onChange={(patch) =>
+                    setFilterGroup((g) => rebuildFilterGroup(g, { pred: patch }))
+                  }
+                />
               </div>
               <div style={{ marginBottom: "12px" }}>
                 <label htmlFor="developer-pipe-filter-nested-op" style={fieldLabel}>
@@ -5291,55 +5450,17 @@ export function PipelineDetailPanel({
                 </select>
               </div>
               {[0, 1].map((i) => (
-                <div key={i} style={{ marginBottom: "12px", display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                  <input
-                    data-testid={`developer-pipe-filter-nested-${i}-left`}
-                    aria-label={`${DEV_MSG.PIPE_FILTER_COLUMN} ${i + 1}`}
-                    value={nestedPredicate(filterGroup, i).left || ""}
-                    onChange={(e) =>
+                <div key={i} style={{ marginBottom: "12px" }}>
+                  <FilterPredicateRow
+                    testPrefix={`developer-pipe-filter-nested-${i}`}
+                    ariaLabelSuffix={` ${i + 1}`}
+                    node={nestedPredicate(filterGroup, i)}
+                    disabled={fieldsLocked || filterBusy}
+                    onChange={(patch) =>
                       setFilterGroup((g) =>
-                        rebuildFilterGroup(g, {
-                          nestedIndex: i,
-                          nestedPred: { left: e.target.value },
-                        }),
+                        rebuildFilterGroup(g, { nestedIndex: i, nestedPred: patch }),
                       )
                     }
-                    disabled={fieldsLocked || filterBusy}
-                    style={{ ...textInput, maxWidth: "160px" }}
-                  />
-                  <select
-                    data-testid={`developer-pipe-filter-nested-${i}-op`}
-                    aria-label={`${DEV_MSG.PIPE_FILTER_OPERATOR} ${i + 1}`}
-                    value={nestedPredicate(filterGroup, i).operator || "="}
-                    onChange={(e) =>
-                      setFilterGroup((g) =>
-                        rebuildFilterGroup(g, {
-                          nestedIndex: i,
-                          nestedPred: { operator: e.target.value },
-                        }),
-                      )
-                    }
-                    disabled={fieldsLocked || filterBusy}
-                    style={{ ...textInput, maxWidth: "120px" }}
-                  >
-                    <option value="=">=</option>
-                    <option value="<>">≠</option>
-                    <option value="LIKE">LIKE</option>
-                  </select>
-                  <input
-                    data-testid={`developer-pipe-filter-nested-${i}-right`}
-                    aria-label={`${DEV_MSG.PIPE_FILTER_VALUE} ${i + 1}`}
-                    value={nestedPredicate(filterGroup, i).right || ""}
-                    onChange={(e) =>
-                      setFilterGroup((g) =>
-                        rebuildFilterGroup(g, {
-                          nestedIndex: i,
-                          nestedPred: { right: e.target.value },
-                        }),
-                      )
-                    }
-                    disabled={fieldsLocked || filterBusy}
-                    style={{ ...textInput, maxWidth: "180px" }}
                   />
                 </div>
               ))}

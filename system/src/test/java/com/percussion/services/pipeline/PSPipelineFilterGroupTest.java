@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.services.pipeline.model.FilterGroupIr;
+import com.percussion.services.pipeline.model.PipelineExecuteRequest;
+import com.percussion.services.pipeline.model.WhereClauseIr;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -59,6 +61,204 @@ class PSPipelineFilterGroupTest {
     List<Map<String, Object>> out = PSPipelineFilterGroup.filterRows(root, rows, Map.of());
     assertEquals(1, out.size());
     assertEquals("SKU-1", out.get(0).get("sku"));
+  }
+
+  @Test
+  void filterRows_collectionInAndNotInMatchFixtureRows() throws Exception {
+    FilterGroupIr in =
+        predicate("sku", "IN", null, WhereClauseIr.KIND_COLLECTION, List.of("SKU-1", "SKU-9"));
+    FilterGroupIr rootIn = group(FilterGroupIr.OP_AND, in);
+    List<Map<String, Object>> rows = fixtureRows();
+    List<Map<String, Object>> inRows =
+        PSPipelineFilterGroup.filterRows(rootIn, rows, PipelineExecuteRequest.empty());
+    assertEquals(1, inRows.size());
+    assertEquals("SKU-1", inRows.get(0).get("sku"));
+
+    FilterGroupIr notIn =
+        predicate("sku", "NOT IN", null, WhereClauseIr.KIND_COLLECTION, List.of("SKU-2"));
+    List<Map<String, Object>> notInRows =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, notIn), rows, PipelineExecuteRequest.empty());
+    assertEquals(1, notInRows.size());
+    assertEquals("SKU-1", notInRows.get(0).get("sku"));
+  }
+
+  @Test
+  void filterRows_trustedContextKindsResolveFromRequestMaps() throws Exception {
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setUserContext(Map.of("name", "Loopback Widget"));
+    req.setHeaders(Map.of("x-qa-sku", "SKU-1"));
+    req.setCookies(Map.of("qaQty", "3"));
+    req.setCmsItemStatus(Map.of("CONTENTSTATUS.STATEID", "3"));
+
+    FilterGroupIr byUser =
+        group(
+            FilterGroupIr.OP_AND,
+            predicate("name", "=", "name", WhereClauseIr.KIND_USER_CONTEXT, null));
+    assertEquals(
+        1, PSPipelineFilterGroup.filterRows(byUser, fixtureRows(), req).size());
+
+    FilterGroupIr byHeader =
+        group(
+            FilterGroupIr.OP_AND,
+            predicate("sku", "=", "X-QA-Sku", WhereClauseIr.KIND_HEADER, null));
+    assertEquals(
+        "SKU-1",
+        PSPipelineFilterGroup.filterRows(byHeader, fixtureRows(), req).get(0).get("sku"));
+
+    FilterGroupIr byCookie =
+        group(
+            FilterGroupIr.OP_AND,
+            predicate("qty", "=", "qaQty", WhereClauseIr.KIND_COOKIE, null));
+    assertEquals(
+        "SKU-1",
+        PSPipelineFilterGroup.filterRows(byCookie, fixtureRows(), req).get(0).get("sku"));
+
+    FilterGroupIr byStatus =
+        group(
+            FilterGroupIr.OP_AND,
+            predicate(
+                "qty", "=", "CONTENTSTATUS.STATEID", WhereClauseIr.KIND_CMS_ITEM_STATUS, null));
+    assertEquals(
+        "SKU-1",
+        PSPipelineFilterGroup.filterRows(byStatus, fixtureRows(), req).get(0).get("sku"));
+  }
+
+  @Test
+  void filterRows_typedNumberLiteralComparesNumerically() throws Exception {
+    FilterGroupIr pred = predicate("qty", "=", "3", WhereClauseIr.KIND_LITERAL, null);
+    pred.setValueType(WhereClauseIr.TYPE_NUMBER);
+    List<Map<String, Object>> out =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, pred), fixtureRows(), PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("SKU-1", out.get(0).get("sku"));
+  }
+
+  @Test
+  void validate_rejectsCollectionWithoutInAndBadCmsTable() {
+    FilterGroupIr badCollection =
+        predicate("sku", "=", null, WhereClauseIr.KIND_COLLECTION, List.of("SKU-1"));
+    PSPipelineIrException collectionError =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineFilterGroup.validate(group(FilterGroupIr.OP_AND, badCollection)));
+    assertTrue(
+        collectionError.getMessage().contains("COLLECTION"), collectionError.getMessage());
+
+    FilterGroupIr badStatus =
+        predicate("qty", "=", "BOGUS.COLUMN", WhereClauseIr.KIND_CMS_ITEM_STATUS, null);
+    PSPipelineIrException statusError =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineFilterGroup.validate(group(FilterGroupIr.OP_AND, badStatus)));
+    assertTrue(
+        statusError.getMessage().contains("CMS_ITEM_STATUS"), statusError.getMessage());
+  }
+
+  @Test
+  void filterRows_missingHeaderFailsClosedUnlessOmitted() throws Exception {
+    FilterGroupIr pred =
+        predicate("sku", "=", "x-missing", WhereClauseIr.KIND_HEADER, null);
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () ->
+                PSPipelineFilterGroup.filterRows(
+                    group(FilterGroupIr.OP_AND, pred),
+                    fixtureRows(),
+                    PipelineExecuteRequest.empty()));
+    assertTrue(ex.getMessage().contains("HEADER"), ex.getMessage());
+
+    pred.setOmitWhenNull(true);
+    assertEquals(
+        2,
+        PSPipelineFilterGroup.filterRows(
+                group(FilterGroupIr.OP_AND, pred),
+                fixtureRows(),
+                PipelineExecuteRequest.empty())
+            .size());
+  }
+
+  @Test
+  void filterRows_dateAndBooleanTypedLiteralsCompareByCoercedType() throws Exception {
+    List<Map<String, Object>> rows =
+        List.of(
+            Map.of("sku", "SKU-1", "released", "2026-01-15", "active", true),
+            Map.of("sku", "SKU-2", "released", "2026-02-01", "active", false));
+
+    FilterGroupIr datePred = predicate("released", "=", "2026-01-15");
+    datePred.setValueType(WhereClauseIr.TYPE_DATE);
+    List<Map<String, Object>> byDate =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, datePred), rows, PipelineExecuteRequest.empty());
+    assertEquals(1, byDate.size());
+    assertEquals("SKU-1", byDate.get(0).get("sku"));
+
+    FilterGroupIr boolPred = predicate("active", "=", "true");
+    boolPred.setValueType(WhereClauseIr.TYPE_BOOLEAN);
+    List<Map<String, Object>> byBool =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, boolPred), rows, PipelineExecuteRequest.empty());
+    assertEquals(1, byBool.size());
+    assertEquals("SKU-1", byBool.get(0).get("sku"));
+  }
+
+  @Test
+  void filterRows_dateTimeLiteralMatchesIsoDateTimeRowValue() throws Exception {
+    FilterGroupIr pred = predicate("released", "=", "2026-01-15T10:30:00");
+    pred.setValueType(WhereClauseIr.TYPE_DATE);
+    List<Map<String, Object>> rows =
+        List.of(
+            Map.of("sku", "SKU-1", "released", "2026-01-15T10:30:00"),
+            Map.of("sku", "SKU-2", "released", "2026-01-15T11:00:00"));
+    List<Map<String, Object>> out =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, pred), rows, PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("SKU-1", out.get(0).get("sku"));
+  }
+
+  @Test
+  void filterRows_blankLiteralOmittedWhenOmitWhenNull() throws Exception {
+    FilterGroupIr pred = predicate("sku", "=", "  ");
+    pred.setOmitWhenNull(true);
+    List<Map<String, Object>> out =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, pred), fixtureRows(), PipelineExecuteRequest.empty());
+    assertEquals(2, out.size());
+  }
+
+  @Test
+  void filterRows_cgiStyleHeaderNameResolvesAgainstServletHeader() throws Exception {
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setHeaders(Map.of("X-QA-Type", "workflow"));
+    FilterGroupIr pred =
+        predicate("sku", "=", "HTTP_X_QA_TYPE", WhereClauseIr.KIND_HEADER, null);
+    List<Map<String, Object>> rows =
+        List.of(Map.of("sku", "workflow"), Map.of("sku", "locale"));
+    List<Map<String, Object>> out =
+        PSPipelineFilterGroup.filterRows(group(FilterGroupIr.OP_AND, pred), rows, req);
+    assertEquals(1, out.size());
+    assertEquals("workflow", out.get(0).get("sku"));
+  }
+
+  private static List<Map<String, Object>> fixtureRows() {
+    return List.of(
+        Map.of("sku", "SKU-1", "name", "Loopback Widget", "qty", 3),
+        Map.of("sku", "SKU-2", "name", "Local Gadget", "qty", 7));
+  }
+
+  private static FilterGroupIr predicate(
+      String left,
+      String operator,
+      String right,
+      String rightKind,
+      List<String> rightValues) {
+    FilterGroupIr p = predicate(left, operator, right);
+    p.setRightKind(rightKind);
+    p.setRightValues(rightValues);
+    return p;
   }
 
   private static FilterGroupIr group(String op, FilterGroupIr... children) {

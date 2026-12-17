@@ -42,8 +42,20 @@ public class PipelineFilterGroup {
   private String leftKind;
   private String left;
   private String operator;
+
+  /**
+   * PARAM, LITERAL, COLUMN, USER_CONTEXT, HEADER, COOKIE, CMS_ITEM_STATUS, or COLLECTION (#8351).
+   */
   private String rightKind;
+
   private String right;
+
+  /** Collection elements when rightKind is COLLECTION, used with IN / NOT IN operators. */
+  private List<String> rightValues;
+
+  /** Typed-literal coercion: STRING, NUMBER, BOOLEAN, or DATE (#8351, VAL-02). */
+  private String valueType;
+
   private Boolean omitWhenNull;
 
   public String getType() {
@@ -108,6 +120,22 @@ public class PipelineFilterGroup {
 
   public void setRight(String right) {
     this.right = right;
+  }
+
+  public List<String> getRightValues() {
+    return rightValues;
+  }
+
+  public void setRightValues(List<String> rightValues) {
+    this.rightValues = rightValues != null ? rightValues : new ArrayList<>();
+  }
+
+  public String getValueType() {
+    return valueType;
+  }
+
+  public void setValueType(String valueType) {
+    this.valueType = valueType;
   }
 
   public Boolean getOmitWhenNull() {

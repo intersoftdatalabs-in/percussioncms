@@ -436,6 +436,106 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void execute_overwritesSpoofedTrustedContextWithServerValues() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("query");
+    when(runtime.execute(anyString(), anyString(), any(PipelineExecuteRequest.class)))
+        .thenReturn(expected);
+    PipelinesAdaptor adaptor = new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime);
+
+    IPSUserService userService = mock(IPSUserService.class);
+    PSCurrentUser currentUser = new PSCurrentUser();
+    currentUser.setName("nate");
+    currentUser.setEmail("nate@example.com");
+    currentUser.setRoles(List.of("Admin"));
+    when(userService.getCurrentUser()).thenReturn(currentUser);
+    Field userServiceField = PipelinesAdaptor.class.getDeclaredField("userService");
+    userServiceField.setAccessible(true);
+    userServiceField.set(adaptor, userService);
+
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setUserContext(Map.of("name", "evil-spoof"));
+    req.setHeaders(Map.of("X-Spoof", "yes"));
+    req.setCookies(Map.of("spoof", "yes"));
+    req.setCmsItemStatus(Map.of("CONTENTSTATUS.STATEID", "999"));
+
+    adaptor.execute(URI.create("http://localhost/"), "app", "res", req);
+
+    org.mockito.ArgumentCaptor<PipelineExecuteRequest> captor =
+        org.mockito.ArgumentCaptor.forClass(PipelineExecuteRequest.class);
+    verify(runtime).execute(eq("app"), eq("res"), captor.capture());
+    PipelineExecuteRequest sent = captor.getValue();
+    assertEquals("nate", sent.getUserContext().get("name"));
+    assertEquals(false, sent.getHeaders().containsKey("X-Spoof"));
+    assertEquals(false, sent.getCookies().containsKey("spoof"));
+    assertEquals(false, sent.getCmsItemStatus().containsKey("CONTENTSTATUS.STATEID"));
+  }
+
+  @Test
+  void filterGroupDto_roundTripsExpandedValueFields() {
+    PipelineFilterGroup dto = new PipelineFilterGroup();
+    dto.setType("GROUP");
+    dto.setOp("AND");
+    PipelineFilterGroup pred = new PipelineFilterGroup();
+    pred.setType("PREDICATE");
+    pred.setLeftKind("COLUMN");
+    pred.setLeft("sku");
+    pred.setOperator("IN");
+    pred.setRightKind("COLLECTION");
+    pred.setRightValues(List.of("SKU-1", "SKU-9"));
+    pred.setValueType("STRING");
+    dto.setChildren(List.of(pred));
+
+    PipelineFilterGroup back =
+        PipelinesAdaptor.fromFilterGroupIr(PipelinesAdaptor.toFilterGroupIr(dto));
+
+    PipelineFilterGroup backPred = back.getChildren().get(0);
+    assertEquals("COLLECTION", backPred.getRightKind());
+    assertEquals(List.of("SKU-1", "SKU-9"), backPred.getRightValues());
+    assertEquals("STRING", backPred.getValueType());
+  }
+
+  @Test
+  void trustedHeaders_excludesCredentialHeaders() {
+    jakarta.servlet.http.HttpServletRequest servletReq =
+        mock(jakarta.servlet.http.HttpServletRequest.class);
+    java.util.Enumeration<String> names =
+        java.util.Collections.enumeration(
+            List.of("X-QA-Type", "Authorization", "Cookie", "Set-Cookie", "Proxy-Authorization"));
+    when(servletReq.getHeaderNames()).thenReturn(names);
+    when(servletReq.getHeader("X-QA-Type")).thenReturn("workflow");
+    when(servletReq.getHeader("Authorization")).thenReturn("Bearer secret");
+
+    Map<String, Object> headers = PipelinesAdaptor.trustedHeaders(servletReq);
+
+    assertEquals("workflow", headers.get("X-QA-Type"));
+    assertFalse(headers.containsKey("Authorization"));
+    assertFalse(headers.containsKey("Cookie"));
+    assertFalse(headers.containsKey("Set-Cookie"));
+    assertFalse(headers.containsKey("Proxy-Authorization"));
+  }
+
+  @Test
+  void cmsItemStatusFromDocument_flattensTableColumnAttributes() throws Exception {
+    org.w3c.dom.Document doc =
+        com.percussion.xml.PSXmlDocumentBuilder.createXmlDocument(
+            new java.io.StringReader(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                    + "<sys_ContentItemStatus>"
+                    + "<CONTENTSTATUS CONTENTID=\"42\" STATEID=\"3\"/>"
+                    + "<STATES STATE_NAME=\"Draft\"/>"
+                    + "</sys_ContentItemStatus>"),
+            false);
+
+    Map<String, Object> status = PipelinesAdaptor.cmsItemStatusFromDocument(doc);
+
+    assertEquals("42", status.get("CONTENTSTATUS.CONTENTID"));
+    assertEquals("3", status.get("CONTENTSTATUS.STATEID"));
+    assertEquals("Draft", status.get("STATES.STATE_NAME"));
+  }
+
+  @Test
   void isNotFoundMessage_detectsRuntimeNotFoundWording() {
     assertTrue(PipelinesAdaptor.isNotFoundMessage("Pipeline IR not found: x"));
     assertTrue(PipelinesAdaptor.isNotFoundMessage("Resource not found in IR x: y"));

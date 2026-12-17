@@ -51,6 +51,11 @@ public class FilterGroupIr {
   private String rightKind = WhereClauseIr.KIND_LITERAL;
   private String right;
   private boolean omitWhenNull;
+  /** Collection elements for COLLECTION rightKind with IN/NOT IN (#8351, VAL-08). */
+  private List<String> rightValues = new ArrayList<>();
+
+  /** Typed-literal coercion type (VAL-02); null preserves the raw string bind. */
+  private String valueType;
 
   public String getType() {
     return type;
@@ -124,6 +129,22 @@ public class FilterGroupIr {
     this.omitWhenNull = omitWhenNull;
   }
 
+  public List<String> getRightValues() {
+    return rightValues;
+  }
+
+  public void setRightValues(List<String> rightValues) {
+    this.rightValues = rightValues != null ? new ArrayList<>(rightValues) : new ArrayList<>();
+  }
+
+  public String getValueType() {
+    return valueType;
+  }
+
+  public void setValueType(String valueType) {
+    this.valueType = valueType;
+  }
+
   public boolean isGroup() {
     return TYPE_GROUP.equalsIgnoreCase(normalizedType());
   }
@@ -148,6 +169,8 @@ public class FilterGroupIr {
     clause.setOperator(operator);
     clause.setRightKind(rightKind);
     clause.setRight(right);
+    clause.setRightValues(rightValues);
+    clause.setValueType(valueType);
     clause.setOmitWhenNull(omitWhenNull);
     clause.setBooleanOp(WhereClauseIr.BOOL_AND);
     return clause;
@@ -169,7 +192,9 @@ public class FilterGroupIr {
         && Objects.equals(left, that.left)
         && Objects.equals(operator, that.operator)
         && Objects.equals(rightKind, that.rightKind)
-        && Objects.equals(right, that.right);
+        && Objects.equals(right, that.right)
+        && Objects.equals(rightValues, that.rightValues)
+        && Objects.equals(valueType, that.valueType);
   }
 
   @Override
@@ -183,6 +208,8 @@ public class FilterGroupIr {
         operator,
         rightKind,
         right,
-        omitWhenNull);
+        omitWhenNull,
+        rightValues,
+        valueType);
   }
 }

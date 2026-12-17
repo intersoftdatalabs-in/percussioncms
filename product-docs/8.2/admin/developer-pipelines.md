@@ -175,10 +175,17 @@ stays on `GET …/openapi`.
   selected native resource via
   `PUT /services/pipelines/{app}/resources/{resource}/filterGroup`. The default
   editor is `(sku = SKU-1) AND (qty = 3 OR qty = 99)` so Test invoke against the
-  bundled HTTP fixture returns **SKU-1** only. Empty columns and other malformed
-  groups fail closed (**400**). If the resource already has a non-local HTTP
-  backend or leftover credentials in the URL, save is **400**. Classic XML
-  Applications are not rewritten.
+  bundled HTTP fixture returns **SKU-1** only. Each predicate's right operand uses
+  the **Value Selector**: `LITERAL` (with `STRING`/`NUMBER`/`BOOLEAN`/`DATE` typed
+  coercion), `PARAM`, `COLUMN`, server-trusted `USER_CONTEXT` (for example `name`,
+  `email`, `roles`), `HEADER`, `COOKIE`, `CMS_ITEM_STATUS` (`TABLE.COLUMN` over
+  `CONTENTSTATUS`/`WORKFLOWAPPS`/`STATES`), or `COLLECTION` with `IN`/`NOT IN`.
+  Request-context values are populated by the server from the authenticated
+  session and the live request — client-supplied context in a request body is
+  overwritten and cannot spoof a binding — and every value reaches SQL as a bound
+  parameter. Empty columns and other malformed groups fail closed (**400**). If
+  the resource already has a non-local HTTP backend or leftover credentials in
+  the URL, save is **400**. Classic XML Applications are not rewritten.
 - **Field mappings** save ordered **document field → backend field** rows on the
   selected native resource via
   `PUT /services/pipelines/{app}/resources/{resource}/mapper`. Each row needs a
@@ -490,6 +497,39 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    **Invoke**. The execute result includes mapped fixture rows that match the
    nested predicate (`SKU-1`) and does **not** invent empty rows.
 
+### Expanded value bindings (Value Selector)
+
+Each predicate row also carries a **Value type** picker for the right operand
+(`#8351`):
+
+| Value type | Right operand | Runtime source |
+| --- | --- | --- |
+| `LITERAL` | Constant text, coerced by **Literal type** (`STRING`, `NUMBER`, `BOOLEAN`, `DATE`) | Authored value, always bound as a parameter |
+| `PARAM` | Request parameter name | Execute body `params` |
+| `COLUMN` | Another backend column | Same row (relational operators only) |
+| `USER_CONTEXT` | Picker: `name`, `user/name`, `email`, `roles`, `roles/rolename`, `admin`, `designer`, `currentCommunity`, `providerType` | Authenticated session (server-trusted) |
+| `HEADER` | HTTP header name (case-insensitive) | Live request headers (credential headers excluded) |
+| `COOKIE` | Cookie name | Live request cookies |
+| `CMS_ITEM_STATUS` | Picker: `CONTENTSTATUS.*`, `WORKFLOWAPPS.WORKFLOWAPPNAME`, `STATES.STATE_NAME` | Status document for the `sys_contentid` in scope (server-trusted) |
+| `COLLECTION` | Comma-separated values (`rightValues`) with operator `IN` or `NOT IN` | One bound parameter per element |
+
+Notes for operators and integrators:
+
+- **Trusted context cannot be spoofed.** The REST adaptor overwrites
+  `userContext`/`headers`/`cookies`/`cmsItemStatus` on every execute and Test
+  invoke from the session and servlet request. Values sent in a request body
+  under those names are discarded.
+- **Typed literals fail closed.** A `NUMBER` literal that does not parse, or a
+  `BOOLEAN` other than `true`/`false`, is rejected instead of being bound as
+  text. `DATE` literals accept ISO-8601 dates/date-times.
+- **`IN`/`NOT IN` need a collection.** `COLLECTION` with any other operator,
+  `IN` against a `COLUMN`, an empty collection, and an unsupported CMS status
+  table are all **400**. A multi-valued request parameter may also feed `IN`
+  (collection/array/comma-separated param value).
+- Classic XML Applications with cookie, CGI-variable, user-context, or
+  content-item-status where-clause values import to the matching executable
+  kinds instead of inventory-only placeholders.
+
 ## Product path — field mappings
 
 1. As **Admin**, open an application detail page and enter a **resource** name
@@ -770,6 +810,10 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-selector-page-tank.spec.js`.
 - Surface-filtered Playwright for nested filter groups save + Test invoke lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-nested-filter-groups.spec.js`.
+- Surface-filtered Playwright for expanded value bindings (`COLLECTION` `IN`,
+  `HEADER` operand, `NUMBER` typed literal) save + reload persistence + Test
+  invoke lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-value-bindings.spec.js`.
 - Surface-filtered Playwright for field mappings save + Test invoke projection lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-mapper-persist.spec.js`.
 - Surface-filtered Playwright for conditional/transformed mappings, the
