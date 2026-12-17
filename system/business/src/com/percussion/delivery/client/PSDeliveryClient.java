@@ -131,10 +131,10 @@ public class PSDeliveryClient implements IPSDeliveryClient
    private int failureCount;  //the number of failures reported.
 
    /**
-    * When {@code true}, transport failures are logged at WARN instead of ERROR.
-    * Set by callers that treat delivery failures as expected degradation (for
-    * example absent DTS comments enrichment in a CMS-only deployment) and
-    * already report the failure themselves; see #8449.
+    * When {@code true}, transport and request-execution failures are logged at
+    * WARN instead of ERROR. Set by callers that treat delivery failures as
+    * expected degradation (for example absent DTS comments enrichment in a
+    * CMS-only deployment) and already report the failure themselves; see #8449.
     */
    private boolean quietTransportFailures;
 

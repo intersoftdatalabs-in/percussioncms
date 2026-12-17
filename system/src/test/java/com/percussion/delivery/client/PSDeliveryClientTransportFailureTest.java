@@ -26,6 +26,14 @@ import com.percussion.delivery.client.IPSDeliveryClient.PSDeliveryClientExceptio
 import com.percussion.delivery.data.PSDeliveryInfo;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -34,9 +42,54 @@ import org.junit.jupiter.api.Test;
  * entity-enclosing (POST/PUT) path — not a second, misleading "Error in trying to set the
  * request body" wrapper with the cause discarded. Callers doing optional enrichment set
  * {@link PSDeliveryClient#setQuietTransportFailures(boolean)} so the client logs at WARN
- * and the caller reports the degradation once.
+ * and the caller reports the degradation once; the default stays ERROR.
  */
 public class PSDeliveryClientTransportFailureTest {
+
+  /** In-memory appender capturing formatted messages per level for log-gating assertions. */
+  static final class CapturingAppender extends AbstractAppender {
+    final List<String> warnings = new CopyOnWriteArrayList<>();
+    final List<String> errors = new CopyOnWriteArrayList<>();
+
+    CapturingAppender() {
+      super(
+          "PSDeliveryClientTransportFailureTestCapture",
+          null,
+          PatternLayout.createDefaultLayout(),
+          true);
+    }
+
+    @Override
+    public void append(LogEvent event) {
+      String formatted = event.getMessage().getFormattedMessage();
+      if (event.getLevel() == Level.WARN) {
+        warnings.add(formatted);
+      } else if (event.getLevel() == Level.ERROR) {
+        errors.add(formatted);
+      }
+    }
+  }
+
+  private interface ThrowingRunnable {
+    void run() throws Exception;
+  }
+
+  private static CapturingAppender captureClientLogs(ThrowingRunnable body) throws Exception {
+    Logger logger = (Logger) LogManager.getLogger(PSDeliveryClient.class);
+    CapturingAppender appender = new CapturingAppender();
+    appender.start();
+    Level previous = logger.getLevel();
+    logger.addAppender(appender);
+    logger.setLevel(Level.DEBUG);
+    try {
+      body.run();
+    } finally {
+      logger.setLevel(previous);
+      logger.removeAppender(appender);
+      appender.stop();
+    }
+    return appender;
+  }
 
   private static int closedLoopbackPort() throws IOException {
     try (ServerSocket socket = new ServerSocket(0)) {
@@ -51,6 +104,23 @@ public class PSDeliveryClientTransportFailureTest {
     return info;
   }
 
+  private static PSDeliveryClient client(boolean quiet) {
+    PSDeliveryClient client = new PSDeliveryClient(0, 2000, 2000);
+    client.setQuietTransportFailures(quiet);
+    // Bypass the Spring proxy-config locator (no application context in unit tests);
+    // an empty config means "no proxy", the production default shape.
+    client.setProxyConfig(new com.percussion.proxyconfig.data.PSProxyConfig());
+    return client;
+  }
+
+  private static PSDeliveryActionOptions postOptions() throws IOException {
+    return new PSDeliveryActionOptions(
+        unreachableInfo(),
+        "/perc-comments-services/comment/pageswithcomments/Site",
+        HttpMethodType.POST,
+        true);
+  }
+
   @Test
   public void quietTransportFailuresDefaultsToFalseAndRoundTrips() {
     PSDeliveryClient client = new PSDeliveryClient();
@@ -63,18 +133,9 @@ public class PSDeliveryClientTransportFailureTest {
 
   @Test
   public void postToUnreachableServerSurfacesTransportExceptionNotBodyWrapper()
-      throws IOException {
-    PSDeliveryClient client = new PSDeliveryClient(0, 2000, 2000);
-    client.setQuietTransportFailures(true);
-    // Bypass the Spring proxy-config locator (no application context in unit tests);
-    // an empty config means "no proxy", the production default shape.
-    client.setProxyConfig(new com.percussion.proxyconfig.data.PSProxyConfig());
-    PSDeliveryActionOptions options =
-        new PSDeliveryActionOptions(
-            unreachableInfo(),
-            "/perc-comments-services/comment/pageswithcomments/Site",
-            HttpMethodType.POST,
-            true);
+      throws Exception {
+    PSDeliveryClient client = client(true);
+    PSDeliveryActionOptions options = postOptions();
 
     PSDeliveryClientException ex =
         assertThrows(
@@ -90,4 +151,43 @@ public class PSDeliveryClientTransportFailureTest {
         ex.getMessage().contains("Error in trying to set the request body"),
         "transport failure must not be re-wrapped as a request-body error: " + ex.getMessage());
   }
+
+  @Test
+  public void quietModeLogsTransportFailureAtWarnWithNoErrors() throws Exception {
+    PSDeliveryClient client = client(true);
+    PSDeliveryActionOptions options = postOptions();
+
+    CapturingAppender captured =
+        captureClientLogs(
+            () ->
+                assertThrows(
+                    PSDeliveryClientException.class,
+                    () -> client.getJsonObject(options, "{}")));
+
+    assertTrue(
+        captured.warnings.stream().anyMatch(m -> m.contains("Fatal transport error")),
+        "quiet mode must log the transport failure at WARN, got warnings=" + captured.warnings);
+    assertTrue(
+        captured.errors.isEmpty(),
+        "quiet mode must not log ERRORs for a caller-handled transport failure, got: "
+            + captured.errors);
+  }
+
+  @Test
+  public void loudModeLogsTransportFailureAtError() throws Exception {
+    PSDeliveryClient client = client(false);
+    PSDeliveryActionOptions options = postOptions();
+
+    CapturingAppender captured =
+        captureClientLogs(
+            () ->
+                assertThrows(
+                    PSDeliveryClientException.class,
+                    () -> client.getJsonObject(options, "{}")));
+
+    assertTrue(
+        captured.errors.stream().anyMatch(m -> m.contains("Fatal transport error")),
+        "default mode must keep the loud ERROR, got errors=" + captured.errors);
+  }
+
 }

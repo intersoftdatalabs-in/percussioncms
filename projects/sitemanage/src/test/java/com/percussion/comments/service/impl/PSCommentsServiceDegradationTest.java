@@ -19,12 +19,16 @@ package com.percussion.comments.service.impl;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+import com.percussion.comments.data.PSComment;
 import com.percussion.comments.data.PSCommentsSummary;
+import com.percussion.delivery.client.PSDeliveryClient;
 import com.percussion.delivery.data.PSDeliveryInfo;
 import com.percussion.delivery.service.IPSDeliveryInfoService;
 import com.percussion.pagemanagement.service.IPSPageService;
+import com.percussion.proxyconfig.service.PSProxyConfigServiceLocator;
 import com.percussion.pubserver.IPSPubServerService;
 import com.percussion.share.dao.IPSFolderHelper;
 import com.percussion.sitemanage.dao.IPSiteDao;
@@ -32,18 +36,52 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
 
 /**
  * CMS-only degradation for comment-count enrichment (#8449): when the comments delivery
- * server is configured but unreachable (no DTS running), {@code getCommentCountsForSite}
- * must return an empty list instead of propagating the transport failure, so the
- * blog-posts listing can render zero counts.
+ * server is configured but unreachable (no DTS running), the read paths must return empty
+ * results and {@link PSDeliveryClient} must not log {@code ERROR} transport failures
+ * (quiet mode; the service itself WARNs). The proxy-config locator is stubbed to {@code
+ * null} so the request actually reaches the closed loopback port instead of dying on an
+ * absent Spring application context.
  */
 class PSCommentsServiceDegradationTest {
+
+  /** In-memory appender capturing formatted messages per level for log-gating assertions. */
+  static final class CapturingAppender extends AbstractAppender {
+    final List<String> warnings = new CopyOnWriteArrayList<>();
+    final List<String> errors = new CopyOnWriteArrayList<>();
+
+    CapturingAppender() {
+      super(
+          "PSCommentsServiceDegradationTestCapture",
+          null,
+          PatternLayout.createDefaultLayout(),
+          true);
+    }
+
+    @Override
+    public void append(LogEvent event) {
+      String formatted = event.getMessage().getFormattedMessage();
+      if (event.getLevel() == Level.WARN) {
+        warnings.add(formatted);
+      } else if (event.getLevel() == Level.ERROR) {
+        errors.add(formatted);
+      }
+    }
+  }
 
   @Mock private IPSDeliveryInfoService deliveryService;
   @Mock private IPSPageService pageService;
@@ -70,18 +108,75 @@ class PSCommentsServiceDegradationTest {
     return "http://127.0.0.1:" + port;
   }
 
-  @Test
-  void getCommentCountsForSite_unreachableCommentsServerReturnsEmpty() throws Exception {
+  private PSDeliveryInfo stubUnreachableCommentsServer() throws Exception {
     String url = unreachableUrl();
     PSDeliveryInfo info = new PSDeliveryInfo(url);
     info.setAdminUrl(url);
     when(pubServerService.getDefaultAdminURL("Site")).thenReturn(url);
     when(deliveryService.findByService(eq(PSDeliveryInfo.SERVICE_COMMENTS), eq(null), eq(url)))
         .thenReturn(info);
+    return info;
+  }
 
-    List<PSCommentsSummary> result = service.getCommentCountsForSite("Site");
+  private interface ThrowingRunnable {
+    void run() throws Exception;
+  }
 
-    assertNotNull(result);
-    assertTrue(result.isEmpty(), "unreachable comments server must degrade to empty counts");
+  /** Captures {@link PSDeliveryClient} log events while stubbing the proxy locator to null. */
+  private CapturingAppender captureDeliveryClientLogs(ThrowingRunnable body) throws Exception {
+    Logger logger = (Logger) LogManager.getLogger(PSDeliveryClient.class);
+    CapturingAppender appender = new CapturingAppender();
+    appender.start();
+    Level previous = logger.getLevel();
+    logger.addAppender(appender);
+    logger.setLevel(Level.DEBUG);
+    try (MockedStatic<PSProxyConfigServiceLocator> locator =
+        mockStatic(PSProxyConfigServiceLocator.class)) {
+      locator.when(PSProxyConfigServiceLocator::getProxyConfigService).thenReturn(null);
+      try {
+        body.run();
+      } finally {
+        logger.setLevel(previous);
+        logger.removeAppender(appender);
+        appender.stop();
+      }
+    }
+    return appender;
+  }
+
+  @Test
+  void getCommentCountsForSite_unreachableCommentsServerReturnsEmptyWithoutClientErrors()
+      throws Exception {
+    stubUnreachableCommentsServer();
+    List<PSCommentsSummary> resultHolder[] = new List[1];
+
+    CapturingAppender captured =
+        captureDeliveryClientLogs(() -> resultHolder[0] = service.getCommentCountsForSite("Site"));
+
+    assertNotNull(resultHolder[0]);
+    assertTrue(resultHolder[0].isEmpty(), "unreachable comments server must degrade to empty counts");
+    assertTrue(
+        captured.errors.isEmpty(),
+        "quiet transport failures must not log ERRORs, got: " + captured.errors);
+    assertTrue(
+        captured.warnings.stream().anyMatch(m -> m.contains("Fatal transport error")),
+        "expected WARN transport failure, got warnings=" + captured.warnings);
+  }
+
+  @Test
+  void getCommentsOnPage_unreachableCommentsServerReturnsEmptyWithoutClientErrors()
+      throws Exception {
+    stubUnreachableCommentsServer();
+    List<PSComment> resultHolder[] = new List[1];
+
+    CapturingAppender captured =
+        captureDeliveryClientLogs(
+            () -> resultHolder[0] = service.getCommentsOnPage("Site", "post.html", null, null));
+
+    assertNotNull(resultHolder[0]);
+    assertTrue(resultHolder[0].isEmpty(), "unreachable comments server must degrade to empty list");
+    assertTrue(
+        captured.errors.isEmpty(),
+        "quiet transport failures must not log ERRORs, got: " + captured.errors);
   }
 }
