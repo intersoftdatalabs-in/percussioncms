@@ -4168,6 +4168,10 @@ export function EditorHost({
     setSaveErrorKey(null);
     setSaveErrorDetail("");
     setSaving(true);
+    // A retry owns validation from here (#8373): drop a queued focus pass
+    // restored from stale error anchors so a clean retry never steals focus
+    // from the field the author is editing.
+    focusInvalidRef.current = null;
     // Same save-owns-validation contract as handleSave (#7960).
     cancelPendingAsyncValidation();
     const validationFailure = firstSaveValidationFailure();
@@ -4306,6 +4310,10 @@ export function EditorHost({
     setSaveErrorDetail("");
     setSaveReloadErrorKey(null);
     setSaveReloadErrorDetail("");
+    // A save owns validation from here (#8373): a focus pass queued while
+    // restored error anchors were loading must not fire after a clean save
+    // and pull focus off the field the author is working in.
+    focusInvalidRef.current = null;
     // A save owns validation from here: drop pending async checks so a late
     // response cannot clobber the save-time errors below (#7960).
     cancelPendingAsyncValidation();

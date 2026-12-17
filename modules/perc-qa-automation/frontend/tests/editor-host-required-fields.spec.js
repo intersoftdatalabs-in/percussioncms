@@ -75,7 +75,7 @@ const TYPE = {
   },
 };
 
-async function stubEditorApis(page, { onPut, putStatus, putBody } = {}) {
+async function stubEditorApis(page, { onPut, putStatus, putBody, loadedFields } = {}) {
   await page.route("**/services/itemmanagement/workflow/checkOut/**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
   );
@@ -143,7 +143,9 @@ async function stubEditorApis(page, { onPut, putStatus, putBody } = {}) {
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(putStatus === 400 ? FILLED_FIELDS : FIELDS),
+      body: JSON.stringify(
+        loadedFields ?? (putStatus === 400 ? FILLED_FIELDS : FIELDS),
+      ),
     });
   });
 }
@@ -261,6 +263,60 @@ test.describe("React Content Editor required field save errors", () => {
       });
       await expect(page.locator(`[data-testid="${TEST_IDS.saved}"]`)).toBeVisible();
       await expect(title).toBeFocused();
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "a clean save keeps focus off restored error anchors (#8373)",
+    { tag: ["@explorer-content-editor", "@editor", "@validation"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          pageErrors.push(msg.text());
+        }
+      });
+      await page.addInitScript(() => {
+        try {
+          sessionStorage.setItem(
+            "perc-editor-fielderrors-42",
+            JSON.stringify({
+              version: 1,
+              contentId: "42",
+              savedAt: "2026-01-01T00:00:00.000Z",
+              errors: { displaytitle: "Display title is required." },
+            }),
+          );
+        } catch {
+          // sessionStorage unavailable on non-origin documents.
+        }
+      });
+      await stubEditorApis(page, {
+        putStatus: 200,
+        putBody: FILLED_FIELDS,
+        loadedFields: FILLED_FIELDS,
+      });
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.form}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator(`[data-testid="${TEST_IDS.fieldSysTitle}"]`);
+      await title.focus();
+      await page.locator(`[data-testid="${TEST_IDS.form}"]`).evaluate((form) => {
+        form.requestSubmit();
+      });
+      await expect(page.locator(`[data-testid="${TEST_IDS.saved}"]`)).toBeVisible();
+      await expect(title).toBeFocused();
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.fieldErrorDisplayTitle}"]`),
+      ).toHaveCount(0);
+      await expect
+        .poll(() =>
+          page.evaluate(() => sessionStorage.getItem("perc-editor-fielderrors-42")),
+        )
+        .toBeNull();
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );

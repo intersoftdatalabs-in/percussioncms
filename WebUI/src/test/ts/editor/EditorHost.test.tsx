@@ -30,6 +30,24 @@ import {
   visibleEditorRevision,
   type ItemEditorFields,
 } from "../../../main/ts/editor/itemFieldsApi";
+import {
+  browserFieldErrorAnchorStorage,
+  editorFieldErrorAnchorsKey,
+  writePersistedEditorFieldErrors,
+} from "../../../main/ts/editor/editorFieldErrors";
+
+// Each test owns a fresh browser state (#8373): persisted per-field error
+// anchors and autosave drafts from one test must never leak into the next
+// (a restored anchor can queue a focus pass that races the test's own focus).
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+afterEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
 
 const fields: ItemEditorFields = {
   contentId: "42",
@@ -12177,6 +12195,44 @@ describe("EditorHost required field save errors (#4541)", () => {
     });
     expect(document.activeElement).toBe(title);
     expect(saveFields).toHaveBeenCalled();
+  });
+
+  it("keeps focus off restored error anchors after a clean save (#8373)", async () => {
+    writePersistedEditorFieldErrors(browserFieldErrorAnchorStorage(), "42", {
+      displaytitle: "Display title is required.",
+    });
+    const saveFields = vi.fn().mockImplementation(async (_id: string, body: ItemEditorFields) => body);
+    render(
+      <MemoryRouter initialEntries={["/editor?contentId=42&mode=edit"]}>
+        <Routes>
+          <Route
+            path="/editor"
+            element={
+              <EditorHost
+                checkout={vi.fn().mockResolvedValue(undefined)}
+                loadFields={vi.fn().mockResolvedValue(fields)}
+                saveFields={saveFields}
+                loadType={async () => requiredType}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-form")).toBeTruthy();
+    });
+    const title = screen.getByTestId("editor-field-sys_title");
+    title.focus();
+    fireEvent.submit(screen.getByTestId("editor-form"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-saved")).toBeTruthy();
+    });
+    expect(document.activeElement).toBe(title);
+    expect(screen.queryByTestId("editor-field-error-displaytitle")).toBeNull();
+    expect(
+      sessionStorage.getItem(editorFieldErrorAnchorsKey("42")),
+    ).toBeNull();
   });
 
   it("blocks check-in when a required field is empty", async () => {
