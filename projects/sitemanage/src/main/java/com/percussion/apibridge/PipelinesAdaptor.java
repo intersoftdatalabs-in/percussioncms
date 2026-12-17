@@ -686,10 +686,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (resolved == null) {
       return null;
     }
-    String effectiveSchema =
-        resolved.getSchema() != null
-            ? resolved.getSchema()
-            : schema != null && !schema.isBlank() ? schema : null;
+    String effectiveSchema = firstNonBlank(resolved.getSchema(), schema);
     String canonicalName = resolved.getName();
     List<DatabaseExplorerColumn> cols =
         DatabaseExplorerAdaptor.listColumnsFromMeta(
@@ -697,66 +694,93 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (cols == null) {
       return null;
     }
-    List<String> columns = new ArrayList<>();
-    for (DatabaseExplorerColumn c : cols) {
-      if (c != null && StringUtils.isNotBlank(c.getName())) {
-        columns.add(c.getName().trim());
-      }
-    }
-    List<List<String>> uniqueKeys = new ArrayList<>();
+    List<String> columns = columnNames(cols);
     DatabaseMetaData meta = conn.getMetaData();
-    try {
-      List<String> pk = new ArrayList<>();
-      try (ResultSet rs = meta.getPrimaryKeys(catalogName, effectiveSchema, canonicalName)) {
-        if (rs != null) {
-          TreeMap<Integer, String> ordered = new TreeMap<>();
-          while (rs.next()) {
-            String col = rs.getString("COLUMN_NAME");
-            if (StringUtils.isBlank(col)) {
-              continue;
-            }
-            int seq = rs.getShort("KEY_SEQ");
-            ordered.put(seq, col.trim());
-          }
-          pk.addAll(ordered.values());
-        }
-      }
-      if (!pk.isEmpty()) {
-        uniqueKeys.add(pk);
-      }
-    } catch (SQLException e) {
-      log.debug("Primary-key metadata unavailable for {}: {}", canonicalName, e.toString());
-    }
-    try {
-      Map<String, List<String>> byIndex = new LinkedHashMap<>();
-      try (ResultSet rs =
-          meta.getIndexInfo(catalogName, effectiveSchema, canonicalName, true, false)) {
-        if (rs != null) {
-          while (rs.next()) {
-            String indexName = rs.getString("INDEX_NAME");
-            String col = rs.getString("COLUMN_NAME");
-            if (StringUtils.isBlank(indexName) || StringUtils.isBlank(col)) {
-              continue;
-            }
-            // Skip table statistics rows whose index name is null (already filtered) and
-            // rows the driver flags as not unique.
-            if (!rs.getBoolean("NON_UNIQUE")) {
-              byIndex
-                  .computeIfAbsent(indexName.trim(), k -> new ArrayList<>())
-                  .add(col.trim());
-            }
-          }
-        }
-      }
-      for (List<String> key : byIndex.values()) {
-        if (!key.isEmpty() && !containsCaseInsensitiveKeySet(uniqueKeys, key)) {
-          uniqueKeys.add(key);
-        }
-      }
-    } catch (SQLException e) {
-      log.debug("Unique-index metadata unavailable for {}: {}", canonicalName, e.toString());
+    List<List<String>> uniqueKeys = new ArrayList<>();
+    addUniqueKeyIfPresent(
+        uniqueKeys,
+        readPrimaryKeyColumns(meta, catalogName, effectiveSchema, canonicalName));
+    for (List<String> indexKey :
+        readUniqueIndexColumns(meta, catalogName, effectiveSchema, canonicalName)) {
+      addUniqueKeyIfPresent(uniqueKeys, indexKey);
     }
     return new TableMetadata(columns, uniqueKeys);
+  }
+
+  private static String firstNonBlank(String preferred, String fallback) {
+    if (StringUtils.isNotBlank(preferred)) {
+      return preferred.trim();
+    }
+    return StringUtils.isNotBlank(fallback) ? fallback.trim() : null;
+  }
+
+  private static List<String> columnNames(List<DatabaseExplorerColumn> cols) {
+    List<String> out = new ArrayList<>();
+    for (DatabaseExplorerColumn c : cols) {
+      if (c != null && StringUtils.isNotBlank(c.getName())) {
+        out.add(c.getName().trim());
+      }
+    }
+    return out;
+  }
+
+  private static List<String> readPrimaryKeyColumns(
+      DatabaseMetaData meta, String catalogName, String schema, String table) {
+    Map<Integer, String> ordered = new TreeMap<>();
+    try (ResultSet rs = meta.getPrimaryKeys(catalogName, schema, table)) {
+      while (rs != null && rs.next()) {
+        String col = rs.getString("COLUMN_NAME");
+        if (StringUtils.isNotBlank(col)) {
+          ordered.put((int) rs.getShort("KEY_SEQ"), col.trim());
+        }
+      }
+    } catch (SQLException e) {
+      log.debug("Primary-key metadata unavailable for {}: {}", table, e.toString());
+    }
+    return new ArrayList<>(ordered.values());
+  }
+
+  private static List<List<String>> readUniqueIndexColumns(
+      DatabaseMetaData meta, String catalogName, String schema, String table) {
+    Map<String, List<String>> byIndex = new LinkedHashMap<>();
+    try (ResultSet rs = meta.getIndexInfo(catalogName, schema, table, true, false)) {
+      while (rs != null && rs.next()) {
+        collectUniqueIndexColumn(byIndex, rs);
+      }
+    } catch (SQLException e) {
+      log.debug("Unique-index metadata unavailable for {}: {}", table, e.toString());
+    }
+    List<List<String>> out = new ArrayList<>();
+    for (List<String> key : byIndex.values()) {
+      if (!key.isEmpty()) {
+        out.add(key);
+      }
+    }
+    return out;
+  }
+
+  private static void collectUniqueIndexColumn(
+      Map<String, List<String>> byIndex, ResultSet rs) throws SQLException {
+    String indexName = rs.getString("INDEX_NAME");
+    String col = rs.getString("COLUMN_NAME");
+    if (StringUtils.isBlank(indexName) || StringUtils.isBlank(col)) {
+      return;
+    }
+    // Table-statistics rows have a null index name (already skipped); NON_UNIQUE
+    // rows are plain indexes, not uniqueness constraints.
+    if (rs.getBoolean("NON_UNIQUE")) {
+      return;
+    }
+    byIndex.computeIfAbsent(indexName.trim(), k -> new ArrayList<>()).add(col.trim());
+  }
+
+  private static void addUniqueKeyIfPresent(List<List<String>> keys, List<String> candidate) {
+    if (candidate == null || candidate.isEmpty()) {
+      return;
+    }
+    if (!containsCaseInsensitiveKeySet(keys, candidate)) {
+      keys.add(candidate);
+    }
   }
 
   private static boolean containsCaseInsensitiveKeySet(
@@ -5092,51 +5116,83 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
    * mapper mappings.
    */
   private List<String> deriveBackendColumnsForGuess(PipelineResourceIr resource) {
+    List<String> live = liveTankBackendColumns(resource);
+    if (!live.isEmpty()) {
+      return live;
+    }
+    return existingMappedBackendColumns(resource);
+  }
+
+  /** Qualified {@code alias.COLUMN} columns from live JDBC metadata for a bound SQL tank. */
+  private List<String> liveTankBackendColumns(PipelineResourceIr resource) {
+    BackendTankStageIr tank = resourceTank(resource);
+    if (!hasLiveSqlBinding(tank)) {
+      return new ArrayList<>();
+    }
+    String datasourceId = tank.getDatasourceId().trim();
+    requireAllowListedDatasource(datasourceId);
     List<String> out = new ArrayList<>();
-    if (resource == null || resource.getStages() == null) {
-      return out;
-    }
-    BackendTankStageIr tank = resource.getStages().getBackendTank();
-    String datasourceId =
-        tank != null && tank.getDatasourceId() != null ? tank.getDatasourceId().trim() : "";
-    if (tank != null && tank.isDatasourceAdapter() && !datasourceId.isEmpty()) {
-      requireAllowListedDatasource(datasourceId);
-      List<BackendTableRefIr> tables = tank.getTables() != null ? tank.getTables() : List.of();
-      for (BackendTableRefIr ref : tables) {
-        if (ref == null || StringUtils.isBlank(ref.getTable())) {
-          continue;
-        }
-        String table = ref.getTable().trim();
-        if (!DatabaseExplorerAdaptor.isSafeSqlIdent(table)) {
-          throw new WebApplicationException("Invalid SQL backend table name", 400);
-        }
-        String alias =
-            StringUtils.isNotBlank(ref.getAlias()) ? ref.getAlias().trim() : table;
-        TableMetadata meta = readKeyTableMetadataOrFail(datasourceId, table);
-        for (String col : normalizedNonBlank(meta.columns())) {
-          out.add(alias + "." + col);
-        }
-      }
-    }
-    if (out.isEmpty()) {
-      MapperStageIr mapper = resource.getStages().getMapper();
-      if (mapper != null && mapper.getMappings() != null) {
-        for (MappingEntryIr entry : mapper.getMappings()) {
-          if (entry == null || StringUtils.isBlank(entry.getBackend())) {
-            continue;
-          }
-          String kind = entry.getBackendKind();
-          if (StringUtils.isBlank(kind)
-              || MappingEntryIr.BACKEND_KIND_COLUMN.equalsIgnoreCase(kind.trim())) {
-            String backend = entry.getBackend().trim();
-            if (!out.contains(backend)) {
-              out.add(backend);
-            }
-          }
-        }
-      }
+    for (BackendTableRefIr ref : tankTables(tank)) {
+      addTableBackendColumns(out, datasourceId, ref);
     }
     return out;
+  }
+
+  private static BackendTankStageIr resourceTank(PipelineResourceIr resource) {
+    return resource != null && resource.getStages() != null
+        ? resource.getStages().getBackendTank()
+        : null;
+  }
+
+  private static List<BackendTableRefIr> tankTables(BackendTankStageIr tank) {
+    return tank.getTables() != null ? tank.getTables() : List.of();
+  }
+
+  private void addTableBackendColumns(
+      List<String> out, String datasourceId, BackendTableRefIr ref) {
+    if (ref == null || StringUtils.isBlank(ref.getTable())) {
+      return;
+    }
+    String table = ref.getTable().trim();
+    if (!DatabaseExplorerAdaptor.isSafeSqlIdent(table)) {
+      throw new WebApplicationException("Invalid SQL backend table name", 400);
+    }
+    String alias = StringUtils.isNotBlank(ref.getAlias()) ? ref.getAlias().trim() : table;
+    TableMetadata meta = readKeyTableMetadataOrFail(datasourceId, table);
+    for (String col : normalizedNonBlank(meta.columns())) {
+      out.add(alias + "." + col);
+    }
+  }
+
+  /** Existing mapper COLUMN backends as Guess candidates when no tank metadata is bound. */
+  private static List<String> existingMappedBackendColumns(PipelineResourceIr resource) {
+    MapperStageIr mapper =
+        resource != null && resource.getStages() != null
+            ? resource.getStages().getMapper()
+            : null;
+    if (mapper == null || mapper.getMappings() == null) {
+      return new ArrayList<>();
+    }
+    List<String> out = new ArrayList<>();
+    for (MappingEntryIr entry : mapper.getMappings()) {
+      addExistingMappedBackend(out, entry);
+    }
+    return out;
+  }
+
+  private static void addExistingMappedBackend(List<String> out, MappingEntryIr entry) {
+    if (entry == null || StringUtils.isBlank(entry.getBackend())) {
+      return;
+    }
+    String kind = entry.getBackendKind();
+    if (StringUtils.isNotBlank(kind)
+        && !MappingEntryIr.BACKEND_KIND_COLUMN.equalsIgnoreCase(kind.trim())) {
+      return;
+    }
+    String backend = entry.getBackend().trim();
+    if (!out.contains(backend)) {
+      out.add(backend);
+    }
   }
 
   /**
@@ -5149,57 +5205,70 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     List<PipelineMapperEntry> out = new ArrayList<>();
     Set<String> usedDocFields = new HashSet<>();
     for (String rawBackend : backendColumns) {
-      if (StringUtils.isBlank(rawBackend)) {
-        continue;
-      }
-      String backend = rawBackend.trim();
-      String bareNorm = normalizeGuessName(bareColumnName(backend));
-      String fullNorm = normalizeGuessName(backend);
-      if (bareNorm.isEmpty() && fullNorm.isEmpty()) {
-        continue;
-      }
-      String matched = null;
-      // Prefer full normalized equality (path-like doc field vs qualified backend), then bare.
-      for (String doc : documentFields) {
-        if (StringUtils.isBlank(doc)) {
-          continue;
-        }
-        String trimmedDoc = doc.trim();
-        if (usedDocFields.contains(trimmedDoc.toLowerCase(Locale.ROOT))) {
-          continue;
-        }
-        if (!fullNorm.isEmpty() && fullNorm.equals(normalizeGuessName(trimmedDoc))) {
-          matched = trimmedDoc;
-          break;
-        }
-      }
-      if (matched == null) {
-        for (String doc : documentFields) {
-          if (StringUtils.isBlank(doc)) {
-            continue;
-          }
-          String trimmedDoc = doc.trim();
-          if (usedDocFields.contains(trimmedDoc.toLowerCase(Locale.ROOT))) {
-            continue;
-          }
-          String last = lastDocPathSegment(trimmedDoc);
-          if (!bareNorm.isEmpty() && bareNorm.equals(normalizeGuessName(last))) {
-            matched = trimmedDoc;
-            break;
-          }
-        }
-      }
-      if (matched == null) {
-        continue;
-      }
-      usedDocFields.add(matched.toLowerCase(Locale.ROOT));
-      PipelineMapperEntry row = new PipelineMapperEntry();
-      row.setDocumentField(matched);
-      row.setBackend(backend);
-      row.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
-      out.add(row);
+      addGuessedRow(out, usedDocFields, rawBackend, documentFields);
     }
     return out;
+  }
+
+  private static void addGuessedRow(
+      List<PipelineMapperEntry> out,
+      Set<String> usedDocFields,
+      String rawBackend,
+      List<String> documentFields) {
+    if (StringUtils.isBlank(rawBackend)) {
+      return;
+    }
+    String backend = rawBackend.trim();
+    String fullNorm = normalizeGuessName(backend);
+    String bareNorm = normalizeGuessName(bareColumnName(backend));
+    if (fullNorm.isEmpty() && bareNorm.isEmpty()) {
+      return;
+    }
+    String matched = findGuessMatch(documentFields, usedDocFields, fullNorm, bareNorm);
+    if (matched == null) {
+      return;
+    }
+    usedDocFields.add(matched.toLowerCase(Locale.ROOT));
+    PipelineMapperEntry row = new PipelineMapperEntry();
+    row.setDocumentField(matched);
+    row.setBackend(backend);
+    row.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    out.add(row);
+  }
+
+  /** Prefer full normalized equality, then the document field's last path segment. */
+  private static String findGuessMatch(
+      List<String> documentFields, Set<String> usedDocFields, String fullNorm, String bareNorm) {
+    for (String doc : documentFields) {
+      if (matchesFullGuess(doc, usedDocFields, fullNorm)) {
+        return doc.trim();
+      }
+    }
+    for (String doc : documentFields) {
+      if (matchesBareGuess(doc, usedDocFields, bareNorm)) {
+        return doc.trim();
+      }
+    }
+    return null;
+  }
+
+  private static boolean isGuessCandidate(String doc, Set<String> usedDocFields) {
+    if (StringUtils.isBlank(doc)) {
+      return false;
+    }
+    return !usedDocFields.contains(doc.trim().toLowerCase(Locale.ROOT));
+  }
+
+  private static boolean matchesFullGuess(String doc, Set<String> used, String fullNorm) {
+    return !fullNorm.isEmpty()
+        && isGuessCandidate(doc, used)
+        && fullNorm.equals(normalizeGuessName(doc));
+  }
+
+  private static boolean matchesBareGuess(String doc, Set<String> used, String bareNorm) {
+    return !bareNorm.isEmpty()
+        && isGuessCandidate(doc, used)
+        && bareNorm.equals(normalizeGuessName(lastDocPathSegment(doc)));
   }
 
   /** Lowercase alphanumeric-only name token used for Guess comparison. */
@@ -5270,22 +5339,39 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (keys == null || keys.isEmpty()) {
       return;
     }
-    BackendTankStageIr tank =
-        resource != null && resource.getStages() != null
-            ? resource.getStages().getBackendTank()
-            : null;
-    String datasourceId =
-        tank != null && tank.getDatasourceId() != null ? tank.getDatasourceId().trim() : "";
-    if (tank == null || !tank.isDatasourceAdapter() || datasourceId.isEmpty()) {
+    BackendTankStageIr tank = resourceTank(resource);
+    if (!hasLiveSqlBinding(tank)) {
       return;
     }
+    String datasourceId = tank.getDatasourceId().trim();
     requireAllowListedDatasource(datasourceId);
-    List<BackendTableRefIr> tables = tank.getTables() != null ? tank.getTables() : List.of();
+    List<BackendTableRefIr> tables = tankTables(tank);
     if (tables.isEmpty()) {
       throw new WebApplicationException(
           "Updater keyColumns require a SQL backend table for unique-index validation", 400);
     }
+    validateKeyGroups(keys, tables, datasourceId);
+  }
+
+  private static boolean hasLiveSqlBinding(BackendTankStageIr tank) {
+    if (tank == null || !tank.isDatasourceAdapter()) {
+      return false;
+    }
+    return tank.getDatasourceId() != null && !tank.getDatasourceId().trim().isEmpty();
+  }
+
+  private void validateKeyGroups(
+      List<String> keys, List<BackendTableRefIr> tables, String datasourceId) {
     Map<String, BackendTableRefIr> refByAlias = new LinkedHashMap<>();
+    Map<String, List<String>> keysByAlias = groupKeysByAlias(keys, tables, refByAlias);
+    for (Map.Entry<String, List<String>> group : keysByAlias.entrySet()) {
+      validateKeyGroup(
+          group.getValue(), refByAlias.get(group.getKey()), datasourceId);
+    }
+  }
+
+  private static Map<String, List<String>> groupKeysByAlias(
+      List<String> keys, List<BackendTableRefIr> tables, Map<String, BackendTableRefIr> refByAlias) {
     Map<String, List<String>> keysByAlias = new LinkedHashMap<>();
     for (String rawKey : keys) {
       String entry = rawKey.trim();
@@ -5297,65 +5383,75 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       refByAlias.putIfAbsent(alias, ref);
       keysByAlias.computeIfAbsent(alias, k -> new ArrayList<>()).add(bare);
     }
-    for (Map.Entry<String, List<String>> group : keysByAlias.entrySet()) {
-      String alias = group.getKey();
-      BackendTableRefIr ref = refByAlias.get(alias);
-      String table = ref.getTable() != null ? ref.getTable().trim() : "";
-      if (!DatabaseExplorerAdaptor.isSafeSqlIdent(table)) {
-        throw new WebApplicationException(
-            "Invalid SQL backend table name for unique-index validation", 400);
-      }
-      TableMetadata meta = readKeyTableMetadataOrFail(datasourceId, table);
-      Set<String> columnUniverse = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-      for (String col : normalizedNonBlank(meta.columns())) {
-        columnUniverse.add(bareColumnName(col));
-      }
-      List<String> unknown = new ArrayList<>();
-      for (String key : group.getValue()) {
-        if (!columnUniverse.contains(bareColumnName(key))) {
-          unknown.add(key);
-        }
-      }
-      if (!unknown.isEmpty()) {
-        throw new WebApplicationException(
-            "Updater keyColumns do not exist in table " + table + ": "
-                + String.join(", ", unknown),
-            400);
-      }
-      Set<String> keySet = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-      for (String key : group.getValue()) {
-        keySet.add(bareColumnName(key));
-      }
-      boolean covered = false;
-      List<String> available = new ArrayList<>();
-      for (List<String> uniqueKey : meta.uniqueKeys()) {
-        if (uniqueKey == null || uniqueKey.isEmpty()) {
-          continue;
-        }
-        available.add(String.join(", ", uniqueKey));
-        Set<String> uniqueSet = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        for (String col : uniqueKey) {
-          if (StringUtils.isNotBlank(col)) {
-            uniqueSet.add(bareColumnName(col));
-          }
-        }
-        if (!uniqueSet.isEmpty() && keySet.containsAll(uniqueSet)) {
-          covered = true;
-          break;
-        }
-      }
-      if (!covered) {
-        String hint =
-            available.isEmpty()
-                ? " (no primary key or unique index found)"
-                : " (unique keys: " + String.join("; ", available) + ")";
-        throw new WebApplicationException(
-            "Updater keyColumns are not covered by a primary key or unique index on table "
-                + table
-                + hint,
-            400);
+    return keysByAlias;
+  }
+
+  private void validateKeyGroup(
+      List<String> keys, BackendTableRefIr ref, String datasourceId) {
+    String table = ref.getTable() != null ? ref.getTable().trim() : "";
+    if (!DatabaseExplorerAdaptor.isSafeSqlIdent(table)) {
+      throw new WebApplicationException(
+          "Invalid SQL backend table name for unique-index validation", 400);
+    }
+    TableMetadata meta = readKeyTableMetadataOrFail(datasourceId, table);
+    requireKeysExistInTable(table, keys, meta.columns());
+    requireKeysCoverUniqueIndex(table, keys, meta.uniqueKeys());
+  }
+
+  private static void requireKeysExistInTable(
+      String table, List<String> keys, List<String> columns) {
+    Set<String> universe = upperBareSet(columns);
+    List<String> unknown = new ArrayList<>();
+    for (String key : keys) {
+      if (!universe.contains(bareColumnName(key))) {
+        unknown.add(key);
       }
     }
+    if (!unknown.isEmpty()) {
+      throw new WebApplicationException(
+          "Updater keyColumns do not exist in table "
+              + table
+              + ": "
+              + String.join(", ", unknown),
+          400);
+    }
+  }
+
+  private static Set<String> upperBareSet(List<String> names) {
+    Set<String> out = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    for (String name : normalizedNonBlank(names)) {
+      out.add(bareColumnName(name));
+    }
+    return out;
+  }
+
+  private static void requireKeysCoverUniqueIndex(
+      String table, List<String> keys, List<List<String>> uniqueKeys) {
+    Set<String> keySet = upperBareSet(keys);
+    List<String> available = new ArrayList<>();
+    for (List<String> uniqueKey : uniqueKeys) {
+      if (uniqueKey == null || uniqueKey.isEmpty()) {
+        continue;
+      }
+      available.add(String.join(", ", uniqueKey));
+      if (coversUniqueKey(keySet, uniqueKey)) {
+        return;
+      }
+    }
+    String hint =
+        available.isEmpty()
+            ? " (no primary key or unique index found)"
+            : " (unique keys: " + String.join("; ", available) + ")";
+    throw new WebApplicationException(
+        "Updater keyColumns are not covered by a primary key or unique index on table "
+            + table
+            + hint,
+        400);
+  }
+
+  private static boolean coversUniqueKey(Set<String> keySet, List<String> uniqueKey) {
+    Set<String> uniqueSet = upperBareSet(uniqueKey);
+    return !uniqueSet.isEmpty() && keySet.containsAll(uniqueSet);
   }
 
   /** Resolve which backend table a key column belongs to (single-table or qualified multi). */

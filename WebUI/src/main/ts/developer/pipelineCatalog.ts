@@ -182,6 +182,54 @@ function uniqueSqlTableNames(tableNames: string[]): string[] {
   return out;
 }
 
+function splitTableKey(tableKey: string): string[] {
+  if (!tableKey) return [];
+  return tableKey
+    .split("|")
+    .filter((name) => name.length > 0 && isSafeDatabaseExplorerIdent(name));
+}
+
+function schemasByTableName(
+  tables: DatabaseExplorerTable[],
+): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const table of tables || []) {
+    out[table.name] = table.schema;
+  }
+  return out;
+}
+
+async function loadTableColumns(
+  datasourceId: string,
+  tableName: string,
+  schema: string | undefined,
+): Promise<DatabaseExplorerColumn[]> {
+  try {
+    return await listDatabaseExplorerColumns(datasourceId, tableName, schema);
+  } catch {
+    return [];
+  }
+}
+
+async function loadColumnsForTables(
+  datasourceId: string,
+  names: string[],
+  tables: DatabaseExplorerTable[],
+): Promise<Record<string, DatabaseExplorerColumn[]>> {
+  const schemas = schemasByTableName(tables);
+  const pairs = await Promise.all(
+    names.map(
+      async (name) =>
+        [name, await loadTableColumns(datasourceId, name, schemas[name])] as const,
+    ),
+  );
+  const out: Record<string, DatabaseExplorerColumn[]> = {};
+  for (const [name, cols] of pairs) {
+    out[name] = cols;
+  }
+  return out;
+}
+
 export interface PipelineCatalogState {
   datasources: DatabaseExplorerDatasource[];
   tables: DatabaseExplorerTable[];
@@ -213,55 +261,61 @@ export function usePipelineCatalog(params: {
   const [schemaFiles, setSchemaFiles] = useState<CatalogPickerOption[]>([]);
   const [error, setError] = useState(false);
   const [reloadSeq, setReloadSeq] = useState(0);
+  const appKey = (appName || "").trim();
+  const dsKey = (datasourceId || "").trim();
   const tableKey = uniqueSqlTableNames(tableNames).join("|");
 
   useEffect(() => {
     if (!enabled) {
       setDatasources([]);
-      setSchemaFiles([]);
       return;
     }
     let cancelled = false;
     listDatabaseExplorerDatasources()
       .then((list) => {
-        if (cancelled) return;
-        setDatasources(list);
-        setError(false);
+        if (!cancelled) {
+          setDatasources(list);
+          setError(false);
+        }
       })
       .catch(() => {
-        if (cancelled) return;
-        setDatasources([]);
-        setError(true);
+        if (!cancelled) {
+          setDatasources([]);
+          setError(true);
+        }
       });
-    const app = (appName || "").trim();
-    if (app) {
-      listApplicationFiles(app)
-        .then((files) => {
-          if (cancelled) return;
-          setSchemaFiles(schemaFilePickerOptions(files));
-        })
-        .catch(() => {
-          if (!cancelled) setSchemaFiles([]);
-        });
-    } else {
-      setSchemaFiles([]);
-    }
     return () => {
       cancelled = true;
     };
-  }, [enabled, appName, reloadSeq]);
+  }, [enabled, reloadSeq]);
 
   useEffect(() => {
-    const ds = (datasourceId || "").trim();
-    if (!enabled || !ds || !isSafeDatabaseExplorerId(ds)) {
+    if (!enabled || !appKey) {
+      setSchemaFiles([]);
+      return;
+    }
+    let cancelled = false;
+    listApplicationFiles(appKey)
+      .then((files) => {
+        if (!cancelled) setSchemaFiles(schemaFilePickerOptions(files));
+      })
+      .catch(() => {
+        if (!cancelled) setSchemaFiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, appKey, reloadSeq]);
+
+  useEffect(() => {
+    if (!enabled || !isSafeDatabaseExplorerId(dsKey)) {
       setTables([]);
       return;
     }
     let cancelled = false;
-    listDatabaseExplorerTables(ds)
+    listDatabaseExplorerTables(dsKey)
       .then((list) => {
-        if (cancelled) return;
-        setTables(list);
+        if (!cancelled) setTables(list);
       })
       .catch(() => {
         if (!cancelled) setTables([]);
@@ -269,45 +323,22 @@ export function usePipelineCatalog(params: {
     return () => {
       cancelled = true;
     };
-  }, [enabled, datasourceId, reloadSeq]);
+  }, [enabled, dsKey, reloadSeq]);
 
   useEffect(() => {
-    const ds = (datasourceId || "").trim();
-    const names = uniqueSqlTableNames(tableNames).filter((name) =>
-      isSafeDatabaseExplorerIdent(name),
-    );
-    if (!enabled || !ds || !isSafeDatabaseExplorerId(ds) || names.length === 0) {
+    const names = splitTableKey(tableKey);
+    if (!enabled || !isSafeDatabaseExplorerId(dsKey) || names.length === 0) {
       setColumnsByTable({});
       return;
     }
     let cancelled = false;
-    const schemas: Record<string, string | undefined> = {};
-    for (const t of tables) {
-      schemas[t.name] = t.schema;
-    }
-    Promise.all(
-      names.map(async (name): Promise<readonly [string, DatabaseExplorerColumn[]]> => {
-        try {
-          const cols = await listDatabaseExplorerColumns(ds, name, schemas[name]);
-          return [name, cols] as const;
-        } catch {
-          return [name, []] as const;
-        }
-      }),
-    ).then((pairs) => {
-      if (cancelled) return;
-      const next: Record<string, DatabaseExplorerColumn[]> = {};
-      for (const [name, cols] of pairs) {
-        next[name] = cols;
-      }
-      setColumnsByTable(next);
+    loadColumnsForTables(dsKey, names, tables).then((next) => {
+      if (!cancelled) setColumnsByTable(next);
     });
     return () => {
       cancelled = true;
     };
-    // tableKey captures the stable table list; tableNames rebuild each render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, datasourceId, tableKey, tables, reloadSeq]);
+  }, [enabled, dsKey, tableKey, tables, reloadSeq]);
 
   const reload = useCallback(() => setReloadSeq((n) => n + 1), []);
 
@@ -323,7 +354,7 @@ export function useDatasourceTables(
   const [error, setError] = useState(false);
   const ds = (datasourceId || "").trim();
   useEffect(() => {
-    if (!enabled || !ds || !isSafeDatabaseExplorerId(ds)) {
+    if (!enabled || !isSafeDatabaseExplorerId(ds)) {
       setTables([]);
       setError(false);
       return;
@@ -331,14 +362,16 @@ export function useDatasourceTables(
     let cancelled = false;
     listDatabaseExplorerTables(ds)
       .then((list) => {
-        if (cancelled) return;
-        setTables(list);
-        setError(false);
+        if (!cancelled) {
+          setTables(list);
+          setError(false);
+        }
       })
       .catch(() => {
-        if (cancelled) return;
-        setTables([]);
-        setError(true);
+        if (!cancelled) {
+          setTables([]);
+          setError(true);
+        }
       });
     return () => {
       cancelled = true;

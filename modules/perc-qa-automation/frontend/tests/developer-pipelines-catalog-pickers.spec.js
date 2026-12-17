@@ -87,16 +87,13 @@ function assertConsoleClean(pageErrors, consoleErrors) {
 function unwrapNamedList(payload, names) {
   if (payload == null) return [];
   if (Array.isArray(payload)) return payload;
-  if (typeof payload === "object") {
-    for (const name of names) {
-      const raw = payload[name];
-      if (raw == null) continue;
-      if (Array.isArray(raw)) return raw;
-      if (typeof raw === "object") return [raw];
-    }
-    if (typeof payload.name === "string") return [payload];
+  if (typeof payload !== "object") return [];
+  for (const name of names) {
+    const raw = payload[name];
+    if (Array.isArray(raw)) return raw;
+    if (raw && typeof raw === "object") return [raw];
   }
-  return [];
+  return typeof payload.name === "string" ? [payload] : [];
 }
 
 async function adminJson(request, url) {
