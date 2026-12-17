@@ -90,7 +90,6 @@ import com.percussion.webservices.PSWebserviceUtils;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import com.percussion.webservices.content.IPSContentWs;
 import com.percussion.webservices.publishing.IPSPublishingWs;
-import jakarta.ws.rs.WebApplicationException;
 import java.io.IOException;
 import java.util.*;
 import java.util.Map.Entry;
@@ -897,8 +896,17 @@ public class PSSiteSectionService implements IPSSiteSectionService {
       for (PSCommentsSummary sum : sums) {
         commentsMap.put(sum.getPath(), sum);
       }
-    } catch (WebApplicationException e) {
-      log.warn("Failed to find comments information for site '{}'.", siteName);
+    } catch (RuntimeException e) {
+      // Comment counts are optional enrichment for the blog-posts listing: a
+      // missing/unreachable comments delivery server (CMS-only deployment, no
+      // DTS configured for the site) must degrade to zero counts, never fail
+      // the listing (#8449). PSCommentsService throws RuntimeException when
+      // no comments service is configured and WebApplicationException when
+      // the site's admin URL cannot be resolved.
+      log.warn(
+          "Failed to find comments information for site '{}'. Error: {}",
+          siteName,
+          PSExceptionUtils.getMessageForLog(e));
     }
 
     return commentsMap;

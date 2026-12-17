@@ -452,6 +452,66 @@ class PSSiteSectionServiceBlogTest {
     verify(navService, never()).setNavonProperties(any(), any());
   }
 
+  /**
+   * #8449: comment counts are optional enrichment for the blog-posts listing. When the
+   * comments delivery lookup fails — RuntimeException when no comments service is
+   * configured for the site, or WebApplicationException when the site admin URL cannot
+   * be resolved — getSiteCommentCounts must degrade to an empty map (zero counts)
+   * instead of failing the listing in a CMS-only deployment.
+   */
+  @SuppressWarnings("unchecked")
+  private Map<String, com.percussion.comments.data.PSCommentsSummary> invokeGetSiteCommentCounts(
+      String siteName) throws Exception {
+    java.lang.reflect.Method method =
+        PSSiteSectionService.class.getDeclaredMethod("getSiteCommentCounts", String.class);
+    method.setAccessible(true);
+    try {
+      return (Map<String, com.percussion.comments.data.PSCommentsSummary>)
+          method.invoke(service, siteName);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      throw (Exception) e.getCause();
+    }
+  }
+
+  @Test
+  void getSiteCommentCounts_runtimeFailureDegradesToEmpty() throws Exception {
+    when(commentsService.getCommentCountsForSite("Site"))
+        .thenThrow(new RuntimeException("Cannot find service of: perc-comments-services"));
+
+    Map<String, com.percussion.comments.data.PSCommentsSummary> result =
+        invokeGetSiteCommentCounts("Site");
+
+    assertNotNull(result);
+    assertTrue(result.isEmpty());
+  }
+
+  @Test
+  void getSiteCommentCounts_webApplicationFailureDegradesToEmpty() throws Exception {
+    when(commentsService.getCommentCountsForSite("Site"))
+        .thenThrow(new jakarta.ws.rs.WebApplicationException("no admin url"));
+
+    Map<String, com.percussion.comments.data.PSCommentsSummary> result =
+        invokeGetSiteCommentCounts("Site");
+
+    assertNotNull(result);
+    assertTrue(result.isEmpty());
+  }
+
+  @Test
+  void getSiteCommentCounts_returnsCountsWhenServiceResponds() throws Exception {
+    com.percussion.comments.data.PSCommentsSummary summary =
+        new com.percussion.comments.data.PSCommentsSummary();
+    summary.setPath("/Sites/Site/post.html");
+    summary.setCommentCount(3);
+    when(commentsService.getCommentCountsForSite("Site")).thenReturn(List.of(summary));
+
+    Map<String, com.percussion.comments.data.PSCommentsSummary> result =
+        invokeGetSiteCommentCounts("Site");
+
+    assertEquals(1, result.size());
+    assertEquals(3, result.get("/Sites/Site/post.html").getCommentCount());
+  }
+
   private void stubEmptyJcrQuery() throws Exception {
     QueryResult qr = mock(QueryResult.class);
     NodeIterator nodes = mock(NodeIterator.class);
