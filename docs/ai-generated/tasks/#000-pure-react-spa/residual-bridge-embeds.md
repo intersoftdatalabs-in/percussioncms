@@ -13,10 +13,13 @@ Prefer SPA routes/dialogs; when a surface is accepted in React, **delete** its r
 
 ## Still using the bridge (eliminate)
 
-|              Host (cm/app, often mirrored under cm/pages/app)               |                   Component(s)                   |             Elimination path              |
-|-----------------------------------------------------------------------------|--------------------------------------------------|-------------------------------------------|
-| `adminWorkflow.jsp`                                                         | `ContentExplorerShell`                           | SPA workflow already; remove classic page |
-| `editAsset.jsp`                                                             | `ContentExplorerShell`                           | Editor SPA wave                           |
+None. The last residual classic hosts (`adminWorkflow.jsp`, `editAsset.jsp`)
+are retired; no `PercModernUI.mount` bridge hosts remain. The dead classic
+Finder assets (`perc_finder.js`, `perc_finder_buttons.js`,
+`perc_finder_root_display.js`, `PercFinderView.js`, `PercFinderListView/`),
+`shared-finder.js`, and the six retired `static-bundles.json` page packs
+(`perc_dashboard`, `perc_webmgt`, `perc_publish`, `perc_users`,
+`perc_editTemplate`, `perc_admin`) were retired in #8394 (child of #4530).
 
 ## Retired (#8173, child of #4530 — no bridge, no host)
 

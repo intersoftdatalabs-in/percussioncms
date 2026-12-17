@@ -440,7 +440,7 @@ function main() {
     // Phase 0: standalone npm mins → generated-webui only
     syncStandaloneNpmLibraries();
 
-    // Phase 1: Build intermediate common bundles (shared-common.js, shared-finder.js, etc.)
+    // Phase 1: Build intermediate common bundles (shared-common.js, etc.)
     buildBundlesFromConfig("common-bundles.json", 1);
     buildBundlesFromConfig("common-minuet-bundles.json", 1);
 

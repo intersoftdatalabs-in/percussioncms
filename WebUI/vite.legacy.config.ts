@@ -15,14 +15,9 @@ export default defineConfig({
     sourcemap: false,
     lib: {
       entry: {
-        "jslibMin/perc_dashboard.packed.min": "src/main/bundles/perc_dashboard.bundle.js",
-        // perc_architecture exclusive pack retired (#3099) — siteArchitecture.jsp host removed (#3587)
-        "jslibMin/perc_webmgt.packed.min": "src/main/bundles/perc_webmgt.bundle.js",
-        // perc_publish exclusive Minuet UI retired (feature 990 / PR #1370); pack via static-bundles.json services only
-        "jslibMin/perc_users.packed.min": "src/main/bundles/perc_users.bundle.js",
-        "jslibMin/perc_editTemplate.packed.min":
-          "src/main/bundles/perc_editTemplate.bundle.js",
-        "jslibMin/perc_admin.packed.min": "src/main/bundles/perc_admin.bundle.js",
+        // Legacy page view packs (perc_dashboard/perc_webmgt/perc_users/
+        // perc_editTemplate/perc_admin) retired in #8394 along with their
+        // static-bundles.json hosts.
         "jslibMin/perc_common_ui": "src/main/bundles/perc_common_ui.bundle.js",
       },
       formats: ["umd"],
