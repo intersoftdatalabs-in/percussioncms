@@ -1796,49 +1796,8 @@ public final class PSPipelineSqlPlanner {
       Map<String, Object> dest = new LinkedHashMap<>(row);
       Map<String, Object> context = conditionContext(row, mappings);
       for (ColumnMapping m : mappings) {
-        if (!hasConditionOrTransform(m.entry)) {
-          continue;
-        }
-        String actualKey = findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
-        if (actualKey == null) {
-          continue;
-        }
-        Object value = row.get(actualKey);
-        boolean applies;
-        Object transformed;
-        try {
-          applies =
-              PSPipelineMappingEvaluator.matchesCondition(m.entry.getCondition(), context);
-          if (applies) {
-            transformed =
-                PSPipelineMappingEvaluator.applyTransform(
-                    m.entry.getTransform(), m.entry.getTransformArgs(), value);
-          } else {
-            // Fail closed on tampered transforms even for suppressed rows.
-            PSPipelineMappingEvaluator.validateTransform(
-                m.entry.getTransform(), m.entry.getTransformArgs());
-            transformed = value;
-          }
-        } catch (IllegalArgumentException e) {
-          throw new PSPipelineIrException(
-              "Invalid mapper condition/transform on resource " + resource.getName()
-                  + ": " + e.getMessage(),
-              e);
-        }
-        // Only a key that IS this mapping's JSON field (possibly a case variant
-        // from JDBC labels) is owned by this mapping. A backend-column key on a
-        // native-statement row is a passthrough/native column: never delete it
-        // (it may be another mapping's field), just add/omit the JSON field.
-        boolean jsonFieldKey = actualKey.equalsIgnoreCase(m.jsonField);
-        if (!applies) {
-          if (jsonFieldKey) {
-            dest.remove(actualKey);
-          }
-        } else {
-          if (jsonFieldKey && !actualKey.equals(m.jsonField)) {
-            dest.remove(actualKey);
-          }
-          dest.put(m.jsonField, transformed);
+        if (hasConditionOrTransform(m.entry)) {
+          applyConditionedMapping(resource, row, dest, context, m);
         }
       }
       // A row whose every field was condition-suppressed carries no document
@@ -1850,6 +1809,61 @@ public final class PSPipelineSqlPlanner {
       }
     }
     return out;
+  }
+
+  /**
+   * Apply one conditioned/transformed mapping to {@code dest} for one row (extracted from
+   * {@link #applyMapperPostProjection} to keep each method's complexity reviewable).
+   *
+   * @throws PSPipelineIrException when the mapping condition/transform is invalid at runtime
+   */
+  private static void applyConditionedMapping(
+      PipelineResourceIr resource,
+      Map<String, Object> row,
+      Map<String, Object> dest,
+      Map<String, Object> context,
+      ColumnMapping m)
+      throws PSPipelineIrException {
+    String actualKey = findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
+    if (actualKey == null) {
+      return;
+    }
+    Object value = row.get(actualKey);
+    boolean applies;
+    Object transformed;
+    try {
+      applies = PSPipelineMappingEvaluator.matchesCondition(m.entry.getCondition(), context);
+      if (applies) {
+        transformed =
+            PSPipelineMappingEvaluator.applyTransform(
+                m.entry.getTransform(), m.entry.getTransformArgs(), value);
+      } else {
+        // Fail closed on tampered transforms even for suppressed rows.
+        PSPipelineMappingEvaluator.validateTransform(
+            m.entry.getTransform(), m.entry.getTransformArgs());
+        transformed = value;
+      }
+    } catch (IllegalArgumentException e) {
+      throw new PSPipelineIrException(
+          "Invalid mapper condition/transform on resource " + resource.getName()
+              + ": " + e.getMessage(),
+          e);
+    }
+    // Only a key that IS this mapping's JSON field (possibly a case variant
+    // from JDBC labels) is owned by this mapping. A backend-column key on a
+    // native-statement row is a passthrough/native column: never delete it
+    // (it may be another mapping's field), just add/omit the JSON field.
+    boolean jsonFieldKey = actualKey.equalsIgnoreCase(m.jsonField);
+    if (!applies) {
+      if (jsonFieldKey) {
+        dest.remove(actualKey);
+      }
+    } else {
+      if (jsonFieldKey && !actualKey.equals(m.jsonField)) {
+        dest.remove(actualKey);
+      }
+      dest.put(m.jsonField, transformed);
+    }
   }
 
   /**
