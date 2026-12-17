@@ -284,4 +284,72 @@ class TemplateAdaptorCreateTest {
     verify(asm, never()).createTemplate();
     verify(asm, never()).saveTemplate(org.mockito.ArgumentMatchers.any());
   }
+
+  @Test
+  void resolveCreateAssembler_defaultsWhenMissingOrBlankAndTrimsProvided() {
+    assertEquals(
+        TemplateAdaptor.DEFAULT_CREATE_ASSEMBLER, TemplateAdaptor.resolveCreateAssembler(null));
+    assertEquals(
+        TemplateAdaptor.DEFAULT_CREATE_ASSEMBLER, TemplateAdaptor.resolveCreateAssembler("   "));
+    assertEquals(
+        "Java/global/percussion/assembly/markdownAssembler",
+        TemplateAdaptor.resolveCreateAssembler(" Java/global/percussion/assembly/markdownAssembler "));
+  }
+
+  @Test
+  void resolveCreateLabel_defaultsToNameWhenMissingOrBlankAndTrimsProvided() {
+    assertEquals("site.note", TemplateAdaptor.resolveCreateLabel(null, "site.note"));
+    assertEquals("site.note", TemplateAdaptor.resolveCreateLabel("   ", "site.note"));
+    assertEquals("My Label", TemplateAdaptor.resolveCreateLabel(" My Label ", "site.note"));
+  }
+
+  @Test
+  void createTemplate_appliesLabelDescriptionAndTemplateSource() throws Exception {
+    IPSAssemblyService asm = mock(IPSAssemblyService.class);
+    IPSContentWs contentWs = mock(IPSContentWs.class);
+    PSAssemblyTemplate created = mockTemplate("site.labeled");
+    when(asm.createTemplate()).thenReturn(created);
+    when(asm.findTemplateByName("site.labeled"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "site.labeled"))
+        .thenReturn(created);
+
+    TemplateAdaptor adaptor = new TemplateAdaptor(asm, contentWs);
+    TemplateDetail body = new TemplateDetail();
+    body.setName("site.labeled");
+    body.setLabel(" Site Label ");
+    body.setDescription("A described template");
+    body.setTemplateSource("<h1>Hello</h1>");
+
+    adaptor.createTemplate(null, body);
+
+    verify(created).setLabel("Site Label");
+    verify(created).setDescription("A described template");
+    verify(created).setTemplate("<h1>Hello</h1>");
+    verify(asm).saveTemplate(created);
+  }
+
+  @Test
+  void createTemplate_blankAssemblerFallsBackToDefault() throws Exception {
+    IPSAssemblyService asm = mock(IPSAssemblyService.class);
+    IPSContentWs contentWs = mock(IPSContentWs.class);
+    PSAssemblyTemplate created = mockTemplate("site.blankasm");
+    when(asm.createTemplate()).thenReturn(created);
+    when(asm.findTemplateByName("site.blankasm"))
+        .thenThrow(
+            new PSAssemblyException(
+                AssemblyErrorCodes.TEMPLATE_MISSING.numericCode(), "site.blankasm"))
+        .thenReturn(created);
+
+    TemplateAdaptor adaptor = new TemplateAdaptor(asm, contentWs);
+    TemplateDetail body = new TemplateDetail();
+    body.setName("site.blankasm");
+    body.setAssembler("   ");
+
+    adaptor.createTemplate(null, body);
+
+    verify(created).setAssembler(TemplateAdaptor.DEFAULT_CREATE_ASSEMBLER);
+    verify(asm).saveTemplate(created);
+  }
 }
