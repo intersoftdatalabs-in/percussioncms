@@ -18,6 +18,8 @@
 export { DesignShell, normalizeDesignSection } from "./DesignShell";
 export type { DesignShellProps, DesignSection } from "./DesignShell";
 export { TemplateLibraryPanel, templateSelectionKey } from "./TemplateLibraryPanel";
+export { PageTemplateLayoutPanel } from "./PageTemplateLayoutPanel";
+export { PageTemplateLayoutEditor } from "./PageTemplateLayoutEditor";
 export { CreateTemplateDialog } from "./CreateTemplateDialog";
 export { BlogBaseTemplatesDialog } from "./BlogBaseTemplatesDialog";
 export type { BlogBaseTemplatesDialogProps } from "./BlogBaseTemplatesDialog";

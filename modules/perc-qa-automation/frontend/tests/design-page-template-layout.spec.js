@@ -1,0 +1,357 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Design SPA CM1 page-template layout editor (Phase D4 / G-10, issue #8395).
+ *
+ * Verifies region tree editing, widget add/configure/reorder, theme/CSS
+ * selection, save persistence across reload, and validation/cleanup.
+ *
+ * Surface-filtered only:
+ *   npm run test:surface -- --path tests/design-page-template-layout.spec.js
+ *
+ * QA mode: perc-devctl qa-up → TEST_CMS_URL + ADMIN_* → test:surface → qa-down.
+ *
+ * Entry: spa.jsp?entry=design&section=page-templates
+ */
+
+const { test, expect } = require("@playwright/test");
+const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { filterConsoleNoise } = require("./helpers/design-spa-surface");
+
+function designPageTemplatesUrl() {
+  const q = new URLSearchParams({
+    entry: "design",
+    section: "page-templates",
+    _: String(Date.now()),
+  });
+  return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?${q.toString()}`;
+}
+
+async function apiRequest(page, options) {
+  const {
+    method = "GET",
+    path,
+    accept = "application/json",
+    contentType = null,
+    body = null,
+  } = options;
+  return page.evaluate(
+    async ({ baseUrl, method, path, accept, contentType, body }) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) ||
+        meta("_csrf") ||
+        "";
+      const headers = { Accept: accept };
+      if (contentType) headers["Content-Type"] = contentType;
+      if (token) headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      const init = { method, headers };
+      if (body != null) init.body = JSON.stringify(body);
+      const res = await fetch(`${baseUrl}/Rhythmyx/services${path}`, init);
+      return { status: res.status, ok: res.ok, text: await res.text() };
+    },
+    { baseUrl: BASE_URL, method, path, accept, contentType, body },
+  );
+}
+
+function extractRows(payload, rootKeys) {
+  if (Array.isArray(payload)) return payload;
+  const key = rootKeys.find((name) => Array.isArray(payload?.[name]));
+  return key ? payload[key] : [];
+}
+
+function ensureOk(res, what) {
+  if (!res.ok) {
+    throw new Error(`${what} -> HTTP ${res.status} ${res.text.slice(0, 300)}`);
+  }
+  return res;
+}
+
+function parseJsonText(text, what) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${what}: invalid JSON response`);
+  }
+}
+
+function findSourceTemplate(rows) {
+  const summaries = rows.filter((row) => row && row.id);
+  const isBase = (row) => String(row.name || "").startsWith("perc.base.");
+  return (
+    summaries.find((row) => row.name === "perc.base.Box") ||
+    summaries.find(isBase) ||
+    summaries[0] ||
+    null
+  );
+}
+
+function parseCreatedTemplateId(text, templateName) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return "";
+  }
+  const rows = extractRows(parsed, ["TemplateSummary", "TemplateSummaryList"]);
+  const created =
+    rows.find((row) => row && row.name === templateName) ||
+    rows.find((row) => row && row.id);
+  return created && created.id ? String(created.id) : "";
+}
+
+async function createWritableLayoutTemplate(page, name) {
+  const summariesRes = await apiRequest(page, {
+    path: "/pagemanagement/template/summary/all",
+  });
+  ensureOk(summariesRes, "list page templates");
+  const templateRows = extractRows(
+    parseJsonText(summariesRes.text, "template list"),
+    ["TemplateSummary", "TemplateSummaryList"],
+  );
+  const source = findSourceTemplate(templateRows);
+  if (!source) {
+    return { skip: "No CM1 page templates in catalog" };
+  }
+
+  const sitesRes = await apiRequest(page, { path: "/sitemanage/site" });
+  ensureOk(sitesRes, "list sites");
+  const siteRows = extractRows(parseJsonText(sitesRes.text, "site list"), [
+    "SiteSummary",
+  ]);
+  const siteId = siteRows.find((site) => site && site.id)?.id;
+  if (!siteId) {
+    return { skip: "No site available to create a writable page template fixture" };
+  }
+
+  const createRes = await apiRequest(page, {
+    method: "POST",
+    path: "/sitemanage/sitetemplates/",
+    contentType: "application/json",
+    body: {
+      SiteTemplates: {
+        createTemplates: [
+          {
+            name,
+            sourceTemplateId: source.id,
+            siteIds: [siteId],
+          },
+        ],
+      },
+    },
+  });
+  ensureOk(createRes, "create site template");
+  const templateId = parseCreatedTemplateId(createRes.text, name);
+  if (!templateId) {
+    throw new Error(
+      `create site template did not return a template id: ${createRes.text.slice(0, 300)}`,
+    );
+  }
+  return { templateId, sourceId: source.id, siteId };
+}
+
+async function deleteTemplate(page, templateId) {
+  try {
+    await apiRequest(page, {
+      method: "DELETE",
+      path: `/pagemanagement/template/${encodeURIComponent(templateId)}`,
+    });
+  } catch {
+    // best-effort cleanup; the unique QA template name avoids collisions
+  }
+}
+
+test.describe("Design page template layout editor (#8395)", () => {
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(180_000);
+    await loginAsAdmin(page);
+  });
+
+  test("edits regions/widgets/theme/CSS, saves, and persists across reload @smoke @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.layout.${marker}`;
+    let templateId = null;
+    try {
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const tab = page.locator('[data-testid="tab-design-page-templates"]');
+      await expect(tab).toBeVisible({ timeout: 15_000 });
+      await tab.click();
+      await expect(page.locator('[data-testid="design-layout-panel"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      if (await page.locator('[data-testid="design-layout-empty"]').isVisible()) {
+        // Empty catalog: no CM1 page templates installed on this cell.
+        test.skip(true, "No CM1 page templates installed on this QA cell");
+        return;
+      }
+      const listErr = page.locator('[data-testid="design-layout-list-error"]');
+      if (await listErr.isVisible()) {
+        throw new Error(`Page templates list error: ${await listErr.innerText()}`);
+      }
+
+      const fixture = await createWritableLayoutTemplate(page, templateName);
+      if (fixture.skip) {
+        test.skip(true, fixture.skip);
+        return;
+      }
+      templateId = fixture.templateId;
+
+      // Refresh the list so the created fixture template appears.
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const namedRow = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(namedRow).toHaveCount(1, { timeout: 20_000 });
+      await namedRow.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-readonly"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="design-layout-region-0"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const regionCountBefore = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .count();
+      expect(regionCountBefore).toBeGreaterThan(0);
+
+      // Choose a theme different from the current one when available.
+      const themeSelect = page.locator('[data-testid="design-layout-theme"]');
+      const themeOptions = await themeSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+      const currentTheme = await themeSelect.inputValue();
+      const selectedTheme =
+        themeOptions.find((value) => value !== currentTheme) || currentTheme;
+      await themeSelect.selectOption(selectedTheme);
+
+      const cssMarker = `.qa-${marker} { color: #123456; }`;
+      await page.locator('[data-testid="design-layout-css-override"]').fill(cssMarker);
+
+      const regionClassMarker = `qa-region-${marker}`;
+      await page
+        .locator('[data-testid="design-layout-region-cssclass-0"]')
+        .fill(regionClassMarker);
+
+      // Add a child region under the first rendered region.
+      await page.locator('[data-testid="design-layout-region-add-0"]').click();
+      await expect
+        .poll(
+          () => page.locator('[data-testid^="design-layout-region-id-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(regionCountBefore);
+      const regionCountAfter = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .count();
+      const newRegionIndex = regionCountAfter - 1;
+      const newRegionId = (
+        await page.locator(`[data-testid="design-layout-region-id-${newRegionIndex}"]`).innerText()
+      ).trim();
+      expect(newRegionId).toMatch(/^region\d+$/);
+
+      // Add a widget to the new region and configure it.
+      const widgetSelect = page.locator(
+        `[data-testid="design-layout-add-widget-select-${newRegionIndex}"]`,
+      );
+      const widgetOptions = await widgetSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+      if (widgetOptions.length === 0) {
+        throw new Error("Widget catalog returned no widget definitions on this QA cell");
+      }
+      const widgetDefId = widgetOptions[0];
+      await widgetSelect.selectOption(widgetDefId);
+      await page.locator(`[data-testid="design-layout-add-widget-${newRegionIndex}"]`).click();
+      await expect(
+        page.locator(`[data-testid="design-layout-widget-${newRegionIndex}-0"]`),
+      ).toBeVisible({ timeout: 10_000 });
+      const widgetName = `QA Widget ${marker}`;
+      await page
+        .locator(`[data-testid="design-layout-widget-name-${newRegionIndex}-0"]`)
+        .fill(widgetName);
+
+      await page.locator('[data-testid="design-layout-save"]').click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-error"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="design-layout-validation"]')).toHaveCount(0);
+
+      // Reload and reopen to prove persistence on the server.
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloadedRow = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(reloadedRow).toHaveCount(1, { timeout: 20_000 });
+      await reloadedRow.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-region-0"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-theme"]')).toHaveValue(
+        selectedTheme,
+      );
+      await expect(page.locator('[data-testid="design-layout-css-override"]')).toHaveValue(
+        cssMarker,
+      );
+      await expect(
+        page.locator('[data-testid="design-layout-region-cssclass-0"]'),
+      ).toHaveValue(regionClassMarker);
+      const reloadedRegionIds = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .allTextContents();
+      expect(reloadedRegionIds.map((t) => t.trim())).toContain(newRegionId);
+      const newRegionRow = reloadedRegionIds.findIndex(
+        (text) => text.trim() === newRegionId,
+      );
+      await expect(
+        page.locator(`[data-testid="design-layout-widget-name-${newRegionRow}-0"]`),
+      ).toHaveValue(widgetName);
+      await expect(
+        page.locator(`[data-testid="design-layout-widget-def-label-${newRegionRow}-0"]`),
+      ).toContainText(widgetDefId);
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
+});

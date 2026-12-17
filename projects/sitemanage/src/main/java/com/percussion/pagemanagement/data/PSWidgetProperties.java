@@ -22,7 +22,7 @@ import jakarta.xml.bind.annotation.XmlElement;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.io.Serial;
 import java.io.Serializable;
-import java.util.Collections;
+import java.util.ArrayList;
 import java.util.List;
 // Optional import removed, getters now return raw values
 import net.sf.oval.constraint.NotBlank;
@@ -40,16 +40,18 @@ import net.sf.oval.constraint.NotNull;
  */
 public class PSWidgetProperties {
 
-  private List<PSWidgetProperty> properties = List.of();
+  private List<PSWidgetProperty> properties = new ArrayList<>();
 
   /**
-   * Gets the list of widget properties.
+   * Gets the list of widget properties. JAXB populates this list in place during unmarshalling
+   * and the property adapter appends items while marshalling, so it must be mutable (returning an
+   * unmodifiable view broke template XML round-trips for widgets with properties, #8395).
    *
-   * @return an immutable list, never null.
+   * @return a mutable list, never null.
    */
   @XmlElement(name = "property")
   public List<PSWidgetProperty> getProperties() {
-    return properties == null ? List.of() : Collections.unmodifiableList(properties);
+    return properties;
   }
 
   /**
@@ -58,7 +60,7 @@ public class PSWidgetProperties {
    * @param properties the list to set, may be null (treated as empty).
    */
   public void setProperties(List<PSWidgetProperty> properties) {
-    this.properties = (properties == null) ? List.of() : List.copyOf(properties);
+    this.properties = (properties == null) ? new ArrayList<>() : new ArrayList<>(properties);
   }
 
   /**

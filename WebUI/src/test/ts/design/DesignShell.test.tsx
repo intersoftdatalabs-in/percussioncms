@@ -15,15 +15,22 @@
  * limitations under the License.
  */
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as assemblyApi from "../../../main/ts/api/developer/assemblyApi";
+import * as layoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
 import * as homeApi from "../../../main/ts/api/home/homeApi";
 import {
   DesignShell,
   normalizeDesignSection,
 } from "../../../main/ts/design/DesignShell";
+
+vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/design/pageTemplateLayoutApi")>();
+  return { ...actual, listPageTemplates: vi.fn() };
+});
 
 vi.mock("../../../main/ts/api/developer/assemblyApi", () => ({
   listTemplates: vi.fn(),
@@ -54,6 +61,7 @@ vi.mock("../../../main/ts/api/home/homeApi", async (importOriginal) => {
 });
 
 const listTemplates = assemblyApi.listTemplates as ReturnType<typeof vi.fn>;
+const listPageTemplates = layoutApi.listPageTemplates as ReturnType<typeof vi.fn>;
 
 describe("normalizeDesignSection", () => {
   it("defaults unknown to templates", () => {
@@ -61,6 +69,12 @@ describe("normalizeDesignSection", () => {
     expect(normalizeDesignSection("nope")).toBe("templates");
     expect(normalizeDesignSection("library")).toBe("templates");
     expect(normalizeDesignSection("templates")).toBe("templates");
+  });
+
+  it("normalizes page-template section aliases (#8395)", () => {
+    expect(normalizeDesignSection("page-templates")).toBe("page-templates");
+    expect(normalizeDesignSection("layouts")).toBe("page-templates");
+    expect(normalizeDesignSection("page_layout")).toBe("page-templates");
   });
 });
 
@@ -71,9 +85,11 @@ describe("DesignShell (#2808)", () => {
     };
     listTemplates.mockReset();
     listTemplates.mockResolvedValue([]);
+    listPageTemplates.mockReset();
+    listPageTemplates.mockResolvedValue([]);
   });
 
-  it("renders shell chrome and templates panel", async () => {
+  it("renders shell chrome, templates tab, and page templates tab (#8395)", async () => {
     render(<DesignShell embedded />);
     expect(screen.getByTestId("perc-design-shell")).toBeTruthy();
     expect(screen.getByTestId("perc-design-shell").getAttribute("data-embedded")).toBe(
@@ -81,9 +97,16 @@ describe("DesignShell (#2808)", () => {
     );
     expect(screen.getByTestId("design-shell-title")).toBeTruthy();
     expect(screen.getByTestId("tab-design-templates")).toBeTruthy();
+    expect(screen.getByTestId("tab-design-page-templates")).toBeTruthy();
     await waitFor(() => {
       expect(screen.getByTestId("design-tpl-empty")).toBeTruthy();
     });
+
+    fireEvent.click(screen.getByTestId("tab-design-page-templates"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-empty")).toBeTruthy();
+    });
+    expect(listPageTemplates).toHaveBeenCalled();
   });
 
   it("opens the blog base dialog from the BlogsWidget deep link (#8343)", async () => {

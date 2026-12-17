@@ -805,13 +805,17 @@
     );
     /** Design SPA sections — lockstep with allowlists.ts DESIGN_SECTIONS (#3306). */
     private static final String[] DESIGN_SECTIONS = new String[]{
-            "templates"
+            "templates", "page-templates"
     };
     private static final Map<String, String> DESIGN_SECTION_ALIASES = Map.of(
             "template", "templates",
             "tpl", "templates",
             "library", "templates",
-            "template-library", "templates"
+            "template-library", "templates",
+            "page-template", "page-templates",
+            "page-layout", "page-templates",
+            "layout", "page-templates",
+            "layouts", "page-templates"
     );
 
     //Bad Developers ... NO Coffee for you....

@@ -137,8 +137,8 @@ export const DEVELOPER_SECTIONS = [
 
 export type DeveloperSection = (typeof DEVELOPER_SECTIONS)[number];
 
-/** Design SPA sections (lockstep with DesignShell) — #2808 template library. */
-export const DESIGN_SECTIONS = ["templates"] as const;
+/** Design SPA sections (lockstep with DesignShell) — #2808 template library, #8395 page templates. */
+export const DESIGN_SECTIONS = ["templates", "page-templates"] as const;
 
 export type DesignSection = (typeof DESIGN_SECTIONS)[number];
 
@@ -147,6 +147,10 @@ const DESIGN_SECTION_ALIASES: Record<string, DesignSection> = {
   tpl: "templates",
   library: "templates",
   "template-library": "templates",
+  "page-template": "page-templates",
+  "page-layout": "page-templates",
+  layout: "page-templates",
+  layouts: "page-templates",
 };
 
 const DEVELOPER_SECTION_ALIASES: Record<string, DeveloperSection> = {

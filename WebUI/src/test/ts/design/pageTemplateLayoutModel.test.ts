@@ -1,0 +1,284 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { describe, expect, it } from "vitest";
+import { parsePageTemplateXml } from "../../../main/ts/api/design/pageTemplateLayoutApi";
+import {
+  addChildRegion,
+  addWidget,
+  addWidgetProperty,
+  flattenRegions,
+  layoutsEqual,
+  moveWidget,
+  nextRegionId,
+  removeRegion,
+  removeWidget,
+  removeWidgetProperty,
+  updateRegionCssClass,
+  updateWidget,
+  updateWidgetProperty,
+  validatePageTemplateLayout,
+  widgetsForRegion,
+} from "../../../main/ts/design/pageTemplateLayoutModel";
+import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
+
+function sample() {
+  return parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
+}
+
+describe("pageTemplateLayoutModel region tree editing (#8395)", () => {
+  it("flattens descendant regions in depth-first order", () => {
+    const rows = flattenRegions(sample().rootRegion);
+    expect(rows.map((row) => [row.region.regionId, row.depth, row.path])).toEqual([
+      ["container", 0, [1]],
+      ["content", 1, [1, 0]],
+    ]);
+  });
+
+  it("updates region CSS class immutably", () => {
+    const layout = sample();
+    const before = layout.rootRegion.children[1]?.kind === "region"
+      ? layout.rootRegion.children[1].region.cssClass
+      : "";
+    const next = updateRegionCssClass(layout, [1, 0], "new-class");
+    expect(next).not.toBe(layout);
+    expect(layout.rootRegion.children[1]?.kind === "region"
+      ? layout.rootRegion.children[1].region.cssClass
+      : "").toBe(before);
+    const rows = flattenRegions(next.rootRegion);
+    expect(rows[1]?.region.cssClass).toBe("new-class");
+  });
+
+  it("adds a generated child region with unique id and region code", () => {
+    const layout = sample();
+    expect(nextRegionId(layout.rootRegion)).toBe("region1");
+    const next = addChildRegion(layout, [1, 0]);
+    const rows = flattenRegions(next.rootRegion);
+    expect(rows.map((row) => row.region.regionId)).toEqual([
+      "container",
+      "content",
+      "region1",
+    ]);
+    const added = rows[2];
+    expect(added?.region.startTag).toContain('id="region1"');
+    expect(added?.region.endTag).toContain("</div>");
+    expect(added?.region.children[0]).toEqual({
+      kind: "code",
+      templateCode: '#region("region1","","","","")',
+    });
+    expect(nextRegionId(next.rootRegion)).toBe("region2");
+    expect(validatePageTemplateLayout(next).ok).toBe(true);
+  });
+
+  it("removes a region and its widget association, refusing the last region", () => {
+    const layout = sample();
+    const withoutContent = removeRegion(layout, [1, 0]);
+    expect(flattenRegions(withoutContent.rootRegion).map((r) => r.region.regionId)).toEqual([
+      "container",
+    ]);
+    expect(withoutContent.regionWidgets).toEqual([]);
+    // Only one region left: removal is refused.
+    expect(removeRegion(withoutContent, [1])).toBe(withoutContent);
+  });
+
+  it("refuses to remove the sole outer region even when it has children", () => {
+    const layout = sample();
+    // [1] is the outer "container" region; it has the "content" child.
+    // Removing it would leave zero regions and cannot be recovered in the editor.
+    expect(removeRegion(layout, [1])).toBe(layout);
+    expect(flattenRegions(layout.rootRegion)).toHaveLength(2);
+  });
+});
+
+describe("pageTemplateLayoutModel widget editing (#8395)", () => {
+  it("adds, updates, reorders, and removes widgets", () => {
+    let layout = sample();
+    layout = addWidget(layout, "content", "percWidgetThree");
+    let widgets = widgetsForRegion(layout, "content");
+    expect(widgets.map((w) => w.definitionId)).toEqual([
+      "percWidgetOne",
+      "percWidgetTwo",
+      "percWidgetThree",
+    ]);
+    // New widgets carry legacy-style positive numeric ids so Oval validation passes.
+    expect(widgets[2]?.id).toMatch(/^[1-9][0-9]*$/);
+    expect(widgets[2]?.id).not.toBe(widgets[0]?.id);
+    expect(widgets[2]?.id).not.toBe(widgets[1]?.id);
+
+    layout = updateWidget(layout, "content", 2, (widget) => ({
+      ...widget,
+      name: "Third",
+      description: "Third widget",
+    }));
+    layout = moveWidget(layout, "content", 2, -1);
+    widgets = widgetsForRegion(layout, "content");
+    expect(widgets.map((w) => w.name)).toEqual(["Hero", "Third", "Sidebar"]);
+
+    layout = removeWidget(layout, "content", 1);
+    widgets = widgetsForRegion(layout, "content");
+    expect(widgets.map((w) => w.definitionId)).toEqual([
+      "percWidgetOne",
+      "percWidgetTwo",
+    ]);
+  });
+
+  it("adds, updates, and removes widget properties in both lists", () => {
+    let layout = sample();
+    layout = addWidgetProperty(layout, "content", 0, "properties");
+    let widget = widgetsForRegion(layout, "content")[0];
+    expect(widget?.properties).toHaveLength(3);
+    expect(widget?.properties[2]).toEqual({ name: "", valueJson: '""' });
+
+    layout = updateWidgetProperty(layout, "content", 0, "properties", 2, {
+      name: "link",
+      valueJson: '"/target"',
+    });
+    widget = widgetsForRegion(layout, "content")[0];
+    expect(widget?.properties[2]).toEqual({
+      name: "link",
+      valueJson: '"/target"',
+    });
+
+    layout = addWidgetProperty(layout, "content", 0, "cssProperties");
+    layout = updateWidgetProperty(layout, "content", 0, "cssProperties", 1, {
+      name: "color",
+      valueJson: '"blue"',
+    });
+    widget = widgetsForRegion(layout, "content")[0];
+    expect(widget?.cssProperties).toHaveLength(2);
+    expect(widget?.cssProperties[1]?.name).toBe("color");
+
+    layout = removeWidgetProperty(layout, "content", 0, "properties", 2);
+    layout = removeWidgetProperty(layout, "content", 0, "cssProperties", 1);
+    widget = widgetsForRegion(layout, "content")[0];
+    expect(widget?.properties).toHaveLength(2);
+    expect(widget?.cssProperties).toHaveLength(1);
+  });
+
+  it("tracks dirty state through layout snapshots", () => {
+    const layout = sample();
+    const copy = parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
+    expect(layoutsEqual(layout, copy)).toBe(true);
+    expect(layoutsEqual(layout, { ...copy, theme: "changed" })).toBe(false);
+    expect(
+      layoutsEqual(layout, updateRegionCssClass(copy, [1, 0], "changed")),
+    ).toBe(false);
+  });
+});
+
+describe("pageTemplateLayoutModel validation (#8395)", () => {
+  it("accepts the sample layout", () => {
+    const result = validatePageTemplateLayout(
+      sample(),
+      new Set(["percWidgetOne", "percWidgetTwo"]),
+    );
+    expect(result).toEqual({ ok: true, message: "", issues: [] });
+  });
+
+  it("flags duplicate widget names across regions", () => {
+    let layout = sample();
+    layout = addWidget(layout, "content", "percWidgetTwo");
+    layout = updateWidget(layout, "content", 2, (widget) => ({
+      ...widget,
+      name: "Hero",
+    }));
+    const result = validatePageTemplateLayout(layout);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("Widget name 'Hero' is already in use.");
+    expect(result.issues.some((issue) => issue.widgetIndex === 2)).toBe(true);
+  });
+
+  it("flags invalid property JSON, blank property names, unknown definitions", () => {
+    let layout = sample();
+    layout = updateWidgetProperty(layout, "content", 0, "properties", 0, {
+      valueJson: "{not json",
+    });
+    layout = addWidgetProperty(layout, "content", 0, "cssProperties");
+    layout = updateWidget(layout, "content", 1, (widget) => ({
+      ...widget,
+      definitionId: "unknownWidget",
+    }));
+    const result = validatePageTemplateLayout(layout, new Set(["percWidgetOne"]));
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("must be valid JSON");
+    expect(result.message).toContain("CSS property name is required");
+    expect(result.message).toContain("Unknown widget definition 'unknownWidget'");
+  });
+
+  it("flags invalid/duplicate region ids and empty trees", () => {
+    let layout = sample();
+    layout = updateRegionCssClass(layout, [1], "x");
+    layout = {
+      ...layout,
+      rootRegion: {
+        ...layout.rootRegion,
+        children: layout.rootRegion.children.map((child) =>
+          child.kind === "region" &&
+          child.region.children[0]?.kind === "region"
+            ? {
+                ...child,
+                region: {
+                  ...child.region,
+                  children: child.region.children.map((nested) =>
+                    nested.kind === "region"
+                      ? {
+                          ...nested,
+                          region: {
+                            ...nested.region,
+                            regionId: "1 bad id",
+                          },
+                        }
+                      : nested,
+                  ),
+                },
+              }
+            : child,
+        ),
+      },
+    };
+    const invalidId = validatePageTemplateLayout(layout);
+    expect(invalidId.ok).toBe(false);
+    expect(invalidId.message).toContain("must start with a letter");
+
+    const empty = {
+      ...sample(),
+      rootRegion: {
+        ...sample().rootRegion,
+        children: [],
+      },
+      regionWidgets: [],
+    };
+    const emptyResult = validatePageTemplateLayout(empty);
+    expect(emptyResult.ok).toBe(false);
+    expect(emptyResult.message).toContain("At least one region is required.");
+  });
+
+  it("flags associations for unknown regions", () => {
+    const layout = sample();
+    const result = validatePageTemplateLayout({
+      ...layout,
+      regionWidgets: [
+        ...layout.regionWidgets,
+        { regionId: "ghost", widgets: [] },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(
+      "Widget associations reference unknown region 'ghost'.",
+    );
+  });
+});

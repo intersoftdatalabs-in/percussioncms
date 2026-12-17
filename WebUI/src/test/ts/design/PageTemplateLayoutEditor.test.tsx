@@ -1,0 +1,332 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as layoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
+import { PageTemplateLayoutPanel } from "../../../main/ts/design/PageTemplateLayoutPanel";
+import { DESIGN_MSG } from "../../../main/ts/design/messages";
+import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
+
+vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/design/pageTemplateLayoutApi")>();
+  return {
+    ...actual,
+    listPageTemplates: vi.fn(),
+    loadPageTemplateLayout: vi.fn(),
+    savePageTemplateLayout: vi.fn(),
+    listLayoutThemes: vi.fn(),
+    listLayoutWidgets: vi.fn(),
+  };
+});
+
+const listPageTemplates = layoutApi.listPageTemplates as ReturnType<typeof vi.fn>;
+const loadPageTemplateLayout = layoutApi.loadPageTemplateLayout as ReturnType<
+  typeof vi.fn
+>;
+const savePageTemplateLayout = layoutApi.savePageTemplateLayout as ReturnType<
+  typeof vi.fn
+>;
+const listLayoutThemes = layoutApi.listLayoutThemes as ReturnType<typeof vi.fn>;
+const listLayoutWidgets = layoutApi.listLayoutWidgets as ReturnType<typeof vi.fn>;
+
+function freshLayout() {
+  return layoutApi.parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
+}
+
+async function openEditor(): Promise<void> {
+  render(<PageTemplateLayoutPanel />);
+  await waitFor(() => {
+    expect(screen.getByTestId("design-layout-open-0")).toBeTruthy();
+  });
+  fireEvent.click(screen.getByTestId("design-layout-open-0"));
+  await waitFor(() => {
+    expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-region-0")).toBeTruthy();
+  });
+}
+
+describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
+  beforeEach(() => {
+    (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
+      message: (key: string) => key,
+    };
+    listPageTemplates.mockReset();
+    loadPageTemplateLayout.mockReset();
+    savePageTemplateLayout.mockReset();
+    listLayoutThemes.mockReset();
+    listLayoutWidgets.mockReset();
+    listPageTemplates.mockResolvedValue([
+      {
+        id: "1-101-7",
+        name: "sample.layout",
+        label: "Sample Layout",
+        description: "Sample page template",
+        readOnly: false,
+      },
+    ]);
+    loadPageTemplateLayout.mockImplementation(async () => freshLayout());
+    listLayoutThemes.mockResolvedValue([
+      { name: "perc-default" },
+      { name: "perc-alt" },
+    ]);
+    listLayoutWidgets.mockResolvedValue([
+      { id: "percWidgetOne", name: "Widget One" },
+      { id: "percWidgetTwo", name: "Widget Two" },
+      { id: "percWidgetThree", name: "Widget Three" },
+    ]);
+    savePageTemplateLayout.mockImplementation(async (layout) => ({
+      ...layout,
+      sourceXml: layout.sourceXml,
+    }));
+  });
+
+  it("lists page templates and opens the layout editor", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("design-layout-row-name-0").textContent).toBe(
+      "sample.layout",
+    );
+    fireEvent.click(screen.getByTestId("design-layout-open-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-title").textContent).toBe(
+        "Sample Layout",
+      );
+    });
+    expect(loadPageTemplateLayout).toHaveBeenCalledWith("1-101-7");
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-default");
+    expect(
+      (screen.getByTestId("design-layout-css-override") as HTMLTextAreaElement)
+        .value,
+    ).toBe(".sample { color: red; }");
+    expect((screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("edits theme, CSS, region tree, widgets, properties and saves", async () => {
+    await openEditor();
+
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    fireEvent.change(screen.getByTestId("design-layout-css-override"), {
+      target: { value: ".qa { margin: 0; }" },
+    });
+    fireEvent.change(screen.getByTestId("design-layout-region-cssclass-0"), {
+      target: { value: "container-updated" },
+    });
+
+    // Add child region under "content" (flat index 1).
+    fireEvent.click(screen.getByTestId("design-layout-region-add-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+
+    // Add a widget to the new region (index 2).
+    fireEvent.change(screen.getByTestId("design-layout-add-widget-select-2"), {
+      target: { value: "percWidgetThree" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-add-widget-2"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-widget-2-0")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-widget-name-2-0"), {
+      target: { value: "Third Widget" },
+    });
+
+    // Add a property and configure it.
+    fireEvent.click(screen.getByTestId("design-layout-widget-prop-add-2-0"));
+    fireEvent.change(screen.getByTestId("design-layout-widget-prop-name-2-0-0"), {
+      target: { value: "heading" },
+    });
+    fireEvent.change(screen.getByTestId("design-layout-widget-prop-value-2-0-0"), {
+      target: { value: '"Welcome"' },
+    });
+
+    // Reorder content widgets: move first (Hero) down below Sidebar.
+    fireEvent.click(screen.getByTestId("design-layout-widget-down-1-0"));
+
+    const saveBtn = screen.getByTestId("design-layout-save") as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const saved = savePageTemplateLayout.mock.calls[0]?.[0];
+    expect(saved.theme).toBe("perc-alt");
+    expect(saved.cssOverride).toBe(".qa { margin: 0; }");
+    expect(saved.regionWidgets.find((r) => r.regionId === "content")?.widgets.map(
+      (w) => w.definitionId,
+    )).toEqual(["percWidgetTwo", "percWidgetOne"]);
+    expect(saved.rootRegion.children[1]?.kind).toBe("region");
+    const container =
+      saved.rootRegion.children[1]?.kind === "region"
+        ? saved.rootRegion.children[1].region
+        : null;
+    expect(container?.cssClass).toBe("container-updated");
+    const content =
+      container?.children.find((child) => child.kind === "region") ?? null;
+    const newRegion =
+      content?.kind === "region"
+        ? content.region.children.find(
+            (child) => child.kind === "region",
+          )
+        : null;
+    expect(newRegion?.kind === "region" ? newRegion.region.regionId : "").toBe(
+      "region1",
+    );
+    const newWidget = saved.regionWidgets.find(
+      (r) => r.regionId === "region1",
+    )?.widgets?.[0];
+    expect(newWidget?.definitionId).toBe("percWidgetThree");
+    expect(newWidget?.name).toBe("Third Widget");
+    expect(newWidget?.properties).toEqual([
+      { name: "heading", valueJson: '"Welcome"' },
+    ]);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+        DESIGN_MSG.LAYOUT_SAVED,
+      );
+    });
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("blocks invalid layout with inline region/widget errors and preserves edits", async () => {
+    await openEditor();
+
+    // Duplicate widget name ("Sidebar" already used in content region).
+    fireEvent.change(screen.getByTestId("design-layout-widget-name-1-0"), {
+      target: { value: "Sidebar" },
+    });
+    // Invalid JSON property value.
+    fireEvent.change(screen.getByTestId("design-layout-widget-prop-value-1-0-0"), {
+      target: { value: "{oops" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-validation")).toBeTruthy();
+    });
+    expect(screen.getByTestId("design-layout-validation").textContent).toContain(
+      "Widget name 'Sidebar' is already in use.",
+    );
+    expect(screen.getByTestId("design-layout-validation").textContent).toContain(
+      "must be valid JSON",
+    );
+    expect(
+      screen.getByTestId("design-layout-widget-error-1-0").textContent,
+    ).toContain("must be valid JSON");
+    expect(savePageTemplateLayout).not.toHaveBeenCalled();
+    expect(
+      (screen.getByTestId("design-layout-widget-name-1-0") as HTMLInputElement)
+        .value,
+    ).toBe("Sidebar");
+    expect(
+      (
+        screen.getByTestId(
+          "design-layout-widget-prop-value-1-0-0",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("{oops");
+  });
+
+  it("surfaces save failures and keeps unsaved edits", async () => {
+    savePageTemplateLayout.mockRejectedValue({
+      status: 500,
+      statusText: "Server Error",
+      body: { message: "Template save failed" },
+    });
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-error").textContent).toContain(
+        "Template save failed",
+      );
+    });
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+    expect(screen.queryByTestId("design-layout-notice")).toBeNull();
+  });
+
+  it("disables editing for read-only templates", async () => {
+    loadPageTemplateLayout.mockImplementation(async () => ({
+      ...freshLayout(),
+      readOnly: true,
+    }));
+    await openEditor();
+    expect(screen.getByTestId("design-layout-readonly").textContent).toBe(
+      DESIGN_MSG.LAYOUT_READONLY_NOTICE,
+    );
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).disabled,
+    ).toBe(true);
+    expect(
+      (
+        screen.getByTestId("design-layout-region-cssclass-0") as HTMLInputElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("returns to the list from the editor", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-panel")).toBeTruthy();
+    });
+    expect(listPageTemplates).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows empty and error states for page-template list", async () => {
+    listPageTemplates.mockResolvedValueOnce([]);
+    const first = render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-empty")).toBeTruthy();
+    });
+    first.unmount();
+
+    listPageTemplates.mockRejectedValueOnce({
+      status: 500,
+      statusText: "Error",
+      body: { message: "catalog down" },
+    });
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-list-error").textContent).toContain(
+        "catalog down",
+      );
+    });
+  });
+});

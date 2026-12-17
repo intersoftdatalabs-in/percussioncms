@@ -19,6 +19,8 @@
 package com.percussion.pagemanagement.data;
 
 import com.percussion.share.data.PSAbstractPersistantObject;
+import jakarta.xml.bind.annotation.XmlAccessType;
+import jakarta.xml.bind.annotation.XmlAccessorType;
 import jakarta.xml.bind.annotation.XmlElement;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import jakarta.xml.bind.annotation.adapters.XmlJavaTypeAdapter;
@@ -36,25 +38,32 @@ import net.sf.oval.constraint.NotNull;
  * and with properties!"
  */
 @XmlRootElement(name = "WidgetItem")
+@XmlAccessorType(XmlAccessType.FIELD)
 public class PSWidgetItem extends PSAbstractPersistantObject {
 
   private static final long serialVersionUID = -8250773336637959620L;
 
+  @XmlElement
   @NotBlank
   @MatchPattern(pattern = {"^-?[1-9][0-9]*"})
   private String id;
 
-  private String name;
-  private String description;
+  @XmlElement private String name;
 
-  @NotNull @NotBlank private String definitionId;
+  @XmlElement private String description;
 
+  @XmlElement @NotNull @NotBlank private String definitionId;
+
+  @XmlElement(name = "properties")
+  @XmlJavaTypeAdapter(PSWidgetPropertyJaxbAdapter.class)
   private HashMap<String, Object> properties = new HashMap<>();
+
+  @XmlElement(name = "cssProperties")
+  @XmlJavaTypeAdapter(PSWidgetPropertyJaxbAdapter.class)
   private HashMap<String, Object> cssProperties = new HashMap<>();
 
   @Override
   @NotBlank
-  @XmlElement
   public String getId() {
     return id;
   }
@@ -88,7 +97,6 @@ public class PSWidgetItem extends PSAbstractPersistantObject {
     this.definitionId = widgetId;
   }
 
-  @XmlJavaTypeAdapter(PSWidgetPropertyJaxbAdapter.class)
   public Map<String, Object> getProperties() {
     return Collections.unmodifiableMap(properties);
   }
@@ -109,7 +117,6 @@ public class PSWidgetItem extends PSAbstractPersistantObject {
    *
    * @return never null.
    */
-  @XmlJavaTypeAdapter(PSWidgetPropertyJaxbAdapter.class)
   public Map<String, Object> getCssProperties() {
     return Collections.unmodifiableMap(cssProperties);
   }

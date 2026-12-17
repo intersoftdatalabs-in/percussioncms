@@ -30,6 +30,11 @@ import java.util.Collection;
 public class PSRichTextCustomStyleList extends ArrayList<PSRichTextCustomStyle> {
   private static final long serialVersionUID = 1L;
 
+  /** No-arg constructor required by JAXB/CXF wrapped-list materialization (#8395). */
+  public PSRichTextCustomStyleList() {
+    super();
+  }
+
   public PSRichTextCustomStyleList(Collection<? extends PSRichTextCustomStyle> c) {
     super(c);
   }
