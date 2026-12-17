@@ -22,6 +22,8 @@
  * A user display format persists displayName, renderType, width, and
  * categorized on the column plus validForFolder / validForViewsAndSearches /
  * validForRelatedContent across a full page reload.
+ * The POSTed qa8347* format is deleted in a `finally` block (#8381) so
+ * runs against a shared/long-lived CMS do not accumulate formats.
  *
  * Surface-filtered QA:
  * <pre>
@@ -176,135 +178,178 @@ test.describe("Developer display format column properties and usage flags (#8347
     test.setTimeout(240_000);
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
 
-    await loginAsAdmin(page);
-    await openDisplayFormatsCatalog(page);
-
+    // Residual #8381 (from #8347 / PR #8377): the POSTed qa8347* format
+    // persists on the CMS. Harmless on the ephemeral H2 QA cell, but every
+    // run against a shared/long-lived CMS (TEST_CMS_URL) would leave one
+    // behind, so it is deleted in `finally` below (assert 204 + catalog
+    // count 0, as in developer-display-format-detail-readback.spec.js).
+    // `created` flips only after the POST 201 assertion, so a failed
+    // create does not turn the cleanup DELETE into a masking 404. The
+    // primary failure (if any) is captured and rethrown after `finally`
+    // so a cleanup throw cannot mask it (hide-from-menu peer pattern).
     const formatName = uniqueDisplayFormatName("qa8347");
-    const create = await inPageJson(page, "/Rhythmyx/services/displayformats", "POST", {
-      DisplayFormat: {
-        name: formatName,
-        internalName: formatName,
-        label: `${formatName} label`,
-        displayName: `${formatName} label`,
-        description: "qa8347 properties",
-        columns: [
-          {
-            source: "sys_title",
-            displayName: "Title",
-            position: 0,
-            renderType: "Text",
-            width: 200,
-            categorized: false,
-          },
-        ],
-      },
-    });
-    expect(
-      create.status,
-      `POST create should be 201 (got ${create.status}): ${create.text}`,
-    ).toBe(201);
+    let created = false;
+    let primaryErr = null;
+    try {
+      await loginAsAdmin(page);
+      await openDisplayFormatsCatalog(page);
 
-    await openCreatedDetail(page, formatName);
-    await page.locator('[data-testid="developer-df-tab-columns"]').click();
-    await expect(page.locator('[data-testid="developer-df-columns-table"]')).toBeVisible({
-      timeout: 20_000,
-    });
+      const create = await inPageJson(page, "/Rhythmyx/services/displayformats", "POST", {
+        DisplayFormat: {
+          name: formatName,
+          internalName: formatName,
+          label: `${formatName} label`,
+          displayName: `${formatName} label`,
+          description: "qa8347 properties",
+          columns: [
+            {
+              source: "sys_title",
+              displayName: "Title",
+              position: 0,
+              renderType: "Text",
+              width: 200,
+              categorized: false,
+            },
+          ],
+        },
+      });
+      expect(
+        create.status,
+        `POST create should be 201 (got ${create.status}): ${create.text}`,
+      ).toBe(201);
+      created = true;
 
-    await expect(page.locator('[data-testid="developer-df-column-label-0"]')).toBeDisabled();
-    await page.locator('[data-testid="developer-df-lock-edit"]').click();
-    await page.locator('[data-testid="developer-df-column-label-0"]').fill("Headline");
-    await page.locator('[data-testid="developer-df-column-render-0"]').selectOption("Number");
-    await page.locator('[data-testid="developer-df-column-width-0"]').fill("275");
-    await page
-      .locator('[data-testid="developer-df-column-categorized-0"]')
-      .selectOption("categorized");
+      await openCreatedDetail(page, formatName);
+      await page.locator('[data-testid="developer-df-tab-columns"]').click();
+      await expect(page.locator('[data-testid="developer-df-columns-table"]')).toBeVisible({
+        timeout: 20_000,
+      });
 
-    const columnsPut = page.waitForResponse(
-      (response) =>
-        response.request().method() === "PUT" &&
-        /\/services\/displayformats\/[^/?]+/.test(response.url()),
-    );
-    await page.locator('[data-testid="developer-df-columns-save"]').click();
-    const columnsResponse = await columnsPut;
-    expect(columnsResponse.status(), await columnsResponse.text()).toBe(200);
-    await expect(page.locator('[data-testid="developer-df-editor-notice"]')).toBeVisible({
-      timeout: 20_000,
-    });
+      await expect(page.locator('[data-testid="developer-df-column-label-0"]')).toBeDisabled();
+      await page.locator('[data-testid="developer-df-lock-edit"]').click();
+      await page.locator('[data-testid="developer-df-column-label-0"]').fill("Headline");
+      await page.locator('[data-testid="developer-df-column-render-0"]').selectOption("Number");
+      await page.locator('[data-testid="developer-df-column-width-0"]').fill("275");
+      await page
+        .locator('[data-testid="developer-df-column-categorized-0"]')
+        .selectOption("categorized");
 
-    const afterColumns = await inPageJson(
-      page,
-      `/Rhythmyx/services/displayformats/${encodeURIComponent(formatName)}`,
-      "GET",
-    );
-    expect(
-      afterColumns.status,
-      `GET after columns PUT (got ${afterColumns.status}): ${afterColumns.text}`,
-    ).toBe(200);
-    const savedColumn = columnsOf(unwrapDisplayFormat(afterColumns.text))[0] || {};
-    expect(savedColumn.displayName).toBe("Headline");
-    expect(savedColumn.renderType).toBe("Number");
-    expect(savedColumn.width).toBe(275);
-    expect(savedColumn.categorized).toBe(true);
+      const columnsPut = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          /\/services\/displayformats\/[^/?]+/.test(response.url()),
+      );
+      await page.locator('[data-testid="developer-df-columns-save"]').click();
+      const columnsResponse = await columnsPut;
+      expect(columnsResponse.status(), await columnsResponse.text()).toBe(200);
+      await expect(page.locator('[data-testid="developer-df-editor-notice"]')).toBeVisible({
+        timeout: 20_000,
+      });
 
-    await openCreatedDetail(page, formatName);
-    await page.locator('[data-testid="developer-df-tab-columns"]').click();
-    await expect(page.locator('[data-testid="developer-df-column-label-0"]')).toHaveValue(
-      "Headline",
-    );
-    await expect(page.locator('[data-testid="developer-df-column-render-0"]')).toHaveValue(
-      "Number",
-    );
-    await expect(page.locator('[data-testid="developer-df-column-width-0"]')).toHaveValue(
-      "275",
-    );
-    await expect(
-      page.locator('[data-testid="developer-df-column-categorized-0"]'),
-    ).toHaveValue("categorized");
-    await proofScreenshot(page, "issue-8347-display-format-column-properties.png");
+      const afterColumns = await inPageJson(
+        page,
+        `/Rhythmyx/services/displayformats/${encodeURIComponent(formatName)}`,
+        "GET",
+      );
+      expect(
+        afterColumns.status,
+        `GET after columns PUT (got ${afterColumns.status}): ${afterColumns.text}`,
+      ).toBe(200);
+      const savedColumn = columnsOf(unwrapDisplayFormat(afterColumns.text))[0] || {};
+      expect(savedColumn.displayName).toBe("Headline");
+      expect(savedColumn.renderType).toBe("Number");
+      expect(savedColumn.width).toBe(275);
+      expect(savedColumn.categorized).toBe(true);
 
-    await page.locator('[data-testid="developer-df-tab-general"]').click();
-    await expect(page.locator('[data-testid="developer-df-usage-folder"]')).toBeVisible();
-    await expect(page.locator('[data-testid="developer-df-usage-folder"]')).toBeDisabled();
-    await page.locator('[data-testid="developer-df-lock-edit"]').click();
-    const folder = page.locator('[data-testid="developer-df-usage-folder"]');
-    const views = page.locator('[data-testid="developer-df-usage-views"]');
-    const related = page.locator('[data-testid="developer-df-usage-related"]');
-    if (await folder.isChecked()) {
-      await folder.uncheck();
+      await openCreatedDetail(page, formatName);
+      await page.locator('[data-testid="developer-df-tab-columns"]').click();
+      await expect(page.locator('[data-testid="developer-df-column-label-0"]')).toHaveValue(
+        "Headline",
+      );
+      await expect(page.locator('[data-testid="developer-df-column-render-0"]')).toHaveValue(
+        "Number",
+      );
+      await expect(page.locator('[data-testid="developer-df-column-width-0"]')).toHaveValue(
+        "275",
+      );
+      await expect(
+        page.locator('[data-testid="developer-df-column-categorized-0"]'),
+      ).toHaveValue("categorized");
+      await proofScreenshot(page, "issue-8347-display-format-column-properties.png");
+
+      await page.locator('[data-testid="developer-df-tab-general"]').click();
+      await expect(page.locator('[data-testid="developer-df-usage-folder"]')).toBeVisible();
+      await expect(page.locator('[data-testid="developer-df-usage-folder"]')).toBeDisabled();
+      await page.locator('[data-testid="developer-df-lock-edit"]').click();
+      const folder = page.locator('[data-testid="developer-df-usage-folder"]');
+      const views = page.locator('[data-testid="developer-df-usage-views"]');
+      const related = page.locator('[data-testid="developer-df-usage-related"]');
+      if (await folder.isChecked()) {
+        await folder.uncheck();
+      }
+      if (await views.isChecked()) {
+        await views.uncheck();
+      }
+      if (!(await related.isChecked())) {
+        await related.check();
+      }
+
+      const usagePut = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          /\/services\/displayformats\/[^/?]+/.test(response.url()),
+      );
+      await page.locator('[data-testid="developer-df-lock-save"]').click();
+      const usageResponse = await usagePut;
+      expect(usageResponse.status(), await usageResponse.text()).toBe(200);
+
+      const afterUsage = await inPageJson(
+        page,
+        `/Rhythmyx/services/displayformats/${encodeURIComponent(formatName)}`,
+        "GET",
+      );
+      expect(afterUsage.status, `GET after usage PUT: ${afterUsage.text}`).toBe(200);
+      const used = unwrapDisplayFormat(afterUsage.text);
+      expect(used.validForFolder).toBe(false);
+      expect(used.validForViewsAndSearches).toBe(false);
+      expect(used.validForRelatedContent).toBe(true);
+
+      await openCreatedDetail(page, formatName);
+      await page.locator('[data-testid="developer-df-tab-general"]').click();
+      await expect(page.locator('[data-testid="developer-df-usage-folder"]')).not.toBeChecked();
+      await expect(page.locator('[data-testid="developer-df-usage-views"]')).not.toBeChecked();
+      await expect(page.locator('[data-testid="developer-df-usage-related"]')).toBeChecked();
+      await proofScreenshot(page, "issue-8347-display-format-usage-flags.png");
+
+    } catch (e) {
+      primaryErr = e;
+    } finally {
+      try {
+        if (created) {
+          const del = await inPageJson(
+            page,
+            `/Rhythmyx/services/displayformats/${encodeURIComponent(formatName)}`,
+            "DELETE",
+          );
+          expect(
+            del.status,
+            `DELETE cleanup should be 204 (got ${del.status}): ${del.text}`,
+          ).toBe(204);
+
+          await openDisplayFormatsCatalog(page);
+          await expect(
+            page.locator(
+              catalogOpenByExactName("developer-df-open", "data-df-name", formatName),
+            ),
+          ).toHaveCount(0);
+        }
+      } catch (e) {
+        primaryErr = primaryErr || e;
+      }
     }
-    if (await views.isChecked()) {
-      await views.uncheck();
+    if (primaryErr) {
+      throw primaryErr;
     }
-    if (!(await related.isChecked())) {
-      await related.check();
-    }
-
-    const usagePut = page.waitForResponse(
-      (response) =>
-        response.request().method() === "PUT" &&
-        /\/services\/displayformats\/[^/?]+/.test(response.url()),
-    );
-    await page.locator('[data-testid="developer-df-lock-save"]').click();
-    const usageResponse = await usagePut;
-    expect(usageResponse.status(), await usageResponse.text()).toBe(200);
-
-    const afterUsage = await inPageJson(
-      page,
-      `/Rhythmyx/services/displayformats/${encodeURIComponent(formatName)}`,
-      "GET",
-    );
-    expect(afterUsage.status, `GET after usage PUT: ${afterUsage.text}`).toBe(200);
-    const used = unwrapDisplayFormat(afterUsage.text);
-    expect(used.validForFolder).toBe(false);
-    expect(used.validForViewsAndSearches).toBe(false);
-    expect(used.validForRelatedContent).toBe(true);
-
-    await openCreatedDetail(page, formatName);
-    await page.locator('[data-testid="developer-df-tab-general"]').click();
-    await expect(page.locator('[data-testid="developer-df-usage-folder"]')).not.toBeChecked();
-    await expect(page.locator('[data-testid="developer-df-usage-views"]')).not.toBeChecked();
-    await expect(page.locator('[data-testid="developer-df-usage-related"]')).toBeChecked();
-    await proofScreenshot(page, "issue-8347-display-format-usage-flags.png");
 
     assertConsoleClean(pageErrors, consoleErrors);
   });
