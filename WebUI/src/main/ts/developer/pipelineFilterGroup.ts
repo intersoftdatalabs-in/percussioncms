@@ -50,10 +50,10 @@ export function defaultNestedFilterGroup(): PipelineFilterGroup {
 }
 
 export function clientFilterGroupError(group: PipelineFilterGroup): string | null {
-  if ((group.type || "GROUP").toUpperCase() !== "GROUP") {
+  if (String(group.type ?? "GROUP").toUpperCase() !== "GROUP") {
     return "Filter group root must be type GROUP";
   }
-  const op = (group.op || "").toUpperCase();
+  const op = String(group.op ?? "").toUpperCase();
   if (op !== "AND" && op !== "OR") {
     return "Filter group op must be AND or OR";
   }
@@ -72,20 +72,22 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
   if (!node) {
     return "Filter group contains a null node";
   }
-  const type = (node.type || "").toUpperCase();
+  const type = String(node.type ?? "").toUpperCase();
   if (type === "GROUP") {
     return clientFilterGroupError(node);
   }
   if (type !== "PREDICATE") {
     return "Filter node type must be GROUP or PREDICATE";
   }
-  if (!(node.left || "").trim()) {
+  // String() coercion: untyped IR JSON can carry numeric literals (e.g. right=99,
+  // #8424); a truthy non-string must validate by its text form, never throw.
+  if (!String(node.left ?? "").trim()) {
     return "Filter predicate column is required";
   }
-  if (!(node.operator || "").trim()) {
+  if (!String(node.operator ?? "").trim()) {
     return "Filter predicate operator is required";
   }
-  if (!(node.right || "").trim()) {
+  if (!String(node.right ?? "").trim()) {
     return "Filter predicate value is required";
   }
   return null;

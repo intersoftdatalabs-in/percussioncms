@@ -20,6 +20,7 @@ import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { isApiError } from "../api/client";
 import {
   jacksonSingularAsList,
+  jacksonSingularAsStringList,
   createPipelineResource,
   deleteDatasourceBackend,
   deletePipelineApplication,
@@ -33,6 +34,7 @@ import {
   getPager,
   getPipelineIr,
   getPipelineOpenApi,
+  normalizePipelineFilterGroupWire,
   normalizeStylesheetUriInput,
   openApiDownloadFilename,
   publishPipelineOpenApi,
@@ -391,8 +393,49 @@ export function clientMapperRowError(rows: PipelineMapperEntry[]): string | null
     if (!field || !backend) {
       return DEV_MSG.PIPE_MAPPER_ROW_REQUIRED;
     }
+    // MAP-04 argument shapes mirror the server fail-closed checks so the editor
+    // surfaces the same 400 client-side instead of a round-trip error.
+    const transform = (row?.transform || "").trim().toLowerCase();
+    const args = Array.isArray(row?.transformArgs) ? row.transformArgs : [];
+    if (transform === "default" || transform === "prefix" || transform === "suffix") {
+      if (args.length !== 1) {
+        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
+      }
+    } else if (transform === "replace") {
+      if (args.length !== 2 || !(args[0] || "").trim()) {
+        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
+      }
+    } else if (args.length > 0) {
+      return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
+    }
   }
   return null;
+}
+
+/**
+ * Normalize one wire mapper row (REST echo or IR summary) into an editor row, preserving the
+ * optional condition/transform/args only when present so rows without them keep their lean
+ * shape. {@code transformArgs} may collapse to a bare string on the wire (Jackson singular).
+ */
+export function mapperEntryFromWire(
+  m: PipelineMapperEntry | undefined | null,
+): PipelineMapperEntry {
+  const row: PipelineMapperEntry = {
+    documentField: m?.documentField || "",
+    backend: m?.backend || "",
+    backendKind: m?.backendKind || "OTHER",
+  };
+  if (m?.condition) {
+    row.condition = m.condition;
+  }
+  if (m?.transform) {
+    row.transform = m.transform;
+  }
+  const args = jacksonSingularAsStringList(m?.transformArgs);
+  if (args.length > 0) {
+    row.transformArgs = args;
+  }
+  return row;
 }
 
 /**
@@ -467,11 +510,7 @@ export function parseNameValueLines(raw: string, separator: ":" | "="): NameValu
  * stage has no mappings so the form never renders row-less after a clear).
  */
 export function savedMapperRows(saved: PipelineMapper | null | undefined): PipelineMapperEntry[] {
-  const rows = (saved?.mappings || []).map((m) => ({
-    documentField: m?.documentField || "",
-    backend: m?.backend || "",
-    backendKind: m?.backendKind || "OTHER",
-  }));
+  const rows = (saved?.mappings || []).map((m) => mapperEntryFromWire(m));
   return rows.length > 0 ? rows : [emptyMapperRow()];
 }
 
@@ -1097,6 +1136,7 @@ export function PipelineDetailPanel({
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const draftSnapshotRef = useRef<PipelineDraftSnapshot | null>(null);
   const suppressIrSyncForRef = useRef<PipelineIrDocument | null>(null);
+  const irRefreshSeqRef = useRef(0);
   const lastSnapshotSyncRef = useRef<{
     ir: PipelineIrDocument | null;
     resourceKey: string;
@@ -1455,7 +1495,9 @@ export function PipelineDetailPanel({
             (doc.resources || []).find((r) => r.stages?.selector?.filterGroup)?.stages
               ?.selector?.filterGroup;
           if (storedGroup) {
-            setFilterGroup(storedGroup);
+            // Untyped IR JSON may carry numeric literals (#8424); normalize now
+            // so editor state stays string-typed for validation and inputs.
+            setFilterGroup(normalizePipelineFilterGroupWire(storedGroup));
           }
           const storedPage =
             (doc.resources || []).find((r) => r.resultPage?.stylesheetUri)?.resultPage;
@@ -1521,18 +1563,18 @@ export function PipelineDetailPanel({
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
     if (!match) return;
-    const storedRows = (match.stages?.mapper?.mappings || []).map((m) => ({
-      documentField: m?.documentField || "",
-      backend: m?.backend || "",
-      backendKind: m?.backendKind || "OTHER",
-    }));
+    const storedRows = (match.stages?.mapper?.mappings || []).map((m) =>
+      mapperEntryFromWire(m));
     const candidate = storedRows.length > 0 ? storedRows : [emptyMapperRow()];
     setMapperRows((current) => {
       if (current.length === candidate.length
         && current.every((c, i) =>
           c.documentField === candidate[i].documentField
           && c.backend === candidate[i].backend
-          && (c.backendKind || "OTHER") === candidate[i].backendKind)) {
+          && (c.backendKind || "OTHER") === candidate[i].backendKind
+          && (c.condition || "") === (candidate[i].condition || "")
+          && (c.transform || "") === (candidate[i].transform || "")
+          && JSON.stringify(c.transformArgs || []) === JSON.stringify(candidate[i].transformArgs || []))) {
         return current;
       }
       return candidate;
@@ -2972,7 +3014,15 @@ export function PipelineDetailPanel({
       setFilterNotice(null);
       return false;
     }
-    const invalid = clientFilterGroupError(filterGroup);
+    let invalid: string | null;
+    try {
+      invalid = clientFilterGroupError(filterGroup);
+    } catch {
+      // Malformed editor state must surface as an error, never a silent no-op (#8424).
+      setFilterError(DEV_MSG.PIPE_FILTER_SAVE_ERROR);
+      setFilterNotice(null);
+      return false;
+    }
     if (invalid) {
       setFilterError(invalid);
       setFilterNotice(null);
@@ -2982,6 +3032,7 @@ export function PipelineDetailPanel({
     setFilterBusy(true);
     setFilterError(null);
     setFilterNotice(null);
+    let savedOk = false;
     try {
       const saved = await putFilterGroup(idOrName, resource, filterGroup);
       if (!mountedRef.current) return false;
@@ -2993,24 +3044,29 @@ export function PipelineDetailPanel({
           filterGroup: JSON.parse(JSON.stringify(saved)) as PipelineFilterGroup,
         };
       }
-      if (!options?.skipIrRefresh) {
-        try {
-          const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
-        } catch {
-          // persist succeeded; IR refresh is best-effort
-        }
-      }
-      return true;
+      savedOk = true;
     } catch (err: unknown) {
       handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setFilterError(lifecycleErrMsg(err, DEV_MSG.PIPE_FILTER_SAVE_ERROR));
       return false;
     } finally {
+      // Release the inflight guard as soon as the persist settles (#8424): the
+      // best-effort IR refresh below must never block a subsequent save in the
+      // same editor session if the refresh is slow or never settles.
       filterInflight.current = false;
       if (mountedRef.current) setFilterBusy(false);
     }
+    if (savedOk && !options?.skipIrRefresh) {
+      const seq = ++irRefreshSeqRef.current;
+      try {
+        const nextIr = await getPipelineIr(idOrName);
+        if (mountedRef.current && seq === irRefreshSeqRef.current) setIr(nextIr);
+      } catch {
+        // persist succeeded; IR refresh is best-effort
+      }
+    }
+    return savedOk;
   }
 
   function updateMapperRow(
@@ -3056,13 +3112,22 @@ export function PipelineDetailPanel({
     setMapperBusy(true);
     setMapperError(null);
     setMapperNotice(null);
+    let savedOk = false;
     try {
       const saved = await putMapper(idOrName, resource, {
-        mappings: mapperRows.map((r) => ({
-          documentField: (r.documentField || "").trim(),
-          backend: (r.backend || "").trim(),
-          backendKind: (r.backendKind || "OTHER").trim() || "OTHER",
-        })),
+        mappings: mapperRows.map((r) => {
+          const condition = (r.condition || "").trim();
+          const transform = (r.transform || "").trim();
+          const args = (r.transformArgs || []).map((a) => String(a).trim());
+          return {
+            documentField: (r.documentField || "").trim(),
+            backend: (r.backend || "").trim(),
+            backendKind: (r.backendKind || "OTHER").trim() || "OTHER",
+            ...(condition ? { condition } : {}),
+            ...(transform ? { transform } : {}),
+            ...(args.length > 0 ? { transformArgs: args } : {}),
+          };
+        }),
         allowEmptyDocReturn: mapperAllowEmpty,
       });
       if (!mountedRef.current) return false;
@@ -3076,19 +3141,22 @@ export function PipelineDetailPanel({
           mapperAllowEmpty: saved.allowEmptyDocReturn === true,
         };
       }
-      if (!options?.skipIrRefresh) {
-        await refreshIrSilently();
-      }
-      return true;
+      savedOk = true;
     } catch (err: unknown) {
       handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setMapperError(lifecycleErrMsg(err, DEV_MSG.PIPE_MAPPER_SAVE_ERROR));
       return false;
     } finally {
+      // Release the inflight guard as soon as the persist settles (#8424 pattern):
+      // the best-effort IR refresh below must not block a subsequent save.
       mapperInflight.current = false;
       if (mountedRef.current) setMapperBusy(false);
     }
+    if (savedOk && !options?.skipIrRefresh) {
+      await refreshIrSilently();
+    }
+    return savedOk;
   }
 
   async function onSaveUpdater(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
@@ -3293,9 +3361,12 @@ export function PipelineDetailPanel({
 
   /** Best-effort IR refresh after a successful persist; never fails the save. */
   async function refreshIrSilently(options?: { suppressSync?: boolean }): Promise<void> {
+    const seq = ++irRefreshSeqRef.current;
     try {
       const nextIr = await getPipelineIr(idOrName);
-      if (mountedRef.current) {
+      // A later save may have started a newer refresh while this one was in
+      // flight; only the newest response may replace IR state.
+      if (mountedRef.current && seq === irRefreshSeqRef.current) {
         if (options?.suppressSync) {
           suppressIrSyncForRef.current = nextIr;
         }
@@ -5344,6 +5415,57 @@ export function PipelineDetailPanel({
                     <option value="EXTENSION">EXTENSION</option>
                     <option value="OTHER">OTHER</option>
                   </select>
+                  <select
+                    data-testid={`developer-pipe-mapper-transform-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_MAPPER_TRANSFORM} ${i + 1}`}
+                    value={(row.transform || "").toLowerCase()}
+                    onChange={(e) => updateMapperRow(i, { transform: e.target.value })}
+                    disabled={fieldsLocked || mapperBusy}
+                    style={{ ...textInput, maxWidth: "140px" }}
+                  >
+                    <option value="">identity</option>
+                    {[
+                      "upper",
+                      "lower",
+                      "trim",
+                      "title",
+                      "slug",
+                      "length",
+                      "default",
+                      "prefix",
+                      "suffix",
+                      "replace",
+                    ].map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    data-testid={`developer-pipe-mapper-args-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS} ${i + 1}`}
+                    value={(row.transformArgs || []).join(",")}
+                    onChange={(e) =>
+                      updateMapperRow(i, {
+                        transformArgs:
+                          e.target.value === "" ? [] : e.target.value.split(","),
+                      })
+                    }
+                    disabled={fieldsLocked || mapperBusy}
+                    style={{ ...textInput, maxWidth: "160px" }}
+                    placeholder={DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS}
+                    autoComplete="off"
+                  />
+                  <input
+                    data-testid={`developer-pipe-mapper-condition-${i}`}
+                    aria-label={`${DEV_MSG.PIPE_MAPPER_CONDITION} ${i + 1}`}
+                    value={row.condition || ""}
+                    onChange={(e) => updateMapperRow(i, { condition: e.target.value })}
+                    disabled={fieldsLocked || mapperBusy}
+                    style={{ ...textInput, maxWidth: "180px" }}
+                    placeholder="qty > 5"
+                    autoComplete="off"
+                  />
                   <button
                     type="button"
                     data-testid={`developer-pipe-mapper-up-${i}`}
@@ -6304,6 +6426,9 @@ export function PipelineDetailPanel({
                         <tr
                           key={`${p.code || "p"}-${i}`}
                           data-testid={`developer-pipe-problem-row-${i}`}
+                          data-native-ir={
+                            p.code && p.code.startsWith("NATIVE_IR_") ? "true" : undefined
+                          }
                           style={tableRow}
                         >
                           <td style={{ padding: "8px" }}>{p.severity || "—"}</td>

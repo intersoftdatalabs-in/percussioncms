@@ -17,9 +17,20 @@
 
 package com.percussion.services.pipeline.model;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
-/** One document ↔ backend mapping row. */
+/**
+ * One document ↔ backend mapping row.
+ *
+ * <p>Conditional mappings (MAP-05 / CND-01..02, parent #1690): {@link #condition} is a
+ * single-predicate expression over the source row (same grammar as hook conditions); blank
+ * means the mapping always applies. Mapper transforms (MAP-04 / FN-01..03): {@link #transform}
+ * names a safe built-in function from the registry in {@code PSPipelineMappingEvaluator} and
+ * {@link #transformArgs} carries its ordered literal arguments. Both are executed at runtime:
+ * in the HTTP adapter's row mapping and in the SQL post-projection step.
+ */
 public class MappingEntryIr {
 
   public static final String BACKEND_KIND_COLUMN = "COLUMN";
@@ -29,6 +40,9 @@ public class MappingEntryIr {
   private String documentField;
   private String backend;
   private String backendKind = BACKEND_KIND_OTHER;
+  private String condition;
+  private String transform;
+  private List<String> transformArgs = new ArrayList<>();
 
   public String getDocumentField() {
     return documentField;
@@ -54,6 +68,36 @@ public class MappingEntryIr {
     this.backendKind = backendKind != null ? backendKind : BACKEND_KIND_OTHER;
   }
 
+  /**
+   * Optional single-predicate condition over the source row (e.g. {@code qty > 5}); {@code null}
+   * or blank means the mapping always applies.
+   */
+  public String getCondition() {
+    return condition;
+  }
+
+  public void setCondition(String condition) {
+    this.condition = condition;
+  }
+
+  /** Optional safe built-in/UDF transform name (see {@code PSPipelineMappingEvaluator}). */
+  public String getTransform() {
+    return transform;
+  }
+
+  public void setTransform(String transform) {
+    this.transform = transform;
+  }
+
+  /** Ordered literal transform arguments; never {@code null}, empty when the transform takes none. */
+  public List<String> getTransformArgs() {
+    return transformArgs;
+  }
+
+  public void setTransformArgs(List<String> transformArgs) {
+    this.transformArgs = transformArgs != null ? new ArrayList<>(transformArgs) : new ArrayList<>();
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -64,11 +108,14 @@ public class MappingEntryIr {
     }
     return Objects.equals(documentField, that.documentField)
         && Objects.equals(backend, that.backend)
-        && Objects.equals(backendKind, that.backendKind);
+        && Objects.equals(backendKind, that.backendKind)
+        && Objects.equals(condition, that.condition)
+        && Objects.equals(transform, that.transform)
+        && Objects.equals(transformArgs, that.transformArgs);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(documentField, backend, backendKind);
+    return Objects.hash(documentField, backend, backendKind, condition, transform, transformArgs);
   }
 }

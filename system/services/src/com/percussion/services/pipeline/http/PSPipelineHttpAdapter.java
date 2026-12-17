@@ -18,6 +18,7 @@
 package com.percussion.services.pipeline.http;
 
 import com.percussion.services.pipeline.PSPipelineIrException;
+import com.percussion.services.pipeline.PSPipelineMappingEvaluator;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.HttpMutationResult;
 import com.percussion.services.pipeline.model.MapperStageIr;
@@ -95,7 +96,9 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     Object selected = PSPipelineHttpResponsePath.select(parseDocument(body), responsePath);
     List<Map<String, Object>> raw = toRows(selected);
     if (raw.isEmpty()) {
-      throw new PSPipelineIrException("HTTP datasource returned no rows or document fields");
+      // MAP-07 empty-document policy (classic PSDataMapper semantics): return the empty
+      // document when allowed; otherwise mimic one row of mapped nulls for processing.
+      return emptyDocReturnRows(resource);
     }
     return mapRows(resource, raw);
   }
@@ -403,32 +406,70 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
 
   /**
    * Project a selected records node into rows. Arrays become one row per object element; a {@code
-   * rows} member selects the collection; a single object becomes one document row. Fail-closed
-   * when nothing selectable remains.
+   * rows} member selects the collection; a single object becomes one document row. An empty
+   * array, empty {@code rows} member, or empty object yields an empty row list — the caller
+   * applies the mapper {@code allowEmptyDocReturn} policy ({@link #emptyDocReturnRows}) instead
+   * of failing the execute. A non-object/non-array node still fails closed.
    */
   static List<Map<String, Object>> toRows(Object selected) throws PSPipelineIrException {
     if (selected instanceof JSONArray array) {
-      List<Map<String, Object>> rows = arrayToRows(array);
-      if (rows.isEmpty()) {
-        throw new PSPipelineIrException("HTTP datasource records node has no rows");
-      }
-      return rows;
+      return arrayToRows(array);
     }
     if (selected instanceof JSONObject obj) {
       if (obj.has("rows") && obj.get("rows") instanceof JSONArray rows) {
-        List<Map<String, Object>> out = arrayToRows(rows);
-        if (out.isEmpty()) {
-          throw new PSPipelineIrException("HTTP datasource records node has no rows");
-        }
-        return out;
+        return arrayToRows(rows);
       }
       Map<String, Object> single = objectToRow(obj);
-      if (single.isEmpty()) {
-        throw new PSPipelineIrException("HTTP datasource JSON object has no fields");
-      }
-      return List.of(single);
+      return single.isEmpty() ? List.of() : List.of(single);
     }
     throw new PSPipelineIrException("HTTP datasource records node is not a JSON object or array");
+  }
+
+  /**
+   * MAP-07 empty-document policy for an empty HTTP result (parent #1690), mirroring classic
+   * {@code PSDataMapper.allowEmptyDocReturn} semantics: with a mapper stage present and {@code
+   * allowEmptyDocReturn=true} the empty document (no rows) is returned; with {@code false} (the
+   * classic default) one row of mapped nulls is mimicked for processing (transforms still run,
+   * so a {@code default} transform substitutes its argument; conditions evaluate against the
+   * all-null row). Without a mapper stage there is no policy to honor and the empty document is
+   * returned.
+   *
+   * <p>Also applied by the runtime service when an HTTP filter group drops every row, so the
+   * policy holds at final document shaping for both adapters.
+   *
+   * @throws PSPipelineIrException when a mapping condition or transform is invalid at runtime
+   */
+  public static List<Map<String, Object>> emptyDocReturnRows(PipelineResourceIr resource)
+      throws PSPipelineIrException {
+    MapperStageIr mapper =
+        resource.getStages() != null ? resource.getStages().getMapper() : null;
+    if (mapper == null || !mapper.isPresent() || mapper.isAllowEmptyDocReturn()) {
+      return List.of();
+    }
+    List<MappingEntryIr> mappings = mapper.getMappings() != null ? mapper.getMappings() : List.of();
+    Map<String, Object> forced = new LinkedHashMap<>();
+    for (MappingEntryIr m : mappings) {
+      if (m == null || m.getDocumentField() == null || m.getDocumentField().isBlank()) {
+        continue;
+      }
+      try {
+        if (!PSPipelineMappingEvaluator.matchesCondition(m.getCondition(), Map.of())) {
+          // Fail closed on tampered transforms even for suppressed fields.
+          PSPipelineMappingEvaluator.validateTransform(m.getTransform(), m.getTransformArgs());
+          continue;
+        }
+        forced.put(
+            m.getDocumentField().trim(),
+            PSPipelineMappingEvaluator.applyTransform(
+                m.getTransform(), m.getTransformArgs(), null));
+      } catch (IllegalArgumentException e) {
+        throw new PSPipelineIrException(
+            "Invalid mapper condition/transform on resource " + resource.getName()
+                + ": " + e.getMessage(),
+            e);
+      }
+    }
+    return List.of(forced);
   }
 
   private static List<Map<String, Object>> arrayToRows(JSONArray array) {
@@ -460,7 +501,8 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     return row;
   }
 
-  static List<Map<String, Object>> mapRows(PipelineResourceIr resource, List<Map<String, Object>> raw) {
+  static List<Map<String, Object>> mapRows(PipelineResourceIr resource, List<Map<String, Object>> raw)
+      throws PSPipelineIrException {
     MapperStageIr mapper = resource.getStages() != null ? resource.getStages().getMapper() : null;
     List<MappingEntryIr> mappings =
         mapper != null && mapper.isPresent() && mapper.getMappings() != null
@@ -471,13 +513,37 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     }
     List<Map<String, Object>> out = new ArrayList<>();
     boolean anyValue = false;
+    boolean conditionSuppressed = false;
     for (Map<String, Object> src : raw) {
       Map<String, Object> dest = new LinkedHashMap<>();
+      Map<String, Object> context = conditionContext(src, mappings);
       for (MappingEntryIr m : mappings) {
         if (m == null || m.getDocumentField() == null || m.getDocumentField().isBlank()) {
           continue;
         }
         Object value = lookupBackend(src, m.getBackend());
+        // Per-mapping condition (MAP-05/CND-02) over the source row: a false condition omits
+        // the document field for this row. The transform (MAP-04) then runs on the value.
+        try {
+          if (!PSPipelineMappingEvaluator.matchesCondition(m.getCondition(), context)) {
+            // Blank conditions always match, so reaching here means a real
+            // condition suppressed this field — even when the backend value is
+            // null/absent (e.g. a "field exists" condition). Never fall back
+            // to raw backend rows for intentionally suppressed fields.
+            conditionSuppressed = true;
+            // Fail closed on tampered transforms even for suppressed rows.
+            PSPipelineMappingEvaluator.validateTransform(m.getTransform(), m.getTransformArgs());
+            continue;
+          }
+          value =
+              PSPipelineMappingEvaluator.applyTransform(
+                  m.getTransform(), m.getTransformArgs(), value);
+        } catch (IllegalArgumentException e) {
+          throw new PSPipelineIrException(
+              "Invalid mapper condition/transform on resource " + resource.getName() + ": "
+                  + e.getMessage(),
+              e);
+        }
         dest.put(m.getDocumentField().trim(), value);
         if (value != null && !(value instanceof String s && s.isBlank())) {
           anyValue = true;
@@ -489,7 +555,58 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     }
     // Classic XML mapper columns (e.g. link/@url) do not match HTTP JSON keys —
     // keep the fetched document fields instead of an all-null mapped document.
+    // Fields intentionally omitted by a false condition (backend value present)
+    // are NOT that classic mismatch: never fall back to the raw backend rows,
+    // which would leak unmapped fields and bypass the allowEmptyDocReturn
+    // policy the caller applies to an empty result.
+    if (conditionSuppressed) {
+      return out;
+    }
     return !anyValue || out.isEmpty() ? raw : out;
+  }
+
+  /**
+   * Condition subject context for one HTTP source row: the row itself plus case variants of
+   * every source key, plus — for every mapping — its backend (as written and its last {@code
+   * .} segment) and document-field aliases bound (put-if-absent, so real source keys win) to
+   * that mapping's backend value. Binding the document-field alias to the backend value (not
+   * to a lookup of the document field itself) keeps conditions naming the document field
+   * correct when it differs from the backend key.
+   */
+  private static Map<String, Object> conditionContext(
+      Map<String, Object> src, List<MappingEntryIr> mappings) {
+    Map<String, Object> context = new LinkedHashMap<>(src);
+    for (Map.Entry<String, Object> e : src.entrySet()) {
+      if (e.getKey() == null) {
+        continue;
+      }
+      context.putIfAbsent(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
+      context.putIfAbsent(e.getKey().toUpperCase(Locale.ROOT), e.getValue());
+    }
+    for (MappingEntryIr m : mappings) {
+      if (m == null) {
+        continue;
+      }
+      Object value = lookupBackend(src, m.getBackend());
+      List<String> aliases = new ArrayList<>();
+      String backend = m.getBackend() != null ? m.getBackend().trim() : "";
+      if (!backend.isBlank()) {
+        aliases.add(backend);
+        int dot = backend.lastIndexOf('.');
+        if (dot >= 0 && dot < backend.length() - 1) {
+          aliases.add(backend.substring(dot + 1));
+        }
+      }
+      if (m.getDocumentField() != null && !m.getDocumentField().isBlank()) {
+        aliases.add(m.getDocumentField().trim());
+      }
+      for (String alias : aliases) {
+        context.putIfAbsent(alias, value);
+        context.putIfAbsent(alias.toLowerCase(Locale.ROOT), value);
+        context.putIfAbsent(alias.toUpperCase(Locale.ROOT), value);
+      }
+    }
+    return context;
   }
 
   private static Object lookupBackend(Map<String, Object> src, String backend) {

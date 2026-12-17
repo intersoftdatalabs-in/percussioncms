@@ -524,6 +524,12 @@ export interface PipelineIrMappingEntry {
   documentField?: string;
   backend?: string;
   backendKind?: string;
+  /** Optional per-mapping condition over the source row (MAP-05); blank = always apply. */
+  condition?: string;
+  /** Optional safe built-in transform name (MAP-04); blank = identity. */
+  transform?: string;
+  /** Ordered literal transform arguments (FN-03). */
+  transformArgs?: string[];
 }
 
 /** One editable mapper row for PUT /services/pipelines/{app}/resources/{resource}/mapper. */
@@ -532,6 +538,12 @@ export interface PipelineMapperEntry {
   backend?: string;
   /** COLUMN, EXTENSION, or OTHER (blank normalizes to OTHER server-side). */
   backendKind?: string;
+  /** Optional per-mapping condition over the source row (MAP-05); blank = always apply. */
+  condition?: string;
+  /** Optional safe built-in transform name (MAP-04); blank = identity. */
+  transform?: string;
+  /** Ordered literal transform arguments (FN-03); comma-separated in the editor. */
+  transformArgs?: string[];
 }
 
 /** Body for PUT /services/pipelines/{app}/resources/{resource}/mapper. */

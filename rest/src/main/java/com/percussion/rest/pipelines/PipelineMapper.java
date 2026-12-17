@@ -18,6 +18,7 @@
 package com.percussion.rest.pipelines;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.percussion.services.pipeline.PSPipelineMappingEvaluator;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.ArrayList;
@@ -98,6 +99,22 @@ public class PipelineMapper {
           && !isSupportedBackendKind(kind)) {
         throw new IllegalArgumentException(
             where + ": backendKind must be COLUMN, EXTENSION, or OTHER");
+      }
+      // MAP-05 condition + MAP-04 transform shape (fail fast at the REST layer; the adaptor
+      // re-validates during normalization so direct adaptor calls are equally fail-closed).
+      String condition = row.getCondition() != null ? row.getCondition().trim() : "";
+      if (condition.length() > PSPipelineMappingEvaluator.MAX_CONDITION_CHARS) {
+        throw new IllegalArgumentException(
+            where + " condition exceeds the "
+                + PSPipelineMappingEvaluator.MAX_CONDITION_CHARS + " character limit");
+      }
+      try {
+        if (!condition.isEmpty()) {
+          PSPipelineMappingEvaluator.validateCondition(condition);
+        }
+        PSPipelineMappingEvaluator.validateTransform(row.getTransform(), row.getTransformArgs());
+      } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException(where + ": " + e.getMessage(), e);
       }
     }
   }

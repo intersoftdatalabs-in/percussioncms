@@ -20,11 +20,14 @@ package com.percussion.rest.pipelines;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * One document ↔ backend mapping row for a native pipeline mapper write (MAP-01 / MAP-02 /
- * MAP-09). The ordered list on {@link PipelineMapper} is the replace unit: order is preserved,
- * rows can be added, removed, or reordered.
+ * MAP-04 / MAP-05 / MAP-09). The ordered list on {@link PipelineMapper} is the replace unit:
+ * order is preserved, rows can be added, removed, or reordered. Each row may carry a {@link
+ * #condition} and a safe built-in {@link #transform} with {@link #transformArgs}.
  */
 @XmlRootElement(name = "PipelineMapperEntry")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -50,6 +53,29 @@ public class PipelineMapperEntry {
   @Schema(description = "Backend source kind (COLUMN, EXTENSION, or OTHER)")
   private String backendKind;
 
+  /**
+   * Optional single-predicate condition over the source row (MAP-05 / CND-01..02), e.g. {@code
+   * qty > 5}. Blank/null means the mapping always applies; a false condition omits the document
+   * field for that row at execute time. Grammar: {@code subject operator [operand]} with
+   * {@code exists}, {@code notExists}, {@code ==}, {@code !=}, {@code >}, {@code >=}, {@code <},
+   * {@code <=}, {@code contains}.
+   */
+  @Schema(description = "Optional per-mapping condition over the source row (blank = always apply)")
+  private String condition;
+
+  /**
+   * Optional safe built-in/UDF transform applied to the backend value after it is read (MAP-04 /
+   * FN-01..03): {@code identity}, {@code upper}, {@code lower}, {@code trim}, {@code title},
+   * {@code slug}, {@code length}, {@code default}, {@code prefix}, {@code suffix}, {@code
+   * replace}. Blank/null means identity. Unknown names and wrong argument counts are a 400.
+   */
+  @Schema(description = "Optional safe built-in transform name (blank = identity)")
+  private String transform;
+
+  /** Ordered literal transform arguments (FN-03); empty when the transform takes none. */
+  @Schema(description = "Ordered literal transform arguments")
+  private List<String> transformArgs = new ArrayList<>();
+
   public String getDocumentField() {
     return documentField;
   }
@@ -72,5 +98,29 @@ public class PipelineMapperEntry {
 
   public void setBackendKind(String backendKind) {
     this.backendKind = backendKind;
+  }
+
+  public String getCondition() {
+    return condition;
+  }
+
+  public void setCondition(String condition) {
+    this.condition = condition;
+  }
+
+  public String getTransform() {
+    return transform;
+  }
+
+  public void setTransform(String transform) {
+    this.transform = transform;
+  }
+
+  public List<String> getTransformArgs() {
+    return transformArgs;
+  }
+
+  public void setTransformArgs(List<String> transformArgs) {
+    this.transformArgs = transformArgs != null ? transformArgs : new ArrayList<>();
   }
 }

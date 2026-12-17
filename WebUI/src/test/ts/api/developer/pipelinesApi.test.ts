@@ -784,6 +784,25 @@ describe("pipelinesApi nested filter groups", () => {
     ).toBe("OR");
   });
 
+  it("unwrap coerces numeric wire literals to strings (#8424)", () => {
+    const out = unwrapPipelineFilterGroup({
+      PipelineFilterGroup: {
+        type: "GROUP",
+        op: "AND",
+        children: [
+          { type: "PREDICATE", left: "qty", operator: "=", right: 99 },
+          {
+            type: "GROUP",
+            op: "OR",
+            children: [{ type: "PREDICATE", left: "qty", operator: "=", right: 3 }],
+          },
+        ],
+      },
+    });
+    expect(out.children?.[0]?.right).toBe("99");
+    expect((out.children?.[1]?.children?.[0] as { right?: unknown })?.right).toBe("3");
+  });
+
   it("putFilterGroup PUTs encoded path with WRAP_ROOT body", async () => {
     const spy = vi.spyOn(client, "put").mockResolvedValue({
       type: "GROUP",

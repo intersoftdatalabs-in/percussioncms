@@ -2238,6 +2238,143 @@ describe("PipelineDetailPanel", () => {
     expect(putMapper).not.toHaveBeenCalled();
   });
 
+  it("clientMapperRowError mirrors server transform argument shapes", () => {
+    expect(
+      clientMapperRowError([
+        { documentField: "premiumSku", backend: "sku", transform: "prefix", transformArgs: ["PRE-"] },
+      ]),
+    ).toBeNull();
+    expect(
+      clientMapperRowError([
+        { documentField: "premiumSku", backend: "sku", transform: "prefix" },
+      ]),
+    ).toBe(DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED);
+    expect(
+      clientMapperRowError([
+        { documentField: "itemSku", backend: "sku", transform: "replace", transformArgs: ["a"] },
+      ]),
+    ).toBe(DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED);
+    expect(
+      clientMapperRowError([
+        { documentField: "itemSku", backend: "sku", transform: "upper", transformArgs: ["x"] },
+      ]),
+    ).toBe(DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED);
+    expect(
+      clientMapperRowError([
+        { documentField: "itemSku", backend: "sku", transform: "upper", condition: "qty > 5" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("savedMapperRows preserves condition/transform/args incl. singular collapse", () => {
+    expect(
+      savedMapperRows({
+        mappings: [
+          {
+            documentField: "premiumSku",
+            backend: "sku",
+            backendKind: "COLUMN",
+            condition: "qty > 5",
+            transform: "prefix",
+            transformArgs: "PRE-",
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        documentField: "premiumSku",
+        backend: "sku",
+        backendKind: "COLUMN",
+        condition: "qty > 5",
+        transform: "prefix",
+        transformArgs: ["PRE-"],
+      },
+    ]);
+  });
+
+  it("Admin authors condition + transform/args and saves them", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putMapper.mockResolvedValue({
+      mappings: [
+        {
+          documentField: "premiumSku",
+          backend: "sku",
+          backendKind: "COLUMN",
+          condition: "qty > 5",
+          transform: "prefix",
+          transformArgs: ["PRE-"],
+        },
+      ],
+      allowEmptyDocReturn: false,
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-mapper")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-doc-0"), {
+      target: { value: "premiumSku" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-backend-0"), {
+      target: { value: "sku" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-kind-0"), {
+      target: { value: "COLUMN" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-transform-0"), {
+      target: { value: "prefix" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-args-0"), {
+      target: { value: "PRE-" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-condition-0"), {
+      target: { value: "qty > 5" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-mapper-save"));
+    await waitFor(() => {
+      expect(putMapper).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        mappings: [
+          {
+            documentField: "premiumSku",
+            backend: "sku",
+            backendKind: "COLUMN",
+            condition: "qty > 5",
+            transform: "prefix",
+            transformArgs: ["PRE-"],
+          },
+        ],
+        allowEmptyDocReturn: false,
+      });
+    });
+  });
+
+  it("renders native IR validation diagnostics flagged in Problems", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getApplicationValidation.mockResolvedValue({
+      id: 1,
+      name: "sys_cmpDocuments",
+      valid: false,
+      errorCount: 1,
+      warningCount: 0,
+      problems: [
+        {
+          severity: "ERROR",
+          code: "NATIVE_IR_JOIN",
+          message: "Backend tank has 2 tables but no join edges on resource DatasetQ",
+          resource: "DatasetQ",
+          path: "resources/DatasetQ/backendTank/joins",
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-problem-row-0")).toBeTruthy();
+    });
+    const row = screen.getByTestId("developer-pipe-problem-row-0");
+    expect(row.getAttribute("data-native-ir")).toBe("true");
+    expect(row.textContent).toContain("NATIVE_IR_JOIN");
+  });
+
   it("Admin saves updater policy for the selected resource", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     renderDetail(true);
@@ -3024,6 +3161,143 @@ describe("PipelineDetailPanel", () => {
         DEV_MSG.PIPE_FILTER_SAVED,
       );
     });
+  });
+
+  it("second filter-group save in the same session persists (#8424)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putFilterGroup.mockImplementation(
+      async (_app: string, _resource: string, body: unknown) => body,
+    );
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-filter")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("developer-pipe-filter-notice").textContent).toBe(
+        DEV_MSG.PIPE_FILTER_SAVED,
+      );
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-pred-0-right"), {
+      target: { value: "NOPE-8424" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(2);
+    });
+    expect(putFilterGroup).toHaveBeenLastCalledWith(
+      "sys_cmpDocuments",
+      "contenteditor",
+      expect.objectContaining({
+        type: "GROUP",
+        op: "AND",
+        children: expect.arrayContaining([
+          expect.objectContaining({ left: "sku", right: "NOPE-8424" }),
+        ]),
+      }),
+    );
+  });
+
+  it("second filter-group save persists even when the post-save IR refresh never settles (#8424)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putFilterGroup.mockImplementation(
+      async (_app: string, _resource: string, body: unknown) => body,
+    );
+    let irCalls = 0;
+    getPipelineIr.mockImplementation(() => {
+      irCalls += 1;
+      if (irCalls === 1) {
+        return Promise.resolve({
+          irVersion: "1.0",
+          source: "NATIVE",
+          resources: [],
+        });
+      }
+      // Post-save IR refresh hangs (never settles); it must not block later saves.
+      return new Promise(() => undefined);
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-filter")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("developer-pipe-filter-notice").textContent).toBe(
+        DEV_MSG.PIPE_FILTER_SAVED,
+      );
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-pred-0-right"), {
+      target: { value: "NOPE-8424-HANG" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("second filter-group save persists when the server returns numeric literals (#8424)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    // Server IR round-trip returns numeric right=99 (untyped JSON); the panel
+    // must not throw in client validation on the next save.
+    putFilterGroup.mockResolvedValue({
+      type: "GROUP",
+      op: "AND",
+      children: [
+        {
+          type: "PREDICATE",
+          leftKind: "COLUMN",
+          left: "sku",
+          operator: "=",
+          rightKind: "LITERAL",
+          right: "SKU-1",
+        },
+        {
+          type: "GROUP",
+          op: "OR",
+          children: [
+            {
+              type: "PREDICATE",
+              leftKind: "COLUMN",
+              left: "qty",
+              operator: "=",
+              rightKind: "LITERAL",
+              right: "3",
+            },
+            {
+              type: "PREDICATE",
+              leftKind: "COLUMN",
+              left: "qty",
+              operator: "=",
+              rightKind: "LITERAL",
+              right: 99,
+            },
+          ],
+        },
+      ] as never,
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-filter")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("developer-pipe-filter-notice").textContent).toBe(
+        DEV_MSG.PIPE_FILTER_SAVED,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId("developer-pipe-filter-notice").textContent).toBe(
+      DEV_MSG.PIPE_FILTER_SAVED,
+    );
   });
 
   it("filter save fail-closes on blank column and server 400", async () => {
