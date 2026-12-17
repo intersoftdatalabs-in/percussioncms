@@ -130,23 +130,33 @@ function parseRegionAttributes(el: Element): LayoutRegionAttribute[] {
   }));
 }
 
-function parseRegionElement(el: Element): LayoutRegion {
-  const children: LayoutRegionChild[] = [];
-  const childrenEl = firstDirectChild(el, "children");
-  if (childrenEl) {
-    for (let i = 0; i < childrenEl.children.length; i += 1) {
-      const child = childrenEl.children[i];
-      if (!child) continue;
-      if (child.tagName === "region" || child.localName === "region") {
-        children.push({ kind: "region", region: parseRegionElement(child) });
-      } else if (child.tagName === "code" || child.localName === "code") {
-        children.push({
-          kind: "code",
-          templateCode: directChildText(child, "templateCode"),
-        });
-      }
-    }
+function parseRegionChild(child: Element): LayoutRegionChild | null {
+  const tag = child.tagName === child.localName ? child.tagName : child.localName;
+  if (tag === "region") {
+    return { kind: "region", region: parseRegionElement(child) };
   }
+  if (tag === "code") {
+    return {
+      kind: "code",
+      templateCode: directChildText(child, "templateCode"),
+    };
+  }
+  return null;
+}
+
+function parseRegionChildren(el: Element): LayoutRegionChild[] {
+  const childrenEl = firstDirectChild(el, "children");
+  if (!childrenEl) return [];
+  const children: LayoutRegionChild[] = [];
+  for (let i = 0; i < childrenEl.children.length; i += 1) {
+    const child = childrenEl.children[i];
+    const parsed = child ? parseRegionChild(child) : null;
+    if (parsed) children.push(parsed);
+  }
+  return children;
+}
+
+function parseRegionElement(el: Element): LayoutRegion {
   return {
     kind: "region",
     regionId: directChildText(el, "regionId").trim(),
@@ -154,7 +164,7 @@ function parseRegionElement(el: Element): LayoutRegion {
     endTag: directChildText(el, "endTag"),
     cssClass: directChildText(el, "cssClass"),
     attributes: parseRegionAttributes(el),
-    children,
+    children: parseRegionChildren(el),
   };
 }
 

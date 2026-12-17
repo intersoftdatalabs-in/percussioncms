@@ -66,41 +66,42 @@ function isListPlaceholder(rec: Record<string, unknown>): boolean {
   );
 }
 
+function toRowRecords(items: unknown[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const item of items) {
+    const rec = asRecord(item);
+    if (rec && !isListPlaceholder(rec)) out.push(rec);
+  }
+  return out;
+}
+
+function isRowRecord(rec: Record<string, unknown>): boolean {
+  const keys = ["id", "name", "templateName", "widgetId"];
+  return keys.some((key) => nonBlank(rec[key]).length > 0);
+}
+
 /**
  * Unwrap list payloads that may arrive as a raw array, a Jackson root
  * envelope ({@code {Root:[...]}}), a single-row envelope, or an empty
  * ArrayList bean ({@code {empty:false}}).
  */
 function unwrapRows(payload: unknown, rootKeys: string[]): Record<string, unknown>[] {
-  const out: Record<string, unknown>[] = [];
-  const visit = (value: unknown, depth: number): void => {
-    if (depth > 4 || value == null) return;
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        const rec = asRecord(item);
-        if (rec && !isListPlaceholder(rec)) out.push(rec);
-      }
-      return;
+  let current: unknown = payload;
+  for (let depth = 0; depth < 5 && current != null; depth += 1) {
+    if (Array.isArray(current)) {
+      return toRowRecords(current);
     }
-    const rec = asRecord(value);
-    if (!rec || isListPlaceholder(rec)) return;
-    for (const key of rootKeys) {
-      if (Object.prototype.hasOwnProperty.call(rec, key)) {
-        visit(rec[key], depth + 1);
-        if (out.length > 0) return;
-      }
+    const rec = asRecord(current);
+    if (!rec || isListPlaceholder(rec)) return [];
+    const matchedKey = rootKeys.find((key) =>
+      Object.prototype.hasOwnProperty.call(rec, key),
+    );
+    if (matchedKey == null) {
+      return isRowRecord(rec) ? [rec] : [];
     }
-    if (
-      nonBlank(rec.id) ||
-      nonBlank(rec.name) ||
-      nonBlank(rec.templateName) ||
-      nonBlank(rec.widgetId)
-    ) {
-      out.push(rec);
-    }
-  };
-  visit(payload, 0);
-  return out;
+    current = rec[matchedKey];
+  }
+  return [];
 }
 
 function normalizePageTemplateSummary(

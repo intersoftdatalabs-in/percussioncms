@@ -42,143 +42,139 @@ function designPageTemplatesUrl() {
   return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?${q.toString()}`;
 }
 
-async function createWritableLayoutTemplate(page, name) {
-  return page.evaluate(async ({ baseUrl, templateName }) => {
-    const meta = (n) =>
-      document.querySelector(`meta[name="${n}"]`)?.getAttribute("content") || "";
-    const csrfToken =
-      (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) ||
-      meta("_csrf") ||
-      "";
-    const csrfHeader = meta("_csrf_header") || "OWASP-CSRFTOKEN";
-    const headers = { Accept: "application/json" };
-    if (csrfToken) headers[csrfHeader] = csrfToken;
-    const fail = async (what, res) => {
-      const text = await res.text().catch(() => "");
-      throw new Error(`${what} -> HTTP ${res.status} ${text.slice(0, 300)}`);
-    };
-    const getText = async (path, accept) => {
-      const res = await fetch(`${baseUrl}/Rhythmyx/services${path}`, {
-        headers: { ...headers, Accept: accept },
-      });
-      if (!res.ok) await fail(`GET ${path}`, res);
-      return res.text();
-    };
-    const list = JSON.parse(
-      await getText("/pagemanagement/template/summary/all", "application/json"),
-    );
-    const rows = Array.isArray(list)
-      ? list
-      : Array.isArray(list?.TemplateSummary)
-        ? list.TemplateSummary
-        : Array.isArray(list?.TemplateSummaryList)
-          ? list.TemplateSummaryList
-          : [];
-    const summaries = rows.filter((row) => row && row.id);
-    if (summaries.length === 0) {
-      return { skip: "No CM1 page templates in catalog" };
-    }
-    const sitesPayload = JSON.parse(await getText("/sitemanage/site", "application/json"));
-    const siteRows = Array.isArray(sitesPayload)
-      ? sitesPayload
-      : Array.isArray(sitesPayload?.SiteSummary)
-        ? sitesPayload.SiteSummary
-        : [];
-    const siteId = siteRows.find((site) => site && site.id)?.id;
-    if (!siteId) {
-      return { skip: "No site available to create a writable page template fixture" };
-    }
-    const ordered = [
-      ...summaries.filter((row) => row.readOnly !== true && row.readOnly !== "true"),
-      ...summaries.filter((row) => row.readOnly === true || row.readOnly === "true"),
-    ];
-    let sourceId = null;
-    for (const row of ordered) {
-      try {
-        const xml = await getText(
-          `/pagemanagement/template/${encodeURIComponent(row.id)}`,
-          "application/xml",
-        );
-        if (/perc-region|<region>/.test(xml)) {
-          sourceId = row.id;
-          break;
-        }
-      } catch {
-        // try next candidate
-      }
-    }
-    if (!sourceId) sourceId = ordered[0].id;
+async function apiRequest(page, options) {
+  const {
+    method = "GET",
+    path,
+    accept = "application/json",
+    contentType = null,
+    body = null,
+  } = options;
+  return page.evaluate(
+    async ({ baseUrl, method, path, accept, contentType, body }) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) ||
+        meta("_csrf") ||
+        "";
+      const headers = { Accept: accept };
+      if (contentType) headers["Content-Type"] = contentType;
+      if (token) headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      const init = { method, headers };
+      if (body != null) init.body = JSON.stringify(body);
+      const res = await fetch(`${baseUrl}/Rhythmyx/services${path}`, init);
+      return { status: res.status, ok: res.ok, text: await res.text() };
+    },
+    { baseUrl: BASE_URL, method, path, accept, contentType, body },
+  );
+}
 
-    const createRes = await fetch(
-      `${baseUrl}/Rhythmyx/services/sitemanage/sitetemplates/`,
-      {
-        method: "POST",
-        headers: {
-          ...headers,
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          SiteTemplates: {
-            createTemplates: [
-              {
-                name: templateName,
-                sourceTemplateId: sourceId,
-                siteIds: [siteId],
-              },
-            ],
+function extractRows(payload, rootKeys) {
+  if (Array.isArray(payload)) return payload;
+  const key = rootKeys.find((name) => Array.isArray(payload?.[name]));
+  return key ? payload[key] : [];
+}
+
+function ensureOk(res, what) {
+  if (!res.ok) {
+    throw new Error(`${what} -> HTTP ${res.status} ${res.text.slice(0, 300)}`);
+  }
+  return res;
+}
+
+function parseJsonText(text, what) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${what}: invalid JSON response`);
+  }
+}
+
+function findSourceTemplate(rows) {
+  const summaries = rows.filter((row) => row && row.id);
+  const isBase = (row) => String(row.name || "").startsWith("perc.base.");
+  return (
+    summaries.find((row) => row.name === "perc.base.Box") ||
+    summaries.find(isBase) ||
+    summaries[0] ||
+    null
+  );
+}
+
+function parseCreatedTemplateId(text, templateName) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return "";
+  }
+  const rows = extractRows(parsed, ["TemplateSummary", "TemplateSummaryList"]);
+  const created =
+    rows.find((row) => row && row.name === templateName) ||
+    rows.find((row) => row && row.id);
+  return created && created.id ? String(created.id) : "";
+}
+
+async function createWritableLayoutTemplate(page, name) {
+  const summariesRes = await apiRequest(page, {
+    path: "/pagemanagement/template/summary/all",
+  });
+  ensureOk(summariesRes, "list page templates");
+  const templateRows = extractRows(
+    parseJsonText(summariesRes.text, "template list"),
+    ["TemplateSummary", "TemplateSummaryList"],
+  );
+  const source = findSourceTemplate(templateRows);
+  if (!source) {
+    return { skip: "No CM1 page templates in catalog" };
+  }
+
+  const sitesRes = await apiRequest(page, { path: "/sitemanage/site" });
+  ensureOk(sitesRes, "list sites");
+  const siteRows = extractRows(parseJsonText(sitesRes.text, "site list"), [
+    "SiteSummary",
+  ]);
+  const siteId = siteRows.find((site) => site && site.id)?.id;
+  if (!siteId) {
+    return { skip: "No site available to create a writable page template fixture" };
+  }
+
+  const createRes = await apiRequest(page, {
+    method: "POST",
+    path: "/sitemanage/sitetemplates/",
+    contentType: "application/json",
+    body: {
+      SiteTemplates: {
+        createTemplates: [
+          {
+            name,
+            sourceTemplateId: source.id,
+            siteIds: [siteId],
           },
-        }),
+        ],
       },
+    },
+  });
+  ensureOk(createRes, "create site template");
+  const templateId = parseCreatedTemplateId(createRes.text, name);
+  if (!templateId) {
+    throw new Error(
+      `create site template did not return a template id: ${createRes.text.slice(0, 300)}`,
     );
-    if (!createRes.ok) await fail("create site template", createRes);
-    const createdText = await createRes.text();
-    let templateId = "";
-    try {
-      const parsed = JSON.parse(createdText);
-      const listRows = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed?.TemplateSummary)
-          ? parsed.TemplateSummary
-          : Array.isArray(parsed?.TemplateSummaryList)
-            ? parsed.TemplateSummaryList
-            : [];
-      const createdRow =
-        listRows.find((row) => row && row.name === templateName) ||
-        listRows.find((row) => row && row.id);
-      templateId = createdRow?.id ? String(createdRow.id) : "";
-    } catch {
-      templateId = "";
-    }
-    if (!templateId) {
-      throw new Error(
-        `create site template did not return a template id: ${createdText.slice(0, 300)}`,
-      );
-    }
-    return { templateId, sourceId, siteId };
-  }, { baseUrl: BASE_URL, templateName: name });
+  }
+  return { templateId, sourceId: source.id, siteId };
 }
 
 async function deleteTemplate(page, templateId) {
-  await page.evaluate(async ({ baseUrl, id }) => {
-    const meta = (n) =>
-      document.querySelector(`meta[name="${n}"]`)?.getAttribute("content") || "";
-    const csrfToken =
-      (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) ||
-      meta("_csrf") ||
-      "";
-    const csrfHeader = meta("_csrf_header") || "OWASP-CSRFTOKEN";
-    const headers = {};
-    if (csrfToken) headers[csrfHeader] = csrfToken;
-    try {
-      await fetch(
-        `${baseUrl}/Rhythmyx/services/pagemanagement/template/${encodeURIComponent(id)}`,
-        { method: "DELETE", headers },
-      );
-    } catch {
-      // best-effort cleanup; the unique QA template name avoids collisions
-    }
-  }, { baseUrl: BASE_URL, id: templateId });
+  try {
+    await apiRequest(page, {
+      method: "DELETE",
+      path: `/pagemanagement/template/${encodeURIComponent(templateId)}`,
+    });
+  } catch {
+    // best-effort cleanup; the unique QA template name avoids collisions
+  }
 }
 
 test.describe("Design page template layout editor (#8395)", () => {

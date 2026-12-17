@@ -478,18 +478,23 @@ export function removeWidgetProperty(
 
 const REGION_ID_RE = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 
-/**
- * Validate the editable layout before save:
- * area/region tree shape (non-empty valid unique ids, at most one outer
- * region under the root), widget definition ids (when catalog is known),
- * unique non-blank widget names (server rejects duplicates), and valid JSON
- * widget property values.
- */
-export function validatePageTemplateLayout(
+function regionIdIssue(rawId: string, seenIds: Set<string>): string | null {
+  const id = (rawId || "").trim();
+  if (!id) return "Region id is required.";
+  if (!REGION_ID_RE.test(id)) {
+    return `Region id '${id}' must start with a letter and use only letters, digits, '.', '_' or '-'.`;
+  }
+  if (seenIds.has(id.toLowerCase())) {
+    return `Duplicate region id '${id}'.`;
+  }
+  seenIds.add(id.toLowerCase());
+  return null;
+}
+
+function collectRegionIssues(
   layout: PageTemplateLayout,
-  knownWidgetIds?: ReadonlySet<string>,
-): LayoutValidationResult {
-  const issues: LayoutValidationIssue[] = [];
+  issues: LayoutValidationIssue[],
+): Map<string, number[]> {
   const flat = flattenRegions(layout.rootRegion);
   if (flat.length === 0) {
     issues.push({
@@ -508,40 +513,130 @@ export function validatePageTemplateLayout(
       message: "Root region may contain at most one outer region.",
     });
   }
-
   const seenIds = new Set<string>();
-  for (const row of flat) {
-    const id = (row.region.regionId || "").trim();
-    if (!id) {
-      issues.push({
-        path: row.path,
-        scope: "region",
-        message: "Region id is required.",
-      });
-    } else if (!REGION_ID_RE.test(id)) {
-      issues.push({
-        path: row.path,
-        scope: "region",
-        message: `Region id '${id}' must start with a letter and use only letters, digits, '.', '_' or '-'.`,
-      });
-    } else if (seenIds.has(id.toLowerCase())) {
-      issues.push({
-        path: row.path,
-        scope: "region",
-        message: `Duplicate region id '${id}'.`,
-      });
-    } else {
-      seenIds.add(id.toLowerCase());
-    }
-  }
-
-  const seenWidgetNames = new Map<string, LayoutValidationIssue>();
   const regionPathById = new Map<string, number[]>();
   for (const row of flat) {
     if (!regionPathById.has(row.region.regionId)) {
       regionPathById.set(row.region.regionId, row.path);
     }
+    const message = regionIdIssue(row.region.regionId, seenIds);
+    if (message) {
+      issues.push({ path: row.path, scope: "region", message });
+    }
   }
+  return regionPathById;
+}
+
+function isValidJson(raw: string): boolean {
+  try {
+    JSON.parse(raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function propertyIssue(
+  prop: LayoutPropertyRow,
+  label: string,
+  names: Set<string>,
+): string | null {
+  const propName = (prop.name || "").trim();
+  if (!propName) {
+    return `${label} property name is required.`;
+  }
+  if (names.has(propName)) {
+    return `Duplicate ${label} property '${propName}'.`;
+  }
+  names.add(propName);
+  if (!isValidJson(prop.valueJson)) {
+    return `${label} property '${propName}' value must be valid JSON.`;
+  }
+  return null;
+}
+
+function validatePropertyList(
+  rows: readonly LayoutPropertyRow[],
+  label: string,
+  path: number[],
+  widgetIndex: number,
+  issues: LayoutValidationIssue[],
+): void {
+  const names = new Set<string>();
+  for (const prop of rows) {
+    const message = propertyIssue(prop, label, names);
+    if (message) {
+      issues.push({ path, widgetIndex, scope: "widget", message });
+    }
+  }
+}
+
+function widgetDefinitionIssue(
+  definitionId: string,
+  knownWidgetIds?: ReadonlySet<string>,
+): string | null {
+  if (!definitionId) return "Widget definition is required.";
+  if (
+    knownWidgetIds &&
+    knownWidgetIds.size > 0 &&
+    !knownWidgetIds.has(definitionId)
+  ) {
+    return `Unknown widget definition '${definitionId}'.`;
+  }
+  return null;
+}
+
+function widgetNameIssue(
+  name: string,
+  seenNames: Set<string>,
+): string | null {
+  if (!name) return null;
+  if (seenNames.has(name)) return `Widget name '${name}' is already in use.`;
+  seenNames.add(name);
+  return null;
+}
+
+function validateOneWidget(
+  widget: LayoutWidgetItem,
+  path: number[],
+  widgetIndex: number,
+  knownWidgetIds: ReadonlySet<string> | undefined,
+  seenNames: Set<string>,
+  issues: LayoutValidationIssue[],
+): void {
+  const definitionMessage = widgetDefinitionIssue(
+    (widget.definitionId || "").trim(),
+    knownWidgetIds,
+  );
+  if (definitionMessage) {
+    issues.push({
+      path,
+      widgetIndex,
+      scope: "widget",
+      message: definitionMessage,
+    });
+  }
+  const nameMessage = widgetNameIssue((widget.name || "").trim(), seenNames);
+  if (nameMessage) {
+    issues.push({ path, widgetIndex, scope: "widget", message: nameMessage });
+  }
+  validatePropertyList(widget.properties, "Widget", path, widgetIndex, issues);
+  validatePropertyList(
+    widget.cssProperties,
+    "CSS",
+    path,
+    widgetIndex,
+    issues,
+  );
+}
+
+function validateWidgetAssociations(
+  layout: PageTemplateLayout,
+  regionPathById: Map<string, number[]>,
+  knownWidgetIds: ReadonlySet<string> | undefined,
+  issues: LayoutValidationIssue[],
+): void {
+  const seenNames = new Set<string>();
   for (const assoc of layout.regionWidgets) {
     const path = regionPathById.get(assoc.regionId) ?? [];
     if (!regionPathById.has(assoc.regionId)) {
@@ -551,91 +646,33 @@ export function validatePageTemplateLayout(
         message: `Widget associations reference unknown region '${assoc.regionId}'.`,
       });
     }
-    for (let w = 0; w < assoc.widgets.length; w += 1) {
-      const widget = assoc.widgets[w];
-      if (!widget) continue;
-      const definitionId = (widget.definitionId || "").trim();
-      if (!definitionId) {
-        issues.push({
-          path,
-          widgetIndex: w,
-          scope: "widget",
-          message: "Widget definition is required.",
-        });
-      } else if (
-        knownWidgetIds &&
-        knownWidgetIds.size > 0 &&
-        !knownWidgetIds.has(definitionId)
-      ) {
-        issues.push({
-          path,
-          widgetIndex: w,
-          scope: "widget",
-          message: `Unknown widget definition '${definitionId}'.`,
-        });
-      }
-      const name = (widget.name || "").trim();
-      if (name) {
-        const prior = seenWidgetNames.get(name);
-        if (prior) {
-          issues.push({
-            path,
-            widgetIndex: w,
-            scope: "widget",
-            message: `Widget name '${name}' is already in use.`,
-          });
-        } else {
-          const issue: LayoutValidationIssue = {
-            path,
-            widgetIndex: w,
-            scope: "widget",
-            message: "",
-          };
-          seenWidgetNames.set(name, issue);
-        }
-      }
-      const validatePropertyList = (
-        rows: readonly LayoutPropertyRow[],
-        label: string,
-      ): void => {
-        const names = new Set<string>();
-        for (const prop of rows) {
-          const propName = (prop.name || "").trim();
-          if (!propName) {
-            issues.push({
-              path,
-              widgetIndex: w,
-              scope: "widget",
-              message: `${label} property name is required.`,
-            });
-            continue;
-          }
-          if (names.has(propName)) {
-            issues.push({
-              path,
-              widgetIndex: w,
-              scope: "widget",
-              message: `Duplicate ${label} property '${propName}'.`,
-            });
-          }
-          names.add(propName);
-          try {
-            JSON.parse(prop.valueJson);
-          } catch {
-            issues.push({
-              path,
-              widgetIndex: w,
-              scope: "widget",
-              message: `${label} property '${propName}' value must be valid JSON.`,
-            });
-          }
-        }
-      };
-      validatePropertyList(widget.properties, "Widget");
-      validatePropertyList(widget.cssProperties, "CSS");
-    }
+    assoc.widgets.forEach((widget, widgetIndex) =>
+      validateOneWidget(
+        widget,
+        path,
+        widgetIndex,
+        knownWidgetIds,
+        seenNames,
+        issues,
+      ),
+    );
   }
+}
 
+/**
+ * Validate the editable layout before save:
+ * area/region tree shape (non-empty valid unique ids, at most one outer
+ * region under the root), widget definition ids (when catalog is known),
+ * unique non-blank widget names (server rejects duplicates), and valid JSON
+ * widget property values.
+ */
+export function validatePageTemplateLayout(
+  layout: PageTemplateLayout,
+  knownWidgetIds?: ReadonlySet<string>,
+): LayoutValidationResult {
+  const issues: LayoutValidationIssue[] = [];
+  const regionPathById = collectRegionIssues(layout, issues);
+  validateWidgetAssociations(layout, regionPathById, knownWidgetIds, issues);
   const ok = issues.length === 0;
   return {
     ok,
