@@ -22,6 +22,7 @@ import com.percussion.services.pipeline.model.PipelineHookParamIr;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import org.apache.commons.lang3.StringUtils;
@@ -100,7 +101,8 @@ public final class PSPipelineHookParameterResolver {
    */
   public static Object coerceLiteral(String raw, String valueType, String name)
       throws PSPipelineIrException {
-    String type = StringUtils.isBlank(valueType) ? "STRING" : valueType.trim().toUpperCase();
+    String type =
+        StringUtils.isBlank(valueType) ? "STRING" : valueType.trim().toUpperCase(Locale.ROOT);
     if ("STRING".equals(type)) {
       return raw != null ? raw : "";
     }
@@ -109,7 +111,8 @@ public final class PSPipelineHookParameterResolver {
 
   private static Object coerceValue(Object raw, String valueType, String name)
       throws PSPipelineIrException {
-    String type = StringUtils.isBlank(valueType) ? "STRING" : valueType.trim().toUpperCase();
+    String type =
+        StringUtils.isBlank(valueType) ? "STRING" : valueType.trim().toUpperCase(Locale.ROOT);
     if (raw == null) {
       return null;
     }
@@ -145,7 +148,11 @@ public final class PSPipelineHookParameterResolver {
       // try decimal below
     }
     try {
-      return Double.valueOf(s);
+      double d = Double.parseDouble(s);
+      if (!Double.isFinite(d)) {
+        throw new NumberFormatException("non-finite number");
+      }
+      return d;
     } catch (NumberFormatException e) {
       throw new PSPipelineIrException(
           "Hook parameter '" + name + "' NUMBER value is not numeric: " + s, e);

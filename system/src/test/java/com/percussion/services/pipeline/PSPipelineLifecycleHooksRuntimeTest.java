@@ -41,15 +41,19 @@ import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
 import com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter;
 import com.percussion.services.pipeline.sql.PSPipelineSqlPlan;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Runtime integration tests for ordered lifecycle hooks (parent #1690). */
 @DisplayName("Pipeline lifecycle hooks runtime (HOK-01..06, CND-03)")
 class PSPipelineLifecycleHooksRuntimeTest {
+
+  @TempDir Path tempDir;
 
   @Test
   @DisplayName("ordered pre/post hooks run with named params, conditions, and trace stages")
@@ -86,7 +90,7 @@ class PSPipelineLifecycleHooksRuntimeTest {
     PSPipelineRequestTraceStore traceStore = new PSPipelineRequestTraceStore();
     IPSPipelineRuntimeService runtime =
         new PSPipelineRuntimeService(
-            new PSPipelineIrService(java.nio.file.Files.createTempDirectory("hooks-rt")),
+            new PSPipelineIrService(tempDir),
             throwingSql(),
             new PSPipelineHttpAdapter(),
             List.of(),
@@ -138,6 +142,33 @@ class PSPipelineLifecycleHooksRuntimeTest {
   }
 
   @Test
+  @DisplayName("skipped hook condition is evaluated before params (non-coercible params ignored)")
+  void execute_skippedHookDoesNotCoerceRequestParams() throws Exception {
+    PipelineIrDocument doc = httpDoc("skipCoerceApp", "items");
+    PipelineHooksIr hooks = new PipelineHooksIr();
+    PipelineHookIr gated = hook(PSPipelineBuiltinExits.REF_SET_REQUEST_PARAM);
+    gated.setCondition("mode == run");
+    PipelineHookParamIr numeric = new PipelineHookParamIr("count", "rawCount");
+    numeric.setSource(PipelineHookParamIr.SOURCE_REQUEST_PARAM);
+    numeric.setValueType(PipelineHookParamIr.TYPE_NUMBER);
+    gated.setParameters(List.of(numeric));
+    hooks.setPre(List.of(gated));
+    doc.findResource("items").setHooks(hooks);
+
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteRequest req =
+        PipelineExecuteRequest.ofParams(Map.of("mode", "skip", "rawCount", "not-a-number"));
+
+    PipelineExecuteResult result = runtime.execute(doc, doc.findResource("items"), req);
+    assertEquals("http-query", result.getOperation());
+    assertTrue(
+        result.getHookTrace().stream()
+            .anyMatch(t -> t.contains("skipped (condition)")),
+        String.valueOf(result.getHookTrace()));
+  }
+
+  @Test
   @DisplayName("pre hook FAIL policy aborts before adapter; trace records error")
   void execute_preHookFailAbortsBeforeAdapter() throws Exception {
     PipelineIrDocument doc = httpDoc("failPreApp", "items");
@@ -151,7 +182,7 @@ class PSPipelineLifecycleHooksRuntimeTest {
     PSPipelineRequestTraceStore traceStore = new PSPipelineRequestTraceStore();
     IPSPipelineRuntimeService runtime =
         new PSPipelineRuntimeService(
-            new PSPipelineIrService(java.nio.file.Files.createTempDirectory("hooks-fail")),
+            new PSPipelineIrService(tempDir),
             throwingSql(),
             new PSPipelineHttpAdapter(),
             List.of(),
@@ -190,7 +221,7 @@ class PSPipelineLifecycleHooksRuntimeTest {
 
     IPSPipelineRuntimeService runtime =
         new PSPipelineRuntimeService(
-            new PSPipelineIrService(java.nio.file.Files.createTempDirectory("hooks-continue")),
+            new PSPipelineIrService(tempDir),
             throwingSql());
     PipelineExecuteResult result =
         runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
@@ -218,7 +249,7 @@ class PSPipelineLifecycleHooksRuntimeTest {
 
     IPSPipelineRuntimeService runtime =
         new PSPipelineRuntimeService(
-            new PSPipelineIrService(java.nio.file.Files.createTempDirectory("hooks-fail-post")),
+            new PSPipelineIrService(tempDir),
             throwingSql());
     PSPipelineIrException ex =
         assertThrows(

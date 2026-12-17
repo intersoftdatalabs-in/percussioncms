@@ -2179,13 +2179,15 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       PipelineIrDocument nativeDoc = ir.load(name).orElse(null);
       PipelineResourceIr nativeRes =
           nativeDoc != null ? nativeDoc.findResource(resource) : null;
-      if (nativeRes != null) {
+      if (nativeRes != null && nativeRes.getHooks() != null) {
         return toHooksResponse(nativeRes.getHooks());
       }
       PSApplication classicApp = applicationLoader.apply(name, tok);
       PSDataSet classicDs = findClassicDataSet(classicApp, resource);
       if (classicDs == null) {
-        return null;
+        // Native resource exists (saved by another stage) without persisted hooks: report
+        // empty hooks rather than 404; neither native nor classic resource means not found.
+        return nativeRes != null ? new PipelineHooks() : null;
       }
       PipelineIrDocument imported = ir.importClassicApplication(classicApp);
       PipelineResourceIr importedRes = imported.findResource(resource);

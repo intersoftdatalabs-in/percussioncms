@@ -3692,6 +3692,81 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void getHooks_nativeResourceWithoutHooksFallsBackToClassicExits() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = nativeDoc("sys_cmpDocuments", "items", "QUERY");
+    // Native resource saved by an older stage carries no hooks (null) yet.
+    assertNull(nativeDoc.findResource("items").getHooks());
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PSDataSet ds = mock(PSDataSet.class);
+    when(ds.getName()).thenReturn("items");
+    PSCollection dataSets = new PSCollection(PSDataSet.class);
+    dataSets.add(ds);
+    PSApplication app = mock(PSApplication.class);
+    when(app.getDataSets()).thenReturn(dataSets);
+    PipelineIrDocument imported = nativeDoc("sys_cmpDocuments", "items", "QUERY");
+    PipelineHooksIr hooks = new PipelineHooksIr();
+    PipelineHookIr pre = new PipelineHookIr();
+    pre.setExtensionRef("Java/global/percussion/system/sys_emptyDoc");
+    hooks.setPre(List.of(pre));
+    imported.findResource("items").setHooks(hooks);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHooks out =
+          adaptor.getHooks(URI.create("http://localhost/"), "sys_cmpDocuments", "items");
+      assertNotNull(out);
+      assertEquals(1, out.getPre().size());
+      assertEquals(
+          "Java/global/percussion/system/sys_emptyDoc", out.getPre().get(0).getExtensionRef());
+    }
+  }
+
+  @Test
+  void getHooks_nativeResourceWithoutHooksOrClassicExitsReturnsEmpty() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = nativeDoc("sys_cmpDocuments", "items", "QUERY");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PSApplication app = mock(PSApplication.class);
+    when(app.getDataSets()).thenReturn(null);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHooks out =
+          adaptor.getHooks(URI.create("http://localhost/"), "sys_cmpDocuments", "items");
+      assertNotNull(out);
+      assertTrue(out.getPre().isEmpty());
+      assertTrue(out.getPost().isEmpty());
+    }
+  }
+
+  @Test
   void getHooks_unknownApplicationOrResourceReturnsNull() throws Exception {
     PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);

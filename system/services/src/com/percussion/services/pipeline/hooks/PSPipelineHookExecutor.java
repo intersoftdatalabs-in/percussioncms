@@ -113,15 +113,17 @@ public final class PSPipelineHookExecutor {
     if (ref.isEmpty()) {
       throw new PSPipelineIrException("Pipeline hook extensionRef is required");
     }
-    Map<String, Object> resolved =
-        PSPipelineHookParameterResolver.resolve(hook.getParameters(), run.requestParams());
+    // Evaluate the condition before resolving parameters so a skipped hook never fails on
+    // non-coercible request-param values that only apply to the unselected branch.
     if (!conditionMatches(hook, run)) {
-      recordOutcome(run, label, "skipped (condition)", "skipped", "skipped (condition)");
+      recordOutcome(run, label, "skipped (condition)", "skipped");
       return;
     }
+    Map<String, Object> resolved =
+        PSPipelineHookParameterResolver.resolve(hook.getParameters(), run.requestParams());
     invoker.invoke(
         new PipelineHookInvocation(run.phase(), hook, resolved, run.context(), run.result()));
-    recordOutcome(run, label, "ok", "ok", null);
+    recordOutcome(run, label, "ok", "ok");
   }
 
   private static boolean conditionMatches(PipelineHookIr hook, HookRunContext run)
@@ -136,12 +138,8 @@ public final class PSPipelineHookExecutor {
   }
 
   private static void recordOutcome(
-      HookRunContext run, String label, String traceOutcome, String stageStatus, String suffix) {
-    String trace = run.phase() + ":hook " + label + " " + traceOutcome;
-    if (suffix != null) {
-      trace = run.phase() + ":hook " + label + " " + suffix;
-    }
-    run.context().addTrace(trace);
+      HookRunContext run, String label, String outcome, String stageStatus) {
+    run.context().addTrace(run.phase() + ":hook " + label + " " + outcome);
     if (run.sink() != null) {
       run.sink().stage(run.phase() + "Hook", stageStatus, label);
     }
@@ -151,11 +149,10 @@ public final class PSPipelineHookExecutor {
       throws PSPipelineIrException {
     String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
     if (hook.isContinueOnError()) {
-      recordOutcome(
-          run, label, "error continued: " + msg, "continued", "error continued: " + msg);
+      recordOutcome(run, label, "error continued: " + msg, "continued");
       return;
     }
-    recordOutcome(run, label, "failed: " + msg, "error", "failed: " + msg);
+    recordOutcome(run, label, "failed: " + msg, "error");
     String detail = "Pipeline " + run.phase() + " lifecycle hook '" + label + "' failed: " + msg;
     throw new PSPipelineIrException(detail, e);
   }
