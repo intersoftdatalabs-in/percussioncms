@@ -811,7 +811,10 @@ public class FolderAdaptor implements IFolderAdaptor {
       PSFolderProperties folderProps =
           folderHelper.findFolderProperties(existingFolder.getId());
 
-      if (currentSection.getSectionType() == PSSectionTypeEnum.section) {
+      // Blog navons carry the same SectionInfo fields as regular sections (#8444);
+      // PSSiteSectionService.update does not overwrite no_type, so blog type is preserved.
+      if (currentSection.getSectionType() == PSSectionTypeEnum.section
+          || currentSection.getSectionType() == PSSectionTypeEnum.blog) {
         PSSiteSectionProperties req = new PSSiteSectionProperties();
 
         req.setId(normId);
