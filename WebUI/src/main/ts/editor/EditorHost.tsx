@@ -3175,7 +3175,12 @@ export function EditorHost({
           : table,
       ),
     );
-    clearChildTableErrors(tableName);
+    // A cell edit does not shift row indexes, so only the edited cell's
+    // error, pending check, and persisted anchor clear — sibling cells
+    // keep their independent errors and validations (#8300 review).
+    if (rowIndex >= 0) {
+      clearChildCellError(tableName, rowIndex, field);
+    }
     if (rowIndex >= 0 && column) {
       scheduleAsyncChildCheck(tableName, rowIndex, column, value);
     }
@@ -3200,9 +3205,43 @@ export function EditorHost({
   }
 
   /**
+   * Drop one child cell's error state (#8388 review): its pending debounce
+   * timer, in-flight async check (via tracker sequence bump), in-memory
+   * field error, and persisted sessionStorage anchor. Sibling cells are
+   * untouched — a cell edit shifts no row indexes, so their errors and
+   * pending validations stay valid. Mirrors the scalar {@code setField}
+   * clear for one key.
+   */
+  function clearChildCellError(
+    tableName: string,
+    rowIndex: number,
+    field: string,
+  ): void {
+    const key = childCellKey(tableName, rowIndex, field);
+    const timers = asyncValidationTimersRef.current;
+    const pending = timers[key];
+    if (pending !== undefined) {
+      clearTimeout(pending);
+      delete timers[key];
+    }
+    invalidateAsyncValidations(asyncValidationTrackerRef.current, [key]);
+    dropPersistedFieldErrorAnchor(key);
+    setFieldErrors((prev) => {
+      if (!(key in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  /**
    * Drop one child table's index-keyed errors. Row indexes shift on
-   * add/remove/move, so cell edits and row moves clear the whole table's
-   * errors rather than one possibly restyled key (#8202).
+   * remove/move (and on review-drawer reverts that drop/re-insert rows),
+   * so structural changes clear the whole table's errors rather than one
+   * possibly restyled key (#8202). Plain cell edits use
+   * {@code clearChildCellError} instead (#8388 review).
    */
   function clearChildTableErrors(tableName: string): void {
     const prefix = `child:${tableName}:`;

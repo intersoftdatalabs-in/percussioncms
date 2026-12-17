@@ -490,6 +490,142 @@ describe("EditorHost child tables (#8202)", () => {
     ).toBeNull();
   });
 
+  it("editing one child cell keeps sibling errors in memory, in storage, and after reload (#8388)", async () => {
+    renderChildHost({});
+    await screen.findByTestId("editor-child-table-speakers");
+    // Two rows, both cells invalid, saved so both errors persist.
+    fireEvent.click(screen.getByTestId("editor-child-add-speakers"));
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:speaker_name"),
+      { target: { value: "bad\0cell" } },
+    );
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:1:speaker_name"),
+      { target: { value: "bad\0cell" } },
+    );
+    fireEvent.click(screen.getByTestId("editor-save"));
+    await screen.findByTestId("editor-field-error-summary");
+    expect(
+      screen.getByTestId(
+        "editor-field-error-child:speakers:0:speaker_name",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId(
+        "editor-field-error-child:speakers:1:speaker_name",
+      ),
+    ).toBeTruthy();
+    let persisted = readPersistedEditorFieldErrors(
+      browserFieldErrorAnchorStorage(),
+      "42",
+    );
+    expect(persisted?.["child:speakers:0:speaker_name"]).toEqual(
+      expect.any(String),
+    );
+    expect(persisted?.["child:speakers:1:speaker_name"]).toEqual(
+      expect.any(String),
+    );
+    // Editing only row 1 clears only row 1: row 0's in-memory error and
+    // persisted anchor must survive (a cell edit shifts no row indexes).
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:1:speaker_name"),
+      { target: { value: "Bea" } },
+    );
+    expect(
+      screen.queryByTestId(
+        "editor-field-error-child:speakers:1:speaker_name",
+      ),
+    ).toBeNull();
+    expect(
+      screen.getByTestId(
+        "editor-field-error-child:speakers:0:speaker_name",
+      ),
+    ).toBeTruthy();
+    persisted = readPersistedEditorFieldErrors(
+      browserFieldErrorAnchorStorage(),
+      "42",
+    );
+    expect(persisted?.["child:speakers:0:speaker_name"]).toEqual(
+      expect.any(String),
+    );
+    expect(persisted?.["child:speakers:1:speaker_name"]).toBeUndefined();
+    // Simulated reload: the surviving anchor restores row 0's error only;
+    // the edited cell's dropped anchor must not resurrect row 1's error.
+    cleanup();
+    renderChildHost({});
+    await screen.findByTestId("editor-child-table-speakers");
+    expect(
+      await screen.findByTestId(
+        "editor-field-error-child:speakers:0:speaker_name",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByTestId(
+        "editor-field-error-child:speakers:1:speaker_name",
+      ),
+    ).toBeNull();
+  });
+
+  it("editing one child cell does not cancel a sibling cell's pending async check (#8388)", async () => {
+    const validateField = vi.fn(
+      async (_itemId: string, field: unknown) => {
+        const value = (field as { value?: string }).value;
+        return value === "99" || value === "88"
+          ? "Seats is out of range."
+          : null;
+      },
+    );
+    renderChildHost({
+      schema: [
+        ...SCHEMA,
+        {
+          name: "seats",
+          label: "Seats",
+          control: "sys_Number",
+          dataType: "integer",
+          fieldSet: "speakers",
+        },
+      ],
+      validateField,
+    });
+    await screen.findByTestId("editor-child-table-speakers");
+    fireEvent.click(screen.getByTestId("editor-child-add-speakers"));
+    // Row 0's check is still in its debounce window when row 1 is edited;
+    // the row-1 edit must not cancel row 0's pending timer/tracker.
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:0:seats"),
+      { target: { value: "99" } },
+    );
+    fireEvent.change(
+      screen.getByTestId("editor-field-child:speakers:1:seats"),
+      { target: { value: "88" } },
+    );
+    await screen.findByTestId(
+      "editor-field-error-child:speakers:0:seats",
+      {},
+      { timeout: 3000 },
+    );
+    await screen.findByTestId(
+      "editor-field-error-child:speakers:1:seats",
+      {},
+      { timeout: 3000 },
+    );
+    expect(validateField).toHaveBeenCalledWith(
+      "42",
+      expect.objectContaining({
+        value: "99",
+        key: "child:speakers:0:seats",
+      }),
+    );
+    expect(validateField).toHaveBeenCalledWith(
+      "42",
+      expect.objectContaining({
+        value: "88",
+        key: "child:speakers:1:seats",
+      }),
+    );
+  });
+
   it("hides row operations in view mode", async () => {
     renderChildHost({ mode: "view" });
     await screen.findByTestId("editor-child-table-speakers");
