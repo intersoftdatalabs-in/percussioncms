@@ -120,6 +120,9 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -8739,6 +8742,62 @@ class PipelinesAdaptorTest {
           adaptor.putUpdater(
               URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
       assertEquals(List.of("ORDER_ID"), saved.getKeyColumns());
+    }
+  }
+
+  @Test
+  void readTableMetadata_h2ReadsOrderedCompositePkAndUniqueIndexes() throws Exception {
+    try (Connection conn =
+            DriverManager.getConnection("jdbc:h2:mem:pipemeta1;DB_CLOSE_DELAY=-1");
+        Statement st = conn.createStatement()) {
+      st.execute(
+          "CREATE TABLE ORDERS_MT (Z_ID INT NOT NULL, A_CODE VARCHAR(20) NOT NULL,"
+              + " B_LABEL VARCHAR(20), C_ALT INT, CONSTRAINT PK_ORDERS_MT PRIMARY KEY"
+              + " (A_CODE, Z_ID))");
+      st.execute("CREATE UNIQUE INDEX UX_ORDERS_MT_LABEL ON ORDERS_MT (B_LABEL)");
+      st.execute("CREATE INDEX IX_ORDERS_MT_ALT ON ORDERS_MT (C_ALT)");
+      PipelinesAdaptor.TableMetadata meta =
+          PipelinesAdaptor.readTableMetadataFromConnection(
+              conn, null, "PUBLIC", "ORDERS_MT");
+      assertNotNull(meta);
+      assertEquals(List.of("Z_ID", "A_CODE", "B_LABEL", "C_ALT"), meta.columns());
+      int pkMatches = 0;
+      for (List<String> key : meta.uniqueKeys()) {
+        if (key.equals(List.of("A_CODE", "Z_ID"))) {
+          pkMatches++;
+        }
+      }
+      assertEquals(
+          1,
+          pkMatches,
+          "PK ordered by KEY_SEQ and deduped against the driver PK index: " + meta.uniqueKeys());
+      assertTrue(
+          meta.uniqueKeys().contains(List.of("B_LABEL")),
+          "unique index column set must be reported: " + meta.uniqueKeys());
+      for (List<String> key : meta.uniqueKeys()) {
+        assertFalse(key.contains("C_ALT"), "non-unique index must not be a key: " + key);
+      }
+    }
+  }
+
+  @Test
+  void readTableMetadata_h2ViewColumnsAndUnknownTable() throws Exception {
+    try (Connection conn =
+            DriverManager.getConnection("jdbc:h2:mem:pipemeta2;DB_CLOSE_DELAY=-1");
+        Statement st = conn.createStatement()) {
+      st.execute("CREATE TABLE ORDERS_V (ID INT PRIMARY KEY, CODE VARCHAR(20))");
+      st.execute("CREATE VIEW ORDERS_VIEW AS SELECT ID, CODE FROM ORDERS_V");
+      assertNull(
+          PipelinesAdaptor.readTableMetadataFromConnection(
+              conn, null, "PUBLIC", "ORDERS_MISSING"));
+      PipelinesAdaptor.TableMetadata view =
+          PipelinesAdaptor.readTableMetadataFromConnection(
+              conn, null, "PUBLIC", "ORDERS_VIEW");
+      assertNotNull(view);
+      assertEquals(List.of("ID", "CODE"), view.columns());
+      assertTrue(
+          view.uniqueKeys().isEmpty(),
+          "view exposes no primary key or unique index: " + view.uniqueKeys());
     }
   }
 }

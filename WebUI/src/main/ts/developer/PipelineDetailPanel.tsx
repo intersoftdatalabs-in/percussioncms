@@ -2362,7 +2362,10 @@ export function PipelineDetailPanel({
       if (created.name) {
         setResourceName(created.name);
       }
-      await refreshIrSilently({ suppressSync: true });
+      // Sync the editor from the fresh IR: the created resource carries a
+      // datasource-bound SQL tank and starter mappings that must populate the
+      // IO / Processing tabs (never suppress this sync).
+      await refreshIrSilently();
     } catch (err: unknown) {
       if (!mountedRef.current) return;
       setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_FROM_TABLE_ERROR));
@@ -6349,13 +6352,15 @@ export function PipelineDetailPanel({
                     ariaLabel={DEV_MSG.PIPE_PAGER_SORT_PICK}
                     value=""
                     options={catalogQualifiedColumns}
-                    onChange={(v) =>
+                    onChange={(v) => {
+                      const value = (v || "").trim();
+                      if (!value) return;
                       setPagerSortInput((cur) => {
-                        const line = `${v}:asc`;
+                        const line = `${value}:asc`;
                         const existing = (cur || "").trim();
                         return existing ? `${existing}\n${line}` : line;
-                      })
-                    }
+                      });
+                    }}
                     disabled={fieldsLocked || pagerBusy}
                     placeholder={DEV_MSG.PIPE_PAGER_SORT_PICK}
                     style={{ marginBottom: "6px" }}

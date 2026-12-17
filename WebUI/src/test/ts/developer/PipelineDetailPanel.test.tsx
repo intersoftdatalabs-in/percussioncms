@@ -4329,6 +4329,32 @@ describe("PipelineDetailPanel", () => {
 
   it("loads live catalog pickers, guesses mappings, and creates from a DB table (#8352)", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr
+      .mockResolvedValueOnce({ irVersion: "1.0", source: "NATIVE", resources: [] })
+      .mockResolvedValue({
+        irVersion: "1.0",
+        source: "NATIVE",
+        resources: [
+          {
+            name: "ordersFromTable",
+            kind: "QUERY",
+            stages: {
+              backendTank: {
+                adapterType: "SQL",
+                datasourceId: "cms",
+                tables: [{ alias: "o", table: "ORDERS" }],
+                joins: [],
+              },
+              mapper: {
+                allowEmptyDocReturn: false,
+                mappings: [
+                  { documentField: "id", backend: "o.ID", backendKind: "COLUMN" },
+                ],
+              },
+            },
+          },
+        ],
+      });
     listDatabaseExplorerDatasources.mockResolvedValue([
       { id: "cms", displayName: "CMS repository", repository: true, available: true },
     ]);
@@ -4466,6 +4492,14 @@ describe("PipelineDetailPanel", () => {
       expect(screen.getByTestId("developer-pipe-res-notice").textContent).toContain(
         "ordersFromTable",
       );
+    });
+    // The created resource's IR tank + starter mappings sync into the editors
+    // (refresh is never suppressed), replacing the previous guess rows.
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-table-alias-0")).toHaveValue("o");
+      expect(screen.getByTestId("developer-pipe-sql-table-name-0")).toHaveValue("ORDERS");
+      expect(screen.getByTestId("developer-pipe-mapper-doc-0")).toHaveValue("id");
+      expect(screen.getByTestId("developer-pipe-mapper-backend-0")).toHaveValue("o.ID");
     });
   });
 });
