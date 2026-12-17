@@ -813,6 +813,83 @@ public class PipelinesResource {
   }
 
   /**
+   * Admin: read ordered lifecycle hooks / Java exits for one pipeline resource (parent #1690,
+   * HOK-01..HOK-06, CND-03). Native IR hooks win; classic imported exits fill the gap when no
+   * native hooks are stored.
+   */
+  @GET
+  @Path("/{app}/resources/{resource}/hooks")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get ordered lifecycle hooks on a pipeline resource",
+      description =
+          "Admin only. Returns ordered pre/post lifecycle hooks (extension reference, named"
+              + " parameters, condition, FAIL/CONTINUE error policy) for one pipeline resource.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = PipelineHooks.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid name or path"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application or resource not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineHooks getHooks(
+      @PathParam("app") String app, @PathParam("resource") String resource) {
+    try {
+      PipelineHooks hooks = requireAdaptor().getHooks(uriInfo.getBaseUri(), app, resource);
+      if (hooks == null) {
+        throw new WebApplicationException("Pipeline hooks not found", 404);
+      }
+      return hooks;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Admin: persist ordered lifecycle hooks / Java exits on a native pipeline resource (parent
+   * #1690, HOK-01..HOK-06, CND-03). Full replace; blank or unsafe refs, unknown error policies,
+   * malformed conditions, and invalid parameters are 400. Classic XML Applications stay read-only.
+   */
+  @PUT
+  @Path("/{app}/resources/{resource}/hooks")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Persist ordered lifecycle hooks on a native pipeline resource",
+      description =
+          "Admin only. Replaces ordered pre/post hooks (extensionRef, named parameters, optional"
+              + " condition, onError FAIL|CONTINUE) on native IR. Blank/unsafe extension refs,"
+              + " malformed conditions, unknown policies, and invalid parameters are 400. Classic"
+              + " XML Applications stay read-only.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Saved",
+            content = @Content(schema = @Schema(implementation = PipelineHooks.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid hook, parameter, or name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineHooks putHooks(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelineHooks body) {
+    try {
+      return requireAdaptor().putHooks(uriInfo.getBaseUri(), app, resource, body);
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Persist nested AND/OR selector filter groups on native IR. Does not rewrite classic XML
    * Applications. Malformed groups, leftover credentials, and non-local backends are 400.
    */

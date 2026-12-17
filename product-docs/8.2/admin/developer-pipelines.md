@@ -1,7 +1,7 @@
 ---
 id: admin-developer-pipelines
 title: Developer Pipelines
-description: Browse classic XML Applications, Admin start/stop, Admin enable/disable, Admin delete, pipe IR, OpenAPI from resources, HTTP datasource (QUERY and HTTP UPDATE mutations), JDBC datasource backend, nested filter groups, field mappings, webhook hooks, results paging, binary resource retrieve, HTML result pages or raw JSON/XML, request tracing, Test invoke, and Problems from Developer Pipelines chrome
+description: Browse classic XML Applications, Admin start/stop, Admin enable/disable, Admin delete, pipe IR, OpenAPI from resources, HTTP datasource (QUERY and HTTP UPDATE mutations), JDBC datasource backend, nested filter groups, field mappings, lifecycle hooks / Java exits, webhook hooks, results paging, binary resource retrieve, HTML result pages or raw JSON/XML, request tracing, Test invoke, and Problems from Developer Pipelines chrome
 version: "8.2"
 order: 51
 tags: [admin, developer, pipelines]
@@ -25,14 +25,15 @@ last-save timestamp) alongside the Admin lifecycle toolbar (**Start**, **Stop**,
 - **Overview** — Application metadata, **data set** catalog, **pipe IR**
   summary, **OpenAPI** viewer/exporter/publisher, and design gaps.
 - **Endpoints & I/O** — **HTTP datasource**, **JDBC datasource backend**,
-  **SQL backend tables & joins**, **HTTP webhook hooks**, **binary resource**,
-  and **result page (HTML)**.
+  **SQL backend tables & joins**, **HTTP webhook hooks**, **lifecycle hooks /
+  Java exits**, **binary resource**, and **result page (HTML)**.
 - **Processing & Data** — **Nested filter groups**, **field mappings**,
   **updater**, **transaction scope**, and **results paging**.
 - **Runtime & Diagnostics** — **Request tracing** (and last trace), **Test
   invoke**, and **Problems** validation table.
 
-**Admins** can **Create** a blank pipeline application from scratch
+**Admins** also author ordered **lifecycle hooks / Java exits** on the
+selected resource (below), **Create** a blank pipeline application from scratch
 (`POST /services/pipelines`) on the catalog page without importing XML, **Start**
 or **Stop** a non-hidden application from the detail toolbar, **Enable** or
 **Disable** it via the same toolbar, and **Delete** it (with confirm) from the
@@ -111,6 +112,36 @@ stays on `GET …/openapi`.
   `http://127.0.0.1/pipeline-webhook-fixture`). Cloud hosts, credentials, and
   non-http(s) schemes return **400**. A **blank URL skips** that hook (no
   invented delivery).
+- **Lifecycle hooks / Java exits** attach ordered **pre-execute** and
+  **post-execute** hook lists on the selected native resource via
+  `GET/PUT /services/pipelines/{app}/resources/{resource}/hooks`. Each hook
+  carries an `extensionRef` (the editor suggests `/services/extensions` catalog
+  FQNs and also accepts built-in ids or Java exit class names), ordered
+  **named parameters** (`name`, `value`, `source` = `LITERAL` or
+  `REQUEST_PARAM`, `valueType` = `STRING` | `NUMBER` | `BOOLEAN`), an optional
+  **condition** expression, and an `onError` policy of `FAIL` (default: stop
+  the pipeline, HTTP 400 from Test invoke) or `CONTINUE` (record the failure in
+  the hook trace and keep going). Conditions are single predicates over request
+  parameters (or `meta.<key>` for post hooks): `name exists`, `name notExists`,
+  `name == value`, `!=`, `>`, `>=`, `<`, `<=`, `contains` with quoted or bare
+  operands; an absent subject never satisfies a comparison. Saving is a full
+  replace (empty lists clear that phase) and validates fail-closed: blank or
+  unsafe extension refs, unknown policies, malformed conditions, duplicate
+  parameter names, and uncoercible numeric/boolean literals return **400**.
+  Built-in exits are `builtin/pipeline/sys_setRequestParam` (pre: writes named
+  parameters into execute request params), `builtin/pipeline/sys_markResult`
+  (post: writes named parameters to result meta as `hook.<name>`), and
+  `builtin/pipeline/sys_fail` (throws with the `message` parameter, useful to
+  exercise error policy). Java exits may also be referenced by class name
+  implementing `IPSPipelineLifecycleExit`, or by a registered extension whose
+  `className` init parameter implements it. Classic input/result data exits
+  import from classic pipes into ordered pre/post hooks (`param0..n` names;
+  HTML-parameter bindings become `REQUEST_PARAM` sources). Execute runs hooks in
+  configured order, writes `pre:hook … ok|skipped (condition)|error continued`
+  trace entries into the result `hookTrace`, and adds `preHook` / `postHook`
+  stages to request tracing (when enabled). **Test invoke** requires the
+  **Allow mutations (explicit confirm)** box for resources with lifecycle hooks
+  (same fail-closed confirm rule as webhook hooks and update resources).
 - **Binary resource** attaches a **portable-safe local fixture path** and
   **content type** via
   `PUT /services/pipelines/{app}/resources/{resource}/binaryResource`. The
@@ -224,12 +255,14 @@ stays on `GET …/openapi`.
   `preWebhookStatus` / `postWebhookStatus` and body snippets (for example
   `hook-ok`) from the fixture — not a fake success. **Test invoke
   (read-only)** posts the same sample payload to
-  `POST …/resources/{resource}/testInvoke` instead: update-kind resources and
-  resources with webhook hooks need
+  `POST …/resources/{resource}/testInvoke` instead: update-kind resources,
+  resources with webhook hooks, and resources with lifecycle hooks need
   the **Allow mutations (explicit confirm)** box checked, otherwise the server
-  answers **400** and nothing executes (no mutations, no webhook deliveries). The response viewer shows the execute
-  result plus a **Trace** link to `GET …/lastTrace` (populated when request
-  tracing is enabled).
+  answers **400** and nothing executes (no mutations, no webhook deliveries, no
+  hooks). The response viewer shows the execute
+  result (including ordered `hookTrace` entries and `hook.<name>` post-hook meta)
+  plus a **Trace** link to `GET …/lastTrace` (populated when request tracing is
+  enabled).
 - **Problems** loads Admin `GET /services/pipelines/{idOrName}/validation` when
   that endpoint is present. If validation REST is not deployed yet, the section
   shows a soft empty state instead of failing the page.
@@ -501,6 +534,33 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    includes webhook `status` / body evidence (`hook-ok`, `pipeline-webhook`)
    from the local fixture.
 
+## Product path — lifecycle hooks / Java exits
+
+1. As **Admin**, open an application detail page and enter a resource name in
+   **Test invoke** (data-set names are offered when present). Choose **Edit**
+   so the hooks editor is unlocked.
+2. In **Lifecycle hooks / Java exits**, add pre/post hooks in execution order.
+   Each hook takes an **Extension reference** (catalog FQNs are suggested;
+   built-ins such as `builtin/pipeline/sys_setRequestParam` and
+   `builtin/pipeline/sys_markResult` work out of the box), optional **Hook
+   name**, optional **Condition** (for example `mode == run` or
+   `meta.adapterType == HTTP`), and **On error** `FAIL` or `CONTINUE`. Use ↑/↓
+   to reorder hooks within a phase.
+3. Add **Named parameters** per hook: **Parameter name**, **Value**, **Source**
+   (`Literal` or `Request param` — request-param sources resolve the execute
+   request parameter at runtime), and **Type** (`String`, `Number`, `Boolean`).
+4. Choose **Save lifecycle hooks**. Blank extension refs, blank or duplicate
+   parameter names, and invalid number/boolean literals fail closed in the
+   editor (no request sent); server-side validation returns **400** with a
+   clear error. Reload the detail page to confirm the saved order and values
+   persist.
+5. Save an **HTTP datasource** tank (bundled HTTP fixture), then open **Test
+   invoke**, provide sample params (for example `{"params": {"mode": "run"}}`),
+   check **Allow mutations (explicit confirm)**, and choose **Test Invoke
+   (read-only)**. The result JSON shows `hookTrace` entries in configured order
+   plus post-hook meta (for example `hook.tag: post-ok`), and the **Trace** link
+   exposes `preHook` / `postHook` stages when tracing is enabled.
+
 ## Product path — request tracing
 
 1. As **Admin**, open an application detail page.
@@ -653,8 +713,9 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
 - Pipe IR has no graph editor or drag-drop tanks. Admins may persist an HTTP
   backend tank, a JDBC datasource backend, SQL backend tables & joins,
   selector native statements + DISTINCT, Page Data Tank schema bindings,
-  nested selector filter groups, field mappings, HTTP webhook hooks, a binary
-  resource, and an HTML result-page binding (native IR overlay) only.
+  nested selector filter groups, field mappings, HTTP webhook hooks, ordered
+  lifecycle hooks / Java exits, a binary resource, and an HTML result-page
+  binding (native IR overlay) only.
 - Enable/disable ships in this chrome (Admin toolbar toggle + REST below).
   Classic application transfer is XML export/import (above) plus bundle
   export/import for designs with auxiliary files (above).
@@ -670,6 +731,9 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-http-execute.spec.js`.
 - Surface-filtered Playwright for webhook hooks save + Test invoke lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-webhook-hooks.spec.js`.
+- Surface-filtered Playwright for ordered lifecycle hooks authoring, reload
+  persistence, and Test invoke hook trace lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-lifecycle-hooks.spec.js`.
 - Surface-filtered Playwright for JDBC datasource backend write lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-datasource-backend.spec.js`.
 - Surface-filtered Playwright for SQL backend tables & joins authoring + reload
@@ -724,6 +788,7 @@ The chrome calls:
 | Selector | `PUT /services/pipelines/{app}/resources/{resource}/selector` (**Admin**; `nativeStatement` single-SELECT validated + `unique` DISTINCT) |
 | Page Data Tank | `PUT /services/pipelines/{app}/resources/{resource}/pageTank` (**Admin**; `schemaSource` absolute URL + `actionTypeXmlField`) |
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
+| Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params, condition, `onError` FAIL\|CONTINUE) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
 | Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**) |
 | Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**) |
@@ -734,6 +799,7 @@ The chrome calls:
 | Request tracing | `PUT` / `GET /services/pipelines/{idOrName}/tracing` (**Admin**) |
 | Last trace | `GET /services/pipelines/{idOrName}/lastTrace` (**Admin**) |
 | Test invoke | `POST /services/pipelines/{app}/resources/{resource}/execute` |
+| Test invoke (read-only) | `POST /services/pipelines/{app}/resources/{resource}/testInvoke` (confirm required for update resources, webhooks, or lifecycle hooks) |
 | Problems | `GET /services/pipelines/{idOrName}/validation` (**Admin**; soft-empty if absent) |
 | Export XML | `GET /services/pipelines/{idOrName}/export` (**Admin**; XML attachment) |
 | Import XML | `POST /services/pipelines/import` (**Admin**; create-only, duplicate is **409**) |

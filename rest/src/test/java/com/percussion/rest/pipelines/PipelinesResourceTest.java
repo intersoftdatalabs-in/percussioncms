@@ -1653,4 +1653,51 @@ public class PipelinesResourceTest {
             WebApplicationException.class, () -> resource.getCacheConfig("app", "missing"));
     assertEquals(404, ex.getResponse().getStatus());
   }
+
+  @Test
+  public void getAndPutHooksDelegateToAdaptor() {
+    PipelineHooks hooks = new PipelineHooks();
+    PipelineHook hook = new PipelineHook();
+    hook.setExtensionRef("builtin/pipeline/sys_markResult");
+    hook.setCondition("meta.adapterType == HTTP");
+    hook.setOnError("CONTINUE");
+    PipelineHookParam param = new PipelineHookParam("tag", "post-ok");
+    param.setSource("LITERAL");
+    param.setValueType("STRING");
+    hook.setParameters(List.of(param));
+    hooks.setPost(List.of(hook));
+    when(adaptor.getHooks(any(), eq("app"), eq("items"))).thenReturn(hooks);
+    when(adaptor.putHooks(any(), eq("app"), eq("items"), eq(hooks))).thenReturn(hooks);
+
+    PipelineHooks read = resource.getHooks("app", "items");
+    assertEquals(1, read.getPost().size());
+    assertEquals("CONTINUE", read.getPost().get(0).getOnError());
+
+    PipelineHooks saved = resource.putHooks("app", "items", hooks);
+    assertEquals("builtin/pipeline/sys_markResult", saved.getPost().get(0).getExtensionRef());
+    verify(adaptor).getHooks(any(), eq("app"), eq("items"));
+    verify(adaptor).putHooks(any(), eq("app"), eq("items"), eq(hooks));
+  }
+
+  @Test
+  public void getHooksMissingMapsTo404() {
+    when(adaptor.getHooks(any(), eq("app"), eq("missing"))).thenReturn(null);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getHooks("app", "missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void putHooksMapsIllegalArgumentTo400() {
+    when(adaptor.putHooks(any(), eq("app"), eq("items"), any()))
+        .thenThrow(new IllegalArgumentException("invalid hook extensionRef"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.putHooks("app", "items", new PipelineHooks()));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals("invalid hook extensionRef", ex.getMessage());
+  }
 }

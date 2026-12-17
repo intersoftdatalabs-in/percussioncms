@@ -1594,6 +1594,60 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Enter at least one loopback or local fixture webhook URL.",
   PIPE_WEBHOOK_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving webhook hooks.",
+  PIPE_HOOKS: "perc.ui.developer@Lifecycle hooks / Java exits",
+  PIPE_HOOKS_HINT:
+    "perc.ui.developer@Attach ordered pre/post lifecycle hooks to this native resource. Each hook takes an extension reference, typed named parameters, an optional condition over request params (or meta.<key> for post hooks), and a FAIL or CONTINUE error policy. Saving reloads the IR; Test invoke records hook trace.",
+  PIPE_HOOKS_PRE: "perc.ui.developer@Pre-execute hooks",
+  PIPE_HOOKS_POST: "perc.ui.developer@Post-execute hooks",
+  PIPE_HOOKS_EMPTY: "perc.ui.developer@No hooks configured for this phase.",
+  PIPE_HOOKS_ADD_PRE: "perc.ui.developer@Add pre hook",
+  PIPE_HOOKS_ADD_POST: "perc.ui.developer@Add post hook",
+  PIPE_HOOKS_REF: "perc.ui.developer@Extension reference",
+  PIPE_HOOKS_REF_PLACEHOLDER:
+    "perc.ui.developer@builtin/pipeline/sys_markResult or extension FQN",
+  PIPE_HOOKS_NAME: "perc.ui.developer@Hook name (optional)",
+  PIPE_HOOKS_CONDITION: "perc.ui.developer@Condition",
+  PIPE_HOOKS_CONDITION_PLACEHOLDER: "perc.ui.developer@TYPE == locale",
+  PIPE_HOOKS_ON_ERROR: "perc.ui.developer@On error",
+  PIPE_HOOKS_ON_ERROR_FAIL: "perc.ui.developer@FAIL — stop the pipeline",
+  PIPE_HOOKS_ON_ERROR_CONTINUE: "perc.ui.developer@CONTINUE — record and continue",
+  PIPE_HOOKS_PARAMS: "perc.ui.developer@Named parameters",
+  PIPE_HOOKS_PARAMS_EMPTY: "perc.ui.developer@No parameters.",
+  PIPE_HOOKS_PARAM_NAME: "perc.ui.developer@Parameter name",
+  PIPE_HOOKS_PARAM_TYPE_STRING: "perc.ui.developer@String",
+  PIPE_HOOKS_PARAM_TYPE_NUMBER: "perc.ui.developer@Number",
+  PIPE_HOOKS_PARAM_TYPE_BOOLEAN: "perc.ui.developer@Boolean",
+  PIPE_HOOKS_PARAM_VALUE: "perc.ui.developer@Value",
+  PIPE_HOOKS_PARAM_SOURCE: "perc.ui.developer@Source",
+  PIPE_HOOKS_SOURCE_LITERAL: "perc.ui.developer@Literal",
+  PIPE_HOOKS_SOURCE_REQUEST: "perc.ui.developer@Request param",
+  PIPE_HOOKS_PARAM_TYPE: "perc.ui.developer@Type",
+  PIPE_HOOKS_ADD_PARAM: "perc.ui.developer@Add parameter",
+  PIPE_HOOKS_REMOVE_HOOK: "perc.ui.developer@Remove hook",
+  PIPE_HOOKS_REMOVE_PARAM: "perc.ui.developer@Remove parameter",
+  PIPE_HOOKS_UP: "perc.ui.developer@Move hook up",
+  PIPE_HOOKS_DOWN: "perc.ui.developer@Move hook down",
+  PIPE_HOOKS_SAVE: "perc.ui.developer@Save lifecycle hooks",
+  PIPE_HOOKS_SAVING: "perc.ui.developer@Saving…",
+  PIPE_HOOKS_SAVED: "perc.ui.developer@Lifecycle hooks saved.",
+  PIPE_HOOKS_SAVE_ERROR: "perc.ui.developer@Could not save lifecycle hooks.",
+  PIPE_HOOKS_LOAD_ERROR: "perc.ui.developer@Could not load lifecycle hooks.",
+  PIPE_HOOKS_CATALOG_LOAD_ERROR:
+    "perc.ui.developer@Could not load the extension catalog. You can still type an extension reference manually.",
+  PIPE_HOOKS_RESOURCE_REQUIRED:
+    "perc.ui.developer@Enter a resource name before saving lifecycle hooks.",
+  PIPE_HOOKS_REF_REQUIRED:
+    "perc.ui.developer@Every lifecycle hook needs an extension reference.",
+  PIPE_HOOKS_PARAM_NAME_REQUIRED:
+    "perc.ui.developer@Every hook parameter needs a name.",
+  PIPE_HOOKS_PARAM_VALUE_REQUIRED:
+    "perc.ui.developer@Request-param hook parameters need a request parameter name.",
+  PIPE_HOOKS_PARAM_DUPLICATE:
+    "perc.ui.developer@Hook parameter names must be unique.",
+  PIPE_HOOKS_PARAM_NUMBER_INVALID:
+    "perc.ui.developer@NUMBER hook parameter values must be numeric.",
+  PIPE_HOOKS_PARAM_BOOLEAN_INVALID:
+    "perc.ui.developer@BOOLEAN hook parameter values must be true or false.",
   PIPE_FILTER: "perc.ui.developer@Nested filter groups",
   PIPE_FILTER_HINT:
     "perc.ui.developer@Save nested AND/OR selector groups on this native resource. Test invoke honors the nested predicate against the local/H2 fixture. Malformed groups and non-local HTTP backends are rejected.",

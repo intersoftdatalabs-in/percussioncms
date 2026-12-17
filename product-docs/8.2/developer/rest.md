@@ -2395,7 +2395,10 @@ Thin IR execute (`POST …/execute`) is a separate native pipeline runtime path 
 **HTTP backend tank persist** (`PUT …/backendTank`) and execute against a **loopback /
 local fixture URL** only (no live internet, no credentials in the URL). **Slice C**
 also persists **HTTP webhook pre/post execute hooks** (`PUT …/webhookHooks`, loopback
-only; blank URL skips) and generates **OpenAPI 3** from the pipeline's IR resources
+only; blank URL skips), **ordered lifecycle hooks / Java exits**
+(`GET/PUT …/hooks`: extension refs, named typed params, conditions, and
+`FAIL`/`CONTINUE` error policy; classic input/result data exits import as
+ordered pre/post hooks), and generates **OpenAPI 3** from the pipeline's IR resources
 (`GET …/openapi`). Nested **AND/OR filter groups** persist on native IR
 (`PUT …/filterGroup`) and execute honors the nested predicate against SQL or
 the local HTTP fixture. **Slice C2** publishes the generated **OpenAPI 3**
@@ -2437,6 +2440,8 @@ copied onto the trace.
 | `POST` | `/services/pipelines/{idOrName}/openapi/publish` | **Admin.** Publish the generated OpenAPI 3 snapshot to the file-backed IR store (`openapi.yaml` default, or `openapi.json`; re-publish overwrites). Hidden apps **400** |
 | `PUT` | `/services/pipelines/{app}/resources/{resource}/backendTank` | **Admin.** Persist native IR HTTP backend tank (`adapterType=HTTP`, loopback/local fixture URL) |
 | `PUT` | `/services/pipelines/{app}/resources/{resource}/webhookHooks` | **Admin.** Persist native IR HTTP webhook pre/post execute hooks (loopback/local fixture URL; blank URL skips) |
+| `GET` | `/services/pipelines/{app}/resources/{resource}/hooks` | **Admin.** Read ordered pre/post lifecycle hooks / Java exits (native IR hooks win; classic imported exits fill the gap) |
+| `PUT` | `/services/pipelines/{app}/resources/{resource}/hooks` | **Admin.** Persist ordered pre/post lifecycle hooks (extension refs, named typed parameters, conditions, `FAIL`/`CONTINUE`); full replace, validated fail-closed |
 | `PUT` | `/services/pipelines/{app}/resources/{resource}/filterGroup` | **Admin.** Persist nested AND/OR selector filter groups on native IR |
 | `PUT` | `/services/pipelines/{app}/resources/{resource}/binaryResource` | **Admin.** Persist native IR binary resource (content type + portable-safe local fixture path) |
 | `GET` | `/services/pipelines/{app}/resources/{resource}/binary` | Retrieve native binary fixture bytes (`Content-Type` from IR; missing/empty is **404**, not invented) |
@@ -2565,6 +2570,40 @@ Unknown applications are **404**.
 (no invented delivery). Persist may save one URL only. The Developer chrome requires
 at least one URL before save.
 
+### Lifecycle hooks / Java exits persist (parent #1690)
+
+`GET/PUT …/resources/{resource}/hooks` require **Admin** (**403** otherwise). Body is
+`PipelineHooks`:
+
+| Field | Role |
+|-------|------|
+| `pre` | Ordered pre-execute hooks (before the adapter) |
+| `post` | Ordered post-execute hooks (after the adapter and result shaping) |
+
+Each hook carries `extensionRef`, optional `name`, `parameters[]`
+(`name`, `value`, `source` = `LITERAL` \| `REQUEST_PARAM`, `valueType` =
+`STRING` \| `NUMBER` \| `BOOLEAN`), optional `condition`, and `onError`
+(`FAIL` default \| `CONTINUE`). Conditions are single predicates over request
+parameters (or `meta.<key>` for post hooks): `exists`, `notExists`, `==`,
+`!=`, `>`, `>=`, `<`, `<=`, `contains`; absent subjects never match a
+comparison. `PUT` is a full replace (empty lists clear that phase). Blank or
+unsafe extension refs, unknown policies, malformed conditions, duplicate
+parameter names, and uncoercible number/boolean literals return **400**.
+`GET` returns `new PipelineHooks`-equivalent empty lists when the resource
+exists with no hooks, and **404** when the application/resource is unknown.
+
+Hook execution runs in configured order. `builtin/pipeline/sys_setRequestParam`
+(pre) copies named parameters into execute request params,
+`builtin/pipeline/sys_markResult` (post) writes `hook.<name>` result meta, and
+`builtin/pipeline/sys_fail` throws with the `message` parameter. Java exits may
+also be referenced by class name implementing `IPSPipelineLifecycleExit`, or a
+registered extension whose `className` init parameter implements it. Hook
+outcomes append to `PipelineExecuteResult.hookTrace`
+(`pre:hook <ref> ok|skipped (condition)|error continued`) and, when tracing is
+enabled, add `preHook` / `postHook` stages to the last trace. `POST …/testInvoke`
+requires explicit `confirm=true` when hooks are present (same fail-closed gate
+as webhook hooks and update resources).
+
 ### Binary resource persist and retrieve (Slice D)
 
 `PUT …/resources/{resource}/binaryResource` requires **Admin** (**403** otherwise).
@@ -2689,7 +2728,7 @@ update mutations fall back to the resource's saved updater key columns; mutation
 without any resolvable keys are **400** (unrestricted mutations are rejected).
 Unknown app or resource names are **404**; unsupported resource kinds, malformed
 nested filter groups, or invalid bodies are **400**. **Developer →
-Pipelines** detail exposes Admin **HTTP datasource**, **nested filter groups**, **HTTP webhook hooks**, **binary resource**, **result page (HTML or raw JSON/XML)**, **request tracing**, and **Test invoke**.
+Pipelines** detail exposes Admin **HTTP datasource**, **nested filter groups**, **HTTP webhook hooks**, **lifecycle hooks / Java exits**, **binary resource**, **result page (HTML or raw JSON/XML)**, **request tracing**, and **Test invoke**.
 When webhook hooks are configured, execute records real fixture HTTP status and body snippets
 in `meta` / `hookTrace` (blank URLs skip).
 

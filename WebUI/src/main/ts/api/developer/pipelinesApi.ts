@@ -31,6 +31,9 @@ import type {
   PipelineResultPage,
   PipelineExecuteResult,
   PipelineFilterGroup,
+  PipelineHook,
+  PipelineHooks,
+  PipelineHookParam,
   PipelineHttpBackendTank,
   PipelineIrDocument,
   PipelineMapper,
@@ -1245,4 +1248,70 @@ export async function getApplicationValidation(
   const key = encodeURIComponent(idOrName);
   const payload = await get<unknown>(`${PATHS.PIPELINES}/${key}/validation`);
   return unwrapApplicationValidationResult(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineHooks}. */
+export const PIPELINE_HOOKS_ROOT = "PipelineHooks";
+
+export function wrapPipelineHooksForWire(
+  body: PipelineHooks,
+): { PipelineHooks: PipelineHooks } {
+  const normalized: PipelineHooks = {
+    pre: Array.isArray(body?.pre) ? body.pre : [],
+    post: Array.isArray(body?.post) ? body.post : [],
+  };
+  return { [PIPELINE_HOOKS_ROOT]: normalized };
+}
+
+function normalizeHookWire(raw: unknown): PipelineHook {
+  const hook = (raw != null && typeof raw === "object" && !Array.isArray(raw)
+    ? raw
+    : {}) as PipelineHook;
+  return {
+    ...hook,
+    parameters: jacksonSingularAsList<PipelineHookParam>(hook.parameters),
+  };
+}
+
+export function unwrapPipelineHooks(payload: unknown): PipelineHooks {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Lifecycle hooks not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineHooks ?? root.pipelineHooks;
+  const hooks = (nested != null && typeof nested === "object" && !Array.isArray(nested)
+    ? nested
+    : root) as PipelineHooks;
+  return {
+    pre: jacksonSingularAsList<PipelineHook>(hooks.pre).map(normalizeHookWire),
+    post: jacksonSingularAsList<PipelineHook>(hooks.post).map(normalizeHookWire),
+  };
+}
+
+/** GET /services/pipelines/{app}/resources/{resource}/hooks — Admin ordered hooks. */
+export async function getHooks(app: string, resource: string): Promise<PipelineHooks> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await get<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/hooks`,
+  );
+  return unwrapPipelineHooks(payload);
+}
+
+/**
+ * PUT /services/pipelines/{app}/resources/{resource}/hooks — Admin full-replace of ordered
+ * lifecycle hooks. Blank/unsafe refs, malformed conditions, and invalid params are 400.
+ */
+export async function putHooks(
+  app: string,
+  resource: string,
+  body: PipelineHooks,
+): Promise<PipelineHooks> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/hooks`,
+    wrapPipelineHooksForWire(body),
+  );
+  return unwrapPipelineHooks(payload);
 }

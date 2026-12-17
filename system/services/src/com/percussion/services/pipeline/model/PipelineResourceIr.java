@@ -43,6 +43,7 @@ public class PipelineResourceIr {
   private String pipeName;
   private PipelineStagesIr stages = new PipelineStagesIr();
   private PipelineWebhookHooksIr webhookHooks;
+  private PipelineHooksIr hooks;
   private PipelineBinaryResourceIr binary;
   private PipelineResultPageIr resultPage;
   private List<PipelineResultPageIr> resultPages = new ArrayList<>();
@@ -111,6 +112,19 @@ public class PipelineResourceIr {
     this.webhookHooks = webhookHooks;
   }
 
+  /**
+   * Ordered lifecycle hooks / Java exits for this resource (parent #1690, HOK-01..HOK-06).
+   *
+   * @return hooks model, or {@code null} when none configured
+   */
+  public PipelineHooksIr getHooks() {
+    return hooks;
+  }
+
+  public void setHooks(PipelineHooksIr hooks) {
+    this.hooks = hooks;
+  }
+
   public PipelineBinaryResourceIr getBinary() {
     return binary;
   }
@@ -173,6 +187,9 @@ public class PipelineResourceIr {
     if (webhookHooks != null && webhookHooks.isPresent()) {
       out.add("webhookHooks");
     }
+    if (hooks != null && hooks.isPresent()) {
+      out.add("hooks");
+    }
     if (binary != null && binary.isPresent()) {
       out.add("binary");
     }
@@ -201,6 +218,7 @@ public class PipelineResourceIr {
         && Objects.equals(pipeName, that.pipeName)
         && Objects.equals(stages, that.stages)
         && Objects.equals(webhookHooks, that.webhookHooks)
+        && Objects.equals(hooks, that.hooks)
         && Objects.equals(binary, that.binary)
         && Objects.equals(resultPage, that.resultPage)
         && Objects.equals(resultPages, that.resultPages);
@@ -217,6 +235,7 @@ public class PipelineResourceIr {
         pipeName,
         stages,
         webhookHooks,
+        hooks,
         binary,
         resultPage,
         resultPages);

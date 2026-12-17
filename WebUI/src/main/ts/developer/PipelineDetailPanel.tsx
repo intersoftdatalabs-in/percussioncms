@@ -28,6 +28,7 @@ import {
   getApplicationDetail,
   getApplicationValidation,
   getCacheConfig,
+  getHooks,
   getLastTrace,
   getPager,
   getPipelineIr,
@@ -39,6 +40,7 @@ import {
   putCacheConfig,
   putDatasourceBackend,
   putFilterGroup,
+  putHooks,
   putMapper,
   putPageTank,
   putPager,
@@ -59,6 +61,7 @@ import {
   updatePipelineResource,
 } from "../api/developer/pipelinesApi";
 import { downloadXmlFile } from "../api/developer/contentTypeImportExport";
+import { listExtensions } from "../api/developer/extensionsApi";
 import {
   downloadBundleFile,
   exportPipelineApplication,
@@ -69,6 +72,7 @@ import type {
   ApplicationDetail,
   ApplicationValidationProblem,
   ApplicationValidationResult,
+  ExtensionDef,
   PipelineBinaryResource,
   PipelineCacheConfig,
   PipelineExecuteRequest,
@@ -99,6 +103,15 @@ import {
   defaultNestedFilterGroup,
   predicateNode,
 } from "./pipelineFilterGroup";
+import { PipelineHooksEditor } from "./PipelineHooksEditor";
+import {
+  cloneHooksDraft,
+  clientHooksError,
+  hooksDraftFromWire,
+  hooksWireFromDraft,
+  type PipelineHookDraft,
+  type PipelineHooksDraft,
+} from "./pipelineHooks";
 import {
   catalogColors,
   errorAlert,
@@ -1042,6 +1055,8 @@ interface PipelineDraftSnapshot {
   pageTankActionField: string;
   webhookPreUrl: string;
   webhookPostUrl: string;
+  hooksPre: PipelineHookDraft[];
+  hooksPost: PipelineHookDraft[];
   filterGroup: PipelineFilterGroup;
   mapperRows: PipelineMapperEntry[];
   mapperAllowEmpty: boolean;
@@ -1147,6 +1162,13 @@ export function PipelineDetailPanel({
   const [webhookBusy, setWebhookBusy] = useState(false);
   const [webhookError, setWebhookError] = useState<string | null>(null);
   const [webhookNotice, setWebhookNotice] = useState<string | null>(null);
+  const [hooksPre, setHooksPre] = useState<PipelineHookDraft[]>([]);
+  const [hooksPost, setHooksPost] = useState<PipelineHookDraft[]>([]);
+  const [hooksBusy, setHooksBusy] = useState(false);
+  const [hooksError, setHooksError] = useState<string | null>(null);
+  const [hooksNotice, setHooksNotice] = useState<string | null>(null);
+  const [extensionCatalog, setExtensionCatalog] = useState<ExtensionDef[]>([]);
+  const [extensionCatalogError, setExtensionCatalogError] = useState<string | null>(null);
   const [filterGroup, setFilterGroup] = useState<PipelineFilterGroup>(defaultNestedFilterGroup);
   const [filterBusy, setFilterBusy] = useState(false);
   const [filterError, setFilterError] = useState<string | null>(null);
@@ -1230,6 +1252,7 @@ export function PipelineDetailPanel({
   const selectorInflight = useRef(false);
   const pageTankInflight = useRef(false);
   const webhookInflight = useRef(false);
+  const hooksInflight = useRef(false);
   const filterInflight = useRef(false);
   const mapperInflight = useRef(false);
   const updaterInflight = useRef(false);
@@ -1301,6 +1324,13 @@ export function PipelineDetailPanel({
     setWebhookBusy(false);
     setWebhookError(null);
     setWebhookNotice(null);
+    setHooksPre([]);
+    setHooksPost([]);
+    setHooksBusy(false);
+    setHooksError(null);
+    setHooksNotice(null);
+    setExtensionCatalog([]);
+    setExtensionCatalogError(null);
     setFilterGroup(defaultNestedFilterGroup());
     setFilterBusy(false);
     setFilterError(null);
@@ -1380,6 +1410,7 @@ export function PipelineDetailPanel({
     dsInflight.current = false;
     sqlInflight.current = false;
     webhookInflight.current = false;
+    hooksInflight.current = false;
     filterInflight.current = false;
     binaryInflight.current = false;
     resultPageInflight.current = false;
@@ -1772,6 +1803,31 @@ export function PipelineDetailPanel({
     }
   }, [ir, resourceName]);
 
+  // Extension catalog suggestions for the lifecycle hooks editor (parent #1690).
+  // Reuses GET /services/extensions/catalog; manual extension references stay allowed.
+  useEffect(() => {
+    if (!isAdmin || detail == null) {
+      setExtensionCatalog([]);
+      setExtensionCatalogError(null);
+      return;
+    }
+    let cancelled = false;
+    listExtensions()
+      .then((list) => {
+        if (cancelled) return;
+        setExtensionCatalog(Array.isArray(list) ? list : []);
+        setExtensionCatalogError(null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setExtensionCatalog([]);
+        setExtensionCatalogError(DEV_MSG.PIPE_HOOKS_CATALOG_LOAD_ERROR);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, idOrName, detail]);
+
   useEffect(() => {
     const key = resourceName.trim();
     if (!isAdmin || detail == null || !key) {
@@ -1792,6 +1848,10 @@ export function PipelineDetailPanel({
       setCacheDepsInput("");
       setCacheSaveError(null);
       setCacheNotice(null);
+      setHooksPre([]);
+      setHooksPost([]);
+      setHooksError(null);
+      setHooksNotice(null);
       if (draftSnapshotRef.current && suppressIrSyncForRef.current == null) {
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
@@ -1802,6 +1862,8 @@ export function PipelineDetailPanel({
           cacheEnabled: false,
           cacheKeysInput: "",
           cacheDepsInput: "",
+          hooksPre: [],
+          hooksPost: [],
         };
       }
       return;
@@ -1896,6 +1958,43 @@ export function PipelineDetailPanel({
         setCacheConfig(null);
         setCacheError(panelErrMsg(err, DEV_MSG.PIPE_CACHE_ERROR));
         setCacheLoading(false);
+      });
+
+    setHooksPre([]);
+    setHooksPost([]);
+    setHooksError(null);
+    setHooksNotice(null);
+    if (draftSnapshotRef.current && suppressIrSyncForRef.current == null) {
+      draftSnapshotRef.current = {
+        ...draftSnapshotRef.current,
+        hooksPre: [],
+        hooksPost: [],
+      };
+    }
+    getHooks(detail.name || idOrName, key)
+      .then((result) => {
+        if (cancelled) return;
+        const draft = hooksDraftFromWire(result);
+        setHooksPre(draft.pre);
+        setHooksPost(draft.post);
+        if (draftSnapshotRef.current && suppressIrSyncForRef.current == null) {
+          const snapshotDraft = cloneHooksDraft(draft);
+          draftSnapshotRef.current = {
+            ...draftSnapshotRef.current,
+            hooksPre: snapshotDraft.pre,
+            hooksPost: snapshotDraft.post,
+          };
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (isApiError(err) && err.status === 404) {
+          setHooksPre([]);
+          setHooksPost([]);
+          setHooksError(null);
+          return;
+        }
+        setHooksError(panelErrMsg(err, DEV_MSG.PIPE_HOOKS_LOAD_ERROR));
       });
     return () => {
       cancelled = true;
@@ -2811,6 +2910,60 @@ export function PipelineDetailPanel({
     }
   }
 
+  async function onSaveHooks(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || hooksInflight.current) return false;
+    const resource = resourceName.trim();
+    if (!resource) {
+      setHooksError(DEV_MSG.PIPE_HOOKS_RESOURCE_REQUIRED);
+      setHooksNotice(null);
+      return false;
+    }
+    const draft: PipelineHooksDraft = { pre: hooksPre, post: hooksPost };
+    const invalid = clientHooksError(draft);
+    if (invalid) {
+      setHooksError(invalid);
+      setHooksNotice(null);
+      return false;
+    }
+    hooksInflight.current = true;
+    setHooksBusy(true);
+    setHooksError(null);
+    setHooksNotice(null);
+    try {
+      const saved = await putHooks(idOrName, resource, hooksWireFromDraft(draft));
+      if (!mountedRef.current) return false;
+      const savedDraft = hooksDraftFromWire(saved);
+      setHooksPre(savedDraft.pre);
+      setHooksPost(savedDraft.post);
+      setHooksNotice(DEV_MSG.PIPE_HOOKS_SAVED);
+      if (draftSnapshotRef.current) {
+        const snapshotDraft = cloneHooksDraft(savedDraft);
+        draftSnapshotRef.current = {
+          ...draftSnapshotRef.current,
+          hooksPre: snapshotDraft.pre,
+          hooksPost: snapshotDraft.post,
+        };
+      }
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
+    } catch (err: unknown) {
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return false;
+      setHooksError(lifecycleErrMsg(err, DEV_MSG.PIPE_HOOKS_SAVE_ERROR));
+      return false;
+    } finally {
+      hooksInflight.current = false;
+      if (mountedRef.current) setHooksBusy(false);
+    }
+  }
+
   async function onSaveFilterGroup(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || filterInflight.current) return false;
     const resource = resourceName.trim();
@@ -3485,6 +3638,7 @@ export function PipelineDetailPanel({
     selectorBusy ||
     pageTankBusy ||
     webhookBusy ||
+    hooksBusy ||
     filterBusy ||
     mapperBusy ||
     updaterBusy ||
@@ -3496,6 +3650,7 @@ export function PipelineDetailPanel({
   const fieldsLocked = !heldLock || busy;
 
   function captureDraftSnapshot(): PipelineDraftSnapshot {
+    const hooksCopy = cloneHooksDraft({ pre: hooksPre, post: hooksPost });
     return {
       httpAdapter,
       httpMethod,
@@ -3512,6 +3667,8 @@ export function PipelineDetailPanel({
       pageTankActionField,
       webhookPreUrl,
       webhookPostUrl,
+      hooksPre: hooksCopy.pre,
+      hooksPost: hooksCopy.post,
       filterGroup: JSON.parse(JSON.stringify(filterGroup)) as PipelineFilterGroup,
       mapperRows: mapperRows.map((r) => ({ ...r })),
       mapperAllowEmpty,
@@ -3559,6 +3716,10 @@ export function PipelineDetailPanel({
   const webhookDirty =
     snap != null &&
     (webhookPreUrl !== snap.webhookPreUrl || webhookPostUrl !== snap.webhookPostUrl);
+  const hooksDirty =
+    snap != null &&
+    (JSON.stringify(hooksPre) !== JSON.stringify(snap.hooksPre) ||
+      JSON.stringify(hooksPost) !== JSON.stringify(snap.hooksPost));
   const filterDirty =
     snap != null && JSON.stringify(filterGroup) !== JSON.stringify(snap.filterGroup);
   const mapperDirty =
@@ -3599,6 +3760,7 @@ export function PipelineDetailPanel({
     selectorDirty ||
     pageTankDirty ||
     webhookDirty ||
+    hooksDirty ||
     filterDirty ||
     mapperDirty ||
     updaterDirty ||
@@ -3646,6 +3808,12 @@ export function PipelineDetailPanel({
       setPageTankActionField(savedSnap.pageTankActionField);
       setWebhookPreUrl(savedSnap.webhookPreUrl);
       setWebhookPostUrl(savedSnap.webhookPostUrl);
+      const restoredHooks = cloneHooksDraft({
+        pre: savedSnap.hooksPre,
+        post: savedSnap.hooksPost,
+      });
+      setHooksPre(restoredHooks.pre);
+      setHooksPost(restoredHooks.post);
       setFilterGroup(savedSnap.filterGroup);
       setMapperRows(savedSnap.mapperRows);
       setMapperAllowEmpty(savedSnap.mapperAllowEmpty);
@@ -3692,6 +3860,7 @@ export function PipelineDetailPanel({
           [selectorDirty, onSaveSelector],
           [pageTankDirty, onSavePageTank],
           [webhookDirty, onSaveWebhookHooks],
+          [hooksDirty, onSaveHooks],
           [filterDirty, onSaveFilterGroup],
           [mapperDirty, onSaveMapper],
           [updaterDirty, onSaveUpdater],
@@ -4737,6 +4906,23 @@ export function PipelineDetailPanel({
                 </div>
               ) : null}
             </section>
+          ) : null}
+
+          {isAdmin ? (
+            <PipelineHooksEditor
+              draft={{ pre: hooksPre, post: hooksPost }}
+              onChange={(next) => {
+                setHooksPre(next.pre);
+                setHooksPost(next.post);
+              }}
+              disabled={fieldsLocked}
+              busy={hooksBusy}
+              extensionCatalog={extensionCatalog}
+              extensionCatalogError={extensionCatalogError}
+              onSave={() => void onSaveHooks()}
+              notice={hooksNotice}
+              error={hooksError}
+            />
           ) : null}
 
           {isAdmin ? (

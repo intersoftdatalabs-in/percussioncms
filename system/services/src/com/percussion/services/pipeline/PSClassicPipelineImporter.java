@@ -30,6 +30,7 @@ import com.percussion.design.objectstore.PSDataSelector;
 import com.percussion.design.objectstore.PSDataSet;
 import com.percussion.design.objectstore.PSDataSynchronizer;
 import com.percussion.design.objectstore.PSExtensionCall;
+import com.percussion.design.objectstore.PSExtensionCallSet;
 import com.percussion.design.objectstore.PSHtmlParameter;
 import com.percussion.design.objectstore.PSLiteral;
 import com.percussion.design.objectstore.PSNamedReplacementValue;
@@ -59,6 +60,9 @@ import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PagerStageIr;
 import com.percussion.services.pipeline.model.PipelineAppMeta;
+import com.percussion.services.pipeline.model.PipelineHookIr;
+import com.percussion.services.pipeline.model.PipelineHookParamIr;
+import com.percussion.services.pipeline.model.PipelineHooksIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
@@ -173,6 +177,7 @@ public final class PSClassicPipelineImporter {
     PipelineStagesIr stages = new PipelineStagesIr();
     if (pipe != null) {
       res.setPipeName(pipe.getName());
+      res.setHooks(mapPipeHooks(pipe));
       stages.setBackendTank(mapBackendTank(pipe.getBackEndDataTank()));
       stages.setMapper(mapMapper(pipe.getDataMapper()));
       if (pipe instanceof PSQueryPipe queryPipe) {
@@ -196,6 +201,84 @@ public final class PSClassicPipelineImporter {
     res.setResultPage(firstHtmlApplyPage(importedPages));
     res.setStages(stages);
     return res;
+  }
+
+  /**
+   * Classic pipe exits → ordered lifecycle hooks (parent #1690, HOK-01/HOK-02): input data
+   * extensions map to pre hooks, result data extensions map to post hooks. Named parameters carry
+   * positional names {@code param0..n}; classic HTML-parameter bindings become {@code
+   * REQUEST_PARAM} sources, literals stay {@code LITERAL}. Classic exits have no per-exit condition
+   * or error policy, so hooks import with blank condition and {@code FAIL} policy. Empty/absent
+   * exits return {@code null} so imported documents stay lean.
+   */
+  private static PipelineHooksIr mapPipeHooks(PSPipe pipe) {
+    if (pipe == null) {
+      return null;
+    }
+    PipelineHooksIr hooks = new PipelineHooksIr();
+    hooks.setPre(mapExtensionCalls(pipe.getInputDataExtensions()));
+    hooks.setPost(mapExtensionCalls(pipe.getResultDataExtensions()));
+    return hooks.isPresent() ? hooks : null;
+  }
+
+  private static List<PipelineHookIr> mapExtensionCalls(PSExtensionCallSet calls) {
+    List<PipelineHookIr> out = new ArrayList<>();
+    if (calls == null) {
+      return out;
+    }
+    for (int i = 0; i < calls.size(); i++) {
+      Object o = calls.get(i);
+      if (!(o instanceof PSExtensionCall call)) {
+        continue;
+      }
+      PipelineHookIr hook = new PipelineHookIr();
+      var ref = call.getExtensionRef();
+      if (ref != null) {
+        hook.setExtensionRef(ref.getFQN());
+      }
+      hook.setParameters(mapExtensionCallParams(call));
+      hook.setCondition(null);
+      hook.setOnError(PipelineHookIr.ON_ERROR_FAIL);
+      out.add(hook);
+    }
+    return out;
+  }
+
+  private static List<PipelineHookParamIr> mapExtensionCallParams(PSExtensionCall call) {
+    List<PipelineHookParamIr> params = new ArrayList<>();
+    var values = call.getParamValues();
+    if (values == null) {
+      return params;
+    }
+    for (int i = 0; i < values.length; i++) {
+      if (values[i] != null) {
+        params.add(mapExtensionCallParam(i, values[i]));
+      }
+    }
+    return params;
+  }
+
+  private static PipelineHookParamIr mapExtensionCallParam(
+      int index, com.percussion.design.objectstore.PSExtensionParamValue value) {
+    IPSReplacementValue rv = value.getValue();
+    PipelineHookParamIr param = new PipelineHookParamIr();
+    param.setName("param" + index);
+    if (value.isHtmlParameter()) {
+      param.setSource(PipelineHookParamIr.SOURCE_REQUEST_PARAM);
+      String name =
+          rv instanceof PSNamedReplacementValue named
+              ? named.getName()
+              : (rv != null ? rv.getValueText() : null);
+      param.setValue(name);
+    } else {
+      param.setSource(PipelineHookParamIr.SOURCE_LITERAL);
+      String text =
+          rv instanceof PSTextLiteral literal
+              ? literal.getText()
+              : (rv != null ? rv.getValueText() : null);
+      param.setValue(text);
+    }
+    return param;
   }
 
   private static String transactionMode(PSDataSet ds) {
