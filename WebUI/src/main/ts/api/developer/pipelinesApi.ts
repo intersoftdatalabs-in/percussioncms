@@ -612,6 +612,12 @@ export function normalizePipelineFilterGroupWire(
   if (out.operator != null) out.operator = String(out.operator);
   if (out.rightKind != null) out.rightKind = String(out.rightKind);
   if (out.right != null) out.right = String(out.right);
+  if (out.valueType != null) out.valueType = String(out.valueType);
+  if (Array.isArray(out.rightValues)) {
+    out.rightValues = out.rightValues
+      .filter((v) => v != null)
+      .map((v) => String(v));
+  }
   if (Array.isArray(out.children)) {
     out.children = out.children.map((child) =>
       child != null && typeof child === "object"

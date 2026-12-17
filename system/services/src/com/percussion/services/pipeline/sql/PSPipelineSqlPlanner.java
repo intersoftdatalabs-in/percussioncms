@@ -27,6 +27,7 @@ import com.percussion.services.pipeline.model.MappingEntryIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.PSPipelineFilterGroup;
+import com.percussion.services.pipeline.PSPipelineValueCoercion;
 import com.percussion.services.pipeline.model.FilterGroupIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
 import com.percussion.services.pipeline.model.UpdaterStageIr;
@@ -980,9 +981,10 @@ public final class PSPipelineSqlPlanner {
     if (selector != null && PSPipelineFilterGroup.isPresent(selector.getFilterGroup())) {
       whereStarted =
           appendWhereFromFilterGroup(
-              sql, binds, selector.getFilterGroup(), params, resource.getName(), multiTable);
+              sql, binds, selector.getFilterGroup(), request, resource.getName(), multiTable);
     } else if (!irClauses.isEmpty()) {
-      whereStarted = appendWhereFromIr(sql, binds, irClauses, params, resource.getName(), multiTable);
+      whereStarted =
+          appendWhereFromIr(sql, binds, irClauses, request, resource.getName(), multiTable);
     } else if (!params.isEmpty()) {
       whereStarted = appendWhereFromRequestParams(sql, binds, mappings, params, multiTable);
     }
@@ -1277,12 +1279,12 @@ public final class PSPipelineSqlPlanner {
       StringBuilder sql,
       List<Object> binds,
       FilterGroupIr group,
-      Map<String, Object> params,
+      PipelineExecuteRequest request,
       String resourceName,
       boolean multiTable)
       throws PSPipelineIrException {
     PSPipelineFilterGroup.validate(group);
-    PredicateFrag frag = compileFilterNode(group, params, resourceName, multiTable);
+    PredicateFrag frag = compileFilterNode(group, request, resourceName, multiTable);
     if (frag == null || frag.sql == null || frag.sql.isBlank()) {
       return false;
     }
@@ -1293,7 +1295,7 @@ public final class PSPipelineSqlPlanner {
 
   private static PredicateFrag compileFilterNode(
       FilterGroupIr node,
-      Map<String, Object> params,
+      PipelineExecuteRequest request,
       String resourceName,
       boolean multiTable)
       throws PSPipelineIrException {
@@ -1301,14 +1303,14 @@ public final class PSPipelineSqlPlanner {
       return null;
     }
     if (node.isPredicate()) {
-      return compileWherePredicate(node.toWhereClause(), params, resourceName, multiTable);
+      return compileWherePredicate(node.toWhereClause(), request, resourceName, multiTable);
     }
     List<String> parts = new ArrayList<>();
     List<Object> allBinds = new ArrayList<>();
     String joiner = node.normalizedOp();
     if (node.getChildren() != null) {
       for (FilterGroupIr child : node.getChildren()) {
-        PredicateFrag frag = compileFilterNode(child, params, resourceName, multiTable);
+        PredicateFrag frag = compileFilterNode(child, request, resourceName, multiTable);
         if (frag == null) {
           continue;
         }
@@ -1336,7 +1338,7 @@ public final class PSPipelineSqlPlanner {
       StringBuilder sql,
       List<Object> binds,
       List<WhereClauseIr> clauses,
-      Map<String, Object> params,
+      PipelineExecuteRequest request,
       String resourceName,
       boolean multiTable)
       throws PSPipelineIrException {
@@ -1347,7 +1349,7 @@ public final class PSPipelineSqlPlanner {
       if (clause == null) {
         continue;
       }
-      PredicateFrag frag = compileWherePredicate(clause, params, resourceName, multiTable);
+      PredicateFrag frag = compileWherePredicate(clause, request, resourceName, multiTable);
       if (frag == null) {
         // omitWhenNull skipped this predicate — do not consume its boolean either
         continue;
@@ -1374,7 +1376,10 @@ public final class PSPipelineSqlPlanner {
    * @return null when predicate should be omitted (omitWhenNull + missing/null param)
    */
   private static PredicateFrag compileWherePredicate(
-      WhereClauseIr clause, Map<String, Object> params, String resourceName, boolean multiTable)
+      WhereClauseIr clause,
+      PipelineExecuteRequest request,
+      String resourceName,
+      boolean multiTable)
       throws PSPipelineIrException {
     String opRaw = clause.getOperator();
     if (opRaw == null || opRaw.isBlank()) {
@@ -1407,52 +1412,43 @@ public final class PSPipelineSqlPlanner {
       return new PredicateFrag(leftSql + " " + op, List.of(), bool);
     }
 
-    if (!BINARY_OPS.contains(op)) {
+    boolean collectionOp = PSPipelineValueCoercion.isCollectionOperator(op);
+    if (!collectionOp && !BINARY_OPS.contains(op)) {
       throw new PSPipelineIrException(
           "Where-clause IR operator not supported by generated planner: "
               + opRaw
               + " on resource: "
               + resourceName
-              + " (supported: =, <>, !=, <, <=, >, >=, LIKE, NOT LIKE, IS NULL, IS NOT NULL)");
+              + " (supported: =, <>, !=, <, <=, >, >=, LIKE, NOT LIKE, IN, NOT IN, IS NULL,"
+              + " IS NOT NULL)");
     }
 
     // SQL uses <> for inequality
     String sqlOp = "!=".equals(op) ? "<>" : op;
 
-    String rightKind = clause.getRightKind() != null ? clause.getRightKind() : WhereClauseIr.KIND_OTHER;
+    String rightKind =
+        clause.getRightKind() != null
+            ? clause.getRightKind().trim().toUpperCase(Locale.ROOT)
+            : WhereClauseIr.KIND_OTHER;
     if (WhereClauseIr.KIND_COLUMN.equals(rightKind)) {
+      if (collectionOp) {
+        throw new PSPipelineIrException(
+            "Where-clause IR IN/NOT IN cannot use a COLUMN right side on resource: "
+                + resourceName);
+      }
       String rightSql =
           backendColumnSql(clause.getRight() != null ? clause.getRight() : "", multiTable);
       return new PredicateFrag(leftSql + " " + sqlOp + " " + rightSql, List.of(), bool);
     }
-    if (WhereClauseIr.KIND_PARAM.equals(rightKind)) {
-      String paramName = clause.getRight();
-      if (paramName == null || paramName.isBlank()) {
-        throw new PSPipelineIrException(
-            "Where-clause IR PARAM right side missing name on resource: " + resourceName);
-      }
-      boolean present = containsKeyIgnoreCase(params, paramName);
-      Object value = present ? findParamIgnoreCase(params, paramName) : null;
-      if (clause.isOmitWhenNull() && (!present || value == null)) {
-        return null;
-      }
-      if (!present) {
-        throw new PSPipelineIrException(
-            "Missing request param for where-clause IR placeholder: "
-                + paramName
-                + " (resource: "
-                + resourceName
-                + ")");
-      }
-      return new PredicateFrag(leftSql + " " + sqlOp + " ?", List.of(value), bool);
+    if (WhereClauseIr.KIND_COLLECTION.equals(rightKind)
+        && !collectionOp) {
+      throw new PSPipelineIrException(
+          "Where-clause IR COLLECTION right side requires IN or NOT IN on resource: "
+              + resourceName);
     }
-    if (WhereClauseIr.KIND_LITERAL.equals(rightKind)) {
-      // Always bind literals as parameters — never concatenate into SQL text.
-      Object lit = clause.getRight();
-      if (clause.isOmitWhenNull() && lit == null) {
-        return null;
-      }
-      return new PredicateFrag(leftSql + " " + sqlOp + " ?", List.of(lit), bool);
+    if (isBindableValueKind(rightKind)) {
+      return compileBindablePredicate(
+          clause, request, rightKind, collectionOp, sqlOp, leftSql, bool, resourceName);
     }
     throw new PSPipelineIrException(
         "Where-clause IR right side kind not executable ("
@@ -1460,6 +1456,76 @@ public final class PSPipelineSqlPlanner {
             + ") on resource: "
             + resourceName
             + " — use nativeStatement for OTHER kinds");
+  }
+
+  /**
+   * PARAM / LITERAL / USER_CONTEXT / HEADER / COOKIE / CMS_ITEM_STATUS / COLLECTION operands:
+   * resolve the trusted operand and bind every element as a JDBC parameter — values are never
+   * concatenated into SQL text (#8351). Typed literals coerce via {@code valueType}.
+   *
+   * @return null when omitWhenNull skipped a missing operand
+   */
+  private static PredicateFrag compileBindablePredicate(
+      WhereClauseIr clause,
+      PipelineExecuteRequest request,
+      String rightKind,
+      boolean collectionOp,
+      String sqlOp,
+      String leftSql,
+      String bool,
+      String resourceName)
+      throws PSPipelineIrException {
+    boolean hasDeclaredValues =
+        WhereClauseIr.KIND_COLLECTION.equals(rightKind)
+            && clause.getRightValues() != null
+            && !clause.getRightValues().isEmpty();
+    if ((clause.getRight() == null || clause.getRight().isBlank())
+        && !WhereClauseIr.KIND_LITERAL.equals(rightKind)
+        && !hasDeclaredValues) {
+      throw new PSPipelineIrException(
+          "Where-clause IR "
+              + rightKind
+              + " right side missing name on resource: "
+              + resourceName);
+    }
+    // Blank LITERAL + omitWhenNull skips the predicate before coercion (#8351 agy round 3):
+    // a blank NUMBER/DATE literal would otherwise fail coercion instead of being omitted,
+    // mirroring the in-memory evaluator. Blank without omit keeps the legacy bind.
+    if (WhereClauseIr.KIND_LITERAL.equals(rightKind)
+        && clause.isOmitWhenNull()
+        && (clause.getRight() == null || clause.getRight().isBlank())) {
+      return null;
+    }
+    List<Object> values = PSPipelineValueCoercion.resolveValues(clause, request);
+    if (values.isEmpty()) {
+      if (clause.isOmitWhenNull()) {
+        return null;
+      }
+      throw new PSPipelineIrException(
+          "Missing value for where-clause IR "
+              + rightKind
+              + " placeholder: "
+              + clause.getRight()
+              + " (resource: "
+              + resourceName
+              + ")");
+    }
+    if (collectionOp) {
+      String placeholders = String.join(", ", values.stream().map(v -> "?").toList());
+      return new PredicateFrag(
+          leftSql + " " + sqlOp + " (" + placeholders + ")", values, bool);
+    }
+    return new PredicateFrag(leftSql + " " + sqlOp + " ?", List.of(values.get(0)), bool);
+  }
+
+  private static boolean isBindableValueKind(String rightKind) {
+    return WhereClauseIr.KIND_PARAM.equals(rightKind)
+        || WhereClauseIr.KIND_LITERAL.equals(rightKind)
+        || WhereClauseIr.KIND_USER_CONTEXT.equals(rightKind)
+        || WhereClauseIr.KIND_HEADER.equals(rightKind)
+        || WhereClauseIr.KIND_COOKIE.equals(rightKind)
+        || WhereClauseIr.KIND_CMS_ITEM_STATUS.equals(rightKind)
+        || WhereClauseIr.KIND_COLLECTION.equals(rightKind);
   }
 
   private static String normalizeOperator(String opRaw) {

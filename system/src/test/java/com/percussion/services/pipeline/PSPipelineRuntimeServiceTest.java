@@ -1791,6 +1791,51 @@ class PSPipelineRuntimeServiceTest {
   }
 
   @Test
+  @DisplayName("execute: query cache key includes trusted context (#8351 cache-poisoning guard)")
+  void execute_queryCacheKeysIncludeTrustedContext() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("qCtxCached", "Q");
+    PipelineResourceIr qRes = doc.findResource("Q");
+    qRes.getStages().getCache().setPresent(true);
+    qRes.getStages().getCache().setEnabled(true);
+
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter countingAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          int calls = 0;
+
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            calls++;
+            return List.of(Map.of("NAME", "call-" + calls));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 1;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            return plans != null ? plans.size() : 0;
+          }
+        };
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, countingAdapter);
+    PipelineExecuteRequest alice = PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    alice.setUserContext(Map.of("name", "alice"));
+    PipelineExecuteRequest bob = PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    bob.setUserContext(Map.of("name", "bob"));
+    PipelineExecuteRequest aliceAgain =
+        PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    aliceAgain.setUserContext(Map.of("name", "alice"));
+
+    assertEquals("call-1", runtime.execute(doc, qRes, alice).getRows().get(0).get("NAME"));
+    assertEquals(
+        "call-2", runtime.execute(doc, qRes, bob).getRows().get(0).get("NAME"));
+    assertEquals(
+        "call-1", runtime.execute(doc, qRes, aliceAgain).getRows().get(0).get("NAME"));
+  }
+
+  @Test
   @DisplayName("execute: HTTP query cache hit preserves operation and meta contract")
   void execute_httpQueryCacheHitPreservesOperationAndMeta() throws Exception {
     PipelineIrDocument doc = nativeQueryDoc("httpCached", "HttpQ");

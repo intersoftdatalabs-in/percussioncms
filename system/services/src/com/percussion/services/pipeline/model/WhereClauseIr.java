@@ -17,6 +17,8 @@
 
 package com.percussion.services.pipeline.model;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -24,8 +26,13 @@ import java.util.Objects;
  * PSConditional}).
  *
  * <p>Executable planner path supports column left-hand side with relational operators and
- * PARAM/LITERAL/COLUMN right-hand side. Unsupported right kinds or operators are stored for
- * inventory but rejected when planning SQL unless the native-statement escape hatch is used.
+ * PARAM/LITERAL/COLUMN/USER_CONTEXT/HEADER/COOKIE/CMS_ITEM_STATUS/COLLECTION right-hand sides
+ * (#8351, VAL-01..VAL-08). Request-context kinds resolve from the server-trusted context maps on
+ * {@code PipelineExecuteRequest} (never from client-supplied body fields); {@code COLLECTION}
+ * pairs with {@code IN}/{@code NOT IN} and expands to one JDBC bind per element. Typed literals
+ * coerce via {@link #valueType} ({@code STRING}/{@code NUMBER}/{@code BOOLEAN}/{@code DATE}).
+ * Unsupported right kinds or operators are stored for inventory but rejected when planning SQL
+ * unless the native-statement escape hatch is used.
  */
 public class WhereClauseIr {
 
@@ -41,6 +48,51 @@ public class WhereClauseIr {
   /** Unmapped classic replacement type retained for inventory only. */
   public static final String KIND_OTHER = "OTHER";
 
+  /**
+   * Right operand is a server-trusted user-context key (VAL-04), e.g. {@code name}, {@code email},
+   * {@code roles}. Resolved from {@code PipelineExecuteRequest.userContext}.
+   */
+  public static final String KIND_USER_CONTEXT = "USER_CONTEXT";
+
+  /**
+   * Right operand is an HTTP request header name (VAL-03). Resolved from {@code
+   * PipelineExecuteRequest.headers} (case-insensitive).
+   */
+  public static final String KIND_HEADER = "HEADER";
+
+  /**
+   * Right operand is a request cookie name (VAL-03). Resolved from {@code
+   * PipelineExecuteRequest.cookies}.
+   */
+  public static final String KIND_COOKIE = "COOKIE";
+
+  /**
+   * Right operand is a CMS item status reference {@code TABLE.COLUMN} (VAL-05) over {@code
+   * CONTENTSTATUS}, {@code WORKFLOWAPPS}, or {@code STATES}. Resolved from {@code
+   * PipelineExecuteRequest.cmsItemStatus}.
+   */
+  public static final String KIND_CMS_ITEM_STATUS = "CMS_ITEM_STATUS";
+
+  /**
+   * Right operand is a multi-value collection (VAL-08) used with {@code IN}/{@code NOT IN}. Values
+   * come from {@link #rightValues}, or — when empty — from the multi-valued source named by {@link
+   * #right} (a request param holding a collection/array/comma-separated string).
+   */
+  public static final String KIND_COLLECTION = "COLLECTION";
+
+  /** Collection membership operator (VAL-08). */
+  public static final String OP_IN = "IN";
+
+  /** Negated collection membership operator (VAL-08). */
+  public static final String OP_NOT_IN = "NOT IN";
+
+  /** Typed-literal coercion types (VAL-02). */
+  public static final String TYPE_STRING = "STRING";
+
+  public static final String TYPE_NUMBER = "NUMBER";
+  public static final String TYPE_BOOLEAN = "BOOLEAN";
+  public static final String TYPE_DATE = "DATE";
+
   public static final String BOOL_AND = "AND";
   public static final String BOOL_OR = "OR";
 
@@ -51,6 +103,14 @@ public class WhereClauseIr {
   private String right;
   private String booleanOp = BOOL_AND;
   private boolean omitWhenNull;
+  /** Collection elements for {@link #KIND_COLLECTION} with {@code IN}/{@code NOT IN} (VAL-08). */
+  private List<String> rightValues = new ArrayList<>();
+
+  /**
+   * Typed-literal coercion type ({@link #TYPE_STRING} default behavior when null). Applies to
+   * LITERAL binds and to each COLLECTION element (VAL-02).
+   */
+  private String valueType;
 
   public String getLeftKind() {
     return leftKind;
@@ -108,6 +168,23 @@ public class WhereClauseIr {
     this.omitWhenNull = omitWhenNull;
   }
 
+  public List<String> getRightValues() {
+    return rightValues;
+  }
+
+  public void setRightValues(List<String> rightValues) {
+    this.rightValues =
+        rightValues != null ? new ArrayList<>(rightValues) : new ArrayList<>();
+  }
+
+  public String getValueType() {
+    return valueType;
+  }
+
+  public void setValueType(String valueType) {
+    this.valueType = valueType;
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -122,11 +199,15 @@ public class WhereClauseIr {
         && Objects.equals(operator, that.operator)
         && Objects.equals(rightKind, that.rightKind)
         && Objects.equals(right, that.right)
-        && Objects.equals(booleanOp, that.booleanOp);
+        && Objects.equals(booleanOp, that.booleanOp)
+        && Objects.equals(rightValues, that.rightValues)
+        && Objects.equals(valueType, that.valueType);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(leftKind, left, operator, rightKind, right, booleanOp, omitWhenNull);
+    return Objects.hash(
+        leftKind, left, operator, rightKind, right, booleanOp, omitWhenNull, rightValues,
+        valueType);
   }
 }

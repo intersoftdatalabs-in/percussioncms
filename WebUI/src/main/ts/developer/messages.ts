@@ -1662,6 +1662,10 @@ export const DEV_MSG_KEYS = {
   PIPE_FILTER_SAVING: "perc.ui.developer@Saving…",
   PIPE_FILTER_SAVED: "perc.ui.developer@Nested filter groups saved.",
   PIPE_FILTER_SAVE_ERROR: "perc.ui.developer@Could not save nested filter groups.",
+  PIPE_FILTER_VALUE_KIND: "perc.ui.developer@Value type",
+  PIPE_FILTER_VALUE_TYPE: "perc.ui.developer@Literal type",
+  PIPE_FILTER_COLLECTION_VALUES:
+    "perc.ui.developer@Collection values (comma separated)",
   PIPE_MAPPER: "perc.ui.developer@Field mappings",
   PIPE_MAPPER_HINT:
     "perc.ui.developer@Save ordered document to backend mapping rows on this native resource. Test invoke projects HTTP fixture rows through these mappings. An empty row list clears the stage.",

@@ -4981,5 +4981,11 @@
       <tuv xml:lang="en-us"><seg>Transform arguments</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Transform arguments do not match the selected transform. default, prefix, and suffix need one argument; replace needs a search and a replacement argument; other transforms take none.">
       <tuv xml:lang="en-us"><seg>Transform arguments do not match the selected transform. default, prefix, and suffix need one argument; replace needs a search and a replacement argument; other transforms take none.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Value type">
+      <tuv xml:lang="en-us"><seg>Value type</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Literal type">
+      <tuv xml:lang="en-us"><seg>Literal type</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Collection values (comma separated)">
+      <tuv xml:lang="en-us"><seg>Collection values (comma separated)</seg></tuv></tu>
   </body>
 </tmx>

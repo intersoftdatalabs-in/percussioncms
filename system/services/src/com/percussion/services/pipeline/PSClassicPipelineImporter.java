@@ -20,6 +20,12 @@ package com.percussion.services.pipeline;
 import com.percussion.design.objectstore.IPSReplacementValue;
 import com.percussion.design.objectstore.PSApplication;
 import com.percussion.design.objectstore.PSBackEndColumn;
+import com.percussion.design.objectstore.PSCgiVariable;
+import com.percussion.design.objectstore.PSContentItemStatus;
+import com.percussion.design.objectstore.PSCookie;
+import com.percussion.design.objectstore.PSDateLiteral;
+import com.percussion.design.objectstore.PSNumericLiteral;
+import com.percussion.design.objectstore.PSUserContext;
 import com.percussion.design.objectstore.PSBackEndDataTank;
 import com.percussion.design.objectstore.PSBackEndJoin;
 import com.percussion.design.objectstore.PSBackEndTable;
@@ -473,6 +479,7 @@ public final class PSClassicPipelineImporter {
     }
     String kind;
     String text;
+    String valueType = null;
     if (value instanceof PSBackEndColumn col) {
       kind = WhereClauseIr.KIND_COLUMN;
       String alias = col.getTable() != null ? col.getTable().getAlias() : null;
@@ -482,12 +489,57 @@ public final class PSClassicPipelineImporter {
       } else {
         text = column;
       }
-    } else if (value instanceof PSHtmlParameter || value instanceof PSSingleHtmlParameter) {
+    } else if (value instanceof PSUserContext) {
+      // VAL-04: authenticated user attribute (user/name, roles/rolename, ...).
+      kind = WhereClauseIr.KIND_USER_CONTEXT;
+      text = ((PSNamedReplacementValue) value).getName();
+    } else if (value instanceof PSCgiVariable) {
+      // VAL-03: CGI variables surface as HTTP headers in the native runtime;
+      // HTTP_X_QA_TYPE normalizes to the X-QA-Type header name (#8351).
+      kind = WhereClauseIr.KIND_HEADER;
+      text =
+          PSPipelineValueCoercion.normalizeCgiHeaderName(
+              ((PSNamedReplacementValue) value).getName());
+    } else if (value instanceof PSCookie) {
+      kind = WhereClauseIr.KIND_COOKIE;
+      text = ((PSNamedReplacementValue) value).getName();
+    } else if (value instanceof PSContentItemStatus) {
+      // VAL-05: TABLE.COLUMN over CONTENTSTATUS/WORKFLOWAPPS/STATES.
+      kind = WhereClauseIr.KIND_CMS_ITEM_STATUS;
+      text = ((PSNamedReplacementValue) value).getName();
+    } else if (value instanceof PSSingleHtmlParameter) {
       kind = WhereClauseIr.KIND_PARAM;
-      text = value instanceof PSNamedReplacementValue n ? n.getName() : value.getValueText();
+      text = ((PSNamedReplacementValue) value).getName();
+    } else if (value instanceof PSHtmlParameter) {
+      // VAL-08: a multi-valued HTML parameter under IN/NOT IN imports as a COLLECTION source;
+      // scalar comparisons keep the classic PARAM binding.
+      String op = ir.getOperator() != null ? ir.getOperator().trim().toUpperCase(java.util.Locale.ROOT) : "";
+      kind =
+          (!left && (WhereClauseIr.OP_IN.equals(op) || WhereClauseIr.OP_NOT_IN.equals(op)))
+              ? WhereClauseIr.KIND_COLLECTION
+              : WhereClauseIr.KIND_PARAM;
+      text = ((PSNamedReplacementValue) value).getName();
     } else if (value instanceof PSTextLiteral lit) {
       kind = WhereClauseIr.KIND_LITERAL;
       text = lit.getText();
+    } else if (value instanceof PSNumericLiteral numeric) {
+      // Canonical plain value (#8351 agy BLOCK 2): getValueText() applies the classic
+      // DecimalFormat (grouping/pattern), which strict NUMBER coercion would reject.
+      kind = WhereClauseIr.KIND_LITERAL;
+      text =
+          numeric.getNumber() != null
+              ? numeric.getNumber().toPlainString()
+              : value.getValueText();
+      valueType = WhereClauseIr.TYPE_NUMBER;
+    } else if (value instanceof PSDateLiteral dateLiteral) {
+      // Canonical ISO instant (#8351 agy BLOCK 2): getValueText() applies the classic
+      // FastDateFormat (e.g. MM/dd/yyyy), which strict DATE coercion cannot parse.
+      kind = WhereClauseIr.KIND_LITERAL;
+      text =
+          dateLiteral.getDate() != null
+              ? java.time.Instant.ofEpochMilli(dateLiteral.getDate().getTime()).toString()
+              : value.getValueText();
+      valueType = WhereClauseIr.TYPE_DATE;
     } else if (value instanceof PSLiteral) {
       // NumericDate/other literals: display/value text from replacement interface
       kind = WhereClauseIr.KIND_LITERAL;
@@ -496,6 +548,22 @@ public final class PSClassicPipelineImporter {
         && ("HtmlParameter".equals(value.getValueType())
             || "SingleHtmlParameter".equals(value.getValueType()))) {
       kind = WhereClauseIr.KIND_PARAM;
+      text = named.getName();
+    } else if (value instanceof PSNamedReplacementValue named
+        && "UserContext".equals(value.getValueType())) {
+      kind = WhereClauseIr.KIND_USER_CONTEXT;
+      text = named.getName();
+    } else if (value instanceof PSNamedReplacementValue named
+        && "CgiVariable".equals(value.getValueType())) {
+      kind = WhereClauseIr.KIND_HEADER;
+      text = PSPipelineValueCoercion.normalizeCgiHeaderName(named.getName());
+    } else if (value instanceof PSNamedReplacementValue named
+        && "Cookie".equals(value.getValueType())) {
+      kind = WhereClauseIr.KIND_COOKIE;
+      text = named.getName();
+    } else if (value instanceof PSNamedReplacementValue named
+        && "ContentItemStatus".equals(value.getValueType())) {
+      kind = WhereClauseIr.KIND_CMS_ITEM_STATUS;
       text = named.getName();
     } else {
       kind = WhereClauseIr.KIND_OTHER;
@@ -507,6 +575,9 @@ public final class PSClassicPipelineImporter {
     } else {
       ir.setRightKind(kind);
       ir.setRight(text);
+      if (valueType != null) {
+        ir.setValueType(valueType);
+      }
     }
   }
 

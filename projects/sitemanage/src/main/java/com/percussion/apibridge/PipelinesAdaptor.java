@@ -136,6 +136,10 @@ import com.percussion.utils.jdbc.PSConnectionHelper;
 import com.percussion.utils.jdbc.PSConnectionInfo;
 import com.percussion.utils.request.PSRequestInfo;
 import com.percussion.xml.PSXmlDocumentBuilder;
+import com.percussion.server.PSInternalRequest;
+import com.percussion.system.utils.IPSHtmlParameters;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.WebApplicationException;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -157,6 +161,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -173,6 +179,8 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.NamedNodeMap;
+import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -789,6 +797,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     String safeApp = appName.trim();
     String safeResource = resourceName.trim();
     PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
+    populateTrustedContext(req);
     try {
       return runtimeSupplier.get().execute(safeApp, safeResource, req);
     } catch (PSPipelineIrException e) {
@@ -850,6 +859,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     exec.setKeyColumns(req.getKeyColumns());
     exec.setPage(req.getPage());
     exec.setPageSize(req.getPageSize());
+    populateTrustedContext(exec);
     try {
       PipelineExecuteResult result = runtime.execute(doc, resource, exec);
       PipelineTestInvokeResult out = new PipelineTestInvokeResult();
@@ -866,6 +876,201 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
       throw new WebApplicationException(msg, 400);
     }
+  }
+
+  /**
+   * Populate the server-trusted request context (#8351, VAL-03..VAL-05) on an execute request.
+   * The four context maps are <strong>always overwritten</strong> from the authenticated session
+   * and the live servlet request — any client-supplied {@code userContext}/{@code headers}/
+   * {@code cookies}/{@code cmsItemStatus} body fields are discarded, so a caller cannot spoof a
+   * USER_CONTEXT/HEADER/COOKIE/CMS_ITEM_STATUS binding. Failures degrade to empty maps (the
+   * planner/evaluator then apply their missing-value rules); context building never fails execute.
+   * Credential headers ({@code Authorization}, {@code Cookie}, ...) are excluded from headers.
+   */
+  void populateTrustedContext(PipelineExecuteRequest req) {
+    if (req == null) {
+      return;
+    }
+    req.setUserContext(new LinkedHashMap<>());
+    req.setHeaders(new LinkedHashMap<>());
+    req.setCookies(new LinkedHashMap<>());
+    req.setCmsItemStatus(new LinkedHashMap<>());
+    PSRequest psReq = null;
+    try {
+      psReq = PSSecurityFilter.getCurrentRequest();
+    } catch (RuntimeException e) {
+      log.debug("No current PSRequest while building trusted pipeline context: {}", e.getMessage());
+    }
+    // VAL-04: authenticated user context from the user service.
+    try {
+      if (userService != null) {
+        PSCurrentUser current = userService.getCurrentUser();
+        if (current != null) {
+          req.setUserContext(trustedUserContext(current));
+        }
+      }
+    } catch (Exception e) {
+      log.warn("Unable to resolve trusted user context for pipeline execute: {}", e.getMessage());
+    }
+    // VAL-03: headers + cookies from the live servlet request.
+    try {
+      HttpServletRequest servletReq = psReq != null ? psReq.getServletRequest() : null;
+      if (servletReq != null) {
+        req.setHeaders(trustedHeaders(servletReq));
+        req.setCookies(trustedCookies(servletReq));
+      }
+    } catch (RuntimeException e) {
+      log.warn("Unable to resolve trusted header/cookie context: {}", e.getMessage());
+    }
+    // VAL-05: CMS item status for the sys_contentid in scope (servlet param wins, then body params).
+    try {
+      String contentId = psReq != null ? psReq.getParameter(IPSHtmlParameters.SYS_CONTENTID) : null;
+      if (StringUtils.isBlank(contentId) && req.getParams() != null) {
+        Object fromParams = firstParam(req.getParams(), IPSHtmlParameters.SYS_CONTENTID, "contentid");
+        contentId = fromParams != null ? String.valueOf(fromParams) : null;
+      }
+      if (psReq != null && StringUtils.isNotBlank(contentId)) {
+        req.setCmsItemStatus(trustedCmsItemStatus(psReq, contentId.trim()));
+      }
+    } catch (RuntimeException e) {
+      log.warn("Unable to resolve trusted CMS item status context: {}", e.getMessage());
+    }
+  }
+
+  /** Pure user-context projection (unit-testable): canonical keys plus classic {@code user/name} aliases. */
+  static Map<String, Object> trustedUserContext(PSCurrentUser current) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    if (current == null) {
+      return out;
+    }
+    List<String> roles =
+        current.getRoles() != null ? new ArrayList<>(current.getRoles()) : new ArrayList<>();
+    out.put("name", current.getName());
+    out.put("user/name", current.getName());
+    out.put("email", current.getEmail());
+    out.put("roles", roles);
+    out.put("roles/rolename", roles);
+    out.put("admin", current.isAdminUser());
+    out.put("designer", current.isDesignerUser());
+    out.put("accessibility", current.isAccessibilityUser());
+    out.put("currentCommunity", current.getCurrentCommunity());
+    out.put(
+        "communities",
+        current.getCommunities() != null
+            ? new ArrayList<>(current.getCommunities())
+            : new ArrayList<>());
+    out.put(
+        "providerType",
+        current.getProviderType() != null ? String.valueOf(current.getProviderType()) : null);
+    out.values().removeIf(java.util.Objects::isNull);
+    return out;
+  }
+
+  /** Headers minus credential-bearing ones; first value per name (servlet {@code getHeader}). */
+  static Map<String, Object> trustedHeaders(HttpServletRequest servletReq) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    Enumeration<String> names = servletReq.getHeaderNames();
+    if (names == null) {
+      return out;
+    }
+    while (names.hasMoreElements()) {
+      String name = names.nextElement();
+      if (name == null) {
+        continue;
+      }
+      String lower = name.toLowerCase(Locale.ROOT);
+      if (lower.equals("authorization")
+          || lower.equals("cookie")
+          || lower.equals("set-cookie")
+          || lower.equals("proxy-authorization")) {
+        continue;
+      }
+      String value = servletReq.getHeader(name);
+      if (value != null) {
+        out.put(name, value);
+      }
+    }
+    return out;
+  }
+
+  static Map<String, Object> trustedCookies(HttpServletRequest servletReq) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    Cookie[] cookies = servletReq.getCookies();
+    if (cookies != null) {
+      for (Cookie cookie : cookies) {
+        if (cookie != null && cookie.getName() != null) {
+          out.put(cookie.getName(), cookie.getValue());
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * CMS item status via the classic {@code sys_psxObjectSupport/getContentItemStatus} internal
+   * request (same lookup {@code PSContentItemStatusExtractor} performs), flattened to {@code
+   * TABLE.COLUMN} keys. Any failure yields an empty map.
+   */
+  static Map<String, Object> trustedCmsItemStatus(PSRequest psReq, String contentId) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    try {
+      Document cached = psReq.getContentItemStatus(contentId);
+      Document doc = cached;
+      if (doc == null) {
+        Map<String, Object> params = new HashMap<>();
+        params.put(IPSHtmlParameters.SYS_CONTENTID, contentId);
+        PSInternalRequest internal =
+            PSServer.getInternalRequest(
+                "sys_psxObjectSupport/getContentItemStatus", psReq, params, false);
+        if (internal != null) {
+          doc = internal.getResultDoc();
+          if (doc != null) {
+            psReq.setContentItemStatus(contentId, doc);
+          }
+        }
+      }
+      if (doc != null) {
+        out.putAll(cmsItemStatusFromDocument(doc));
+      }
+    } catch (Exception e) {
+      log.warn("Unable to load CMS item status for pipeline context: {}", e.getMessage());
+    }
+    return out;
+  }
+
+  /** Flatten a {@code sys_ContentItemStatus} document (table elements with column attributes). */
+  static Map<String, Object> cmsItemStatusFromDocument(Document doc) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    if (doc == null || doc.getDocumentElement() == null) {
+      return out;
+    }
+    NodeList tables = doc.getDocumentElement().getChildNodes();
+    for (int i = 0; i < tables.getLength(); i++) {
+      if (!(tables.item(i) instanceof Element tableElem)) {
+        continue;
+      }
+      String table = tableElem.getTagName().toUpperCase(Locale.ROOT);
+      NamedNodeMap attrs = tableElem.getAttributes();
+      for (int a = 0; a < attrs.getLength(); a++) {
+        org.w3c.dom.Attr attr = (org.w3c.dom.Attr) attrs.item(a);
+        out.put(table + "." + attr.getName().toUpperCase(Locale.ROOT), attr.getValue());
+      }
+    }
+    return out;
+  }
+
+  private static Object firstParam(Map<String, Object> params, String... names) {
+    for (String name : names) {
+      if (params.containsKey(name) && params.get(name) != null) {
+        return params.get(name);
+      }
+      for (Map.Entry<String, Object> e : params.entrySet()) {
+        if (e.getKey() != null && e.getKey().equalsIgnoreCase(name) && e.getValue() != null) {
+          return e.getValue();
+        }
+      }
+    }
+    return null;
   }
 
   /**
@@ -3520,6 +3725,8 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     node.setOperator(dto.getOperator());
     node.setRightKind(dto.getRightKind());
     node.setRight(dto.getRight());
+    node.setRightValues(dto.getRightValues());
+    node.setValueType(dto.getValueType());
     node.setOmitWhenNull(Boolean.TRUE.equals(dto.getOmitWhenNull()));
     List<FilterGroupIr> children = new ArrayList<>();
     if (dto.getChildren() != null) {
@@ -3545,6 +3752,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     dto.setOperator(node.getOperator());
     dto.setRightKind(node.getRightKind());
     dto.setRight(node.getRight());
+    if (node.getRightValues() != null && !node.getRightValues().isEmpty()) {
+      dto.setRightValues(node.getRightValues());
+    }
+    dto.setValueType(node.getValueType());
     dto.setOmitWhenNull(node.isOmitWhenNull());
     if (node.getChildren() != null && !node.getChildren().isEmpty()) {
       List<PipelineFilterGroup> children = new ArrayList<>();
