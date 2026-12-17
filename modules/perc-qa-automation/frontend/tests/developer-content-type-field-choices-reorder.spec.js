@@ -156,13 +156,14 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-choices"]')).toBeVisible({
-    timeout: 30_000,
-  });
   if (await detailError.isVisible()) {
     throw new Error(`Content type detail error: ${(await detailError.innerText()).trim()}`);
   }
+  // Field choices live on the Field config tab (hidden until selected).
   await page.locator('[data-testid="developer-ct-tab-field-config"]').click();
+  await expect(page.locator('[data-testid="developer-ct-choices"]')).toBeVisible({
+    timeout: 30_000,
+  });
   return detail;
 }
 
@@ -520,24 +521,22 @@ test.describe("Developer content type field choice add/reorder (CD-07 / #5706)",
     } finally {
       await page.unroute("**/services/contenttypes/**/fields/**/controlProperties");
       // The intercepted PUT never reached the server, so the real lock is
-      // still ours: release it, then restore the original catalog.
-      if (await unlockBtn.isEnabled()) {
-        await unlockBtn.click();
-        await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
-      }
-      await lockBtn.click();
-      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
-      const restore = await putControlPropertiesViaRest(
-        page,
-        typeName,
-        fieldName,
-        original.properties,
-        restoreChoices,
-      );
-      expect(restore.status, `restore PUT ${String(restore.text).slice(0, 400)}`).toBe(200);
-      if (await unlockBtn.isEnabled()) {
-        await unlockBtn.click();
-        await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
+      // still ours, but the UI dropped into a 409 conflict state (#8000).
+      // Re-acquire via REST for the restore PUT regardless of UI state.
+      const lockBase = `${BASE_URL}/Rhythmyx/services/contenttypes/${encodeURIComponent(typeName)}`;
+      await page.request.post(`${lockBase}/unlock`).catch(() => undefined);
+      await page.request.post(`${lockBase}/lock`).catch(() => undefined);
+      try {
+        const restore = await putControlPropertiesViaRest(
+          page,
+          typeName,
+          fieldName,
+          original.properties,
+          restoreChoices,
+        );
+        expect(restore.status, `restore PUT ${String(restore.text).slice(0, 400)}`).toBe(200);
+      } finally {
+        await page.request.post(`${lockBase}/unlock`).catch(() => undefined);
       }
     }
 

@@ -13,7 +13,7 @@ paths-ignore:
   - "**/.codeql-results/**"
   - "**/docker/dev-data/**"
   - "**/docker/logs/**"
-  # Legacy intermediate JS/CSS concatenations (shared-common*, shared-finder).
+  # Legacy intermediate JS/CSS concatenations (shared-common*).
   # These are build outputs of build-legacy-bundles.js (source under
   # WebUI/src/main/webapp/cm/{jslib,plugins,widgets,services,...} plus npm
   # libs). They are gitignored and only written to
@@ -24,7 +24,6 @@ paths-ignore:
   # docs/ai-generated/tasks/gh-codeql-alerts/codeql-pr-playbook.md.
   - "WebUI/src/main/webapp/cm/shared-common.js"
   - "WebUI/src/main/webapp/cm/shared-common-minuet.js"
-  - "WebUI/src/main/webapp/cm/shared-finder.js"
   - "WebUI/src/main/webapp/cm/shared-common.css"
   - "WebUI/src/main/webapp/cm/shared-common-minuet.css"
   # --- Vendored / packaging / test-fixture trees (US2 obsolete scan hygiene) ---

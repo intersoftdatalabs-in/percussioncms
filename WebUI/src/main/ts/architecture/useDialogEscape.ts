@@ -131,23 +131,45 @@ function createEscapeHandler(
   };
 }
 
-/** Close on Escape while open and not busy. */
+/** Latest-busy mirror for the Escape listener (#8420). */
+function useLatestBusy(busy: boolean): { current: boolean } {
+  const ref = useRef(busy);
+  // Updated during render (like useLatest for the callback) so the
+  // handler never reads a stale busy closure.
+  ref.current = busy;
+  return ref;
+}
+
+/**
+ * Close on Escape while open and not busy.
+ *
+ * <p>The listener registers in a layout effect and stays subscribed
+ * while open; busy is read from a ref updated during render. The
+ * previous passive-effect version captured {@code busy} in its closure
+ * and tore down / re-registered the listener when busy flipped, which
+ * left a window after the committing render (e.g. BulkWorkflow reaching
+ * its report step, busy true -&gt; false) where the still-registered
+ * handler ignored Escape as busy and the replacement listener had not
+ * flushed yet — an Escape pressed in that window was swallowed
+ * (#8420 full-suite flake, BulkWorkflowTransitionDialog).</p>
+ */
 function useEscapeKey(
   open: boolean,
   busy: boolean,
   fireRef: { current: () => void },
 ): void {
-  useEffect(() => {
+  const busyRef = useLatestBusy(busy);
+  useLayoutEffect(() => {
     if (!open) {
       return;
     }
     const onKey = createEscapeHandler(
-      () => busy,
+      () => busyRef.current,
       () => fireRef.current(),
     );
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, busy, fireRef]);
+  }, [open, busyRef, fireRef]);
 }
 
 /**

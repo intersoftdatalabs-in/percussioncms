@@ -38,7 +38,6 @@ const DELIVERY_COMMON_JS_DIR = path.join(
 const REQUIRED_INTERMEDIATE_BUNDLES = [
   "shared-common.js",
   "shared-common-minuet.js",
-  "shared-finder.js",
   "shared-common.css",
   "shared-common-minuet.css",
 ];
@@ -661,8 +660,8 @@ const STANDALONE_NPM_COPIES = [
     required: true,
   },
   // Tree widgets from npm (issue #5662). Dest paths are the stable
-  // classic-UI jslib URLs (finder_js.jsp direct loads + shared-finder
-  // bundle keep referencing them unchanged); sources are the
+  // classic-UI jslib URLs (the shared-finder bundle retired in #8394);
+  // sources are the
   // Dependabot-tracked npm dist files, including the win8 skin images the
   // css resolves relatively. The vendored copies were deleted, so every
   // entry is required.
@@ -849,7 +848,7 @@ const STANDALONE_NPM_COPIES = [
     required: true,
   },
   // printThis from npm (issue #7178). Dest path is the stable classic-UI
-  // jslib URL (perc_admin.packed.js keeps bundling it unchanged); source
+  // jslib URL (page packs such as perc_admin retired in #8394); source
   // is the Dependabot-tracked `print-this` 2.0.0 (jasonday lineage, MIT)
   // dist file. The vendored copy was deleted, so the entry is required.
   {
@@ -927,9 +926,9 @@ function main() {
     // Phase 0: Copy standalone npm libraries into generated-webui only (not src/)
     syncStandaloneNpmLibraries();
 
-    // Phase 1: Build intermediate common bundles (shared-common.js, shared-finder.js, etc.)
+    // Phase 1: Build intermediate common bundles (shared-common.js, etc.)
     // Fail hard on missing sources — these are the only packaging inputs for
-    // shared-common* / shared-finder (no longer checked into git).
+    // shared-common* (no longer checked into git).
     buildBundlesFromConfig("common-bundles.json", 1, { failOnMissing: true });
     buildBundlesFromConfig("common-minuet-bundles.json", 1, {
       failOnMissing: true,

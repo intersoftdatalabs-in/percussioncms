@@ -53,7 +53,7 @@ describe("publish nav rewire (US8) — SPA cutover", () => {
 });
 
 describe("Minuet pack retirement (US8 / B3)", () => {
-  it("static-bundles perc_publish pack does not list deleted Minuet exclusive views", () => {
+  it("static-bundles retires the perc_publish pack and its Minuet views (#8394)", () => {
     const packPath = resolve(
       __dirname,
       "../../../main/resources/minify/static-bundles.json",
@@ -61,11 +61,24 @@ describe("Minuet pack retirement (US8 / B3)", () => {
     const json = JSON.parse(readFileSync(packPath, "utf8")) as {
       bundles?: Array<{ name?: string; files?: string[] }>;
     };
-    const pack = (json.bundles ?? []).find(
-      (b) => b.name === "jslibMin/perc_publish.packed.js",
-    );
-    expect(pack).toBeDefined();
-    const files = pack?.files ?? [];
+    const bundles = json.bundles ?? [];
+    const names = bundles.map((b) => b.name ?? "");
+    // Legacy page packs (perc_dashboard/perc_webmgt/perc_publish/perc_users/
+    // perc_editTemplate/perc_admin) retired with the #8074 bridge JSPs.
+    for (const retired of [
+      "perc_dashboard",
+      "perc_webmgt",
+      "perc_publish",
+      "perc_users",
+      "perc_editTemplate",
+      "perc_admin",
+    ]) {
+      expect(
+        names.some((n) => n.includes(retired)),
+        `${retired} pack still configured`,
+      ).toBe(false);
+    }
+    const files = bundles.flatMap((b) => b.files ?? []);
     for (const banned of [
       "views/PercPublishMinuetView.js",
       "views/PercPublishStatusMinuetView.js",
@@ -73,7 +86,5 @@ describe("Minuet pack retirement (US8 / B3)", () => {
     ]) {
       expect(files).not.toContain(banned);
     }
-    // Shared publisher service retained for item publish-now
-    expect(files.some((f) => f.includes("PercPublisherService"))).toBe(true);
   });
 });

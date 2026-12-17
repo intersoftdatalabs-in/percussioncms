@@ -18,8 +18,8 @@
 /**
  * Regression tests for the legacy intermediate bundle builder.
  *
- * shared-common.js / shared-common-minuet.js / shared-finder.js (and CSS
- * siblings) are generated into target/generated-webui/cm/ and must not be
+ * shared-common.js / shared-common-minuet.js (and CSS siblings) are
+ * generated into target/generated-webui/cm/ and must not be
  * checked into src/main/webapp/cm/. These tests pin:
  *
  *   1. The source root is webapp/cm (so plugins/, jslib/, services/ resolve).
@@ -120,7 +120,7 @@ describe("legacy intermediate bundle builder", () => {
     expect(missing, missing.join("\n")).toEqual([]);
   });
 
-  it("builds non-trivial shared-common* / shared-finder intermediates", () => {
+  it("builds non-trivial shared-common* intermediates", () => {
     // Integration-style: exercises real resolvePath + concatenation. Writes under
     // target/generated-webui/cm (OUTPUT_DIR), which is gitignored. Requires npm
     // packages for jquery/etc. when WAR_DIR maps to npm; skips if node_modules absent.
@@ -1854,7 +1854,6 @@ describe("DataTables dead styling removal + keep-vendored (issue #6002)", () => 
       "widgets/PercDataTableWrong/PercDataTable.js",
       "widgets/PercActionDataTable/PercActionDataTable.js",
       "widgets/PercPageDataTable/PercPageDataTable.js",
-      "widgets/PercFinderListView/PercFinderListView.js",
       "views/PercRegionCSSHandler.js",
       "views/PercEditRegionPropertiesDialog.js",
       "views/PercPubReports.js",
@@ -2355,9 +2354,9 @@ describe("classic-UI blockUI + cookie from npm (issue #7177)", () => {
  * copies are deleted from all three trees. print-this 2.0.0 (jasonday
  * lineage, MIT — the deleted copy carried no license banner) is served from
  * the Dependabot-tracked npm dist at the same stable jslib URL
- * (STANDALONE_NPM_COPIES + NPM_LIBRARY_MAPPINGS), still bundled into
- * perc_admin.packed.js, which the PercSiteSummaryDialog zero-options
- * `$content.printThis()` call rides. Tooltips/autocompletes move to the
+ * (STANDALONE_NPM_COPIES + NPM_LIBRARY_MAPPINGS). The perc_admin page pack
+ * that bundled it retired in #8394; the PercSiteSummaryDialog zero-options
+ * `$content.printThis()` call rides the stable URL. Tooltips/autocompletes move to the
  * already-npm-tracked jQuery UI 1.14 dist (call sites ported to the widget
  * API — pinned behaviorally in bassistanceRetirement.test.js); metadata's
  * last live call was a no-op temp-object write, text-overflow folded into
@@ -2367,9 +2366,9 @@ describe("classic-UI blockUI + cookie from npm (issue #7177)", () => {
  *   1. The print-this npm mapping + required standalone copy.
  *   2. Served bytes identical to the npm 2.0.0 dist with the jasonday MIT
  *      banner; vendored copies gone from all three trees.
- *   3. The stable print-this URL still referenced from the perc_admin
- *      bundle config; the tag-list editor declares jquery-ui.min.js while
- *      the per-URL autocomplete descriptors are gone (404 by design).
+ *   3. The retired perc_admin pack no longer references print-this (#8394);
+ *      the tag-list editor declares jquery-ui.min.js while the per-URL
+ *      autocomplete descriptors are gone (404 by design).
  *   4. The retired paths (tooltip/metadata/text-overflow/caret plus the
  *      autocomplete pair) have no mapping, no standalone copy, no bundle
  *      line, and no vendored file in any tree.
@@ -2458,16 +2457,24 @@ describe("classic-UI print-this from npm, bassistance retirement (issue #7178)",
     expect(fs.existsSync(resolved), resolved).toBe(true);
   });
 
-  it("keeps the stable print-this URL referenced from the pack + jQUI on the tag control", () => {
+  it("drops retired pack print-this references and keeps jQUI on the tag control (#8394)", () => {
     const config = JSON.parse(
       fs.readFileSync(
         path.join(BUNDLE_CONFIG_DIR, "static-bundles.json"),
         "utf8",
       ),
     );
-    expect(JSON.stringify(config)).toContain(
-      "jslib/profiles/3x/jquery/plugins/jquery-perc-retiredjs/jquery.print-this.js",
-    );
+    expect(JSON.stringify(config)).not.toContain("perc_admin.packed");
+    expect(JSON.stringify(config)).not.toContain("print-this");
+    // print-this stays served from the stable jslib URL via the standalone
+    // npm copy + mapping pinned above.
+    expect(
+      STANDALONE_NPM_COPIES.some(
+        (e) =>
+          e.dest ===
+          "jslib/profiles/3x/jquery/plugins/jquery-perc-retiredjs/jquery.print-this.js",
+      ),
+    ).toBe(true);
     // The tag-list editor runs its autocomplete from the jQuery UI bundle:
     // no per-URL autocomplete descriptors remain, jquery-ui.min.js is
     // declared instead.
@@ -2793,8 +2800,8 @@ describe("jQuery BBQ retirement, first-party deparam shim (issue #5663)", () => 
  * Classic-UI tree widgets from npm (issue #5662).
  *
  * The vendored cm/jslib copies (FancyTree 2.38.3 + dead DynaTree 1.1.0) were
- * deleted. Classic finder pages keep loading the stable jslib URLs
- * (finder_js.jsp direct loads + shared-finder bundle), served from the
+ * deleted. Classic pages keep loading the stable jslib URLs (the
+ * shared-finder bundle retired in #8394), served from the
  * Dependabot-tracked npm jquery.fancytree dist files via
  * syncStandaloneNpmLibraries and NPM_LIBRARY_MAPPINGS. DynaTree is retired
  * outright: no app code invoked it (only dead CSS selectors and the script

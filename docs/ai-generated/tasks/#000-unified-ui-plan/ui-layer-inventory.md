@@ -258,20 +258,30 @@ callers; bookmarks 301 to SPA Admin). With #8175, #8176, and #8344 landed,
 **Module**: `WebUI/`
 **Technology**: JSP + jQuery 3.6 + jQuery UI + Backbone + custom plugins
 
-**Main entry**: `WebUI/war/app/index.jsp` → dispatches via `?view=` parameter
+**Main entry**: `WebUI/src/main/webapp/cm/app/index.jsp` + `spa.jsp?entry=…`
+(SPA redirect dispatcher; the legacy `?view=` JSP hosts are retired — #8074,
+#8344, #8226).
 
 |      View       |          JSP           |                     Feature                     |
 |-----------------|------------------------|-------------------------------------------------|
-| `dash`          | `dashboard.jsp`        | Dashboard (now React)                           |
-| `home`          | `home.jsp`             | Content browser/finder (miller columns)         |
-| `editor`        | `webmgt.jsp`           | Page/content editor                             |
-| `design`        | `admin.jsp`            | Design/admin view                               |
-| `arch`          | `siteArchitecture.jsp` | Site architecture/navigation                    |
-| `publish`       | `publish.jsp`          | Publishing status/logs (Bootstrap + Handlebars) |
-| `workflow`      | `adminWorkflow.jsp`    | Workflow administration                         |
-| `editTemplate`  | `editTemplate.jsp`     | Template editor                                 |
-| `editAsset`     | `editAsset.jsp`        | Asset editor                                    |
-| `widgetbuilder` | `widgetBuilder.jsp`    | Widget builder (Backbone + Backgrid)            |
+| `dash`          | `dashboard.jsp`        | Retired (#8074) — SPA Home (`entry=home`)       |
+| `home`          | `home.jsp`             | Retired — SPA Explorer                          |
+| `editor`        | `webmgt.jsp`           | Retired (#8074) — SPA Editor (`entry=editor`)   |
+| `design`        | `admin.jsp`            | Retired (#8074) — SPA Design (`entry=design`)   |
+| `arch`          | `siteArchitecture.jsp` | Retired — SPA Architecture                      |
+| `publish`       | `publish.jsp`          | Retired (#8074) — SPA Publish (`entry=publish`) |
+| `workflow`      | `adminWorkflow.jsp`    | Retired — SPA Workflow                          |
+| `editTemplate`  | `editTemplate.jsp`     | Retired (#8074) — SPA Design (`entry=design`)   |
+| `editAsset`     | `editAsset.jsp`        | Retired (#3473) — SPA Editor (`entry=editor`)   |
+| `widgetbuilder` | `widgetBuilder.jsp`    | Retired                                         |
+
+**Dead classic Finder assets (#8394, child of #4530)**: `perc_finder.js`,
+`perc_finder_buttons.js`, `perc_finder_root_display.js`, `PercFinderView.js`,
+`PercFinderListView/`, the `shared-finder.js` intermediate bundle, and the six
+retired `static-bundles.json` page packs (`perc_dashboard`, `perc_webmgt`,
+`perc_publish`, `perc_users`, `perc_editTemplate`, `perc_admin`) are deleted;
+`importTemplate.jsp` remains as the classic `common_js.jsp` test host without
+the dead `perc_admin.packed.min.css` include.
 
 **Service layer**: 31 JS service files in `WebUI/war/services/` — REST/JSON calls
 **Controllers**: 11 JS files in `WebUI/war/controllers/`

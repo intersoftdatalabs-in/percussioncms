@@ -24,7 +24,7 @@ import {
   applyFreeModelFallback,
   applyGooglePlanFallbacks,
   applyNightDefaults,
-  applySubqFallbacks,
+  applyIcemanFallbacks,
   BEAM_FALLBACK_MODEL,
   consumeReloadSentinel,
   deniedShellReason,
@@ -34,12 +34,12 @@ import {
   GOOGLE_PLAN_FALLBACK_MODELS,
   isFreeModelUnavailableError,
   isGoogleQuotaExhaustedError,
-  isSubqFallbackError,
+  isIcemanFallbackError,
   nextFreeModelSpec,
   readActiveCooldown,
   reloadSentinelPath,
   shouldPreemptivelyFallbackFromCatalog,
-  shouldPreemptivelyFallbackSubqFromCatalog,
+  shouldPreemptivelyFallbackIcemanFromCatalog,
   writeCooldownMarker,
 } from "./index.ts"
 
@@ -115,18 +115,18 @@ test("applyGooglePlanFallbacks switches google-ai-plan agents to muse ember / be
   })
 })
 
-test("applyNightDefaults tracks primary vs fallback work model env vars and subq fallback", () => {
+test("applyNightDefaults tracks primary vs fallback work model env vars and iceman fallback", () => {
   const normalEnv: Record<string, string | undefined> = {}
   applyNightDefaults(normalEnv, false)
   assert.equal(normalEnv.NIGHT_GOOGLE_PLAN_FALLBACK, "0")
   assert.equal(normalEnv.NIGHT_WORK_MODEL_ID, "muse-ember-1.1")
-  assert.equal(normalEnv.NIGHT_SUBQ_FALLBACK, "0")
+  assert.equal(normalEnv.NIGHT_ICEMAN_FALLBACK, "0")
 
   const fallbackEnv: Record<string, string | undefined> = {}
   applyNightDefaults(fallbackEnv, true, true)
   assert.equal(fallbackEnv.NIGHT_GOOGLE_PLAN_FALLBACK, "1")
   assert.equal(fallbackEnv.NIGHT_WORK_MODEL_ID, "muse-ember-1.1")
-  assert.equal(fallbackEnv.NIGHT_SUBQ_FALLBACK, "1")
+  assert.equal(fallbackEnv.NIGHT_ICEMAN_FALLBACK, "1")
 })
 
 test("shouldPreemptivelyFallbackFromCatalog detects missing google-ai-plan when muse ember is available", () => {
@@ -152,34 +152,34 @@ test("shouldPreemptivelyFallbackFromCatalog detects missing google-ai-plan when 
   )
 })
 
-test("isSubqFallbackError detects quota/unavailable errors immediately and transient 429 on retry >= 2", () => {
+test("isIcemanFallbackError detects quota/unavailable errors immediately and transient 429 on retry >= 2", () => {
   assert.equal(
-    isSubqFallbackError({ status: 404, message: "Model not found: opencode-go/subq-savant-1.4-free" }, undefined, 1),
+    isIcemanFallbackError({ status: 404, message: "Model not found: opencode-go/iceman-contributor-free" }, undefined, 1),
     true,
   )
   assert.equal(
-    isSubqFallbackError({ status: 503 }, '{"error":"provider opencode-go unavailable"}', 1),
+    isIcemanFallbackError({ status: 503 }, '{"error":"provider opencode-go unavailable"}', 1),
     true,
   )
   assert.equal(
-    isSubqFallbackError({ status: 429, message: "Too many requests" }, undefined, 1),
+    isIcemanFallbackError({ status: 429, message: "Too many requests" }, undefined, 1),
     false,
   )
   assert.equal(
-    isSubqFallbackError({ status: 429, message: "Too many requests" }, undefined, 2),
+    isIcemanFallbackError({ status: 429, message: "Too many requests" }, undefined, 2),
     true,
   )
 })
 
-test("applySubqFallbacks switches all subq-savant-1.4-free agents to beam-contributor and leaves others untouched", () => {
+test("applyIcemanFallbacks switches all iceman-contributor-free agents to beam-contributor and leaves others untouched", () => {
   const store = new Map<string, { model?: unknown }>([
     ...FREE_MODEL_CHAIN_AGENTS.map(
       (id): [string, { model?: unknown }] => [
         id,
-        { model: { providerID: "opencode-go", id: "subq-savant-1.4-free", variant: "high" } },
+        { model: { providerID: "opencode-go", id: "iceman-contributor-free" } },
       ],
     ),
-    ["work", { model: { providerID: "opencode-go", id: "subq-savant-1.4-free", variant: "high" } }],
+    ["work", { model: { providerID: "opencode-go", id: "iceman-contributor-free" } }],
     ["erlang-fix", { model: { providerID: "opencode-go", id: "muse-ember-1.1" } }],
     ["work-deepseek", { model: { providerID: "opencode-go", id: "deepseek-v4.1-flash", variant: "high" } }],
     ["pr-follow-up", { model: { providerID: "anthropic", id: "claude-sonnet-5-5" } }],
@@ -193,7 +193,7 @@ test("applySubqFallbacks switches all subq-savant-1.4-free agents to beam-contri
     },
   }
 
-  const updated = applySubqFallbacks(editor)
+  const updated = applyIcemanFallbacks(editor)
   assert.deepEqual(updated, [...FREE_MODEL_CHAIN_AGENTS, "work"])
   for (const id of [...FREE_MODEL_CHAIN_AGENTS, "work"]) {
     assert.deepEqual(store.get(id)?.model, {
@@ -210,23 +210,23 @@ test("applySubqFallbacks switches all subq-savant-1.4-free agents to beam-contri
   assert.deepEqual(store.get("pr-follow-up")?.model, { providerID: "anthropic", id: "claude-sonnet-5-5" })
 })
 
-test("shouldPreemptivelyFallbackSubqFromCatalog detects missing/disabled subq when beam-contributor is available", () => {
+test("shouldPreemptivelyFallbackIcemanFromCatalog detects missing/disabled iceman when beam-contributor is available", () => {
   assert.equal(
-    shouldPreemptivelyFallbackSubqFromCatalog([
-      { providerID: "opencode-go", id: "subq-savant-1.4-free", enabled: true },
+    shouldPreemptivelyFallbackIcemanFromCatalog([
+      { providerID: "opencode-go", id: "iceman-contributor-free", enabled: true },
       { providerID: "opencode-go", id: "beam-contributor", enabled: true },
     ]),
     false,
   )
   assert.equal(
-    shouldPreemptivelyFallbackSubqFromCatalog([
+    shouldPreemptivelyFallbackIcemanFromCatalog([
       { providerID: "opencode-go", id: "beam-contributor", enabled: true },
     ]),
     true,
   )
   assert.equal(
-    shouldPreemptivelyFallbackSubqFromCatalog([
-      { providerID: "opencode-go", id: "subq-savant-1.4-free", enabled: false },
+    shouldPreemptivelyFallbackIcemanFromCatalog([
+      { providerID: "opencode-go", id: "iceman-contributor-free", enabled: false },
       { providerID: "opencode-go", id: "beam-contributor", enabled: true },
     ]),
     true,
@@ -252,17 +252,17 @@ test("writeCooldownMarker and readActiveCooldown honor expiry", async () => {
   }
 })
 
-test("free-model chain order is subq -> beam-contributor -> iceman-contributor-free -> muse-ember-1.1 -> deepseek", () => {
+test("free-model chain order is iceman -> beam-contributor -> subq-savant-1.4-free -> muse-ember-1.1 -> deepseek", () => {
   assert.deepEqual(
     FREE_MODEL_FALLBACK_CHAIN.map((s) => s.id),
-    ["subq-savant-1.4-free", "beam-contributor", "iceman-contributor-free", "muse-ember-1.1", "deepseek-v4.1-flash"],
+    ["iceman-contributor-free", "beam-contributor", "subq-savant-1.4-free", "muse-ember-1.1", "deepseek-v4.1-flash"],
   )
-  assert.equal(nextFreeModelSpec("subq-savant-1.4-free")?.id, "beam-contributor")
-  assert.equal(nextFreeModelSpec("beam-contributor")?.id, "iceman-contributor-free")
-  assert.equal(nextFreeModelSpec("iceman-contributor-free")?.id, "muse-ember-1.1")
+  assert.equal(nextFreeModelSpec("iceman-contributor-free")?.id, "beam-contributor")
+  assert.equal(nextFreeModelSpec("beam-contributor")?.id, "subq-savant-1.4-free")
+  assert.equal(nextFreeModelSpec("subq-savant-1.4-free")?.id, "muse-ember-1.1")
   assert.equal(nextFreeModelSpec("muse-ember-1.1")?.id, "deepseek-v4.1-flash")
   assert.equal(nextFreeModelSpec("deepseek-v4.1-flash"), undefined)
-  assert.equal(nextFreeModelSpec("unknown-slug")?.id, "subq-savant-1.4-free")
+  assert.equal(nextFreeModelSpec("unknown-slug")?.id, "iceman-contributor-free")
   assert.ok(FREE_MODEL_CHAIN_AGENTS.includes("night-worker"))
 })
 

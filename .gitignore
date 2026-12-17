@@ -207,7 +207,6 @@ WebUI/war/shared-common.js.map
 WebUI/war/shared-common.css
 WebUI/war/shared-common-minuet.js
 WebUI/war/shared-common-minuet.css
-WebUI/war/shared-finder.js
 WebUI/src/main/webapp/cm/modern/
 WebUI/src/main/webapp/cm/jslibMin/
 WebUI/src/main/webapp/cm/cssMin/
@@ -220,7 +219,6 @@ WebUI/src/main/webapp/cm/shared-common.js.map
 WebUI/src/main/webapp/cm/shared-common.css
 WebUI/src/main/webapp/cm/shared-common-minuet.js
 WebUI/src/main/webapp/cm/shared-common-minuet.css
-WebUI/src/main/webapp/cm/shared-finder.js
 # Standalone npm jquery mins (build:legacy → target/generated-webui/cm/...).
 # Never commit under source trees — issue #1510 integrity seal + vendor drift.
 WebUI/src/main/webapp/cm/jslib/profiles/3x/jquery/jquery.min.js

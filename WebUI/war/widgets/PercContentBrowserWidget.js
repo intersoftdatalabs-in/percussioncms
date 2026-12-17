@@ -22,8 +22,6 @@
  * Date: 02/05/2010
  * 
  * Creates the top-level Save As dialog.
- * 
- * See test_PercAssetBrowserWidget.jsp for all dependent files.
  */
 (function($)
 {

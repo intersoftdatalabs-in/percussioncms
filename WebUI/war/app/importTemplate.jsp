@@ -31,7 +31,6 @@
     <head>
         <title>Import Template</title>
         <link rel="stylesheet" type="text/css" href="/cm/app/js/legacy/profiles/3x/libraries/fontawesome/css/all.css"/>
-            <link rel="stylesheet" type="text/css" href="../cssMin/perc_admin.packed.min.css" />
             <link rel="stylesheet" type="text/css" href="../css/layout.css" />
             <link rel="stylesheet" type="text/css" href="../css/styles.css" />
         <script src="/Rhythmyx/tmx/tmx.jsp?mode=js&amp;prefix=perc.ui.&amp;sys_lang=<%=locale%>"></script>

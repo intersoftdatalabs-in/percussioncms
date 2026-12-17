@@ -136,19 +136,19 @@ PRIMARY_WORK_MODEL_ID = "muse-ember-1.1"
 FALLBACK_WORK_MODEL_ID = "muse-ember-1.1"
 DEEPSEEK_WORK_MODEL_ID = "deepseek-v4.1-flash"
 MUSE_EMBER_MODEL_ID = "muse-ember-1.1"
-SUBQ_MODEL_ID = "subq-savant-1.4-free"
+ICEMAN_MODEL_ID = "iceman-contributor-free"
 BEAM_FALLBACK_MODEL_ID = "beam-contributor"
-ICEMAN_FALLBACK_MODEL_ID = "iceman-contributor-free"
+SUBQ_FALLBACK_MODEL_ID = "subq-savant-1.4-free"
 QUOTA_MARKER_FILENAME = "google-ai-plan-quota.json"
-SUBQ_QUOTA_MARKER_FILENAME = "subq-savant-quota.json"
+ICEMAN_QUOTA_MARKER_FILENAME = "iceman-contributor-quota.json"
 
 # Free-model fallback chain for opencode-go review/orchestration agents.
 # Mirrors `.opencode/plugins/night/index.ts` (`FREE_MODEL_FALLBACK_CHAIN`).
-# Order: SubQ Savant -> Beam Contributor -> Iceman Contributor -> Muse Ember -> DeepSeek.
+# Order: Iceman Contributor -> Beam Contributor -> SubQ Savant -> Muse Ember -> DeepSeek.
 FREE_MODEL_CHAIN_IDS: list[str] = [
-    SUBQ_MODEL_ID,
+    ICEMAN_MODEL_ID,
     BEAM_FALLBACK_MODEL_ID,
-    ICEMAN_FALLBACK_MODEL_ID,
+    SUBQ_FALLBACK_MODEL_ID,
     MUSE_EMBER_MODEL_ID,
     DEEPSEEK_WORK_MODEL_ID,
 ]
@@ -188,7 +188,7 @@ def next_free_model(current_id: str, env: Optional[dict] = None) -> Optional[str
 def free_model_config_override(model_id: str) -> dict[str, dict[str, dict[str, str]]]:
     """OPENCODE_CONFIG_CONTENT agents override pinning chain agents to model_id."""
     spec: dict[str, str] = {"providerID": "opencode-go", "model": model_id}
-    if model_id in (SUBQ_MODEL_ID, DEEPSEEK_WORK_MODEL_ID):
+    if model_id in (SUBQ_FALLBACK_MODEL_ID, DEEPSEEK_WORK_MODEL_ID):
         spec["variant"] = "high"
     return {agent: {"model": dict(spec)} for agent in FREE_MODEL_CHAIN_AGENTS}
 
@@ -205,9 +205,9 @@ GOOGLE_PLAN_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = {
     "triage": {"model": {"providerID": "opencode-go", "model": BEAM_FALLBACK_MODEL_ID}},
 }
 
-# Per-agent OpenCode config overrides when opencode-go/subq-savant-1.4-free
+# Per-agent OpenCode config overrides when opencode-go/iceman-contributor-free
 # hits quota or unavailability. Matches `.opencode/plugins/night/index.ts`.
-SUBQ_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = free_model_config_override(BEAM_FALLBACK_MODEL_ID)
+ICEMAN_FALLBACK_AGENTS: dict[str, dict[str, dict[str, str]]] = free_model_config_override(BEAM_FALLBACK_MODEL_ID)
 
 # Per-worktree Maven local repository segment (#6707). The layout mirrors
 # docker/scripts/maven_local_repo.worktree_local_repository so the launcher
@@ -753,9 +753,9 @@ def quota_marker_path(worktree: Path) -> Path:
     return worktree / "scratch" / QUOTA_MARKER_FILENAME
 
 
-def subq_quota_marker_path(worktree: Path) -> Path:
-    """Return the path to the subq-savant-1.4-free cooldown marker file."""
-    return worktree / "scratch" / SUBQ_QUOTA_MARKER_FILENAME
+def iceman_quota_marker_path(worktree: Path) -> Path:
+    """Return the path to the iceman-contributor-free cooldown marker file."""
+    return worktree / "scratch" / ICEMAN_QUOTA_MARKER_FILENAME
 
 
 def _marker_cooldown_active(marker: Path, now_ms: int | None = None) -> bool:
@@ -779,9 +779,9 @@ def google_quota_cooldown_active(worktree: Path, now_ms: int | None = None) -> b
     return _marker_cooldown_active(quota_marker_path(worktree), now_ms=now_ms)
 
 
-def subq_quota_cooldown_active(worktree: Path, now_ms: int | None = None) -> bool:
-    """Return True when the worktree holds an unexpired subq-savant cooldown."""
-    return _marker_cooldown_active(subq_quota_marker_path(worktree), now_ms=now_ms)
+def iceman_quota_cooldown_active(worktree: Path, now_ms: int | None = None) -> bool:
+    """Return True when the worktree holds an unexpired iceman-contributor cooldown."""
+    return _marker_cooldown_active(iceman_quota_marker_path(worktree), now_ms=now_ms)
 
 
 def build_env(
@@ -791,7 +791,7 @@ def build_env(
     report: Path,
     *,
     fallback_to_muse: bool = False,
-    fallback_subq_to_beam: bool = False,
+    fallback_iceman_to_beam: bool = False,
 ) -> dict[str, str]:
     env = os.environ.copy()
     env["NIGHT_WORKTREE_PATH"] = str(worktree)
@@ -807,10 +807,10 @@ def build_env(
     else:
         env.setdefault("NIGHT_GOOGLE_PLAN_FALLBACK", "0")
         env.setdefault("NIGHT_WORK_MODEL_ID", PRIMARY_WORK_MODEL_ID)
-    if fallback_subq_to_beam:
-        env["NIGHT_SUBQ_FALLBACK"] = "1"
+    if fallback_iceman_to_beam:
+        env["NIGHT_ICEMAN_FALLBACK"] = "1"
     else:
-        env.setdefault("NIGHT_SUBQ_FALLBACK", "0")
+        env.setdefault("NIGHT_ICEMAN_FALLBACK", "0")
     if getattr(args, "m2_isolate", True):
         # Per-worktree Maven local repo (#6707): record NIGHT_M2_REPO for
         # observability, but do NOT inject -Dmaven.repo.local into MAVEN_ARGS
@@ -834,8 +834,8 @@ def build_env(
     fallback_agents: dict[str, dict[str, dict[str, str]]] = {}
     if fallback_to_muse:
         fallback_agents.update(GOOGLE_PLAN_FALLBACK_AGENTS)
-    if fallback_subq_to_beam:
-        fallback_agents.update(SUBQ_FALLBACK_AGENTS)
+    if fallback_iceman_to_beam:
+        fallback_agents.update(ICEMAN_FALLBACK_AGENTS)
 
     if "OPENCODE_CONFIG_CONTENT" not in env:
         config_override: dict[str, object] = {}
@@ -1196,17 +1196,17 @@ def main(argv: list[str] | None = None) -> int:
     LOGGER.info("repo_root=%s worktree=%s base_branch=%s report=%s", repo_root, worktree, base_branch, report)
 
     cooldown_active = (not args.model) and google_quota_cooldown_active(worktree)
-    subq_cooldown_active = (not args.model) and subq_quota_cooldown_active(worktree)
+    iceman_cooldown_active = (not args.model) and iceman_quota_cooldown_active(worktree)
     if cooldown_active:
         LOGGER.warning(
             "google-ai-plan quota cooldown active (%s); launching with %s fallback",
             quota_marker_path(worktree),
             FALLBACK_WORK_MODEL_ID,
         )
-    if subq_cooldown_active:
+    if iceman_cooldown_active:
         LOGGER.warning(
-            "subq-savant-1.4-free cooldown active (%s); launching with %s fallback",
-            subq_quota_marker_path(worktree),
+            "iceman-contributor-free cooldown active (%s); launching with %s fallback",
+            iceman_quota_marker_path(worktree),
             BEAM_FALLBACK_MODEL_ID,
         )
     env = build_env(
@@ -1215,7 +1215,7 @@ def main(argv: list[str] | None = None) -> int:
         base_branch,
         report,
         fallback_to_muse=cooldown_active,
-        fallback_subq_to_beam=subq_cooldown_active,
+        fallback_iceman_to_beam=iceman_cooldown_active,
     )
 
     try:
@@ -1297,23 +1297,23 @@ def main(argv: list[str] | None = None) -> int:
             and not args.model
             and google_quota_cooldown_active(worktree)
         )
-        subq_tripped = (
+        iceman_tripped = (
             returncode != 0
             and returncode != 124
-            and not subq_cooldown_active
+            and not iceman_cooldown_active
             and not args.model
-            and subq_quota_cooldown_active(worktree)
+            and iceman_quota_cooldown_active(worktree)
         )
-        if google_tripped or subq_tripped:
+        if google_tripped or iceman_tripped:
             if google_tripped:
                 LOGGER.warning(
                     "opencode exited %d after google-ai-plan quota exhaustion; retrying once with %s fallback",
                     returncode,
                     FALLBACK_WORK_MODEL_ID,
                 )
-            if subq_tripped:
+            if iceman_tripped:
                 LOGGER.warning(
-                    "opencode exited %d after subq-savant-1.4-free exhaustion; retrying once with %s fallback",
+                    "opencode exited %d after iceman-contributor-free exhaustion; retrying once with %s fallback",
                     returncode,
                     BEAM_FALLBACK_MODEL_ID,
                 )
@@ -1323,7 +1323,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_branch,
                 report,
                 fallback_to_muse=cooldown_active or google_tripped,
-                fallback_subq_to_beam=subq_cooldown_active or subq_tripped,
+                fallback_iceman_to_beam=iceman_cooldown_active or iceman_tripped,
             )
             returncode = _run_opencode_with_timeout(
                 cmd,
