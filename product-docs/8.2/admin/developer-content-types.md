@@ -568,8 +568,10 @@ next to the existing **Include in multi-field query** checkbox:
   returned as its explicit alias `visibleToGlobalQuery` (same stored value;
   when both are sent on save, `visibleToGlobalQuery` wins).
 * **Enable search transformation** — `enableTransformation`. Turning it on also
-  marks the field visible to the global query. For binary data types the value
-  is forced by the data type; trying to change a locked value is **400**.
+  marks the field visible to the global query unless you also clear **Include
+  in multi-field query** in the same save (an explicit visibility flag wins).
+  For binary data types the value is forced by the data type; trying to change
+  a locked value is **400**.
 * **Tokenize search content** — `tokenizeSearchContent`. When on, the field
   content is indexed as a single token (punctuation is not a word separator).
 * **User customizable search properties** — `userCustomizable`.
