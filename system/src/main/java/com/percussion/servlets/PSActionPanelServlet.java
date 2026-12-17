@@ -73,59 +73,20 @@ public class PSActionPanelServlet extends HttpServlet {
     String contentid = request.getParameter("sys_contentid");
     String folderid = request.getParameter("sys_folderid");
     String siteid = request.getParameter("sys_siteid");
-
-    if (StringUtils.isEmpty(contentid) || !StringUtils.isNumeric(contentid))
-      throw new IllegalArgumentException("sys_contentid is required and must be numeric");
-
-    if (StringUtils.isNotEmpty(folderid) && !StringUtils.isNumeric(folderid))
-      throw new IllegalArgumentException("sys_folderid must be numeric");
-
-    if (StringUtils.isNotEmpty(siteid) && !StringUtils.isNumeric(siteid))
-      throw new IllegalArgumentException("sys_siteid must be numeric");
+    validateRequestParameters(contentid, folderid, siteid);
 
     TargetType targetType = getDispatchTargetType();
     int cid = Integer.parseInt(contentid);
     String contextPath = request.getContextPath();
-    String returnUrl =
-        request.getRequestURI()
-            + (request.getQueryString() == null ? "" : "?" + request.getQueryString());
+    String returnUrl = buildReturnUrl(request);
 
     MultiMap siteinfo = PSItemUtilities.getItemSiteInfo(cid);
-    boolean showpanel = false;
-    Integer fid = StringUtils.isNotBlank(folderid) ? Integer.valueOf(folderid) : null;
-    Long sid = StringUtils.isNotBlank(siteid) ? Long.valueOf(siteid) : null;
+    Integer fid = parseIntegerOrNull(folderid);
+    Long sid = parseLongOrNull(siteid);
+    rememberFolderAndSite(session, contentid, fid, sid);
 
-    if (fid != null) {
-      session.setAttribute(RXAP + contentid + "_folderid", fid);
-    }
-    if (sid != null) {
-      session.setAttribute(RXAP + contentid + "_siteid", sid);
-    }
-
-    IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
-    PSComponentSummary sum = cms.loadComponentSummary(cid);
-    if (sum == null) {
-      throw new IllegalArgumentException("Content id " + cid + " references no content item");
-    }
-    // Check access
-    boolean accessible = false;
-    IPSBackEndRoleMgr rmgr = PSRoleMgrLocator.getBackEndRoleManager();
-    try {
-      PSCommunity com =
-          rmgr.loadCommunity(new PSGuid(PSTypeEnum.COMMUNITY_DEF, sum.getCommunityId()));
-      for (IPSGuid roleid : com.getRoleAssociations()) {
-        PSBackEndRole[] roles = rmgr.loadRoles(new IPSGuid[] {roleid});
-        String rolename = roles[0].getNormalizedName();
-        if (request.isUserInRole(rolename)) {
-          accessible = true;
-          break;
-        }
-      }
-    } catch (PSServiceSecurityException e) {
-      // If we can't load the community, then what? Just assume no access
-    }
-
-    if (!accessible) {
+    PSComponentSummary sum = loadComponentSummary(cid);
+    if (!hasAccess(request, sum)) {
       redirect(
           response,
           buildActionPageSpaUrl(
@@ -133,38 +94,15 @@ public class PSActionPanelServlet extends HttpServlet {
       return;
     }
 
+    PanelTarget panelTarget = resolvePanelTarget(session, contentid, siteinfo, fid, sid);
     String title = sum.getName();
 
-    if (siteinfo.size() == 0) {
-      // No folders at all, just do action panel
-      showpanel = true;
-    } else if (fid != null && sid != null) {
-      // We have the info
-      showpanel = true;
-    } else {
-      if (siteinfo.size() == 1) {
-        String sitename = (String) siteinfo.keySet().iterator().next();
-        List<String> folders = (List<String>) siteinfo.get(sitename);
-        if (folders.size() == 1) {
-          sid = PSItemUtilities.getSiteIdFromName(sitename);
-          fid = PSItemUtilities.getFolderIdFromPath(folders.get(0));
-          showpanel = true;
-        } else if (fid != null) {
-          // One site (or no site) but the folder is specified
-          showpanel = true;
-        }
-      } else {
-        fid = (Integer) session.getAttribute(RXAP + contentid + "_folderid");
-        sid = (Long) session.getAttribute(RXAP + contentid + "_siteid");
-
-        showpanel = fid != null;
-      }
-    }
-
-    if (showpanel) {
-      if (targetType == TargetType.ACTIVE_ASSEMBLY && sid != null && fid != null) {
+    if (panelTarget.showPanel()) {
+      if (targetType == TargetType.ACTIVE_ASSEMBLY
+          && panelTarget.siteId() != null
+          && panelTarget.folderId() != null) {
         Long templateId =
-            PSActionPageSupport.findDefaultTemplateId(sum.getContentTypeId(), sid);
+            PSActionPageSupport.findDefaultTemplateId(sum.getContentTypeId(), panelTarget.siteId());
         if (templateId != null) {
           redirect(response, buildAssemblySpaUrl(contextPath, cid, templateId));
           return;
@@ -175,7 +113,14 @@ public class PSActionPanelServlet extends HttpServlet {
       redirect(
           response,
           buildActionPageSpaUrl(
-              contextPath, cid, fid, sid, false, false, title, returnUrl));
+              contextPath,
+              cid,
+              panelTarget.folderId(),
+              panelTarget.siteId(),
+              false,
+              false,
+              title,
+              returnUrl));
     } else {
       redirect(
           response,
@@ -183,6 +128,167 @@ public class PSActionPanelServlet extends HttpServlet {
               contextPath, cid, null, null, true, false, title, returnUrl));
     }
   }
+
+  /**
+   * Validates the request's content, folder, and site parameters.
+   *
+   * @param contentid required numeric content id
+   * @param folderid optional numeric folder id
+   * @param siteid optional numeric site id
+   */
+  static void validateRequestParameters(String contentid, String folderid, String siteid) {
+    if (StringUtils.isEmpty(contentid) || !StringUtils.isNumeric(contentid))
+      throw new IllegalArgumentException("sys_contentid is required and must be numeric");
+
+    if (StringUtils.isNotEmpty(folderid) && !StringUtils.isNumeric(folderid))
+      throw new IllegalArgumentException("sys_folderid must be numeric");
+
+    if (StringUtils.isNotEmpty(siteid) && !StringUtils.isNumeric(siteid))
+      throw new IllegalArgumentException("sys_siteid must be numeric");
+  }
+
+  /**
+   * Builds the original request URL including its query string, if any.
+   *
+   * @param request current request
+   * @return the original request URL
+   */
+  static String buildReturnUrl(HttpServletRequest request) {
+    String queryString = request.getQueryString();
+    return request.getRequestURI() + (queryString == null ? "" : "?" + queryString);
+  }
+
+  /**
+   * Parses a folder id parameter.
+   *
+   * @param folderid optional parameter value
+   * @return the parsed id, or {@code null} when blank
+   */
+  static Integer parseIntegerOrNull(String folderid) {
+    return StringUtils.isNotBlank(folderid) ? Integer.valueOf(folderid) : null;
+  }
+
+  /**
+   * Parses a site id parameter.
+   *
+   * @param siteid optional parameter value
+   * @return the parsed id, or {@code null} when blank
+   */
+  static Long parseLongOrNull(String siteid) {
+    return StringUtils.isNotBlank(siteid) ? Long.valueOf(siteid) : null;
+  }
+
+  /**
+   * Stores the caller-supplied folder and site ids on the session for later chooser navigation.
+   *
+   * @param session current session
+   * @param contentid content item id as supplied in the request
+   * @param fid parsed folder id, or {@code null}
+   * @param sid parsed site id, or {@code null}
+   */
+  static void rememberFolderAndSite(HttpSession session, String contentid, Integer fid, Long sid) {
+    if (fid != null) {
+      session.setAttribute(RXAP + contentid + "_folderid", fid);
+    }
+    if (sid != null) {
+      session.setAttribute(RXAP + contentid + "_siteid", sid);
+    }
+  }
+
+  /**
+   * Loads the component summary for the requested content id.
+   *
+   * @param cid content id
+   * @return the summary, never {@code null}
+   */
+  private static PSComponentSummary loadComponentSummary(int cid) {
+    IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
+    PSComponentSummary sum = cms.loadComponentSummary(cid);
+    if (sum == null) {
+      throw new IllegalArgumentException("Content id " + cid + " references no content item");
+    }
+    return sum;
+  }
+
+  /**
+   * Checks whether the current user has a role in the item's community.
+   *
+   * @param request current request
+   * @param sum component summary for the item
+   * @return {@code true} when the user holds a community role, {@code false} otherwise
+   */
+  private static boolean hasAccess(HttpServletRequest request, PSComponentSummary sum) {
+    IPSBackEndRoleMgr rmgr = PSRoleMgrLocator.getBackEndRoleManager();
+    try {
+      PSCommunity com =
+          rmgr.loadCommunity(new PSGuid(PSTypeEnum.COMMUNITY_DEF, sum.getCommunityId()));
+      for (IPSGuid roleid : com.getRoleAssociations()) {
+        PSBackEndRole[] roles = rmgr.loadRoles(new IPSGuid[] {roleid});
+        String rolename = roles[0].getNormalizedName();
+        if (request.isUserInRole(rolename)) {
+          return true;
+        }
+      }
+    } catch (PSServiceSecurityException e) {
+      // If we can't load the community, then what? Just assume no access
+    }
+    return false;
+  }
+
+  /**
+   * Resolves whether to show the action panel and which folder/site ids to use. If folder and site
+   * are defined, we can just display; otherwise we may need to present a chooser.
+   *
+   * @param session current session, used to recover a prior chooser selection
+   * @param contentid content item id as supplied in the request
+   * @param siteinfo item site/folder info
+   * @param folderId caller-supplied folder id, or {@code null}
+   * @param siteId caller-supplied site id, or {@code null}
+   * @return the resolved panel target, never {@code null}
+   */
+  static PanelTarget resolvePanelTarget(
+      HttpSession session, String contentid, MultiMap siteinfo, Integer folderId, Long siteId) {
+    if (siteinfo.size() == 0) {
+      // No folders at all, just do action panel
+      return new PanelTarget(true, folderId, siteId);
+    }
+    if (folderId != null && siteId != null) {
+      // We have the info
+      return new PanelTarget(true, folderId, siteId);
+    }
+    if (siteinfo.size() == 1) {
+      return resolveSingleSiteTarget(siteinfo, folderId, siteId);
+    }
+    Integer resolvedFolderId = (Integer) session.getAttribute(RXAP + contentid + "_folderid");
+    Long resolvedSiteId = (Long) session.getAttribute(RXAP + contentid + "_siteid");
+    return new PanelTarget(resolvedFolderId != null, resolvedFolderId, resolvedSiteId);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static PanelTarget resolveSingleSiteTarget(
+      MultiMap siteinfo, Integer folderId, Long siteId) {
+    String sitename = (String) siteinfo.keySet().iterator().next();
+    List<String> folders = (List<String>) siteinfo.get(sitename);
+    if (folders.size() == 1) {
+      Long resolvedSiteId = PSItemUtilities.getSiteIdFromName(sitename);
+      Integer resolvedFolderId = PSItemUtilities.getFolderIdFromPath(folders.get(0));
+      return new PanelTarget(true, resolvedFolderId, resolvedSiteId);
+    }
+    if (folderId != null) {
+      // One site (or no site) but the folder is specified
+      return new PanelTarget(true, folderId, siteId);
+    }
+    return new PanelTarget(false, folderId, siteId);
+  }
+
+  /**
+   * Resolved action panel dispatch target.
+   *
+   * @param showPanel whether to show the action panel instead of the chooser
+   * @param folderId resolved folder id, or {@code null}
+   * @param siteId resolved site id, or {@code null}
+   */
+  record PanelTarget(boolean showPanel, Integer folderId, Long siteId) {}
 
   /**
    * Query-contract URL for the React Action Page. The SPA rewrites {@code entry=actionpage} to
