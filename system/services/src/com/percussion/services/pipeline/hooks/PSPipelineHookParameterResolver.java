@@ -64,25 +64,29 @@ public final class PSPipelineHookParameterResolver {
       if (out.containsKey(name)) {
         throw new PSPipelineIrException("Duplicate hook parameter name: " + name);
       }
-      String source = param.resolvedSource();
-      Object resolved;
-      if (PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(source)) {
-        String requestKey = param.getValue() != null ? param.getValue().trim() : "";
-        if (requestKey.isEmpty()) {
-          throw new PSPipelineIrException(
-              "Hook parameter '" + name + "' request-param source requires a parameter name");
-        }
-        Object raw = requestParams != null ? requestParams.get(requestKey) : null;
-        resolved = coerceValue(raw, param.resolvedValueType(), name);
-      } else if (PipelineHookParamIr.SOURCE_LITERAL.equals(source)) {
-        resolved = coerceLiteral(param.getValue(), param.resolvedValueType(), name);
-      } else {
-        throw new PSPipelineIrException(
-            "Unsupported hook parameter source '" + param.getSource() + "' for '" + name + "'");
-      }
-      out.put(name, resolved);
+      out.put(name, resolveOne(name, param, requestParams));
     }
     return Collections.unmodifiableMap(out);
+  }
+
+  private static Object resolveOne(
+      String name, PipelineHookParamIr param, Map<String, Object> requestParams)
+      throws PSPipelineIrException {
+    String source = param.resolvedSource();
+    if (PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(source)) {
+      String requestKey = param.getValue() != null ? param.getValue().trim() : "";
+      if (requestKey.isEmpty()) {
+        throw new PSPipelineIrException(
+            "Hook parameter '" + name + "' request-param source requires a parameter name");
+      }
+      Object raw = requestParams != null ? requestParams.get(requestKey) : null;
+      return coerceValue(raw, param.resolvedValueType(), name);
+    }
+    if (PipelineHookParamIr.SOURCE_LITERAL.equals(source)) {
+      return coerceLiteral(param.getValue(), param.resolvedValueType(), name);
+    }
+    throw new PSPipelineIrException(
+        "Unsupported hook parameter source '" + param.getSource() + "' for '" + name + "'");
   }
 
   /**
@@ -113,41 +117,53 @@ public final class PSPipelineHookParameterResolver {
       return String.valueOf(raw);
     }
     if ("NUMBER".equals(type)) {
-      if (raw instanceof Number n) {
-        return n;
-      }
-      String s = String.valueOf(raw).trim();
-      if (s.isEmpty()) {
-        throw new PSPipelineIrException(
-            "Hook parameter '" + name + "' NUMBER value must not be blank");
-      }
-      try {
-        return Long.valueOf(s);
-      } catch (NumberFormatException ignored) {
-        // try decimal below
-      }
-      try {
-        return Double.valueOf(s);
-      } catch (NumberFormatException e) {
-        throw new PSPipelineIrException(
-            "Hook parameter '" + name + "' NUMBER value is not numeric: " + s, e);
-      }
+      return coerceNumber(raw, name);
     }
     if ("BOOLEAN".equals(type)) {
-      if (raw instanceof Boolean b) {
-        return b;
-      }
-      String s = String.valueOf(raw).trim();
-      if ("true".equalsIgnoreCase(s)) {
-        return Boolean.TRUE;
-      }
-      if ("false".equalsIgnoreCase(s)) {
-        return Boolean.FALSE;
-      }
-      throw new PSPipelineIrException(
-          "Hook parameter '" + name + "' BOOLEAN value must be true or false: " + s);
+      return coerceBoolean(raw, name);
     }
     throw new PSPipelineIrException(
-        "Unsupported hook parameter valueType '" + valueType + "' for '" + Objects.toString(name) + "'");
+        "Unsupported hook parameter valueType '"
+            + valueType
+            + "' for '"
+            + Objects.toString(name)
+            + "'");
+  }
+
+  private static Object coerceNumber(Object raw, String name) throws PSPipelineIrException {
+    if (raw instanceof Number n) {
+      return n;
+    }
+    String s = String.valueOf(raw).trim();
+    if (s.isEmpty()) {
+      throw new PSPipelineIrException(
+          "Hook parameter '" + name + "' NUMBER value must not be blank");
+    }
+    try {
+      return Long.valueOf(s);
+    } catch (NumberFormatException ignored) {
+      // try decimal below
+    }
+    try {
+      return Double.valueOf(s);
+    } catch (NumberFormatException e) {
+      throw new PSPipelineIrException(
+          "Hook parameter '" + name + "' NUMBER value is not numeric: " + s, e);
+    }
+  }
+
+  private static Object coerceBoolean(Object raw, String name) throws PSPipelineIrException {
+    if (raw instanceof Boolean b) {
+      return b;
+    }
+    String s = String.valueOf(raw).trim();
+    if ("true".equalsIgnoreCase(s)) {
+      return Boolean.TRUE;
+    }
+    if ("false".equalsIgnoreCase(s)) {
+      return Boolean.FALSE;
+    }
+    throw new PSPipelineIrException(
+        "Hook parameter '" + name + "' BOOLEAN value must be true or false: " + s);
   }
 }

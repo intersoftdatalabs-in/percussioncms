@@ -48,66 +48,67 @@ public final class PSPipelineBuiltinExits {
   /** @return immutable map of built-in exit refs to implementations */
   public static Map<String, IPSPipelineLifecycleExit> builtins() {
     Map<String, IPSPipelineLifecycleExit> map = new LinkedHashMap<>();
-    map.put(
-        REF_SET_REQUEST_PARAM,
-        invocation -> {
-          if (!invocation.isPre()) {
-            throw new PSPipelineIrException(
-                REF_SET_REQUEST_PARAM + " supports pre hooks only");
-          }
-          PipelineExecuteRequest request = invocation.getRequest();
-          if (request == null || request.getParams() == null) {
-            throw new PSPipelineIrException(
-                REF_SET_REQUEST_PARAM + " requires request parameters");
-          }
-          Map<String, Object> params = request.getParams();
-          StringBuilder names = new StringBuilder();
-          for (Map.Entry<String, Object> e : invocation.getParameters().entrySet()) {
-            params.put(e.getKey(), e.getValue());
-            if (names.length() > 0) {
-              names.append(",");
-            }
-            names.append(e.getKey());
-          }
-          if (invocation.getContext() != null) {
-            invocation
-                .getContext()
-                .addTrace("pre:builtin " + REF_SET_REQUEST_PARAM + " set [" + names + "]");
-          }
-        });
-    map.put(
-        REF_MARK_RESULT,
-        invocation -> {
-          if (!invocation.isPost()) {
-            throw new PSPipelineIrException(REF_MARK_RESULT + " supports post hooks only");
-          }
-          PipelineExecuteResult result = invocation.getResult();
-          if (result == null) {
-            throw new PSPipelineIrException(REF_MARK_RESULT + " requires an execute result");
-          }
-          StringBuilder names = new StringBuilder();
-          for (Map.Entry<String, Object> e : invocation.getParameters().entrySet()) {
-            result.getMeta().put("hook." + e.getKey(), e.getValue());
-            if (names.length() > 0) {
-              names.append(",");
-            }
-            names.append(e.getKey());
-          }
-          if (invocation.getContext() != null) {
-            invocation
-                .getContext()
-                .addTrace("post:builtin " + REF_MARK_RESULT + " mark [" + names + "]");
-          }
-        });
-    map.put(
-        REF_FAIL,
-        invocation -> {
-          Object message = invocation.getParameters().get("message");
-          String detail = message != null && !String.valueOf(message).isBlank()
-              ? String.valueOf(message)
-              : "built-in fail exit";
-          throw new PSPipelineIrException(REF_FAIL + ": " + detail);
-        });
+    map.put(REF_SET_REQUEST_PARAM, PSPipelineBuiltinExits::setRequestParam);
+    map.put(REF_MARK_RESULT, PSPipelineBuiltinExits::markResult);
+    map.put(REF_FAIL, PSPipelineBuiltinExits::fail);
     return Collections.unmodifiableMap(map);
+  }
+
+  private static void setRequestParam(PipelineHookInvocation invocation)
+      throws PSPipelineIrException {
+    if (!invocation.isPre()) {
+      throw new PSPipelineIrException(REF_SET_REQUEST_PARAM + " supports pre hooks only");
+    }
+    PipelineExecuteRequest request = invocation.getRequest();
+    if (request == null || request.getParams() == null) {
+      throw new PSPipelineIrException(REF_SET_REQUEST_PARAM + " requires request parameters");
+    }
+    Map<String, Object> params = request.getParams();
+    StringBuilder names = new StringBuilder();
+    for (Map.Entry<String, Object> e : invocation.getParameters().entrySet()) {
+      params.put(e.getKey(), e.getValue());
+      appendName(names, e.getKey());
+    }
+    if (invocation.getContext() != null) {
+      invocation
+          .getContext()
+          .addTrace("pre:builtin " + REF_SET_REQUEST_PARAM + " set [" + names + "]");
+    }
+  }
+
+  private static void markResult(PipelineHookInvocation invocation) throws PSPipelineIrException {
+    if (!invocation.isPost()) {
+      throw new PSPipelineIrException(REF_MARK_RESULT + " supports post hooks only");
+    }
+    PipelineExecuteResult result = invocation.getResult();
+    if (result == null) {
+      throw new PSPipelineIrException(REF_MARK_RESULT + " requires an execute result");
+    }
+    StringBuilder names = new StringBuilder();
+    for (Map.Entry<String, Object> e : invocation.getParameters().entrySet()) {
+      result.getMeta().put("hook." + e.getKey(), e.getValue());
+      appendName(names, e.getKey());
+    }
+    if (invocation.getContext() != null) {
+      invocation
+          .getContext()
+          .addTrace("post:builtin " + REF_MARK_RESULT + " mark [" + names + "]");
+    }
+  }
+
+  private static void fail(PipelineHookInvocation invocation) throws PSPipelineIrException {
+    Object message = invocation.getParameters().get("message");
+    String detail =
+        message != null && !String.valueOf(message).isBlank()
+            ? String.valueOf(message)
+            : "built-in fail exit";
+    throw new PSPipelineIrException(REF_FAIL + ": " + detail);
+  }
+
+  private static void appendName(StringBuilder names, String name) {
+    if (names.length() > 0) {
+      names.append(",");
+    }
+    names.append(name);
   }
 }

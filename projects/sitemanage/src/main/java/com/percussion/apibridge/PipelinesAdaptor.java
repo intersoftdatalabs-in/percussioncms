@@ -2304,52 +2304,58 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return out;
     }
     for (PipelineHook dto : hooks) {
-      if (dto == null) {
-        out.add(null);
-        continue;
-      }
-      PipelineHookIr hook = new PipelineHookIr();
-      hook.setName(dto.getName() != null ? blankToNull(dto.getName().trim()) : null);
-      hook.setExtensionRef(dto.getExtensionRef() != null ? dto.getExtensionRef().trim() : null);
-      String condition = dto.getCondition() != null ? dto.getCondition().trim() : null;
-      hook.setCondition(blankToNull(condition));
-      String policy = dto.getOnError() != null ? dto.getOnError().trim() : null;
-      hook.setOnError(
-          StringUtils.isBlank(policy)
-              ? PipelineHookIr.ON_ERROR_FAIL
-              : policy.toUpperCase(Locale.ROOT));
-      List<PipelineHookParamIr> params = new ArrayList<>();
-      if (dto.getParameters() != null) {
-        for (PipelineHookParam dtoParam : dto.getParameters()) {
-          if (dtoParam == null) {
-            params.add(null);
-            continue;
-          }
-          PipelineHookParamIr param = new PipelineHookParamIr();
-          param.setName(dtoParam.getName() != null ? dtoParam.getName().trim() : null);
-          String source = dtoParam.getSource() != null ? dtoParam.getSource().trim() : null;
-          String normalizedSource =
-              StringUtils.isBlank(source)
-                  ? PipelineHookParamIr.SOURCE_LITERAL
-                  : source.toUpperCase(Locale.ROOT);
-          param.setSource(normalizedSource);
-          String rawValue = dtoParam.getValue();
-          if (PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(normalizedSource) && rawValue != null) {
-            rawValue = rawValue.trim();
-          }
-          param.setValue(rawValue);
-          String valueType = dtoParam.getValueType() != null ? dtoParam.getValueType().trim() : null;
-          param.setValueType(
-              StringUtils.isBlank(valueType)
-                  ? PipelineHookParamIr.TYPE_STRING
-                  : valueType.toUpperCase(Locale.ROOT));
-          params.add(param);
-        }
-      }
-      hook.setParameters(params);
-      out.add(hook);
+      out.add(dto == null ? null : toHookIr(dto));
     }
     return out;
+  }
+
+  private static PipelineHookIr toHookIr(PipelineHook dto) {
+    PipelineHookIr hook = new PipelineHookIr();
+    hook.setName(dto.getName() != null ? blankToNull(dto.getName().trim()) : null);
+    hook.setExtensionRef(dto.getExtensionRef() != null ? dto.getExtensionRef().trim() : null);
+    hook.setCondition(
+        dto.getCondition() != null ? blankToNull(dto.getCondition().trim()) : null);
+    hook.setOnError(normalizedPolicy(dto.getOnError()));
+    List<PipelineHookParamIr> params = new ArrayList<>();
+    if (dto.getParameters() != null) {
+      for (PipelineHookParam dtoParam : dto.getParameters()) {
+        params.add(dtoParam == null ? null : toHookParamIr(dtoParam));
+      }
+    }
+    hook.setParameters(params);
+    return hook;
+  }
+
+  private static PipelineHookParamIr toHookParamIr(PipelineHookParam dto) {
+    PipelineHookParamIr param = new PipelineHookParamIr();
+    param.setName(dto.getName() != null ? dto.getName().trim() : null);
+    String normalizedSource = normalizedSource(dto.getSource());
+    param.setSource(normalizedSource);
+    String rawValue = dto.getValue();
+    if (PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(normalizedSource) && rawValue != null) {
+      rawValue = rawValue.trim();
+    }
+    param.setValue(rawValue);
+    param.setValueType(normalizedValueType(dto.getValueType()));
+    return param;
+  }
+
+  private static String normalizedPolicy(String raw) {
+    return StringUtils.isBlank(raw)
+        ? PipelineHookIr.ON_ERROR_FAIL
+        : raw.trim().toUpperCase(Locale.ROOT);
+  }
+
+  private static String normalizedSource(String raw) {
+    return StringUtils.isBlank(raw)
+        ? PipelineHookParamIr.SOURCE_LITERAL
+        : raw.trim().toUpperCase(Locale.ROOT);
+  }
+
+  private static String normalizedValueType(String raw) {
+    return StringUtils.isBlank(raw)
+        ? PipelineHookParamIr.TYPE_STRING
+        : raw.trim().toUpperCase(Locale.ROOT);
   }
 
   @Override

@@ -135,52 +135,77 @@ public final class PSPipelineHooksValidator {
     }
     Set<String> names = new HashSet<>();
     for (int i = 0; i < params.size(); i++) {
-      PipelineHookParamIr param = params.get(i);
-      String pPath = path + ".parameters[" + i + "]";
-      if (param == null) {
-        throw new PSPipelineIrException("Pipeline hook " + pPath + " must not be null");
-      }
-      String name = param.getName() != null ? param.getName().trim() : "";
-      if (name.isEmpty()
-          || name.length() > MAX_NAME_LEN
-          || !PARAM_NAME.matcher(name).matches()) {
+      validateParameter(path, i, params.get(i), names);
+    }
+  }
+
+  private static void validateParameter(
+      String path, int index, PipelineHookParamIr param, Set<String> names)
+      throws PSPipelineIrException {
+    String pPath = path + ".parameters[" + index + "]";
+    if (param == null) {
+      throw new PSPipelineIrException("Pipeline hook " + pPath + " must not be null");
+    }
+    String name = param.getName() != null ? param.getName().trim() : "";
+    validateParameterName(pPath, path, param, name, names);
+    String source = param.resolvedSource();
+    validateSource(pPath, param, source);
+    String type = param.resolvedValueType();
+    validateValueType(pPath, param, type);
+    String value = param.getValue();
+    if (value != null && value.length() > MAX_PARAM_VALUE_LEN) {
+      throw new PSPipelineIrException(
+          "Pipeline hook " + pPath + " value exceeds " + MAX_PARAM_VALUE_LEN + " characters");
+    }
+    validateParameterValue(pPath, name, source, type, value);
+  }
+
+  private static void validateParameterName(
+      String pPath, String path, PipelineHookParamIr param, String name, Set<String> names)
+      throws PSPipelineIrException {
+    if (name.isEmpty() || name.length() > MAX_NAME_LEN || !PARAM_NAME.matcher(name).matches()) {
+      throw new PSPipelineIrException(
+          "Pipeline hook " + pPath + " has an invalid parameter name: '" + param.getName() + "'");
+    }
+    if (!names.add(name)) {
+      throw new PSPipelineIrException(
+          "Pipeline hook " + path + " has duplicate parameter name: " + name);
+    }
+  }
+
+  private static void validateSource(String pPath, PipelineHookParamIr param, String source)
+      throws PSPipelineIrException {
+    if (!PipelineHookParamIr.SOURCE_LITERAL.equals(source)
+        && !PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(source)) {
+      throw new PSPipelineIrException(
+          "Pipeline hook " + pPath + " has unsupported source: " + param.getSource());
+    }
+  }
+
+  private static void validateValueType(String pPath, PipelineHookParamIr param, String type)
+      throws PSPipelineIrException {
+    if (!PipelineHookParamIr.TYPE_STRING.equals(type)
+        && !PipelineHookParamIr.TYPE_NUMBER.equals(type)
+        && !PipelineHookParamIr.TYPE_BOOLEAN.equals(type)) {
+      throw new PSPipelineIrException(
+          "Pipeline hook " + pPath + " has unsupported valueType: " + param.getValueType());
+    }
+  }
+
+  private static void validateParameterValue(
+      String pPath, String name, String source, String type, String value)
+      throws PSPipelineIrException {
+    if (PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(source)) {
+      if (StringUtils.isBlank(value)) {
         throw new PSPipelineIrException(
-            "Pipeline hook " + pPath + " has an invalid parameter name: '" + param.getName() + "'");
+            "Pipeline hook " + pPath + " request-param source requires a parameter name");
       }
-      if (!names.add(name)) {
-        throw new PSPipelineIrException(
-            "Pipeline hook " + path + " has duplicate parameter name: " + name);
-      }
-      String source = param.resolvedSource();
-      if (!PipelineHookParamIr.SOURCE_LITERAL.equals(source)
-          && !PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(source)) {
-        throw new PSPipelineIrException(
-            "Pipeline hook " + pPath + " has unsupported source: " + param.getSource());
-      }
-      String type = param.resolvedValueType();
-      if (!PipelineHookParamIr.TYPE_STRING.equals(type)
-          && !PipelineHookParamIr.TYPE_NUMBER.equals(type)
-          && !PipelineHookParamIr.TYPE_BOOLEAN.equals(type)) {
-        throw new PSPipelineIrException(
-            "Pipeline hook " + pPath + " has unsupported valueType: " + param.getValueType());
-      }
-      String value = param.getValue();
-      if (value != null && value.length() > MAX_PARAM_VALUE_LEN) {
-        throw new PSPipelineIrException(
-            "Pipeline hook " + pPath + " value exceeds " + MAX_PARAM_VALUE_LEN + " characters");
-      }
-      if (PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(source)) {
-        if (StringUtils.isBlank(value)) {
-          throw new PSPipelineIrException(
-              "Pipeline hook " + pPath + " request-param source requires a parameter name");
-        }
-      } else {
-        try {
-          PSPipelineHookParameterResolver.coerceLiteral(value, type, name);
-        } catch (PSPipelineIrException e) {
-          throw new PSPipelineIrException("Pipeline hook " + pPath + ": " + e.getMessage(), e);
-        }
-      }
+      return;
+    }
+    try {
+      PSPipelineHookParameterResolver.coerceLiteral(value, type, name);
+    } catch (PSPipelineIrException e) {
+      throw new PSPipelineIrException("Pipeline hook " + pPath + ": " + e.getMessage(), e);
     }
   }
 }

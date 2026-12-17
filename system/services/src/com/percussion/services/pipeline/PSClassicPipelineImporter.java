@@ -251,35 +251,34 @@ public final class PSClassicPipelineImporter {
       return params;
     }
     for (int i = 0; i < values.length; i++) {
-      var pv = values[i];
-      if (pv == null) {
-        continue;
+      if (values[i] != null) {
+        params.add(mapExtensionCallParam(i, values[i]));
       }
-      IPSReplacementValue rv = pv.getValue();
-      PipelineHookParamIr param = new PipelineHookParamIr();
-      param.setName("param" + i);
-      if (pv.isHtmlParameter()) {
-        param.setSource(PipelineHookParamIr.SOURCE_REQUEST_PARAM);
-        String name;
-        if (rv instanceof PSNamedReplacementValue named) {
-          name = named.getName();
-        } else {
-          name = rv != null ? rv.getValueText() : null;
-        }
-        param.setValue(name);
-      } else {
-        param.setSource(PipelineHookParamIr.SOURCE_LITERAL);
-        String text;
-        if (rv instanceof PSTextLiteral literal) {
-          text = literal.getText();
-        } else {
-          text = rv != null ? rv.getValueText() : null;
-        }
-        param.setValue(text);
-      }
-      params.add(param);
     }
     return params;
+  }
+
+  private static PipelineHookParamIr mapExtensionCallParam(
+      int index, com.percussion.design.objectstore.PSExtensionParamValue value) {
+    IPSReplacementValue rv = value.getValue();
+    PipelineHookParamIr param = new PipelineHookParamIr();
+    param.setName("param" + index);
+    if (value.isHtmlParameter()) {
+      param.setSource(PipelineHookParamIr.SOURCE_REQUEST_PARAM);
+      String name =
+          rv instanceof PSNamedReplacementValue named
+              ? named.getName()
+              : (rv != null ? rv.getValueText() : null);
+      param.setValue(name);
+    } else {
+      param.setSource(PipelineHookParamIr.SOURCE_LITERAL);
+      String text =
+          rv instanceof PSTextLiteral literal
+              ? literal.getText()
+              : (rv != null ? rv.getValueText() : null);
+      param.setValue(text);
+    }
+    return param;
   }
 
   private static String transactionMode(PSDataSet ds) {

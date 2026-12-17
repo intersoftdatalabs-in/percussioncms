@@ -250,15 +250,22 @@ public final class PSPipelineHookCondition {
       }
       char c = text.charAt(pos);
       if (c != '\'' && c != '"') {
-        int start = pos;
-        while (pos < text.length() && !Character.isWhitespace(text.charAt(pos))) {
-          pos++;
-        }
-        return text.substring(start, pos);
+        return bareOperand();
       }
+      return quotedOperand(c);
+    }
+
+    private String bareOperand() {
+      int start = pos;
+      while (pos < text.length() && !Character.isWhitespace(text.charAt(pos))) {
+        pos++;
+      }
+      return text.substring(start, pos);
+    }
+
+    private String quotedOperand(char quote) {
       pos++;
       StringBuilder out = new StringBuilder();
-      boolean closed = false;
       while (pos < text.length()) {
         char ch = text.charAt(pos++);
         if (ch == '\\') {
@@ -266,17 +273,13 @@ public final class PSPipelineHookCondition {
             throw invalid("unterminated escape");
           }
           out.append(text.charAt(pos++));
-        } else if (ch == c) {
-          closed = true;
-          break;
+        } else if (ch == quote) {
+          return out.toString();
         } else {
           out.append(ch);
         }
       }
-      if (!closed) {
-        throw invalid("unterminated quoted operand");
-      }
-      return out.toString();
+      throw invalid("unterminated quoted operand");
     }
 
     void requireEnd() {
