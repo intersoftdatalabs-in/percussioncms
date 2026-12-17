@@ -88,6 +88,11 @@ import {
   canSaveLabelEdit,
 } from "./displayFormatDetailSaveGuards";
 import {
+  displayFormatPersistTargetKey,
+  displayFormatWriteBaseMeta,
+  prepareDisplayFormatColumnsWrite,
+} from "./displayFormatSavePayload";
+import {
   displayFormatDescriptionWrite,
   savedDisplayFormatDescription,
   storedDisplayFormatDescription,
@@ -396,16 +401,7 @@ export function DisplayFormatDetailPanel({
       description,
     };
     if (isNew) {
-      const persistedColumns = reindexColumns(draftColumns);
-      const defaultSource = defaultSortSource(persistedColumns, sortSource);
-      const sortCol = persistedColumns.find(
-        (c) => columnSourceKey(c.source) === columnSourceKey(defaultSource),
-      );
-      const ascending = sortCol != null ? isColumnAscendingSort(sortCol) : true;
-      body.columns = persistedColumns;
-      body.sortedColumnNames = defaultSource || undefined;
-      body.ascendingSort = ascending;
-      body.descendingSort = !ascending;
+      Object.assign(body, prepareDisplayFormatColumnsWrite(draftColumns, sortSource).payload);
     } else if (usageDirty) {
       body.validForFolder = draftValidForFolder;
       body.validForViewsAndSearches = draftValidForViewsAndSearches;
@@ -530,78 +526,88 @@ export function DisplayFormatDetailPanel({
     applySavedCommunitiesState(saved);
   }
 
+  async function persistPrimaryFormat(
+    onStepSaved?: (saved: DisplayFormat) => void,
+  ): Promise<DisplayFormat | null> {
+    if (!isNew && writeKey && !dirty) {
+      return null;
+    }
+    const created = isNew || !writeKey;
+    const saved = created
+      ? await createDisplayFormat(writeBody())
+      : await saveDisplayFormat(writeKey, writeBody());
+    if (isNew) {
+      applySavedFormatState(saved);
+      return saved;
+    }
+    applySavedMetaState(saved);
+    if (!columnsDirty) {
+      applySavedColumnsState(saved);
+    }
+    if (!communitiesDirty) {
+      applySavedCommunitiesState(saved);
+    }
+    onStepSaved?.(saved);
+    return saved;
+  }
+
+  async function persistColumnsChange(
+    targetKey: string,
+    baseMeta: DisplayFormatWriteBody,
+    usageDirtyBefore: boolean,
+    onStepSaved?: (saved: DisplayFormat) => void,
+  ): Promise<DisplayFormat> {
+    const saved = await updateDisplayFormat(targetKey, {
+      ...baseMeta,
+      ...prepareDisplayFormatColumnsWrite(draftColumns, sortSource).payload,
+    });
+    applySavedColumnsState(saved);
+    if (!usageDirtyBefore) {
+      syncUsageDraftsFrom(saved);
+    }
+    if (!communitiesDirty) {
+      applySavedCommunitiesState(saved);
+    }
+    onStepSaved?.(saved);
+    return saved;
+  }
+
+  async function persistCommunitiesChange(
+    targetKey: string,
+    baseMeta: DisplayFormatWriteBody,
+    onStepSaved?: (saved: DisplayFormat) => void,
+  ): Promise<DisplayFormat> {
+    const saved = await updateDisplayFormat(targetKey, {
+      ...baseMeta,
+      allowedCommunities: toAllowedCommunitiesWriteBody(
+        allCommunities,
+        communityCatalog,
+        selectedCommunityKeys,
+      ),
+    });
+    applySavedCommunitiesState(saved);
+    onStepSaved?.(saved);
+    return saved;
+  }
+
   async function persistDisplayFormatChanges(
     onStepSaved?: (saved: DisplayFormat) => void,
   ): Promise<DisplayFormat | null> {
-    let saved: DisplayFormat | null = null;
     const usageDirtyBefore = usageDirty;
-    if (isNew || !writeKey || dirty) {
-      saved =
-        isNew || !writeKey
-          ? await createDisplayFormat(writeBody())
-          : await saveDisplayFormat(writeKey, writeBody());
-      if (isNew) {
-        applySavedFormatState(saved);
-        return saved;
-      }
-      applySavedMetaState(saved);
-      if (!columnsDirty) {
-        applySavedColumnsState(saved);
-      }
-      if (!communitiesDirty) {
-        applySavedCommunitiesState(saved);
-      }
-      onStepSaved?.(saved);
-    }
-    const targetKey =
-      writeKey ||
-      saved?.name ||
-      saved?.internalName ||
-      normalizeDisplayFormatName(name);
-    if (isNew || !targetKey) {
+    let saved = await persistPrimaryFormat(onStepSaved);
+    if (isNew) {
       return saved;
     }
-    const current = saved ?? detail;
-    const baseMeta = {
-      name: current?.name || current?.internalName || targetKey,
-      label: current?.label || current?.displayName,
-      displayName: current?.displayName || current?.label,
-      description: current?.description,
-    };
+    const targetKey = displayFormatPersistTargetKey(writeKey, saved, name);
+    if (!targetKey) {
+      return saved;
+    }
+    const baseMeta = displayFormatWriteBaseMeta(saved ?? detail, targetKey);
     if (columnsDirty) {
-      const persistedColumns = reindexColumns(draftColumns);
-      const defaultSource = defaultSortSource(persistedColumns, sortSource);
-      const sortCol = persistedColumns.find(
-        (c) => columnSourceKey(c.source) === columnSourceKey(defaultSource),
-      );
-      const ascending = sortCol != null ? isColumnAscendingSort(sortCol) : true;
-      saved = await updateDisplayFormat(targetKey, {
-        ...baseMeta,
-        columns: persistedColumns,
-        sortedColumnNames: defaultSource || undefined,
-        ascendingSort: ascending,
-        descendingSort: !ascending,
-      });
-      applySavedColumnsState(saved);
-      if (!usageDirtyBefore) {
-        syncUsageDraftsFrom(saved);
-      }
-      if (!communitiesDirty) {
-        applySavedCommunitiesState(saved);
-      }
-      onStepSaved?.(saved);
+      saved = await persistColumnsChange(targetKey, baseMeta, usageDirtyBefore, onStepSaved);
     }
     if (communitiesDirty) {
-      saved = await updateDisplayFormat(targetKey, {
-        ...baseMeta,
-        allowedCommunities: toAllowedCommunitiesWriteBody(
-          allCommunities,
-          communityCatalog,
-          selectedCommunityKeys,
-        ),
-      });
-      applySavedCommunitiesState(saved);
-      onStepSaved?.(saved);
+      saved = await persistCommunitiesChange(targetKey, baseMeta, onStepSaved);
     }
     return saved;
   }
@@ -983,21 +989,10 @@ export function DisplayFormatDetailPanel({
     setNotice(null);
     const usageDirtyBefore = usageDirty;
     try {
-      const persistedColumns = reindexColumns(draftColumns);
-      const defaultSource = defaultSortSource(persistedColumns, sortSource);
-      const sortCol = persistedColumns.find(
-        (c) => columnSourceKey(c.source) === columnSourceKey(defaultSource),
-      );
-      const ascending = sortCol != null ? isColumnAscendingSort(sortCol) : true;
+      const columnsWrite = prepareDisplayFormatColumnsWrite(draftColumns, sortSource);
       const saved = await updateDisplayFormat(writeKey, {
-        name: detail?.name || detail?.internalName || writeKey,
-        label: detail?.label || detail?.displayName,
-        displayName: detail?.displayName || detail?.label,
-        description: detail?.description,
-        columns: persistedColumns,
-        sortedColumnNames: defaultSource || undefined,
-        ascendingSort: ascending,
-        descendingSort: !ascending,
+        ...displayFormatWriteBaseMeta(detail, writeKey),
+        ...columnsWrite.payload,
       });
       setDetail(saved);
       const cols = reindexColumns(normalizeColumns(saved.columns));
@@ -1005,7 +1000,9 @@ export function DisplayFormatDetailPanel({
       if (!usageDirtyBefore) {
         syncUsageDraftsFrom(saved);
       }
-      setSortSource(defaultSortSource(cols, saved.sortedColumnNames || defaultSource));
+      setSortSource(
+        defaultSortSource(cols, saved.sortedColumnNames || columnsWrite.defaultSource),
+      );
       setNotice(DEV_MSG.DF_COLUMNS_SAVED);
       onColumnsSaved?.(saved);
     } catch (err: unknown) {
