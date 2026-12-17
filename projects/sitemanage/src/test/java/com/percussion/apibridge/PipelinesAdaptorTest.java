@@ -68,7 +68,9 @@ import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
+import com.percussion.rest.pipelines.PipelineMapperGuessRequest;
 import com.percussion.rest.pipelines.PipelinePager;
+import com.percussion.rest.pipelines.PipelineResourceFromTableRequest;
 import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
@@ -121,6 +123,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
@@ -8321,5 +8324,421 @@ class PipelinesAdaptorTest {
     assertEquals(409, ex.getResponse().getStatus());
     PipelinesAdaptor.assertRequestRootUnique("fresh_root", new PSApplicationSummary[] {sum});
     PipelinesAdaptor.assertRequestRootUnique("fresh_root", null);
+  }
+
+  // ---- #8352: catalog pickers, live DB introspection, Guess auto-mapping, unique-index keys ----
+
+  private static PipelinesAdaptor metadataAdaptor(
+      IPSPipelineIrService ir,
+      PipelinesAdaptor.TableMetadataReader reader,
+      Map<String, DatabaseExplorerAdaptor.ConfiguredDatasource> catalog) {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    return new PipelinesAdaptor(
+        tok -> new PSApplicationSummary[] {sum},
+        () -> mock(IPSPipelineRuntimeService.class),
+        () -> ir,
+        (name, tok) -> mock(PSApplication.class),
+        () -> true,
+        noopLifecycle(),
+        (name, tok) -> detailNamed(name, true),
+        null,
+        null,
+        () -> catalog,
+        cmsName -> null,
+        null,
+        reader);
+  }
+
+  private static Map<String, DatabaseExplorerAdaptor.ConfiguredDatasource> cmsCatalog() {
+    return Map.of(
+        "cms", new DatabaseExplorerAdaptor.ConfiguredDatasource("cms", "cms", "repository", true));
+  }
+
+  private static PipelineIrDocument docWithResource(PipelineResourceIr resource) {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    if (resource != null) {
+      doc.getResources().add(resource);
+    }
+    return doc;
+  }
+
+  private static PipelineResourceIr sqlTankResource(
+      String name, String kind, String datasourceId, List<String> mapperColumns) {
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName(name);
+    resource.setKind(kind);
+    if (datasourceId != null) {
+      BackendTankStageIr tank = new BackendTankStageIr();
+      tank.setPresent(true);
+      tank.setAdapterType(BackendTankStageIr.ADAPTER_SQL);
+      tank.setDatasourceId(datasourceId);
+      BackendTableRefIr ref = new BackendTableRefIr();
+      ref.setAlias("o");
+      ref.setTable("ORDERS");
+      tank.setTables(new ArrayList<>(List.of(ref)));
+      resource.getStages().setBackendTank(tank);
+    }
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    List<MappingEntryIr> entries = new ArrayList<>();
+    for (String col : mapperColumns) {
+      MappingEntryIr entry = new MappingEntryIr();
+      entry.setDocumentField(col.toLowerCase(Locale.ROOT));
+      entry.setBackend("o." + col);
+      entry.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+      entries.add(entry);
+    }
+    mapper.setMappings(entries);
+    resource.getStages().setMapper(mapper);
+    return resource;
+  }
+
+  @Test
+  void suggestMapperRows_matchesCaseAndSeparatorInsensitiveNames() {
+    List<PipelineMapperEntry> rows =
+        PipelinesAdaptor.suggestMapperRows(
+            List.of("o.ORDER_ID", "o.CUSTOMER_NAME", "o.UNMATCHED_COL", "o.ID"),
+            List.of("/root/orderId", "customerName", "id", "orderId"));
+    assertEquals(3, rows.size());
+    // Full-path document field preserved verbatim; duplicate "orderId" assigned once.
+    assertEquals("/root/orderId", rows.get(0).getDocumentField());
+    assertEquals("o.ORDER_ID", rows.get(0).getBackend());
+    assertEquals("COLUMN", rows.get(0).getBackendKind());
+    // customerName matched via bare last-segment normalization.
+    assertEquals("customerName", rows.get(1).getDocumentField());
+    assertEquals("o.CUSTOMER_NAME", rows.get(1).getBackend());
+    assertEquals("id", rows.get(2).getDocumentField());
+    assertEquals("o.ID", rows.get(2).getBackend());
+    assertEquals("orderid", PipelinesAdaptor.normalizeGuessName("ORDER_ID"));
+    assertEquals("orderId", PipelinesAdaptor.toLowerCamelDocumentField("ORDER_ID"));
+  }
+
+  @Test
+  void guessMapper_derivesBackendColumnsFromLiveMetadataWithoutPersisting() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc =
+        docWithResource(
+            sqlTankResource("orders", PipelineResourceIr.KIND_QUERY, "cms", List.of("ID")));
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) -> {
+              assertEquals("cms", ds);
+              assertEquals("ORDERS", table);
+              return new PipelinesAdaptor.TableMetadata(
+                  List.of("ID", "ORDER_ID", "CUSTOMER_NAME"), List.of(List.of("ID")));
+            },
+            cmsCatalog());
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineMapperGuessRequest req = new PipelineMapperGuessRequest();
+      req.setDocumentFields(List.of("id", "orderId", "customerName"));
+      PipelineMapper out =
+          adaptor.guessMapper(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", req);
+      assertEquals(3, out.getMappings().size());
+      assertEquals("o.ID", out.getMappings().get(0).getBackend());
+      assertEquals("orderId", out.getMappings().get(1).getDocumentField());
+      assertEquals("o.CUSTOMER_NAME", out.getMappings().get(2).getBackend());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void guessMapper_fallsBackToExistingColumnMappingsWhenNoTankBinding() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc =
+        docWithResource(
+            sqlTankResource("orders", PipelineResourceIr.KIND_QUERY, null, List.of("ORDER_ID")));
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) -> {
+              throw new AssertionError("metadata reader must not be called without a tank");
+            },
+            cmsCatalog());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineMapperGuessRequest req = new PipelineMapperGuessRequest();
+      req.setDocumentFields(List.of("orderId"));
+      PipelineMapper out =
+          adaptor.guessMapper(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", req);
+      assertEquals(1, out.getMappings().size());
+      assertEquals("o.ORDER_ID", out.getMappings().get(0).getBackend());
+    }
+  }
+
+  @Test
+  void guessMapper_rejectsMissingDocumentFieldsAndMissingResource() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc =
+        docWithResource(
+            sqlTankResource("orders", PipelineResourceIr.KIND_QUERY, "cms", List.of()));
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) ->
+                new PipelinesAdaptor.TableMetadata(List.of("ID"), List.of(List.of("ID"))),
+            cmsCatalog());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException noDocs =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.guessMapper(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "orders",
+                      new PipelineMapperGuessRequest()));
+      assertEquals(400, noDocs.getResponse().getStatus());
+      WebApplicationException missing =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.guessMapper(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "noSuchResource",
+                      new PipelineMapperGuessRequest()));
+      assertEquals(404, missing.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void createResourceFromTable_persistsSqlTankAndStarterMappings() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(docWithResource(null)));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) -> {
+              assertEquals("cms", ds);
+              assertEquals("ORDERS", table);
+              return new PipelinesAdaptor.TableMetadata(
+                  List.of("ID", "ORDER_ID"), List.of(List.of("ID")));
+            },
+            cmsCatalog());
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineResourceFromTableRequest req = new PipelineResourceFromTableRequest();
+      req.setName("ordersFromTable");
+      req.setDatasourceId("cms");
+      req.setTable("ORDERS");
+      req.setAlias("o");
+      PipelineResourceIr created =
+          adaptor.createResourceFromTable(
+              URI.create("http://localhost/"), "sys_cmpDocuments", req);
+      assertEquals("ordersFromTable", created.getName());
+      assertEquals(PipelineResourceIr.KIND_QUERY, created.getKind());
+      assertEquals("ordersFromTable", created.getRequestPage());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineResourceIr persisted = cap.getValue().findResource("ordersFromTable");
+      assertNotNull(persisted);
+      BackendTankStageIr tank = persisted.getStages().getBackendTank();
+      assertTrue(tank.isDatasourceAdapter());
+      assertEquals(BackendTankStageIr.ADAPTER_SQL, tank.getAdapterType());
+      assertEquals("cms", tank.getDatasourceId());
+      assertEquals(1, tank.getTables().size());
+      assertEquals("o", tank.getTables().get(0).getAlias());
+      assertEquals("ORDERS", tank.getTables().get(0).getTable());
+      assertTrue(tank.getJoins().isEmpty());
+      MapperStageIr mapper = persisted.getStages().getMapper();
+      assertEquals(2, mapper.getMappings().size());
+      assertEquals("id", mapper.getMappings().get(0).getDocumentField());
+      assertEquals("o.ID", mapper.getMappings().get(0).getBackend());
+      assertEquals(MappingEntryIr.BACKEND_KIND_COLUMN, mapper.getMappings().get(0).getBackendKind());
+      assertEquals("orderId", mapper.getMappings().get(1).getDocumentField());
+      assertEquals("o.ORDER_ID", mapper.getMappings().get(1).getBackend());
+    }
+  }
+
+  @Test
+  void createResourceFromTable_rejectsDuplicatesBadInputAndUnknownTable() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments"))
+        .thenReturn(
+            Optional.of(
+                docWithResource(sqlTankResource("dup", PipelineResourceIr.KIND_QUERY, null, List.of("ID")))));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) ->
+                "MISSING".equals(table)
+                    ? null
+                    : new PipelinesAdaptor.TableMetadata(List.of("ID"), List.of(List.of("ID"))),
+            cmsCatalog());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineResourceFromTableRequest req = new PipelineResourceFromTableRequest();
+      req.setName("dup");
+      req.setDatasourceId("cms");
+      req.setTable("ORDERS");
+      WebApplicationException dup =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.createResourceFromTable(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", req));
+      assertEquals(409, dup.getResponse().getStatus());
+
+      req.setName("fresh");
+      req.setDatasourceId("not_allowed");
+      WebApplicationException badDs =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.createResourceFromTable(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", req));
+      assertEquals(400, badDs.getResponse().getStatus());
+
+      req.setDatasourceId("cms");
+      req.setTable("bad table");
+      WebApplicationException badTable =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.createResourceFromTable(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", req));
+      assertEquals(400, badTable.getResponse().getStatus());
+
+      req.setTable("MISSING");
+      WebApplicationException unknown =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.createResourceFromTable(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", req));
+      assertEquals(400, unknown.getResponse().getStatus());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putUpdater_validatesKeyColumnsAgainstUniqueIndexMetadata() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc =
+        docWithResource(
+            sqlTankResource(
+                "orders",
+                PipelineResourceIr.KIND_UPDATE,
+                "cms",
+                List.of("ID", "NAME", "ORDER_ID", "GHOST")));
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) -> {
+              assertEquals("cms", ds);
+              assertEquals("ORDERS", table);
+              return new PipelinesAdaptor.TableMetadata(
+                  List.of("ID", "NAME", "ORDER_ID"),
+                  List.of(List.of("ID"), List.of("ORDER_ID", "NAME")));
+            },
+            cmsCatalog());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater single = new PipelineUpdater();
+      single.setAllowInsert(Boolean.TRUE);
+      single.setKeyColumns(List.of("ID"));
+      PipelineUpdater saved =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", single);
+      assertEquals(List.of("ID"), saved.getKeyColumns());
+
+      PipelineUpdater composite = new PipelineUpdater();
+      composite.setAllowUpdate(Boolean.TRUE);
+      composite.setKeyColumns(List.of("o.ORDER_ID", "NAME"));
+      PipelineUpdater savedComposite =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", composite);
+      assertEquals(List.of("o.ORDER_ID", "NAME"), savedComposite.getKeyColumns());
+
+      PipelineUpdater notUnique = new PipelineUpdater();
+      notUnique.setAllowUpdate(Boolean.TRUE);
+      notUnique.setKeyColumns(List.of("NAME"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", notUnique));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("unique index"), ex.getMessage());
+      assertTrue(ex.getMessage().contains("ORDERS"), ex.getMessage());
+
+      PipelineUpdater ghost = new PipelineUpdater();
+      ghost.setAllowUpdate(Boolean.TRUE);
+      ghost.setKeyColumns(List.of("o.GHOST"));
+      WebApplicationException ghostEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", ghost));
+      assertEquals(400, ghostEx.getResponse().getStatus());
+      assertTrue(ghostEx.getMessage().contains("do not exist in table"), ghostEx.getMessage());
+    }
+  }
+
+  @Test
+  void putUpdater_metadataNullFailsClosed() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc =
+        docWithResource(
+            sqlTankResource(
+                "orders", PipelineResourceIr.KIND_UPDATE, "cms", List.of("ID")));
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(ir, (ds, table, schema) -> null, cmsCatalog());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowInsert(Boolean.TRUE);
+      body.setKeyColumns(List.of("ID"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void putUpdater_withoutDatasourceBindingSkipsUniqueIndexValidation() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc =
+        docWithResource(
+            sqlTankResource(
+                "orders", PipelineResourceIr.KIND_UPDATE, null, List.of("ID", "ORDER_ID")));
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) -> {
+              throw new AssertionError("metadata reader must not be called without a binding");
+            },
+            cmsCatalog());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowUpdate(Boolean.TRUE);
+      body.setKeyColumns(List.of("ORDER_ID"));
+      PipelineUpdater saved =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
+      assertEquals(List.of("ORDER_ID"), saved.getKeyColumns());
+    }
   }
 }

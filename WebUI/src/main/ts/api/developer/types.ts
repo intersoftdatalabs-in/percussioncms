@@ -553,6 +553,34 @@ export interface PipelineMapper {
   allowEmptyDocReturn?: boolean;
 }
 
+/**
+ * Body for POST /services/pipelines/{app}/resources/{resource}/mapper/guess
+ * (MAP-06). Read-only preview: guessed rows are not persisted.
+ */
+export interface PipelineMapperGuessRequest {
+  /** Candidate document field names (for example id, /root/orderId). */
+  documentFields?: string[];
+  /** Candidate backend columns; empty derives live JDBC metadata from the tank. */
+  backendColumns?: string[];
+}
+
+/**
+ * Body for POST /services/pipelines/{app}/resources/fromTable (§4
+ * "From database table"): creates a resource with a SQL backend tank plus
+ * starter mappings from live JDBC table metadata.
+ */
+export interface PipelineResourceFromTableRequest {
+  name: string;
+  description?: string;
+  kind?: string;
+  /** Allow-listed Database Explorer catalog id (never a JDBC URL). */
+  datasourceId: string;
+  /** Physical table or view name. */
+  table: string;
+  /** Optional alias; blank defaults to the table name. */
+  alias?: string;
+}
+
 /** Body for PUT /services/pipelines/{app}/resources/{resource}/updater. */
 export interface PipelineUpdater {
   /** Inserts permitted (UPD-01). */

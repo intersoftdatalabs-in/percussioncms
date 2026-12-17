@@ -22,6 +22,7 @@ import {
   jacksonSingularAsList,
   jacksonSingularAsStringList,
   createPipelineResource,
+  createPipelineResourceFromTable,
   deleteDatasourceBackend,
   deletePipelineApplication,
   deletePipelineResource,
@@ -34,6 +35,7 @@ import {
   getPager,
   getPipelineIr,
   getPipelineOpenApi,
+  guessPipelineMapper,
   normalizePipelineFilterGroupWire,
   normalizeStylesheetUriInput,
   openApiDownloadFilename,
@@ -110,6 +112,19 @@ import {
   predicateNode,
 } from "./pipelineFilterGroup";
 import { PipelineHooksEditor } from "./PipelineHooksEditor";
+import { CatalogPickSelect } from "./PipelineCatalogPicker";
+import {
+  appendCommaToken,
+  bareColumnOptions,
+  datasourcePickerOptions,
+  parseGuessDocumentFields,
+  primaryKeyColumns,
+  qualifiedColumnOptions,
+  tablePickerOptions,
+  useDatasourceTables,
+  usePipelineCatalog,
+  type CatalogPickerOption,
+} from "./pipelineCatalog";
 import {
   cloneHooksDraft,
   clientHooksError,
@@ -214,8 +229,9 @@ function FilterPredicateRow(props: {
   disabled: boolean;
   onChange: (patch: Partial<PipelineFilterGroup>) => void;
   ariaLabelSuffix?: string;
+  leftOptions?: CatalogPickerOption[];
 }) {
-  const { testPrefix, node, disabled, onChange, ariaLabelSuffix } = props;
+  const { testPrefix, node, disabled, onChange, ariaLabelSuffix, leftOptions } = props;
   const operator = node.operator || "=";
   const rightKind = (node.rightKind || "LITERAL").toUpperCase();
   const collectionOp = operator === "IN" || operator === "NOT IN";
@@ -276,6 +292,15 @@ function FilterPredicateRow(props: {
 
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+      <CatalogPickSelect
+        selectTestId={`${testPrefix}-left-pick`}
+        ariaLabel={`${DEV_MSG.PIPE_CATALOG_COLUMN_PICK}${ariaLabelSuffix || ""}`}
+        value={node.left || ""}
+        options={leftOptions || []}
+        onChange={(v) => onChange({ left: v })}
+        disabled={disabled}
+        placeholder={DEV_MSG.PIPE_CATALOG_COLUMN_PICK}
+      />
       <input
         data-testid={`${testPrefix}-left`}
         aria-label={`${DEV_MSG.PIPE_FILTER_COLUMN}${ariaLabelSuffix || ""}`}
@@ -1409,6 +1434,9 @@ export function PipelineDetailPanel({
   const [mapperBusy, setMapperBusy] = useState(false);
   const [mapperError, setMapperError] = useState<string | null>(null);
   const [mapperNotice, setMapperNotice] = useState<string | null>(null);
+  const [guessDocFields, setGuessDocFields] = useState("");
+  const [mapperGuessBusy, setMapperGuessBusy] = useState(false);
+  const mapperGuessInflight = useRef(false);
   const [updaterInsert, setUpdaterInsert] = useState(false);
   const [updaterUpdate, setUpdaterUpdate] = useState(false);
   const [updaterDelete, setUpdaterDelete] = useState(false);
@@ -1445,6 +1473,11 @@ export function PipelineDetailPanel({
   const [resCrudBusy, setResCrudBusy] = useState(false);
   const [resCrudError, setResCrudError] = useState<string | null>(null);
   const [resCrudNotice, setResCrudNotice] = useState<string | null>(null);
+  const [fromTableDs, setFromTableDs] = useState("");
+  const [fromTableTable, setFromTableTable] = useState("");
+  const [fromTableName, setFromTableName] = useState("");
+  const [fromTableBusy, setFromTableBusy] = useState(false);
+  const fromTableInflight = useRef(false);
   const [binaryPath, setBinaryPath] = useState("pipeline-binary-fixture");
   const [binaryContentType, setBinaryContentType] = useState("text/plain");
   const [binaryBusy, setBinaryBusy] = useState(false);
@@ -1495,6 +1528,28 @@ export function PipelineDetailPanel({
   const resultPageInflight = useRef(false);
   const tracingInflight = useRef(false);
   const mountedRef = useRef(true);
+
+  // Live design-time catalog metadata (#8352, CAT-01..CAT-03): Database Explorer
+  // datasources/tables/columns plus application-files schema candidates. Manual
+  // entry stays available when the catalog is empty or unavailable.
+  const pipelineCatalog = usePipelineCatalog({
+    enabled: isAdmin && detail != null,
+    appName: detail?.name || idOrName,
+    datasourceId: dsId.trim(),
+    tableNames: sqlTables.map((t) => t.table || ""),
+  });
+  const fromTableTables = useDatasourceTables(isAdmin && detail != null, fromTableDs);
+  const catalogDatasourceOptions = datasourcePickerOptions(pipelineCatalog.datasources);
+  const catalogTableOptions = tablePickerOptions(pipelineCatalog.tables);
+  const sqlColumnRefs = sqlTables.map((r) => ({ alias: r.alias, table: r.table }));
+  const catalogQualifiedColumns = qualifiedColumnOptions(
+    sqlColumnRefs,
+    pipelineCatalog.columnsByTable,
+  );
+  const catalogBareColumns = bareColumnOptions(sqlColumnRefs, pipelineCatalog.columnsByTable);
+  const catalogBackendOptions = [...catalogQualifiedColumns, ...catalogBareColumns];
+  const catalogPrimaryKeys = primaryKeyColumns(sqlColumnRefs, pipelineCatalog.columnsByTable);
+  const fromTableOptions = tablePickerOptions(fromTableTables.tables);
 
   useEffect(() => {
     setActiveTab("overview");
@@ -1571,6 +1626,8 @@ export function PipelineDetailPanel({
     setMapperBusy(false);
     setMapperError(null);
     setMapperNotice(null);
+    setGuessDocFields("");
+    setMapperGuessBusy(false);
     setUpdaterInsert(false);
     setUpdaterUpdate(false);
     setUpdaterDelete(false);
@@ -1607,6 +1664,10 @@ export function PipelineDetailPanel({
     setResCrudBusy(false);
     setResCrudError(null);
     setResCrudNotice(null);
+    setFromTableDs("");
+    setFromTableTable("");
+    setFromTableName("");
+    setFromTableBusy(false);
     setBinaryPath("pipeline-binary-fixture");
     setBinaryContentType("text/plain");
     setBinaryBusy(false);
@@ -2266,6 +2327,48 @@ export function PipelineDetailPanel({
     } finally {
       resCrudInflight.current = false;
       setResCrudBusy(false);
+    }
+  }
+
+  async function onCreateFromTable(): Promise<void> {
+    if (!detail || fromTableInflight.current) return;
+    const datasourceId = fromTableDs.trim();
+    const table = fromTableTable.trim();
+    const name = fromTableName.trim();
+    if (!datasourceId || !table || !name) {
+      setResCrudError(DEV_MSG.PIPE_FROM_TABLE_ERROR);
+      setResCrudNotice(null);
+      return;
+    }
+    fromTableInflight.current = true;
+    setFromTableBusy(true);
+    setResCrudError(null);
+    setResCrudNotice(null);
+    try {
+      const created = await createPipelineResourceFromTable(detail.name || idOrName, {
+        name,
+        kind: resNewKind,
+        datasourceId,
+        table,
+        ...(resNewDesc.trim() ? { description: resNewDesc.trim() } : {}),
+      });
+      if (!mountedRef.current) return;
+      setFromTableName("");
+      setResCrudNotice(
+        created.name
+          ? `${DEV_MSG.PIPE_FROM_TABLE_DONE} (${created.name})`
+          : DEV_MSG.PIPE_FROM_TABLE_DONE,
+      );
+      if (created.name) {
+        setResourceName(created.name);
+      }
+      await refreshIrSilently({ suppressSync: true });
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_FROM_TABLE_ERROR));
+    } finally {
+      fromTableInflight.current = false;
+      if (mountedRef.current) setFromTableBusy(false);
     }
   }
 
@@ -3350,6 +3453,37 @@ export function PipelineDetailPanel({
     return savedOk;
   }
 
+  /** MAP-06 "Guess": preview name-similarity mappings into the editor (not persisted). */
+  async function onGuessMapper(): Promise<void> {
+    if (!detail || mapperGuessInflight.current) return;
+    const resource = resourceName.trim();
+    if (!resource) {
+      setMapperError(DEV_MSG.PIPE_MAPPER_RESOURCE_REQUIRED);
+      setMapperNotice(null);
+      return;
+    }
+    const documentFields = parseGuessDocumentFields(guessDocFields);
+    mapperGuessInflight.current = true;
+    setMapperGuessBusy(true);
+    setMapperError(null);
+    setMapperNotice(null);
+    try {
+      const guessed = await guessPipelineMapper(idOrName, resource, {
+        ...(documentFields.length > 0 ? { documentFields } : {}),
+      });
+      if (!mountedRef.current) return;
+      setMapperRows(savedMapperRows(guessed));
+      const count = (guessed.mappings || []).length;
+      setMapperNotice(`${DEV_MSG.PIPE_MAPPER_GUESS_DONE} (${count})`);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setMapperError(panelErrMsg(err, DEV_MSG.PIPE_MAPPER_GUESS_ERROR));
+    } finally {
+      mapperGuessInflight.current = false;
+      if (mountedRef.current) setMapperGuessBusy(false);
+    }
+  }
+
   async function onSaveUpdater(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || updaterInflight.current) return false;
     const resource = resourceName.trim();
@@ -3377,10 +3511,11 @@ export function PipelineDetailPanel({
         keyColumns,
       });
       if (!mountedRef.current) return false;
+      const savedKeysText = jacksonSingularAsStringList(saved.keyColumns).join(", ");
       setUpdaterInsert(saved.allowInsert === true);
       setUpdaterUpdate(saved.allowUpdate === true);
       setUpdaterDelete(saved.allowDelete === true);
-      setUpdaterKeyColumns((saved.keyColumns ?? []).join(", "));
+      setUpdaterKeyColumns(savedKeysText);
       setUpdaterNotice(DEV_MSG.PIPE_UPDATER_SAVED);
       if (draftSnapshotRef.current) {
         draftSnapshotRef.current = {
@@ -3388,7 +3523,7 @@ export function PipelineDetailPanel({
           updaterInsert: saved.allowInsert === true,
           updaterUpdate: saved.allowUpdate === true,
           updaterDelete: saved.allowDelete === true,
-          updaterKeyColumns: (saved.keyColumns ?? []).join(", "),
+          updaterKeyColumns: savedKeysText,
         };
       }
       if (!options?.skipIrRefresh) {
@@ -4437,6 +4572,69 @@ export function PipelineDetailPanel({
                         {resCrudBusy ? DEV_MSG.PIPE_RES_DELETING : DEV_MSG.PIPE_RES_DELETE}
                       </button>
                     </div>
+                    <div
+                      data-testid="developer-pipe-from-table"
+                      style={{
+                        marginTop: "10px",
+                        paddingTop: "8px",
+                        borderTop: `1px solid ${catalogColors.softBorder}`,
+                      }}
+                    >
+                      <div style={{ fontWeight: 600, fontSize: "0.9rem", marginBottom: "4px" }}>
+                        {DEV_MSG.PIPE_FROM_TABLE}
+                      </div>
+                      <p
+                        data-testid="developer-pipe-from-table-hint"
+                        style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "0 0 8px" }}
+                      >
+                        {DEV_MSG.PIPE_FROM_TABLE_HINT}
+                      </p>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                        <CatalogPickSelect
+                          selectTestId="developer-pipe-from-table-ds-pick"
+                          ariaLabel={DEV_MSG.PIPE_FROM_TABLE_DS}
+                          value={fromTableDs}
+                          options={catalogDatasourceOptions}
+                          onChange={(v) => {
+                            setFromTableDs(v);
+                            setFromTableTable("");
+                          }}
+                          disabled={resCrudBusy || fromTableBusy}
+                          placeholder={DEV_MSG.PIPE_CATALOG_DATASOURCE_PICK}
+                        />
+                        <CatalogPickSelect
+                          selectTestId="developer-pipe-from-table-table-pick"
+                          ariaLabel={DEV_MSG.PIPE_FROM_TABLE_TABLE}
+                          value={fromTableTable}
+                          options={fromTableOptions}
+                          onChange={(v) => setFromTableTable(v)}
+                          disabled={resCrudBusy || fromTableBusy || !fromTableDs.trim()}
+                          placeholder={DEV_MSG.PIPE_CATALOG_TABLE_PICK}
+                        />
+                        <input
+                          type="text"
+                          data-testid="developer-pipe-from-table-name"
+                          aria-label={DEV_MSG.PIPE_FROM_TABLE_NAME}
+                          placeholder={DEV_MSG.PIPE_FROM_TABLE_NAME}
+                          value={fromTableName}
+                          disabled={resCrudBusy || fromTableBusy}
+                          onChange={(e) => setFromTableName(e.target.value)}
+                          style={{ ...textInput, maxWidth: "180px" }}
+                        />
+                        <button
+                          type="button"
+                          data-testid="developer-pipe-from-table-create"
+                          aria-label={DEV_MSG.PIPE_FROM_TABLE_CREATE}
+                          disabled={resCrudBusy || fromTableBusy}
+                          onClick={() => void onCreateFromTable()}
+                          style={resCrudBusy || fromTableBusy ? disabledPrimary : secondaryButton}
+                        >
+                          {fromTableBusy
+                            ? DEV_MSG.PIPE_FROM_TABLE_CREATING
+                            : DEV_MSG.PIPE_FROM_TABLE_CREATE}
+                        </button>
+                      </div>
+                    </div>
                     {resCrudNotice ? (
                       <div
                         role="status"
@@ -4751,16 +4949,45 @@ export function PipelineDetailPanel({
                 <label htmlFor="developer-pipe-datasource-id" style={fieldLabel}>
                   {DEV_MSG.PIPE_DATASOURCE_ID}
                 </label>
-                <input
-                  id="developer-pipe-datasource-id"
-                  data-testid="developer-pipe-datasource-id"
-                  value={dsId}
-                  onChange={(e) => setDsId(e.target.value)}
-                  disabled={fieldsLocked || dsBusy}
-                  style={textInput}
-                  placeholder={DEV_MSG.PIPE_DATASOURCE_ID_PLACEHOLDER}
-                  autoComplete="off"
-                />
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                  <CatalogPickSelect
+                    selectTestId="developer-pipe-datasource-pick"
+                    ariaLabel={DEV_MSG.PIPE_CATALOG_DATASOURCE_PICK}
+                    value={dsId}
+                    options={catalogDatasourceOptions}
+                    onChange={(v) => setDsId(v)}
+                    disabled={fieldsLocked || dsBusy}
+                    placeholder={DEV_MSG.PIPE_CATALOG_DATASOURCE_PICK}
+                  />
+                  <input
+                    id="developer-pipe-datasource-id"
+                    data-testid="developer-pipe-datasource-id"
+                    value={dsId}
+                    onChange={(e) => setDsId(e.target.value)}
+                    disabled={fieldsLocked || dsBusy}
+                    style={textInput}
+                    placeholder={DEV_MSG.PIPE_DATASOURCE_ID_PLACEHOLDER}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    data-testid="developer-pipe-catalog-refresh"
+                    aria-label={DEV_MSG.PIPE_CATALOG_REFRESH}
+                    disabled={fieldsLocked || dsBusy}
+                    onClick={() => pipelineCatalog.reload()}
+                    style={secondaryButton}
+                  >
+                    {DEV_MSG.PIPE_CATALOG_REFRESH}
+                  </button>
+                </div>
+                {pipelineCatalog.error ? (
+                  <p
+                    data-testid="developer-pipe-catalog-error"
+                    style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "4px 0 0" }}
+                  >
+                    {DEV_MSG.PIPE_CATALOG_ERROR}
+                  </p>
+                ) : null}
               </div>
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 <button
@@ -4827,6 +5054,20 @@ export function PipelineDetailPanel({
                   key={i}
                   style={{ marginBottom: "12px", display: "flex", flexWrap: "wrap", gap: "8px" }}
                 >
+                  <CatalogPickSelect
+                    selectTestId={`developer-pipe-sql-table-pick-${i}`}
+                    ariaLabel={`${DEV_MSG.PIPE_CATALOG_TABLE_PICK} ${i + 1}`}
+                    value={row.table || ""}
+                    options={catalogTableOptions}
+                    onChange={(v) =>
+                      updateSqlTableRow(i, {
+                        table: v,
+                        alias: (row.alias || "").trim() ? row.alias : v,
+                      })
+                    }
+                    disabled={fieldsLocked || sqlBusy || !dsId.trim()}
+                    placeholder={DEV_MSG.PIPE_CATALOG_TABLE_PICK}
+                  />
                   <input
                     data-testid={`developer-pipe-sql-table-alias-${i}`}
                     aria-label={`${DEV_MSG.PIPE_SQL_TANK_TABLE_ALIAS} ${i + 1}`}
@@ -4894,6 +5135,15 @@ export function PipelineDetailPanel({
                     <option value="RIGHT">RIGHT</option>
                     <option value="FULL">FULL</option>
                   </select>
+                  <CatalogPickSelect
+                    selectTestId={`developer-pipe-sql-join-left-pick-${i}`}
+                    ariaLabel={`${DEV_MSG.PIPE_CATALOG_COLUMN_PICK} ${DEV_MSG.PIPE_SQL_TANK_JOIN_LEFT} ${i + 1}`}
+                    value={row.left || ""}
+                    options={catalogQualifiedColumns}
+                    onChange={(v) => updateSqlJoinRow(i, { left: v })}
+                    disabled={fieldsLocked || sqlBusy}
+                    placeholder={DEV_MSG.PIPE_CATALOG_COLUMN_PICK}
+                  />
                   <input
                     data-testid={`developer-pipe-sql-join-left-${i}`}
                     aria-label={`${DEV_MSG.PIPE_SQL_TANK_JOIN_LEFT} ${i + 1}`}
@@ -4903,6 +5153,15 @@ export function PipelineDetailPanel({
                     style={{ ...textInput, maxWidth: "180px" }}
                     placeholder={DEV_MSG.PIPE_SQL_TANK_JOIN_LEFT}
                     autoComplete="off"
+                  />
+                  <CatalogPickSelect
+                    selectTestId={`developer-pipe-sql-join-right-pick-${i}`}
+                    ariaLabel={`${DEV_MSG.PIPE_CATALOG_COLUMN_PICK} ${DEV_MSG.PIPE_SQL_TANK_JOIN_RIGHT} ${i + 1}`}
+                    value={row.right || ""}
+                    options={catalogQualifiedColumns}
+                    onChange={(v) => updateSqlJoinRow(i, { right: v })}
+                    disabled={fieldsLocked || sqlBusy}
+                    placeholder={DEV_MSG.PIPE_CATALOG_COLUMN_PICK}
                   />
                   <input
                     data-testid={`developer-pipe-sql-join-right-${i}`}
@@ -5047,16 +5306,27 @@ export function PipelineDetailPanel({
                 <label htmlFor="developer-pipe-page-tank-schema" style={fieldLabel}>
                   {DEV_MSG.PIPE_PAGE_TANK_SCHEMA}
                 </label>
-                <input
-                  id="developer-pipe-page-tank-schema"
-                  data-testid="developer-pipe-page-tank-schema"
-                  value={pageTankSchema}
-                  onChange={(e) => setPageTankSchema(e.target.value)}
-                  disabled={fieldsLocked || pageTankBusy}
-                  style={textInput}
-                  placeholder={DEV_MSG.PIPE_PAGE_TANK_SCHEMA_PLACEHOLDER}
-                  autoComplete="off"
-                />
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                  <CatalogPickSelect
+                    selectTestId="developer-pipe-page-tank-schema-pick"
+                    ariaLabel={DEV_MSG.PIPE_CATALOG_SCHEMA_PICK}
+                    value={pageTankSchema}
+                    options={pipelineCatalog.schemaFiles}
+                    onChange={(v) => setPageTankSchema(v)}
+                    disabled={fieldsLocked || pageTankBusy}
+                    placeholder={DEV_MSG.PIPE_CATALOG_SCHEMA_PICK}
+                  />
+                  <input
+                    id="developer-pipe-page-tank-schema"
+                    data-testid="developer-pipe-page-tank-schema"
+                    value={pageTankSchema}
+                    onChange={(e) => setPageTankSchema(e.target.value)}
+                    disabled={fieldsLocked || pageTankBusy}
+                    style={textInput}
+                    placeholder={DEV_MSG.PIPE_PAGE_TANK_SCHEMA_PLACEHOLDER}
+                    autoComplete="off"
+                  />
+                </div>
               </div>
               <div style={{ marginBottom: "12px" }}>
                 <label htmlFor="developer-pipe-page-tank-action-field" style={fieldLabel}>
@@ -5426,6 +5696,7 @@ export function PipelineDetailPanel({
                   testPrefix="developer-pipe-filter-pred-0"
                   node={rootPredicate(filterGroup)}
                   disabled={fieldsLocked || filterBusy}
+                  leftOptions={catalogQualifiedColumns}
                   onChange={(patch) =>
                     setFilterGroup((g) => rebuildFilterGroup(g, { pred: patch }))
                   }
@@ -5456,6 +5727,7 @@ export function PipelineDetailPanel({
                     ariaLabelSuffix={` ${i + 1}`}
                     node={nestedPredicate(filterGroup, i)}
                     disabled={fieldsLocked || filterBusy}
+                    leftOptions={catalogQualifiedColumns}
                     onChange={(patch) =>
                       setFilterGroup((g) =>
                         rebuildFilterGroup(g, { nestedIndex: i, nestedPred: patch }),
@@ -5514,6 +5786,17 @@ export function PipelineDetailPanel({
                     disabled={fieldsLocked || mapperBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
                     autoComplete="off"
+                  />
+                  <CatalogPickSelect
+                    selectTestId={`developer-pipe-mapper-backend-pick-${i}`}
+                    ariaLabel={`${DEV_MSG.PIPE_MAPPER_BACKEND_PICK} ${i + 1}`}
+                    value={row.backend || ""}
+                    options={catalogBackendOptions}
+                    onChange={(v) =>
+                      updateMapperRow(i, { backend: v, backendKind: "COLUMN" })
+                    }
+                    disabled={fieldsLocked || mapperBusy}
+                    placeholder={DEV_MSG.PIPE_MAPPER_BACKEND_PICK}
                   />
                   <input
                     data-testid={`developer-pipe-mapper-backend-${i}`}
@@ -5636,6 +5919,35 @@ export function PipelineDetailPanel({
                 >
                   {DEV_MSG.PIPE_MAPPER_ADD_ROW}
                 </button>
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-mapper-guess-fields" style={fieldLabel}>
+                  {DEV_MSG.PIPE_MAPPER_GUESS_FIELDS}
+                </label>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                  <input
+                    id="developer-pipe-mapper-guess-fields"
+                    data-testid="developer-pipe-mapper-guess-fields"
+                    value={guessDocFields}
+                    onChange={(e) => setGuessDocFields(e.target.value)}
+                    disabled={fieldsLocked || mapperGuessBusy}
+                    style={{ ...textInput, maxWidth: "260px" }}
+                    placeholder={DEV_MSG.PIPE_MAPPER_GUESS_FIELDS_PLACEHOLDER}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    data-testid="developer-pipe-mapper-guess"
+                    aria-label={DEV_MSG.PIPE_MAPPER_GUESS}
+                    disabled={fieldsLocked || mapperGuessBusy}
+                    onClick={() => void onGuessMapper()}
+                    style={fieldsLocked || mapperGuessBusy ? disabledPrimary : secondaryButton}
+                  >
+                    {mapperGuessBusy
+                      ? DEV_MSG.PIPE_MAPPER_GUESSING
+                      : DEV_MSG.PIPE_MAPPER_GUESS}
+                  </button>
+                </div>
               </div>
               <div style={{ marginBottom: "12px" }}>
                 <label
@@ -5767,19 +6079,38 @@ export function PipelineDetailPanel({
                 >
                   {DEV_MSG.PIPE_UPDATER_KEY_COLUMNS}
                 </label>
-                <input
-                  id="developer-pipe-updater-key-columns"
-                  data-testid="developer-pipe-updater-key-columns"
-                  type="text"
-                  value={updaterKeyColumns}
-                  onChange={(e) => setUpdaterKeyColumns(e.target.value)}
-                  disabled={fieldsLocked || updaterBusy}
-                  placeholder={DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER}
-                  style={{ width: "100%", maxWidth: "28rem" }}
-                />
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                  <CatalogPickSelect
+                    selectTestId="developer-pipe-updater-key-pick"
+                    ariaLabel={DEV_MSG.PIPE_UPDATER_KEY_PICK}
+                    value=""
+                    options={catalogBackendOptions}
+                    onChange={(v) => setUpdaterKeyColumns((cur) => appendCommaToken(cur, v))}
+                    disabled={fieldsLocked || updaterBusy}
+                    placeholder={DEV_MSG.PIPE_UPDATER_KEY_PICK}
+                  />
+                  <input
+                    id="developer-pipe-updater-key-columns"
+                    data-testid="developer-pipe-updater-key-columns"
+                    type="text"
+                    value={updaterKeyColumns}
+                    onChange={(e) => setUpdaterKeyColumns(e.target.value)}
+                    disabled={fieldsLocked || updaterBusy}
+                    placeholder={DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER}
+                    style={{ width: "100%", maxWidth: "28rem" }}
+                  />
+                </div>
                 <p style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "4px 0 0" }}>
                   {DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_HINT}
                 </p>
+                {catalogPrimaryKeys.length > 0 ? (
+                  <p
+                    data-testid="developer-pipe-updater-key-catalog-hint"
+                    style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "4px 0 0" }}
+                  >
+                    {DEV_MSG.PIPE_UPDATER_KEY_PK_HINT}: {catalogPrimaryKeys.join(", ")}
+                  </p>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -6013,6 +6344,22 @@ export function PipelineDetailPanel({
                   <label htmlFor="developer-pipe-pager-sort-input" style={fieldLabel}>
                     {DEV_MSG.PIPE_PAGER_SORT_LINES}
                   </label>
+                  <CatalogPickSelect
+                    selectTestId="developer-pipe-pager-sort-pick"
+                    ariaLabel={DEV_MSG.PIPE_PAGER_SORT_PICK}
+                    value=""
+                    options={catalogQualifiedColumns}
+                    onChange={(v) =>
+                      setPagerSortInput((cur) => {
+                        const line = `${v}:asc`;
+                        const existing = (cur || "").trim();
+                        return existing ? `${existing}\n${line}` : line;
+                      })
+                    }
+                    disabled={fieldsLocked || pagerBusy}
+                    placeholder={DEV_MSG.PIPE_PAGER_SORT_PICK}
+                    style={{ marginBottom: "6px" }}
+                  />
                   <textarea
                     id="developer-pipe-pager-sort-input"
                     data-testid="developer-pipe-pager-sort-input"

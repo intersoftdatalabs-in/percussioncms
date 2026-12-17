@@ -37,6 +37,8 @@ import com.percussion.design.objectstore.server.PSXmlObjectStoreLockerId;
 import com.percussion.error.PSNonUniqueException;
 import com.percussion.error.PSNotFoundException;
 import com.percussion.error.PSNotLockedException;
+import com.percussion.rest.databaseexplorer.DatabaseExplorerColumn;
+import com.percussion.rest.databaseexplorer.DatabaseExplorerTable;
 import com.percussion.rest.pipelines.ApplicationDataSetSummary;
 import com.percussion.rest.pipelines.ApplicationDetail;
 import com.percussion.rest.pipelines.ApplicationExport;
@@ -51,6 +53,7 @@ import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelinePageDataTank;
+import com.percussion.rest.pipelines.PipelineResourceFromTableRequest;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineSelector;
@@ -62,6 +65,7 @@ import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
+import com.percussion.rest.pipelines.PipelineMapperGuessRequest;
 import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelineOpenApiGenerator;
 import com.percussion.rest.pipelines.PipelinePager;
@@ -132,6 +136,7 @@ import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.util.PSCollection;
 import com.percussion.utils.jdbc.IPSConnectionInfo;
+import com.percussion.utils.jdbc.PSConnectionDetail;
 import com.percussion.utils.jdbc.PSConnectionHelper;
 import com.percussion.utils.jdbc.PSConnectionInfo;
 import com.percussion.utils.request.PSRequestInfo;
@@ -156,7 +161,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -231,6 +240,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   private final Supplier<Map<String, DatabaseExplorerAdaptor.ConfiguredDatasource>> datasourceCatalog;
   private final DatasourceConnectionProbe connectionProbe;
   private final ApplicationBundleIo bundleIo;
+  private final TableMetadataReader tableMetadataReader;
 
   /** Injected by Spring in production; unused when {@link #adminChecker} is overridden in tests. */
   @Autowired(required = false)
@@ -485,6 +495,41 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       Supplier<Map<String, DatabaseExplorerAdaptor.ConfiguredDatasource>> datasourceCatalog,
       DatasourceConnectionProbe connectionProbe,
       ApplicationBundleIo bundleIo) {
+    this(
+        summaryLoader,
+        runtimeSupplier,
+        irSupplier,
+        applicationLoader,
+        adminChecker,
+        lifecycleOps,
+        detailLoader,
+        validationOps,
+        persistOps,
+        datasourceCatalog,
+        connectionProbe,
+        bundleIo,
+        null);
+  }
+
+  /**
+   * Full canonical constructor with the JDBC table-metadata seam. {@code tableMetadataReader}
+   * reads columns and unique key sets (primary key plus unique indexes) for an allow-listed
+   * datasource table; {@code null} uses the production JDBC {@code DatabaseMetaData} reader.
+   */
+  PipelinesAdaptor(
+      Function<PSSecurityToken, PSApplicationSummary[]> summaryLoader,
+      Supplier<IPSPipelineRuntimeService> runtimeSupplier,
+      Supplier<IPSPipelineIrService> irSupplier,
+      BiFunction<String, PSSecurityToken, PSApplication> applicationLoader,
+      BooleanSupplier adminChecker,
+      ApplicationLifecycleOps lifecycleOps,
+      ApplicationDetailLoader detailLoader,
+      ApplicationValidationOps validationOps,
+      ApplicationPersistOps persistOps,
+      Supplier<Map<String, DatabaseExplorerAdaptor.ConfiguredDatasource>> datasourceCatalog,
+      DatasourceConnectionProbe connectionProbe,
+      ApplicationBundleIo bundleIo,
+      TableMetadataReader tableMetadataReader) {
     this.summaryLoader = summaryLoader;
     this.runtimeSupplier =
         runtimeSupplier != null ? runtimeSupplier : defaultRuntimeSupplier();
@@ -505,6 +550,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     this.connectionProbe =
         connectionProbe != null ? connectionProbe : PipelinesAdaptor::probeDatasourceConnection;
     this.bundleIo = bundleIo != null ? bundleIo : new DefaultApplicationBundleIo();
+    this.tableMetadataReader =
+        tableMetadataReader != null
+            ? tableMetadataReader
+            : this::readTableMetadataFromDatasource;
   }
 
   /**
@@ -568,6 +617,160 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
    */
   interface DatasourceConnectionProbe {
     String probe(String cmsDatasourceName);
+  }
+
+  /**
+   * Columns plus unique key column sets (primary key and unique indexes) for one allow-listed
+   * datasource table. Used by mapper Guess (live backend column derivation), create-from-table,
+   * and updater key-column unique-index validation (BDT-06/UPD-03).
+   */
+  record TableMetadata(List<String> columns, List<List<String>> uniqueKeys) {}
+
+  /** Reads live JDBC table metadata for an allow-listed datasource (injectable for tests). */
+  interface TableMetadataReader {
+
+    /**
+     * @param datasourceId allow-listed catalog id
+     * @param table physical table or view name
+     * @param schema optional schema; {@code null} uses the datasource origin
+     * @return metadata, or {@code null} when the table does not exist
+     */
+    TableMetadata read(String datasourceId, String table, String schema);
+  }
+
+  /**
+   * Production JDBC metadata reader: resolves the allow-listed datasource connection, then reads
+   * columns, primary-key columns, and unique-index column sets ({@code DatabaseMetaData}).
+   */
+  private TableMetadata readTableMetadataFromDatasource(
+      String datasourceId, String table, String schema) {
+    DatabaseExplorerAdaptor.ConfiguredDatasource configured =
+        datasourceCatalog.get().get(datasourceId);
+    if (configured == null) {
+      return null;
+    }
+    IPSConnectionInfo info =
+        configured.repository() ? null : new PSConnectionInfo(configured.cmsDatasourceName());
+    try (Connection conn = PSConnectionHelper.getDbConnection(info)) {
+      if (conn == null) {
+        return null;
+      }
+      PSConnectionDetail detail = PSConnectionHelper.getConnectionDetail(info);
+      String catalogName =
+          detail != null && StringUtils.isNotBlank(detail.getDatabase())
+              ? detail.getDatabase()
+              : null;
+      String effectiveSchema =
+          schema != null && !schema.isBlank()
+              ? schema
+              : detail != null && StringUtils.isNotBlank(detail.getOrigin())
+                  ? detail.getOrigin()
+                  : null;
+      return readTableMetadataFromConnection(conn, catalogName, effectiveSchema, table);
+    } catch (SQLException | NamingException | RuntimeException e) {
+      log.debug("Pipeline table metadata read failed: {}", e.toString());
+      throw new WebApplicationException(
+          "Unable to read JDBC metadata for table " + table, 400);
+    }
+  }
+
+  /**
+   * Read columns and unique key sets for one table from an open connection. Returns {@code null}
+   * when the table is unknown. Unique key sets combine the primary key with every unique index;
+   * drivers that reject index metadata for views yield empty key sets rather than failing.
+   */
+  static TableMetadata readTableMetadataFromConnection(
+      Connection conn, String catalogName, String schema, String table) throws SQLException {
+    DatabaseExplorerTable resolved =
+        DatabaseExplorerAdaptor.resolveTable(conn, catalogName, schema, table);
+    if (resolved == null) {
+      return null;
+    }
+    String effectiveSchema =
+        resolved.getSchema() != null
+            ? resolved.getSchema()
+            : schema != null && !schema.isBlank() ? schema : null;
+    String canonicalName = resolved.getName();
+    List<DatabaseExplorerColumn> cols =
+        DatabaseExplorerAdaptor.listColumnsFromMeta(
+            conn, catalogName, effectiveSchema, canonicalName);
+    if (cols == null) {
+      return null;
+    }
+    List<String> columns = new ArrayList<>();
+    for (DatabaseExplorerColumn c : cols) {
+      if (c != null && StringUtils.isNotBlank(c.getName())) {
+        columns.add(c.getName().trim());
+      }
+    }
+    List<List<String>> uniqueKeys = new ArrayList<>();
+    DatabaseMetaData meta = conn.getMetaData();
+    try {
+      List<String> pk = new ArrayList<>();
+      try (ResultSet rs = meta.getPrimaryKeys(catalogName, effectiveSchema, canonicalName)) {
+        if (rs != null) {
+          TreeMap<Integer, String> ordered = new TreeMap<>();
+          while (rs.next()) {
+            String col = rs.getString("COLUMN_NAME");
+            if (StringUtils.isBlank(col)) {
+              continue;
+            }
+            int seq = rs.getShort("KEY_SEQ");
+            ordered.put(seq, col.trim());
+          }
+          pk.addAll(ordered.values());
+        }
+      }
+      if (!pk.isEmpty()) {
+        uniqueKeys.add(pk);
+      }
+    } catch (SQLException e) {
+      log.debug("Primary-key metadata unavailable for {}: {}", canonicalName, e.toString());
+    }
+    try {
+      Map<String, List<String>> byIndex = new LinkedHashMap<>();
+      try (ResultSet rs =
+          meta.getIndexInfo(catalogName, effectiveSchema, canonicalName, true, false)) {
+        if (rs != null) {
+          while (rs.next()) {
+            String indexName = rs.getString("INDEX_NAME");
+            String col = rs.getString("COLUMN_NAME");
+            if (StringUtils.isBlank(indexName) || StringUtils.isBlank(col)) {
+              continue;
+            }
+            // Skip table statistics rows whose index name is null (already filtered) and
+            // rows the driver flags as not unique.
+            if (!rs.getBoolean("NON_UNIQUE")) {
+              byIndex
+                  .computeIfAbsent(indexName.trim(), k -> new ArrayList<>())
+                  .add(col.trim());
+            }
+          }
+        }
+      }
+      for (List<String> key : byIndex.values()) {
+        if (!key.isEmpty() && !containsCaseInsensitiveKeySet(uniqueKeys, key)) {
+          uniqueKeys.add(key);
+        }
+      }
+    } catch (SQLException e) {
+      log.debug("Unique-index metadata unavailable for {}: {}", canonicalName, e.toString());
+    }
+    return new TableMetadata(columns, uniqueKeys);
+  }
+
+  private static boolean containsCaseInsensitiveKeySet(
+      List<List<String>> keys, List<String> candidate) {
+    Set<String> want = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    want.addAll(candidate);
+    for (List<String> existing : keys) {
+      Set<String> have = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+      have.addAll(existing);
+      if (have.equals(want)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static PSApplication loadApplicationObject(String name, PSSecurityToken tok) {
@@ -2810,6 +3013,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       PipelineResourceIr resource = findOrCreateUpdateResource(doc, safeResource);
       requireUpdateKindForUpdater(resource);
       requireValidKeyColumns(resource, stage);
+      requireUniqueIndexKeyColumns(resource, stage);
       attachUpdaterStage(resource, stage);
       ir.save(doc);
       return fromUpdaterStageIr(stage);
@@ -4666,6 +4870,532 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new WebApplicationException(
           e.getMessage() != null ? e.getMessage() : "Failed to create pipeline resource", 400);
     }
+  }
+
+  /**
+   * Admin: create a native IR resource from a live JDBC table (§4 "From database table").
+   * Introspects columns for the allow-listed datasource table, persists a SQL backend tank
+   * referencing that table plus starter {@code COLUMN} mapper mappings, and returns the created
+   * resource. Duplicate resource names are 409. Never echoes JDBC URLs or credentials.
+   */
+  @Override
+  public PipelineResourceIr createResourceFromTable(
+      URI baseUri, String appName, PipelineResourceFromTableRequest request) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    if (request == null) {
+      throw new IllegalArgumentException("Resource body is required");
+    }
+    String resName = requireValidResourceName(request.getName());
+    String kind = normalizeCreatableResourceKind(request.getKind());
+    String datasourceId =
+        request.getDatasourceId() != null ? request.getDatasourceId().trim() : "";
+    if (datasourceId.isEmpty()) {
+      throw new WebApplicationException("datasourceId is required", 400);
+    }
+    requireAllowListedDatasource(datasourceId);
+    String table = request.getTable() != null ? request.getTable().trim() : "";
+    if (!DatabaseExplorerAdaptor.isSafeSqlIdent(table)) {
+      throw new WebApplicationException("Invalid table", 400);
+    }
+    String alias =
+        StringUtils.isNotBlank(request.getAlias()) ? request.getAlias().trim() : table;
+    if (!DatabaseExplorerAdaptor.isSafeSqlIdent(alias)) {
+      throw new WebApplicationException("Invalid table alias", 400);
+    }
+    TableMetadata metadata = readKeyTableMetadataOrFail(datasourceId, table);
+    List<String> columns = normalizedNonBlank(metadata.columns());
+    if (columns.isEmpty()) {
+      throw new WebApplicationException("Table has no columns: " + table, 400);
+    }
+    PSSecurityToken tok = currentPagerToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      if (doc.findResource(resName) != null) {
+        throw new WebApplicationException("Pipeline resource already exists: " + resName, 409);
+      }
+      PipelineResourceIr resource = new PipelineResourceIr();
+      resource.setName(resName);
+      resource.setKind(kind);
+      if (request.getDescription() != null) {
+        resource.setDescription(request.getDescription().trim());
+      }
+      resource.setRequestPage(resName);
+      PipelineStagesIr stages = new PipelineStagesIr();
+      BackendTankStageIr backend = new BackendTankStageIr();
+      backend.setPresent(true);
+      backend.setAdapterType(BackendTankStageIr.ADAPTER_SQL);
+      backend.setDatasourceId(datasourceId);
+      BackendTableRefIr ref = new BackendTableRefIr();
+      ref.setAlias(alias);
+      ref.setTable(table);
+      backend.setTables(new ArrayList<>(List.of(ref)));
+      backend.setJoins(new ArrayList<>());
+      backend.setJoinCount(0);
+      stages.setBackendTank(backend);
+      stages.setMapper(starterMapperStage(columns, alias));
+      resource.setStages(stages);
+      doc.getResources().add(resource);
+      ir.save(doc);
+      return resource;
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Failed to create pipeline resource", 400);
+    }
+  }
+
+  /** Starter mapper stage: one COLUMN row per live column mapped to a camelCase document field. */
+  static MapperStageIr starterMapperStage(List<String> columns, String alias) {
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    mapper.setAllowEmptyDocReturn(false);
+    List<MappingEntryIr> mappings = new ArrayList<>();
+    Set<String> used = new HashSet<>();
+    for (String raw : columns) {
+      if (StringUtils.isBlank(raw)) {
+        continue;
+      }
+      String column = raw.trim();
+      MappingEntryIr entry = new MappingEntryIr();
+      entry.setDocumentField(starterDocumentField(column, used));
+      entry.setBackend(alias + "." + column);
+      entry.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+      mappings.add(entry);
+    }
+    mapper.setMappings(mappings);
+    return mapper;
+  }
+
+  /** Convert a single word into a JSON-friendly document field name (snake_case to camelCase). */
+  static String starterDocumentField(String column, Set<String> used) {
+    String base = toLowerCamelDocumentField(column);
+    if (base.isEmpty()) {
+      base = "field";
+    }
+    String candidate = base;
+    int suffix = 2;
+    while (!used.add(candidate.toLowerCase(Locale.ROOT))) {
+      candidate = base + suffix;
+      suffix++;
+    }
+    return candidate;
+  }
+
+  static String toLowerCamelDocumentField(String raw) {
+    String trimmed = raw != null ? raw.trim() : "";
+    if (trimmed.isEmpty()) {
+      return "";
+    }
+    String[] parts = trimmed.split("[^A-Za-z0-9]+");
+    StringBuilder sb = new StringBuilder();
+    for (String part : parts) {
+      if (part.isEmpty()) {
+        continue;
+      }
+      String lower = part.toLowerCase(Locale.ROOT);
+      if (sb.length() == 0) {
+        sb.append(lower);
+      } else {
+        sb.append(Character.toUpperCase(lower.charAt(0))).append(lower.substring(1));
+      }
+    }
+    return sb.toString();
+  }
+
+  /**
+   * Admin: suggest mapper rows by name similarity ("Guess", MAP-06). Read-only preview — nothing
+   * is persisted. Backend columns default to live JDBC metadata for the resource's
+   * datasource-bound SQL backend tank (else the resource's existing {@code COLUMN} mappings).
+   */
+  @Override
+  public PipelineMapper guessMapper(
+      URI baseUri,
+      String appName,
+      String resourceName,
+      PipelineMapperGuessRequest request) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    PSSecurityToken tok = currentMapperToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resource = doc.findResource(safeResource);
+      if (resource == null) {
+        throw new WebApplicationException("Pipeline resource not found", 404);
+      }
+      PipelineMapperGuessRequest req =
+          request != null ? request : new PipelineMapperGuessRequest();
+      List<String> documentFields = normalizedNonBlank(req.getDocumentFields());
+      if (documentFields.isEmpty()) {
+        documentFields = existingDocumentFields(resource);
+      }
+      if (documentFields.isEmpty()) {
+        throw new WebApplicationException(
+            "Guess requires candidate documentFields (none supplied or stored)", 400);
+      }
+      List<String> backendColumns = normalizedNonBlank(req.getBackendColumns());
+      if (backendColumns.isEmpty()) {
+        backendColumns = deriveBackendColumnsForGuess(resource);
+      }
+      if (backendColumns.isEmpty()) {
+        throw new WebApplicationException(
+            "Guess requires candidate backendColumns or a datasource-bound SQL backend tank",
+            400);
+      }
+      PipelineMapper out = new PipelineMapper();
+      out.setAllowEmptyDocReturn(
+          resource.getStages() != null
+              && resource.getStages().getMapper() != null
+              && resource.getStages().getMapper().isAllowEmptyDocReturn());
+      out.setMappings(suggestMapperRows(backendColumns, documentFields));
+      return out;
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to guess mapper rows";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /** Existing mapper row document fields as Guess candidates. */
+  private static List<String> existingDocumentFields(PipelineResourceIr resource) {
+    List<String> out = new ArrayList<>();
+    MapperStageIr mapper =
+        resource != null && resource.getStages() != null
+            ? resource.getStages().getMapper()
+            : null;
+    if (mapper == null || mapper.getMappings() == null) {
+      return out;
+    }
+    for (MappingEntryIr entry : mapper.getMappings()) {
+      if (entry != null && StringUtils.isNotBlank(entry.getDocumentField())) {
+        out.add(entry.getDocumentField().trim());
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Backend columns for Guess: live JDBC metadata for a datasource-bound SQL backend tank
+   * (qualified {@code alias.COLUMN}), falling back to the resource's existing {@code COLUMN}
+   * mapper mappings.
+   */
+  private List<String> deriveBackendColumnsForGuess(PipelineResourceIr resource) {
+    List<String> out = new ArrayList<>();
+    if (resource == null || resource.getStages() == null) {
+      return out;
+    }
+    BackendTankStageIr tank = resource.getStages().getBackendTank();
+    String datasourceId =
+        tank != null && tank.getDatasourceId() != null ? tank.getDatasourceId().trim() : "";
+    if (tank != null && tank.isDatasourceAdapter() && !datasourceId.isEmpty()) {
+      requireAllowListedDatasource(datasourceId);
+      List<BackendTableRefIr> tables = tank.getTables() != null ? tank.getTables() : List.of();
+      for (BackendTableRefIr ref : tables) {
+        if (ref == null || StringUtils.isBlank(ref.getTable())) {
+          continue;
+        }
+        String table = ref.getTable().trim();
+        if (!DatabaseExplorerAdaptor.isSafeSqlIdent(table)) {
+          throw new WebApplicationException("Invalid SQL backend table name", 400);
+        }
+        String alias =
+            StringUtils.isNotBlank(ref.getAlias()) ? ref.getAlias().trim() : table;
+        TableMetadata meta = readKeyTableMetadataOrFail(datasourceId, table);
+        for (String col : normalizedNonBlank(meta.columns())) {
+          out.add(alias + "." + col);
+        }
+      }
+    }
+    if (out.isEmpty()) {
+      MapperStageIr mapper = resource.getStages().getMapper();
+      if (mapper != null && mapper.getMappings() != null) {
+        for (MappingEntryIr entry : mapper.getMappings()) {
+          if (entry == null || StringUtils.isBlank(entry.getBackend())) {
+            continue;
+          }
+          String kind = entry.getBackendKind();
+          if (StringUtils.isBlank(kind)
+              || MappingEntryIr.BACKEND_KIND_COLUMN.equalsIgnoreCase(kind.trim())) {
+            String backend = entry.getBackend().trim();
+            if (!out.contains(backend)) {
+              out.add(backend);
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Name-similarity Guess rows: each backend column whose bare name matches a document field
+   * (case- and separator-insensitive; full path or last segment) yields a {@code COLUMN} row.
+   * Document fields are assigned once (first match wins); unmatched columns are skipped.
+   */
+  static List<PipelineMapperEntry> suggestMapperRows(
+      List<String> backendColumns, List<String> documentFields) {
+    List<PipelineMapperEntry> out = new ArrayList<>();
+    Set<String> usedDocFields = new HashSet<>();
+    for (String rawBackend : backendColumns) {
+      if (StringUtils.isBlank(rawBackend)) {
+        continue;
+      }
+      String backend = rawBackend.trim();
+      String bareNorm = normalizeGuessName(bareColumnName(backend));
+      String fullNorm = normalizeGuessName(backend);
+      if (bareNorm.isEmpty() && fullNorm.isEmpty()) {
+        continue;
+      }
+      String matched = null;
+      // Prefer full normalized equality (path-like doc field vs qualified backend), then bare.
+      for (String doc : documentFields) {
+        if (StringUtils.isBlank(doc)) {
+          continue;
+        }
+        String trimmedDoc = doc.trim();
+        if (usedDocFields.contains(trimmedDoc.toLowerCase(Locale.ROOT))) {
+          continue;
+        }
+        if (!fullNorm.isEmpty() && fullNorm.equals(normalizeGuessName(trimmedDoc))) {
+          matched = trimmedDoc;
+          break;
+        }
+      }
+      if (matched == null) {
+        for (String doc : documentFields) {
+          if (StringUtils.isBlank(doc)) {
+            continue;
+          }
+          String trimmedDoc = doc.trim();
+          if (usedDocFields.contains(trimmedDoc.toLowerCase(Locale.ROOT))) {
+            continue;
+          }
+          String last = lastDocPathSegment(trimmedDoc);
+          if (!bareNorm.isEmpty() && bareNorm.equals(normalizeGuessName(last))) {
+            matched = trimmedDoc;
+            break;
+          }
+        }
+      }
+      if (matched == null) {
+        continue;
+      }
+      usedDocFields.add(matched.toLowerCase(Locale.ROOT));
+      PipelineMapperEntry row = new PipelineMapperEntry();
+      row.setDocumentField(matched);
+      row.setBackend(backend);
+      row.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+      out.add(row);
+    }
+    return out;
+  }
+
+  /** Lowercase alphanumeric-only name token used for Guess comparison. */
+  static String normalizeGuessName(String raw) {
+    if (raw == null) {
+      return "";
+    }
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < raw.length(); i++) {
+      char c = raw.charAt(i);
+      if (Character.isLetterOrDigit(c)) {
+        sb.append(Character.toLowerCase(c));
+      }
+    }
+    return sb.toString();
+  }
+
+  /** Last segment of a document field path (after {@code /} or {@code .}). */
+  static String lastDocPathSegment(String docField) {
+    String trimmed = docField != null ? docField.trim() : "";
+    int slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('.'));
+    return slash >= 0 && slash < trimmed.length() - 1
+        ? trimmed.substring(slash + 1)
+        : trimmed;
+  }
+
+  private static List<String> normalizedNonBlank(List<String> raw) {
+    List<String> out = new ArrayList<>();
+    if (raw == null) {
+      return out;
+    }
+    for (String item : raw) {
+      if (StringUtils.isNotBlank(item)) {
+        String trimmed = item.trim();
+        if (!out.contains(trimmed)) {
+          out.add(trimmed);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Reads table metadata for a validated datasource/table or fails closed with 400. */
+  private TableMetadata readKeyTableMetadataOrFail(String datasourceId, String table) {
+    TableMetadata meta;
+    try {
+      meta = tableMetadataReader.read(datasourceId, table, null);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(
+          "Unable to read JDBC metadata for table " + table, 400);
+    }
+    if (meta == null) {
+      throw new WebApplicationException("Unable to read JDBC metadata for table " + table, 400);
+    }
+    return meta;
+  }
+
+  /**
+   * BDT-06 / UPD-03 unique-index validation: when the resource has a datasource-bound SQL backend
+   * tank, each updater key column must exist in live JDBC metadata and the key set must cover a
+   * primary key or unique index on its table (a superset of a unique constraint is still unique).
+   * Resources without a live SQL binding keep the mapped-column validation only.
+   */
+  private void requireUniqueIndexKeyColumns(PipelineResourceIr resource, UpdaterStageIr stage) {
+    List<String> keys = stage.getKeyColumns();
+    if (keys == null || keys.isEmpty()) {
+      return;
+    }
+    BackendTankStageIr tank =
+        resource != null && resource.getStages() != null
+            ? resource.getStages().getBackendTank()
+            : null;
+    String datasourceId =
+        tank != null && tank.getDatasourceId() != null ? tank.getDatasourceId().trim() : "";
+    if (tank == null || !tank.isDatasourceAdapter() || datasourceId.isEmpty()) {
+      return;
+    }
+    requireAllowListedDatasource(datasourceId);
+    List<BackendTableRefIr> tables = tank.getTables() != null ? tank.getTables() : List.of();
+    if (tables.isEmpty()) {
+      throw new WebApplicationException(
+          "Updater keyColumns require a SQL backend table for unique-index validation", 400);
+    }
+    Map<String, BackendTableRefIr> refByAlias = new LinkedHashMap<>();
+    Map<String, List<String>> keysByAlias = new LinkedHashMap<>();
+    for (String rawKey : keys) {
+      String entry = rawKey.trim();
+      int dot = entry.lastIndexOf('.');
+      String qualifier = dot >= 0 ? entry.substring(0, dot).trim() : "";
+      String bare = dot >= 0 ? entry.substring(dot + 1).trim() : entry;
+      BackendTableRefIr ref = resolveKeyTable(tables, qualifier, entry);
+      String alias = effectiveTableAlias(ref);
+      refByAlias.putIfAbsent(alias, ref);
+      keysByAlias.computeIfAbsent(alias, k -> new ArrayList<>()).add(bare);
+    }
+    for (Map.Entry<String, List<String>> group : keysByAlias.entrySet()) {
+      String alias = group.getKey();
+      BackendTableRefIr ref = refByAlias.get(alias);
+      String table = ref.getTable() != null ? ref.getTable().trim() : "";
+      if (!DatabaseExplorerAdaptor.isSafeSqlIdent(table)) {
+        throw new WebApplicationException(
+            "Invalid SQL backend table name for unique-index validation", 400);
+      }
+      TableMetadata meta = readKeyTableMetadataOrFail(datasourceId, table);
+      Set<String> columnUniverse = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+      for (String col : normalizedNonBlank(meta.columns())) {
+        columnUniverse.add(bareColumnName(col));
+      }
+      List<String> unknown = new ArrayList<>();
+      for (String key : group.getValue()) {
+        if (!columnUniverse.contains(bareColumnName(key))) {
+          unknown.add(key);
+        }
+      }
+      if (!unknown.isEmpty()) {
+        throw new WebApplicationException(
+            "Updater keyColumns do not exist in table " + table + ": "
+                + String.join(", ", unknown),
+            400);
+      }
+      Set<String> keySet = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+      for (String key : group.getValue()) {
+        keySet.add(bareColumnName(key));
+      }
+      boolean covered = false;
+      List<String> available = new ArrayList<>();
+      for (List<String> uniqueKey : meta.uniqueKeys()) {
+        if (uniqueKey == null || uniqueKey.isEmpty()) {
+          continue;
+        }
+        available.add(String.join(", ", uniqueKey));
+        Set<String> uniqueSet = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (String col : uniqueKey) {
+          if (StringUtils.isNotBlank(col)) {
+            uniqueSet.add(bareColumnName(col));
+          }
+        }
+        if (!uniqueSet.isEmpty() && keySet.containsAll(uniqueSet)) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) {
+        String hint =
+            available.isEmpty()
+                ? " (no primary key or unique index found)"
+                : " (unique keys: " + String.join("; ", available) + ")";
+        throw new WebApplicationException(
+            "Updater keyColumns are not covered by a primary key or unique index on table "
+                + table
+                + hint,
+            400);
+      }
+    }
+  }
+
+  /** Resolve which backend table a key column belongs to (single-table or qualified multi). */
+  private static BackendTableRefIr resolveKeyTable(
+      List<BackendTableRefIr> tables, String qualifier, String entry) {
+    if (tables.size() == 1) {
+      BackendTableRefIr only = tables.get(0);
+      if (qualifier.isEmpty()
+          || qualifier.equalsIgnoreCase(effectiveTableAlias(only))
+          || (only.getTable() != null && qualifier.equalsIgnoreCase(only.getTable().trim()))) {
+        return only;
+      }
+      throw new WebApplicationException(
+          "Updater keyColumns qualifier does not match a backend table: " + entry, 400);
+    }
+    if (qualifier.isEmpty()) {
+      throw new WebApplicationException(
+          "Updater keyColumns must be qualified as alias.column for multi-table tanks: " + entry,
+          400);
+    }
+    for (BackendTableRefIr ref : tables) {
+      if (ref == null) {
+        continue;
+      }
+      if (qualifier.equalsIgnoreCase(effectiveTableAlias(ref))
+          || (ref.getTable() != null && qualifier.equalsIgnoreCase(ref.getTable().trim()))) {
+        return ref;
+      }
+    }
+    throw new WebApplicationException(
+        "Updater keyColumns qualifier does not match a backend table: " + entry, 400);
+  }
+
+  private static String effectiveTableAlias(BackendTableRefIr ref) {
+    if (ref == null) {
+      return "";
+    }
+    return StringUtils.isNotBlank(ref.getAlias())
+        ? ref.getAlias().trim()
+        : ref.getTable() != null ? ref.getTable().trim() : "";
   }
 
   @Override

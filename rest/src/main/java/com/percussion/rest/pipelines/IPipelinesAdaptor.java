@@ -445,6 +445,35 @@ public interface IPipelinesAdaptor {
       URI baseUri, String appName, PipelineResourceRequest request);
 
   /**
+   * Admin: create a native IR resource from a live JDBC table (§4 "From database table"). Reads
+   * column metadata from the allow-listed datasource, persists a SQL backend tank referencing the
+   * table plus starter {@code COLUMN} mapper mappings, and returns the created resource. Does not
+   * rewrite classic XML Applications.
+   *
+   * @param baseUri request base URI (reserved for HATEOAS)
+   * @param appName pipeline application name
+   * @param request resource name/kind plus datasource id and table name
+   * @return created IR resource, never {@code null}
+   */
+  PipelineResourceIr createResourceFromTable(
+      URI baseUri, String appName, PipelineResourceFromTableRequest request);
+
+  /**
+   * Admin: suggest ordered mapper rows by name similarity ("Guess", MAP-06). Read-only preview:
+   * nothing is persisted. Backend columns default to live JDBC metadata for the resource's
+   * datasource-bound SQL backend tank (else existing {@code COLUMN} mappings); document fields
+   * come from the request.
+   *
+   * @param baseUri request base URI (reserved for HATEOAS)
+   * @param appName pipeline application name
+   * @param resourceName resource within the IR document
+   * @param request optional candidate document fields / backend columns
+   * @return guessed mapper rows (empty mappings when nothing matched), never {@code null}
+   */
+  PipelineMapper guessMapper(
+      URI baseUri, String appName, String resourceName, PipelineMapperGuessRequest request);
+
+  /**
    * Admin: edit or rename an existing native IR resource (APP-03).
    *
    * @return updated IR resource

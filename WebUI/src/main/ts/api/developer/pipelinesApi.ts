@@ -37,9 +37,11 @@ import type {
   PipelineHttpBackendTank,
   PipelineIrDocument,
   PipelineMapper,
+  PipelineMapperGuessRequest,
   PipelinePageDataTank,
   PipelinePager,
   PipelineRequestTrace,
+  PipelineResourceFromTableRequest,
   PipelineResourceRequest,
   PipelineIrResource,
   PipelineSelector,
@@ -778,6 +780,27 @@ export async function putMapper(
   return unwrapPipelineMapper(payload);
 }
 
+/** Jackson WRAP_ROOT_VALUE root for {@link PipelineMapperGuessRequest}. */
+export const PIPELINE_MAPPER_GUESS_REQUEST_ROOT = "PipelineMapperGuessRequest";
+
+/**
+ * POST /services/pipelines/{app}/resources/{resource}/mapper/guess — Admin "Guess"
+ * auto-mapping by name similarity (MAP-06). Read-only preview: nothing is persisted.
+ */
+export async function guessPipelineMapper(
+  app: string,
+  resource: string,
+  body: PipelineMapperGuessRequest = {},
+): Promise<PipelineMapper> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await post<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/mapper/guess`,
+    { [PIPELINE_MAPPER_GUESS_REQUEST_ROOT]: body ?? {} },
+  );
+  return unwrapPipelineMapper(payload);
+}
+
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineUpdater}. */
 export const PIPELINE_UPDATER_ROOT = "PipelineUpdater";
 
@@ -793,10 +816,16 @@ export function unwrapPipelineUpdater(payload: unknown): PipelineUpdater {
   }
   const root = payload as Record<string, unknown>;
   const nested = root.PipelineUpdater ?? root.pipelineUpdater;
-  if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
-    return nested as PipelineUpdater;
+  const out =
+    nested != null && typeof nested === "object" && !Array.isArray(nested)
+      ? (nested as PipelineUpdater)
+      : (root as PipelineUpdater);
+  // A single key column can collapse to a bare string on the CXF/Jackson wire
+  // (WRITE_SINGLE_ELEM unwrapping); normalize so editor code can always join.
+  if (out.keyColumns != null) {
+    return { ...out, keyColumns: jacksonSingularAsStringList(out.keyColumns) };
   }
-  return root as PipelineUpdater;
+  return out;
 }
 
 /**
@@ -1138,7 +1167,7 @@ export async function createPipelineApplication(
   return unwrapApplicationDetail(payload);
 }
 
-function unwrapPipelineIrResource(payload: unknown): PipelineIrResource {
+export function unwrapPipelineIrResource(payload: unknown): PipelineIrResource {
   if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("Pipeline resource response was empty");
   }
@@ -1159,6 +1188,25 @@ export async function createPipelineResource(
   const payload = await post<unknown>(`${PATHS.PIPELINES}/${appKey}/resources`, {
     PipelineResourceRequest: body,
   });
+  return unwrapPipelineIrResource(payload);
+}
+
+/** Jackson WRAP_ROOT_VALUE root for {@link PipelineResourceFromTableRequest}. */
+export const PIPELINE_RESOURCE_FROM_TABLE_REQUEST_ROOT = "PipelineResourceFromTableRequest";
+
+/**
+ * POST /services/pipelines/{app}/resources/fromTable — Admin create a resource from
+ * a live JDBC table (§4): SQL backend tank + starter COLUMN mappings from metadata.
+ */
+export async function createPipelineResourceFromTable(
+  app: string,
+  body: PipelineResourceFromTableRequest,
+): Promise<PipelineIrResource> {
+  const appKey = encodeURIComponent(app);
+  const payload = await post<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/fromTable`,
+    { [PIPELINE_RESOURCE_FROM_TABLE_REQUEST_ROOT]: body },
+  );
   return unwrapPipelineIrResource(payload);
 }
 
