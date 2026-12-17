@@ -16,6 +16,7 @@
  */
 package com.percussion.rx.services.deployer;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,6 +25,8 @@ import static org.mockito.Mockito.when;
 
 import com.percussion.rx.services.deployer.PSPackageUploadValidator.PSPackageValidationException;
 import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -111,6 +114,21 @@ class PSPackageUploadValidatorTest {
     PSPackageUploadValidator.copyValidated(
         new ByteArrayInputStream(payload), target, 1024L);
     assertEquals(payload.length, Files.size(target));
+  }
+
+  @Test
+  void copyValidated_handlesSingleByteChunkedStream() throws Exception {
+    Path target = tempDir.resolve("dribble.ppkg");
+    byte[] payload = new byte[] {0x50, 0x4B, 0x03, 0x04, 5};
+    InputStream dribble =
+        new FilterInputStream(new ByteArrayInputStream(payload)) {
+          @Override
+          public int read(byte[] b, int off, int len) throws IOException {
+            return super.read(b, off, Math.min(1, len));
+          }
+        };
+    PSPackageUploadValidator.copyValidated(dribble, target, 1024L);
+    assertArrayEquals(payload, Files.readAllBytes(target));
   }
 
   @Test

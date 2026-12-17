@@ -156,8 +156,10 @@ public final class PSPackageUploadValidator {
     if (in == null) {
       throw new PSPackageValidationException("Package file content is required.");
     }
+    byte[] header = new byte[2];
+    int headerCount = 0;
     long total = 0;
-    boolean sawHeader = false;
+    boolean headerChecked = false;
     byte[] buffer = new byte[BUFFER_SIZE];
     try (OutputStream out = Files.newOutputStream(target)) {
       int read;
@@ -165,29 +167,53 @@ public final class PSPackageUploadValidator {
         if (read == 0) {
           continue;
         }
-        if (!sawHeader) {
-          if (read < 2 || buffer[0] != (byte) 0x50 || buffer[1] != (byte) 0x4B) {
-            throw new PSPackageValidationException(
-                "Uploaded file is not a valid .ppkg package archive.");
+        int pos = 0;
+        if (!headerChecked) {
+          while (pos < read && headerCount < 2) {
+            header[headerCount++] = buffer[pos++];
           }
-          sawHeader = true;
+          if (headerCount < 2) {
+            continue;
+          }
+          validateZipHeader(header);
+          out.write(header);
+          total += 2;
+          if (total > maxBytes) {
+            throw tooLarge(maxBytes);
+          }
+          headerChecked = true;
         }
-        total += read;
+        if (pos >= read) {
+          continue;
+        }
+        int remaining = read - pos;
+        total += remaining;
         if (total > maxBytes) {
-          throw new PSPackageValidationException(
-              "Package file exceeds the maximum allowed size of "
-                  + (maxBytes / (1024L * 1024L))
-                  + " MB.");
+          throw tooLarge(maxBytes);
         }
-        out.write(buffer, 0, read);
+        out.write(buffer, pos, remaining);
       }
     }
-    if (total == 0) {
+    if (headerCount == 0) {
       throw new PSPackageValidationException("Uploaded package file is empty.");
     }
-    if (!sawHeader) {
+    if (!headerChecked) {
       throw new PSPackageValidationException(
           "Uploaded file is not a valid .ppkg package archive.");
     }
+  }
+
+  private static void validateZipHeader(byte[] header) throws PSPackageValidationException {
+    if (header[0] != (byte) 0x50 || header[1] != (byte) 0x4B) {
+      throw new PSPackageValidationException(
+          "Uploaded file is not a valid .ppkg package archive.");
+    }
+  }
+
+  private static PSPackageValidationException tooLarge(long maxBytes) {
+    return new PSPackageValidationException(
+        "Package file exceeds the maximum allowed size of "
+            + (maxBytes / (1024L * 1024L))
+            + " MB.");
   }
 }

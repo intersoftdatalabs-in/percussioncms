@@ -33235,8 +33235,6 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="en-us"><seg>Object GUID</seg></tuv></tu>
     <tu tuid="perc.ui.admin.packages@Export .ppkg">
       <tuv xml:lang="en-us"><seg>Export .ppkg</seg></tuv></tu>
-    <tu tuid="perc.ui.admin.packages@Exporting package...">
-      <tuv xml:lang="en-us"><seg>Exporting package...</seg></tuv></tu>
     <tu tuid="perc.ui.admin.packages@Package exported as {0}.">
       <tuv xml:lang="en-us"><seg>Package exported as {0}.</seg></tuv></tu>
     <tu tuid="perc.ui.admin.packages@Package export failed.">

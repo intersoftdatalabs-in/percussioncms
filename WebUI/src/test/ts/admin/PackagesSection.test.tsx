@@ -550,9 +550,14 @@ describe("PackagesSection", () => {
   });
 
   it("shows server upload errors in the dialog and allows retry", async () => {
-    vi.mocked(packagesApi.uploadAndInstallPackage).mockRejectedValue(
-      new Error("Only .ppkg package files can be uploaded: bad.zip"),
-    );
+    vi.mocked(packagesApi.uploadAndInstallPackage)
+      .mockRejectedValueOnce(
+        new Error("Only .ppkg package files can be uploaded: bad.zip"),
+      )
+      .mockResolvedValueOnce({
+        type: "SUCCESS",
+        message: "Installed package fake.",
+      });
     render(<PackagesSection />);
     await waitFor(() => {
       expect(screen.getByTestId("packages-table")).toBeDefined();
@@ -560,8 +565,8 @@ describe("PackagesSection", () => {
 
     fireEvent.click(screen.getByTestId("packages-upload-btn"));
     const input = screen.getByTestId("packages-upload-input");
-    const goodFile = new File([new Uint8Array([0x50, 0x4b])], "fake.ppkg");
-    fireEvent.change(input, { target: { files: [goodFile] } });
+    const firstFile = new File([new Uint8Array([0x50, 0x4b])], "fake.ppkg");
+    fireEvent.change(input, { target: { files: [firstFile] } });
     fireEvent.click(screen.getByTestId("packages-upload-submit"));
 
     await waitFor(() => {
@@ -570,6 +575,25 @@ describe("PackagesSection", () => {
       );
     });
     expect(screen.getByTestId("packages-upload-dialog")).toBeDefined();
-    expect(screen.getByTestId("packages-upload-close")).toBeDefined();
+    expect(screen.getByTestId("packages-upload-input")).toBeDefined();
+    expect(screen.getByTestId("packages-upload-submit")).toBeDefined();
+
+    const retryFile = new File(
+      [new Uint8Array([0x50, 0x4b, 3, 4])],
+      "fake2.ppkg",
+    );
+    fireEvent.change(screen.getByTestId("packages-upload-input"), {
+      target: { files: [retryFile] },
+    });
+    fireEvent.click(screen.getByTestId("packages-upload-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-upload-result").textContent).toContain(
+        "Installed package fake.",
+      );
+    });
+    expect(packagesApi.uploadAndInstallPackage).toHaveBeenCalledTimes(2);
+    expect(packagesApi.uploadAndInstallPackage).toHaveBeenLastCalledWith(
+      retryFile,
+    );
   });
 });

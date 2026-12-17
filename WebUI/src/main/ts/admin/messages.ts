@@ -366,8 +366,6 @@ export const ADMIN_MSG = {
   PKG_ELEMENTS_COL_GUID: "perc.ui.admin.packages@Object GUID",
   PKG_ELEMENTS_COL_VERSION: "perc.ui.admin.packages@Version",
   PKG_EXPORT: "perc.ui.admin.packages@Export .ppkg",
-  PKG_EXPORT_RUNNING:
-    "perc.ui.admin.packages@Exporting package...",
   PKG_EXPORT_OK: "perc.ui.admin.packages@Package exported as {0}.",
   PKG_EXPORT_FAILED:
     "perc.ui.admin.packages@Package export failed.",

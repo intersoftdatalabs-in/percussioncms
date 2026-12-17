@@ -225,6 +225,9 @@ public class PSPackageExport {
       throw new IllegalArgumentException("packageName may not be blank");
     }
     String name = packageName.trim();
+    if (!isSafeNameSegment(name)) {
+      throw new IllegalArgumentException("Invalid package name: " + packageName);
+    }
     PSPkgInfo info = pkgInfoService.findPkgInfo(name);
     if (info == null || info.getLastAction() == PSPkgInfo.PackageAction.UNINSTALL) {
       throw new PSPackageNotFoundException("Package not found: " + name);
@@ -271,7 +274,7 @@ public class PSPackageExport {
       if (descriptorDir == null) {
         continue;
       }
-      Path descFile = descriptorDir.resolve(packageName + ".xml");
+      Path descFile = resolveWithin(descriptorDir, packageName + ".xml");
       if (Files.isRegularFile(descFile)) {
         return loadDescriptorFile(descFile);
       }
@@ -326,12 +329,35 @@ public class PSPackageExport {
       if (dir == null) {
         continue;
       }
-      Path candidate = dir.resolve(packageName + IPSDeployConstants.ARCHIVE_EXTENSION);
+      Path candidate = resolveWithin(dir, packageName + IPSDeployConstants.ARCHIVE_EXTENSION);
       if (Files.isRegularFile(candidate)) {
         return candidate;
       }
     }
     return null;
+  }
+
+  private static boolean isSafeNameSegment(String value) {
+    return StringUtils.isNotBlank(value)
+        && value.indexOf('/') < 0
+        && value.indexOf('\\') < 0
+        && value.indexOf(':') < 0
+        && value.indexOf('\0') < 0
+        && !value.contains("..")
+        && !".".equals(value.trim());
+  }
+
+  private static Path resolveWithin(Path baseDir, String fileName) {
+    if (!isSafeNameSegment(fileName)) {
+      throw new IllegalArgumentException("Unsafe package path segment: " + fileName);
+    }
+    Path base = baseDir.toAbsolutePath().normalize();
+    Path resolved = base.resolve(fileName).normalize();
+    if (!resolved.startsWith(base)) {
+      throw new IllegalArgumentException(
+          "Resolved package path escapes base directory: " + fileName);
+    }
+    return resolved;
   }
 
   private void ensureConfigFiles(PSExportDescriptor descriptor, Path installedArchive)
@@ -340,14 +366,18 @@ public class PSPackageExport {
       return;
     }
     String name = descriptor.getName();
+    if (!isSafeNameSegment(name)) {
+      throw new PSPackageExportException(
+          "Package descriptor name is invalid for export: " + name);
+    }
     if (StringUtils.isNotBlank(descriptor.getConfigDefFile())) {
-      Path target = configTempDir.resolve(name + "_configDef.xml");
+      Path target = resolveWithin(configTempDir, name + "_configDef.xml");
       if (!Files.isRegularFile(target)) {
         ensureConfigEntry(installedArchive, IPSConfigService.ConfigTypes.CONFIG_DEF, target, name);
       }
     }
     if (StringUtils.isNotBlank(descriptor.getLocalConfigFile())) {
-      Path target = configTempDir.resolve(name + "_localConfig.xml");
+      Path target = resolveWithin(configTempDir, name + "_localConfig.xml");
       if (!Files.isRegularFile(target)) {
         ensureConfigEntry(installedArchive, IPSConfigService.ConfigTypes.LOCAL_CONFIG, target, name);
       }
@@ -424,6 +454,9 @@ public class PSPackageExport {
       throw new IllegalStateException(
           "Package export produced no archive for " + descriptor.getName());
     }
-    return archive;
+    Path unique =
+        Files.createTempFile(archive.getParentFile().toPath(), "ppkg-export-", ".ppkg");
+    Files.move(archive.toPath(), unique, StandardCopyOption.REPLACE_EXISTING);
+    return unique.toFile();
   }
 }

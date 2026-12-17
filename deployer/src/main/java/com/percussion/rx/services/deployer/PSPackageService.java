@@ -342,7 +342,7 @@ public class PSPackageService {
   @POST
   @Path("/installPackage")
   @Consumes(MediaType.MULTIPART_FORM_DATA)
-  @Produces({MediaType.APPLICATION_XML, MediaType.APPLICATION_JSON})
+  @Produces(MediaType.APPLICATION_JSON)
   public Response postInstallPackage(List<Attachment> attachments) {
     java.nio.file.Path tempFile = null;
     try {
@@ -392,7 +392,7 @@ public class PSPackageService {
    */
   @GET
   @Path("/packageElements")
-  @Produces({MediaType.APPLICATION_XML, MediaType.APPLICATION_JSON})
+  @Produces(MediaType.APPLICATION_JSON)
   public Response getPackageElements(@QueryParam("packageName") String packageName) {
     try {
       verifyAdmin();
@@ -457,6 +457,8 @@ public class PSPackageService {
           .build();
     } catch (PSPackageExport.PSPackageNotFoundException e) {
       return failureResponse(Response.Status.NOT_FOUND, e.getMessage());
+    } catch (IllegalArgumentException e) {
+      return failureResponse(Response.Status.BAD_REQUEST, e.getMessage());
     } catch (PSPackageExport.PSPackageExportException e) {
       ms_logger.error("Failed to export package {}", packageName, e);
       return failureResponse(Response.Status.INTERNAL_SERVER_ERROR, e.getMessage());

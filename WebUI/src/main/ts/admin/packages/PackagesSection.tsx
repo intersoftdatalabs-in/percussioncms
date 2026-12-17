@@ -672,7 +672,7 @@ export const PackagesSection: React.FC = () => {
         prev && prev.kind === "upload"
           ? {
               ...prev,
-              step: "done",
+              step: succeeded ? "done" : "select",
               result: succeeded ? res : null,
               error: succeeded
                 ? null
@@ -689,7 +689,7 @@ export const PackagesSection: React.FC = () => {
         prev && prev.kind === "upload"
           ? {
               ...prev,
-              step: "done",
+              step: "select",
               result: null,
               error: formatApiError(err, message(ADMIN_MSG.PKG_UPLOAD_FAILED)),
             }

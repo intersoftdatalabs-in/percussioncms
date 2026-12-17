@@ -259,6 +259,47 @@ class PSPackageServicePkgEndpointsTest {
   }
 
   @Test
+  void exportPackage_rejectsTraversalPackageNamesAndUnsafeDescriptorNames() throws Exception {
+    IPSPkgInfoService pkgInfoService = mock(IPSPkgInfoService.class);
+    PSPkgInfo info = mock(PSPkgInfo.class);
+    when(pkgInfoService.findPkgInfo("../escape")).thenReturn(info);
+    when(pkgInfoService.findPkgInfo("pkg.cfg")).thenReturn(info);
+    when(info.getLastAction()).thenReturn(PSPkgInfo.PackageAction.INSTALL_CREATE);
+    PSPackageExport exporter =
+        new PSPackageExport(
+            pkgInfoService,
+            tempDir.resolve("descriptors"),
+            List.of(tempDir.resolve("packages")),
+            tempDir.resolve("config"),
+            d -> {
+              throw new IllegalStateException("must not run");
+            });
+    assertThrows(IllegalArgumentException.class, () -> exporter.export("../escape"));
+
+    Path descDir = Files.createDirectories(tempDir.resolve("unsafe-descriptors"));
+    PSExportDescriptor descriptor = PSDescriptorTest.getExportDescriptor(false);
+    descriptor.setName("../evil");
+    descriptor.setConfigDefFile("../evil_configDef.xml");
+    Document doc = PSXmlDocumentBuilder.createXmlDocument();
+    doc.appendChild(descriptor.toXml(doc));
+    try (FileOutputStream out = new FileOutputStream(descDir.resolve("pkg.cfg.xml").toFile())) {
+      PSXmlDocumentBuilder.write(doc, out);
+    }
+    PSPackageExport unsafeExporter =
+        new PSPackageExport(
+            pkgInfoService,
+            descDir,
+            List.of(tempDir.resolve("packages")),
+            tempDir.resolve("config"),
+            d -> {
+              throw new IllegalStateException("must not run");
+            });
+    PSPackageExportException ex =
+        assertThrows(PSPackageExportException.class, () -> unsafeExporter.export("pkg.cfg"));
+    assertTrue(ex.getMessage().contains("invalid for export"));
+  }
+
+  @Test
   void exportFilename_sanitizesDisallowedCharacters() {
     assertEquals("perc.Test.ppkg", PSPackageExport.exportFilename("perc.Test"));
     assertEquals("a_b_c.ppkg", PSPackageExport.exportFilename("a/b:c"));
