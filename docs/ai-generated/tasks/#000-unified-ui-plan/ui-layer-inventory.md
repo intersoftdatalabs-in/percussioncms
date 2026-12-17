@@ -109,6 +109,20 @@ The 40 `ps/*.js` files were audited for live references before any removal:
 | `system/ear/jsps/ui/content/filteringtable.jsp`                  | `dojoType="filteringTable"`                                            |
 | `system/ear/jsps/ui/content/sitesfolderpanel.jsp`                | `dojoType="ps:PSSplitContainer"`, `"ContentPane"`                      |
 
+**Retirement (#8344, child of #4530):** the WebUI `ui/content/*.jsp` Dojo
+fragments above (11 files; the table's `system/ear/jsps` paths are the
+historical location) are deleted — they loaded the removed `dojo/dojo.js`
+and could not run. Bookmarks 301 to the SPA Explorer shell via
+`PSRetiredContentRedirect` + `PSWebUiSpaFallbackFilter.isRetiredContentJsp`.
+`MetaDataTable.jsp` is **kept** (still referenced by `sys_Templates.xsl`).
+The same slice deleted the uncompilable `ui/admin/AdminAuthentication.jsp`,
+the dead layout/nav `.tag` files + `ui/header.jsp` (stylesheet links inlined
+into the surviving `banner`/`error`/`userstatus` JSPs), the AA
+`UserStatus.jsp` / `aboutaahelp.jsp` fragments, the unused classic
+`cm/app` (+ `cm/pages/app` + `war`) includes cluster, and
+`PercProcessMonitor.jsp` (301 to SPA Home gadgets); the unvalidated
+`view=popup` redirect branch in `cm/app/index.jsp` is removed.
+
 #### HTML Files
 
 |                                            File                                             |                              Nature                               |
@@ -172,8 +186,10 @@ the React Admin shell (`ToolsSection`, `TasksSection`, `TaskLogsSection`,
 `TaskNotifications`). Scheduled-task/log/notification pages retired in #6140/#6160;
 the `ConsistencyChecker*` trio in #6140; the command console + index in #8175; and
 the final two tools — `RxFix*.jsp` and `ConvertVariant*.jsp` — in #8176.
-`AdminAuthentication.jsp` remains only as a shared include, not a page. With both
-#8175 and #8176 landed, **Layer 2 is 100% retired**.
+`AdminAuthentication.jsp` was retired in #8344 (it imported the deleted
+`PSTopNavigation` JSF bean, so it could not compile if hit, and had zero JSP
+callers; bookmarks 301 to SPA Admin). With #8175, #8176, and #8344 landed,
+**Layer 2 is 100% retired**.
 
 |              Page               |              Feature              |
 |---------------------------------|-----------------------------------|

@@ -195,6 +195,16 @@
         <servlet-name>PSRetiredHomeRedirect</servlet-name>
         <url-pattern>/cm/pages/app/dashboard.jsp</url-pattern>
     </servlet-mapping>
+    <!-- #8344: retired Process Monitor popup host 301 to SPA Home gadgets
+         (ProcessMonitorWidget); same section=gadgets default as dashboard. -->
+    <servlet-mapping>
+        <servlet-name>PSRetiredHomeRedirect</servlet-name>
+        <url-pattern>/cm/app/popups/PercProcessMonitor.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredHomeRedirect</servlet-name>
+        <url-pattern>/cm/pages/app/popups/PercProcessMonitor.jsp</url-pattern>
+    </servlet-mapping>
     <!-- #8074: retired users bridge → SPA Admin (users/roles live in AdminShell). -->
     <servlet>
         <servlet-name>PSRetiredUsersRedirect</servlet-name>
@@ -380,10 +390,11 @@
          the last two tools ConvertVariant/RxFix (#8176 — via the React Admin
          Tools panels; RxFix folded into the unified Doctor panel in #8197);
          TaskDetailLog retired in #6160 via the TaskLogs per-row
-         detail affordance. Kept: the AdminAuthentication shared include. Both
-         .jsp and .faces spellings are mapped: these are JSF views whose live
-         bookmarks are .faces URLs (FacesServlet currently disabled; exact
-         mapping wins either way). -->
+         detail affordance. AdminAuthentication retired in #8344 (it imported
+         the deleted JSF PSTopNavigation bean and had zero JSP callers).
+         Both .jsp and .faces spellings are mapped: these are JSF views whose
+         live bookmarks are .faces URLs (FacesServlet currently disabled;
+         exact mapping wins either way). -->
     <servlet>
         <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
         <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
@@ -547,6 +558,16 @@
         <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
         <url-pattern>/ui/admin/tools/ConvertVariantResult.faces</url-pattern>
     </servlet-mapping>
+    <!-- #8344: AdminAuthentication.jsp (uncompilable JSF auth include) 301 to
+         SPA Admin; both spellings mirror the scheduler set above. -->
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/AdminAuthentication.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/ui/admin/AdminAuthentication.faces</url-pattern>
+    </servlet-mapping>
     <!-- #6140: same set with the /Rhythmyx prefix. PSDispatcherFilter only
          strips the prefix for its resourcePaths (which include /cm/ but not /ui/),
          so prefixed scheduler bookmarks would otherwise fall through to the CMS
@@ -698,6 +719,16 @@
         <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
         <url-pattern>/Rhythmyx/ui/admin/index.faces</url-pattern>
     </servlet-mapping>
+    <!-- #8344: /Rhythmyx-prefixed AdminAuthentication bookmarks (see the
+         unprefixed mappings above). -->
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/AdminAuthentication.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredSchedulerAdminRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/admin/AdminAuthentication.faces</url-pattern>
+    </servlet-mapping>
     <!-- #6139: retired AA workflow dialog-pane JSPs 301 to the SPA editor shell.
          FR-002 ships React-only content editing; EditorWorkflowPanel (EditorHost
          edit mode) owns in-context transitions, comment enforcement, and ad-hoc
@@ -742,6 +773,137 @@
     <servlet-mapping>
         <servlet-name>PSRetiredWorkflowDialogsRedirect</servlet-name>
         <url-pattern>/Rhythmyx/ui/activeassembly/workflow/adhocresults.jsp</url-pattern>
+    </servlet-mapping>
+    <!-- #8344: retired Dojo ui/content dialog JSPs 301 to the SPA Explorer
+         shell. The eleven fragments loaded the deleted dojo/dojo.js and
+         could not run; content browsing/search/creation live in
+         ContentExplorerShell and template/snippet picking in the Assembly
+         host. MetaDataTable.jsp is NOT retired (sys_Templates.xsl still
+         references it) and keeps shipping. Exact mappings (both plain and
+         /Rhythmyx-prefixed spellings, mirroring the #6139 note) win over the
+         *.jsp mapping so deleted-host bookmarks 301 instead of 404. -->
+    <servlet>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
+        <init-param>
+            <param-name>view</param-name>
+            <param-value>explorer</param-value>
+        </init-param>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/ContentBrowserDialog.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/CreateItem.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/addressbarpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/commandpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/filteringtable.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/filterpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/searchpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/selecttemplate.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/sitefolderparam.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/sitesfolderpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/ui/content/snippetpicker.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/ContentBrowserDialog.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/CreateItem.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/addressbarpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/commandpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/filteringtable.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/filterpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/searchpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/selecttemplate.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/sitefolderparam.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/sitesfolderpanel.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredContentRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/content/snippetpicker.jsp</url-pattern>
+    </servlet-mapping>
+    <!-- #8344: retired AA UserStatus / about-help fragments 301 to the SPA
+         Assembly entry (bookmark-safe straggler handling, mirroring #6139);
+         both plain and /Rhythmyx-prefixed spellings. -->
+    <servlet>
+        <servlet-name>PSRetiredActiveAssemblyRedirect</servlet-name>
+        <servlet-class>com.percussion.webui.servlet.PSRetiredJspRedirectServlet</servlet-class>
+        <init-param>
+            <param-name>view</param-name>
+            <param-value>assembly</param-value>
+        </init-param>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>PSRetiredActiveAssemblyRedirect</servlet-name>
+        <url-pattern>/ui/activeassembly/UserStatus.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredActiveAssemblyRedirect</servlet-name>
+        <url-pattern>/ui/activeassembly/help/aboutaahelp.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredActiveAssemblyRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/activeassembly/UserStatus.jsp</url-pattern>
+    </servlet-mapping>
+    <servlet-mapping>
+        <servlet-name>PSRetiredActiveAssemblyRedirect</servlet-name>
+        <url-pattern>/Rhythmyx/ui/activeassembly/help/aboutaahelp.jsp</url-pattern>
     </servlet-mapping>
 
 
@@ -788,6 +950,22 @@
     <filter-mapping>
         <filter-name>PSWebUiSpaFallbackFilter</filter-name>
         <url-pattern>/ui/activeassembly/workflow/*</url-pattern>
+        <dispatcher>REQUEST</dispatcher>
+    </filter-mapping>
+    <!-- #8344: retired Dojo ui/content bookmarks keep 301ing via the filter
+         when the exact servlet mapping is bypassed. MetaDataTable.jsp is not
+         in the retired set and passes through untouched. -->
+    <filter-mapping>
+        <filter-name>PSWebUiSpaFallbackFilter</filter-name>
+        <url-pattern>/ui/content/*</url-pattern>
+        <dispatcher>REQUEST</dispatcher>
+    </filter-mapping>
+    <!-- #8344: retired AA UserStatus / about-help bookmarks keep 301ing via
+         the filter when the exact servlet mapping is bypassed. Other AA
+         pages pass through untouched. -->
+    <filter-mapping>
+        <filter-name>PSWebUiSpaFallbackFilter</filter-name>
+        <url-pattern>/ui/activeassembly/*</url-pattern>
         <dispatcher>REQUEST</dispatcher>
     </filter-mapping>
     <!--

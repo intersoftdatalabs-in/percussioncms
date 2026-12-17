@@ -2,6 +2,7 @@
 <%@page contentType="text/html; charset=utf-8" isErrorPage="true" %>
 <%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c"%>
 <%@ taglib uri="http://java.sun.com/jsp/jstl/functions" prefix="fn" %>
+<%@ taglib uri="http://rhythmyx.percussion.com/components" prefix="rx"%>
 <%
    String[] errorMessages = (String[])session.getAttribute("errorMessages");
    if (errorMessages == null)
@@ -28,7 +29,11 @@
       <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
    
       <title>Rhythmyx - Error</title>
-  	<%@include file="header.jsp"%>
+  	<%-- #8344: ui/header.jsp retired; stylesheet links inlined (into banner/error/userstatus). --%>
+  	<link href="/Rhythmyx/sys_resources/css/templates.css" rel="stylesheet" type="text/css"/>
+  	<link href="/Rhythmyx/rx_resources/css/templates.css" rel="stylesheet" type="text/css"/>
+  	<link href="/Rhythmyx/rx_resources/css/${rx:getUserCurrentLocale()}/templates.css" rel="stylesheet" type="text/css"/>
+  	<link href="/Rhythmyx/sys_resources/css/tabs.css" rel="stylesheet" type="text/css"/>
    </head>
    <body class="backgroundcolor" topmargin="5" leftmargin="5">
       <table width="100%" height="125" cellpadding="0" cellspacing="0" border="0">

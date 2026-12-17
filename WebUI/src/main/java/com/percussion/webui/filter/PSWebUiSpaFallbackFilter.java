@@ -51,7 +51,11 @@ import java.util.Set;
  * webmgt.jsp} to editor — 301 the same way via exact servlet mappings plus this filter. Retired
  * residual Explorer bridge dialogs (#8173, plus the #8075 folderSecurity pilot) — the six
  * {@code *Modern.jsp} pilot hosts — 301 to {@code ?view=explorer}, which the dispatcher maps to
- * {@code spa.jsp?entry=explorer}.
+ * {@code spa.jsp?entry=explorer}. Retired legacy WebUI fragments (#8344, child of #4530) — the
+ * uncompilable {@code AdminAuthentication.jsp} to SPA Admin, the Dojo {@code ui/content/*.jsp}
+ * dialogs (except the still-referenced {@code MetaDataTable.jsp}) to SPA Explorer, {@code
+ * PercProcessMonitor.jsp} to SPA Home gadgets, and the AA {@code UserStatus.jsp} /
+ * {@code aboutaahelp.jsp} fragments to SPA Assembly — 301 the same way.
  *
  * <p>Misplaced editor/chrome images under {@code /cm/app/images/**} or {@code
  * /cm/pages/app/images/**} are remapped to {@code /cm/images/**} so those URLs return 200 instead
@@ -192,7 +196,7 @@ public class PSWebUiSpaFallbackFilter implements Filter {
   /**
    * 301 Location for retired classic JSP bookmarks (#3587 Architecture, #3473 editAsset, #6095
    * legacy workflow/admin hosts, #6140 scheduler console, #6139 workflow dialog panes, #8074
-   * primary mount bridges).
+   * primary mount bridges, #8344 legacy WebUI fragments).
    *
    * <p>The JSP hosts are no longer in the WAR. Bookmarks still land on the SPA via {@link
    * PSLegacyViewRedirect}. Other JSPs return {@code null} (pass through).
@@ -244,6 +248,24 @@ public class PSWebUiSpaFallbackFilter implements Filter {
     }
     if (PSEditorHostRedirect.isRetiredExplorerBridgeJsp(lower)) {
       return PSLegacyViewRedirect.buildLocation("explorer", queryString);
+    }
+    if (PSEditorHostRedirect.isRetiredContentJsp(lower)) {
+      // #8344: Dojo ui/content fragments are deleted (except MetaDataTable.jsp,
+      // which is not in the retired set and passes through); content browsing,
+      // search, and creation live in the Explorer SPA shell.
+      return PSLegacyViewRedirect.buildLocation("explorer", queryString);
+    }
+    if (PSEditorHostRedirect.isRetiredProcessMonitorJsp(lower)) {
+      // #8344: the Process Monitor popup host is deleted; the monitor lives on
+      // SPA Home gadgets (ProcessMonitorWidget). Default section=gadgets when
+      // the bookmark carries no section (mirrors the dashboard 301, #8074).
+      return PSLegacyViewRedirect.buildLocation(
+          "home", withDefaultParam(queryString, "section", "gadgets"));
+    }
+    if (PSEditorHostRedirect.isRetiredActiveAssemblyJsp(lower)) {
+      // #8344: AA UserStatus / about-help fragments are deleted; stragglers
+      // land on the SPA Assembly entry instead of the CMS 404 page.
+      return PSLegacyViewRedirect.buildLocation("assembly", queryString);
     }
     return null;
   }
@@ -355,6 +377,32 @@ public class PSWebUiSpaFallbackFilter implements Filter {
    */
   static boolean isRetiredWorkflowDialogJsp(String lowerPath) {
     return PSEditorHostRedirect.isRetiredWorkflowDialogJsp(lowerPath);
+  }
+
+  /**
+   * True when {@code lowerPath} is a retired Dojo {@code ui/content} dialog JSP
+   * (#8344, child of #4530). {@code MetaDataTable.jsp} is not retired and
+   * passes through.
+   */
+  static boolean isRetiredContentJsp(String lowerPath) {
+    return PSEditorHostRedirect.isRetiredContentJsp(lowerPath);
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code PercProcessMonitor.jsp}
+   * popup host (#8344, app or pages tree). Bookmarks 301 to SPA Home gadgets.
+   */
+  static boolean isRetiredProcessMonitorJsp(String lowerPath) {
+    return PSEditorHostRedirect.isRetiredProcessMonitorJsp(lowerPath);
+  }
+
+  /**
+   * True when {@code lowerPath} is a retired AA status/help JSP (#8344):
+   * {@code UserStatus.jsp} or {@code help/aboutaahelp.jsp}. Bookmarks 301 to
+   * the SPA Assembly entry.
+   */
+  static boolean isRetiredActiveAssemblyJsp(String lowerPath) {
+    return PSEditorHostRedirect.isRetiredActiveAssemblyJsp(lowerPath);
   }
 
   /**

@@ -58,6 +58,33 @@ trees). Bookmark URLs 301 to native SPA routes via `PSRetiredJspRedirectServlet`
 | `users.jsp`                             | SPA Admin (`entry=admin`)    |
 | `webmgt.jsp`                            | SPA Editor (`entry=editor`)  |
 
+## Retired (#8344, child of #4530 — no bridge, no host)
+
+Dead/broken legacy JSPs are deleted from every shipped tree (`cm/app`,
+`cm/pages/app`, and the `WebUI/war` mirror): the uncompilable
+`ui/admin/AdminAuthentication.jsp`, the dead `WEB-INF/tags/layout` +
+`tags/nav` tag files and `ui/header.jsp` (its stylesheet links are inlined
+into the surviving `ui/banner.jsp` / `ui/error.jsp` / `ui/userstatus.jsp`),
+the eleven Dojo `ui/content/*.jsp` dialogs (**except** `MetaDataTable.jsp`,
+still referenced by `sys_Templates.xsl`), the AA `UserStatus.jsp` /
+`aboutaahelp.jsp` fragments, the unused classic includes
+(`header`/`mainnav`/`finder`/`finder_js`/`content_toolbar`,
+`minuetCommonTemplates/*`, `serverEditors/*`), and
+`popups/PercProcessMonitor.jsp`. (`dialogs/perc_newSiteDialog.jsp` was
+already retired by #8226.) The unvalidated `view=popup` redirect branch in
+`cm/app/index.jsp` (and its pages/war mirrors) is removed. Bookmark URLs
+301 to native SPA routes via `PSRetiredJspRedirectServlet` +
+`PSWebUiSpaFallbackFilter`:
+
+|              Retired host               |        SPA landing         |
+|-----------------------------------------|----------------------------|
+| `ui/admin/AdminAuthentication.jsp`      | SPA Admin (`entry=admin`) |
+| `ui/content/*.jsp` (Dojo, excl. `MetaDataTable.jsp`) | SPA Explorer (`entry=explorer`) |
+| `cm/app/popups/PercProcessMonitor.jsp` (+ pages mirror) | SPA Home gadgets (`entry=home&section=gadgets`) |
+| `ui/activeassembly/UserStatus.jsp`, `help/aboutaahelp.jsp` | SPA Assembly (`entry=assembly`) |
+
+Playwright: `legacy-webui-retirement-redirect.spec.js`.
+
 ## Eliminated (#8075 slice 1, #8173 slice 2)
 
 - `folderSecurityModern.jsp` (app + `cm/pages/app` mirror) **retired**:

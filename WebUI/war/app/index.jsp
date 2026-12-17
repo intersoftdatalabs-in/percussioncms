@@ -44,7 +44,6 @@
     String site = request.getParameter("site");
     String path = request.getParameter("path");
     String mode = request.getParameter("mode");
-    String popuppage = request.getParameter("popuppage");
     String memento = request.getParameter("memento");
     String debug = request.getParameter("debug");
     // The default view to use if not specified
@@ -147,11 +146,11 @@
         response.setDateHeader( "Expires", 0 );
         response.sendRedirect(url);
     }
-    else if(view.equals("popup") && popuppage != null)
-    {
-        String url = proxyURL+"/cm/app/popups/" + popuppage;
-        response.sendRedirect(url);
-    }
+    // #8344: the unvalidated view=popup redirect branch (which reflected the
+    // raw popuppage parameter into a Location header) is removed. PercProcessMonitor
+    // bookmarks now 301 via PSRetiredHomeRedirect; other popup bookmarks fall
+    // through to the SPA entry handling below. (Java comment: this spot is
+    // inside the scriptlet, so a JSP comment would not compile.)
     else if(view.equals("editor") && linkback != null)
     {
         String url = proxyURL+"/cm/app/?view=editor";

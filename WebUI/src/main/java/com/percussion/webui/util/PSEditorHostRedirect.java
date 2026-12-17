@@ -251,12 +251,13 @@ public final class PSEditorHostRedirect {
    * or the deleted {@code ui/admin/tools/ConsistencyChecker*} trio, in either the {@code .jsp}
    * or the {@code .faces} spelling (JSF views bookmark as {@code .faces}).
    *
-   * <p>Kept pages ({@code AdminAuthentication}) return false: it is an auth
-   * include (not a bookmark), still shipped as a shared include. Retired: the
-   * {@code console} / {@code index} command-console hosts (React Server Console
-   * panel owns the surface in #8175) and the former tool survivors —
-   * {@code ConvertVariant*} and {@code RxFix*} — retired as of #8176
-   * (React Admin &rarr; System Tools).
+   * <p>Retired: the {@code console} / {@code index} command-console hosts (React
+   * Server Console panel owns the surface in #8175), the former tool survivors
+   * — {@code ConvertVariant*} and {@code RxFix*} — retired as of #8176 (React
+   * Admin &rarr; System Tools), and {@code AdminAuthentication} as of #8344: the
+   * JSF auth include imported the deleted {@code PSTopNavigation} bean (so it
+   * could not compile if hit) and had zero JSP callers; bookmarks 301 to SPA
+   * Admin via this predicate.
    *
    * @param lowerPath already lower-cased webapp path; may be null
    * @return true when the path is a deleted scheduler-console bookmark
@@ -265,7 +266,8 @@ public final class PSEditorHostRedirect {
     if (lowerPath == null) {
       return false;
     }
-    return isRetiredSchedulerAdminFile(lowerPath, "scheduledtask")
+    return isRetiredSchedulerAdminFile(lowerPath, "adminauthentication")
+        || isRetiredSchedulerAdminFile(lowerPath, "scheduledtask")
         || isRetiredSchedulerAdminFile(lowerPath, "scheduledtasklist")
         || isRetiredSchedulerAdminFile(lowerPath, "removeconfirmation")
         || isRetiredSchedulerAdminFile(lowerPath, "tasklogs")
@@ -315,6 +317,69 @@ public final class PSEditorHostRedirect {
     return lowerPath.endsWith("/ui/activeassembly/workflow/workflowactions.jsp")
         || lowerPath.endsWith("/ui/activeassembly/workflow/adhocsearch.jsp")
         || lowerPath.endsWith("/ui/activeassembly/workflow/adhocresults.jsp");
+  }
+
+  /**
+   * True when {@code lowerPath} is a retired Dojo {@code ui/content} dialog JSP
+   * (#8344, child of #4530): the eleven Dojo 0.4.3 fragments under {@code
+   * ui/content} (all but {@code MetaDataTable.jsp}, which {@code
+   * sys_Templates.xsl} still references and which keeps shipping). The
+   * fragments loaded the deleted {@code dojo/dojo.js}, so they could not run;
+   * content browsing/search/creation now live in the SPA Explorer shell and
+   * template/snippet picking in the SPA Assembly host. Bookmarks 301 to
+   * {@code ?view=explorer}.
+   *
+   * @param lowerPath already lower-cased webapp path; may be null
+   * @return true when the path is a deleted Dojo ui/content JSP
+   */
+  public static boolean isRetiredContentJsp(String lowerPath) {
+    if (lowerPath == null) {
+      return false;
+    }
+    return lowerPath.endsWith("/ui/content/contentbrowserdialog.jsp")
+        || lowerPath.endsWith("/ui/content/createitem.jsp")
+        || lowerPath.endsWith("/ui/content/addressbarpanel.jsp")
+        || lowerPath.endsWith("/ui/content/commandpanel.jsp")
+        || lowerPath.endsWith("/ui/content/filteringtable.jsp")
+        || lowerPath.endsWith("/ui/content/filterpanel.jsp")
+        || lowerPath.endsWith("/ui/content/searchpanel.jsp")
+        || lowerPath.endsWith("/ui/content/selecttemplate.jsp")
+        || lowerPath.endsWith("/ui/content/sitefolderparam.jsp")
+        || lowerPath.endsWith("/ui/content/sitesfolderpanel.jsp")
+        || lowerPath.endsWith("/ui/content/snippetpicker.jsp");
+  }
+
+  /**
+   * True when {@code lowerPath} is the retired {@code PercProcessMonitor.jsp}
+   * popup host (#8344, child of #4530) in the app or pages tree. The process
+   * monitor now lives on SPA Home gadgets ({@code ProcessMonitorWidget}), so
+   * bookmarks 301 to {@code ?view=home} (gadgets section).
+   *
+   * @param lowerPath already lower-cased webapp path; may be null
+   * @return true when the path is the app or pages retired Process Monitor JSP
+   */
+  public static boolean isRetiredProcessMonitorJsp(String lowerPath) {
+    return isRetiredAppJsp(lowerPath, "popups/percprocessmonitor.jsp");
+  }
+
+  /**
+   * True when {@code lowerPath} is a retired Active Assembly status/help JSP
+   * (#8344, child of #4530): {@code ui/activeassembly/UserStatus.jsp} (only
+   * referenced by the legacy {@code ps/UserInfo.js}) and {@code
+   * ui/activeassembly/help/aboutaahelp.jsp} (only referenced by the legacy
+   * {@code ps/aa/controller.js}). These were dialog/help fragments, never
+   * bookmarkable pages, but the predicate keeps any straggler on the
+   * bookmark-safe SPA-assembly 301 instead of the CMS 404.
+   *
+   * @param lowerPath already lower-cased webapp path; may be null
+   * @return true when the path is a deleted AA status/help JSP
+   */
+  public static boolean isRetiredActiveAssemblyJsp(String lowerPath) {
+    if (lowerPath == null) {
+      return false;
+    }
+    return lowerPath.endsWith("/ui/activeassembly/userstatus.jsp")
+        || lowerPath.endsWith("/ui/activeassembly/help/aboutaahelp.jsp");
   }
 
   /**
