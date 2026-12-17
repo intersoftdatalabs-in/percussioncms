@@ -137,20 +137,11 @@ public final class PSBlogBaseTemplateProvisioner {
 
   private static String pickRegionId(PSRegionTree tree) {
     // Prefer a region that already carries widget associations (a proven-real region id).
-    String firstAssociated = null;
-    if (tree.getRegionWidgetAssociations() != null) {
-      for (var assoc : tree.getRegionWidgetAssociations()) {
-        if (assoc == null || StringUtils.isBlank(assoc.getRegionId())) {
-          continue;
-        }
-        if (assoc.getWidgetItems() != null && !assoc.getWidgetItems().isEmpty()) {
-          return assoc.getRegionId();
-        }
-        if (firstAssociated == null) {
-          firstAssociated = assoc.getRegionId();
-        }
-      }
+    String withWidgets = firstRegionWithWidgets(tree);
+    if (withWidgets != null) {
+      return withWidgets;
     }
+    String firstAssociated = firstAssociatedRegion(tree);
     if (firstAssociated != null) {
       return firstAssociated;
     }
@@ -168,6 +159,33 @@ public final class PSBlogBaseTemplateProvisioner {
     }
     if (tree.getRootRegion() != null) {
       return tree.getRootRegion().getRegionId();
+    }
+    return null;
+  }
+
+  private static String firstRegionWithWidgets(PSRegionTree tree) {
+    if (tree.getRegionWidgetAssociations() == null) {
+      return null;
+    }
+    for (var assoc : tree.getRegionWidgetAssociations()) {
+      if (assoc != null
+          && StringUtils.isNotBlank(assoc.getRegionId())
+          && assoc.getWidgetItems() != null
+          && !assoc.getWidgetItems().isEmpty()) {
+        return assoc.getRegionId();
+      }
+    }
+    return null;
+  }
+
+  private static String firstAssociatedRegion(PSRegionTree tree) {
+    if (tree.getRegionWidgetAssociations() == null) {
+      return null;
+    }
+    for (var assoc : tree.getRegionWidgetAssociations()) {
+      if (assoc != null && StringUtils.isNotBlank(assoc.getRegionId())) {
+        return assoc.getRegionId();
+      }
     }
     return null;
   }
