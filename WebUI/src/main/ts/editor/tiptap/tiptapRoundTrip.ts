@@ -24,9 +24,11 @@
  * parity slice adds toolbar chrome and paste sanitation but no schema
  * change, so the same corpus still proves zero drift.</p>
  *
- * <p>Out of scope (later slices): styled {@code <span>} runs, font colors,
- * anchor-only {@code <a name>} links, and script/event markup (still blocked
- * by {@code htmlField.ts} checks, never normalized away).</p>
+ * <p>Styled {@code <span>} runs, font colors, and anchor-only
+ * {@code <a name>} links are in scope since #8397 (allow-listed span
+ * styles/classes and bookmark anchors round-trip through the schema);
+ * script/event markup stays out of scope (still blocked by
+ * {@code htmlField.ts} checks, never normalized away).</p>
  */
 
 import { Editor } from "@tiptap/core";
@@ -326,10 +328,44 @@ function dropAttribute(tag: string, name: string, value: string): boolean {
 }
 
 function normalizeStyle(style: string): string {
+  // Lowercase property names and values and collapse whitespace (#8397):
+  // the span sanitizer stores allow-listed values lowercased, so both
+  // sides of the comparison canonicalize identically regardless of the
+  // casing TinyMCE wrote. Hex colors expand to rgb()/rgba() because DOM
+  // style serialization canonicalizes #rrggbb to rgb(r, g, b) — the same
+  // value TinyMCE writes — so authored hex and serialized rgb compare
+  // equal.
   return style
     .split(";")
-    .map((part) => part.trim())
+    .map((part) =>
+      part
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        // Font-family quoting ('Times New Roman' vs "Times New Roman")
+        // is representation-only (#8397 sanitizer re-emits double quotes).
+        .replace(/'/g, '"')
+        .replace(
+          /#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})\b/g,
+          (_match, hex: string) => expandHexColor(hex),
+        ),
+    )
     .filter((part) => part.length > 0)
     .sort()
     .join("; ");
+}
+
+/** Expand a hex color body (3/4/6/8 digits, alpha scaled to 0–1) to rgb()/rgba(). */
+function expandHexColor(hex: string): string {
+  const short = hex.length === 3 || hex.length === 4;
+  const pair = (index: number): number => {
+    const digits = short ? hex[index] + hex[index] : hex.slice(index * 2, index * 2 + 2);
+    return Number.parseInt(digits, 16);
+  };
+  const rgb = `rgb(${pair(0)}, ${pair(1)}, ${pair(2)}`;
+  if (hex.length === 4 || hex.length === 8) {
+    const alpha = Math.round((pair(3) / 255) * 1000) / 1000;
+    return `rgba(${pair(0)}, ${pair(1)}, ${pair(2)}, ${alpha})`;
+  }
+  return `${rgb})`;
 }

@@ -15,7 +15,8 @@
  * TipTap formatting toolbar for HTML fields (#5622 slice #5651).
  *
  * <p>Ports the {@code rx_default_config.json} toolbar to the bundled TipTap
- * editor: undo/redo, bold/italic/underline/strikethrough, text style
+ * editor: undo/redo, bold/italic/underline/strikethrough, text/highlight
+ * color pickers with clear-styling and a bookmark dialog (#8397), text style
  * (paragraph/headings H1–H6), blockquote, alignment, bullet/numbered lists
  * with indent/outdent, link/unlink with an inline address editor, inline
  * code/code block, and table editing (insert, row/column add/remove,
@@ -56,6 +57,7 @@ import {
   getTablePropertiesState,
   mapPinnedTablePos,
 } from "./tiptapTableProperties";
+import { sanitizeAnchorName } from "./tiptapPercussionNodes";
 import { isPastedLinkHrefSafe } from "./tiptapWordPaste";
 
 export interface TipTapToolbarProps {
@@ -229,6 +231,10 @@ const CONTROL_ORDER = [
   "italic",
   "underline",
   "strike",
+  "text-color",
+  "highlight-color",
+  "text-style-clear",
+  "bookmark",
   "style",
   "quote",
   "align-left",
@@ -261,6 +267,9 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkError, setLinkError] = useState(false);
+  const [anchorOpen, setAnchorOpen] = useState(false);
+  const [anchorName, setAnchorName] = useState("");
+  const [anchorError, setAnchorError] = useState(false);
   const [captionOpen, setCaptionOpen] = useState(false);
   const [captionText, setCaptionText] = useState("");
   const [captionExisting, setCaptionExisting] = useState(false);
@@ -288,6 +297,8 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const linkButtonRef = useRef<HTMLButtonElement | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
+  const anchorButtonRef = useRef<HTMLButtonElement | null>(null);
+  const anchorInputRef = useRef<HTMLInputElement | null>(null);
   const captionButtonRef = useRef<HTMLButtonElement | null>(null);
   const captionInputRef = useRef<HTMLInputElement | null>(null);
   const propsButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -300,6 +311,8 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
   const [rovingAction, setRovingAction] = useState<string>("undo");
   const linkEditorId = `tiptap-link-editor-${name}`;
   const linkHintId = `tiptap-link-hint-${name}`;
+  const anchorEditorId = `tiptap-anchor-editor-${name}`;
+  const anchorHintId = `tiptap-anchor-hint-${name}`;
   const captionEditorId = `tiptap-caption-editor-${name}`;
   const captionHintId = `tiptap-caption-hint-${name}`;
   const propsEditorId = `tiptap-table-props-editor-${name}`;
@@ -321,6 +334,18 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
       }
     }
   }, [linkOpen]);
+
+  // Opening the bookmark editor moves focus into the name field (dialog
+  // contract); an existing bookmark name is selected for replacement.
+  useEffect(() => {
+    if (anchorOpen) {
+      const input = anchorInputRef.current;
+      input?.focus();
+      if (input && input.value) {
+        input.select();
+      }
+    }
+  }, [anchorOpen]);
 
   // Opening the caption editor moves focus into the caption field (dialog
   // contract); the input mounts with the dialog so an effect covers it.
@@ -405,6 +430,60 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
     setLinkOpen(false);
     // Escape returns focus to the invoking Link button (dialog contract).
     linkButtonRef.current?.focus();
+  };
+
+  const closeAnchorEditorAndRefocus = (): void => {
+    setAnchorOpen(false);
+    // Escape returns focus to the invoking Bookmark button (dialog contract).
+    anchorButtonRef.current?.focus();
+  };
+
+  const openAnchorEditor = (): void => {
+    if (!editor) {
+      return;
+    }
+    // Prefill with the bookmark under the caret (empty for a new one); the
+    // dialog's empty-name removal hint only shows when editing existing.
+    const attrs = editor.getAttributes("percAnchor") as {
+      name?: string | null;
+      id?: string | null;
+    };
+    setAnchorName(attrs.name ?? attrs.id ?? "");
+    setAnchorError(false);
+    setAnchorOpen(true);
+  };
+
+  const applyAnchor = (): void => {
+    if (!editor) {
+      return;
+    }
+    const rawName = anchorName.trim();
+    if (!rawName) {
+      // Empty name removes the bookmark under the caret, like the link
+      // dialog's empty address; with no bookmark to remove it is an error.
+      if (editor.isActive("percAnchor")) {
+        editor.chain().focus().removePercAnchor().run();
+        collapseSelectionToCaret(editor);
+        setAnchorOpen(false);
+        return;
+      }
+      setAnchorError(true);
+      return;
+    }
+    if (!sanitizeAnchorName(rawName)) {
+      setAnchorError(true);
+      return;
+    }
+    // Loud refusal: the schema can still reject the anchor (a caret
+    // inside a link takes no nested <a>). Keep the dialog open on the
+    // error instead of a silent no-op Apply, like applyLink.
+    const applied = editor.chain().focus().insertPercAnchor(rawName).run();
+    if (!applied) {
+      setAnchorError(true);
+      return;
+    }
+    collapseSelectionToCaret(editor);
+    setAnchorOpen(false);
   };
 
   const openCaptionEditor = (): void => {
@@ -554,9 +633,9 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
       return;
     }
     const enabled = CONTROL_ORDER.filter((action) => {
-      const el = root.querySelector<HTMLButtonElement | HTMLSelectElement>(
-        `[data-testid="tiptap-${action}-${CSS.escape(name)}"]`,
-      );
+      const el = root.querySelector<
+        HTMLButtonElement | HTMLSelectElement | HTMLInputElement
+      >(`[data-testid="tiptap-${action}-${CSS.escape(name)}"]`);
       return el !== null && !el.disabled;
     });
     if (enabled.length === 0) {
@@ -654,6 +733,8 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
 
   const styleValue = headingValue(editor);
   const linkActive = editor?.isActive("link") ?? false;
+  const anchorActive = editor?.isActive("percAnchor") ?? false;
+  const textStyleActive = editor?.isActive("textStyle") ?? false;
   // Enablement fast path (#7480): the button only needs to know the
   // selection sits inside a table, so a shallow ancestor walk
   // (getTablePos) is enough. Do NOT read getTablePropertiesState here:
@@ -729,6 +810,54 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
           pressed={editor?.isActive("strike") ?? false}
           disabled={!canRun(editor, (c) => c.toggleStrike().run())}
           onPress={() => runCommand(editor, (c) => c.toggleStrike().run())}
+        />
+      </span>
+      <span role="group" aria-label={message(EDITOR_MSG.TIPTAP_GROUP_COLOR)} className={styles.tiptapToolGroup}>
+        <input
+          type="color"
+          data-testid={`tiptap-text-color-${name}`}
+          aria-label={message(EDITOR_MSG.TIPTAP_TEXT_COLOR)}
+          className={styles.tiptapColorInput}
+          defaultValue="#ff0000"
+          disabled={!canRun(editor, (c) => c.setTextColor("#ff0000").run())}
+          tabIndex={rovingAction === "text-color" ? 0 : -1}
+          onFocus={() => setRovingAction("text-color")}
+          onChange={(e) =>
+            runCommand(editor, (c) => c.setTextColor(e.target.value).run())
+          }
+        />
+        <input
+          type="color"
+          data-testid={`tiptap-highlight-color-${name}`}
+          aria-label={message(EDITOR_MSG.TIPTAP_HIGHLIGHT_COLOR)}
+          className={styles.tiptapColorInput}
+          defaultValue="#ffff00"
+          disabled={!canRun(editor, (c) => c.setHighlightColor("#ffff00").run())}
+          tabIndex={rovingAction === "highlight-color" ? 0 : -1}
+          onFocus={() => setRovingAction("highlight-color")}
+          onChange={(e) =>
+            runCommand(editor, (c) => c.setHighlightColor(e.target.value).run())
+          }
+        />
+        <ToolButton
+          action="text-style-clear"
+          name={name}
+          label={message(EDITOR_MSG.TIPTAP_TEXT_STYLE_CLEAR)}
+          visible="A✕"
+          disabled={!textStyleActive}
+          onPress={() => runCommand(editor, (c) => c.unsetTextStyle().run())}
+        />
+        <ToolButton
+          action="bookmark"
+          name={name}
+          label={message(EDITOR_MSG.TIPTAP_BOOKMARK)}
+          visible="⚓"
+          pressed={anchorActive}
+          disabled={!editor}
+          buttonRef={anchorButtonRef}
+          ariaExpanded={anchorOpen}
+          ariaControls={anchorEditorId}
+          onPress={openAnchorEditor}
         />
       </span>
       <span role="group" aria-label={message(EDITOR_MSG.TIPTAP_GROUP_STYLE)} className={styles.tiptapToolGroup}>
@@ -1032,6 +1161,73 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
           {linkError ? (
             <span role="alert" className={styles.tiptapLinkError}>
               {message(EDITOR_MSG.TIPTAP_LINK_UNSAFE)}
+            </span>
+          ) : null}
+        </span>
+      ) : null}
+      {anchorOpen ? (
+        <span
+          role="dialog"
+          aria-label={message(EDITOR_MSG.TIPTAP_BOOKMARK)}
+          id={anchorEditorId}
+          className={styles.tiptapLinkEditor}
+          // Escape anywhere in the dialog closes it and returns focus to
+          // the invoking Bookmark button (dialog contract).
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              closeAnchorEditorAndRefocus();
+            }
+          }}
+        >
+          <input
+            ref={anchorInputRef}
+            data-testid={`tiptap-anchor-name-${name}`}
+            aria-label={message(EDITOR_MSG.TIPTAP_BOOKMARK_NAME)}
+            aria-describedby={anchorActive ? anchorHintId : undefined}
+            className={styles.tiptapLinkInput}
+            value={anchorName}
+            placeholder="section-1"
+            onChange={(e) => {
+              setAnchorName(e.target.value);
+              setAnchorError(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                applyAnchor();
+              }
+            }}
+          />
+          {anchorActive ? (
+            <span id={anchorHintId} className={styles.tiptapLinkHint}>
+              {message(EDITOR_MSG.TIPTAP_BOOKMARK_EMPTY_HINT)}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            data-testid={`tiptap-anchor-apply-${name}`}
+            className={styles.tiptapLinkApply}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={applyAnchor}
+          >
+            {message(EDITOR_MSG.TIPTAP_BOOKMARK_APPLY)}
+          </button>
+          <button
+            type="button"
+            data-testid={`tiptap-anchor-close-${name}`}
+            className={styles.tiptapLinkApply}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={closeAnchorEditorAndRefocus}
+          >
+            <span aria-hidden="true">✕</span>
+            <span className={styles.tiptapSrOnly}>
+              {message(EDITOR_MSG.TIPTAP_BOOKMARK_CLOSE)}
+            </span>
+          </button>
+          {anchorError ? (
+            <span role="alert" className={styles.tiptapLinkError}>
+              {message(EDITOR_MSG.TIPTAP_BOOKMARK_UNSAFE)}
             </span>
           ) : null}
         </span>

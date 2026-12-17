@@ -53,6 +53,9 @@
 import { Link } from "@tiptap/extension-link";
 import { Image } from "@tiptap/extension-image";
 import { Node, mergeAttributes } from "@tiptap/core";
+import type { CommandProps } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import type { EditorState, Transaction } from "@tiptap/pm/state";
 import type { ViewMutationRecord } from "@tiptap/pm/view";
 import { message } from "../../i18n/message";
 import { EDITOR_MSG } from "../messages";
@@ -82,6 +85,10 @@ declare module "@tiptap/core" {
     };
     percMoreLink: {
       insertPercMoreLink: () => ReturnType;
+    };
+    percAnchor: {
+      insertPercAnchor: (name: string) => ReturnType;
+      removePercAnchor: () => ReturnType;
     };
   }
 }
@@ -135,6 +142,28 @@ export const PercLink = Link.extend({
       [PERC_RELATIONSHIP_ATTR]: percAttribute(PERC_RELATIONSHIP_ATTR),
       [PERC_SELECTED_TEXT_ATTR]: percAttribute(PERC_SELECTED_TEXT_ATTR),
       [PERC_JCR_PATH_ATTR]: percAttribute(PERC_JCR_PATH_ATTR),
+      // Bookmark identity on a real link (#8397): <a href="#x" name="x">
+      // keeps its name/id through the round-trip instead of dropping them.
+      // Anchor-only <a name> (no href) parses as the percAnchor node below.
+      // Values pass the same sanitizeAnchorName allow-list as bookmarks.
+      name: {
+        default: null,
+        parseHTML: (el: HTMLElement) =>
+          sanitizeAnchorName(el.getAttribute("name")),
+        renderHTML: (attrs: Record<string, unknown>) =>
+          typeof attrs["name"] === "string" && attrs["name"]
+            ? { name: attrs["name"] }
+            : {},
+      },
+      id: {
+        default: null,
+        parseHTML: (el: HTMLElement) =>
+          sanitizeAnchorName(el.getAttribute("id")),
+        renderHTML: (attrs: Record<string, unknown>) =>
+          typeof attrs["id"] === "string" && attrs["id"]
+            ? { id: attrs["id"] }
+            : {},
+      },
     };
   },
 
@@ -171,6 +200,41 @@ export const PercLink = Link.extend({
         ignoreMutation: (mutation: ViewMutationRecord) =>
           isCsrfTokenOnlyAddressRewrite(mutation),
       };
+    };
+  },
+
+  addCommands() {
+    const parentSetLink = this.parent?.().setLink;
+    return {
+      ...this.parent?.(),
+      // Nested-<a> guard (#8397 review): a link range that touches a
+      // percAnchor bookmark (starting outside it and spanning across, or
+      // starting inside and leaving) would serialize nested anchors.
+      // Refuse loudly — the link dialog keeps its error visible, matching
+      // its existing silent-drop refusal contract (#7681). Strictly-inside
+      // ranges are already excluded by PercAnchor's marks allow-list.
+      setLink:
+        (attributes: {
+          href: string;
+          target?: string | null;
+          rel?: string | null;
+          class?: string | null;
+          title?: string | null;
+        }) =>
+        (props: CommandProps) => {
+          const { state } = props;
+          const { from, to } = state.selection;
+          let touchesAnchor = false;
+          state.doc.nodesBetween(from, to, (node: PMNode) => {
+            if (node.type.name === "percAnchor") {
+              touchesAnchor = true;
+            }
+          });
+          if (touchesAnchor) {
+            return false;
+          }
+          return parentSetLink ? parentSetLink(attributes)(props) : false;
+        },
     };
   },
 });
@@ -430,5 +494,261 @@ export const PercBlockVariant = Node.create({
       }
     }
     return ["div", mergeAttributes(htmlAttributes), 0];
+  },
+});
+
+/**
+ * Validate a bookmark anchor name ({@code <a name="...">} / {@code id}).
+ *
+ * <p>Allow-list only: letters, digits, {@code -}, {@code _}, {@code :},
+ * {@code .} — no whitespace, quotes, or markup-significant characters can
+ * ever reach a serialized attribute. Returns the trimmed name, or
+ * {@code null} when invalid.</p>
+ */
+export function sanitizeAnchorName(
+  value: string | null | undefined,
+): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed || trimmed.length > 128) {
+    return null;
+  }
+  return /^[A-Za-z0-9][A-Za-z0-9\-_:.]*$/.test(trimmed) ? trimmed : null;
+}
+
+function findAnchorAtSelection(
+  state: { selection: { $from: { depth: number; node: (d: number) => PMNode; before: (d: number) => number } } },
+): { pos: number; node: PMNode } | null {
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth >= 0; depth -= 1) {
+    const node = $from.node(depth);
+    if (node.type.name === "percAnchor") {
+      return { pos: $from.before(depth), node };
+    }
+  }
+  return null;
+}
+
+/**
+ * Nested-{@code <a>} guard for anchor insertion (#8397 review): true when
+ * the caret is inside a link, or the range touches an existing link or
+ * bookmark anywhere (checking only the range start would miss a range
+ * that begins outside a link/bookmark and spans into one).
+ */
+function rangeHasNestedAnchorTarget(
+  state: EditorState,
+  from: number,
+  to: number,
+  empty: boolean,
+  anchorName: string,
+): boolean {
+  const inLink = state.selection.$from
+    .marks()
+    .some((mark) => mark.type.name === "link");
+  if (inLink || empty) {
+    return inLink;
+  }
+  const linkMark = state.schema.marks["link"];
+  if (linkMark && state.doc.rangeHasMark(from, to, linkMark)) {
+    return true;
+  }
+  let found = false;
+  state.doc.nodesBetween(from, to, (node: PMNode) => {
+    if (node.type.name === anchorName) {
+      found = true;
+    }
+  });
+  return found;
+}
+
+/** Wrap the selected inline range in a bookmark node; false when the slice cannot wrap. */
+function tryWrapRangeInAnchor(
+  state: EditorState,
+  tr: Transaction,
+  dispatch: ((tr: Transaction) => void) | undefined,
+  from: number,
+  to: number,
+  valid: string,
+  anchorName: string,
+): boolean {
+  try {
+    const content = state.doc.slice(from, to).content;
+    const node = state.schema.nodes[anchorName].create(
+      { name: valid, id: valid },
+      content,
+    );
+    tr.replaceWith(from, to, node);
+    if (dispatch) {
+      dispatch(tr);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Bookmark anchor node (#8397): an href-less {@code <a name="…">} (and/or
+ * {@code id}) wrapping inline content, or standing empty at the caret.
+ * Real links ({@code <a href>}) stay on the {@code PercLink} mark, which
+ * additionally keeps a {@code name}/{@code id} when both are present.
+ */
+export const PercAnchor = Node.create({
+  name: "percAnchor",
+  inline: true,
+  group: "inline",
+  content: "inline*",
+  defining: true,
+  // Nested <a> is invalid HTML (browsers auto-close the outer anchor on
+  // reload, corrupting the markup): the anchor's content may carry every
+  // current inline mark EXCEPT link — applying a link inside a bookmark
+  // is refused by the schema and the link dialog reports it loudly.
+  marks: "bold italic underline strike code textStyle",
+
+  addAttributes() {
+    // Values come solely from the sanitizing getAttrs below. The explicit
+    // parseHTML: () => null is load-bearing: TipTap otherwise injects a
+    // default per-attribute parser (raw getAttribute) merged AFTER
+    // getAttrs, resurrecting unsanitized name/id values (#8397 review).
+    return {
+      name: { default: null, parseHTML: () => null },
+      id: { default: null, parseHTML: () => null },
+    };
+  },
+
+  parseHTML() {
+    return [
+      {
+        tag: "a",
+        // Anchor-only markup must win over the link mark's bare <a> rule;
+        // getAttrs declines whenever an href is present so real links
+        // (and href+name links) stay on PercLink.
+        priority: 1000,
+        getAttrs: (el: HTMLElement | string) => {
+          if (typeof el === "string") {
+            return false;
+          }
+          const href = el.getAttribute("href");
+          if (href && href.trim()) {
+            return false;
+          }
+          const name = sanitizeAnchorName(el.getAttribute("name"));
+          const id = sanitizeAnchorName(el.getAttribute("id"));
+          return name || id ? { name, id } : false;
+        },
+      },
+    ];
+  },
+
+  renderHTML({ node }) {
+    const htmlAttributes: Record<string, unknown> = {};
+    if (typeof node.attrs["name"] === "string" && node.attrs["name"]) {
+      htmlAttributes["name"] = node.attrs["name"];
+    }
+    if (typeof node.attrs["id"] === "string" && node.attrs["id"]) {
+      htmlAttributes["id"] = node.attrs["id"];
+    }
+    return ["a", mergeAttributes(htmlAttributes), 0];
+  },
+
+  addNodeView() {
+    return ({ node }: { node: PMNode }) => {
+      const dom = document.createElement("span");
+      dom.className = "perc-anchor-edit";
+      const anchor = document.createElement("a");
+      const name = node.attrs["name"];
+      const id = node.attrs["id"];
+      if (typeof name === "string" && name) {
+        anchor.setAttribute("name", name);
+      }
+      if (typeof id === "string" && id) {
+        anchor.setAttribute("id", id);
+      }
+      dom.appendChild(anchor);
+      if (node.content.size === 0) {
+        // Empty bookmarks serialize as <a name="…"></a> (zero width), so
+        // the edit surface shows an anchor badge beside the contentDOM.
+        // The badge lives outside contentDOM and never serializes.
+        const badge = document.createElement("span");
+        badge.setAttribute("aria-hidden", "true");
+        badge.textContent = "⚓";
+        dom.appendChild(badge);
+      }
+      return { dom, contentDOM: anchor };
+    };
+  },
+
+  addCommands() {
+    return {
+      insertPercAnchor:
+        (name: string) =>
+        ({ state, tr, dispatch, commands }) => {
+          const valid = sanitizeAnchorName(name);
+          if (!valid) {
+            return false;
+          }
+          const existing = findAnchorAtSelection(state);
+          if (existing) {
+            // Caret already inside a bookmark: rename it in place.
+            return commands.updateAttributes(this.name, {
+              name: valid,
+              id: valid,
+            });
+          }
+          const { from, to, empty, $from, $to } = state.selection;
+          if (!empty && !$from.sameParent($to)) {
+            // The anchor is inline: a range spanning blocks (e.g. select
+            // all) cannot wrap without nesting the anchor around block
+            // markup. Refuse loudly; the dialog keeps its error visible.
+            return false;
+          }
+          if (rangeHasNestedAnchorTarget(state, from, to, empty, this.name)) {
+            return false;
+          }
+          // Parents that disallow inline nodes (codeBlock content is
+          // text*) would silently fit/drop the anchor — deleting the
+          // selected code — instead of refusing. Check the content
+          // expression before inserting or wrapping (#8397 review).
+          const anchorType = state.schema.nodes[this.name];
+          if (
+            !anchorType ||
+            !$from.parent.canReplaceWith($from.index(), $to.index(), anchorType)
+          ) {
+            return false;
+          }
+          if (empty) {
+            return commands.insertContent({
+              type: this.name,
+              attrs: { name: valid, id: valid },
+              content: [],
+            });
+          }
+          return tryWrapRangeInAnchor(
+            state,
+            tr,
+            dispatch,
+            from,
+            to,
+            valid,
+            this.name,
+          );
+        },
+      removePercAnchor:
+        () =>
+        ({ state, tr, dispatch }) => {
+          const existing = findAnchorAtSelection(state);
+          if (!existing) {
+            return false;
+          }
+          tr.replaceWith(
+            existing.pos,
+            existing.pos + existing.node.nodeSize,
+            existing.node.content,
+          );
+          if (dispatch) {
+            dispatch(tr);
+          }
+          return true;
+        },
+    };
   },
 });

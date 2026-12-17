@@ -20,12 +20,12 @@
  * The round-trip test asserts parsing through the spike TipTap schema and
  * re-serializing yields the same normalized document: no content drift.</p>
  *
- * <p>Deliberately excluded: styled {@code <span>} runs and font colors
- * (out of scope), anchor-only {@code <a name>} links (no href survives the
- * Link mark), ordered-list {@code start} offsets, and script/event markup
- * (still rejected by {@code htmlField.ts}, never normalized). Percussion
- * plugin markers (inline slot attributes, the global-variable marker, the
- * more-link marker) are covered since the plugin rewrite (#5652).</p>
+ * <p>Deliberately excluded: ordered-list {@code start} offsets and
+ * script/event markup (still rejected by {@code htmlField.ts}, never
+ * normalized). Percussion plugin markers (inline slot attributes, the
+ * global-variable marker, the more-link marker) are covered since the
+ * plugin rewrite (#5652); styled {@code <span>} runs, font colors, and
+ * anchor-only {@code <a name>} bookmarks are covered since #8397.</p>
  */
 
 export interface TinymceCorpusEntry {
@@ -203,5 +203,59 @@ export const TINYMCE_CORPUS: readonly TinymceCorpusEntry[] = [
   {
     name: "self-closed more link marker with trailing text",
     tinymce: '<p>Teaser<span class="perc-blog-more-link"/> continued</p>',
+  },
+  {
+    // Text color run (#8397): TinyMCE font-color output is a styled span.
+    name: "styled span text color",
+    tinymce: '<p>See <span style="color: rgb(255, 0, 0);">red</span> now.</p>',
+  },
+  {
+    // Highlight run (#8397): background color on the same span form.
+    name: "styled span highlight color",
+    tinymce:
+      '<p>See <span style="background-color: rgb(255, 255, 0);">marked</span> now.</p>',
+  },
+  {
+    // Combined span styling (#8397): color + highlight + class + font
+    // properties survive as one span (the unified textStyle mark). The
+    // weight is 400 (not bold) because a bold weight also gains the bold
+    // mark's <strong> wrapper — covered by a dedicated unit test instead.
+    name: "styled span combined styling",
+    tinymce:
+      '<p><span class="callout" style="color: #333333; background-color: rgb(255, 255, 224); ' +
+      'font-family: Arial, sans-serif; font-size: 14px; font-weight: 400;">Styled</span> run.</p>',
+  },
+  {
+    // Named-color span (#8397): the sanitizer keeps named colors verbatim.
+    name: "styled span named color",
+    tinymce: '<p><span style="color: red;">Named</span></p>',
+  },
+  {
+    // Quoted multi-word font family (#8397): TinyMCE/browser serialization
+    // quotes it; the sanitizer keeps it (re-emitted double-quoted).
+    name: "styled span quoted font family",
+    tinymce:
+      '<p><span style="font-family: \'Times New Roman\', serif;">Classics</span></p>',
+  },
+  {
+    // Empty bookmark anchor (#8397): <a name> with no href and no content.
+    name: "empty bookmark anchor",
+    tinymce: '<p>Top <a name="section-1" id="section-1"></a>Middle</p>',
+  },
+  {
+    // Bookmark wrapping its label text (#8397).
+    name: "bookmark anchor with text",
+    tinymce: '<p><a name="top" id="top">Back to top</a> of page.</p>',
+  },
+  {
+    // HTML5 id-only bookmark (#8397): no name attribute.
+    name: "id-only bookmark anchor",
+    tinymce: '<p>Jump to <a id="details">details</a> below.</p>',
+  },
+  {
+    // Real fragment link carrying a bookmark name (#8397): stays on the
+    // link mark, name/id preserved alongside href.
+    name: "fragment link with bookmark name",
+    tinymce: '<p><a href="#details" name="details" id="details">Details</a></p>',
   },
 ];

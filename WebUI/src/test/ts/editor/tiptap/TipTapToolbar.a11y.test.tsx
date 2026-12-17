@@ -121,11 +121,12 @@ describe("TipTapToolbar a11y evidence (#6588)", () => {
           '[data-testid="editor-tiptap-toolbar-text"] > [role="group"]',
         ),
       );
-      expect(groups).toHaveLength(8);
+      expect(groups).toHaveLength(9);
       const names = groups.map((g) => g.getAttribute("aria-label"));
       expect(names).toEqual([
         "History",
         "Text formatting",
+        "Color",
         "Style",
         "Text alignment",
         "Lists",

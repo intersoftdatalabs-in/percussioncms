@@ -1,0 +1,301 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * React Content Editor TipTap styled-span + bookmark slice (#8397, parent #4530).
+ *
+ * <p>Proves the rich-text parity gaps closed here: stored styled
+ * {@code <span>} runs (text color, safe class) and an empty
+ * {@code <a name>} bookmark survive load; the toolbar text/highlight
+ * color pickers author one combined styled span; the Bookmark dialog
+ * wraps a selection and inserts an empty anchor at a caret; and every
+ * construct persists through the fields PUT and the post-save reload
+ * with zero drift.</p>
+ *
+ * <p>Tags: {@code @explorer-content-editor} {@code @editor} {@code @html} {@code @tiptap}</p>
+ *
+ * <p>Run (QA mode after {@code perc-devctl qa-up}):
+ * {@code npm run test:surface -- --path tests/editor-host-tiptap-span-color-anchor.spec.js}</p>
+ */
+
+const { test, expect } = require("@playwright/test");
+const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { proofScreenshot } = require("./helpers/proof-shot");
+const {
+  TEST_IDS,
+  editorSpaUrl,
+  isItemFieldsPutUrl,
+} = require("./helpers/editor-host-html-fields");
+
+const SEEDED_HTML =
+  "<p>Pick a color</p>" +
+  '<p>Top <a name="section-1" id="section-1"></a>Middle ' +
+  '<span class="note" style="color: rgb(255, 0, 0);">Red note</span></p>';
+
+const FIELDS = {
+  ItemEditorFields: {
+    contentId: "42",
+    contentType: "percRichText",
+    name: "Intro",
+    checkoutUser: "admin",
+    revision: 2,
+    fields: [
+      { name: "sys_title", value: "Intro" },
+      { name: "text", value: SEEDED_HTML },
+    ],
+  },
+};
+
+const TYPE = {
+  ContentTypeDetail: {
+    name: "percRichText",
+    fields: [
+      { name: "sys_title", label: "Title", control: "sys_EditBox" },
+      { name: "text", label: "Body", control: "sys_default_richtext_editor" },
+    ],
+  },
+};
+
+async function stubEditorApis(page, { onPut } = {}) {
+  const state = { current: FIELDS };
+  await page.route("**/services/itemmanagement/workflow/checkOut/**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+  );
+  await page.route("**/rest/editor/items/**/checkout", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+  );
+  await page.route("**/rest/editor/items/**/checkin", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+  );
+  await page.route("**/services/itemmanagement/workflow/getTransitions/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ItemStateTransition: {
+          itemId: "42",
+          stateName: "Draft",
+          transitionTriggers: ["Submit"],
+        },
+      }),
+    }),
+  );
+  await page.route("**/rest/content-explorer/translations/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ itemId: 42, variants: [] }),
+    }),
+  );
+  await page.route("**/services/itemmanagement/workflow/allowedWorkflows/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ choices: [] }),
+    }),
+  );
+  await page.route("**/services/assembly/slot-relationships/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ SlotCanvas: { ownerId: 42, slots: [] } }),
+    }),
+  );
+  await page.route("**/services/contenttypes/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(TYPE),
+    }),
+  );
+  await page.route("**/services/itemmanagement/item/fields/**", async (route) => {
+    if (route.request().method() === "PUT") {
+      if (typeof onPut === "function") {
+        onPut(route.request());
+      }
+      try {
+        const sent = JSON.parse(route.request().postData() || "{}");
+        const payload = sent.ItemEditorFields || sent;
+        state.current = {
+          ItemEditorFields: { ...payload, revision: 3 },
+        };
+      } catch {
+        state.current = FIELDS;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(state.current),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(state.current),
+    });
+  });
+}
+
+test.describe("React Content Editor TipTap span color + bookmark slice", () => {
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(90_000);
+    await loginAsAdmin(page);
+  });
+
+  function watchErrors(page) {
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() !== "error") {
+        return;
+      }
+      const text = msg.text();
+      if (/Failed to load resource/.test(text)) {
+        return;
+      }
+      pageErrors.push(text);
+    });
+    return pageErrors;
+  }
+
+  function savedText(putReq) {
+    const body = JSON.parse(putReq.postData() || "{}");
+    const payload = body.ItemEditorFields || body;
+    const text = (payload.fields || []).find((f) => f.name === "text");
+    return (text && text.value) || "";
+  }
+
+  test(
+    "styled span and bookmarks round-trip; color pickers and bookmark dialog author them",
+    { tag: ["@explorer-content-editor", "@editor", "@html", "@tiptap"] },
+    async ({ page }) => {
+      const puts = [];
+      const pageErrors = watchErrors(page);
+      await stubEditorApis(page, {
+        onPut: (req) => puts.push(req),
+      });
+
+      await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
+      await expect(page.locator(`[data-testid="${TEST_IDS.host}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const editable = page.locator(`[data-testid="${TEST_IDS.fieldText}"]`);
+
+      // Stored constructs survive load: the classed red span and the
+      // empty section-1 bookmark render in the editor surface.
+      await expect(editable.locator('span.note')).toContainText("Red note");
+      await expect(editable.locator('a[name="section-1"]')).toHaveCount(1);
+
+      // Select the first paragraph's text and apply text + highlight color:
+      // both land on ONE combined styled span. The pickers are driven the
+      // way a completed native color-picker choice behaves (native value
+      // setter + input/change dispatch, WITHOUT focusing the input):
+      // fill() focuses first and steals the editor selection, and a plain
+      // el.value assignment is swallowed by React's value tracker.
+      const setPicker = async (testId, value) => {
+        await page.locator(`[data-testid="${testId}"]`).evaluate((el, v) => {
+          const setter = Object.getOwnPropertyDescriptor(
+            window.HTMLInputElement.prototype,
+            "value",
+          )?.set;
+          if (setter) {
+            setter.call(el, v);
+          } else {
+            el.value = v;
+          }
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }, value);
+      };
+      // DOM style serialization differs per engine (jsdom rewrites hex to
+      // rgb(), Chromium keeps the authored form), so color assertions
+      // accept either spelling of the same color.
+      const hasColor = (css, rgb, hex) =>
+        css.includes(rgb) || css.toLowerCase().includes(hex);
+      await editable.locator("text=Pick a color").click();
+      await page.keyboard.press("Home");
+      await page.keyboard.press("Shift+End");
+      await setPicker("tiptap-text-color-text", "#00ff00");
+      const styled = editable.locator("span", { hasText: "Pick a color" });
+      await expect(styled).toBeVisible();
+      expect(
+        hasColor(
+          (await styled.first().getAttribute("style")) || "",
+          "rgb(0, 255, 0)",
+          "#00ff00",
+        ),
+      ).toBe(true);
+      await setPicker("tiptap-highlight-color-text", "#ffff00");
+      const highlightStyle = (await styled.first().getAttribute("style")) || "";
+      expect(hasColor(highlightStyle, "rgb(255, 255, 0)", "#ffff00")).toBe(true);
+      expect(hasColor(highlightStyle, "rgb(0, 255, 0)", "#00ff00")).toBe(true);
+      await expect(
+        editable.locator("span", { hasText: "Pick a color" }),
+      ).toHaveCount(1);
+
+      // Bookmark dialog wraps the current selection.
+      await page.locator('[data-testid="tiptap-bookmark-text"]').click();
+      const anchorInput = page.locator('[data-testid="tiptap-anchor-name-text"]');
+      await expect(anchorInput).toBeVisible();
+      await anchorInput.fill("picked-color");
+      await page.locator('[data-testid="tiptap-anchor-apply-text"]').click();
+      await expect(
+        editable.locator('a[name="picked-color"]', { hasText: "Pick a color" }),
+      ).toBeVisible();
+
+      // Empty-caret bookmark at the end of the second paragraph.
+      await editable.locator("text=Red note").click();
+      await page.keyboard.press("End");
+      await page.locator('[data-testid="tiptap-bookmark-text"]').click();
+      await page
+        .locator('[data-testid="tiptap-anchor-name-text"]')
+        .fill("end-mark");
+      await page.locator('[data-testid="tiptap-anchor-apply-text"]').click();
+      await expect(editable.locator('a[name="end-mark"]')).toHaveCount(1);
+      await proofScreenshot(editable, "issue-8397-span-color-anchor.png");
+
+      // Save: every construct persists through the fields PUT.
+      await page.locator(`[data-testid="${TEST_IDS.save}"]`).click();
+      await expect.poll(() => puts.length).toBeGreaterThan(0);
+      const putReq = puts.find((r) => isItemFieldsPutUrl(r.url()));
+      expect(putReq).toBeTruthy();
+      const saved = savedText(putReq);
+      expect(hasColor(saved, "rgb(0, 255, 0)", "#00ff00")).toBe(true);
+      expect(hasColor(saved, "rgb(255, 255, 0)", "#ffff00")).toBe(true);
+      expect(saved).toContain('name="picked-color"');
+      expect(saved).toContain('name="end-mark"');
+      expect(saved).toContain('name="section-1"');
+      expect(saved).toContain('class="note"');
+      await expect(page.getByText(/^Saved$/)).toBeVisible();
+
+      // Post-save reload (stateful stub echoes the PUT): the authored
+      // styling and bookmarks survive the full round-trip.
+      await expect(editable.locator('a[name="picked-color"]')).toBeVisible();
+      await expect(editable.locator('a[name="end-mark"]')).toHaveCount(1);
+      await expect(editable.locator('a[name="section-1"]')).toHaveCount(1);
+      await expect(editable.locator("span.note")).toContainText("Red note");
+
+      expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual(
+        [],
+      );
+      await expectNoSeriousA11yViolations(page, {
+        scope: `[data-testid="${TEST_IDS.host}"]`,
+      });
+    },
+  );
+});
