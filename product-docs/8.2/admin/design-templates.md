@@ -9,10 +9,12 @@ tags: [admin, design, templates, ui, assembler]
 
 # Design templates
 
-**Design** is the SPA surface for the modern assembly **template library**. Designers and
-administrators list existing templates, **create new templates**, and **delete** templates
-using the public REST catalog (`/services/templates`). Create and delete do **not** author
-Widget definition XML.
+**Design** is the SPA surface for the modern assembly **template library** and the
+CM1 **page-template layout editor**. Designers and administrators list existing
+templates, **create new templates**, **delete** templates using the public REST
+catalog (`/services/templates`), and edit a CM1 page template's **region tree**,
+**widget placement**, and **theme/CSS** from the **Page templates** tab. Create
+and delete do **not** author Widget definition XML.
 
 In Percussion CMS 8.2 the primary template-list entry is the SPA shell. The retired
 classic hosts (`admin.jsp`, `editTemplate.jsp`) and `?view=design|editTemplate`
@@ -24,7 +26,10 @@ bookmarks 301-redirect into the SPA (#8074).
 2. Open **Developer** in the product top navigation and choose **Design** (template
    library). Design is not a top-nav item. You can also open:
    - Query contract: `spa.jsp?entry=design&section=templates`
+  (or `spa.jsp?entry=design&section=page-templates` for the CM1 page-template
+  layout editor)
    - Path route: `/cm/app/design` or `/cm/app/design/templates`
+     (`/cm/app/design/page-templates` opens the Page templates tab)
    - Legacy bookmarks: `/cm/app/?view=design`, `/cm/app/admin.jsp`, and
      `/cm/app/editTemplate.jsp` always redirect here. The retired hosts force
      `view=design` (a bookmark such as `admin.jsp?view=admin` still opens
@@ -386,6 +391,57 @@ the top of the Design editor, above the stale-assembly warning when both apply:
 Modern assemblers (HTML-first, Markdown, Velocity) and purpose assemblers (Page, Binary,
 Dispatch, Database) never show this banner, nor do templates on custom extensions the
 catalog cannot classify.
+
+## CM1 page template layout, regions, widgets, and theme/CSS
+
+The **Page templates** tab edits CM1 page templates (the layout templates pages
+use, not the assembly template source editor on the **Templates** tab). Open
+**Developer → Design** and choose **Page templates** (or visit
+`/cm/app/design/page-templates`). Every CM1 page template on the CMS is listed
+with its label, name, ID, description, and read-only state.
+
+Choose **Edit layout** to open the editor:
+
+- **Theme and CSS** — pick the template **Theme** from the installed theme
+  catalog and edit the **CSS override** rules applied to the template.
+- **Regions** — inspect the region tree (regions are shown nested by depth),
+  edit each region's **CSS class**, **Add child region**, or **Remove region**.
+  Removing a region also removes its widgets; the last remaining region cannot
+  be removed. The template rendering markup is regenerated from the edited
+  region tree on save.
+- **Widgets** — each region lists its widgets in order. Choose a widget
+  definition from the widget catalog and choose **Add widget** to append one;
+  use **Move up** / **Move down** to reorder and **Remove widget** to delete.
+  For each widget you can edit its definition, name, description, and
+  **Properties** / **CSS properties** rows (the property value is a JSON value,
+  for example `"Welcome"`, `3`, or `true`).
+- Choose **Save** to persist the template. Saving strips nothing from the
+  template: all fields not shown in the editor (source, metadata, bindings)
+  round-trip unchanged.
+
+Read-only system/base templates show a **Read-only** notice and the editor
+fields are disabled. If a template cannot be saved, the editor shows the
+server message and keeps your unsaved edits so you can correct them.
+
+The editor validates before saving and marks problems inline on the offending
+region or widget card (plus a summary message):
+
+- Region IDs must start with a letter and use only letters, digits, `.`, `_`,
+  or `-`, and must be unique. The root region may hold at most one outer region
+  and at least one region is required.
+- Widget definitions must resolve in the widget catalog when the catalog is
+  available.
+- Widget names must be unique across the template when non-blank (the server
+  rejects duplicate widget names).
+- Every widget/CSS property needs a non-empty name and a valid JSON value.
+
+The editor uses the existing internal CM1 template REST contract:
+`GET /services/pagemanagement/template/summary/all` (list),
+`GET /services/pagemanagement/template/{id}` (XML layout load),
+`POST /services/pagemanagement/template/` (XML layout save),
+`GET /services/pagemanagement/theme/summary/all` (theme catalog), and
+`GET /services/pagemanagement/widget` (widget catalog). The template edit
+endpoint is Admin/Designer gated like the rest of Design.
 
 ## Related
 

@@ -199,6 +199,18 @@ export const PATHS = {
   get TEMPLATE_LOAD() {
     return `${SERVICES_ROOT}/pagemanagement/template`;
   },
+  /** CM1 page-template summaries (GET pagemanagement/template/summary/all). */
+  get PAGE_TEMPLATES() {
+    return `${SERVICES_ROOT}/pagemanagement/template/summary/all`;
+  },
+  /** CM1 page-template save (POST pagemanagement/template/). */
+  get PAGE_TEMPLATE_SAVE() {
+    return `${SERVICES_ROOT}/pagemanagement/template/`;
+  },
+  /** Widget definition summaries (GET pagemanagement/widget). */
+  get WIDGET_SUMMARIES() {
+    return `${SERVICES_ROOT}/pagemanagement/widget`;
+  },
   get BLOGS_FOR_SITE() {
     return `${SERVICES_ROOT}/sitemanage/section/blogs`;
   },

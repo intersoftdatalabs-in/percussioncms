@@ -174,6 +174,16 @@ describe("parseEntryQuery", () => {
     );
     expect(parseClientPath("/design/templates").entry).toBe("design");
     expect(parseClientPath("/design/templates").section).toBe("templates");
+    // #8395: CM1 page-template layout editor section + aliases.
+    expect(
+      parseEntryQuery("?entry=design&section=page-templates").clientPath,
+    ).toBe("/design/page-templates");
+    expect(parseEntryQuery("?entry=design&section=layouts").section).toBe(
+      "page-templates",
+    );
+    expect(parseClientPath("/design/page-templates").section).toBe(
+      "page-templates",
+    );
   });
 
   it("preserves the retired editTemplate bridge selection (#8074)", () => {

@@ -24,12 +24,14 @@ import {
 import { catalogColors } from "../developer/catalogStyles";
 import { loadBlogEligibilityByName } from "./blogTemplates";
 import { DESIGN_MSG } from "./messages";
+import { PageTemplateLayoutPanel } from "./PageTemplateLayoutPanel";
 import { TemplateLibraryPanel } from "./TemplateLibraryPanel";
 
 export type { DesignSection };
 
 const SECTION_LABEL: Record<DesignSection, string> = {
   templates: DESIGN_MSG.TAB_TEMPLATES,
+  "page-templates": DESIGN_MSG.TAB_PAGE_TEMPLATES,
 };
 
 /** Shell default when raw section is missing/unknown. */
@@ -150,6 +152,7 @@ export const DesignShell: React.FC<DesignShellProps> = ({
             eligibilityCatalogLoader={loadBlogEligibilityByName}
           />
         ) : null}
+        {active === "page-templates" ? <PageTemplateLayoutPanel /> : null}
       </div>
     </div>
   );

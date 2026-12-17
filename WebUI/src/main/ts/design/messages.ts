@@ -235,6 +235,74 @@ const KEYS = {
   HIST_RESTORE_LOCKED:
     "perc.ui.design.modern@Template is locked by another session — restore needs the design lock.",
   HIST_RESTORE_DISCARD: "perc.ui.design.modern@Discard my edits and restore",
+  TAB_PAGE_TEMPLATES: "perc.ui.design.modern@Page templates",
+  LAYOUT_LIST_HINT:
+    "perc.ui.design.modern@CM1 page templates on this CMS. Open a row to edit its region tree, widgets, and theme/CSS.",
+  LAYOUT_LIST_LOADING: "perc.ui.design.modern@Loading page templates…",
+  LAYOUT_LIST_EMPTY: "perc.ui.design.modern@No page templates found.",
+  LAYOUT_LIST_ERROR: "perc.ui.design.modern@Could not load page templates.",
+  LAYOUT_COL_READONLY: "perc.ui.design.modern@Read-only",
+  LAYOUT_OPEN: "perc.ui.design.modern@Edit layout",
+  LAYOUT_OPEN_ARIA:
+    "perc.ui.design.modern@Edit page template layout for {0}",
+  LAYOUT_BACK: "perc.ui.design.modern@Page templates",
+  LAYOUT_BACK_ARIA: "perc.ui.design.modern@Back to page templates",
+  LAYOUT_LOADING: "perc.ui.design.modern@Loading page template layout…",
+  LAYOUT_LOAD_ERROR:
+    "perc.ui.design.modern@Could not load page template layout.",
+  LAYOUT_SAVE_ERROR:
+    "perc.ui.design.modern@Could not save page template layout.",
+  LAYOUT_SAVED: "perc.ui.design.modern@Page template layout saved.",
+  LAYOUT_READONLY_NOTICE:
+    "perc.ui.design.modern@Read-only template — layout changes are disabled.",
+  LAYOUT_THEME_CSS: "perc.ui.design.modern@Theme and CSS",
+  LAYOUT_THEME: "perc.ui.design.modern@Theme",
+  LAYOUT_THEME_NONE: "perc.ui.design.modern@(no theme)",
+  LAYOUT_CSS_OVERRIDE: "perc.ui.design.modern@CSS override",
+  LAYOUT_CSS_OVERRIDE_HINT:
+    "perc.ui.design.modern@CSS rules applied to this page template.",
+  LAYOUT_REGIONS: "perc.ui.design.modern@Regions",
+  LAYOUT_REGIONS_HINT:
+    "perc.ui.design.modern@Edit region CSS classes, add or remove regions, then place and configure widgets in each region.",
+  LAYOUT_REGION_ID: "perc.ui.design.modern@Region id",
+  LAYOUT_REGION_CSS_CLASS: "perc.ui.design.modern@CSS class",
+  LAYOUT_REGION_ADD: "perc.ui.design.modern@Add child region",
+  LAYOUT_REGION_ADD_ARIA:
+    "perc.ui.design.modern@Add child region under {0}",
+  LAYOUT_REGION_REMOVE: "perc.ui.design.modern@Remove region",
+  LAYOUT_REGION_REMOVE_ARIA: "perc.ui.design.modern@Remove region {0}",
+  LAYOUT_WIDGETS: "perc.ui.design.modern@Widgets",
+  LAYOUT_WIDGETS_EMPTY:
+    "perc.ui.design.modern@No widgets in this region.",
+  LAYOUT_WIDGET_DEFINITION: "perc.ui.design.modern@Widget definition",
+  LAYOUT_WIDGET_NAME: "perc.ui.design.modern@Widget name",
+  LAYOUT_WIDGET_DESCRIPTION: "perc.ui.design.modern@Widget description",
+  LAYOUT_WIDGET_CONFIG: "perc.ui.design.modern@Widget configuration",
+  LAYOUT_WIDGET_PROPERTIES:
+    "perc.ui.design.modern@Properties (JSON values)",
+  LAYOUT_WIDGET_CSS_PROPERTIES:
+    "perc.ui.design.modern@CSS properties (JSON values)",
+  LAYOUT_WIDGET_CHOOSE: "perc.ui.design.modern@Choose widget…",
+  LAYOUT_WIDGET_ADD: "perc.ui.design.modern@Add widget",
+  LAYOUT_WIDGET_ADD_ARIA:
+    "perc.ui.design.modern@Add widget to region {0}",
+  LAYOUT_WIDGET_MOVE_UP: "perc.ui.design.modern@Move up",
+  LAYOUT_WIDGET_MOVE_DOWN: "perc.ui.design.modern@Move down",
+  LAYOUT_WIDGET_MOVE_UP_ARIA:
+    "perc.ui.design.modern@Move widget {0} up",
+  LAYOUT_WIDGET_MOVE_DOWN_ARIA:
+    "perc.ui.design.modern@Move widget {0} down",
+  LAYOUT_WIDGET_REMOVE: "perc.ui.design.modern@Remove widget",
+  LAYOUT_WIDGET_REMOVE_ARIA:
+    "perc.ui.design.modern@Remove widget {0} from region {1}",
+  LAYOUT_PROPERTY_NAME: "perc.ui.design.modern@Property name",
+  LAYOUT_PROPERTY_VALUE: "perc.ui.design.modern@JSON value",
+  LAYOUT_PROPERTY_ADD: "perc.ui.design.modern@Add property",
+  LAYOUT_PROPERTY_REMOVE_ARIA:
+    "perc.ui.design.modern@Remove property {0}",
+  LAYOUT_WIDGET_CURRENT: "perc.ui.design.modern@Current (custom)",
+  LAYOUT_WIDGET_CATALOG_EMPTY:
+    "perc.ui.design.modern@Widget catalog unavailable — existing widgets can still be edited.",
 } as const;
 
 export type DesignMsgKey = keyof typeof KEYS;

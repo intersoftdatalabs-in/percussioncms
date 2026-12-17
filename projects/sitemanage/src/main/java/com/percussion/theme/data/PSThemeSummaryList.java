@@ -21,14 +21,25 @@ package com.percussion.theme.data;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import jakarta.xml.bind.annotation.XmlSeeAlso;
 import java.util.ArrayList;
 import java.util.Collection;
 
 /** Represents a list of theme summaries. */
 @XmlRootElement(name = "ThemeSummary")
+@XmlSeeAlso(PSThemeSummary.class)
 @ArraySchema(schema = @Schema(implementation = PSThemeSummary.class))
 public class PSThemeSummaryList extends ArrayList<PSThemeSummary> {
   private static final long serialVersionUID = 1L;
+
+  /**
+   * JAXB/CXF and Jackson require a no-arg constructor to materialize the wrapped list type
+   * ({@code GET /pagemanagement/theme/summary/all} failed with {@code IllegalAnnotationException}
+   * without it, #8395).
+   */
+  public PSThemeSummaryList() {
+    super();
+  }
 
   public PSThemeSummaryList(Collection<? extends PSThemeSummary> c) {
     super(c);
