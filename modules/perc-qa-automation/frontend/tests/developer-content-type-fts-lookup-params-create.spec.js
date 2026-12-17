@@ -120,6 +120,26 @@ function unwrapDetail(body) {
   return body.ContentTypeDetail || body.contentTypeDetail || body.detail || body;
 }
 
+/**
+ * REST lists may arrive as a bare array, a JAXB envelope, or a collapsed singleton
+ * object (single-element lists collapse; observed live on the H2 cell for
+ * {@code allowedWorkflows}). A NamedObjectRef-shaped object is a singleton entry —
+ * never descend into its {@code guid} value.
+ */
+function asRefList(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    if ("guid" in raw || "name" in raw || "label" in raw || "stringValue" in raw) {
+      return [raw];
+    }
+    for (const v of Object.values(raw)) {
+      if (Array.isArray(v)) return v;
+      if (v && typeof v === "object") return asRefList(v);
+    }
+  }
+  return [];
+}
+
 async function localFieldName(page) {
   await page.locator('[data-testid="developer-ct-tab-fields"]').click();
   const row = page
@@ -192,15 +212,32 @@ test.describe("Developer content types FTS flags, lookup params & create wizard 
         timeout: 30_000,
       });
 
-      // Initial workflows persisted in the same create flow.
+      // Initial workflows persisted in the same create flow. NamedObjectRef entries carry
+      // name+label+guid (see ContentTypeAdaptor.toWorkflowRef); match by name first, then
+      // by guid stringValue against the payload's own defaultWorkflow guid.
       if (pickedWorkflow) {
         const created = unwrapDetail((await inPageGetJson(page, typeName)).body);
-        const allowed = (created && created.allowedWorkflows) || [];
+        const allowed = asRefList(created && created.allowedWorkflows);
+        const defaultGuid =
+          created && created.defaultWorkflow && created.defaultWorkflow.guid
+            ? created.defaultWorkflow.guid.stringValue
+            : null;
+        const refMatches = (w) => {
+          if (!w || typeof w !== "object") return false;
+          if (w.name === pickedWorkflow) return true;
+          const g = w.guid && typeof w.guid === "object" ? w.guid : w;
+          return Boolean(
+            defaultGuid && g && g.stringValue && String(g.stringValue) === String(defaultGuid),
+          );
+        };
         expect(
-          allowed.some((w) => w && w.name === pickedWorkflow),
+          allowed.some(refMatches),
           `allowedWorkflows contains ${pickedWorkflow}: ${JSON.stringify(allowed)}`,
         ).toBe(true);
-        expect(created.defaultWorkflow && created.defaultWorkflow.name).toBe(pickedWorkflow);
+        expect(
+          refMatches(created && created.defaultWorkflow),
+          `defaultWorkflow is ${pickedWorkflow}: ${JSON.stringify(created && created.defaultWorkflow)}`,
+        ).toBe(true);
       }
 
       fieldName = await localFieldName(page);
