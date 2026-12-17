@@ -888,6 +888,154 @@ class CellEntrypointStartFlagTests(unittest.TestCase):
             m.assert_not_called()
 
 
+class QaDatabaseExplorerAllowlistSeedTests(unittest.TestCase):
+    """#8462: fresh CMS+H2 QA cells seed the Database Explorer allow-list."""
+
+    def _install_root(self, root: Path, props_text: str) -> Path:
+        props = root / cell.SERVER_PROPERTIES_REL
+        props.parent.mkdir(parents=True, exist_ok=True)
+        props.write_text(props_text, encoding="utf-8")
+        return props
+
+    def _seeded_line(self, props: Path) -> str:
+        text = props.read_text(encoding="utf-8").replace("\r\n", "\n")
+        seeded = f"{cell.QA_ALLOWLIST_KEY}={cell.QA_ALLOWLIST_VALUE}"
+        self.assertEqual(text.count(seeded), 1, text)
+        return text
+
+    def test_cms_h2_seeds_when_key_absent(self):
+        with tempfile.TemporaryDirectory() as td:
+            props = self._install_root(Path(td), "bindPort=9992\n")
+            seeded = cell.seed_qa_database_explorer_allowlist(
+                Path(td), product="cms", db_type="h2"
+            )
+            self.assertTrue(seeded)
+            text = self._seeded_line(props)
+            self.assertIn("bindPort=9992", text)
+
+    def test_cms_h2_replaces_blank_value_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            props = self._install_root(
+                Path(td), f"{cell.QA_ALLOWLIST_KEY}=\nbindPort=9992\n"
+            )
+            seeded = cell.seed_qa_database_explorer_allowlist(
+                Path(td), product="cms", db_type="h2"
+            )
+            self.assertTrue(seeded)
+            self._seeded_line(props)
+
+    def test_existing_value_is_preserved(self):
+        with tempfile.TemporaryDirectory() as td:
+            original = f"{cell.QA_ALLOWLIST_KEY}=custom=repository\n"
+            props = self._install_root(Path(td), original)
+            seeded = cell.seed_qa_database_explorer_allowlist(
+                Path(td), product="cms", db_type="h2"
+            )
+            self.assertFalse(seeded)
+            self.assertEqual(
+                props.read_text(encoding="utf-8").replace("\r\n", "\n"),
+                original,
+            )
+
+    def test_commented_key_does_not_block_seed(self):
+        with tempfile.TemporaryDirectory() as td:
+            props = self._install_root(
+                Path(td), f"# {cell.QA_ALLOWLIST_KEY}=\nbindPort=9992\n"
+            )
+            seeded = cell.seed_qa_database_explorer_allowlist(
+                Path(td), product="cms", db_type="h2"
+            )
+            self.assertTrue(seeded)
+            text = self._seeded_line(props)
+            self.assertIn("bindPort=9992", text)
+
+    def test_seed_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as td:
+            props = self._install_root(Path(td), "bindPort=9992\n")
+            self.assertTrue(
+                cell.seed_qa_database_explorer_allowlist(
+                    Path(td), product="cms", db_type="h2"
+                )
+            )
+            self.assertFalse(
+                cell.seed_qa_database_explorer_allowlist(
+                    Path(td), product="cms", db_type="h2"
+                )
+            )
+            self._seeded_line(props)
+
+    def test_dts_and_non_h2_cms_never_seed(self):
+        with tempfile.TemporaryDirectory() as td:
+            props = self._install_root(Path(td), "bindPort=9992\n")
+            for product, db_type in (("dts", "h2"), ("cms", "postgresql")):
+                self.assertFalse(
+                    cell.resolve_qa_database_explorer_seed(product, db_type),
+                    (product, db_type),
+                )
+                self.assertFalse(
+                    cell.seed_qa_database_explorer_allowlist(
+                        Path(td), product=product, db_type=db_type
+                    ),
+                    (product, db_type),
+                )
+            self.assertNotIn(
+                cell.QA_ALLOWLIST_KEY, props.read_text(encoding="utf-8")
+            )
+        self.assertTrue(cell.resolve_qa_database_explorer_seed("CMS", "H2"))
+
+    def test_missing_server_properties_warns_without_creating(self):
+        with tempfile.TemporaryDirectory() as td:
+            seeded = cell.seed_qa_database_explorer_allowlist(
+                Path(td), product="cms", db_type="h2"
+            )
+            self.assertFalse(seeded)
+            self.assertFalse((Path(td) / cell.SERVER_PROPERTIES_REL).exists())
+
+    def test_main_seeds_after_install_before_start(self):
+        """Non-dry-run main(): install (mocked) → real seed → start (mocked)."""
+        import unittest.mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            installer = root / "installer.jar"
+            installer.write_text("dummy", encoding="utf-8")
+            install_root = root / "perc"
+            # Pre-seed the installed props tree to simulate the silent
+            # installer's output (main() mkdirs install_root exist_ok).
+            seeded_props = self._install_root(install_root, "bindPort=9992\n")
+            order = []
+
+            def _fake_install(argv, *, dry_run):
+                order.append("install")
+                return cell.EXIT_OK
+
+            def _fake_start(product, _root, *, dry_run):
+                order.append("start")
+                # Seed must already be in effect before the product starts.
+                text = seeded_props.read_text(encoding="utf-8")
+                order.append(
+                    "seeded"
+                    if f"{cell.QA_ALLOWLIST_KEY}={cell.QA_ALLOWLIST_VALUE}" in text
+                    else "unseeded"
+                )
+                return cell.EXIT_OK
+
+            argv = [
+                "--installer-jar", str(installer),
+                "--install-root", str(install_root),
+                "--product", "cms", "--db-type", "h2",
+                "--no-keep-alive",
+            ]
+            with unittest.mock.patch.object(
+                cell, "run_install", side_effect=_fake_install
+            ), unittest.mock.patch.object(
+                cell, "start_product", side_effect=_fake_start
+            ):
+                rc = cell.main(argv)
+            self.assertEqual(rc, cell.EXIT_OK)
+            self.assertEqual(order, ["install", "start", "seeded"])
+
+
 class ProbeUrlTests(unittest.TestCase):
     def test_cms_and_dts_urls(self):
         self.assertEqual(

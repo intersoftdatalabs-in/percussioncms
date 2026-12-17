@@ -23,7 +23,8 @@
  * Read-only — no SQL/DDL. Unsafe table names are 400; unknown tables 404.
  *
  * Requires `databaseExplorer.allowListedDatasources` on the QA cell (e.g.
- * `cms=repository`).
+ * `cms=repository`); fresh `perc-devctl qa-up` H2 cells seed it
+ * automatically (#8462) — set it manually on dev-mode cells.
  *
  * Surface-filtered QA:
  * <pre>
