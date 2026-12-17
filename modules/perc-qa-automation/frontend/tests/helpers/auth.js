@@ -8,6 +8,7 @@ const {
   isExplicitQaCmsContainer,
   parseGeneratedPasswordsText,
   hasQaModeUrlEnv,
+  qaCmsContainerForCmsUrl,
   DEV_FALLBACK_URL,
 } = require("./resolve-cms-env");
 const {
@@ -240,22 +241,31 @@ function loadQaCellPasswords() {
     return fromEnv;
   }
   const resolved = resolveQaCmsContainer(process.env);
-  const container = resolved.container;
+  const explicit = isExplicitQaCmsContainer(resolved);
+  // A qa-up --cell-suffix shard publishes its own host port. When no
+  // container/suffix env was exported, match the TEST_CMS_URL port against
+  // running cells instead of probing the unsuffixed default (#8413).
+  let container = resolved.container;
+  if (!explicit) {
+    const detected = detectQaCmsCellForCurrentUrl();
+    if (detected) {
+      container = detected;
+    }
+  }
   const pwdPath =
     process.env.QA_GENERATED_PASSWORDS_PATH ||
     "/opt/Percussion/var/config/generated/passwords";
-  try {
-    const text = execFileSync("docker", ["exec", container, "cat", pwdPath], {
+  const readCellPasswords = (cell) =>
+    execFileSync("docker", ["exec", cell, "cat", pwdPath], {
       encoding: "utf8",
       timeout: 15_000,
       windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    return parseGeneratedPasswordsText(text);
+  try {
+    return parseGeneratedPasswordsText(readCellPasswords(container));
   } catch (e) {
-    if (
-      isExplicitQaCmsContainer(resolved) &&
-      isQaCellContainerMissing(container)
-    ) {
+    if (explicit && isQaCellContainerMissing(container)) {
       throw new Error(
         `QA CMS cell container "${container}" (from ${resolved.source}) does not exist. ` +
           `Refusing to fall back to env passwords that may belong to a foreign active cell (#7665). ` +
@@ -268,6 +278,30 @@ function loadQaCellPasswords() {
       `QA cell generated passwords not loaded (${e.message || e}); set EDITOR_PASSWORD / CONTRIBUTOR_PASSWORD or QA_GENERATED_PASSWORDS_TEXT.`,
     );
     return {};
+  }
+}
+
+/**
+ * Find the running QA CMS cell that publishes the current CMS base URL port.
+ * Returns null when docker is unavailable or no cell matches.
+ *
+ * @returns {string | null}
+ */
+function detectQaCmsCellForCurrentUrl() {
+  try {
+    const ps = execFileSync(
+      "docker",
+      ["ps", "--format", "{{.Names}}\t{{.Ports}}"],
+      {
+        encoding: "utf8",
+        timeout: 15_000,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    return qaCmsContainerForCmsUrl(ps, PERCUSSION_URL);
+  } catch {
+    return null;
   }
 }
 

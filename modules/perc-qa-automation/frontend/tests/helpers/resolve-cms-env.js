@@ -305,6 +305,87 @@ function hasQaModeUrlEnv(env = process.env) {
   return firstHostPort(env) != null;
 }
 
+/**
+ * Extract the host port from a CMS base URL (default 80/443 when omitted).
+ *
+ * @param {string | undefined | null} url
+ * @returns {string | null}
+ */
+function portFromCmsUrl(url) {
+  const text = trimNonEmpty(url);
+  if (!text) {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    return null;
+  }
+  if (parsed.port) {
+    return parsed.port;
+  }
+  if (parsed.protocol === "https:") {
+    return "443";
+  }
+  if (parsed.protocol === "http:") {
+    return "80";
+  }
+  return null;
+}
+
+/**
+ * Resolve the QA CMS cell container that publishes the CMS base URL port from
+ * {@code docker ps --format '{{.Names}}\t{{.Ports}}'} output (#8413).
+ *
+ * A {@code qa-up --cell-suffix <shard>} cell is named
+ * {@code perc-matrix-cms-h2-<suffix>} and publishes the host port from the
+ * qa-up banner; when a runner exports {@code TEST_CMS_URL} but not
+ * {@code PERC_QA_CELL_SUFFIX}/{@code QA_CMS_CONTAINER}, matching the published
+ * port lets the auth helper find the right cell instead of probing the
+ * unsuffixed default.
+ *
+ * @param {string | undefined | null} psOutput docker ps rows "name\tports"
+ * @param {string | undefined | null} cmsUrl base URL (e.g. TEST_CMS_URL)
+ * @returns {string | null} container name or null when not resolvable
+ */
+function qaCmsContainerForCmsUrl(psOutput, cmsUrl) {
+  const port = portFromCmsUrl(cmsUrl);
+  if (!port || !psOutput) {
+    return null;
+  }
+  const matches = [];
+  for (const rawLine of String(psOutput).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      continue;
+    }
+    const tab = line.indexOf("\t");
+    const name = (tab >= 0 ? line.slice(0, tab) : line.split(/\s+/)[0]).trim();
+    const ports = tab >= 0 ? line.slice(tab + 1) : line;
+    if (
+      name !== QA_CMS_DEFAULT_CONTAINER &&
+      !name.startsWith(`${QA_CMS_DEFAULT_CONTAINER}-`)
+    ) {
+      continue;
+    }
+    for (const mapping of ports.split(",")) {
+      const m = /:(\d+)->/.exec(mapping);
+      if (m && m[1] === port) {
+        matches.push(name);
+        break;
+      }
+    }
+  }
+  if (matches.length === 0) {
+    return null;
+  }
+  if (matches.includes(QA_CMS_DEFAULT_CONTAINER)) {
+    return QA_CMS_DEFAULT_CONTAINER;
+  }
+  return matches[0];
+}
+
 module.exports = {
   CMS_URL_ENV_KEYS,
   CMS_HOST_PORT_ENV_KEYS,
@@ -317,6 +398,8 @@ module.exports = {
   sanitizeCellSuffix,
   resolveQaCmsContainer,
   isExplicitQaCmsContainer,
+  portFromCmsUrl,
+  qaCmsContainerForCmsUrl,
   resolveCmsBaseUrl,
   resolveRolePassword,
   parseGeneratedPasswordsText,

@@ -172,6 +172,28 @@ describe("loadQaCellPasswords fail-loud branches", () => {
     assert.ok(seen.includes("perc-matrix-cms-h2-cvtip"));
   });
 
+  it("auto-detects a suffixed cell by TEST_CMS_URL port when no suffix env is set (#8413)", () => {
+    resetEnv();
+    process.env.TEST_CMS_URL = QA_URL;
+    const auth = loadAuthWith((file, argv) => {
+      assert.equal(file, "docker");
+      if (argv[0] === "ps") {
+        return "perc-matrix-cms-h2-cv612\t0.0.0.0:19993->9992/tcp, [::]:19993->9992/tcp\n";
+      }
+      if (argv[0] === "exec") {
+        if (argv[1] === "perc-matrix-cms-h2-cv612") {
+          return PASSWORDS_TEXT;
+        }
+        throw dockerError(
+          `Command failed: docker exec ${argv[1]}`,
+          `Error: No such container: ${argv[1]}`,
+        );
+      }
+      throw dockerError("unexpected docker call", "unexpected");
+    });
+    assert.equal(auth.EDITOR_PASSWORD, "editor-pw-1");
+  });
+
   it("prefers QA_GENERATED_PASSWORDS_TEXT without touching docker", () => {
     resetEnv();
     process.env.QA_CMS_CONTAINER = "perc-matrix-cms-h2-nosuch";

@@ -34,6 +34,8 @@ const {
   sanitizeCellSuffix,
   resolveQaCmsContainer,
   isExplicitQaCmsContainer,
+  portFromCmsUrl,
+  qaCmsContainerForCmsUrl,
 } = require("../helpers/resolve-cms-env");
 
 describe("sanitizeCellSuffix", () => {
@@ -135,5 +137,65 @@ describe("resolveQaCmsContainer", () => {
       [QA_CELL_SUFFIX_ENV]: "cvtip",
     });
     assert.equal(r.container, "perc-matrix-cms-h2-cvtip");
+  });
+});
+
+describe("portFromCmsUrl", () => {
+  it("returns the explicit URL port", () => {
+    assert.equal(portFromCmsUrl("http://127.0.0.1:9993"), "9993");
+    assert.equal(portFromCmsUrl("http://localhost:19993/"), "19993");
+  });
+
+  it("defaults to 80/443 when the port is omitted", () => {
+    assert.equal(portFromCmsUrl("http://127.0.0.1"), "80");
+    assert.equal(portFromCmsUrl("https://cms.example.test"), "443");
+  });
+
+  it("returns null for blank or unparseable URLs", () => {
+    assert.equal(portFromCmsUrl(null), null);
+    assert.equal(portFromCmsUrl("   "), null);
+    assert.equal(portFromCmsUrl("not a url"), null);
+  });
+});
+
+describe("qaCmsContainerForCmsUrl", () => {
+  const PS_OUTPUT =
+    [
+      "perc-matrix-dts-h2-cv612\t0.0.0.0:19980->8080/tcp",
+      "perc-matrix-cms-h2-cv612\t0.0.0.0:19993->9992/tcp, [::]:19993->9992/tcp",
+      "unrelated-container\t0.0.0.0:19993->9992/tcp",
+    ].join("\n");
+
+  it("matches the suffixed QA cell publishing the CMS URL port (#8413)", () => {
+    assert.equal(
+      qaCmsContainerForCmsUrl(PS_OUTPUT, "http://127.0.0.1:19993"),
+      "perc-matrix-cms-h2-cv612",
+    );
+  });
+
+  it("ignores non-CMS and non-QA containers", () => {
+    assert.equal(
+      qaCmsContainerForCmsUrl(PS_OUTPUT, "http://127.0.0.1:19980"),
+      null,
+    );
+  });
+
+  it("returns null when no container publishes the URL port", () => {
+    assert.equal(
+      qaCmsContainerForCmsUrl(PS_OUTPUT, "http://127.0.0.1:29993"),
+      null,
+    );
+    assert.equal(qaCmsContainerForCmsUrl("", "http://127.0.0.1:19993"), null);
+  });
+
+  it("prefers the legacy default cell when both publish the same port", () => {
+    const ps = [
+      "perc-matrix-cms-h2-cvtip\t0.0.0.0:19993->9992/tcp",
+      "perc-matrix-cms-h2\t0.0.0.0:19993->9992/tcp",
+    ].join("\n");
+    assert.equal(
+      qaCmsContainerForCmsUrl(ps, "http://127.0.0.1:19993"),
+      "perc-matrix-cms-h2",
+    );
   });
 });
