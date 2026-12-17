@@ -1322,13 +1322,13 @@ def test_build_env_sets_google_plan_primary_and_muse_fallback(tmp_path, monkeypa
     monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
     monkeypatch.delenv("NIGHT_WORK_MODEL_ID", raising=False)
     monkeypatch.delenv("NIGHT_GOOGLE_PLAN_FALLBACK", raising=False)
-    monkeypatch.delenv("NIGHT_SUBQ_FALLBACK", raising=False)
+    monkeypatch.delenv("NIGHT_ICEMAN_FALLBACK", raising=False)
 
     wt = tmp_path / "wt"
     args = mod.parse_args([])
     normal = mod.build_env(args, wt, "main", wt / "scratch" / "night-report.md", fallback_to_muse=False)
     assert normal["NIGHT_GOOGLE_PLAN_FALLBACK"] == "0"
-    assert normal["NIGHT_SUBQ_FALLBACK"] == "0"
+    assert normal["NIGHT_ICEMAN_FALLBACK"] == "0"
     assert normal["NIGHT_WORK_MODEL_ID"] == "muse-ember-1.1"
     assert "agents" not in json.loads(normal["OPENCODE_CONFIG_CONTENT"])
 
@@ -1348,18 +1348,18 @@ def test_build_env_sets_google_plan_primary_and_muse_fallback(tmp_path, monkeypa
 def test_free_model_chain_helpers():
     mod = _load_module()
     assert mod.FREE_MODEL_CHAIN_IDS == [
-        "subq-savant-1.4-free",
-        "beam-contributor",
         "iceman-contributor-free",
+        "beam-contributor",
+        "subq-savant-1.4-free",
         "muse-ember-1.1",
         "deepseek-v4.1-flash",
     ]
-    assert mod.next_free_model("subq-savant-1.4-free") == "beam-contributor"
-    assert mod.next_free_model("beam-contributor") == "iceman-contributor-free"
-    assert mod.next_free_model("iceman-contributor-free") == "muse-ember-1.1"
+    assert mod.next_free_model("iceman-contributor-free") == "beam-contributor"
+    assert mod.next_free_model("beam-contributor") == "subq-savant-1.4-free"
+    assert mod.next_free_model("subq-savant-1.4-free") == "muse-ember-1.1"
     assert mod.next_free_model("muse-ember-1.1") == "deepseek-v4.1-flash"
     assert mod.next_free_model("deepseek-v4.1-flash") is None
-    assert mod.next_free_model("unknown-slug") == "subq-savant-1.4-free"
+    assert mod.next_free_model("unknown-slug") == "iceman-contributor-free"
     assert mod.free_model_chain({"NIGHT_FREE_MODEL_CHAIN": "a,b"}) == ["a", "b"]
     assert "night-worker" in mod.FREE_MODEL_CHAIN_AGENTS
     override = mod.free_model_config_override("subq-savant-1.4-free")
@@ -1374,10 +1374,10 @@ def test_free_model_chain_helpers():
     assert "variant" not in ember["triage"]["model"]
 
 
-def test_build_env_subq_fallback_injects_beam_contributor(tmp_path, monkeypatch):
+def test_build_env_iceman_fallback_injects_beam_contributor(tmp_path, monkeypatch):
     mod = _load_module()
     monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
-    monkeypatch.delenv("NIGHT_SUBQ_FALLBACK", raising=False)
+    monkeypatch.delenv("NIGHT_ICEMAN_FALLBACK", raising=False)
 
     wt = tmp_path / "wt"
     args = mod.parse_args([])
@@ -1386,23 +1386,23 @@ def test_build_env_subq_fallback_injects_beam_contributor(tmp_path, monkeypatch)
         wt,
         "main",
         wt / "scratch" / "night-report.md",
-        fallback_subq_to_beam=True,
+        fallback_iceman_to_beam=True,
     )
-    assert env["NIGHT_SUBQ_FALLBACK"] == "1"
+    assert env["NIGHT_ICEMAN_FALLBACK"] == "1"
     cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
     for agent in ("night-worker", "preflight", "reconcile", "triage", "peer-pr-review", "erlang-review", "cycle-verify"):
         assert cfg["agents"][agent]["model"] == {"providerID": "opencode-go", "model": "beam-contributor"}
 
 
-def test_subq_quota_cooldown_active(tmp_path):
+def test_iceman_quota_cooldown_active(tmp_path):
     mod = _load_module()
     wt = tmp_path / "wt"
-    assert mod.subq_quota_cooldown_active(wt, now_ms=1000) is False
-    marker = mod.subq_quota_marker_path(wt)
+    assert mod.iceman_quota_cooldown_active(wt, now_ms=1000) is False
+    marker = mod.iceman_quota_marker_path(wt)
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(json.dumps({"cooldown_until": 5000}), encoding="utf-8")
-    assert mod.subq_quota_cooldown_active(wt, now_ms=4000) is True
-    assert mod.subq_quota_cooldown_active(wt, now_ms=5000) is False
+    assert mod.iceman_quota_cooldown_active(wt, now_ms=4000) is True
+    assert mod.iceman_quota_cooldown_active(wt, now_ms=5000) is False
 
 
 def test_build_env_sets_free_model_chain(tmp_path, monkeypatch):
@@ -1463,7 +1463,7 @@ def test_main_retries_once_on_mid_run_google_quota_exhaustion(tmp_path, monkeypa
     assert json.loads(invocations[1]["OPENCODE_CONFIG_CONTENT"])["agents"]["work"]["model"]["model"] == "muse-ember-1.1"
 
 
-def test_main_retries_once_on_mid_run_subq_exhaustion(tmp_path, monkeypatch):
+def test_main_retries_once_on_mid_run_iceman_exhaustion(tmp_path, monkeypatch):
     mod = _load_module()
     seed = _seed_repo(tmp_path)
     wt = tmp_path / "wt"
@@ -1471,14 +1471,14 @@ def test_main_retries_once_on_mid_run_subq_exhaustion(tmp_path, monkeypatch):
 
     monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
     monkeypatch.delenv("NIGHT_WORK_MODEL_ID", raising=False)
-    monkeypatch.delenv("NIGHT_SUBQ_FALLBACK", raising=False)
+    monkeypatch.delenv("NIGHT_ICEMAN_FALLBACK", raising=False)
 
     invocations: list[dict[str, str]] = []
 
     def fake_run_opencode(cmd, *, cwd, env, timeout_secs):
         invocations.append(dict(env))
         if len(invocations) == 1:
-            marker = mod.subq_quota_marker_path(wt)
+            marker = mod.iceman_quota_marker_path(wt)
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text(json.dumps({"cooldown_until": 9_999_999_999_999}), encoding="utf-8")
             return 1
@@ -1493,8 +1493,8 @@ def test_main_retries_once_on_mid_run_subq_exhaustion(tmp_path, monkeypatch):
     ])
     assert rc == 0
     assert len(invocations) == 2
-    assert invocations[0]["NIGHT_SUBQ_FALLBACK"] == "0"
-    assert invocations[1]["NIGHT_SUBQ_FALLBACK"] == "1"
+    assert invocations[0]["NIGHT_ICEMAN_FALLBACK"] == "0"
+    assert invocations[1]["NIGHT_ICEMAN_FALLBACK"] == "1"
     cfg = json.loads(invocations[1]["OPENCODE_CONFIG_CONTENT"])
     assert cfg["agents"]["night-worker"]["model"]["model"] == "beam-contributor"
     assert cfg["agents"]["triage"]["model"]["model"] == "beam-contributor"
