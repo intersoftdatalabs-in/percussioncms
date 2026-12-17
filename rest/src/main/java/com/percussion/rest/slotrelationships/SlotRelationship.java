@@ -43,16 +43,46 @@ public class SlotRelationship {
   @Schema(description = "Zero-based sort rank in the slot")
   private int sortRank;
 
+  /**
+   * Human-readable dependent item title (issue #8342). Optional and backward-compatible:
+   * {@code null}/blank when the adaptor could not resolve the dependent item, in which case
+   * clients fall back to the numeric {@link #dependentId}.
+   */
+  @Schema(description = "Dependent item title when resolvable; otherwise null")
+  private String dependentTitle;
+
+  /**
+   * Human-readable snippet template label (issue #8342). Optional and backward-compatible:
+   * {@code null}/blank when the template could not be resolved, in which case clients fall
+   * back to the numeric {@link #templateId}.
+   */
+  @Schema(description = "Snippet template label when resolvable; otherwise null")
+  private String templateLabel;
+
   public SlotRelationship() {}
 
   public SlotRelationship(
       int relationshipId, int ownerId, int dependentId, int slotId, int templateId, int sortRank) {
+    this(relationshipId, ownerId, dependentId, slotId, templateId, sortRank, null, null);
+  }
+
+  public SlotRelationship(
+      int relationshipId,
+      int ownerId,
+      int dependentId,
+      int slotId,
+      int templateId,
+      int sortRank,
+      String dependentTitle,
+      String templateLabel) {
     this.relationshipId = relationshipId;
     this.ownerId = ownerId;
     this.dependentId = dependentId;
     this.slotId = slotId;
     this.templateId = templateId;
     this.sortRank = sortRank;
+    this.dependentTitle = dependentTitle;
+    this.templateLabel = templateLabel;
   }
 
   public int getRelationshipId() {
@@ -103,6 +133,22 @@ public class SlotRelationship {
     this.sortRank = sortRank;
   }
 
+  public String getDependentTitle() {
+    return dependentTitle;
+  }
+
+  public void setDependentTitle(String dependentTitle) {
+    this.dependentTitle = dependentTitle;
+  }
+
+  public String getTemplateLabel() {
+    return templateLabel;
+  }
+
+  public void setTemplateLabel(String templateLabel) {
+    this.templateLabel = templateLabel;
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -116,11 +162,14 @@ public class SlotRelationship {
         && dependentId == that.dependentId
         && slotId == that.slotId
         && templateId == that.templateId
-        && sortRank == that.sortRank;
+        && sortRank == that.sortRank
+        && Objects.equals(dependentTitle, that.dependentTitle)
+        && Objects.equals(templateLabel, that.templateLabel);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(relationshipId, ownerId, dependentId, slotId, templateId, sortRank);
+    return Objects.hash(
+        relationshipId, ownerId, dependentId, slotId, templateId, sortRank, dependentTitle, templateLabel);
   }
 }

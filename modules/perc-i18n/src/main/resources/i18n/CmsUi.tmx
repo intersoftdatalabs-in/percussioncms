@@ -29326,6 +29326,9 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="en-us"><seg>Site navigation</seg></tuv>
     <tuv xml:lang="hi"><seg>साइट नेविगेशन</seg></tuv><tuv xml:lang="bn"><seg>সাইট নেভিগেশন</seg></tuv><tuv xml:lang="te"><seg>సైట్ నావిగేషన్</seg></tuv><tuv xml:lang="tr"><seg>Sitede gezinme</seg></tuv><tuv xml:lang="es"><seg>Navegación del sitio</seg></tuv><tuv xml:lang="fr"><seg>Navigation sur les sites</seg></tuv><tuv xml:lang="de"><seg>Site-Navigation</seg></tuv><tuv xml:lang="zh-cn"><seg>站点导航</seg></tuv><tuv xml:lang="ar"><seg>التنقل في الموقع</seg></tuv><tuv xml:lang="he"><seg>ניווט באתר</seg></tuv><tuv xml:lang="it"><seg>Navigazione del sito</seg></tuv><tuv xml:lang="ja-jp"><seg>サイトナビゲーション</seg></tuv><tuv xml:lang="nb"><seg>Nettstednavigering</seg></tuv><tuv xml:lang="nl"><seg>Sitenavigatie</seg></tuv><tuv xml:lang="pl"><seg>Nawigacja witryny</seg></tuv><tuv xml:lang="pt"><seg>Navegação no site</seg></tuv><tuv xml:lang="ru"><seg>Навигация по сайту</seg></tuv><tuv xml:lang="sv"><seg>Webbplatsnavigering</seg></tuv><tuv xml:lang="zh-tw"><seg>站點導航</seg></tuv><tuv xml:lang="uk"><seg>Навігація сайту</seg></tuv><tuv xml:lang="lou"><seg>Sit navigation</seg></tuv></tu>
 
+    <!-- #8300: Content Editor child-table companion keys. -->
+    <tu tuid="perc.ui.editor@(new row)">
+      <tuv xml:lang="en-us"><seg>(new row)</seg></tuv></tu>
     <!-- #8341: Content Editor schema fidelity + taxonomy checkbox tree. -->
     <tu tuid="perc.ui.editor@Loading categories…">
       <tuv xml:lang="en-us"><seg>Loading categories…</seg></tuv></tu>
@@ -32773,6 +32776,15 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.contentBrowser@Loading preview">
       <tuv xml:lang="en-us"><seg>Loading preview</seg></tuv>
     <tuv xml:lang="lou"><seg>Ap chaje prévi</seg></tuv><tuv xml:lang="de"><seg>Vorschau wird geladen</seg></tuv></tu>
+    <!-- #8342: Active Assembly authoring-depth keys (cross-slot drag hint, Edit Outlines / Preview-Only toggle). -->
+    <tu tuid="perc.ui.assembly@Drag to another slot to move">
+      <tuv xml:lang="en-us"><seg>Drag to another slot to move</seg></tuv></tu>
+    <tu tuid="perc.ui.assembly@Edit outlines">
+      <tuv xml:lang="en-us"><seg>Edit outlines</seg></tuv></tu>
+    <tu tuid="perc.ui.assembly@Preview only">
+      <tuv xml:lang="en-us"><seg>Preview only</seg></tuv></tu>
+    <tu tuid="perc.ui.assembly@Preview only — edit outlines hidden">
+      <tuv xml:lang="en-us"><seg>Preview only — edit outlines hidden</seg></tuv></tu>
 
   </body>
 </tmx>

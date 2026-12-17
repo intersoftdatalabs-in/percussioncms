@@ -463,10 +463,13 @@ def layout_check_exec_argv(
     return ["docker", "exec", container, "bash", "-lc", checks]
 
 
-def service_initd_install_exec_argv(
+def service_initd_flag_exec_argv(
     container: str, *, product: str, unit: str
 ) -> List[str]:
-    """``docker exec`` argv installing the ``--initd`` only path (GH-1989)."""
+    """``docker exec`` argv running the removed ``--initd`` flag (GH-1976).
+
+    The installer must reject it (systemd-only); callers assert failure.
+    """
     validate_container_name(container)
     return [
         "docker",
@@ -530,7 +533,11 @@ def systemd_sysv_sync_check_exec_argv(container: str, unit: str) -> List[str]:
 
 
 def initd_only_layout_check_exec_argv(container: str, unit: str) -> List[str]:
-    """Assert ``--initd`` registered SysV only (no native unit conflict)."""
+    """Assert the seeded legacy init.d-only layout (no native unit conflict).
+
+    GH-1976: used to assert the seeded legacy layout before migration
+    install (helper + default file present, no systemd unit/link).
+    """
     validate_container_name(container)
     initd = f"/etc/init.d/{unit}"
     default = f"/etc/default/{unit}"
@@ -545,6 +552,149 @@ def initd_only_layout_check_exec_argv(container: str, unit: str) -> List[str]:
         ]
     )
     return ["docker", "exec", container, "bash", "-lc", checks]
+
+
+def _legacy_pid_file(product: str, unit: str) -> str:
+    """PID-file path the legacy seed/installer uses for ``unit``."""
+    if product == "cms":
+        return f"/var/run/rxjetty/{unit}/rxjetty.pid"
+    if "Staging" in unit:
+        parent = "PercussionStagingService"
+    else:
+        parent = "PercussionProductionService"
+    return f"/var/run/{parent}/{unit}/{unit}.pid"
+
+
+def _legacy_seed_script(product: str, unit: str, *, running: bool) -> str:
+    """Legacy init.d-only layout script (helper + defaults + SysV links).
+
+    The seed helpers mimic the real legacy helpers closely enough that the
+    migration stop logic is exercised as on a real host: the CMS helper is
+    PID-file based like ``rxjetty.sh`` (``status`` prints "Jetty running"
+    only for a live PID), and the DTS helper is catalina-shaped (no
+    ``status`` subcommand; usage text mentions "running", ``stop`` kills
+    the ``CATALINA_PID`` process). With ``running`` a ``sleep`` process is
+    left alive as the legacy service process, its PID recorded both in the
+    PID file and in ``/tmp/<unit>-legacy.pid`` for the dead-check step.
+    """
+    pid_file = _legacy_pid_file(product, unit)
+    if product == "cms":
+        marker = "jetty legacy start helper seed (GH-1976 migration soak)"
+        helper_body = (
+            f'pid_file="{pid_file}"\n'
+            'case "$1" in\n'
+            "    status)\n"
+            '        pid=$(cat "$pid_file" 2>/dev/null)\n'
+            '        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then\n'
+            '            echo "Jetty running pid=$pid"; exit 0\n'
+            "        fi\n"
+            '        echo "Jetty not running"; exit 3 ;;\n'
+            "    stop)\n"
+            '        pid=$(cat "$pid_file" 2>/dev/null)\n'
+            '        [ -n "$pid" ] && kill "$pid" 2>/dev/null\n'
+            '        rm -f "$pid_file"\n'
+            "        exit 0 ;;\n"
+            "    *) exit 0 ;;\n"
+            "esac\n"
+        )
+        default_content = (
+            f"JETTY_BASE={CMS_INSTALL_ROOT}/jetty/base\n"
+            f"JETTY_PID={pid_file}"
+        )
+    elif product == "dts":
+        marker = "catalina legacy start helper seed (GH-1976 migration soak)"
+        helper_body = (
+            'case "$1" in\n'
+            "    stop)\n"
+            '        if [ -n "${CATALINA_PID:-}" ] && [ -f "$CATALINA_PID" ]; then\n'
+            '            kill "$(cat "$CATALINA_PID")" 2>/dev/null\n'
+            "        fi\n"
+            "        exit 0 ;;\n"
+            "    *)\n"
+            '        echo "Usage: catalina.sh ( commands ... )" >&2\n'
+            '        echo "commands:" >&2\n'
+            '        echo "  run             Start Catalina in the current window" >&2\n'
+            '        echo "  start           Start Catalina in a separate window" >&2\n'
+            '        echo "  stop            Stop Catalina (waiting for the process to end) - if still running" >&2\n'
+            '        echo "  version         What version of tomcat are you running?" >&2\n'
+            "        exit 1 ;;\n"
+            "esac\n"
+        )
+        default_content = (
+            f"CATALINA_HOME={CMS_INSTALL_ROOT}/Deployment/Server\n"
+            f"CATALINA_PID={pid_file}"
+        )
+    else:
+        raise ValueError(f"Unknown product: {product}")
+    helper = f"/etc/init.d/{unit}"
+    script = (
+        "mkdir -p /etc/init.d /etc/default /etc/rc2.d /etc/rc0.d\n"
+        f"cat > {shlex.quote(helper)} <<'EOF'\n"
+        "#!/bin/bash\n"
+        f"# {marker}\n"
+        f"{helper_body}"
+        "EOF\n"
+        f"chmod 755 {shlex.quote(helper)}\n"
+        f"printf '%s\\n' {shlex.quote(default_content)} > /etc/default/{unit}\n"
+        f"ln -sfn ../init.d/{unit} /etc/rc2.d/S99{unit}\n"
+        f"ln -sfn ../init.d/{unit} /etc/rc0.d/K99{unit}\n"
+    )
+    if running:
+        pid_dir = pid_file.rsplit("/", 1)[0]
+        script += (
+            f"mkdir -p {shlex.quote(pid_dir)}\n"
+            "nohup sleep 600 >/dev/null 2>&1 &\n"
+            f"echo $! > {shlex.quote(pid_file)}\n"
+            f"cp {shlex.quote(pid_file)} /tmp/{unit}-legacy.pid\n"
+        )
+    return script
+
+
+def legacy_seed_exec_argv(
+    container: str, *, product: str, unit: str
+) -> List[str]:
+    """Seed a legacy init.d-only layout in the container (GH-1976).
+
+    Writes a realistic legacy start helper (CMS marker ``jetty`` / DTS
+    marker ``catalina``) plus a default file and SysV rc links, with no
+    native systemd unit — the shape the pre-GH-1976 ``--initd`` install
+    produced. The next plain installer ``install`` must migrate it.
+    """
+    validate_container_name(container)
+    script = _legacy_seed_script(product, unit, running=False)
+    return ["docker", "exec", container, "bash", "-lc", script]
+
+
+def legacy_running_seed_exec_argv(
+    container: str, *, product: str, unit: str
+) -> List[str]:
+    """Seed a legacy init.d-only layout with a live service process.
+
+    Same layout as :func:`legacy_seed_exec_argv`, plus a ``sleep`` process
+    recorded in the PID file: migration must stop it (not delete files
+    under a running JVM/Tomcat). The PID is also copied to
+    ``/tmp/<unit>-legacy.pid`` so a later step can assert it is dead even
+    though migration removes the PID file itself.
+    """
+    validate_container_name(container)
+    script = _legacy_seed_script(product, unit, running=True)
+    return ["docker", "exec", container, "bash", "-lc", script]
+
+
+def legacy_pid_dead_check_exec_argv(container: str, *, unit: str) -> List[str]:
+    """Assert the seeded legacy process (``/tmp/<unit>-legacy.pid``) is dead.
+
+    Passes when the PID is gone or a not-yet-reaped zombie (``/proc``
+    state ``Z``): kill -0 alone would race the parent's wait().
+    """
+    validate_container_name(container)
+    script = (
+        f"test -f /tmp/{unit}-legacy.pid && "
+        f"pid=$(cat /tmp/{unit}-legacy.pid) && "
+        "state=$(awk '{print $3}' \"/proc/$pid/stat\" 2>/dev/null || true) && "
+        "{ [ -z \"$state\" ] || [ \"$state\" = \"Z\" ]; } # legacy-pid-dead-check"
+    )
+    return ["docker", "exec", container, "bash", "-lc", script]
 
 
 def systemd_unit_file_check_exec_argv(container: str, unit: str) -> List[str]:
@@ -1424,7 +1574,7 @@ def _phase_uninstall(
     return None
 
 
-def _phase_initd(
+def _phase_legacy_migration(
     run: RunFn,
     container: str,
     *,
@@ -1433,79 +1583,58 @@ def _phase_initd(
     op_timeout: int,
     result: LifecycleResult,
 ) -> Optional[str]:
-    """Lifecycle leg 15: ``--initd``-only install + clean uninstall (GH-1989).
+    """Lifecycle leg 15 (GH-1976): ``--initd`` rejected; seeded legacy
+    init.d-only install migrated to systemd on install + clean uninstall.
 
-    SysV registration only inside the systemd container — no native
-    systemd unit alongside it — then uninstall and leftover check.
+    Seeds a minimal legacy layout (start helper + default file + SysV rc
+    links, no native unit), then a plain installer ``install`` must detect
+    and migrate it: SysV deregistration, native unit rendered/enabled,
+    Debian/Ubuntu systemd-sysv-install sync, uninstall with no leftovers.
     Returns the failure detail, or ``None`` on success.
     """
     step = _run_step(
-        run, "install-unit-initd",
-        service_initd_install_exec_argv(container, product=product, unit=unit),
+        run, "assert-initd-flag-rejected",
+        service_initd_flag_exec_argv(container, product=product, unit=unit),
         timeout=op_timeout, step_input="root\n",
     )
     result.steps.append(step)
-    if step.returncode != 0:
-        return f"--initd install failed: {step.output_tail[-500:]}"
+    if step.returncode == 0:
+        return "--initd install must be rejected (GH-1976 systemd-only)"
+    if "--initd is removed" not in step.output_tail:
+        return ("--initd rejection missing removed-message (rc alone can hide "
+                f"timeouts/127/shell errors): {step.output_tail[-500:]}")
     step = _run_step(
-        run, "assert-initd-layout",
+        run, "seed-legacy-initd",
+        legacy_seed_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"legacy init.d seed failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "assert-legacy-layout",
         initd_only_layout_check_exec_argv(container, unit),
         timeout=op_timeout,
     )
     result.steps.append(step)
     if step.returncode != 0:
-        return f"--initd layout/native-unit conflict: {step.output_tail[-500:]}"
+        return f"legacy init.d layout missing: {step.output_tail[-500:]}"
     step = _run_step(
-        run, "assert-sysv-boot-links",
+        run, "assert-legacy-rc-links",
         rc_boot_link_check_exec_argv(container, unit),
         timeout=op_timeout,
     )
     result.steps.append(step)
     if step.returncode != 0:
-        return (f"--initd install created no SysV boot links: "
-                f"{step.output_tail[-500:]}")
+        return f"legacy seed created no SysV boot links: {step.output_tail[-500:]}"
     step = _run_step(
-        run, "uninstall-initd",
-        service_uninstall_exec_argv(container, product=product, unit=unit),
-        timeout=op_timeout, step_input="root\n",
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return f"--initd uninstall failed: {step.output_tail[-500:]}"
-    step = _run_step(
-        run, "assert-no-leftovers-initd",
-        leftover_check_exec_argv(container, unit), timeout=op_timeout,
-    )
-    result.steps.append(step)
-    if step.returncode != 0:
-        return (f"leftover units/links after --initd uninstall: "
-                f"{step.output_tail[-500:]}")
-    return None
-
-
-def _phase_migration(
-    run: RunFn,
-    container: str,
-    *,
-    product: str,
-    unit: str,
-    op_timeout: int,
-    result: LifecycleResult,
-) -> Optional[str]:
-    """Lifecycle leg 16: init.d-only → uninstall → systemd reinstall (GH-1989).
-
-    Migration reinstall must render the unit file, enable the unit, and
-    uninstall cleanly with no leftover units/links. Returns the failure
-    detail, or ``None`` on success.
-    """
-    step = _run_step(
-        run, "migration-systemd-install",
+        run, "migration-install",
         service_install_exec_argv(container, product=product, unit=unit),
         timeout=op_timeout, step_input="root\n",
     )
     result.steps.append(step)
     if step.returncode != 0:
-        return f"migration systemd reinstall failed: {step.output_tail[-500:]}"
+        return f"legacy migration install failed: {step.output_tail[-500:]}"
     step = _run_step(run, "migration-assert-unit-file",
                      systemd_unit_file_check_exec_argv(container, unit),
                      timeout=op_timeout)
@@ -1518,7 +1647,7 @@ def _phase_migration(
     result.steps.append(step)
     if step.returncode != 0 or parse_active_state(step.output_tail) != "enabled":
         return f"migration unit not enabled: {step.output_tail[-500:]}"
-    # Debian/Ubuntu systemd-sysv-install sync on the migration reinstall
+    # Debian/Ubuntu systemd-sysv-install sync on the migrated install
     # (GH-8224): same documented contract as the initial systemd install.
     step = _run_step(
         run, "migration-assert-systemd-sysv-sync",
@@ -1527,7 +1656,7 @@ def _phase_migration(
     )
     result.steps.append(step)
     if step.returncode != 0:
-        return (f"migration systemd reinstall did not sync SysV rc links "
+        return (f"migration install did not sync SysV rc links "
                 f"(systemd-sysv-install): {step.output_tail[-500:]}")
     step = _run_step(
         run, "migration-uninstall",
@@ -1544,6 +1673,56 @@ def _phase_migration(
     result.steps.append(step)
     if step.returncode != 0:
         return (f"leftover units/links after migration uninstall: "
+                f"{step.output_tail[-500:]}")
+    # Running legacy leg: seed a live legacy process; migration must stop
+    # it (real helpers: rxjetty.sh PID check / catalina CATALINA_PID) and
+    # only then remove files and install the native unit.
+    step = _run_step(
+        run, "seed-legacy-running",
+        legacy_running_seed_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"legacy running seed failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "migration-running-install",
+        service_install_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"running legacy migration install failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "migration-running-assert-stopped",
+        legacy_pid_dead_check_exec_argv(container, unit=unit),
+        timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"running legacy process not stopped by migration: "
+                f"{step.output_tail[-500:]}")
+    step = _run_step(run, "migration-running-assert-unit-file",
+                     systemd_unit_file_check_exec_argv(container, unit),
+                     timeout=op_timeout)
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"running migration systemd unit file missing: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "migration-running-uninstall",
+        service_uninstall_exec_argv(container, product=product, unit=unit),
+        timeout=op_timeout, step_input="root\n",
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return f"running migration uninstall failed: {step.output_tail[-500:]}"
+    step = _run_step(
+        run, "assert-no-leftovers-migration-running",
+        leftover_check_exec_argv(container, unit), timeout=op_timeout,
+    )
+    result.steps.append(step)
+    if step.returncode != 0:
+        return (f"leftover units/links after running migration uninstall: "
                 f"{step.output_tail[-500:]}")
     return None
 
@@ -1569,8 +1748,8 @@ def run_service_lifecycle(
     property + controlled slow-start check (GH-1989), ``stop`` → inactive,
     ``start`` → active → readiness probe, ``restart`` → active →
     readiness probe, ``status``, ``journalctl`` evidence, uninstall,
-    leftover check, then GH-1989 ``--initd`` only + uninstall clean +
-    init.d → systemd migration reinstall + final uninstall. Every command
+    leftover check, then GH-1976 ``--initd`` rejection + seeded legacy
+    init.d-only → systemd migration on install + final uninstall. Every command
     runs as ``docker exec`` — host systemd is never touched. Step timeouts
     become rc=124 evidence (never raised), so the verdict + teardown always
     run.
@@ -1651,13 +1830,7 @@ def run_service_lifecycle(
     if detail is not None:
         return fail(detail)
 
-    detail = _phase_initd(
-        run, container, product=product, unit=unit,
-        op_timeout=op_timeout, result=result)
-    if detail is not None:
-        return fail(detail)
-
-    detail = _phase_migration(
+    detail = _phase_legacy_migration(
         run, container, product=product, unit=unit,
         op_timeout=op_timeout, result=result)
     if detail is not None:
@@ -1669,7 +1842,7 @@ def run_service_lifecycle(
         f"in {container}; TimeoutStartUSec={timeout_seconds:g}s + controlled "
         f"{slow_start_delay_seconds}s slow start ok; journalctl captured; "
         "layout verified; systemd-sysv-install rc link sync verified; "
-        "--initd only + uninstall clean + init.d→systemd migration green; "
+        "--initd rejected + seeded legacy init.d-only migrated to systemd on install green; "
         "no leftover units/links"
     )
     return result

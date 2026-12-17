@@ -17,6 +17,7 @@
 
 package com.percussion.delivery.distribution;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -118,11 +119,16 @@ class DtsSystemdUnitTemplateTest {
         "documents migration uninstall→install");
     assertTrue(
         readmeText.contains("init.d") || readmeText.contains("SysV"),
-        "documents init.d helper/fallback retained");
+        "documents init.d helper / SysV sync contract");
     assertTrue(
-        readmeText.contains("not removed")
-            || readmeText.contains("Start helper")
-            || readmeText.contains("start helper"),
-        "documents init.d remains start helper + fallback");
+        readmeText.contains("Removed (GH-1976)"), "documents --initd removed (GH-1976)");
+    assertTrue(readmeText.contains("systemd-only"), "documents systemd-only policy");
+    assertTrue(
+        readmeText.contains("Start helper")
+            || readmeText.contains("start helper")
+            || readmeText.contains("ExecStart"),
+        "documents init.d remains ExecStart start helper only");
+    assertFalse(
+        readmeText.contains("permanent policy"), "must not claim dual-ship permanent");
   }
 }

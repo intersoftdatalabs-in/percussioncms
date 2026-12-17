@@ -17,6 +17,7 @@
 
 package com.percussion.jetty.service;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -117,13 +118,19 @@ class SystemdUnitTemplateTest {
             || readmeText.contains("uninstall then install"),
         "documents migration uninstall→install");
     assertTrue(
-        readmeText.contains("init.d") || readmeText.contains("SysV"),
-        "documents init.d helper/fallback retained");
+        readmeText.contains("Removed (GH-1976)"),
+        "documents --initd removed / systemd-only (GH-1976)");
     assertTrue(
-        readmeText.contains("not removed")
-            || readmeText.contains("Start helper")
-            || readmeText.contains("start helper"),
-        "documents init.d remains start helper + fallback");
+        readmeText.contains("systemd-only"), "documents systemd-only policy (GH-1976)");
+    assertTrue(
+        readmeText.contains("Start helper")
+            || readmeText.contains("start helper")
+            || readmeText.contains("ExecStart"),
+        "documents init.d remains ExecStart start helper only");
+    assertFalse(
+        readmeText.contains("treat dual-ship as permanent")
+            || readmeText.contains("remains the\n**permanent policy**"),
+        "must not claim dual-ship permanent after GH-1976 decision");
   }
 
   @Test

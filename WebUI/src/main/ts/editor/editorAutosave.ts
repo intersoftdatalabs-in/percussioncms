@@ -28,7 +28,19 @@
  *
  * <p>Staged binaries ({@code File} picks) are not serializable and are
  * intentionally excluded: only the text draft map is persisted.</p>
+ *
+ * <p>Repeatable child-table drafts (#8300) persist alongside the scalar
+ * draft in the same entry; restoring rehydrates both. Entries written before
+ * child tables existed carry no {@code childTables} field and still restore
+ * their scalar draft with the stored child rows untouched.</p>
  */
+
+import {
+  childDraftIsDirty,
+  parseChildTableDrafts,
+  type ChildTableDraft,
+} from "./childTable";
+import type { ItemEditorChildTable } from "./itemFieldsApi";
 
 export const AUTOSAVE_STORAGE_KEY_PREFIX = "perc-editor-autosave";
 
@@ -50,6 +62,11 @@ export interface AutosavedEditorDraft {
   /** Item revision visible when the draft was stored (may be absent). */
   revision?: number | string | null;
   draft: Record<string, string>;
+  /**
+   * Editable child-table draft persisted with the scalar draft (#8300).
+   * Absent on entries written before child tables were mirrored.
+   */
+  childTables?: ChildTableDraft[];
 }
 
 /** Storage key for one open item. Content ids are numeric (see editorHostUrl). */
@@ -100,7 +117,7 @@ export function readAutosavedEditorDraft(
       draft[name] = value == null ? "" : String(value);
     }
     const revision = parsed["revision"];
-    return {
+    const stored: AutosavedEditorDraft = {
       version: AUTOSAVE_DRAFT_VERSION,
       contentId,
       savedAt:
@@ -111,6 +128,10 @@ export function readAutosavedEditorDraft(
           : null,
       draft,
     };
+    if (parsed["childTables"] != null) {
+      stored.childTables = parseChildTableDrafts(parsed["childTables"]);
+    }
+    return stored;
   } catch {
     return null;
   }
@@ -126,6 +147,7 @@ export function writeAutosavedEditorDraft(
   contentId: string,
   draft: Record<string, string>,
   revision?: number | string | null,
+  childTables?: readonly ChildTableDraft[],
 ): void {
   if (!storage) {
     return;
@@ -136,6 +158,7 @@ export function writeAutosavedEditorDraft(
     savedAt: new Date().toISOString(),
     revision: revision ?? null,
     draft: { ...draft },
+    ...(childTables != null ? { childTables: parseChildTableDrafts(childTables) } : {}),
   };
   try {
     storage.setItem(editorAutosaveKey(contentId), JSON.stringify(payload));
@@ -171,6 +194,7 @@ function fieldAsString(value: unknown): string {
 export function autosavedDraftDiffers(
   stored: AutosavedEditorDraft | null,
   loadedFields: ReadonlyArray<{ name: string; value?: unknown }> | undefined,
+  loadedChildTables?: readonly ItemEditorChildTable[] | undefined,
 ): boolean {
   if (!stored || !loadedFields) {
     return false;
@@ -183,19 +207,24 @@ export function autosavedDraftDiffers(
       return true;
     }
   }
-  return false;
+  return (
+    stored.childTables != null &&
+    childDraftIsDirty(loadedChildTables, stored.childTables)
+  );
 }
 
 /**
  * Offer the stale-draft recovery notice when a stored draft exists and
- * differs from the loaded values. Restore stays client-side (no PUT), so a
- * newer server revision is never clobbered by offering the banner.
+ * differs from the loaded values (scalar fields or child-table rows).
+ * Restore stays client-side (no PUT), so a newer server revision is never
+ * clobbered by offering the banner.
  */
 export function shouldOfferAutosaveRestore(
   stored: AutosavedEditorDraft | null,
   loadedFields: ReadonlyArray<{ name: string; value?: unknown }> | undefined,
+  loadedChildTables?: readonly ItemEditorChildTable[] | undefined,
 ): boolean {
-  return stored != null && autosavedDraftDiffers(stored, loadedFields);
+  return stored != null && autosavedDraftDiffers(stored, loadedFields, loadedChildTables);
 }
 
 /**

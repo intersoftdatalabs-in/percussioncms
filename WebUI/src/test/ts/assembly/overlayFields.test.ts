@@ -54,7 +54,10 @@ import {
   invalidChangedNumberFieldNames,
   invalidChangedYesNoFieldNames,
   markAssemblyFieldErrors,
+  parseAaSlotObjectId,
+  resolveCanvasSlotSelection,
   scalarOverlayFields,
+  setPreviewOnly,
   singleLineText,
   stripLeftoverAaChrome,
   wholeNumberText,
@@ -2311,5 +2314,139 @@ describe("yes-no overlay fields", () => {
     });
     expect(merged.fields.find((field) => field.name === "displaytitle")?.value).toBe("Welcome");
     expect(merged.fields.find((field) => field.name === "lockedflag")?.value).toBe("no");
+  });
+});
+
+describe("authoring depth: canvas slot parsing and selection (#8342)", () => {
+  function slotObjectId(
+    nodeType: number,
+    slotId: number | null,
+    relationshipId: number | null,
+    contentId = 20,
+  ): string {
+    const row: unknown[] = new Array(15).fill(null);
+    row[0] = nodeType;
+    row[1] = contentId;
+    row[9] = slotId;
+    row[10] = relationshipId;
+    return JSON.stringify(row);
+  }
+
+  const slots = [
+    {
+      slotId: 3,
+      name: "sidebar",
+      label: "Sidebar",
+      items: [{ relationshipId: 88, dependentId: 7 }],
+    },
+    {
+      slotId: 5,
+      name: "main",
+      label: "Main",
+      items: [{ relationshipId: 99, dependentId: 20 }],
+    },
+  ];
+
+  it("parses slot and relationship ids from a classic PSAAObjectId", () => {
+    expect(parseAaSlotObjectId(slotObjectId(2, 5, 99))).toEqual({
+      nodeType: 2,
+      contentId: "20",
+      slotId: 5,
+      relationshipId: 99,
+    });
+    expect(parseAaSlotObjectId("not-an-object-id")).toBeNull();
+    expect(parseAaSlotObjectId(null)).toBeNull();
+  });
+
+  it("resolves a snippet-marker click to its slot and relationship", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<div class="PsAaSnippet" id='${slotObjectId(2, 5, 99)}'><span>Snippet text</span></div>`;
+    const target = root.querySelector("span");
+    expect(resolveCanvasSlotSelection(target, slots)).toEqual({
+      slotId: 5,
+      relationshipId: 99,
+    });
+  });
+
+  it("resolves a slot-marker label when the object id carries no slot id", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<div class="PsAaSlot" psAaLabel="Sidebar"><p>Empty slot</p></div>`;
+    expect(resolveCanvasSlotSelection(root.querySelector("p"), slots)).toEqual({
+      slotId: 3,
+      relationshipId: null,
+    });
+  });
+
+  it("resolves explicit data-assembly slot markers inside the preview", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<div data-assembly-slot-id="5" data-assembly-relationship-id="99"><b>Pick me</b></div>`;
+    expect(resolveCanvasSlotSelection(root.querySelector("b"), slots)).toEqual({
+      slotId: 5,
+      relationshipId: 99,
+    });
+  });
+
+  it("ignores clicks outside markers and slots the canvas does not have", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<p>Plain</p><div data-assembly-slot-id="777"><b>Unknown</b></div>`;
+    expect(resolveCanvasSlotSelection(root.querySelector("p"), slots)).toBeNull();
+    expect(resolveCanvasSlotSelection(root.querySelector("b"), slots)).toBeNull();
+    expect(resolveCanvasSlotSelection(null, slots)).toBeNull();
+  });
+
+  it("preview-only hides contenteditable and mounted inputs, then restores them", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<h1 data-perc-field="displaytitle">Welcome</h1>`;
+    const fields = scalarOverlayFields(payload, [
+      { name: "displaytitle", label: "Display title", control: "sys_EditBox" },
+    ]);
+    applyFieldOverlay(root, fields, "42");
+    const edited = root.querySelector(
+      '[data-testid="assembly-inline-field-displaytitle"]',
+    ) as HTMLElement;
+    expect(edited.contentEditable).toMatch(/true/i);
+
+    expect(setPreviewOnly(root, true)).toBe(1);
+    expect(edited.contentEditable).toMatch(/false/i);
+    // Not merely removed: a removed attribute inherits in Chromium (#8342 live run).
+    expect(edited.getAttribute("contenteditable")).toBe("false");
+    expect(edited.style.outline).toBe("none");
+    expect(edited.getAttribute("data-assembly-preview-only")).toBe("true");
+    // Idempotent: a second hide toggles nothing new.
+    expect(setPreviewOnly(root, true)).toBe(0);
+
+    expect(setPreviewOnly(root, false)).toBe(1);
+    expect(edited.contentEditable).toMatch(/true/i);
+    expect(edited.style.outline).toBe("");
+    expect(edited.getAttribute("data-assembly-preview-only")).toBeNull();
+  });
+
+  it("preview-only hides mounted link inputs and restores them with their value", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<p data-perc-field="homelink">/Sites/Demo</p>`;
+    const fields = scalarOverlayFields(
+      {
+        ...payload,
+        fields: [{ name: "homelink", value: "/Sites/Demo" }],
+      },
+      [{ name: "homelink", label: "Home link", control: "sys_PageLink" }],
+    );
+    applyFieldOverlay(root, fields, "42");
+    const input = root.querySelector(
+      'input[data-assembly-field="homelink"]',
+    ) as HTMLInputElement;
+    expect(input).toBeTruthy();
+    input.value = "/Sites/Unsaved";
+
+    expect(setPreviewOnly(root, true)).toBe(1);
+    expect(input.style.display).toBe("none");
+    expect(input.value).toBe("/Sites/Unsaved");
+
+    expect(setPreviewOnly(root, false)).toBe(1);
+    expect(input.style.display).toBe("");
+    expect(input.value).toBe("/Sites/Unsaved");
+    expect(readOverlayEdits(root, "42")).toEqual([
+      { contentId: "42", name: "homelink", value: "/Sites/Unsaved", dataType: "link" },
+    ]);
   });
 });

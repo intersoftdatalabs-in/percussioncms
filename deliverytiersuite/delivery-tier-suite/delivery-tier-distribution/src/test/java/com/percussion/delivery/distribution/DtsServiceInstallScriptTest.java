@@ -27,7 +27,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/** GH-962: Production and Staging DTS installers prefer systemd, init.d fallback. */
+/** GH-962 / GH-1976: Production and Staging DTS installers are systemd-only. */
 class DtsServiceInstallScriptTest {
 
   private static final List<Path> SCRIPTS =
@@ -61,12 +61,40 @@ class DtsServiceInstallScriptTest {
   }
 
   @Test
-  void bothScripts_supportInitdForceAndUninstall() {
+  void bothScripts_rejectInitdForce_migrateLegacyAndUninstall() {
     for (String script : List.of(production, staging)) {
-      assertTrue(script.contains("--initd"));
+      assertTrue(script.contains("--initd is removed"), "GH-1976 --initd rejection");
       assertTrue(script.contains("--systemd"));
+      assertTrue(script.contains("validateLegacyInitdInstall"), "legacy validation (GH-1976)");
+      assertTrue(script.contains("teardownLegacyInitdInstall"), "legacy teardown (GH-1976)");
+      assertFalse(script.contains("function enableSysV"), "SysV registration removed");
       assertTrue(script.contains("removeSystemdUnit"));
       assertTrue(script.contains("disable --now") || script.contains("systemctl disable"));
+    }
+  }
+
+  @Test
+  void bothScripts_legacyMigrationValidatesBeforeTeardownAndStopsSafely() {
+    // Read-only validation (marker + CATALINA_HOME ownership) is split from
+    // destructive teardown: teardown runs only after checkForDTSService,
+    // java resolution, and the catalina.sh/template checks.
+    // Stop detection must not trust `${serviceCmd} status` (catalina.sh has
+    // no status subcommand and its usage text contains "running"):
+    // systemctl is-active first, else the CATALINA_PID file + direct stop.
+    for (String script : List.of(production, staging)) {
+      assertTrue(script.contains("function validateLegacyInitdInstall()"), "read-only validation");
+      assertTrue(script.contains("function teardownLegacyInitdInstall()"), "deferred teardown");
+      assertTrue(script.contains("function stopLegacyDtsService()"), "legacy stop helper");
+      assertTrue(
+          script.contains("systemctl is-active --quiet \"${SERVICE_NAME}.service\""),
+          "systemctl is-active stop check");
+      assertTrue(script.contains("legacyCatalinaPidFile"), "CATALINA_PID resolution");
+      assertTrue(script.contains("kill -0"), "pid liveness check");
+      assertTrue(script.contains("\"${helper}\" stop"), "direct helper stop");
+      assertFalse(script.contains("if ${serviceCmd} status"), "no service-cmd status probes");
+      int resolve = script.indexOf("source \"$RESOLVER\"");
+      int teardown = script.indexOf("\n\tteardownLegacyInitdInstall\n");
+      assertTrue(resolve > 0 && teardown > resolve, "teardown after java resolution");
     }
   }
 

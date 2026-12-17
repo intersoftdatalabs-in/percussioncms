@@ -579,6 +579,39 @@ export function dropPersistedEditorFieldError(
 }
 
 /**
+ * Drop every persisted anchor whose key starts with {@code prefix}
+ * ({@code contentId} entry rewritten without the matching keys). Used for
+ * child-table cell errors (`child:<table>:…`, #8300), which clear as a
+ * whole table when rows move or cells change. Never throws; a missing
+ * entry or an empty prefix is a no-op.
+ */
+export function dropPersistedEditorFieldErrorsByPrefix(
+  storage: FieldErrorAnchorStorage | null | undefined,
+  contentId: string,
+  prefix: string,
+): void {
+  if (!prefix) {
+    return;
+  }
+  const errors = readPersistedEditorFieldErrors(storage, contentId);
+  if (!errors) {
+    return;
+  }
+  let touched = false;
+  const next = { ...errors };
+  for (const key of Object.keys(next)) {
+    if (key.startsWith(prefix)) {
+      delete next[key];
+      touched = true;
+    }
+  }
+  if (!touched) {
+    return;
+  }
+  writePersistedEditorFieldErrors(storage, contentId, next);
+}
+
+/**
  * Ordered entries for the save-blocked error summary region. Form order;
  * only fields with a non-empty error. Labels fall back to the field name so
  * the summary never renders a blank entry.
