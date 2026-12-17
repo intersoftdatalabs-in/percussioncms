@@ -462,7 +462,11 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
       // Empty name removes the bookmark under the caret, like the link
       // dialog's empty address; with no bookmark to remove it is an error.
       if (editor.isActive("percAnchor")) {
-        editor.chain().focus().removePercAnchor().run();
+        const removed = editor.chain().focus().removePercAnchor().run();
+        if (!removed) {
+          setAnchorError(true);
+          return;
+        }
         collapseSelectionToCaret(editor);
         setAnchorOpen(false);
         return;

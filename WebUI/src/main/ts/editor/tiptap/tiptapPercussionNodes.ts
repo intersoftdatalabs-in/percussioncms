@@ -516,7 +516,7 @@ export function sanitizeAnchorName(
 }
 
 function findAnchorAtSelection(
-  state: { selection: { $from: { depth: number; node: (d: number) => PMNode; before: (d: number) => number } } },
+  state: EditorState,
 ): { pos: number; node: PMNode } | null {
   const { $from } = state.selection;
   for (let depth = $from.depth; depth >= 0; depth -= 1) {
@@ -525,7 +525,31 @@ function findAnchorAtSelection(
       return { pos: $from.before(depth), node };
     }
   }
-  return null;
+  const { from, to, empty } = state.selection;
+  if (empty) {
+    return null;
+  }
+  // A selection that spans the bookmark's OUTER boundaries (drag across
+  // the whole bookmarked run, or NodeSelection on the anchor) has $from
+  // in the parent paragraph, not inside the node — match a single anchor
+  // bounded exactly by from..to so rename/removal target it instead of
+  // silently failing or reporting a nested-anchor error.
+  const selectionNode = (state.selection as { node?: PMNode | null }).node;
+  if (selectionNode && selectionNode.type.name === "percAnchor") {
+    return { pos: from, node: selectionNode };
+  }
+  let found: { pos: number; node: PMNode } | null = null;
+  state.doc.nodesBetween(from, to, (node: PMNode, pos: number) => {
+    if (
+      found === null &&
+      node.type.name === "percAnchor" &&
+      pos === from &&
+      pos + node.nodeSize === to
+    ) {
+      found = { pos, node };
+    }
+  });
+  return found;
 }
 
 /**

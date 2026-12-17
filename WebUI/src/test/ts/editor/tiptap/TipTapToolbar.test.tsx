@@ -100,6 +100,33 @@ describe("TipTapToolbar", () => {
     }
   });
 
+  it("renames and removes a bookmark selected across its outer boundaries (#8397 review)", () => {
+    const editor = makeEditor('<p><a name="bm" id="bm">Section</a></p>');
+    try {
+      render(<TipTapToolbar editor={editor} name="text" />);
+      editor.commands.setTextSelection({ from: 1, to: 10 });
+      fireEvent.click(screen.getByTestId("tiptap-bookmark-text"));
+      const input = screen.getByTestId("tiptap-anchor-name-text");
+      expect((input as HTMLInputElement).value).toBe("bm");
+      fireEvent.change(input, { target: { value: "renamed" } });
+      fireEvent.click(screen.getByTestId("tiptap-anchor-apply-text"));
+      expect(editor.getHTML()).toContain(
+        '<a name="renamed" id="renamed">Section</a>',
+      );
+      // Remove through the dialog's empty-name path on the outer-boundary
+      // selection.
+      editor.commands.setTextSelection({ from: 1, to: 10 });
+      fireEvent.click(screen.getByTestId("tiptap-bookmark-text"));
+      const removeInput = screen.getByTestId("tiptap-anchor-name-text");
+      expect((removeInput as HTMLInputElement).value).toBe("renamed");
+      fireEvent.change(removeInput, { target: { value: "" } });
+      fireEvent.click(screen.getByTestId("tiptap-anchor-apply-text"));
+      expect(editor.getHTML()).toBe("<p>Section</p>");
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("toggles italic on the selection", () => {
     const editor = makeEditor();
     try {

@@ -277,6 +277,28 @@ describe("textStyle + percAnchor commands (#8397)", () => {
     }
   });
 
+  it("renames and removes a bookmark selected across its outer boundaries (#8397 review)", () => {
+    const editor = makeEditor('<p><a name="bm" id="bm">Section</a></p>');
+    try {
+      // The anchor spans paragraph positions 1..10 (content "Section" plus
+      // its two node-boundary tokens); a selection from its outer boundary
+      // to its outer boundary starts in the paragraph, not inside the
+      // anchor, so isActive() is true while a $from-ancestor lookup alone
+      // would miss it.
+      editor.commands.setTextSelection({ from: 1, to: 10 });
+      expect(editor.isActive("percAnchor")).toBe(true);
+      expect(editor.commands.insertPercAnchor("renamed")).toBe(true);
+      expect(editor.getHTML()).toContain(
+        '<a name="renamed" id="renamed">Section</a>',
+      );
+      editor.commands.setTextSelection({ from: 1, to: 10 });
+      expect(editor.commands.removePercAnchor()).toBe(true);
+      expect(editor.getHTML()).toBe("<p>Section</p>");
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("merges per-run on a mixed-style range without smearing (#8397 review)", () => {
     const editor = makeEditor(
       '<p>Plain <span class="note" style="color: red;">Red</span> tail</p>',

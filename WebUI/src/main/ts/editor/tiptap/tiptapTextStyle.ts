@@ -40,7 +40,7 @@
 
 import { Mark, mergeAttributes } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
-import type { Node as PMNode } from "@tiptap/pm/model";
+import type { MarkType, Node as PMNode } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import {
   PERC_GLOBAL_VARIABLE_CLASS,
@@ -321,6 +321,176 @@ function spanAttribute(): Record<string, unknown> {
   return { default: null, parseHTML: () => null };
 }
 
+const STYLE_KEYS = [
+  "color",
+  "backgroundColor",
+  "fontFamily",
+  "fontSize",
+  "fontStyle",
+  "fontWeight",
+  "textDecoration",
+  "className",
+] as const;
+
+type ColorStyleAttr = "color" | "backgroundColor";
+
+interface TextStyleCommandProps {
+  state: EditorState;
+  tr: Transaction;
+  dispatch?: (tr: Transaction) => void;
+  commands: {
+    setMark: (name: string, attrs: Record<string, unknown>) => boolean;
+    unsetMark: (name: string) => boolean;
+  };
+  editor: Editor;
+}
+
+/**
+ * Build the full attribute set for one text run (or caret stored mark):
+ * the targeted color attribute overrides, every other allow-listed
+ * attribute keeps the run's own existing value.
+ */
+function mergeStyleAttrs(
+  existing: Record<string, unknown> | undefined,
+  attr: ColorStyleAttr,
+  value: string | null,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {};
+  for (const key of STYLE_KEYS) {
+    const entry = key === attr ? value : existing?.[key];
+    merged[key] = typeof entry === "string" && entry ? entry : null;
+  }
+  return merged;
+}
+
+function isEmptyStyle(merged: Record<string, unknown>): boolean {
+  return Object.values(merged).every((entry) => entry === null);
+}
+
+function applyStyleToTextNode(
+  state: EditorState,
+  tr: Transaction,
+  markType: MarkType,
+  attr: ColorStyleAttr,
+  value: string | null,
+  node: PMNode,
+  pos: number,
+  from: number,
+  to: number,
+): boolean {
+  if (!node.isText) {
+    return false;
+  }
+  // Mark-allowance guard: parents whose spec disallows this mark
+  // (code blocks take no marks) must refuse instead of reporting
+  // success — the toolbar probes this same command for enablement.
+  // allowsMarkType also honors "_"/group specs, unlike a raw string
+  // split of the marks field (#8397 review).
+  if (!state.doc.resolve(pos).parent.type.allowsMarkType(markType)) {
+    return false;
+  }
+  const start = Math.max(pos, from);
+  const end = Math.min(pos + node.nodeSize, to);
+  const existing = node.marks.find((mark) => mark.type === markType);
+  const merged = mergeStyleAttrs(existing?.attrs, attr, value);
+  if (isEmptyStyle(merged)) {
+    tr.removeMark(start, end, markType);
+  } else {
+    tr.addMark(start, end, markType.create(merged));
+  }
+  return true;
+}
+
+function applyStyleToRange(
+  props: TextStyleCommandProps,
+  markType: MarkType,
+  attr: ColorStyleAttr,
+  value: string | null,
+): boolean {
+  const { state, tr, dispatch } = props;
+  const { from, to } = state.selection;
+  // Range: merge the ONE targeted attribute onto each text run's
+  // OWN textStyle mark. Reading a single getAttributes() snapshot
+  // and stamping it over the range would smear the first run's
+  // color/class/font onto sibling runs and clobber theirs.
+  let applied = false;
+  try {
+    state.doc.nodesBetween(from, to, (node: PMNode, pos: number) => {
+      if (
+        applyStyleToTextNode(
+          state,
+          tr,
+          markType,
+          attr,
+          value,
+          node,
+          pos,
+          from,
+          to,
+        )
+      ) {
+        applied = true;
+      }
+    });
+  } catch {
+    return false;
+  }
+  if (!applied) {
+    return false;
+  }
+  if (dispatch) {
+    dispatch(tr);
+  }
+  return true;
+}
+
+function applyStyleToCaret(
+  props: TextStyleCommandProps,
+  markName: string,
+  markType: MarkType,
+  attr: ColorStyleAttr,
+  value: string | null,
+): boolean {
+  const { state, commands, editor } = props;
+  if (!state.selection.$from.parent.type.allowsMarkType(markType)) {
+    return false;
+  }
+  // Caret only: merge onto the stored marks (what typing next
+  // would carry) via setMark/unsetMark. setMark merges over the
+  // existing attrs, so the cleared attribute is passed explicitly
+  // as null — omitting it would keep the old value.
+  const merged = mergeStyleAttrs(
+    editor.getAttributes(markName),
+    attr,
+    value,
+  );
+  if (isEmptyStyle(merged)) {
+    return commands.unsetMark(markName);
+  }
+  return commands.setMark(markName, merged);
+}
+
+function setStyleAttribute(
+  markName: string,
+  attr: ColorStyleAttr,
+  rawValue: string | null,
+) {
+  return (props: TextStyleCommandProps): boolean => {
+    const value = rawValue === null ? null : sanitizeCssColor(rawValue);
+    if (rawValue !== null && value === null) {
+      return false;
+    }
+    const markType = props.state.schema.marks[markName];
+    if (!markType) {
+      return false;
+    }
+    if (props.state.selection.empty) {
+      return applyStyleToCaret(props, markName, markType, attr, value);
+    }
+    return applyStyleToRange(props, markType, attr, value);
+  };
+}
+
 /**
  * Unified styled-{@code <span>} mark (#8397). Parses any span carrying at
  * least one safe allow-listed style or class (marker spans excluded) and
@@ -385,121 +555,13 @@ export const PercTextStyle = Mark.create({
   },
 
   addCommands() {
-    const styleKeys = [
-      "color",
-      "backgroundColor",
-      "fontFamily",
-      "fontSize",
-      "fontStyle",
-      "fontWeight",
-      "textDecoration",
-      "className",
-    ] as const;
-
-    const setStyleAttribute =
-      (attr: "color" | "backgroundColor", rawValue: string | null) =>
-      ({
-        state,
-        tr,
-        dispatch,
-        commands,
-        editor,
-      }: {
-        state: EditorState;
-        tr: Transaction;
-        dispatch?: (tr: Transaction) => void;
-        commands: {
-          setMark: (name: string, attrs: Record<string, unknown>) => boolean;
-          unsetMark: (name: string) => boolean;
-        };
-        editor: Editor;
-      }) => {
-        const value =
-          rawValue === null ? null : sanitizeCssColor(rawValue);
-        if (rawValue !== null && value === null) {
-          return false;
-        }
-        const { from, to, empty } = state.selection;
-        const markType = state.schema.marks[this.name];
-        if (!markType) {
-          return false;
-        }
-        // Mark-allowance guard: parents whose spec disallows this mark
-        // (code blocks take no marks) must refuse instead of reporting
-        // success — the toolbar probes this same command for enablement.
-        // allowsMarkType also honors "_"/group specs, unlike a raw string
-        // split of the marks field (#8397 review).
-        const allowsHere = (parentType: PMNode["type"]): boolean =>
-          parentType.allowsMarkType(markType);
-        if (empty) {
-          if (!allowsHere(state.selection.$from.parent.type)) {
-            return false;
-          }
-          // Caret only: merge onto the stored marks (what typing next
-          // would carry) via setMark/unsetMark. setMark merges over the
-          // existing attrs, so the cleared attribute is passed explicitly
-          // as null — omitting it would keep the old value.
-          const current = editor.getAttributes(this.name);
-          const merged: Record<string, unknown> = {};
-          for (const key of styleKeys) {
-            const entry = key === attr ? value : current[key];
-            merged[key] = typeof entry === "string" && entry ? entry : null;
-          }
-          if (Object.values(merged).every((entry) => entry === null)) {
-            return commands.unsetMark(this.name);
-          }
-          return commands.setMark(this.name, merged);
-        }
-        // Range: merge the ONE targeted attribute onto each text run's
-        // OWN textStyle mark. Reading a single getAttributes() snapshot
-        // and stamping it over the range would smear the first run's
-        // color/class/font onto sibling runs and clobber theirs.
-        let applied = false;
-        try {
-          state.doc.nodesBetween(from, to, (node: PMNode, pos: number) => {
-            if (!node.isText) {
-              return;
-            }
-            const parent = state.doc.resolve(pos).parent;
-            if (!allowsHere(parent.type)) {
-              return;
-            }
-            applied = true;
-            const start = Math.max(pos, from);
-            const end = Math.min(pos + node.nodeSize, to);
-            const existing = node.marks.find(
-              (mark: { type: typeof markType }) => mark.type === markType,
-            );
-            const merged: Record<string, unknown> = {};
-            for (const key of styleKeys) {
-              const entry =
-                key === attr ? value : existing?.attrs[key];
-              merged[key] =
-                typeof entry === "string" && entry ? entry : null;
-            }
-            if (Object.values(merged).every((entry) => entry === null)) {
-              tr.removeMark(start, end, markType);
-            } else {
-              tr.addMark(start, end, markType.create(merged));
-            }
-          });
-        } catch {
-          return false;
-        }
-        if (!applied) {
-          return false;
-        }
-        if (dispatch) {
-          dispatch(tr);
-        }
-        return true;
-      };
-
+    const markName = this.name;
     return {
-      setTextColor: (color: string | null) => setStyleAttribute("color", color),
+      setTextColor: (color: string | null) =>
+        setStyleAttribute(markName, "color", color),
       setHighlightColor: (color: string | null) =>
-        setStyleAttribute("backgroundColor", color),
-      unsetTextStyle: () => ({ commands }) => commands.unsetMark(this.name),
+        setStyleAttribute(markName, "backgroundColor", color),
+      unsetTextStyle: () => ({ commands }) => commands.unsetMark(markName),
     };
   },
 });
