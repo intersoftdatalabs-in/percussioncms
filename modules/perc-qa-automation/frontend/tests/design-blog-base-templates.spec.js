@@ -122,6 +122,11 @@ test.describe("Design blog base template provisioning (#8343)", () => {
       )
       .toBeGreaterThan(0);
 
+    // Proof capture for the C5 live-proof record (#8412).
+    await page.screenshot({
+      path: `test-results/live-proof-8412-blog-list-badge.png`,
+    });
+
     // 3. Home Blogs gadget: the create form now offers eligible templates
     //    for the provisioned site (no `blogs-create-no-templates` dead end).
     await page.goto(homeGadgetsUrl(), { waitUntil: "networkidle" });

@@ -111,6 +111,10 @@ In the template library:
 - The **Blog** column badges templates that contain the Blog List / Blog Post widget.
 - The **Blog eligibility** filter narrows the list to Blog List eligible or Blog Post
   eligible templates.
+- Provisioned site templates (such as the blog base templates below) are listed in the
+  template library with their badges as well, so you can confirm at a glance which
+  templates are blog-eligible. They are shown for visibility only — the modern template
+  editor opens the assembly templates in the list.
 - **Create Blog Base Templates** opens a guided provisioning flow: choose the site and a
   layout template for the blog index and the blog post, then confirm. The server clones each
   layout template onto the site and adds the required widget to the clone, so the new

@@ -28,6 +28,8 @@ import {
   isBlogBaseOpenRequest,
   loadBlogEligibilityByName,
   matchesBlogFilter,
+  missingCatalogTemplateNames,
+  withCatalogTemplates,
   validateBlogBaseInput,
   DEFAULT_BLOG_INDEX_TEMPLATE_NAME,
   DEFAULT_BLOG_POST_TEMPLATE_NAME,
@@ -70,6 +72,44 @@ describe("blogTemplates (#8343)", () => {
     expect(matchesBlogFilter(undefined, "all")).toBe(true);
     expect(matchesBlogFilter(undefined, "blog-list")).toBe(false);
     expect(matchesBlogFilter({ blogList: null, blogPost: null }, "blog-post")).toBe(false);
+  });
+
+  it("finds catalog names missing from the assembly list (#8412)", () => {
+    const catalog = {
+      BlogIndexBase: { blogList: true, blogPost: false },
+      BlogPostBase: { blogList: false, blogPost: true },
+      "plain.page": { blogList: false, blogPost: false },
+    };
+    // Provisioned pagemanagement templates are absent from the assembly list.
+    expect(missingCatalogTemplateNames(["plain.page", undefined], catalog)).toEqual([
+      "BlogIndexBase",
+      "BlogPostBase",
+    ]);
+    // Case-insensitive presence match avoids duplicate synthesized rows.
+    expect(
+      missingCatalogTemplateNames(["PLAIN.PAGE", "blogindexbase"], catalog),
+    ).toEqual(["BlogPostBase"]);
+    expect(missingCatalogTemplateNames([], {})).toEqual([]);
+  });
+
+  it("appends synthesized rows for catalog-only templates (#8412)", () => {
+    const items = [{ templateName: "plain.page", templateLabel: "Plain" }];
+    const catalog = {
+      BlogIndexBase: { blogList: true, blogPost: false },
+      "plain.page": { blogList: false, blogPost: false },
+    };
+    const merged = withCatalogTemplates(items, catalog);
+    expect(merged.rows).toEqual([
+      { templateName: "plain.page", templateLabel: "Plain" },
+      { templateName: "BlogIndexBase", templateLabel: "BlogIndexBase" },
+    ]);
+    expect([...merged.synthesizedNames]).toEqual(["BlogIndexBase"]);
+    // No catalog-only names: rows pass through unchanged, empty synthesized set.
+    const plain = withCatalogTemplates(items, {
+      "plain.page": { blogList: false, blogPost: false },
+    });
+    expect(plain.rows).toEqual(items);
+    expect(plain.synthesizedNames.size).toBe(0);
   });
 
   it("validates provisioning input with operator messages", () => {

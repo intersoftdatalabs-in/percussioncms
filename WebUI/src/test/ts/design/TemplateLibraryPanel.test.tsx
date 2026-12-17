@@ -148,6 +148,54 @@ describe("TemplateLibraryPanel (#2808)", () => {
     });
   });
 
+  it("surfaces catalog-only blog templates with badges, no editor actions (#8412)", async () => {
+    // Provisioned BlogIndexBase/BlogPostBase are pagemanagement templates:
+    // they are in the eligibility catalog but NOT in the assembly list.
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 2,
+        templateName: "plain.page",
+        templateLabel: "Plain",
+        templateDescription: "page",
+      },
+    ]);
+    const eligibilityCatalogLoader = vi.fn(async () => ({
+      BlogIndexBase: { blogList: true, blogPost: false },
+      BlogPostBase: { blogList: false, blogPost: true },
+      "plain.page": { blogList: false, blogPost: false },
+    }));
+    render(
+      <TemplateLibraryPanel eligibilityCatalogLoader={eligibilityCatalogLoader} />,
+    );
+    // Sorted rows: BlogIndexBase (synthesized), BlogPostBase (synthesized), Plain.
+    await waitFor(() => {
+      expect(screen.getByTestId("design-tpl-blog-badge-list-0")).toBeTruthy();
+      expect(screen.getByTestId("design-tpl-blog-badge-post-1")).toBeTruthy();
+    });
+    const tableText = screen.getByTestId("design-tpl-table").textContent || "";
+    expect(tableText).toContain("BlogIndexBase");
+    expect(tableText).toContain("BlogPostBase");
+    // Synthesized rows are display-only: no assembly open/delete actions.
+    expect(screen.queryByTestId("design-tpl-open-0")).toBeNull();
+    expect(screen.queryByTestId("design-tpl-delete-0")).toBeNull();
+    expect(screen.queryByTestId("design-tpl-open-1")).toBeNull();
+    expect(screen.queryByTestId("design-tpl-delete-1")).toBeNull();
+    // The assembly row keeps its actions.
+    expect(screen.getByTestId("design-tpl-open-2")).toBeTruthy();
+    expect(screen.getByTestId("design-tpl-delete-2")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("design-tpl-blog-filter"), {
+      target: { value: "blog-list" },
+    });
+    await waitFor(() => {
+      const filtered = screen.getByTestId("design-tpl-table").textContent || "";
+      expect(filtered).toContain("BlogIndexBase");
+      expect(filtered).not.toContain("BlogPostBase");
+      expect(filtered).not.toContain("plain.page");
+      expect(screen.getByTestId("design-tpl-blog-badge-list-0")).toBeTruthy();
+    });
+  });
+
   it("provisions blog base templates from the guided dialog (#8343)", async () => {
     listTemplates
       .mockResolvedValueOnce([])
