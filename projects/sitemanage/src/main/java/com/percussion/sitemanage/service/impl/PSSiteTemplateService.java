@@ -71,6 +71,7 @@ import com.percussion.sitemanage.service.IPSSiteSectionMetaDataService;
 import com.percussion.sitemanage.service.IPSSiteTemplateService;
 import com.percussion.sitemanage.service.PSBlogBaseTemplatesRequest;
 import com.percussion.sitemanage.service.PSBlogTemplateEligibility;
+import com.percussion.sitemanage.service.PSBlogTemplateEligibilityList;
 import com.percussion.sitemanage.service.PSPageToTemplatePair;
 import com.percussion.sitemanage.service.PSSiteTemplates;
 import com.percussion.sitemanage.service.PSSiteTemplates.CreateTemplate;
@@ -427,7 +428,7 @@ public class PSSiteTemplateService implements IPSSiteTemplateService {
               PSBlogBaseTemplateProvisioner.DEFAULT_POST_TEMPLATE_NAME,
               PSBlogBaseTemplateProvisioner.BLOG_POST_WIDGET_ID,
               "blog post"));
-      return results;
+      return new PSTemplateSummaryList(results);
     } catch (PSDataServiceException e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
@@ -445,7 +446,7 @@ public class PSSiteTemplateService implements IPSSiteTemplateService {
   @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
   public List<PSBlogTemplateEligibility> findBlogTemplateEligibility() {
     try {
-      var results = new ArrayList<PSBlogTemplateEligibility>();
+      var results = new PSBlogTemplateEligibilityList();
       var summaries = templateService.findAllUserTemplates();
       if (summaries == null) {
         return results;

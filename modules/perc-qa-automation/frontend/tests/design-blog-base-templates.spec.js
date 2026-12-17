@@ -105,9 +105,22 @@ test.describe("Design blog base template provisioning (#8343)", () => {
     // 2. Provision index + post base templates for the site.
     await page.locator('[data-testid="design-blog-base-submit"]').click();
     await expect(dialog).toHaveCount(0, { timeout: 60_000 });
-    await expect(
-      page.locator('[data-testid="design-tpl-blog-base-success"]'),
-    ).toBeVisible({ timeout: 30_000 });
+    const success = page.locator('[data-testid="design-tpl-blog-base-success"]');
+    await expect(success).toBeVisible({ timeout: 30_000 });
+    // Names must round-trip through the wire parser (empty names = parse regression).
+    await expect(success).toContainText(/Blog/, { timeout: 10_000 });
+
+    // Eligibility badges/filter reflect the provisioned templates.
+    await page.locator('[data-testid="design-tpl-blog-filter"]').selectOption("blog-list");
+    await expect
+      .poll(
+        async () =>
+          page
+            .locator('[data-testid^="design-tpl-blog-badge-list-"]')
+            .count(),
+        { timeout: 30_000, message: "no Blog List badge after provisioning" },
+      )
+      .toBeGreaterThan(0);
 
     // 3. Home Blogs gadget: the create form now offers eligible templates
     //    for the provisioned site (no `blogs-create-no-templates` dead end).

@@ -560,7 +560,9 @@ export async function fetchBlogEligibilityCatalog(): Promise<
   const data = await get<unknown>(PATHS.SITE_TEMPLATES_BLOG_ELIGIBILITY);
   const rows: unknown[] = Array.isArray(data)
     ? data
-    : ((data as { BlogTemplateEligibility?: unknown })?.BlogTemplateEligibility as unknown[] | undefined) ??
+    : ((data as Record<string, unknown>)?.BlogTemplateEligibilityList as unknown[] | undefined) ??
+      ((data as Record<string, unknown>)?.BlogTemplateEligibility as unknown[] | undefined) ??
+      ((data as Record<string, unknown>)?.ArrayList as unknown[] | undefined) ??
       [];
   const list = Array.isArray(rows) ? rows : [rows];
   return list.flatMap((raw) => {
