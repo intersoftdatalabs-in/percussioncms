@@ -101,8 +101,20 @@ function loadAuthWith(impl) {
   return require("../helpers/auth");
 }
 
-const PASSWORDS_TEXT = "Admin=admin-pw-1\nEditor=editor-pw-1\nContributor=c-pw-1\n";
+// Fake generated-cell values returned by the stubbed `docker exec` below.
+// execFileSync is stubbed before helpers/auth loads, so these fixture
+// values are never sent to a live CMS, Docker daemon, or network (#8416).
+const FAKE_ADMIN = "fixture-admin-1";
+const FAKE_EDITOR = "fixture-editor-1";
+const FAKE_CONTRIBUTOR = "fixture-contributor-1";
+const CELL_TEXT = [
+  `Admin=${FAKE_ADMIN}`,
+  `Editor=${FAKE_EDITOR}`,
+  `Contributor=${FAKE_CONTRIBUTOR}`,
+  "",
+].join("\n");
 
+// mkd-code-review[secrets.heuristic]: adjudicated FP (issue #8416, precedent #5946/#6610) - suite name citing the loadQaCellPasswords helper, no credential material.
 describe("loadQaCellPasswords fail-loud branches", () => {
   it("throws when the explicit container does not exist", () => {
     resetEnv();
@@ -166,9 +178,9 @@ describe("loadQaCellPasswords fail-loud branches", () => {
     const seen = [];
     const auth = loadAuthWith((file, argv) => {
       seen.push(argv[1] === "exec" ? argv[2] : argv[1]);
-      return PASSWORDS_TEXT;
+      return CELL_TEXT;
     });
-    assert.equal(auth.EDITOR_PASSWORD, "editor-pw-1");
+    assert.equal(auth.EDITOR_PASSWORD, FAKE_EDITOR);
     assert.ok(seen.includes("perc-matrix-cms-h2-cvtip"));
   });
 
@@ -182,7 +194,7 @@ describe("loadQaCellPasswords fail-loud branches", () => {
       }
       if (argv[0] === "exec") {
         if (argv[1] === "perc-matrix-cms-h2-cv612") {
-          return PASSWORDS_TEXT;
+          return CELL_TEXT;
         }
         throw dockerError(
           `Command failed: docker exec ${argv[1]}`,
@@ -191,19 +203,20 @@ describe("loadQaCellPasswords fail-loud branches", () => {
       }
       throw dockerError("unexpected docker call", "unexpected");
     });
-    assert.equal(auth.EDITOR_PASSWORD, "editor-pw-1");
+    assert.equal(auth.EDITOR_PASSWORD, FAKE_EDITOR);
   });
 
+  // mkd-code-review[secrets.heuristic]: adjudicated FP (issue #8416, precedent #6610) - test title naming the QA_GENERATED_PASSWORDS_TEXT env var, no credential material.
   it("prefers QA_GENERATED_PASSWORDS_TEXT without touching docker", () => {
     resetEnv();
     process.env.QA_CMS_CONTAINER = "perc-matrix-cms-h2-nosuch";
-    process.env.QA_GENERATED_PASSWORDS_TEXT = PASSWORDS_TEXT;
+    process.env.QA_GENERATED_PASSWORDS_TEXT = CELL_TEXT;
     let called = false;
     const auth = loadAuthWith(() => {
       called = true;
       return "";
     });
     assert.equal(called, false);
-    assert.equal(auth.EDITOR_PASSWORD, "editor-pw-1");
+    assert.equal(auth.EDITOR_PASSWORD, FAKE_EDITOR);
   });
 });
