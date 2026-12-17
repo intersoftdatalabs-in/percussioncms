@@ -124,6 +124,9 @@ describe("BlogsWidget", () => {
     expect(
       (screen.getByTestId("blogs-create-submit") as HTMLButtonElement).disabled,
     ).toBe(true);
+    // Deep-link CTA to the Design SPA provisioning flow (#8343, G-04).
+    const cta = screen.getByTestId("blogs-create-open-design") as HTMLAnchorElement;
+    expect(cta.getAttribute("href")).toContain("/cm/app/design/templates?blogBase=1");
   });
 });
 

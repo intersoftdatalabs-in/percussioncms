@@ -1170,6 +1170,8 @@ GADGET_DESC_DASHBOARD_CONFIG:
         NO_TEMPLATES_CLONE_PRE:
           "perc.ui.dashboard.modern@Server create will then clone them as",
         NO_TEMPLATES_CLONE_POST: "perc.ui.dashboard.modern@templates.",
+        OPEN_DESIGN_BLOG_BASE:
+          "perc.ui.dashboard.modern@Create blog base templates in Design",
         CREATING: "perc.ui.dashboard.modern@Creating blog",
         CREATE_SUBMIT: "perc.ui.dashboard.modern@Create blog",
       },

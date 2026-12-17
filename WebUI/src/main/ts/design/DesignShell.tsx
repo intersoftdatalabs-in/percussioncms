@@ -22,6 +22,7 @@ import {
   type DesignSection,
 } from "../app/deepLinks/allowlists";
 import { catalogColors } from "../developer/catalogStyles";
+import { loadBlogEligibilityByName } from "./blogTemplates";
 import { DESIGN_MSG } from "./messages";
 import { TemplateLibraryPanel } from "./TemplateLibraryPanel";
 
@@ -47,6 +48,11 @@ export interface DesignShellProps {
    */
   initialTemplateId?: string | null;
   /**
+   * Open the blog base provisioning dialog on mount — the BlogsWidget
+   * no-templates deep link ({@code ?blogBase=1}, issue #8343).
+   */
+  initialBlogBaseOpen?: boolean;
+  /**
    * When true (SPA AppLayout), shell is under product chrome — tighter padding.
    */
   embedded?: boolean;
@@ -71,6 +77,7 @@ const tabStyle = (active: boolean): React.CSSProperties => ({
 export const DesignShell: React.FC<DesignShellProps> = ({
   initialSection = "templates",
   initialTemplateId = null,
+  initialBlogBaseOpen = false,
   embedded = false,
 }) => {
   const [active, setActive] = useState<DesignSection>(() =>
@@ -137,7 +144,11 @@ export const DesignShell: React.FC<DesignShellProps> = ({
         data-testid={`panel-design-${active}`}
       >
         {active === "templates" ? (
-          <TemplateLibraryPanel initialSelected={initialTemplateId} />
+          <TemplateLibraryPanel
+            initialSelected={initialTemplateId}
+            initialBlogBaseOpen={initialBlogBaseOpen}
+            eligibilityCatalogLoader={loadBlogEligibilityByName}
+          />
         ) : null}
       </div>
     </div>

@@ -205,6 +205,8 @@ function buildDesignEntry(src: EntryFieldSource): ParsedSpaEntry {
   const templateId = normalizeId(src.params.get("templateId"));
   const qs = new URLSearchParams();
   if (templateId) qs.set("templateId", templateId);
+  // #8343: BlogsWidget no-templates CTA preserves the blog-base dialog request.
+  if (src.params.get("blogBase") === "1") qs.set("blogBase", "1");
   const base = section ? `/design/${section}` : "/design";
   return {
     entry: "design",

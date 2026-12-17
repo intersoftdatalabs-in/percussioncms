@@ -20,6 +20,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as assemblyApi from "../../../main/ts/api/developer/assemblyApi";
+import * as homeApi from "../../../main/ts/api/home/homeApi";
 import {
   TemplateLibraryPanel,
   templateSelectionKey,
@@ -37,6 +38,23 @@ vi.mock("../../../main/ts/api/developer/assemblyApi", () => ({
   lockTemplate: vi.fn().mockResolvedValue({ locker: "Admin" }),
   unlockTemplate: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock("../../../main/ts/api/home/homeApi", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../main/ts/api/home/homeApi")>();
+  return {
+    ...actual,
+    fetchSites: vi.fn(),
+    fetchTemplatesForSite: vi.fn(),
+    fetchReadonlyTemplateSummaries: vi.fn(),
+    fetchBlogListTemplates: vi.fn(),
+    fetchBlogPostTemplates: vi.fn(),
+    provisionBlogBaseTemplates: vi.fn(),
+  };
+});
+
+const provisionBlogBaseTemplates = homeApi.provisionBlogBaseTemplates as ReturnType<
+  typeof vi.fn
+>;
 
 const listTemplates = assemblyApi.listTemplates as ReturnType<typeof vi.fn>;
 const createTemplate = assemblyApi.createTemplate as ReturnType<typeof vi.fn>;
@@ -70,6 +88,111 @@ describe("TemplateLibraryPanel (#2808)", () => {
       name: "main",
       slotLayout: { schemaVersion: 1 },
       slotStyles: { schemaVersion: 1 },
+    });
+    vi.mocked(homeApi.fetchSites).mockReset().mockResolvedValue([{ name: "Demo" }]);
+    vi.mocked(homeApi.fetchTemplatesForSite)
+      .mockReset()
+      .mockResolvedValue([{ id: "src-1", name: "Layout" }]);
+    vi.mocked(homeApi.fetchReadonlyTemplateSummaries).mockReset().mockResolvedValue([]);
+    vi.mocked(homeApi.fetchBlogListTemplates).mockReset().mockResolvedValue([]);
+    vi.mocked(homeApi.fetchBlogPostTemplates).mockReset().mockResolvedValue([]);
+    provisionBlogBaseTemplates.mockReset();
+  });
+
+  it("badges blog-eligible templates and filters by eligibility (#8343)", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 1,
+        templateName: "blog.index",
+        templateLabel: "BlogIndex",
+        templateDescription: "index",
+      },
+      {
+        templateId: 2,
+        templateName: "plain.page",
+        templateLabel: "Plain",
+        templateDescription: "page",
+      },
+    ]);
+    const eligibilityCatalogLoader = vi.fn(async () => ({
+      "blog.index": { blogList: true, blogPost: false },
+      "plain.page": { blogList: false, blogPost: false },
+    }));
+    render(
+      <TemplateLibraryPanel eligibilityCatalogLoader={eligibilityCatalogLoader} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("design-tpl-blog-badge-list-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("design-tpl-blog-1").textContent).not.toContain(
+      "Blog List",
+    );
+
+    fireEvent.change(screen.getByTestId("design-tpl-blog-filter"), {
+      target: { value: "blog-post" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-tpl-blog-filter-empty")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByTestId("design-tpl-blog-filter"), {
+      target: { value: "blog-list" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-tpl-table").textContent).toContain(
+        "blog.index",
+      );
+      expect(screen.getByTestId("design-tpl-table").textContent).not.toContain(
+        "plain.page",
+      );
+    });
+  });
+
+  it("provisions blog base templates from the guided dialog (#8343)", async () => {
+    listTemplates
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          templateId: 201,
+          templateName: "BlogIndexBase",
+          templateLabel: "BlogIndexBase",
+        },
+      ]);
+    provisionBlogBaseTemplates.mockResolvedValue([
+      { id: "201", name: "BlogIndexBase" },
+      { id: "202", name: "BlogPostBase" },
+    ]);
+    render(<TemplateLibraryPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-tpl-blog-base")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-tpl-blog-base"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-blog-base-dialog")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-blog-base-index-source") as HTMLSelectElement)
+          .value,
+      ).toBe("src-1");
+    });
+    fireEvent.click(screen.getByTestId("design-blog-base-submit"));
+    await waitFor(() => {
+      expect(provisionBlogBaseTemplates).toHaveBeenCalledWith(
+        expect.objectContaining({
+          siteId: "Demo",
+          indexSourceTemplateId: "src-1",
+          postSourceTemplateId: "src-1",
+          indexTemplateName: "BlogIndexBase",
+          postTemplateName: "BlogPostBase",
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-blog-base-dialog")).toBeNull();
+      expect(screen.getByTestId("design-tpl-blog-base-success").textContent).toContain(
+        "BlogIndexBase",
+      );
     });
   });
 

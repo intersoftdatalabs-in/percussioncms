@@ -173,6 +173,22 @@ export const PATHS = {
     return `${SERVICES_ROOT}/sitemanage/sitetemplates/templates`;
   },
   /**
+   * Provision blog base templates for a site (issue #8343):
+   * {@code POST /sitemanage/sitetemplates/blog-base-templates} with a
+   * {@code BlogBaseTemplates} body (site + source layout template per kind).
+   */
+  get SITE_TEMPLATES_BLOG_BASE() {
+    return `${SERVICES_ROOT}/sitemanage/sitetemplates/blog-base-templates`;
+  },
+  /**
+   * Blog eligibility catalog for the Design library (issue #8343):
+   * {@code GET /sitemanage/sitetemplates/blog-eligibility} — one row per user
+   * template with Blog List / Blog Post widget presence, computed server-side.
+   */
+  get SITE_TEMPLATES_BLOG_ELIGIBILITY() {
+    return `${SERVICES_ROOT}/sitemanage/sitetemplates/blog-eligibility`;
+  },
+  /**
    * Read-only template summaries (base / responsive libraries).
    * Query: {@code ?type=base|resp} — used by Create Site (#3002).
    */

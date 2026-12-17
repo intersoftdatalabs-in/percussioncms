@@ -19,6 +19,23 @@ export { DesignShell, normalizeDesignSection } from "./DesignShell";
 export type { DesignShellProps, DesignSection } from "./DesignShell";
 export { TemplateLibraryPanel, templateSelectionKey } from "./TemplateLibraryPanel";
 export { CreateTemplateDialog } from "./CreateTemplateDialog";
+export { BlogBaseTemplatesDialog } from "./BlogBaseTemplatesDialog";
+export type { BlogBaseTemplatesDialogProps } from "./BlogBaseTemplatesDialog";
+export {
+  eligibilityByTemplateName,
+  loadBlogEligibilityByName,
+  matchesBlogFilter,
+  validateBlogBaseInput,
+  isBlogBaseOpenRequest,
+  BLOG_BASE_QUERY_PARAM,
+  DEFAULT_BLOG_INDEX_TEMPLATE_NAME,
+  DEFAULT_BLOG_POST_TEMPLATE_NAME,
+} from "./blogTemplates";
+export type {
+  BlogEligibility,
+  BlogEligibilityFilter,
+  BlogBaseProvisionInput,
+} from "./blogTemplates";
 export { DeleteTemplateDialog } from "./DeleteTemplateDialog";
 export { validateTemplateCreateInput } from "./templateCreate";
 export { DEFAULT_CREATE_ASSEMBLER } from "./assemblerOptions";

@@ -37,6 +37,8 @@ export function DesignRoute(): React.ReactElement {
   const { section } = useParams();
   const [searchParams] = useSearchParams();
   const initialTemplateId = normalizeId(searchParams.get("templateId"));
+  // BlogsWidget no-templates CTA deep link (?blogBase=1, issue #8343).
+  const initialBlogBaseOpen = searchParams.get("blogBase") === "1";
 
   return (
     <RequireRole gate="adminOrDesigner">
@@ -52,6 +54,7 @@ export function DesignRoute(): React.ReactElement {
           embedded
           initialSection={section}
           initialTemplateId={initialTemplateId ?? null}
+          initialBlogBaseOpen={initialBlogBaseOpen}
         />
       </LazyRouteFrame>
     </RequireRole>
