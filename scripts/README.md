@@ -118,7 +118,7 @@ vars actually reach the plugin and the bash tool.
   `opencode-go/deepseek-v4.1-flash#high`), and `triage` plus
   orchestration/verify/review hosts (`night-worker`, `preflight`, `reconcile`,
   `peer-pr-review`, `erlang-review`, `cycle-verify`) to
-  `opencode-go/subq-savant-1.4-free#high` (while `erlang-review` shells out to
+  `opencode-go/iceman-contributor-free` (while `erlang-review` shells out to
   `agy` `gemini-pro-orchestrator-neon` with `codex` fallback, and
   `scripts/night-backlog-refill.py` falls back to `codex exec` when `agy`
   fails or is unavailable). If an overridden `google-ai-plan` run hits quota
@@ -126,13 +126,13 @@ vars actually reach the plugin and the bash tool.
   `<worktree>/scratch/google-ai-plan-quota.json` and switches editing/fixing
   agents to `opencode-go/muse-ember-1.1` (keeping `work-deepseek` on
   `opencode-go/deepseek-v4.1-flash#high`; `triage` to
-  `opencode-go/beam-contributor`). Separately, if `opencode-go/subq-savant-1.4-free`
+  `opencode-go/beam-contributor`). Separately, if `opencode-go/iceman-contributor-free`
   hits quota or unavailability, the plugin records
-  `<worktree>/scratch/subq-savant-quota.json` and switches all phases running
-  `subq-savant-1.4-free` to `opencode-go/beam-contributor`; review/orchestration
+  `<worktree>/scratch/iceman-contributor-quota.json` and switches all phases running
+  `iceman-contributor-free` to `opencode-go/beam-contributor`; review/orchestration
   agents (`night-worker`, `triage`, `preflight`, `reconcile`, `peer-pr-review`,
   `erlang-review`, `cycle-verify`) retry down `NIGHT_FREE_MODEL_CHAIN`
-  (`subq-savant-1.4-free#high → beam-contributor → iceman-contributor-free → muse-ember-1.1 →
+  (`iceman-contributor-free → beam-contributor → subq-savant-1.4-free#high → muse-ember-1.1 →
   deepseek-v4.1-flash#high`; helpers `free_model_chain` / `next_free_model` /
   `free_model_config_override` in `scripts/opencode-night-issue-prs.py`,
   `FREE_MODEL_FALLBACK_CHAIN` / `isFreeModelUnavailableError` /
@@ -274,7 +274,7 @@ stacking.
   `LOCK_FILE` env overrides the lock path (used by tests).
 - **Model**: `MODEL` env is empty by default on both `.sh` and `.cmd` so
   per-agent `.opencode/agents/<name>.md` frontmatter routing (and the `night`
-  plugin's `google-ai-plan` → `opencode-go/subq-savant-1.4-free`
+  plugin's `google-ai-plan` → `opencode-go/muse-ember-1.1`
   quota fallback) takes effect. Set `MODEL="<provider>/<model>#<variant>"`
   (or pass `--model`) to pin all agents to a single model.
 - **Report rotation**: stamps `NIGHT_REPORT_PATH` per run
