@@ -172,7 +172,7 @@ public class PSPipelineDefaultHookInvoker implements IPSPipelineHookInvoker {
       }
       String className = def.getInitParameter("className");
       return StringUtils.isNotBlank(className) ? className.trim() : null;
-    } catch (Throwable t) {
+    } catch (Exception | LinkageError e) {
       // Server/extension manager not initialized (unit tests, standalone runtime) — fall through.
       return null;
     }

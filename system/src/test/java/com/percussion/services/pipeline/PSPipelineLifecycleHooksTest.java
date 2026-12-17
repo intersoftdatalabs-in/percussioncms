@@ -255,6 +255,62 @@ class PSPipelineLifecycleHooksTest {
   }
 
   @Test
+  @DisplayName("executor sees request/meta map replacements made by an earlier hook")
+  void executor_readsReplacedRequestAndMetaMapsBetweenHooks() throws Exception {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("replaceApp");
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName("R");
+    res.setKind(PipelineResourceIr.KIND_QUERY);
+    doc.getResources().add(res);
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    PipelineHookContextFixture fixture = new PipelineHookContextFixture(doc, res, req);
+    PipelineExecuteResult result = new PipelineExecuteResult();
+    result.setAppName("replaceApp");
+
+    Map<String, IPSPipelineLifecycleExit> exits = new LinkedHashMap<>();
+    exits.put(
+        "test/replaceParams",
+        inv -> {
+          Map<String, Object> next = new LinkedHashMap<>(inv.getRequest().getParams());
+          next.put("flag", "yes");
+          inv.getRequest().setParams(next);
+        });
+    exits.put(
+        "test/replaceMeta",
+        inv -> {
+          Map<String, Object> next = new LinkedHashMap<>(inv.getResult().getMeta());
+          next.put("adapterType", "HTTP");
+          inv.getResult().setMeta(next);
+        });
+    exits.put(
+        "test/alpha",
+        inv -> {
+          if (inv.getResult() != null) {
+            inv.getResult().getMeta().put("alphaRan", true);
+          }
+        });
+    PSPipelineHookExecutor executor =
+        new PSPipelineHookExecutor(new PSPipelineDefaultHookInvoker(exits));
+
+    PipelineHookIr setParams = hookWithRef("test/replaceParams");
+    PipelineHookIr dependentPre = hookWithRef("test/alpha");
+    dependentPre.setCondition("flag exists");
+    List<String> preStages = new ArrayList<>();
+    executor.runPre(
+        List.of(setParams, dependentPre),
+        fixture.context,
+        (name, status, detail) -> preStages.add(name + ":" + status + ":" + detail));
+    assertEquals(List.of("preHook:ok:test/replaceParams", "preHook:ok:test/alpha"), preStages);
+
+    PipelineHookIr replaceMeta = hookWithRef("test/replaceMeta");
+    PipelineHookIr dependentPost = hookWithRef("test/alpha");
+    dependentPost.setCondition("meta.adapterType == HTTP");
+    executor.runPost(List.of(replaceMeta, dependentPost), fixture.context, result, null);
+    assertEquals(Boolean.TRUE, result.getMeta().get("alphaRan"));
+  }
+
+  @Test
   @DisplayName("default invoker resolves a Java exit class implementing IPSPipelineLifecycleExit")
   void defaultInvoker_resolvesClassImplementingExit() throws Exception {
     PipelineIrDocument doc = new PipelineIrDocument();

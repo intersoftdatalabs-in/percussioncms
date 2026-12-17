@@ -39,12 +39,7 @@ public final class PSPipelineHookExecutor {
   }
 
   private record HookRunContext(
-      String phase,
-      PipelineHookContext context,
-      PipelineExecuteResult result,
-      Map<String, Object> requestParams,
-      Map<String, Object> resultMeta,
-      StageSink sink) {}
+      String phase, PipelineHookContext context, PipelineExecuteResult result, StageSink sink) {}
 
   private final IPSPipelineHookInvoker invoker;
 
@@ -82,14 +77,7 @@ public final class PSPipelineHookExecutor {
     if (hooks == null || hooks.isEmpty()) {
       return;
     }
-    HookRunContext run =
-        new HookRunContext(
-            phase,
-            ctx,
-            result,
-            requestParams(ctx),
-            result != null && result.getMeta() != null ? result.getMeta() : null,
-            sink);
+    HookRunContext run = new HookRunContext(phase, ctx, result, sink);
     for (PipelineHookIr hook : hooks) {
       runOne(run, hook);
     }
@@ -120,7 +108,8 @@ public final class PSPipelineHookExecutor {
       return;
     }
     Map<String, Object> resolved =
-        PSPipelineHookParameterResolver.resolve(hook.getParameters(), run.requestParams());
+        PSPipelineHookParameterResolver.resolve(
+            hook.getParameters(), requestParams(run.context()));
     invoker.invoke(
         new PipelineHookInvocation(run.phase(), hook, resolved, run.context(), run.result()));
     recordOutcome(run, label, "ok", "ok");
@@ -129,8 +118,9 @@ public final class PSPipelineHookExecutor {
   private static boolean conditionMatches(PipelineHookIr hook, HookRunContext run)
       throws PSPipelineIrException {
     try {
-      return PSPipelineHookCondition.matches(
-          hook.getCondition(), run.requestParams(), run.resultMeta());
+      Map<String, Object> meta =
+          run.result() != null && run.result().getMeta() != null ? run.result().getMeta() : null;
+      return PSPipelineHookCondition.matches(hook.getCondition(), requestParams(run.context()), meta);
     } catch (IllegalArgumentException e) {
       String msg = e.getMessage() != null ? e.getMessage() : "Invalid hook condition";
       throw new PSPipelineIrException(msg, e);
@@ -139,7 +129,9 @@ public final class PSPipelineHookExecutor {
 
   private static void recordOutcome(
       HookRunContext run, String label, String outcome, String stageStatus) {
-    run.context().addTrace(run.phase() + ":hook " + label + " " + outcome);
+    if (run.context() != null) {
+      run.context().addTrace(run.phase() + ":hook " + label + " " + outcome);
+    }
     if (run.sink() != null) {
       run.sink().stage(run.phase() + "Hook", stageStatus, label);
     }
