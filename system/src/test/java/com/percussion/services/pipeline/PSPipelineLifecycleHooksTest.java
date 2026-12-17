@@ -144,7 +144,7 @@ class PSPipelineLifecycleHooksTest {
 
   @Test
   @DisplayName("parameter resolver rejects bad coercions and duplicate names")
-  void parameterResolver_rejectsBadValues() {
+  void parameterResolver_rejectsBadValues() throws Exception {
     PipelineHookParamIr badNumber = new PipelineHookParamIr("n", "abc");
     badNumber.setValueType(PipelineHookParamIr.TYPE_NUMBER);
     PSPipelineIrException ex =
@@ -168,6 +168,25 @@ class PSPipelineLifecycleHooksTest {
     assertThrows(
         PSPipelineIrException.class,
         () -> PSPipelineHookParameterResolver.resolve(List.of(new PipelineHookParamIr("", "x")), Map.of()));
+
+    PipelineHookParamIr nullNumber = new PipelineHookParamIr("n", null);
+    nullNumber.setValueType(PipelineHookParamIr.TYPE_NUMBER);
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineHookParameterResolver.resolve(List.of(nullNumber), Map.of()));
+    PipelineHookParamIr nullBoolean = new PipelineHookParamIr("b", null);
+    nullBoolean.setValueType(PipelineHookParamIr.TYPE_BOOLEAN);
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineHookParameterResolver.resolve(List.of(nullBoolean), Map.of()));
+
+    Map<String, Object> missing = new java.util.HashMap<>();
+    missing.put("absent", null);
+    PipelineHookParamIr missingRequestNumber = new PipelineHookParamIr("r", "absent");
+    missingRequestNumber.setSource(PipelineHookParamIr.SOURCE_REQUEST_PARAM);
+    missingRequestNumber.setValueType(PipelineHookParamIr.TYPE_NUMBER);
+    assertNull(
+        PSPipelineHookParameterResolver.resolve(List.of(missingRequestNumber), missing).get("r"));
   }
 
   @Test
@@ -206,6 +225,16 @@ class PSPipelineLifecycleHooksTest {
     badNumberParam.setValueType(PipelineHookParamIr.TYPE_NUMBER);
     badNumber.setParameters(List.of(badNumberParam));
     assertInvalid(badNumber);
+    PipelineHookIr nullNumber = hookWithRef("builtin/pipeline/sys_setRequestParam");
+    PipelineHookParamIr nullNumberParam = new PipelineHookParamIr("a", null);
+    nullNumberParam.setValueType(PipelineHookParamIr.TYPE_NUMBER);
+    nullNumber.setParameters(List.of(nullNumberParam));
+    assertInvalid(nullNumber);
+    PipelineHookIr nullBoolean = hookWithRef("builtin/pipeline/sys_setRequestParam");
+    PipelineHookParamIr nullBooleanParam = new PipelineHookParamIr("a", null);
+    nullBooleanParam.setValueType(PipelineHookParamIr.TYPE_BOOLEAN);
+    nullBoolean.setParameters(List.of(nullBooleanParam));
+    assertInvalid(nullBoolean);
     PipelineHooksIr nullHook = new PipelineHooksIr();
     List<PipelineHookIr> pre = new ArrayList<>();
     pre.add(null);

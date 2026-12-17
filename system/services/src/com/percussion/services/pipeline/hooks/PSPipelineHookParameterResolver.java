@@ -106,31 +106,31 @@ public final class PSPipelineHookParameterResolver {
     if ("STRING".equals(type)) {
       return raw != null ? raw : "";
     }
-    return coerceValue(raw, type, name);
+    // A null literal is treated like blank text so NUMBER/BOOLEAN validation fails closed.
+    return coerceValue(raw != null ? raw : "", type, name);
   }
 
   private static Object coerceValue(Object raw, String valueType, String name)
       throws PSPipelineIrException {
     String type =
         StringUtils.isBlank(valueType) ? "STRING" : valueType.trim().toUpperCase(Locale.ROOT);
+    boolean number = "NUMBER".equals(type);
+    boolean bool = "BOOLEAN".equals(type);
+    if (!"STRING".equals(type) && !number && !bool) {
+      throw new PSPipelineIrException(
+          "Unsupported hook parameter valueType '"
+              + valueType
+              + "' for '"
+              + Objects.toString(name)
+              + "'");
+    }
     if (raw == null) {
       return null;
     }
     if ("STRING".equals(type)) {
       return String.valueOf(raw);
     }
-    if ("NUMBER".equals(type)) {
-      return coerceNumber(raw, name);
-    }
-    if ("BOOLEAN".equals(type)) {
-      return coerceBoolean(raw, name);
-    }
-    throw new PSPipelineIrException(
-        "Unsupported hook parameter valueType '"
-            + valueType
-            + "' for '"
-            + Objects.toString(name)
-            + "'");
+    return number ? coerceNumber(raw, name) : coerceBoolean(raw, name);
   }
 
   private static Object coerceNumber(Object raw, String name) throws PSPipelineIrException {
