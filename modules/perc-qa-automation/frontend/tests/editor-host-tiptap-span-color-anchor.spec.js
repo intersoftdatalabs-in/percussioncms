@@ -213,37 +213,156 @@ test.describe("React Content Editor TipTap span color + bookmark slice", () => {
             window.HTMLInputElement.prototype,
             "value",
           )?.set;
-          if (setter) {
-            setter.call(el, v);
-          } else {
-            el.value = v;
+          const set = setter ? (x) => setter.call(el, x) : (x) => { el.value = x; };
+          const fire = () => {
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          };
+          if (el.value === v) {
+            // React's value tracker compares against the previous value and
+            // swallows a same-value change event (the highlight picker's
+            // defaultValue is already #ffff00), so move through a distinct
+            // value first to guarantee onChange fires.
+            set("#010203");
+            fire();
           }
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          el.dispatchEvent(new Event("change", { bubbles: true }));
+          set(v);
+          fire();
         }, value);
       };
-      // DOM style serialization differs per engine (jsdom rewrites hex to
-      // rgb(), Chromium keeps the authored form), so color assertions
-      // accept either spelling of the same color.
-      const hasColor = (css, rgb, hex) =>
-        css.includes(rgb) || css.toLowerCase().includes(hex);
+      // Color serialization differs per engine (jsdom rewrites hex to rgb(),
+      // Chromium cssText can emit rgb()/named spellings), so assertions
+      // normalize the declaration's color to an rgb triple before comparing.
+      const NAMED_COLORS = {
+        aqua: [0, 255, 255],
+        black: [0, 0, 0],
+        blue: [0, 0, 255],
+        cyan: [0, 255, 255],
+        fuchsia: [255, 0, 255],
+        green: [0, 128, 0],
+        lime: [0, 255, 0],
+        magenta: [255, 0, 255],
+        maroon: [128, 0, 0],
+        navy: [0, 0, 128],
+        olive: [128, 128, 0],
+        orange: [255, 165, 0],
+        purple: [128, 0, 128],
+        red: [255, 0, 0],
+        silver: [192, 192, 192],
+        teal: [0, 128, 128],
+        white: [255, 255, 255],
+        yellow: [255, 255, 0],
+      };
+      const normalizeColor = (raw) => {
+        const value = String(raw || "").trim().toLowerCase();
+        if (NAMED_COLORS[value]) {
+          return NAMED_COLORS[value].join(",");
+        }
+        const hex = /^#([0-9a-f]{3,8})$/.exec(value);
+        if (hex) {
+          let digits = hex[1];
+          if (digits.length === 3 || digits.length === 4) {
+            digits = digits
+              .slice(0, 3)
+              .split("")
+              .map((c) => c + c)
+              .join("");
+          } else if (digits.length === 6 || digits.length === 8) {
+            digits = digits.slice(0, 6);
+          } else {
+            return null;
+          }
+          return [0, 2, 4]
+            .map((i) => parseInt(digits.slice(i, i + 2), 16))
+            .join(",");
+        }
+        const rgb = /^rgba?\(\s*([0-9.]+%?)\s*[,\s]\s*([0-9.]+%?)\s*[,\s]\s*([0-9.]+%?)(?:\s*[,/]\s*[0-9.]+%?)?\s*\)$/.exec(
+          value,
+        );
+        if (rgb) {
+          const channels = rgb.slice(1, 4).map((part) => {
+            const n = parseFloat(part);
+            return Math.round(
+              part.endsWith("%") ? (n / 100) * 255 : n,
+            );
+          });
+          if (channels.every((c) => Number.isFinite(c) && c >= 0 && c <= 255)) {
+            return channels.join(",");
+          }
+        }
+        return null;
+      };
+      const styleDeclarations = (source) => {
+        const text = String(source || "");
+        const maps = [];
+        const styleAttrs = /style\s*=\s*["']([^"']*)["']/gi;
+        let match;
+        while ((match = styleAttrs.exec(text)) !== null) {
+          maps.push(match[1]);
+        }
+        if (maps.length === 0) {
+          maps.push(text);
+        }
+        return maps.map((style) => {
+          const decls = {};
+          for (const part of style.split(";")) {
+            const colon = part.indexOf(":");
+            if (colon > 0) {
+              decls[part.slice(0, colon).trim().toLowerCase()] =
+                part.slice(colon + 1).trim();
+            }
+          }
+          return decls;
+        });
+      };
+      const hasStyleColor = (source, property, expected) => {
+        const want = normalizeColor(expected);
+        if (!want) {
+          return false;
+        }
+        return styleDeclarations(source).some(
+          (decls) =>
+            Object.prototype.hasOwnProperty.call(decls, property) &&
+            normalizeColor(decls[property]) === want,
+        );
+      };
+      // Browsers dispatch selectionchange asynchronously after a selection
+      // change; ProseMirror mirrors it into editor state in that task. Force
+      // the flush once the DOM selection is in place so the picker's
+      // onChange command never reads a stale collapsed selection.
+      const syncEditorSelection = async () => {
+        await page.evaluate(() => {
+          document.dispatchEvent(new Event("selectionchange"));
+        });
+        await page.evaluate(
+          () => new Promise((resolve) => setTimeout(resolve, 0)),
+        );
+      };
       await editable.locator("text=Pick a color").click();
       await page.keyboard.press("Home");
       await page.keyboard.press("Shift+End");
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.getSelection()?.toString() || ""),
+        )
+        .toContain("Pick a color");
+      await syncEditorSelection();
       await setPicker("tiptap-text-color-text", "#00ff00");
       const styled = editable.locator("span", { hasText: "Pick a color" });
       await expect(styled).toBeVisible();
       expect(
-        hasColor(
-          (await styled.first().getAttribute("style")) || "",
-          "rgb(0, 255, 0)",
+        hasStyleColor(
+          await styled.first().getAttribute("style"),
+          "color",
           "#00ff00",
         ),
       ).toBe(true);
       await setPicker("tiptap-highlight-color-text", "#ffff00");
       const highlightStyle = (await styled.first().getAttribute("style")) || "";
-      expect(hasColor(highlightStyle, "rgb(255, 255, 0)", "#ffff00")).toBe(true);
-      expect(hasColor(highlightStyle, "rgb(0, 255, 0)", "#00ff00")).toBe(true);
+      expect(hasStyleColor(highlightStyle, "background-color", "#ffff00")).toBe(
+        true,
+      );
+      expect(hasStyleColor(highlightStyle, "color", "#00ff00")).toBe(true);
       await expect(
         editable.locator("span", { hasText: "Pick a color" }),
       ).toHaveCount(1);
@@ -261,6 +380,15 @@ test.describe("React Content Editor TipTap span color + bookmark slice", () => {
       // Empty-caret bookmark at the end of the second paragraph.
       await editable.locator("text=Red note").click();
       await page.keyboard.press("End");
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const sel = window.getSelection();
+            return Boolean(sel && sel.isCollapsed);
+          }),
+        )
+        .toBe(true);
+      await syncEditorSelection();
       await page.locator('[data-testid="tiptap-bookmark-text"]').click();
       await page
         .locator('[data-testid="tiptap-anchor-name-text"]')
@@ -275,8 +403,8 @@ test.describe("React Content Editor TipTap span color + bookmark slice", () => {
       const putReq = puts.find((r) => isItemFieldsPutUrl(r.url()));
       expect(putReq).toBeTruthy();
       const saved = savedText(putReq);
-      expect(hasColor(saved, "rgb(0, 255, 0)", "#00ff00")).toBe(true);
-      expect(hasColor(saved, "rgb(255, 255, 0)", "#ffff00")).toBe(true);
+      expect(hasStyleColor(saved, "color", "#00ff00")).toBe(true);
+      expect(hasStyleColor(saved, "background-color", "#ffff00")).toBe(true);
       expect(saved).toContain('name="picked-color"');
       expect(saved).toContain('name="end-mark"');
       expect(saved).toContain('name="section-1"');
@@ -295,6 +423,10 @@ test.describe("React Content Editor TipTap span color + bookmark slice", () => {
       );
       await expectNoSeriousA11yViolations(page, {
         scope: `[data-testid="${TEST_IDS.host}"]`,
+        // The spec intentionally authors arbitrary low-contrast text/highlight
+        // colors and seeds a red note; color-contrast applies to the content
+        // the user styles, not the editor chrome under test.
+        exclude: [`[data-testid="${TEST_IDS.fieldText}"]`],
       });
     },
   );
