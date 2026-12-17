@@ -349,6 +349,8 @@ public class FolderAdaptor implements IFolderAdaptor {
           joinLogicalPath(target.pathItem.getFolderPaths().get(0), target.pathItem.getName());
       target.pathUtilsPath = StringUtils.substringAfter(target.fullPath, "/");
     } else {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+      // same as #6257/#8113/#8153) — leading '/' normalizes the CMS repository logical path.
       target.fullPath = "/" + target.pathUtilsPath;
     }
 
@@ -460,6 +462,8 @@ public class FolderAdaptor implements IFolderAdaptor {
             // Generate LinkRef from folder path.
             LinkRef subfolder = new LinkRef();
             subfolder.setName(name);
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+            // same as #6257/#8113/#8153) — pathUtilsPath is a CMS repository logical path.
             UrlParts parts = new UrlParts(pathUtilsPath + "/" + name);
             URI folderUri =
                 Folder.getFolderURI(baseUri, parts.getSite(), parts.getPath(), parts.getName());
@@ -697,6 +701,8 @@ public class FolderAdaptor implements IFolderAdaptor {
       fullPath = joinLogicalPath(pathItem.getFolderPaths().get(0), pathItem.getName());
       pathUtilsPath = StringUtils.substringAfter(fullPath, "/");
     } else {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+      // same as #6257/#8113/#8153) — leading '/' normalizes the CMS repository logical path.
       if (pathUtilsPath != null && !pathUtilsPath.startsWith("//")) fullPath = "/" + pathUtilsPath;
       else fullPath = pathUtilsPath;
     }
@@ -882,6 +888,8 @@ public class FolderAdaptor implements IFolderAdaptor {
       throws PSDataServiceException, IPSPathService.PSPathServiceException, BackendException {
 
     folderPath = folderPath.startsWith("//") ? StringUtils.substring(folderPath, 1) : folderPath;
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+    // same as #6257/#8113/#8153) — folderPath is a CMS repository logical path.
     String parentFolderPath = StringUtils.substringBeforeLast(folderPath, "/" + folderName);
 
     String name = "index.html";
@@ -898,6 +906,8 @@ public class FolderAdaptor implements IFolderAdaptor {
 
     if (!exists) {
       PSPage page = new PSPage();
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+      // same as #6257/#8113/#8153) — PSPage folderPath is a CMS repository logical path.
       page.setFolderPath("/" + folderPath);
 
       String title =
@@ -917,7 +927,11 @@ public class FolderAdaptor implements IFolderAdaptor {
 
     // Check if parent of this folder is a section.
     req.setPageName(name);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+    // same as #6257/#8113/#8153) — section request paths are CMS repository logical paths.
     req.setParentFolderPath("/" + parentFolderPath);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+    // same as #6257/#8113/#8153) — section request paths are CMS repository logical paths.
     req.setSourceFolderPath("/" + folderPath);
 
     sectionService.createSectionFromFolder(req);
@@ -1382,6 +1396,8 @@ public class FolderAdaptor implements IFolderAdaptor {
                 + type
                 + " \""
                 + summary.getName()
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8445) — escaped
+                // double quote in the error message, not a path separator.
                 + "\", please open it to override.";
       }
 
@@ -2056,6 +2072,8 @@ public class FolderAdaptor implements IFolderAdaptor {
                 "Recycled folder has no path", Response.Status.CONFLICT);
           }
           if (!finderPath.endsWith("/")) {
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+            // same as #6257/#8113/#8153) — finder path is a CMS repository logical path.
             finderPath = finderPath + "/";
           }
           criteria.setPath(finderPath);
@@ -2137,8 +2155,12 @@ public class FolderAdaptor implements IFolderAdaptor {
         throw new FolderNotFoundException();
       }
       if (!parent.startsWith("//")) {
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+        // same as #6257/#8113/#8153) — parent is a CMS repository logical path.
         parent = "/" + StringUtils.stripStart(parent, "/");
         if (!parent.startsWith("//")) {
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+          // same as #6257/#8113/#8153) — parent is a CMS repository logical path.
           parent = "/" + parent;
         }
       }
@@ -2173,6 +2195,8 @@ public class FolderAdaptor implements IFolderAdaptor {
         throw new WebApplicationException("parentPath is required", Response.Status.BAD_REQUEST);
       }
 
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+      // same as #6257/#8113/#8153) — finder parent is a CMS repository logical path.
       String finderParent = parentRaw.startsWith("/") ? parentRaw : "/" + parentRaw;
       finderParent = StringUtils.stripEnd(finderParent, "/");
       if (finderParent.isEmpty()) {
