@@ -198,32 +198,36 @@ public final class PSPipelineFilterGroup {
       return true;
     }
     if (node.isGroup()) {
-      List<FilterGroupIr> children = node.getChildren();
-      if (children == null || children.isEmpty()) {
-        return true;
-      }
-      boolean and = FilterGroupIr.OP_AND.equals(node.normalizedOp());
-      Boolean acc = null;
-      for (FilterGroupIr child : children) {
-        if (child == null) {
-          continue;
-        }
-        Boolean childMatch = matchOrSkip(child, row, request);
-        if (childMatch == null) {
-          continue;
-        }
-        if (acc == null) {
-          acc = childMatch;
-        } else if (and) {
-          acc = acc && childMatch;
-        } else {
-          acc = acc || childMatch;
-        }
-      }
-      return acc == null || acc;
+      return matchesGroup(node, row, request);
     }
     Boolean pred = matchPredicate(node, row, request);
     return pred == null || pred;
+  }
+
+  private static boolean matchesGroup(
+      FilterGroupIr node, Map<String, Object> row, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
+    List<FilterGroupIr> children = node.getChildren();
+    if (children == null || children.isEmpty()) {
+      return true;
+    }
+    boolean and = FilterGroupIr.OP_AND.equals(node.normalizedOp());
+    Boolean acc = null;
+    for (FilterGroupIr child : children) {
+      Boolean childMatch = child == null ? null : matchOrSkip(child, row, request);
+      acc = combineGroupMatch(acc, childMatch, and);
+    }
+    return acc == null || acc;
+  }
+
+  private static Boolean combineGroupMatch(Boolean acc, Boolean childMatch, boolean and) {
+    if (childMatch == null) {
+      return acc;
+    }
+    if (acc == null) {
+      return childMatch;
+    }
+    return and ? acc && childMatch : acc || childMatch;
   }
 
   private static Boolean matchOrSkip(
@@ -241,49 +245,85 @@ public final class PSPipelineFilterGroup {
   private static Boolean matchPredicate(
       FilterGroupIr node, Map<String, Object> row, PipelineExecuteRequest request)
       throws PSPipelineIrException {
-    String opRaw = node.getOperator();
-    String op = normalizeOperator(opRaw);
+    String op = normalizeOperator(node.getOperator());
     Object leftVal = lookup(row, node.getLeft());
+    Boolean unary = matchUnaryOperator(op, leftVal);
+    if (unary != null) {
+      return unary;
+    }
+    String rightKind = predicateRightKind(node);
+    if (WhereClauseIr.KIND_COLUMN.equals(rightKind)) {
+      return matchColumnPredicate(node, op, leftVal, row);
+    }
+    // Blank LITERAL restores the classic omitWhenNull contract (#8351 agy BLOCK 2): a blank
+    // authored literal is skipped when omitWhenNull, else rejected as missing — never compared.
+    if (isBlankLiteral(rightKind, node)) {
+      return blankLiteralOutcome(node);
+    }
+    return matchResolvedValues(node, op, leftVal, rightKind, request);
+  }
+
+  private static Boolean matchUnaryOperator(String op, Object leftVal) {
     if ("IS NULL".equals(op)) {
       return leftVal == null;
     }
     if ("IS NOT NULL".equals(op)) {
       return leftVal != null;
     }
-    String rightKind =
-        node.getRightKind() != null
-            ? node.getRightKind().trim().toUpperCase(Locale.ROOT)
-            : WhereClauseIr.KIND_LITERAL;
-    if (WhereClauseIr.KIND_COLUMN.equals(rightKind)) {
-      if (PSPipelineValueCoercion.isCollectionOperator(op)) {
-        throw new PSPipelineIrException(
-            "Filter predicate IN/NOT IN cannot use a COLUMN right operand");
-      }
-      return compare(leftVal, op, lookup(row, node.getRight()));
+    return null;
+  }
+
+  private static String predicateRightKind(FilterGroupIr node) {
+    return node.getRightKind() != null
+        ? node.getRightKind().trim().toUpperCase(Locale.ROOT)
+        : WhereClauseIr.KIND_LITERAL;
+  }
+
+  private static boolean matchColumnPredicate(
+      FilterGroupIr node, String op, Object leftVal, Map<String, Object> row)
+      throws PSPipelineIrException {
+    if (PSPipelineValueCoercion.isCollectionOperator(op)) {
+      throw new PSPipelineIrException(
+          "Filter predicate IN/NOT IN cannot use a COLUMN right operand");
     }
-    // Blank LITERAL restores the classic omitWhenNull contract (#8351 agy BLOCK 2): a blank
-    // authored literal is skipped when omitWhenNull, else rejected as missing — never compared.
-    if (WhereClauseIr.KIND_LITERAL.equals(rightKind)
-        && (node.getRight() == null || node.getRight().isBlank())) {
-      if (node.isOmitWhenNull()) {
-        return null;
-      }
-      throw new PSPipelineIrException("Filter predicate value is required");
+    return compare(leftVal, op, lookup(row, node.getRight()));
+  }
+
+  private static boolean isBlankLiteral(String rightKind, FilterGroupIr node) {
+    return WhereClauseIr.KIND_LITERAL.equals(rightKind)
+        && (node.getRight() == null || node.getRight().isBlank());
+  }
+
+  private static Boolean blankLiteralOutcome(FilterGroupIr node) throws PSPipelineIrException {
+    if (node.isOmitWhenNull()) {
+      return null;
     }
+    throw new PSPipelineIrException("Filter predicate value is required");
+  }
+
+  private static Boolean matchResolvedValues(
+      FilterGroupIr node, String op, Object leftVal, String rightKind,
+      PipelineExecuteRequest request)
+      throws PSPipelineIrException {
     WhereClauseIr clause = node.toWhereClause();
     List<Object> values = PSPipelineValueCoercion.resolveValues(clause, request);
     if (values.isEmpty()) {
-      if (node.isOmitWhenNull()) {
-        return null;
-      }
-      throw new PSPipelineIrException(
-          "Missing value for filter group " + rightKind + " operand: " + node.getRight());
+      return missingOperandOutcome(node, rightKind);
     }
     if (PSPipelineValueCoercion.isCollectionOperator(op)) {
       boolean found = values.stream().anyMatch(v -> compareValues(leftVal, v) == 0);
       return WhereClauseIr.OP_IN.equals(op) ? found : !found;
     }
     return compare(leftVal, op, values.get(0));
+  }
+
+  private static Boolean missingOperandOutcome(FilterGroupIr node, String rightKind)
+      throws PSPipelineIrException {
+    if (node.isOmitWhenNull()) {
+      return null;
+    }
+    throw new PSPipelineIrException(
+        "Missing value for filter group " + rightKind + " operand: " + node.getRight());
   }
 
   private static boolean compare(Object left, String op, Object right) throws PSPipelineIrException {
@@ -332,6 +372,17 @@ public final class PSPipelineFilterGroup {
   }
 
   private static java.time.Instant toInstant(Object value) {
+    java.time.Instant temporal = toInstantFromTemporal(value);
+    if (temporal != null) {
+      return temporal;
+    }
+    if (value instanceof String text) {
+      return parseInstantString(text.trim());
+    }
+    return null;
+  }
+
+  private static java.time.Instant toInstantFromTemporal(Object value) {
     if (value instanceof java.sql.Timestamp ts) {
       return ts.toInstant();
     }
@@ -355,34 +406,59 @@ public final class PSPipelineFilterGroup {
     if (value instanceof java.time.LocalDate ld) {
       return ld.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant();
     }
-    if (value instanceof String text) {
-      String trimmed = text.trim();
-      try {
-        return java.time.Instant.parse(trimmed);
-      } catch (RuntimeException ignored) {
-        // fall through
-      }
-      try {
-        return java.time.OffsetDateTime.parse(trimmed).toInstant();
-      } catch (RuntimeException ignored) {
-        // fall through
-      }
-      try {
-        return java.time.LocalDateTime.parse(trimmed)
-            .atZone(java.time.ZoneId.systemDefault())
-            .toInstant();
-      } catch (RuntimeException ignored) {
-        // fall through
-      }
-      try {
-        return java.time.LocalDate.parse(trimmed)
-            .atStartOfDay(java.time.ZoneId.systemDefault())
-            .toInstant();
-      } catch (RuntimeException ignored) {
-        return null;
-      }
-    }
     return null;
+  }
+
+  private static java.time.Instant parseInstantString(String trimmed) {
+    java.time.Instant parsed = tryParseInstant(trimmed);
+    if (parsed != null) {
+      return parsed;
+    }
+    parsed = tryParseOffsetDateTime(trimmed);
+    if (parsed != null) {
+      return parsed;
+    }
+    parsed = tryParseLocalDateTime(trimmed);
+    if (parsed != null) {
+      return parsed;
+    }
+    return tryParseLocalDate(trimmed);
+  }
+
+  private static java.time.Instant tryParseInstant(String trimmed) {
+    try {
+      return java.time.Instant.parse(trimmed);
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static java.time.Instant tryParseOffsetDateTime(String trimmed) {
+    try {
+      return java.time.OffsetDateTime.parse(trimmed).toInstant();
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static java.time.Instant tryParseLocalDateTime(String trimmed) {
+    try {
+      return java.time.LocalDateTime.parse(trimmed)
+          .atZone(java.time.ZoneId.systemDefault())
+          .toInstant();
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static java.time.Instant tryParseLocalDate(String trimmed) {
+    try {
+      return java.time.LocalDate.parse(trimmed)
+          .atStartOfDay(java.time.ZoneId.systemDefault())
+          .toInstant();
+    } catch (RuntimeException ignored) {
+      return null;
+    }
   }
 
   private static BigDecimal toNumber(Object value) {

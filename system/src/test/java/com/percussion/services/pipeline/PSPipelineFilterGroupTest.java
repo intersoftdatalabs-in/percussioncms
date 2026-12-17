@@ -276,6 +276,73 @@ class PSPipelineFilterGroupTest {
     assertEquals("workflow", out.get(0).get("sku"));
   }
 
+  @Test
+  void filterRows_isNullAndIsNotNullOperators() throws Exception {
+    java.util.Map<String, Object> missing = new java.util.HashMap<>();
+    missing.put("sku", "SKU-1");
+    java.util.Map<String, Object> present = new java.util.HashMap<>();
+    present.put("sku", "SKU-2");
+    present.put("name", "Local Gadget");
+    List<java.util.Map<String, Object>> rows = List.of(missing, present);
+
+    List<java.util.Map<String, Object>> nullRows =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, predicate("name", "IS NULL", null)), rows, Map.of());
+    assertEquals(1, nullRows.size());
+    assertEquals("SKU-1", nullRows.get(0).get("sku"));
+
+    List<java.util.Map<String, Object>> notNullRows =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, predicate("name", "IS NOT NULL", null)), rows, Map.of());
+    assertEquals(1, notNullRows.size());
+    assertEquals("SKU-2", notNullRows.get(0).get("sku"));
+  }
+
+  @Test
+  void filterRows_columnRightOperandComparesRowColumns() throws Exception {
+    FilterGroupIr pred = predicate("qty", ">", "threshold", WhereClauseIr.KIND_COLUMN, null);
+    List<java.util.Map<String, Object>> rows =
+        List.of(
+            Map.of("sku", "SKU-1", "qty", 10, "threshold", 3),
+            Map.of("sku", "SKU-2", "qty", 1, "threshold", 3));
+    List<java.util.Map<String, Object>> out =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, pred), rows, PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("SKU-1", out.get(0).get("sku"));
+  }
+
+  @Test
+  void matches_temporalRowValuesCompareByInstant() throws Exception {
+    // Exercises the extracted toInstantFromTemporal / parseInstantString helpers (#8447) for the
+    // java.time and Timestamp row forms not covered by the sql.Date/sql.Time tests above.
+    FilterGroupIr pred = predicate("released", "=", "2026-01-15T10:30:00Z");
+    pred.setValueType(WhereClauseIr.TYPE_DATE);
+    List<java.util.Map<String, Object>> rows =
+        List.of(
+            Map.of(
+                "sku", "SKU-1",
+                "released", java.time.Instant.parse("2026-01-15T10:30:00Z")),
+            Map.of("sku", "SKU-2", "released", java.time.LocalDate.of(2026, 1, 15)));
+    List<java.util.Map<String, Object>> out =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, pred), rows, PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("SKU-1", out.get(0).get("sku"));
+
+    FilterGroupIr localPred = predicate("released", "=", "2026-01-15");
+    localPred.setValueType(WhereClauseIr.TYPE_DATE);
+    List<java.util.Map<String, Object>> localRows =
+        List.of(
+            Map.of("sku", "SKU-1", "released", java.time.LocalDateTime.parse("2026-01-15T00:00:00")),
+            Map.of("sku", "SKU-2", "released", java.sql.Timestamp.valueOf("2026-02-01 00:00:00")));
+    List<java.util.Map<String, Object>> localOut =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, localPred), localRows, PipelineExecuteRequest.empty());
+    assertEquals(1, localOut.size());
+    assertEquals("SKU-1", localOut.get(0).get("sku"));
+  }
+
   private static List<Map<String, Object>> fixtureRows() {
     return List.of(
         Map.of("sku", "SKU-1", "name", "Loopback Widget", "qty", 3),

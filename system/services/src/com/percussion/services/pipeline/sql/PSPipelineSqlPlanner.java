@@ -910,36 +910,13 @@ public final class PSPipelineSqlPlanner {
   private static PSPipelineSqlPlan planGeneratedSelect(
       PipelineResourceIr resource, PipelineExecuteRequest request) throws PSPipelineIrException {
     BackendTankStageIr tank = requireBackendTank(resource);
-    List<BackendTableRefIr> tables = tank.getTables();
-    if (tables == null || tables.isEmpty()) {
-      throw new PSPipelineIrException(
-          "Pipeline SQL planner requires at least one backend table. Resource: "
-              + resource.getName());
-    }
+    List<BackendTableRefIr> tables = requireBackendTables(tank, resource);
     List<BackendJoinIr> joins =
         tank.getJoins() != null ? tank.getJoins() : List.of();
-
-    // Multi-table without edges, or legacy joinCount without edges → reject.
-    if (tables.size() > 1 && joins.isEmpty()) {
-      throw new PSPipelineIrException(
-          JOIN_PRODUCT_LIMIT_MESSAGE + " Resource: " + resource.getName());
-    }
-    if (joins.isEmpty() && tank.getJoinCount() > 0) {
-      throw new PSPipelineIrException(
-          JOIN_PRODUCT_LIMIT_MESSAGE + " Resource: " + resource.getName());
-    }
-    // Single table with stray join edges is invalid.
-    if (tables.size() == 1 && !joins.isEmpty()) {
-      throw new PSPipelineIrException(
-          "Backend tank has join edges but only one table; remove joins or add tables. Resource: "
-              + resource.getName());
-    }
+    validateJoinShape(tables, joins, tank, resource.getName());
 
     List<ColumnMapping> mappings = columnMappings(resource);
-    if (mappings.isEmpty()) {
-      throw new PSPipelineIrException(
-          "QUERY resource has no COLUMN mappings to project: " + resource.getName());
-    }
+    requireColumnMappings(mappings, resource);
 
     SelectorStageIr selector =
         resource.getStages() != null ? resource.getStages().getSelector() : null;
@@ -950,6 +927,75 @@ public final class PSPipelineSqlPlanner {
     if (distinct) {
       sql.append("DISTINCT ");
     }
+    appendProjection(sql, mappings, multiTable);
+
+    FromClause from = appendFromClause(sql, tables, joins, multiTable, resource.getName());
+
+    List<Object> binds = new ArrayList<>();
+    Map<String, Object> params =
+        request.getParams() != null ? request.getParams() : Map.of();
+
+    boolean whereStarted =
+        appendSelectorWhere(
+            sql, binds, selector, mappings, params, request, resource.getName(), multiTable);
+    appendDeferredJoinEquals(sql, from.deferredJoinEquals, whereStarted);
+
+    return new PSPipelineSqlPlan(PSPipelineSqlPlan.Kind.QUERY, sql.toString(), binds, from.planLabel);
+  }
+
+  private static final class FromClause {
+    final String planLabel;
+    final List<QualifiedColumn> deferredJoinEquals;
+
+    FromClause(String planLabel, List<QualifiedColumn> deferredJoinEquals) {
+      this.planLabel = planLabel;
+      this.deferredJoinEquals = deferredJoinEquals;
+    }
+  }
+
+  private static List<BackendTableRefIr> requireBackendTables(
+      BackendTankStageIr tank, PipelineResourceIr resource) throws PSPipelineIrException {
+    List<BackendTableRefIr> tables = tank.getTables();
+    if (tables == null || tables.isEmpty()) {
+      throw new PSPipelineIrException(
+          "Pipeline SQL planner requires at least one backend table. Resource: "
+              + resource.getName());
+    }
+    return tables;
+  }
+
+  private static void validateJoinShape(
+      List<BackendTableRefIr> tables,
+      List<BackendJoinIr> joins,
+      BackendTankStageIr tank,
+      String resourceName)
+      throws PSPipelineIrException {
+    // Multi-table without edges, or legacy joinCount without edges → reject.
+    if (tables.size() > 1 && joins.isEmpty()) {
+      throw new PSPipelineIrException(JOIN_PRODUCT_LIMIT_MESSAGE + " Resource: " + resourceName);
+    }
+    if (joins.isEmpty() && tank.getJoinCount() > 0) {
+      throw new PSPipelineIrException(JOIN_PRODUCT_LIMIT_MESSAGE + " Resource: " + resourceName);
+    }
+    // Single table with stray join edges is invalid.
+    if (tables.size() == 1 && !joins.isEmpty()) {
+      throw new PSPipelineIrException(
+          "Backend tank has join edges but only one table; remove joins or add tables. Resource: "
+              + resourceName);
+    }
+  }
+
+  private static void requireColumnMappings(List<ColumnMapping> mappings, PipelineResourceIr resource)
+      throws PSPipelineIrException {
+    if (mappings.isEmpty()) {
+      throw new PSPipelineIrException(
+          "QUERY resource has no COLUMN mappings to project: " + resource.getName());
+    }
+  }
+
+  private static void appendProjection(
+      StringBuilder sql, List<ColumnMapping> mappings, boolean multiTable)
+      throws PSPipelineIrException {
     for (int i = 0; i < mappings.size(); i++) {
       ColumnMapping m = mappings.get(i);
       if (i > 0) {
@@ -957,40 +1003,50 @@ public final class PSPipelineSqlPlanner {
       }
       sql.append(columnSql(m, multiTable)).append(" AS ").append(quoteIdent(m.jsonField));
     }
+  }
 
-    String planLabel;
-    List<QualifiedColumn> deferredJoinEquals = List.of();
+  private static FromClause appendFromClause(
+      StringBuilder sql,
+      List<BackendTableRefIr> tables,
+      List<BackendJoinIr> joins,
+      boolean multiTable,
+      String resourceName)
+      throws PSPipelineIrException {
     if (!multiTable) {
       String table = tableName(tables.get(0));
       sql.append(" FROM ").append(quoteIdent(table));
-      planLabel = "generatedSelect:" + table;
-    } else {
-      deferredJoinEquals = appendMultiTableFrom(sql, tables, joins, resource.getName());
-      planLabel = "generatedSelect:join:" + tables.size() + "t/" + joins.size() + "j";
+      return new FromClause("generatedSelect:" + table, List.of());
     }
+    List<QualifiedColumn> deferredJoinEquals = appendMultiTableFrom(sql, tables, joins, resourceName);
+    String planLabel = "generatedSelect:join:" + tables.size() + "t/" + joins.size() + "j";
+    return new FromClause(planLabel, deferredJoinEquals);
+  }
 
-    List<Object> binds = new ArrayList<>();
-    Map<String, Object> params =
-        request.getParams() != null ? request.getParams() : Map.of();
-
+  private static boolean appendSelectorWhere(
+      StringBuilder sql,
+      List<Object> binds,
+      SelectorStageIr selector,
+      List<ColumnMapping> mappings,
+      Map<String, Object> params,
+      PipelineExecuteRequest request,
+      String resourceName,
+      boolean multiTable)
+      throws PSPipelineIrException {
     List<WhereClauseIr> irClauses =
         selector != null && selector.getWhereClauses() != null
             ? selector.getWhereClauses()
             : List.of();
-    boolean whereStarted = false;
     if (selector != null && PSPipelineFilterGroup.isPresent(selector.getFilterGroup())) {
-      whereStarted =
-          appendWhereFromFilterGroup(
-              sql, binds, selector.getFilterGroup(), request, resource.getName(), multiTable);
-    } else if (!irClauses.isEmpty()) {
-      whereStarted =
-          appendWhereFromIr(sql, binds, irClauses, request, resource.getName(), multiTable);
-    } else if (!params.isEmpty()) {
-      whereStarted = appendWhereFromRequestParams(sql, binds, mappings, params, multiTable);
+      return appendWhereFromFilterGroup(
+          sql, binds, selector.getFilterGroup(), request, resourceName, multiTable);
     }
-    appendDeferredJoinEquals(sql, deferredJoinEquals, whereStarted);
-
-    return new PSPipelineSqlPlan(PSPipelineSqlPlan.Kind.QUERY, sql.toString(), binds, planLabel);
+    if (!irClauses.isEmpty()) {
+      return appendWhereFromIr(sql, binds, irClauses, request, resourceName, multiTable);
+    }
+    if (!params.isEmpty()) {
+      return appendWhereFromRequestParams(sql, binds, mappings, params, multiTable);
+    }
+    return false;
   }
 
   /**
@@ -1381,64 +1437,27 @@ public final class PSPipelineSqlPlanner {
       String resourceName,
       boolean multiTable)
       throws PSPipelineIrException {
-    String opRaw = clause.getOperator();
-    if (opRaw == null || opRaw.isBlank()) {
-      throw new PSPipelineIrException(
-          "Where-clause IR missing operator on resource: " + resourceName);
-    }
-    String op = normalizeOperator(opRaw);
-
-    if (!WhereClauseIr.KIND_COLUMN.equals(clause.getLeftKind())) {
-      throw new PSPipelineIrException(
-          "Where-clause IR left side must be COLUMN (got "
-              + clause.getLeftKind()
-              + ") on resource: "
-              + resourceName
-              + " — use nativeStatement for non-column predicates");
-    }
+    String op = requireClauseOperator(clause, resourceName);
+    requireLeftColumn(clause, resourceName);
     String leftSql =
         backendColumnSql(clause.getLeft() != null ? clause.getLeft() : "", multiTable);
-
-    String bool =
-        clause.getBooleanOp() != null && !clause.getBooleanOp().isBlank()
-            ? clause.getBooleanOp().trim().toUpperCase(Locale.ROOT)
-            : WhereClauseIr.BOOL_AND;
-    if (!WhereClauseIr.BOOL_AND.equals(bool) && !WhereClauseIr.BOOL_OR.equals(bool)) {
-      throw new PSPipelineIrException(
-          "Where-clause IR booleanOp must be AND or OR (got " + bool + "): " + resourceName);
-    }
+    String bool = normalizedBooleanOp(clause, resourceName);
 
     if (UNARY_OPS.contains(op)) {
       return new PredicateFrag(leftSql + " " + op, List.of(), bool);
     }
 
     boolean collectionOp = PSPipelineValueCoercion.isCollectionOperator(op);
-    if (!collectionOp && !BINARY_OPS.contains(op)) {
-      throw new PSPipelineIrException(
-          "Where-clause IR operator not supported by generated planner: "
-              + opRaw
-              + " on resource: "
-              + resourceName
-              + " (supported: =, <>, !=, <, <=, >, >=, LIKE, NOT LIKE, IN, NOT IN, IS NULL,"
-              + " IS NOT NULL)");
-    }
+    requireSupportedOperator(clause.getOperator(), collectionOp, resourceName);
 
     // SQL uses <> for inequality
     String sqlOp = "!=".equals(op) ? "<>" : op;
 
-    String rightKind =
-        clause.getRightKind() != null
-            ? clause.getRightKind().trim().toUpperCase(Locale.ROOT)
-            : WhereClauseIr.KIND_OTHER;
-    if (WhereClauseIr.KIND_COLUMN.equals(rightKind)) {
-      if (collectionOp) {
-        throw new PSPipelineIrException(
-            "Where-clause IR IN/NOT IN cannot use a COLUMN right side on resource: "
-                + resourceName);
-      }
-      String rightSql =
-          backendColumnSql(clause.getRight() != null ? clause.getRight() : "", multiTable);
-      return new PredicateFrag(leftSql + " " + sqlOp + " " + rightSql, List.of(), bool);
+    String rightKind = predicateRightKind(clause);
+    PredicateFrag columnFrag =
+        compileColumnRightPredicate(clause, rightKind, collectionOp, sqlOp, leftSql, bool, multiTable, resourceName);
+    if (columnFrag != null) {
+      return columnFrag;
     }
     if (WhereClauseIr.KIND_COLLECTION.equals(rightKind)
         && !collectionOp) {
@@ -1456,6 +1475,84 @@ public final class PSPipelineSqlPlanner {
             + ") on resource: "
             + resourceName
             + " — use nativeStatement for OTHER kinds");
+  }
+
+  private static String requireClauseOperator(WhereClauseIr clause, String resourceName)
+      throws PSPipelineIrException {
+    String opRaw = clause.getOperator();
+    if (opRaw == null || opRaw.isBlank()) {
+      throw new PSPipelineIrException(
+          "Where-clause IR missing operator on resource: " + resourceName);
+    }
+    return normalizeOperator(opRaw);
+  }
+
+  private static void requireLeftColumn(WhereClauseIr clause, String resourceName)
+      throws PSPipelineIrException {
+    if (!WhereClauseIr.KIND_COLUMN.equals(clause.getLeftKind())) {
+      throw new PSPipelineIrException(
+          "Where-clause IR left side must be COLUMN (got "
+              + clause.getLeftKind()
+              + ") on resource: "
+              + resourceName
+              + " — use nativeStatement for non-column predicates");
+    }
+  }
+
+  private static String normalizedBooleanOp(WhereClauseIr clause, String resourceName)
+      throws PSPipelineIrException {
+    String bool =
+        clause.getBooleanOp() != null && !clause.getBooleanOp().isBlank()
+            ? clause.getBooleanOp().trim().toUpperCase(Locale.ROOT)
+            : WhereClauseIr.BOOL_AND;
+    if (!WhereClauseIr.BOOL_AND.equals(bool) && !WhereClauseIr.BOOL_OR.equals(bool)) {
+      throw new PSPipelineIrException(
+          "Where-clause IR booleanOp must be AND or OR (got " + bool + "): " + resourceName);
+    }
+    return bool;
+  }
+
+  private static void requireSupportedOperator(
+      String opRaw, boolean collectionOp, String resourceName) throws PSPipelineIrException {
+    String normalized = normalizeOperator(opRaw);
+    if (!collectionOp && !BINARY_OPS.contains(normalized)) {
+      throw new PSPipelineIrException(
+          "Where-clause IR operator not supported by generated planner: "
+              + opRaw
+              + " on resource: "
+              + resourceName
+              + " (supported: =, <>, !=, <, <=, >, >=, LIKE, NOT LIKE, IN, NOT IN, IS NULL,"
+              + " IS NOT NULL)");
+    }
+  }
+
+  private static String predicateRightKind(WhereClauseIr clause) {
+    return clause.getRightKind() != null
+        ? clause.getRightKind().trim().toUpperCase(Locale.ROOT)
+        : WhereClauseIr.KIND_OTHER;
+  }
+
+  private static PredicateFrag compileColumnRightPredicate(
+      WhereClauseIr clause,
+      String rightKind,
+      boolean collectionOp,
+      String sqlOp,
+      String leftSql,
+      String bool,
+      boolean multiTable,
+      String resourceName)
+      throws PSPipelineIrException {
+    if (!WhereClauseIr.KIND_COLUMN.equals(rightKind)) {
+      return null;
+    }
+    if (collectionOp) {
+      throw new PSPipelineIrException(
+          "Where-clause IR IN/NOT IN cannot use a COLUMN right side on resource: "
+              + resourceName);
+    }
+    String rightSql =
+        backendColumnSql(clause.getRight() != null ? clause.getRight() : "", multiTable);
+    return new PredicateFrag(leftSql + " " + sqlOp + " " + rightSql, List.of(), bool);
   }
 
   /**
