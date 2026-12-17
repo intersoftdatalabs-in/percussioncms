@@ -3010,7 +3010,15 @@ export function PipelineDetailPanel({
       setFilterNotice(null);
       return false;
     }
-    const invalid = clientFilterGroupError(filterGroup);
+    let invalid: string | null;
+    try {
+      invalid = clientFilterGroupError(filterGroup);
+    } catch {
+      // Malformed editor state must surface as an error, never a silent no-op (#8424).
+      setFilterError(DEV_MSG.PIPE_FILTER_SAVE_ERROR);
+      setFilterNotice(null);
+      return false;
+    }
     if (invalid) {
       setFilterError(invalid);
       setFilterNotice(null);
@@ -3020,6 +3028,7 @@ export function PipelineDetailPanel({
     setFilterBusy(true);
     setFilterError(null);
     setFilterNotice(null);
+    let savedOk = false;
     try {
       const saved = await putFilterGroup(idOrName, resource, filterGroup);
       if (!mountedRef.current) return false;
@@ -3031,24 +3040,28 @@ export function PipelineDetailPanel({
           filterGroup: JSON.parse(JSON.stringify(saved)) as PipelineFilterGroup,
         };
       }
-      if (!options?.skipIrRefresh) {
-        try {
-          const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
-        } catch {
-          // persist succeeded; IR refresh is best-effort
-        }
-      }
-      return true;
+      savedOk = true;
     } catch (err: unknown) {
       handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setFilterError(lifecycleErrMsg(err, DEV_MSG.PIPE_FILTER_SAVE_ERROR));
       return false;
     } finally {
+      // Release the inflight guard as soon as the persist settles (#8424): the
+      // best-effort IR refresh below must never block a subsequent save in the
+      // same editor session if the refresh is slow or never settles.
       filterInflight.current = false;
       if (mountedRef.current) setFilterBusy(false);
     }
+    if (savedOk && !options?.skipIrRefresh) {
+      try {
+        const nextIr = await getPipelineIr(idOrName);
+        if (mountedRef.current) setIr(nextIr);
+      } catch {
+        // persist succeeded; IR refresh is best-effort
+      }
+    }
+    return savedOk;
   }
 
   function updateMapperRow(
@@ -3094,6 +3107,7 @@ export function PipelineDetailPanel({
     setMapperBusy(true);
     setMapperError(null);
     setMapperNotice(null);
+    let savedOk = false;
     try {
       const saved = await putMapper(idOrName, resource, {
         mappings: mapperRows.map((r) => {
@@ -3122,19 +3136,22 @@ export function PipelineDetailPanel({
           mapperAllowEmpty: saved.allowEmptyDocReturn === true,
         };
       }
-      if (!options?.skipIrRefresh) {
-        await refreshIrSilently();
-      }
-      return true;
+      savedOk = true;
     } catch (err: unknown) {
       handleStageLockConflict(err);
       if (!mountedRef.current) return false;
       setMapperError(lifecycleErrMsg(err, DEV_MSG.PIPE_MAPPER_SAVE_ERROR));
       return false;
     } finally {
+      // Release the inflight guard as soon as the persist settles (#8424 pattern):
+      // the best-effort IR refresh below must not block a subsequent save.
       mapperInflight.current = false;
       if (mountedRef.current) setMapperBusy(false);
     }
+    if (savedOk && !options?.skipIrRefresh) {
+      await refreshIrSilently();
+    }
+    return savedOk;
   }
 
   async function onSaveUpdater(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
