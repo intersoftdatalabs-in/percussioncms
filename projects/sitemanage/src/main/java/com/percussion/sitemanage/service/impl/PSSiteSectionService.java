@@ -318,6 +318,8 @@ public class PSSiteSectionService implements IPSSiteSectionService {
         folderHelper.getUniqueFolderName(
             req.getFolderPath(), EXTERNAL_SECTION_NAME_PREFIX + req.getLinkTitle());
     PSFolder folder = createFolder(esFolderName, req.getFolderPath(), null);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+    // same as #6257/#8113/#7615) — slash joins the CMS folder logical path, not an OS path.
     String createdFolderPath = req.getFolderPath() + "/" + folder.getName();
     PSLegacyGuid guid = new PSLegacyGuid(folder.getLocator());
     IPSGuid navonId =
@@ -376,6 +378,9 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     String pageName = req.getPageName();
     IPSGuid parentId = contentSrv.getIdByPath(parentPath);
     IPSGuid childId = contentSrv.getIdByPath(sourcePath);
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+    // same as #6257/#8113/#7615) — getIdByPath() takes a CMS repository logical path,
+    // where '/' is canonical on every platform, not an OS filesystem path.
     IPSGuid landingPageId = contentSrv.getIdByPath(sourcePath + "/" + req.getPageName());
 
     // Remove trailing slash if exists from sourcePath
@@ -388,6 +393,8 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     // Move the folder if needed
     if (!sourcePath.substring(0, sourcePath.lastIndexOf("/")).equalsIgnoreCase(parentPath)) {
       folderHelper.moveItem(parentPath, sourcePath, true);
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+      // same as #6257/#8113/#7615) — CMS repository logical path join, not an OS path.
       sourcePath = parentPath + "/" + folderName;
     }
 
@@ -403,6 +410,9 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     // If landing page name doesn't start with index or index. then change its name to index,
     // if page with name "index" exists then rename it as per our rename rules.
     if (!StringUtils.equals(pageName, filename)) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+      // same as #6257/#8113/#7615) — getIdByPath() takes a CMS repository logical path,
+      // where '/' is canonical on every platform, not an OS filesystem path.
       IPSGuid indexPageId = contentSrv.getIdByPath(sourcePath + "/" + filename);
       if (indexPageId != null) {
         PSPage indexPage = pageDao.find(indexPageId.toString());
@@ -535,6 +545,8 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     IPSSite site = siteMgr.findSite(siteName);
     if (site == null) {
       PSValidationErrorsBuilder builder = validateParameters("getBlogsForSingleSite");
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8445) — escaped double
+      // quote inside the validation error message, not a path separator.
       String msg = "cannot find site with name: \"" + siteName + "\"";
       builder.reject("siteName", msg).throwIfInvalid();
     }
@@ -1163,6 +1175,8 @@ public class PSSiteSectionService implements IPSSiteSectionService {
                   + type
                   + " \""
                   + summary.getName()
+                  // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8445) — escaped
+                  // double quote in the error message, not a path separator.
                   + "\", please open it to override.";
         }
 
@@ -2032,9 +2046,13 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     List<IPSGuid> ids = navSrv.findAncestorNavonIds(navonId);
     String displayPath = "";
     for (IPSGuid id : ids) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+      // same as #6257/#8113/#7615) — display title breadcrumb string, not an OS path.
       displayPath += "/" + navSrv.getNavTitle(id);
     }
 
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+    // same as #6257/#8113/#7615) — display title breadcrumb string, not an OS path.
     displayPath += "/" + navSrv.getNavTitle(navonId);
 
     return displayPath;
@@ -2714,6 +2732,8 @@ public class PSSiteSectionService implements IPSSiteSectionService {
             contentSrv.findItemPaths(folderHelper.getParentFolderId(sectionFolderId));
 
         // see if something exists with same name
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+        // same as #7615/#6257/#8113) — CMS repository logical path join, not an OS path.
         IPSGuid existingId = contentSrv.getIdByPath(itemPaths[0] + '/' + newFolderName);
         if (existingId != null) {
           e.reject(
@@ -2757,6 +2777,9 @@ public class PSSiteSectionService implements IPSSiteSectionService {
       PSSectionTypeEnum sectionType = req.getSectionType();
 
       IPSGuid existingId =
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+          // same as #7615/#6257/#8113) — getIdByPath() takes a CMS repository logical path,
+          // where '/' is canonical on every platform, not an OS filesystem path.
           contentSrv.getIdByPath(req.getFolderPath() + '/' + req.getPageUrlIdentifier());
       if (existingId != null) {
         e.reject(
@@ -2866,6 +2889,9 @@ public class PSSiteSectionService implements IPSSiteSectionService {
             "Cannot create a section from the folder with path \"{0}\" "
                 + "because a section with parent path \"{1}\" cannot be found.");
       }
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+      // same as #7615/#6257/#8113) — getIdByPath() takes a CMS repository logical path,
+      // where '/' is canonical on every platform, not an OS filesystem path.
       IPSGuid pageId = contentSrv.getIdByPath(sourcePath + "/" + req.getPageName());
       if (StringUtils.isNotBlank(req.getPageName()) && pageId == null) {
         e.reject(
