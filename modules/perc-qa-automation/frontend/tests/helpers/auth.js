@@ -18,6 +18,7 @@ const {
   loginRetryDelayMs,
   summarizeLoginFailure,
 } = require("./login-surface");
+const { pickSpanishLocaleTag } = require("./pick-locale-tag");
 
 const envPath = path.resolve(__dirname, "../../../.env");
 require("dotenv").config({ path: envPath });
@@ -491,6 +492,41 @@ async function listModernLoginLocales(page) {
 }
 
 /**
+ * Open the login page and pick a Spanish login locale tag.
+ *
+ * <p>Mirrors the resolve-then-login pattern of the locale specs
+ * (bug-1876 / profile-shell): navigate to {@code /Rhythmyx/login}, wait for
+ * a real login form, enumerate the modern LocaleSelect options (legacy
+ * native {@code select[name="j_locale"]} fallback), and pick Spanish by
+ * {@link pickSpanishLocaleTag} preference (es-es / es / es-mx, then any
+ * {@code es*} tag). The caller passes the returned tag to
+ * {@code loginAsAdmin(page, { locale })}; this helper only resolves the
+ * tag, it does not submit the form (#8428 — bug-2094 spec expects this
+ * export).</p>
+ *
+ * @param {import("@playwright/test").Page} page
+ * @returns {Promise<string|null>} Spanish j_locale tag, or null when the
+ *   install exposes no Spanish login locale
+ */
+async function pickSpanishLoginLocale(page) {
+  await page.goto(`${PERCUSSION_URL}/Rhythmyx/login`);
+  await page.waitForLoadState("domcontentloaded");
+  await waitForLoginSurface(page);
+
+  let available = await listModernLoginLocales(page);
+  if (!available || available.length === 0) {
+    // Legacy select fallback (native j_locale <select> on the JSP form).
+    const native = page.locator('select[name="j_locale"]');
+    if ((await native.count()) > 0) {
+      available = await page
+        .locator('select[name="j_locale"] option')
+        .evaluateAll((opts) => opts.map((o) => o.value).filter(Boolean));
+    }
+  }
+  return pickSpanishLocaleTag(available);
+}
+
+/**
  * Snapshot visible login / authenticated chrome. Hidden perc-login-root is
  * recorded but is never treated as the login UI (#3492).
  *
@@ -922,6 +958,7 @@ module.exports = {
   isOffLoginPath,
   selectModernLoginLocale,
   listModernLoginLocales,
+  pickSpanishLoginLocale,
   basicAuthHeaders,
   adminBasicAuthHeaders,
   // Re-export pure helpers for specs / tests that want the same precedence.

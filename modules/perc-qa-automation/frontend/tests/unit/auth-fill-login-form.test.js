@@ -47,6 +47,7 @@ let fillLegacyLoginForm;
 let ensureLoginFormReady;
 let selectModernLoginLocale;
 let listModernLoginLocales;
+let pickSpanishLoginLocale;
 
 // Dummy credential for the fake-page fill router tests below: never a real
 // secret, never sent anywhere (the page double only records calls).
@@ -61,6 +62,7 @@ before(() => {
     ensureLoginFormReady,
     selectModernLoginLocale,
     listModernLoginLocales,
+    pickSpanishLoginLocale,
   } = require("../helpers/auth"));
 });
 
@@ -166,7 +168,9 @@ function makePage({
     waitForFunction: async () => {},
     waitForLoadState: async () => {},
     waitForResponse: async () => null,
-    goto: async () => {},
+    goto: async (url) => {
+      page.calls.push(["goto", url]);
+    },
   };
   return page;
 }
@@ -376,5 +380,43 @@ describe("selectModernLoginLocale / listModernLoginLocales (#5946)", () => {
       !page.calls.some(([op]) => op === "keyboard.press"),
       "no Escape press without a listbox trigger",
     );
+  });
+});
+
+describe("pickSpanishLoginLocale (#8428)", () => {
+  it("navigates to login and prefers es-es from the modern LocaleSelect", async () => {
+    const page = makePage({
+      visible: { '[data-testid="perc-login-form"]': true },
+      counts: { '[data-testid="perc-login-locale"]': 1 },
+      evalTags: ["en-us", "es", "es-mx", "es-es"],
+    });
+    const locale = await pickSpanishLoginLocale(page);
+    assert.equal(locale, "es-es");
+    assert.ok(
+      page.calls.some(
+        ([op, url]) => op === "goto" && String(url).endsWith("/Rhythmyx/login"),
+      ),
+      `expected goto /Rhythmyx/login, saw ${JSON.stringify(page.calls)}`,
+    );
+  });
+
+  it("falls back to the legacy native j_locale select options", async () => {
+    const page = makePage({
+      visible: { 'input[name="j_username"]': true },
+      counts: { 'select[name="j_locale"]': 1 },
+      evalTags: ["en-us", "es-mx"],
+    });
+    const locale = await pickSpanishLoginLocale(page);
+    assert.equal(locale, "es-mx");
+  });
+
+  it("returns null when the install exposes no Spanish locale", async () => {
+    const page = makePage({
+      visible: { '[data-testid="perc-login-form"]': true },
+      counts: { '[data-testid="perc-login-locale"]': 1 },
+      evalTags: ["en-us", "de-de"],
+    });
+    const locale = await pickSpanishLoginLocale(page);
+    assert.equal(locale, null);
   });
 });
