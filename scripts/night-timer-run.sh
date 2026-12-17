@@ -18,7 +18,7 @@ LOCK_FILE="${LOCK_FILE:-${REPO_ROOT}/tmp/night-issue-prs.lock}"
 MAX_ISSUES="${MAX_ISSUES:-5}"
 MAX_PARALLEL_WORK="${MAX_PARALLEL_WORK:-1}"
 # Optional model override; leave empty by default so agent frontmatter routes
-# non-editing phases to Iceman Contributor (with Beam Contributor fallback) and
+# non-editing phases to Muse Ember 1.1 (with Beam Contributor fallback) and
 # fixing/Work seats alternating Muse Ember / DeepSeek (A/B split). Override with
 # MODEL="<provider>/<model>#<variant>" (format of `opencode run --model`).
 MODEL="${MODEL:-}"
