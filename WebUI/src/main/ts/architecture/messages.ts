@@ -267,9 +267,75 @@ const KEYS = {
     "perc.ui.architecture.modern@That section cannot be the new parent. Choose a regular section that is not the section you are moving or one of its children.",
   MOVE_ROOT_BLOCKED:
     "perc.ui.architecture.modern@The site root section cannot be moved.",
-  // Blog support note
+  // Blog section authoring (#8396)
   BLOG_NOTE:
-    "perc.ui.architecture.modern@Blog sections appear in the tree; full blog authoring remains outside this editor.",
+    "perc.ui.architecture.modern@Blog sections are first-class here: create one with a blog index and post template, edit its properties, and list or create posts.",
+  ACTION_CREATE_BLOG: "perc.ui.architecture.modern@Create blog section",
+  ACTION_BLOG_POSTS: "perc.ui.architecture.modern@Blog posts",
+  CREATE_BLOG_DIALOG_TITLE: "perc.ui.architecture.modern@Create blog section",
+  CREATE_BLOG_HINT:
+    "perc.ui.architecture.modern@Choose a blog index template (contains the Blog List widget) and a blog post template (contains the Blog Post widget).",
+  CREATE_BLOG_INDEX_LABEL: "perc.ui.architecture.modern@Blog index template",
+  CREATE_BLOG_POST_TEMPLATE_LABEL:
+    "perc.ui.architecture.modern@Blog post template",
+  CREATE_BLOG_TEMPLATES_LOADING:
+    "perc.ui.architecture.modern@Loading blog templates…",
+  CREATE_BLOG_NO_INDEX:
+    "perc.ui.architecture.modern@No blog index templates are eligible on this site.",
+  CREATE_BLOG_NO_POST:
+    "perc.ui.architecture.modern@No blog post templates are eligible on this site.",
+  CREATE_BLOG_NO_TEMPLATES:
+    "perc.ui.architecture.modern@Create blog index and blog post base templates in Design before creating a blog section.",
+  CREATE_BLOG_OPEN_DESIGN:
+    "perc.ui.architecture.modern@Open Design blog base templates",
+  VALIDATION_BLOG_INDEX_REQUIRED:
+    "perc.ui.architecture.modern@Choose a blog index template.",
+  VALIDATION_BLOG_POST_TEMPLATE_REQUIRED:
+    "perc.ui.architecture.modern@Choose a blog post template.",
+  VALIDATION_BLOG_DESCRIPTION_TOO_LONG:
+    "perc.ui.architecture.modern@Description is too long (max 4000 characters)",
+  BLOG_PROPERTIES_DIALOG_TITLE:
+    "perc.ui.architecture.modern@Blog section properties",
+  BLOG_PROPERTIES_HINT:
+    "perc.ui.architecture.modern@Edit the blog title, description, and blog post template binding. The landing page path is shown for reference.",
+  BLOG_PROPERTIES_DESCRIPTION_LABEL:
+    "perc.ui.architecture.modern@Description",
+  BLOG_PROPERTIES_POST_TEMPLATE_LABEL:
+    "perc.ui.architecture.modern@Blog post template",
+  BLOG_PROPERTIES_PATH_LABEL:
+    "perc.ui.architecture.modern@Landing page path",
+  BLOG_PROPERTIES_LOADING:
+    "perc.ui.architecture.modern@Loading blog properties…",
+  BLOG_PROPERTIES_LOAD_ERROR:
+    "perc.ui.architecture.modern@Could not load blog properties.",
+  BLOG_PROPERTIES_TEMPLATES_LOADING:
+    "perc.ui.architecture.modern@Loading blog post templates…",
+  BLOG_PROPERTIES_TEMPLATES_EMPTY:
+    "perc.ui.architecture.modern@No eligible blog post templates are available for this site.",
+  BLOG_POSTS_DIALOG_TITLE: "perc.ui.architecture.modern@Blog posts",
+  BLOG_POSTS_HINT:
+    "perc.ui.architecture.modern@Posts in this blog section. Create a new post with the bound blog post template.",
+  BLOG_POSTS_LOADING: "perc.ui.architecture.modern@Loading blog posts…",
+  BLOG_POSTS_LOAD_ERROR:
+    "perc.ui.architecture.modern@Could not load blog posts.",
+  BLOG_POSTS_EMPTY: "perc.ui.architecture.modern@No posts in this blog yet.",
+  BLOG_POSTS_CLOSE: "perc.ui.architecture.modern@Close",
+  BLOG_POST_TITLE_LABEL: "perc.ui.architecture.modern@Post title",
+  BLOG_POST_FILE_LABEL: "perc.ui.architecture.modern@File name",
+  BLOG_POST_CREATE_SUBMIT: "perc.ui.architecture.modern@Create post",
+  BLOG_POST_CREATE_BUSY: "perc.ui.architecture.modern@Creating post…",
+  BLOG_POST_CREATE_ERROR:
+    "perc.ui.architecture.modern@Could not create the blog post.",
+  BLOG_POST_CREATED: "perc.ui.architecture.modern@Created post {0}.",
+  BLOG_POST_OPEN_EDITOR_FAILED:
+    "perc.ui.architecture.modern@The post was created, but the editor could not be opened.",
+  BLOG_POSTS_NEW_POST_LABEL: "perc.ui.architecture.modern@New blog post",
+  VALIDATION_BLOG_POST_FILE_REQUIRED:
+    "perc.ui.architecture.modern@File name is required",
+  VALIDATION_BLOG_POST_FILE_TOO_LONG:
+    "perc.ui.architecture.modern@File name is too long (max 255 characters)",
+  VALIDATION_BLOG_POST_FILE_PATH:
+    "perc.ui.architecture.modern@File name must be a file name, not a path",
   // a11y / type badges / validation (#3098)
   SECURE_BADGE: "perc.ui.architecture.modern@Secure",
   SECURE_TITLE: "perc.ui.architecture.modern@Requires login",
@@ -479,6 +545,66 @@ export const ARCH_MSG: { readonly [K in ArchitectureMsgKey]: string } = {
   MOVE_INVALID_TARGET: message(KEYS.MOVE_INVALID_TARGET),
   MOVE_ROOT_BLOCKED: message(KEYS.MOVE_ROOT_BLOCKED),
   BLOG_NOTE: message(KEYS.BLOG_NOTE),
+  ACTION_CREATE_BLOG: message(KEYS.ACTION_CREATE_BLOG),
+  ACTION_BLOG_POSTS: message(KEYS.ACTION_BLOG_POSTS),
+  CREATE_BLOG_DIALOG_TITLE: message(KEYS.CREATE_BLOG_DIALOG_TITLE),
+  CREATE_BLOG_HINT: message(KEYS.CREATE_BLOG_HINT),
+  CREATE_BLOG_INDEX_LABEL: message(KEYS.CREATE_BLOG_INDEX_LABEL),
+  CREATE_BLOG_POST_TEMPLATE_LABEL: message(
+    KEYS.CREATE_BLOG_POST_TEMPLATE_LABEL,
+  ),
+  CREATE_BLOG_TEMPLATES_LOADING: message(KEYS.CREATE_BLOG_TEMPLATES_LOADING),
+  CREATE_BLOG_NO_INDEX: message(KEYS.CREATE_BLOG_NO_INDEX),
+  CREATE_BLOG_NO_POST: message(KEYS.CREATE_BLOG_NO_POST),
+  CREATE_BLOG_NO_TEMPLATES: message(KEYS.CREATE_BLOG_NO_TEMPLATES),
+  CREATE_BLOG_OPEN_DESIGN: message(KEYS.CREATE_BLOG_OPEN_DESIGN),
+  VALIDATION_BLOG_INDEX_REQUIRED: message(
+    KEYS.VALIDATION_BLOG_INDEX_REQUIRED,
+  ),
+  VALIDATION_BLOG_POST_TEMPLATE_REQUIRED: message(
+    KEYS.VALIDATION_BLOG_POST_TEMPLATE_REQUIRED,
+  ),
+  VALIDATION_BLOG_DESCRIPTION_TOO_LONG: message(
+    KEYS.VALIDATION_BLOG_DESCRIPTION_TOO_LONG,
+  ),
+  BLOG_PROPERTIES_DIALOG_TITLE: message(KEYS.BLOG_PROPERTIES_DIALOG_TITLE),
+  BLOG_PROPERTIES_HINT: message(KEYS.BLOG_PROPERTIES_HINT),
+  BLOG_PROPERTIES_DESCRIPTION_LABEL: message(
+    KEYS.BLOG_PROPERTIES_DESCRIPTION_LABEL,
+  ),
+  BLOG_PROPERTIES_POST_TEMPLATE_LABEL: message(
+    KEYS.BLOG_PROPERTIES_POST_TEMPLATE_LABEL,
+  ),
+  BLOG_PROPERTIES_PATH_LABEL: message(KEYS.BLOG_PROPERTIES_PATH_LABEL),
+  BLOG_PROPERTIES_LOADING: message(KEYS.BLOG_PROPERTIES_LOADING),
+  BLOG_PROPERTIES_LOAD_ERROR: message(KEYS.BLOG_PROPERTIES_LOAD_ERROR),
+  BLOG_PROPERTIES_TEMPLATES_LOADING: message(
+    KEYS.BLOG_PROPERTIES_TEMPLATES_LOADING,
+  ),
+  BLOG_PROPERTIES_TEMPLATES_EMPTY: message(
+    KEYS.BLOG_PROPERTIES_TEMPLATES_EMPTY,
+  ),
+  BLOG_POSTS_DIALOG_TITLE: message(KEYS.BLOG_POSTS_DIALOG_TITLE),
+  BLOG_POSTS_HINT: message(KEYS.BLOG_POSTS_HINT),
+  BLOG_POSTS_LOADING: message(KEYS.BLOG_POSTS_LOADING),
+  BLOG_POSTS_LOAD_ERROR: message(KEYS.BLOG_POSTS_LOAD_ERROR),
+  BLOG_POSTS_EMPTY: message(KEYS.BLOG_POSTS_EMPTY),
+  BLOG_POSTS_CLOSE: message(KEYS.BLOG_POSTS_CLOSE),
+  BLOG_POST_TITLE_LABEL: message(KEYS.BLOG_POST_TITLE_LABEL),
+  BLOG_POST_FILE_LABEL: message(KEYS.BLOG_POST_FILE_LABEL),
+  BLOG_POST_CREATE_SUBMIT: message(KEYS.BLOG_POST_CREATE_SUBMIT),
+  BLOG_POST_CREATE_BUSY: message(KEYS.BLOG_POST_CREATE_BUSY),
+  BLOG_POST_CREATE_ERROR: message(KEYS.BLOG_POST_CREATE_ERROR),
+  BLOG_POST_CREATED: message(KEYS.BLOG_POST_CREATED),
+  BLOG_POST_OPEN_EDITOR_FAILED: message(KEYS.BLOG_POST_OPEN_EDITOR_FAILED),
+  BLOG_POSTS_NEW_POST_LABEL: message(KEYS.BLOG_POSTS_NEW_POST_LABEL),
+  VALIDATION_BLOG_POST_FILE_REQUIRED: message(
+    KEYS.VALIDATION_BLOG_POST_FILE_REQUIRED,
+  ),
+  VALIDATION_BLOG_POST_FILE_TOO_LONG: message(
+    KEYS.VALIDATION_BLOG_POST_FILE_TOO_LONG,
+  ),
+  VALIDATION_BLOG_POST_FILE_PATH: message(KEYS.VALIDATION_BLOG_POST_FILE_PATH),
   SECURE_BADGE: message(KEYS.SECURE_BADGE),
   SECURE_TITLE: message(KEYS.SECURE_TITLE),
   TYPE_SECTION_LINK: message(KEYS.TYPE_SECTION_LINK),

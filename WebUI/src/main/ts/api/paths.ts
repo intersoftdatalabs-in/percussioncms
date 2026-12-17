@@ -219,6 +219,20 @@ export const PATHS = {
     return `${SERVICES_ROOT}/sitemanage/section/allBlogs`;
   },
   /**
+   * Blog posts for one blog section (#8396). Append {@code /{blogId}} —
+   * {@code PSSiteSectionRestService#getBlogPosts}.
+   */
+  get SECTION_BLOG_POSTS() {
+    return `${SERVICES_ROOT}/sitemanage/section/blogPosts`;
+  },
+  /**
+   * Update blog section properties (#8396). POST body root
+   * {@code SiteBlogProperties} ({@code PSSiteSectionRestService#updateBlog}).
+   */
+  get SECTION_UPDATE_BLOG() {
+    return `${SERVICES_ROOT}/sitemanage/section/updateBlog`;
+  },
+  /**
    * Create site section base (BlogsWidget and peers).
    * Prefer {@link SECTION_CREATE_SECTION} ({@code /section/create}) for Architecture.
    */

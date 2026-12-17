@@ -27,6 +27,7 @@ import { captureDialogOpener } from "./useDialogEscape";
 export interface StructureActionBarProps {
   busy: boolean;
   canCreate: boolean;
+  canCreateBlog: boolean;
   canCreateFromFolder: boolean;
   canConvertToFolder: boolean;
   canCreateSectionLink: boolean;
@@ -35,12 +36,14 @@ export interface StructureActionBarProps {
   canEditLink: boolean;
   canRename: boolean;
   canProperties: boolean;
+  canBlogPosts: boolean;
   canFolderAcl: boolean;
   canMove: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   canDelete: boolean;
   onCreate: () => void;
+  onCreateBlog: () => void;
   onCreateFromFolder: () => void;
   onConvertToFolder: () => void;
   onCreateSectionLink: () => void;
@@ -49,6 +52,7 @@ export interface StructureActionBarProps {
   onEditLink: () => void;
   onRename: () => void;
   onProperties: () => void;
+  onBlogPosts: () => void;
   onFolderAcl: () => void;
   onMove: () => void;
   onMoveUp: () => void;
@@ -76,9 +80,15 @@ function buttonStyle(enabled: boolean): React.CSSProperties {
   };
 }
 
+/** A toolbar action is enabled only when permitted and no mutation is busy. */
+function enabled(allowed: boolean, busy: boolean): boolean {
+  return allowed && !busy;
+}
+
 export function StructureActionBar({
   busy,
   canCreate,
+  canCreateBlog,
   canCreateFromFolder,
   canConvertToFolder,
   canCreateSectionLink,
@@ -87,12 +97,14 @@ export function StructureActionBar({
   canEditLink,
   canRename,
   canProperties,
+  canBlogPosts,
   canFolderAcl,
   canMove,
   canMoveUp,
   canMoveDown,
   canDelete,
   onCreate,
+  onCreateBlog,
   onCreateFromFolder,
   onConvertToFolder,
   onCreateSectionLink,
@@ -101,26 +113,29 @@ export function StructureActionBar({
   onEditLink,
   onRename,
   onProperties,
+  onBlogPosts,
   onFolderAcl,
   onMove,
   onMoveUp,
   onMoveDown,
   onDelete,
 }: StructureActionBarProps): React.ReactElement {
-  const createEnabled = canCreate && !busy;
-  const createFromFolderEnabled = canCreateFromFolder && !busy;
-  const convertEnabled = canConvertToFolder && !busy;
-  const sectionLinkEnabled = canCreateSectionLink && !busy;
-  const externalLinkEnabled = canCreateExternalLink && !busy;
-  const landingEnabled = canLanding && !busy;
-  const editLinkEnabled = canEditLink && !busy;
-  const renameEnabled = canRename && !busy;
-  const propertiesEnabled = canProperties && !busy;
-  const folderAclEnabled = canFolderAcl && !busy;
-  const moveEnabled = canMove && !busy;
-  const upEnabled = canMoveUp && !busy;
-  const downEnabled = canMoveDown && !busy;
-  const deleteEnabled = canDelete && !busy;
+  const createEnabled = enabled(canCreate, busy);
+  const createBlogEnabled = enabled(canCreateBlog, busy);
+  const createFromFolderEnabled = enabled(canCreateFromFolder, busy);
+  const convertEnabled = enabled(canConvertToFolder, busy);
+  const sectionLinkEnabled = enabled(canCreateSectionLink, busy);
+  const externalLinkEnabled = enabled(canCreateExternalLink, busy);
+  const landingEnabled = enabled(canLanding, busy);
+  const editLinkEnabled = enabled(canEditLink, busy);
+  const renameEnabled = enabled(canRename, busy);
+  const propertiesEnabled = enabled(canProperties, busy);
+  const blogPostsEnabled = enabled(canBlogPosts, busy);
+  const folderAclEnabled = enabled(canFolderAcl, busy);
+  const moveEnabled = enabled(canMove, busy);
+  const upEnabled = enabled(canMoveUp, busy);
+  const downEnabled = enabled(canMoveDown, busy);
+  const deleteEnabled = enabled(canDelete, busy);
 
   return (
     <div
@@ -140,6 +155,18 @@ export function StructureActionBar({
         style={buttonStyle(createEnabled)}
       >
         {ARCH_MSG.ACTION_CREATE}
+      </button>
+      <button
+        type="button"
+        data-testid="architecture-action-create-blog"
+        disabled={!createBlogEnabled}
+        onClick={(e) => {
+          captureDialogOpener(e.currentTarget);
+          onCreateBlog();
+        }}
+        style={buttonStyle(createBlogEnabled)}
+      >
+        {ARCH_MSG.ACTION_CREATE_BLOG}
       </button>
       <button
         type="button"
@@ -224,6 +251,18 @@ export function StructureActionBar({
         style={buttonStyle(propertiesEnabled)}
       >
         {ARCH_MSG.ACTION_PROPERTIES}
+      </button>
+      <button
+        type="button"
+        data-testid="architecture-action-blog-posts"
+        disabled={!blogPostsEnabled}
+        onClick={(e) => {
+          captureDialogOpener(e.currentTarget);
+          onBlogPosts();
+        }}
+        style={buttonStyle(blogPostsEnabled)}
+      >
+        {ARCH_MSG.ACTION_BLOG_POSTS}
       </button>
       <button
         type="button"

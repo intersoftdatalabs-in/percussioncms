@@ -161,9 +161,12 @@ describe("landingPageDrop (#3660)", () => {
       ok: false,
       reason: "invalidTarget",
     });
+    // Blogs are first-class landing-page hosts (#8396).
     expect(mapLandingPageDrop(dt, node("b1", "blog"))).toEqual({
-      ok: false,
-      reason: "invalidTarget",
+      ok: true,
+      sectionId: "b1",
+      pageId: "p1",
+      pageLabel: "P",
     });
     expect(mapLandingPageDrop(dt, null)).toEqual({
       ok: false,

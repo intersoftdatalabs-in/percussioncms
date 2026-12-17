@@ -3,22 +3,25 @@
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
- * you may obtain a copy of the License at
+ * You may obtain a copy of the License at
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 
 /**
- * Architecture blog-navon disposition (#3351 / parent #3092).
+ * Architecture first-class blog-navon disposition (#8396, supersedes the
+ * read-only #3351 disposition).
  *
- * Signed support: Navigation is read-only for blog type (badge + note).
- * Create/edit blogs stay on the Home Blogs gadget / Home → Create.
+ * Blog navons carry the Blog badge and support Create blog section, Blog
+ * section properties, Landing page, Blog posts, Delete/Move, and child
+ * creation. Rename, Folder ACL, and Convert to folder stay regular-only.
  *
  * Surface-filtered only:
  *   npm run test:surface -- --path tests/architecture-nav-blog-disposition.spec.js
@@ -38,13 +41,13 @@ function architectureUrl(extra = {}) {
   return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?${q.toString()}`;
 }
 
-test.describe("Architecture blog navon disposition (#3351)", () => {
+test.describe("Architecture blog navon disposition (#8396)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
     await loginAsAdmin(page);
   });
 
-  test("signed blog note and no Navigation blog editor @smoke @ui", async ({
+  test("first-class blog note, create-blog action, and blog action matrix @smoke @ui", async ({
     page,
   }) => {
     const consoleErrors = [];
@@ -85,31 +88,41 @@ test.describe("Architecture blog navon disposition (#3351)", () => {
     if (await treePanel.isVisible().catch(() => false)) {
       await expect(page.getByTestId("architecture-blog-note")).toBeVisible();
       await expect(page.getByTestId("architecture-blog-note")).toContainText(
-        /blog/i,
+        /first-class/i,
+      );
+      await expect(page.getByTestId("architecture-blog-note")).not.toContainText(
+        /remains outside this editor/i,
       );
       await expect(
         page.getByTestId("architecture-action-create-blog"),
-      ).toHaveCount(0);
+      ).toBeVisible();
 
       const blogItem = page.locator('[data-section-type="blog"]').first();
       if (await blogItem.isVisible().catch(() => false)) {
         await blogItem.click();
         await expect(
-          page.locator('[data-testid^="nav-tree-badge-"]').filter({
-            hasText: /blog/i,
-          }),
+          page
+            .locator('[data-testid^="nav-tree-badge-"]')
+            .filter({ hasText: /blog/i })
+            .first(),
         ).toBeVisible();
         await expect(
           page.getByTestId("architecture-action-landing"),
-        ).toBeDisabled();
+        ).toBeEnabled();
         await expect(
           page.getByTestId("architecture-action-properties"),
-        ).toBeDisabled();
+        ).toBeEnabled();
+        await expect(
+          page.getByTestId("architecture-action-blog-posts"),
+        ).toBeEnabled();
         await expect(
           page.getByTestId("architecture-action-folder-acl"),
         ).toBeDisabled();
         await expect(
           page.getByTestId("architecture-action-rename"),
+        ).toBeDisabled();
+        await expect(
+          page.getByTestId("architecture-action-convert-to-folder"),
         ).toBeDisabled();
       }
     }

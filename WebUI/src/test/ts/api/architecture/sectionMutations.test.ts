@@ -17,11 +17,17 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  applyBlogPropertiesForm,
   applySectionPropertiesForm,
   applyTitleToProperties,
   buildCreateSectionFromFolderBody,
   buildCreateSiteSectionBody,
+  buildUpdateBlogPropertiesBody,
+  mapCreateBlogSectionDialogToFields,
   mapCreateSectionDialogToFields,
+  validateBlogPostForm,
+  validateBlogPropertiesForm,
+  validateCreateBlogSectionForm,
   validateCreateSectionForm,
   buildMoveSiteSectionBody,
   buildReparentMove,
@@ -37,6 +43,7 @@ import {
   canRenameNavNode,
   canEditSectionProperties,
   canReplaceLandingPage,
+  isBlogNode,
   isBlogSectionType,
   BLOG_NAVON_NAVIGATION_SUPPORT,
   findNavNodeById,
@@ -161,21 +168,132 @@ describe("sectionMutations (#3096)", () => {
     );
   });
 
-  it("signs blog navons as read-only in Navigation (#3351)", () => {
-    expect(BLOG_NAVON_NAVIGATION_SUPPORT).toBe("read-only");
+  it("supports first-class blog navons in Navigation (#8396)", () => {
+    expect(BLOG_NAVON_NAVIGATION_SUPPORT).toBe("authoring");
     const withBlog: NavTreeNode = node("root", "Home", [
       node("blog1", "News", [], { sectionType: "blog" }),
     ]);
     const blog = findNavNodeById(withBlog, "blog1");
     expect(isBlogSectionType(blog?.sectionType)).toBe(true);
+    expect(isBlogNode(blog ?? null)).toBe(true);
+    expect(isBlogNode(findNavNodeById(withBlog, "root"))).toBe(false);
+    // Blogs created before the navon type was persisted are identified by the
+    // site blog property list id.
+    const legacyBlog = node("legacy", "Legacy blog");
+    expect(isBlogNode(legacyBlog, new Set(["legacy"]))).toBe(true);
+    expect(isBlogNode(legacyBlog, new Set(["other"]))).toBe(false);
     expect(canCreateChildUnder(blog ?? null)).toBe(true);
     expect(canRenameNavNode(blog ?? null)).toBe(false);
     expect(canRenameNavNode(findNavNodeById(withBlog, "root"))).toBe(true);
-    expect(canEditSectionProperties(blog ?? null)).toBe(false);
-    expect(canReplaceLandingPage(blog ?? null)).toBe(false);
+    expect(canEditSectionProperties(blog ?? null)).toBe(true);
+    expect(canReplaceLandingPage(blog ?? null)).toBe(true);
     expect(canConvertSectionToFolder(withBlog, blog)).toBe(false);
     expect(canDeleteNavNode(withBlog, blog)).toBe(true);
     expect(canMoveNavNode(withBlog, blog)).toBe(true);
+  });
+
+  it("maps and validates create blog section dialog fields (#8396)", () => {
+    const fields = mapCreateBlogSectionDialogToFields(
+      {
+        title: " News ",
+        urlName: " news ",
+        pageName: " index.html ",
+        blogIndexTemplateId: " tpl-index ",
+        blogPostTemplateId: " tpl-post ",
+      },
+      "/Sites/Demo",
+    );
+    expect(fields).toEqual({
+      pageTitle: "News",
+      pageLinkTitle: "News",
+      pageName: "index.html",
+      pageUrlIdentifier: "news",
+      templateId: "tpl-index",
+      folderPath: "/Sites/Demo",
+      sectionType: "blog",
+      copyTemplates: true,
+      target: "_self",
+      blogPostTemplateId: "tpl-post",
+    });
+    const body = buildCreateSiteSectionBody(fields);
+    expect(body.CreateSiteSection.sectionType).toBe("blog");
+    expect(body.CreateSiteSection.blogPostTemplateId).toBe("tpl-post");
+    expect(body.CreateSiteSection.templateId).toBe("tpl-index");
+
+    const valid = {
+      title: "News",
+      urlName: "news",
+      pageName: "index.html",
+      blogIndexTemplateId: "tpl-index",
+      blogPostTemplateId: "tpl-post",
+    };
+    expect(validateCreateBlogSectionForm(valid)).toBeNull();
+    expect(
+      validateCreateBlogSectionForm({ ...valid, blogIndexTemplateId: "" }),
+    ).toMatch(/blog index template/i);
+    expect(
+      validateCreateBlogSectionForm({ ...valid, blogPostTemplateId: " " }),
+    ).toMatch(/blog post template/i);
+    expect(validateCreateBlogSectionForm({ ...valid, title: "" })).toMatch(
+      /title/i,
+    );
+  });
+
+  it("validates and builds blog properties update payload (#8396)", () => {
+    const props = {
+      id: "blog-1",
+      title: "Old",
+      description: "Old desc",
+      blogPostTemplateId: "tpl-old",
+    };
+    const form = {
+      title: " New ",
+      description: " New desc ",
+      blogPostTemplateId: " tpl-new ",
+    };
+    expect(validateBlogPropertiesForm(form)).toBeNull();
+    expect(
+      validateBlogPropertiesForm({ ...form, blogPostTemplateId: "" }),
+    ).toMatch(/blog post template/i);
+    expect(validateBlogPropertiesForm({ ...form, title: "" })).toMatch(
+      /title/i,
+    );
+    expect(
+      validateBlogPropertiesForm({
+        ...form,
+        description: "x".repeat(4001),
+      }),
+    ).toMatch(/too long/i);
+    const applied = applyBlogPropertiesForm(props, form);
+    expect(applied).toEqual({
+      ...props,
+      title: "New",
+      description: "New desc",
+      blogPostTemplateId: "tpl-new",
+    });
+    expect(buildUpdateBlogPropertiesBody(applied)).toEqual({
+      SiteBlogProperties: {
+        id: "blog-1",
+        title: "New",
+        description: "New desc",
+        blogPostTemplateId: "tpl-new",
+      },
+    });
+  });
+
+  it("validates the quick-create blog post form (#8396)", () => {
+    expect(
+      validateBlogPostForm({ title: "Post", fileName: "post.html" }),
+    ).toBeNull();
+    expect(validateBlogPostForm({ title: "", fileName: "post.html" })).toMatch(
+      /title/i,
+    );
+    expect(validateBlogPostForm({ title: "Post", fileName: " " })).toMatch(
+      /file name/i,
+    );
+    expect(
+      validateBlogPostForm({ title: "Post", fileName: "a/b.html" }),
+    ).toMatch(/file name/i);
   });
 
   it("validates create-from-folder fields and splits page paths (#3302)", () => {

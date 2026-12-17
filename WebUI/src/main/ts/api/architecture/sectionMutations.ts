@@ -26,6 +26,7 @@
 import { toRepositoryCmsPath } from "../../home/create/filenameUtils";
 import { message } from "../../i18n/message";
 import type {
+  BlogPropertiesWire,
   CreateExternalLinkFields,
   CreateSectionFromFolderFields,
   CreateSiteSectionFields,
@@ -127,16 +128,12 @@ export function isRootNavNode(
 }
 
 /**
- * Signed Navigation support for blog-typed navons (#3351).
- * This surface is <strong>read-only</strong> for blog type: badge + structure
- * parent / delete / move. It is not a blog editor.
- *
- * <p>Create or edit a blog section with the existing
- * {@code POST /sitemanage/section} API ({@code sectionType=blog}) from the
- * Home dashboard <strong>Blogs</strong> gadget. Write posts from Home →
- * Create. Do not invent a second blog authoring product here.</p>
+ * Blog navon authoring support in Navigation (#8396 — replaces the read-only
+ * #3351 disposition). First-class blog authoring covers create (blog index +
+ * post template pickers), blog section properties, landing page replacement,
+ * and blog post list / quick-create.
  */
-export const BLOG_NAVON_NAVIGATION_SUPPORT = "read-only" as const;
+export const BLOG_NAVON_NAVIGATION_SUPPORT = "authoring" as const;
 
 /**
  * Regular section (or blog) may host children; section/external links may not
@@ -149,8 +146,9 @@ export function canCreateChildUnder(node: NavTreeNode | null): boolean {
 }
 
 /**
- * Rename in Navigation applies to regular sections only.
- * Blogs, section links, and external links are not renamed here (#3351).
+ * Rename in Navigation applies to regular sections only. Blogs edit their
+ * title through the Blog section properties dialog (#8396); section links and
+ * external links use their link editors.
  */
 export function canRenameNavNode(node: NavTreeNode | null): boolean {
   if (!node) return false;
@@ -619,7 +617,7 @@ export function isExternalLinkType(
   return String(sectionType || "").toLowerCase() === "externallink";
 }
 
-/** Blog section type (structure-visible; full blog UX deferred). */
+/** Blog section type (first-class authoring in Navigation — #8396). */
 export function isBlogSectionType(
   sectionType: string | null | undefined,
 ): boolean {
@@ -627,18 +625,33 @@ export function isBlogSectionType(
 }
 
 /**
- * Regular section (including site root) may have its landing page replaced.
- * Section links / external links / blogs are not landing-page hosts in this slice.
+ * True when the nav tree node is a blog section: either the navon carries the
+ * {@code blog} type, or its id is present in the site's blog property list
+ * (blogs created before the blog navon type was persisted).
+ */
+export function isBlogNode(
+  node: NavTreeNode | null | undefined,
+  blogIds?: ReadonlySet<string> | null,
+): boolean {
+  if (!node) return false;
+  if (isBlogSectionType(node.sectionType)) return true;
+  return !!blogIds && blogIds.has(node.id);
+}
+
+/**
+ * Regular sections (including site root) and first-class blog sections may
+ * have their landing page replaced.
  */
 export function canReplaceLandingPage(node: NavTreeNode | null): boolean {
   if (!node) return false;
   const t = String(node.sectionType || "section").toLowerCase();
-  return t === "section";
+  return t === "section" || t === "blog";
 }
 
 /**
- * Regular section (including site root) may open the section-properties editor.
- * Section links, external links, and blogs use other editors.
+ * Regular sections (including site root) and blog sections may open the
+ * properties editor (blogs use the Blog section properties dialog).
+ * Section links and external links use their link editors.
  */
 export function canEditSectionProperties(node: NavTreeNode | null): boolean {
   return canReplaceLandingPage(node);
@@ -795,6 +808,148 @@ export function validateCreateSectionForm(
   if (!input.templateId.trim()) {
     return message(
       "perc.ui.architecture.modern@No templates are available for this site.",
+    );
+  }
+  return null;
+}
+
+/**
+ * Fields for the Architecture Create blog section dialog (#8396).
+ */
+export interface CreateBlogSectionDialogFields {
+  title: string;
+  urlName: string;
+  pageName: string;
+  blogIndexTemplateId: string;
+  blogPostTemplateId: string;
+}
+
+/**
+ * Map Create blog section dialog fields onto {@code CreateSiteSection} wire
+ * fields ({@code sectionType=blog} with both template bindings).
+ */
+export function mapCreateBlogSectionDialogToFields(
+  input: CreateBlogSectionDialogFields,
+  folderPath: string,
+): CreateSiteSectionFields {
+  return {
+    pageTitle: input.title.trim(),
+    pageLinkTitle: input.title.trim(),
+    pageName: input.pageName.trim(),
+    pageUrlIdentifier: input.urlName.trim(),
+    templateId: input.blogIndexTemplateId.trim(),
+    folderPath,
+    sectionType: "blog",
+    copyTemplates: true,
+    target: "_self",
+    blogPostTemplateId: input.blogPostTemplateId.trim(),
+  };
+}
+
+/**
+ * Client-side validation for Create blog section: title, URL name, landing
+ * page name, and both blog template picks are required.
+ */
+export function validateCreateBlogSectionForm(
+  input: CreateBlogSectionDialogFields,
+): string | null {
+  const titleErr = validateSectionTitle(input.title);
+  if (titleErr) return titleErr;
+  const urlErr = validateSectionFolderName(input.urlName);
+  if (urlErr) return urlErr;
+  const pageErr = validateLandingPageName(input.pageName);
+  if (pageErr) return pageErr;
+  if (!input.blogIndexTemplateId?.trim()) {
+    return message("perc.ui.architecture.modern@Choose a blog index template.");
+  }
+  if (!input.blogPostTemplateId?.trim()) {
+    return message("perc.ui.architecture.modern@Choose a blog post template.");
+  }
+  return null;
+}
+
+/** Form values for the Blog section properties dialog (#8396). */
+export interface BlogPropertiesFormValues {
+  title: string;
+  description: string;
+  blogPostTemplateId: string;
+}
+
+/** Validate blog section properties before POST. */
+export function validateBlogPropertiesForm(
+  form: BlogPropertiesFormValues,
+): string | null {
+  const titleErr = validateSectionTitle(form.title);
+  if (titleErr) return titleErr;
+  const desc = form.description.trim();
+  if (desc.length > 4000) {
+    return message(
+      "perc.ui.architecture.modern@Description is too long (max 4000 characters)",
+    );
+  }
+  if (!form.blogPostTemplateId?.trim()) {
+    return message("perc.ui.architecture.modern@Choose a blog post template.");
+  }
+  return null;
+}
+
+/** Merge operator-edited blog fields onto loaded blog properties. */
+export function applyBlogPropertiesForm(
+  props: BlogPropertiesWire,
+  form: BlogPropertiesFormValues,
+): BlogPropertiesWire {
+  return {
+    ...props,
+    title: form.title.trim(),
+    description: form.description.trim(),
+    blogPostTemplateId: form.blogPostTemplateId.trim(),
+  };
+}
+
+/**
+ * Build Jackson-rooted update body for {@code POST /section/updateBlog}
+ * ({@code SiteBlogProperties}).
+ */
+export function buildUpdateBlogPropertiesBody(props: BlogPropertiesWire): {
+  SiteBlogProperties: {
+    id: string;
+    title: string;
+    description: string;
+    blogPostTemplateId: string;
+  };
+} {
+  return {
+    SiteBlogProperties: {
+      id: props.id.trim(),
+      title: props.title.trim(),
+      description: (props.description ?? "").trim(),
+      blogPostTemplateId: props.blogPostTemplateId.trim(),
+    },
+  };
+}
+
+/** Form values for quick-creating a blog post from the Blog posts dialog. */
+export interface BlogPostFormValues {
+  title: string;
+  fileName: string;
+}
+
+/** Validate the quick-create blog post form before POST. */
+export function validateBlogPostForm(form: BlogPostFormValues): string | null {
+  const titleErr = validateSectionTitle(form.title);
+  if (titleErr) return titleErr;
+  const name = form.fileName.trim();
+  if (!name) {
+    return message("perc.ui.architecture.modern@File name is required");
+  }
+  if (name.length > 255) {
+    return message(
+      "perc.ui.architecture.modern@File name is too long (max 255 characters)",
+    );
+  }
+  if (name.includes("/") || name.includes("\\")) {
+    return message(
+      "perc.ui.architecture.modern@File name must be a file name, not a path",
     );
   }
   return null;

@@ -180,6 +180,8 @@ class PSSiteSectionServiceCreateLandingCheckinTest {
         .thenReturn(false);
     when(contentSrv.addFolder("products", "//Sites/Corporate_Investments/Home", false))
         .thenReturn(folder);
+    when(folderHelper.concatPath("//Sites/Corporate_Investments/Home", "products"))
+        .thenReturn("//Sites/Corporate_Investments/Home/products");
     when(pageDaoHelper.getWorkflowIdForPath("//Sites/Corporate_Investments/Home/products"))
         .thenReturn(4);
     when(navService.addNavonToFolder(eq(parentId), any(), eq("products-Navon"), eq("Products"), eq(4)))

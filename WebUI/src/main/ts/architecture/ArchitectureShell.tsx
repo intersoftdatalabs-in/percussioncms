@@ -41,6 +41,7 @@ import {
   updateSiteSection,
 } from "../api/architecture/sectionApi";
 import {
+  applyBlogPropertiesForm,
   applyTitleToProperties,
   buildSiblingReorderMove,
   applySectionPropertiesForm,
@@ -57,22 +58,31 @@ import {
   canReplaceLandingPage,
   findNavNodeById,
   findSiblingPlacement,
+  isBlogNode,
   isExternalLinkType,
   isRootNavNode,
   isSectionLinkType,
+  mapCreateBlogSectionDialogToFields,
   mapCreateSectionDialogToFields,
   resolveCreateFolderPath,
   resolveCreateParentFolderPath,
   resolveCreatedNavNodeId,
 } from "../api/architecture/sectionMutations";
 import type {
+  BlogPropertiesFormValues,
+  CreateBlogSectionDialogFields,
   CreateSectionDialogFields,
   SectionPropertiesFormValues,
 } from "../api/architecture/sectionMutations";
 import type {
+  BlogPropertiesWire,
   NavTreeNode,
   SiteSectionPropertiesWire,
 } from "../api/architecture/types";
+import {
+  loadSiteBlogs,
+  updateBlogProperties,
+} from "../api/architecture/blogApi";
 import {
   copyManagedSite,
   deleteManagedSite,
@@ -92,7 +102,10 @@ import { SiteCopyWizard } from "../contentExplorer/wizards/SiteCopyWizard";
 import { SiteCreateWizard } from "../contentExplorer/wizards/SiteCreateWizard";
 import { catalogColors } from "../developer/catalogStyles";
 import { CreateSectionDialog } from "./CreateSectionDialog";
+import { CreateBlogSectionDialog } from "./CreateBlogSectionDialog";
 import { CreateSectionFromFolderDialog } from "./CreateSectionFromFolderDialog";
+import { BlogPropertiesDialog } from "./BlogPropertiesDialog";
+import { BlogPostsDialog } from "./BlogPostsDialog";
 import { ExternalLinkDialog } from "./ExternalLinkDialog";
 import { FolderAclDialog } from "./FolderAclDialog";
 import {
@@ -158,6 +171,18 @@ export interface ArchitectureShellProps {
   loadFolderProperties?: (folderId: string) => Promise<PSFolderProperties>;
   /** Test override for {@code FolderSecurityPanel} save. */
   saveFolderProperties?: (props: PSFolderProperties) => Promise<void>;
+}
+
+/** Minimal blog property view for a blog-typed tree node before site blogs load. */
+function fallbackBlogFromNode(node: NavTreeNode): BlogPropertiesWire {
+  return {
+    id: node.id,
+    title: node.title,
+    description: "",
+    blogPostTemplateId: "",
+    path: node.folderPath ?? null,
+    folderPath: node.folderPath ?? null,
+  };
 }
 
 type SitesLoadState =
@@ -234,6 +259,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   const [mutationBusy, setMutationBusy] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createBlogOpen, setCreateBlogOpen] = useState(false);
   const [createFromFolderOpen, setCreateFromFolderOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -244,6 +270,20 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   );
   const [propertiesInitial, setPropertiesInitial] =
     useState<SiteSectionPropertiesWire | null>(null);
+  const [blogPropertiesOpen, setBlogPropertiesOpen] = useState(false);
+  const [blogPropertiesLoading, setBlogPropertiesLoading] = useState(false);
+  const [blogPropertiesLoadError, setBlogPropertiesLoadError] = useState<
+    string | null
+  >(null);
+  const [blogPropertiesInitial, setBlogPropertiesInitial] =
+    useState<BlogPropertiesWire | null>(null);
+  const [blogPostsOpen, setBlogPostsOpen] = useState(false);
+  const [blogPostsBlog, setBlogPostsBlog] = useState<BlogPropertiesWire | null>(
+    null,
+  );
+  const [siteBlogs, setSiteBlogs] = useState<BlogPropertiesWire[]>([]);
+  const [blogsError, setBlogsError] = useState<string | null>(null);
+  const blogPostsLoadGen = useRef(0);
   const [folderAclOpen, setFolderAclOpen] = useState(false);
   const [folderAclResolving, setFolderAclResolving] = useState(false);
   const [folderAclFolderId, setFolderAclFolderId] = useState<string | null>(
@@ -421,6 +461,8 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     setLandingStatus(null);
     pendingCreateSelectRef.current = null;
     previousTreeRootRef.current = null;
+    blogPostsLoadGen.current += 1;
+    setBlogPostsOpen(false);
   }, [selectedSite]);
 
   // Load tree when site or refresh changes
@@ -464,6 +506,34 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
           status: "error",
           message: formatApiError(err, ARCH_MSG.TREE_ERROR),
         });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSite, refreshToken]);
+
+  // Load blog properties for the selected site (identifies blog nodes and feeds editors).
+  useEffect(() => {
+    if (!selectedSite) {
+      setSiteBlogs([]);
+      setBlogsError(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await loadSiteBlogs(selectedSite);
+        if (cancelled) return;
+        setSiteBlogs(list);
+        setBlogsError(null);
+      } catch (err) {
+        if (cancelled) return;
+        if (isSessionRedirectError(err)) return;
+        setSiteBlogs([]);
+        setBlogsError(
+          formatApiError(err, ARCH_MSG.BLOG_PROPERTIES_LOAD_ERROR),
+        );
       }
     })();
     return () => {
@@ -540,6 +610,23 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     [treeRoot, selectedNodeId],
   );
 
+  const blogById = useMemo(() => {
+    const map = new Map<string, BlogPropertiesWire>();
+    for (const blog of siteBlogs) {
+      map.set(blog.id, blog);
+    }
+    return map;
+  }, [siteBlogs]);
+  const blogIds = useMemo(
+    () => new Set(siteBlogs.map((blog) => blog.id)),
+    [siteBlogs],
+  );
+  const selectedBlog = useMemo(
+    () => (selectedNode ? (blogById.get(selectedNode.id) ?? null) : null),
+    [selectedNode, blogById],
+  );
+  const selectedIsBlog = isBlogNode(selectedNode, blogIds);
+
   const createParent = useMemo(() => {
     if (selectedNode && canCreateChildUnder(selectedNode)) {
       return selectedNode;
@@ -551,6 +638,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   }, [selectedNode, treeRoot]);
 
   const canCreate = !!selectedSite && !!createParent && !mutationBusy;
+  const canCreateBlog = canCreate;
   const canCreateFromFolder = canCreate;
   const canConvertToFolder =
     canConvertSectionToFolder(treeRoot, selectedNode) && !mutationBusy;
@@ -563,6 +651,8 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   const canRename = canRenameNavNode(selectedNode) && !mutationBusy;
   const canProperties =
     canEditSectionProperties(selectedNode) && !mutationBusy;
+  const canBlogPosts =
+    !!selectedNode && selectedIsBlog && !mutationBusy;
   const folderAclPathOptions = {
     siteName: selectedSite,
     isRoot: !!(
@@ -637,6 +727,39 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     [selectedSite, createParent, runMutation],
   );
 
+  const onCreateBlogSubmit = useCallback(
+    (input: CreateBlogSectionDialogFields) => {
+      if (!selectedSite || !createParent) return;
+      void runMutation(async () => {
+        let loadedFolderPath: string | null = null;
+        if (!createParent.folderPath?.trim() && createParent.id) {
+          const loaded = await loadSection(createParent.id);
+          loadedFolderPath = loaded.folderPath ?? null;
+        }
+        const folderPath = resolveCreateFolderPath(
+          createParent,
+          loadedFolderPath,
+          selectedSite,
+        );
+        const created = await createSiteSection(
+          mapCreateBlogSectionDialogToFields(input, folderPath),
+        );
+        setCreateBlogOpen(false);
+        const createdId =
+          created?.id != null ? String(created.id).trim() : "";
+        pendingCreateSelectRef.current = {
+          parentId: createParent.id,
+          title: input.title.trim(),
+          id: createdId || null,
+        };
+        if (createdId) {
+          setSelectedNodeId(createdId);
+        }
+      });
+    },
+    [selectedSite, createParent, runMutation],
+  );
+
   const onRenameSubmit = useCallback(
     (title: string) => {
       if (!selectedNode) return;
@@ -651,6 +774,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   );
 
   const propertiesLoadGen = useRef(0);
+  const blogPropsLoadGen = useRef(0);
 
   const openProperties = useCallback(() => {
     if (!selectedNode || !canEditSectionProperties(selectedNode)) {
@@ -658,6 +782,42 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
       return;
     }
     setMutationError(null);
+    if (isBlogNode(selectedNode, blogIds)) {
+      setBlogPropertiesLoadError(null);
+      setBlogPropertiesInitial(null);
+      setBlogPropertiesOpen(true);
+      if (selectedBlog) {
+        setBlogPropertiesInitial(selectedBlog);
+        setBlogPropertiesLoading(false);
+        return;
+      }
+      setBlogPropertiesLoading(true);
+      const nodeId = selectedNode.id;
+      const gen = ++blogPropsLoadGen.current;
+      void (async () => {
+        try {
+          const list = await loadSiteBlogs(selectedSite ?? "");
+          if (gen !== blogPropsLoadGen.current) return;
+          setSiteBlogs(list);
+          const found = list.find((b) => b.id === nodeId) ?? null;
+          if (!found) {
+            setBlogPropertiesLoading(false);
+            setBlogPropertiesLoadError(ARCH_MSG.BLOG_PROPERTIES_LOAD_ERROR);
+            return;
+          }
+          setBlogPropertiesInitial(found);
+          setBlogPropertiesLoading(false);
+        } catch (err) {
+          if (gen !== blogPropsLoadGen.current) return;
+          if (isSessionRedirectError(err)) return;
+          setBlogPropertiesLoading(false);
+          setBlogPropertiesLoadError(
+            formatApiError(err, ARCH_MSG.BLOG_PROPERTIES_LOAD_ERROR),
+          );
+        }
+      })();
+      return;
+    }
     setPropertiesLoadError(null);
     setPropertiesInitial(null);
     setPropertiesOpen(true);
@@ -679,7 +839,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
         );
       }
     })();
-  }, [selectedNode]);
+  }, [selectedNode, selectedSite, selectedBlog, blogIds]);
 
   const closeProperties = useCallback(() => {
     if (mutationBusy) return;
@@ -688,6 +848,15 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     setPropertiesLoading(false);
     setPropertiesLoadError(null);
     setPropertiesInitial(null);
+  }, [mutationBusy]);
+
+  const closeBlogProperties = useCallback(() => {
+    if (mutationBusy) return;
+    blogPropsLoadGen.current += 1;
+    setBlogPropertiesOpen(false);
+    setBlogPropertiesLoading(false);
+    setBlogPropertiesLoadError(null);
+    setBlogPropertiesInitial(null);
   }, [mutationBusy]);
 
   const onPropertiesSubmit = useCallback(
@@ -711,6 +880,62 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     },
     [selectedNode, propertiesInitial, runMutation],
   );
+
+  const onBlogPropertiesSubmit = useCallback(
+    (form: BlogPropertiesFormValues) => {
+      if (!selectedNode || !blogPropertiesInitial) return;
+      const updated = applyBlogPropertiesForm(
+        { ...blogPropertiesInitial, id: selectedNode.id },
+        form,
+      );
+      void runMutation(async () => {
+        await updateBlogProperties(updated);
+        setBlogPropertiesOpen(false);
+        setBlogPropertiesInitial(null);
+        setBlogPropertiesLoadError(null);
+        setSiteBlogs((prev) =>
+          prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b)),
+        );
+      });
+    },
+    [selectedNode, blogPropertiesInitial, runMutation],
+  );
+
+  const openBlogPosts = useCallback(() => {
+    if (!selectedNode || !isBlogNode(selectedNode, blogIds)) {
+      setMutationError(ARCH_MSG.MUTATION_ERROR);
+      return;
+    }
+    setMutationError(null);
+    const node = selectedNode;
+    const gen = ++blogPostsLoadGen.current;
+    if (selectedBlog) {
+      setBlogPostsBlog(selectedBlog);
+      setBlogPostsOpen(true);
+      return;
+    }
+    if (selectedSite) {
+      void (async () => {
+        try {
+          const list = await loadSiteBlogs(selectedSite);
+          if (gen !== blogPostsLoadGen.current) return;
+          setSiteBlogs(list);
+          setBlogPostsBlog(
+            list.find((b) => b.id === node.id) ?? fallbackBlogFromNode(node),
+          );
+        } catch (err) {
+          if (gen !== blogPostsLoadGen.current) return;
+          if (isSessionRedirectError(err)) return;
+          setBlogPostsBlog(fallbackBlogFromNode(node));
+        }
+        if (gen !== blogPostsLoadGen.current) return;
+        setBlogPostsOpen(true);
+      })();
+      return;
+    }
+    setBlogPostsBlog(fallbackBlogFromNode(node));
+    setBlogPostsOpen(true);
+  }, [selectedNode, selectedBlog, selectedSite, blogIds]);
 
   const folderAclLoadGen = useRef(0);
 
@@ -1602,6 +1827,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
           <StructureActionBar
             busy={mutationBusy}
             canCreate={canCreate}
+            canCreateBlog={canCreateBlog}
             canCreateFromFolder={canCreateFromFolder}
             canConvertToFolder={canConvertToFolder}
             canCreateSectionLink={canCreateSectionLink}
@@ -1610,6 +1836,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
             canEditLink={canEditLink}
             canRename={canRename}
             canProperties={canProperties}
+            canBlogPosts={canBlogPosts}
             canFolderAcl={canFolderAcl}
             canMove={canMove}
             canMoveUp={canMoveUp}
@@ -1622,6 +1849,14 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
                 return;
               }
               setCreateOpen(true);
+            }}
+            onCreateBlog={() => {
+              setMutationError(null);
+              if (!createParent) {
+                setMutationError(ARCH_MSG.CREATE_PARENT_BLOCKED);
+                return;
+              }
+              setCreateBlogOpen(true);
             }}
             onCreateFromFolder={() => {
               setMutationError(null);
@@ -1665,6 +1900,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
               setRenameOpen(true);
             }}
             onProperties={openProperties}
+            onBlogPosts={openBlogPosts}
             onFolderAcl={openFolderAcl}
             onMove={() => {
               setMutationError(null);
@@ -1749,6 +1985,18 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
           >
             {ARCH_MSG.BLOG_NOTE}
           </p>
+          {blogsError && siteBlogs.length === 0 ? (
+            <p
+              style={{
+                margin: "0.35rem 0 0",
+                color: catalogColors.muted,
+                fontSize: "0.8rem",
+              }}
+              data-testid="architecture-blogs-error"
+            >
+              {blogsError}
+            </p>
+          ) : null}
         </section>
       )}
 
@@ -1761,6 +2009,16 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
           if (!mutationBusy) setCreateOpen(false);
         }}
         onSubmit={onCreateSubmit}
+      />
+      <CreateBlogSectionDialog
+        open={createBlogOpen}
+        siteName={selectedSite ?? ""}
+        parentTitle={createParent?.title ?? ""}
+        busy={mutationBusy}
+        onCancel={() => {
+          if (!mutationBusy) setCreateBlogOpen(false);
+        }}
+        onSubmit={onCreateBlogSubmit}
       />
       <CreateSectionFromFolderDialog
         open={createFromFolderOpen}
@@ -1801,6 +2059,24 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
         initial={propertiesInitial}
         onCancel={closeProperties}
         onSubmit={onPropertiesSubmit}
+      />
+      <BlogPropertiesDialog
+        open={blogPropertiesOpen}
+        busy={mutationBusy}
+        loading={blogPropertiesLoading}
+        loadError={blogPropertiesLoadError}
+        siteName={selectedSite ?? ""}
+        initial={blogPropertiesInitial}
+        onCancel={closeBlogProperties}
+        onSubmit={onBlogPropertiesSubmit}
+      />
+      <BlogPostsDialog
+        open={blogPostsOpen}
+        blog={blogPostsBlog}
+        onCancel={() => {
+          blogPostsLoadGen.current += 1;
+          if (!mutationBusy) setBlogPostsOpen(false);
+        }}
       />
       <FolderAclDialog
         open={folderAclOpen}

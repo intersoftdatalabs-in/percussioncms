@@ -266,14 +266,21 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     PSFolder folder = createFolder(req.getPageUrlIdentifier(), req.getFolderPath(), blogPostTempId);
     if (blogIndexTempId != null) {
       folder.setProperty(BLOG_INDEX_TEMPLATE_PROPS, blogIndexTempId);
+      contentSrv.saveFolder(folder);
     }
-    String createdFolderPath = req.getFolderPath() + "/" + folder.getName();
+    String createdFolderPath = folderHelper.concatPath(req.getFolderPath(), folder.getName());
     PSLegacyGuid guid = new PSLegacyGuid(folder.getLocator());
     int workflowId = pageDaoHelper.getWorkflowIdForPath(createdFolderPath);
     IPSGuid navonId =
         navSrv.addNavonToFolder(
             parentId, guid, folder.getName() + "-Navon", req.getPageLinkTitle(), workflowId);
     createLandingPage(req, createdFolderPath, navonId);
+    if (type == PSSectionTypeEnum.blog) {
+      // Persist the blog type on the navon so the tree and structure APIs see a first-class blog.
+      Map<String, String> blogTypeProps = new HashMap<>();
+      blogTypeProps.put(NAVON_FIELD_TYPE, PSSectionTypeEnum.blog.name());
+      navSrv.setNavonProperties(navonId, blogTypeProps);
+    }
 
     PSSiteSection section = new PSSiteSection();
     section.setFolderPath(createdFolderPath);
@@ -603,8 +610,6 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     PSSiteSection blog = null;
     blog = load(id);
 
-    PSServerFolderProcessor fProc = PSServerFolderProcessor.getInstance();
-
     String blogPath = blog.getFolderPath();
     String blogTitle = blog.getTitle();
 
@@ -613,7 +618,7 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     blogPosts.setBlogTitle(blog.getTitle());
 
     List<PSItemProperties> posts = new ArrayList<>();
-    if (blog.getSectionType() == PSSectionTypeEnum.section) {
+    if (isSectionOrBlogType(blog.getSectionType())) {
       String blogPostTemplateId = getBlogPostTemplateId(blogPath);
       if (blogPostTemplateId != null) {
         blogPosts.setBlogPostTemplateId(blogPostTemplateId);
@@ -653,6 +658,7 @@ public class PSSiteSectionService implements IPSSiteSectionService {
 
           String folderPath = "";
           try {
+            PSServerFolderProcessor fProc = PSServerFolderProcessor.getInstance();
             folderPath = fProc.getFolderPaths(summary.getCurrentLocator())[0];
           } catch (PSCmsException e) {
             log.error(
@@ -706,6 +712,176 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     return blogPosts;
   }
 
+  /** Validated, trimmed fields for a blog section property update. */
+  private record BlogUpdateValues(String id, String title, String blogPostTemplateId) {}
+
+  private static final String BLOG_UPDATE_METHOD = "updateBlog";
+
+  /*
+   * see base interface method for details
+   */
+  @Override
+  public PSSiteBlogProperties updateBlog(PSSiteBlogProperties req)
+      throws PSValidationException, PSDataServiceException {
+    if (req == null) {
+      throw new IllegalArgumentException("req may not be null");
+    }
+    BlogUpdateValues values = validateBlogUpdate(req);
+    PSSiteSection blog = load(values.id());
+    IPSGuid navonId = idMapper.getGuid(values.id());
+    PSFolder folder = loadBlogFolderForUpdate(navonId);
+    requireBlogFolder(folder, values.id());
+    requireBlogPostTemplate(values.blogPostTemplateId());
+    rejectIfSiteCopyInProgress(navonId);
+    IPSGuid landingPageId = navSrv.getLandingPageFromNavnode(navonId);
+    PSItemStatus landingStatus = prepareBlogLandingPageForEdit(landingPageId);
+    try {
+      PSPage landingPage =
+          landingPageId == null ? null : pageDao.find(idMapper.getString(landingPageId));
+      applyBlogUpdate(values, navonId, folder);
+      saveBlogLandingPage(landingPage, values.title(), req.getDescription());
+      auditSection(
+          values.id(),
+          values.id().substring(values.id().lastIndexOf("-") + 1),
+          blog.getFolderPath(),
+          SectionAuditKind.UPDATE,
+          AuditOutcome.SUCCESS);
+      return buildBlogUpdateResult(values, req.getDescription(), landingPage);
+    } finally {
+      releaseBlogLandingPage(landingStatus);
+    }
+  }
+
+  /** Refuse blog edits while a site copy owns the site (same guard as section update). */
+  private void rejectIfSiteCopyInProgress(IPSGuid navonId) throws PSValidationException {
+    List<IPSSite> sites = publishingWs.getItemSites(navonId);
+    if (sites != null && !sites.isEmpty()) {
+      PSSiteCopyUtils.throwCopySiteMessageIfNotAllowed(
+          sites.get(0).getName(), "update", PSSiteCopyUtils.CAN_NOT_EDIT_SECTION);
+    }
+  }
+
+  private BlogUpdateValues validateBlogUpdate(PSSiteBlogProperties req)
+      throws PSValidationException {
+    String id = StringUtils.trimToNull(req.getId());
+    String title = StringUtils.trimToNull(req.getTitle());
+    String blogPostTemplateId = StringUtils.trimToNull(req.getBlogPostTemplateId());
+    PSValidationErrorsBuilder errors = validateParameters(BLOG_UPDATE_METHOD);
+    if (id == null) {
+      errors.rejectField("id", "Section id is required.", req.getId());
+    }
+    if (title == null) {
+      errors.rejectField("title", "Blog title is required.", req.getTitle());
+    }
+    if (blogPostTemplateId == null) {
+      errors.rejectField(
+          "blogPostTemplateId", "Blog post template is required.", req.getBlogPostTemplateId());
+    }
+    errors.throwIfInvalid();
+    return new BlogUpdateValues(id, title, blogPostTemplateId);
+  }
+
+  private PSFolder loadBlogFolderForUpdate(IPSGuid navonId) throws PSValidationException {
+    IPSGuid folderId = folderHelper.getParentFolderId(navonId);
+    return folderId == null ? null : contentSrv.loadFolder(folderId, false);
+  }
+
+  private static void requireBlogFolder(PSFolder folder, String id)
+      throws PSValidationException {
+    String currentPostTemplate =
+        folder == null ? null : folder.getPropertyValue(BLOG_POST_TEMPLATE_PROP);
+    if (StringUtils.isBlank(currentPostTemplate)) {
+      validateParameters(BLOG_UPDATE_METHOD)
+          .rejectField("id", "The selected section is not a blog section.", id)
+          .throwIfInvalid();
+    }
+  }
+
+  private void requireBlogPostTemplate(String blogPostTemplateId)
+      throws PSValidationException, PSDataServiceException {
+    if (templateSrv.find(blogPostTemplateId) == null) {
+      validateParameters(BLOG_UPDATE_METHOD)
+          .rejectField(
+              "blogPostTemplateId",
+              "The selected blog post template has been deleted. Please select a different blog"
+                  + " post template.",
+              blogPostTemplateId)
+          .throwIfInvalid();
+    }
+  }
+
+  private void applyBlogUpdate(BlogUpdateValues values, IPSGuid navonId, PSFolder folder) {
+    Map<String, String> navProps = new HashMap<>();
+    navProps.put(NAVON_FIELD_DISPLAYTITLE, values.title());
+    navSrv.setNavonProperties(navonId, navProps);
+    folder.setProperty(BLOG_POST_TEMPLATE_PROP, values.blogPostTemplateId());
+    contentSrv.saveFolder(folder);
+  }
+
+  /**
+   * Prepare the blog landing page for edit (checkout) so the metadata save is allowed. Returns the
+   * status to release in a {@code finally} block, or {@code null} when the blog has no landing page.
+   */
+  private PSItemStatus prepareBlogLandingPageForEdit(IPSGuid landingPageId)
+      throws PSValidationException {
+    if (landingPageId == null) {
+      return null;
+    }
+    try {
+      return contentSrv.prepareForEdit(landingPageId);
+    } catch (RuntimeException e) {
+      validateParameters(BLOG_UPDATE_METHOD)
+          .reject(
+              "no.authority.to.edit",
+              "You are not authorized to modify the blog landing page, please open it to override.")
+          .throwIfInvalid();
+      return null;
+    }
+  }
+
+  private void saveBlogLandingPage(PSPage landingPage, String title, String description)
+      throws PSDataServiceException {
+    if (landingPage == null) {
+      return;
+    }
+    landingPage.setLinkTitle(title);
+    if (description != null) {
+      landingPage.setSummary(description);
+    }
+    pageDao.save(landingPage);
+  }
+
+  private void releaseBlogLandingPage(PSItemStatus status) {
+    if (status == null) {
+      return;
+    }
+    try {
+      contentSrv.releaseFromEdit(status, false);
+    } catch (RuntimeException e) {
+      log.warn("releaseFromEdit after blog landing page save failed", e);
+    }
+  }
+
+  private PSSiteBlogProperties buildBlogUpdateResult(
+      BlogUpdateValues values, String description, PSPage landingPage) {
+    PSSiteBlogProperties result = new PSSiteBlogProperties();
+    result.setId(values.id());
+    result.setTitle(values.title());
+    result.setDescription(
+        description != null
+            ? description
+            : (landingPage != null ? landingPage.getSummary() : ""));
+    result.setBlogPostTemplateId(values.blogPostTemplateId());
+    if (landingPage != null) {
+      result.setPath(
+          folderHelper
+              .concatPath(landingPage.getFolderPath(), landingPage.getName())
+              .replaceFirst("//", "/"));
+      result.setPageId(landingPage.getId());
+    }
+    return result;
+  }
+
   /**
    * Get summaries for all pages w/comments on the site with just the page path and counts.
    *
@@ -747,6 +923,11 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     }
 
     return id;
+  }
+
+  /** True for structure sections that may host child sections (regular sections and blogs). */
+  private static boolean isSectionOrBlogType(PSSectionTypeEnum type) {
+    return type == PSSectionTypeEnum.section || type == PSSectionTypeEnum.blog;
   }
 
   /**
@@ -1696,7 +1877,7 @@ public class PSSiteSectionService implements IPSSiteSectionService {
   public List<PSSiteSection> loadChildSections(PSSiteSection section) {
     List<PSSiteSection> result = new ArrayList<>();
 
-    if (section.getSectionType() == PSSectionTypeEnum.section) {
+    if (isSectionOrBlogType(section.getSectionType())) {
       for (String cId : section.getChildIds()) {
         String idStr = cId;
         if (cId.indexOf("_") != -1) {
@@ -1784,7 +1965,7 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     } catch (Exception e) {
       stEnum = PSSectionTypeEnum.section;
     }
-    if (id != null && parentGuid != null && stEnum == PSSectionTypeEnum.section) {
+    if (id != null && parentGuid != null && isSectionOrBlogType(stEnum)) {
       if (navSrv.isSectionLink(id, parentGuid)) {
         stEnum = PSSectionTypeEnum.sectionlink;
       }
@@ -2010,7 +2191,7 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     node.setAllowAccessTo(section.getAllowAccessTo().orElse(""));
     node.setFolderPath(section.getFolderPath());
     List<PSSectionNode> childNodes = new ArrayList<>();
-    if (section.getSectionType() == PSSectionTypeEnum.section) {
+    if (isSectionOrBlogType(section.getSectionType())) {
       IPSGuid sectionGuid = idMapper.getGuid(section.getId());
       // display title path is optional, fall back to generated path when empty
       String displayPath = section.getDisplayTitlePath().orElse("");
