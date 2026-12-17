@@ -181,6 +181,8 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
+  // Icon strategy lives on the Properties tab (hidden until selected).
+  await page.locator('[data-testid="developer-ct-tab-properties"]').click();
   await expect(page.locator('[data-testid="developer-ct-icon"]')).toBeVisible({
     timeout: 30_000,
   });
@@ -190,7 +192,6 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-icon-source"]')).toBeDisabled({
     timeout: 15_000,
   });
-  await page.locator('[data-testid="developer-ct-tab-properties"]').click();
   return detail;
 }
 

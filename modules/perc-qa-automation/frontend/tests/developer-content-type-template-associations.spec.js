@@ -127,17 +127,6 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-detail-name"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-templates"]')).toBeVisible({
-    timeout: 30_000,
-  });
-  const tplEmpty = page.locator('[data-testid="developer-ct-tpl-empty"]');
-  const detailLoading = page.locator('[data-testid="developer-ct-detail-loading"]');
-  if (await detailLoading.isVisible()) {
-    await expect(tplEmpty).toHaveCount(0);
-  }
-  await expect(page.locator('[data-testid="developer-ct-tpl-add-name"]')).toBeDisabled({
-    timeout: 15_000,
-  });
   // GET detail finished: Lock is enabled only after the type body is present.
   try {
     await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
@@ -152,14 +141,22 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-detail-loading"]')).toBeHidden({
     timeout: 15_000,
   });
+  if (await detailError.isVisible()) {
+    throw new Error(`Content type detail error: ${(await detailError.innerText()).trim()}`);
+  }
+  // Template associations live on the Templates & Workflows tab (hidden until selected).
+  await page.locator('[data-testid="developer-ct-tab-associations"]').click();
+  await expect(page.locator('[data-testid="developer-ct-templates"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  const tplEmpty = page.locator('[data-testid="developer-ct-tpl-empty"]');
   const tplRows = page.locator('[data-testid^="developer-ct-tpl-row-"]');
   if ((await tplRows.count()) > 0) {
     await expect(tplEmpty).toHaveCount(0);
   }
-  if (await detailError.isVisible()) {
-    throw new Error(`Content type detail error: ${(await detailError.innerText()).trim()}`);
-  }
-  await page.locator('[data-testid="developer-ct-tab-associations"]').click();
+  await expect(page.locator('[data-testid="developer-ct-tpl-add-name"]')).toBeDisabled({
+    timeout: 15_000,
+  });
   return detail;
 }
 
@@ -276,6 +273,9 @@ test.describe("Developer content type template associations (CD-12 / #3783)", ()
     const original = await getAllowedTemplatesViaRest(page, typeName);
 
     const editAndExpectLocked = async () => {
+      if (/Locked by/i.test((await status.getAttribute("title")) || "")) {
+        return;
+      }
       await expect(lockBtn).toBeEnabled();
       await lockBtn.click();
       await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });

@@ -123,6 +123,8 @@ test.describe("Developer Content Types catalog (#3706)", () => {
       throw new Error(`Content type detail error after Open: ${msg}`);
     }
     await expect(detail).toBeVisible({ timeout: 5_000 });
+    // Object ACL lives on the Exits & Security tab (hidden until selected).
+    await page.locator('[data-testid="developer-ct-tab-security"]').click();
     await expect(
       page.locator('[data-testid="developer-ct-acl-section"]'),
     ).toBeVisible({ timeout: 15_000 });
