@@ -24,9 +24,17 @@ import static org.junit.Assert.assertTrue;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -41,13 +49,17 @@ import org.springframework.mock.web.MockServletContext;
 public class PSRxResourcesServletTest {
 
   @Rule public TemporaryFolder rxDir = new TemporaryFolder();
+  @Rule public TemporaryFolder webapp = new TemporaryFolder();
 
   private static final byte[] PNG_BYTES = {
     (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02
   };
 
   private PSRxResourcesServlet servletFor(Path root) throws Exception {
-    ServletContext context = new MockServletContext();
+    return servletFor(root, new MockServletContext());
+  }
+
+  private PSRxResourcesServlet servletFor(Path root, ServletContext context) throws Exception {
     Path rootCopy = root;
     PSRxResourcesServlet servlet =
         new PSRxResourcesServlet() {
@@ -66,6 +78,68 @@ public class PSRxResourcesServletTest {
         };
     servlet.init();
     return servlet;
+  }
+
+  /** ServletContext that exposes exactly one webapp resource path. */
+  private static ServletContext contextWithResource(String path, Path file) {
+    return new MockServletContext() {
+      @Override
+      public URL getResource(String requested) {
+        if (!path.equals(requested)) {
+          return null;
+        }
+        try {
+          return file.toUri().toURL();
+        } catch (MalformedURLException malformed) {
+          return null;
+        }
+      }
+
+      @Override
+      public String getMimeType(String filePath) {
+        return null;
+      }
+    };
+  }
+
+  private Path stageWeb(String relative, byte[] bytes) throws Exception {
+    Path file = webapp.getRoot().toPath();
+    for (String segment : relative.split("/")) {
+      file = file.resolve(segment);
+    }
+    Files.createDirectories(file.getParent());
+    Files.write(file, bytes);
+    return file;
+  }
+
+  /** ServletContext that exposes exactly one URL (no mime map). */
+  private static ServletContext contextWithUrl(String path, URL url) {
+    return new MockServletContext() {
+      @Override
+      public URL getResource(String requested) {
+        return path.equals(requested) ? url : null;
+      }
+
+      @Override
+      public String getMimeType(String filePath) {
+        return null;
+      }
+    };
+  }
+
+  /** Writes a one-entry JAR and returns its path. */
+  private Path stageJar(String entryName, byte[] bytes) throws Exception {
+    Path jar = webapp.getRoot().toPath().resolve("perc-common-ui-bundle.jar");
+    try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+      out.putNextEntry(new JarEntry(entryName));
+      out.write(bytes);
+      out.closeEntry();
+    }
+    return jar;
+  }
+
+  private static URL jarUrl(Path jar, String entryName) throws Exception {
+    return URI.create("jar:" + jar.toUri() + "!/" + entryName).toURL();
   }
 
   private Path stage(String tree, String relative, byte[] bytes) throws Exception {
@@ -288,6 +362,168 @@ public class PSRxResourcesServletTest {
     servlet.doGet(noHeader, noHeaderResponse);
     assertEquals(HttpServletResponse.SC_OK, noHeaderResponse.getStatus());
     assertArrayEquals(PNG_BYTES, noHeaderResponse.getContentAsByteArray());
+  }
+
+  @Test
+  public void webResourceServedWhenInstallTreeMissing() throws Exception {
+    byte[] js = "window.CodeMirror = {};".getBytes(StandardCharsets.UTF_8);
+    String path = "/sys_resources/codemirror/codemirror/codemirror.bundle.js";
+    Path staged = stageWeb("sys_resources/codemirror/codemirror/codemirror.bundle.js", js);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), contextWithResource(path, staged))
+        .doGet(get("/sys_resources", "/codemirror/codemirror/codemirror.bundle.js"), response);
+    assertEquals(HttpServletResponse.SC_OK, response.getStatus());
+    assertArrayEquals(js, response.getContentAsByteArray());
+    assertEquals(String.valueOf(js.length), response.getHeader("Content-Length"));
+    assertTrue(response.getContentType().contains("javascript"));
+  }
+
+  @Test
+  public void installTreeWinsOverWebResource() throws Exception {
+    byte[] installed = "installed".getBytes(StandardCharsets.UTF_8);
+    byte[] packaged = "packaged".getBytes(StandardCharsets.UTF_8);
+    stage("sys_resources", "codemirror/codemirror/codemirror.bundle.js", installed);
+    String path = "/sys_resources/codemirror/codemirror/codemirror.bundle.js";
+    Path staged = stageWeb("sys_resources/codemirror/codemirror/codemirror.bundle.js", packaged);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), contextWithResource(path, staged))
+        .doGet(get("/sys_resources", "/codemirror/codemirror/codemirror.bundle.js"), response);
+    assertEquals(HttpServletResponse.SC_OK, response.getStatus());
+    assertArrayEquals(installed, response.getContentAsByteArray());
+  }
+
+  @Test
+  public void webResourceJspIsNeverServed() throws Exception {
+    String path = "/sys_resources/evil.jsp";
+    Path staged = stageWeb("sys_resources/evil.jsp", "<% out.print(1); %>".getBytes(
+        StandardCharsets.UTF_8));
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), contextWithResource(path, staged))
+        .doGet(get("/sys_resources", "/evil.jsp"), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
+  }
+
+  @Test
+  public void webResourceTraversalRejectedBeforeLookup() throws Exception {
+    List<String> requested = new ArrayList<>();
+    ServletContext context =
+        new MockServletContext() {
+          @Override
+          public URL getResource(String path) {
+            requested.add(path);
+            return null;
+          }
+        };
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), context)
+        .doGet(get("/sys_resources", "/images/../../secret.txt"), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
+    assertTrue("traversal must not reach the container lookup: " + requested,
+        requested.isEmpty());
+  }
+
+  @Test
+  public void webResourceDirectoryReturns404() throws Exception {
+    Path directory = webapp.getRoot().toPath().resolve("sys_resources").resolve("images");
+    Files.createDirectories(directory);
+    String path = "/sys_resources/images";
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), contextWithResource(path, directory))
+        .doGet(get("/sys_resources", "/images"), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
+  }
+
+  @Test
+  public void headWebResourceReturnsHeadersWithoutBody() throws Exception {
+    byte[] css = "body { color: red; }".getBytes(StandardCharsets.UTF_8);
+    String path = "/sys_resources/codemirror/codemirror/codemirror.bundle.css";
+    Path staged = stageWeb("sys_resources/codemirror/codemirror/codemirror.bundle.css", css);
+    MockHttpServletRequest request =
+        get("/sys_resources", "/codemirror/codemirror/codemirror.bundle.css");
+    request.setMethod("HEAD");
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), contextWithResource(path, staged))
+        .doHead(request, response);
+    assertEquals(HttpServletResponse.SC_OK, response.getStatus());
+    assertEquals(0, response.getContentAsByteArray().length);
+    assertEquals(String.valueOf(css.length), response.getHeader("Content-Length"));
+  }
+
+  @Test
+  public void jarWebResourceServedAndReleased() throws Exception {
+    byte[] js = "window.CodeMirror = {};".getBytes(StandardCharsets.UTF_8);
+    String entry = "META-INF/resources/sys_resources/codemirror/codemirror/codemirror.bundle.js";
+    Path jar = stageJar(entry, js);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(
+            rxDir.getRoot().toPath(),
+            contextWithUrl("/sys_resources/codemirror/codemirror/codemirror.bundle.js",
+                jarUrl(jar, entry)))
+        .doGet(get("/sys_resources", "/codemirror/codemirror/codemirror.bundle.js"), response);
+    assertEquals(HttpServletResponse.SC_OK, response.getStatus());
+    assertArrayEquals(js, response.getContentAsByteArray());
+    assertEquals(String.valueOf(js.length), response.getHeader("Content-Length"));
+    assertTrue(response.getContentType().contains("javascript"));
+    assertTrue("serving must not keep the JAR locked", Files.deleteIfExists(jar));
+  }
+
+  @Test
+  public void jarDirectoryEntryReturns404() throws Exception {
+    Path jar = stageJar("sys_resources/images/", new byte[0]);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(
+            rxDir.getRoot().toPath(),
+            contextWithUrl("/sys_resources/images", jarUrl(jar, "sys_resources/images/")))
+        .doGet(get("/sys_resources", "/images"), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
+  }
+
+  @Test
+  public void webResourceSymlinkAliasOfJspIsNeverServed() throws Exception {
+    Path jsp =
+        stageWeb("sys_resources/evil.jsp", "<% out.print(1); %>".getBytes(StandardCharsets.UTF_8));
+    Path alias = jsp.resolveSibling("logo.png");
+    try {
+      Files.createSymbolicLink(alias, jsp.getFileName());
+    } catch (UnsupportedOperationException | IOException unsupported) {
+      Assume.assumeNoException("symlinks unavailable on this platform", unsupported);
+    }
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), contextWithResource("/sys_resources/logo.png", alias))
+        .doGet(get("/sys_resources", "/logo.png"), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
+  }
+
+  @Test
+  public void webResourceTrailingDotAliasOfJspIsNeverServed() throws Exception {
+    Path jsp =
+        stageWeb("sys_resources/evil.jsp", "<% out.print(1); %>".getBytes(StandardCharsets.UTF_8));
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), contextWithResource("/sys_resources/evil.jsp.", jsp))
+        .doGet(get("/sys_resources", "/evil.jsp."), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
+  }
+
+  @Test
+  public void genericUrlResourceHeadHasNoMetadata() throws Exception {
+    URL url = URI.create("http://example.invalid/sys_resources/notes.txt").toURL();
+    MockHttpServletRequest request = get("/sys_resources", "/notes.txt");
+    request.setMethod("HEAD");
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), contextWithUrl("/sys_resources/notes.txt", url))
+        .doHead(request, response);
+    assertEquals(HttpServletResponse.SC_OK, response.getStatus());
+    assertNull(response.getHeader("Content-Length"));
+    assertEquals(0, response.getContentAsByteArray().length);
+  }
+
+  @Test
+  public void genericUrlJspPathIsNeverServed() throws Exception {
+    URL url = URI.create("http://example.invalid/sys_resources/evil.jsp").toURL();
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    servletFor(rxDir.getRoot().toPath(), contextWithUrl("/sys_resources/notes.txt", url))
+        .doGet(get("/sys_resources", "/notes.txt"), response);
+    assertEquals(HttpServletResponse.SC_NOT_FOUND, response.getStatus());
   }
 
   private static MockHttpServletRequest requestWithDate(
