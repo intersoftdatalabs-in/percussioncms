@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { PSPathItem } from "../../../main/ts/api/contentExplorer/types";
 import { BulkWorkflowTransitionDialog } from "../../../main/ts/contentExplorer/BulkWorkflowTransitionDialog";
@@ -221,7 +221,16 @@ describe("BulkWorkflowTransitionDialog (#7526)", () => {
     });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(runBatch).toHaveBeenCalledTimes(1);
-    expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: true });
+    // Poll the outcome instead of asserting synchronously (#8420): the
+    // Escape handler must not depend on effect-flush timing after the
+    // report step commits. Polling the assertion (without re-firing
+    // Escape) still fails if the keypress is swallowed.
+    await waitFor(
+      () => {
+        expect(onDone).toHaveBeenCalledWith({ ran: true, refresh: true });
+      },
+      { timeout: BULK_WORKFLOW_ROUND_TRIP_TIMEOUT },
+    );
     await renderA11yGate(container);
   });
 
