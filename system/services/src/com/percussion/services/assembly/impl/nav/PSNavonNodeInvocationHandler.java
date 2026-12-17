@@ -421,62 +421,84 @@ public class PSNavonNodeInvocationHandler implements InvocationHandler
    {
       //Default the landing page url to # first.
       m_landingPageUrl = new PSProperty(NAV_URL, m_containedNode,"#");
-      PSSectionTypeEnum type = null;
-      try
-      {
-         type = PSSectionTypeEnum.valueOf(m_containedNode.getProperty(NAV_TYPE_FIELD).getString());
-      }
-      catch(Exception e)
-      {
-         type = PSSectionTypeEnum.section;
-      }
+      PSSectionTypeEnum type = resolveSectionType();
 
       if(type ==  PSSectionTypeEnum.section || type == PSSectionTypeEnum.sectionlink)
       {
-         //Load the landing page if needed.
-         if(m_landingPage == null)
-         {
-            m_landingPage = loadLandingPage();
-         }
-         //If landing page is not null even after loading
-         if(m_landingPage != null)
-         {
-            IPSNode node = (IPSNode) m_landingPage.getNode();
-            PSLegacyGuid cid = (PSLegacyGuid) node.getGuid();
-            IPSGuid tid = m_helper.getTemplateForContent(cid);
-            if (tid != null)
-            {
-               IPSAssemblyService asm = PSAssemblyServiceLocator
-               .getAssemblyService();
-               IPSAssemblyResult item = (IPSAssemblyResult) m_helper
-               .getAssemblyItem();
-               try
-               {
-                  String url = asm.getLandingPageLink(item, node, tid);
-                  if (url != null)
-                  {
-                     m_landingPageUrl = new PSProperty(NAV_URL, node, url);
-                  }
-               }
-               catch (PSAssemblyException e)
-               {
-                  // Landing template does not bind $pagelink (e.g. provisioned
-                  // blog templates, #8449). Keep the default "#" URL instead
-                  // of failing nav property access for the whole assembly.
-                  ms_log.warn(
-                        "No landing page link for template {}. Error: {}",
-                        tid,
-                        PSExceptionUtils.getMessageForLog(e));
-               }
-            }
-         }
+         applySectionLandingPageUrl();
       }
       else if(type == PSSectionTypeEnum.externallink)
       {
-         String url = m_containedNode.getProperty(NAV_EXTERNAL_URL_FIELD).getString();
-         m_landingPageUrl = new PSProperty(NAV_URL, m_containedNode,url);
+         applyExternalLinkUrl();
       }
       return m_landingPageUrl;
+   }
+
+   /**
+    * Reads the nav section type from the contained node, defaulting to
+    * {@link PSSectionTypeEnum#section} when the field is missing or invalid.
+    */
+   private PSSectionTypeEnum resolveSectionType()
+   {
+      try
+      {
+         return PSSectionTypeEnum.valueOf(m_containedNode.getProperty(NAV_TYPE_FIELD).getString());
+      }
+      catch(Exception e)
+      {
+         return PSSectionTypeEnum.section;
+      }
+   }
+
+   private void applySectionLandingPageUrl() throws RepositoryException,
+          PSCmsException
+   {
+      //Load the landing page if needed.
+      if(m_landingPage == null)
+      {
+         m_landingPage = loadLandingPage();
+      }
+      //If landing page is not null even after loading
+      if(m_landingPage != null)
+      {
+         applyLandingPageLink((IPSNode) m_landingPage.getNode());
+      }
+   }
+
+   private void applyLandingPageLink(IPSNode node) throws RepositoryException
+   {
+      PSLegacyGuid cid = (PSLegacyGuid) node.getGuid();
+      IPSGuid tid = m_helper.getTemplateForContent(cid);
+      if (tid == null)
+      {
+         return;
+      }
+      IPSAssemblyService asm = PSAssemblyServiceLocator.getAssemblyService();
+      IPSAssemblyResult item = (IPSAssemblyResult) m_helper.getAssemblyItem();
+      try
+      {
+         String url = asm.getLandingPageLink(item, node, tid);
+         if (url != null)
+         {
+            m_landingPageUrl = new PSProperty(NAV_URL, node, url);
+         }
+      }
+      catch (PSAssemblyException e)
+      {
+         // Landing template does not bind $pagelink (e.g. provisioned
+         // blog templates, #8449). Keep the default "#" URL instead
+         // of failing nav property access for the whole assembly.
+         ms_log.warn(
+               "No landing page link for template {}. Error: {}",
+               tid,
+               PSExceptionUtils.getMessageForLog(e));
+      }
+   }
+
+   private void applyExternalLinkUrl() throws RepositoryException
+   {
+      String url = m_containedNode.getProperty(NAV_EXTERNAL_URL_FIELD).getString();
+      m_landingPageUrl = new PSProperty(NAV_URL, m_containedNode,url);
    }
 
    /**

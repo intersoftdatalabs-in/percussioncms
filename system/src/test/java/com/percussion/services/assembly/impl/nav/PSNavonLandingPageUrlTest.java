@@ -127,4 +127,78 @@ class PSNavonLandingPageUrlTest {
     assertNotNull(url);
     assertEquals("/Sites/Site/index.html", url.getString());
   }
+
+  @Test
+  void nullLandingPageLinkKeepsDefaultHashUrl() throws Exception {
+    IPSAssemblyService asm = mock(IPSAssemblyService.class);
+    PSNavonNodeInvocationHandler handler = handlerWithLandingPage(asm, null, false);
+
+    Property url;
+    try (MockedStatic<PSAssemblyServiceLocator> locator =
+        mockStatic(PSAssemblyServiceLocator.class)) {
+      locator.when(PSAssemblyServiceLocator::getAssemblyService).thenReturn(asm);
+      url = loadLandingPageUrl(handler);
+    }
+
+    assertNotNull(url);
+    assertEquals("#", url.getString());
+  }
+
+  @Test
+  void externalLinkTypeUsesExternalUrlField() throws Exception {
+    IPSNode contained = mock(IPSNode.class);
+    Property typeProp = mock(Property.class);
+    when(typeProp.getString()).thenReturn("externallink");
+    Property externalUrlProp = mock(Property.class);
+    when(externalUrlProp.getString()).thenReturn("https://example.com/offsite");
+    when(contained.getProperty("rx:no_type")).thenReturn(typeProp);
+    when(contained.getProperty("rx:no_externalUrl")).thenReturn(externalUrlProp);
+
+    PSNavHelper helper = mock(PSNavHelper.class);
+    PSNavonNodeInvocationHandler handler =
+        new PSNavonNodeInvocationHandler(
+            helper, contained, PSNavAxisEnum.NONE, PSSectionTypeEnum.section);
+
+    assertEquals("https://example.com/offsite", loadLandingPageUrl(handler).getString());
+  }
+
+  @Test
+  void invalidTypeAndMissingLandingPageKeepsDefaultHashUrl() throws Exception {
+    IPSNode contained = mock(IPSNode.class);
+    Property typeProp = mock(Property.class);
+    when(typeProp.getString()).thenReturn("not-a-section-type");
+    when(contained.getProperty("rx:no_type")).thenReturn(typeProp);
+
+    PSNavHelper helper = mock(PSNavHelper.class);
+    PSNavonNodeInvocationHandler handler =
+        new PSNavonNodeInvocationHandler(
+            helper, contained, PSNavAxisEnum.NONE, PSSectionTypeEnum.section);
+
+    assertEquals("#", loadLandingPageUrl(handler).getString());
+  }
+
+  @Test
+  void missingTemplateForLandingPageKeepsDefaultHashUrl() throws Exception {
+    PSNavHelper helper = mock(PSNavHelper.class);
+    when(helper.getTemplateForContent(any(IPSGuid.class))).thenReturn(null);
+
+    IPSNode contained = mock(IPSNode.class);
+    Property typeProp = mock(Property.class);
+    when(typeProp.getString()).thenReturn("section");
+    when(contained.getProperty("rx:no_type")).thenReturn(typeProp);
+
+    IPSNode landingNode = mock(IPSNode.class);
+    when(landingNode.getGuid()).thenReturn(new PSLegacyGuid(10019, 1));
+    Property landingPage = mock(Property.class);
+    when(landingPage.getNode()).thenReturn(landingNode);
+
+    PSNavonNodeInvocationHandler handler =
+        new PSNavonNodeInvocationHandler(
+            helper, contained, PSNavAxisEnum.NONE, PSSectionTypeEnum.section);
+    Field landingField = PSNavonNodeInvocationHandler.class.getDeclaredField("m_landingPage");
+    landingField.setAccessible(true);
+    landingField.set(handler, landingPage);
+
+    assertEquals("#", loadLandingPageUrl(handler).getString());
+  }
 }

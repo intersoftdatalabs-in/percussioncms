@@ -731,88 +731,134 @@ public class PSDeliveryClient implements IPSDeliveryClient
      */
     private String executeHttpRequest(HttpRequest request, String methodLabel, String url)
     {
-        int statusCode = -1;
-        String responseData = "";
         try {
-            for (int attempt = 0; attempt <= retryCount; attempt++) {
-                try {
-                    HttpResponse<InputStream> response =
-                            createJdkHttpClient().send(request, HttpResponse.BodyHandlers.ofInputStream());
-                    statusCode = response.statusCode();
-                    try (InputStream responseDataStream = response.body()) {
-                        responseData = responseDataStream == null
-                                ? ""
-                                : IOUtils.toString(responseDataStream, StandardCharsets.UTF_8);
-                    }
-                    break;
-                }
-                catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException("Interrupted while executing " + methodLabel + " request", e);
-                }
-                catch (IOException ex) {
-                    if (attempt >= retryCount)
-                        throw ex;
-                }
-            }
-
-            if (!successfulHttpStatusCodes.contains(statusCode)) {
-                failureCount = 0;
-                offline = false;
-                String snippet =
-                        PSDeliveryHttpErrorSupport.firstLineSnippet(
-                                responseData, PSDeliveryHttpErrorSupport.DEFAULT_BODY_SNIPPET_MAX);
-                String msg;
-                if (statusCode == 401) {
-                    msg = String.format(
-                            "Authentication error. Check user and password for this delivery server. %s %s (HTTP %s)%s",
-                            methodLabel,
-                            url,
-                            statusCode,
-                            snippet.isEmpty() ? "" : ": " + snippet);
-                } else {
-                    msg = PSDeliveryHttpErrorSupport.formatExecutionError(
-                            methodLabel, url, statusCode, responseData);
-                }
-                log.error(msg);
-                throw new PSDeliveryClientException(msg, statusCode, methodLabel, url, snippet);
-            } else {
-                if (statusCode == 204)
-                    return "";
-                else
-                    return responseData;
-            }
+            HttpResponseData response = sendWithRetries(request, methodLabel);
+            return handleHttpResponse(
+                    response.statusCode(), response.responseData(), methodLabel, url);
         }
         catch (IOException ex)
         {
-           failureCount++;
-           if(failureCount > MAX_FAILURES){
-              offline = true;
-              log.info("Delivery Services are unavailable.  Suppressing further messages.");
-           }
-           if(!offline)
-           {
-              if (quietTransportFailures)
-                 log.warn("Fatal transport error: {}" , ex.getMessage());
-              else
-                 log.error("Fatal transport error: {}" , ex.getMessage());
-           }
-
-           String reqUrl = this.requestUrl;
-           try
-           {
-              URL parsedUrl = new URL(reqUrl);
-              reqUrl = parsedUrl.getProtocol() + "://" + parsedUrl.getHost() + ":" + parsedUrl.getPort();
-           }
-           catch (MalformedURLException e)
-           {
-              if(!offline)
-                 log.error(e.getLocalizedMessage());
-           }
-           if(!offline)
-              throw new PSDeliveryClientException("Unable to connect to delivery server at: {}." + reqUrl + ".");
-           return null;
+            return handleTransportFailure(ex);
         }
+    }
+
+    /** Status code and decoded body of one completed HTTP exchange. */
+    private record HttpResponseData(int statusCode, String responseData)
+    {
+    }
+
+    /**
+     * Sends the request, retrying transport failures up to {@link #retryCount}
+     * times.
+     */
+    private HttpResponseData sendWithRetries(HttpRequest request, String methodLabel)
+            throws IOException
+    {
+        int statusCode = -1;
+        String responseData = "";
+        for (int attempt = 0; attempt <= retryCount; attempt++) {
+            try {
+                HttpResponse<InputStream> response =
+                        createJdkHttpClient().send(request, HttpResponse.BodyHandlers.ofInputStream());
+                statusCode = response.statusCode();
+                try (InputStream responseDataStream = response.body()) {
+                    responseData = responseDataStream == null
+                            ? ""
+                            : IOUtils.toString(responseDataStream, StandardCharsets.UTF_8);
+                }
+                break;
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted while executing " + methodLabel + " request", e);
+            }
+            catch (IOException ex) {
+                if (attempt >= retryCount)
+                    throw ex;
+            }
+        }
+        return new HttpResponseData(statusCode, responseData);
+    }
+
+    /**
+     * Maps a completed HTTP response to its body, or throws for an unsuccessful
+     * status.
+     */
+    private String handleHttpResponse(int statusCode, String responseData,
+            String methodLabel, String url)
+    {
+        if (!successfulHttpStatusCodes.contains(statusCode)) {
+            failureCount = 0;
+            offline = false;
+            String snippet =
+                    PSDeliveryHttpErrorSupport.firstLineSnippet(
+                            responseData, PSDeliveryHttpErrorSupport.DEFAULT_BODY_SNIPPET_MAX);
+            String msg = buildStatusErrorMessage(
+                    methodLabel, url, statusCode, responseData, snippet);
+            log.error(msg);
+            throw new PSDeliveryClientException(msg, statusCode, methodLabel, url, snippet);
+        }
+        if (statusCode == 204)
+            return "";
+        return responseData;
+    }
+
+    private static String buildStatusErrorMessage(String methodLabel, String url, int statusCode,
+            String responseData, String snippet)
+    {
+        if (statusCode == 401) {
+            return String.format(
+                    "Authentication error. Check user and password for this delivery server. %s %s (HTTP %s)%s",
+                    methodLabel,
+                    url,
+                    statusCode,
+                    snippet.isEmpty() ? "" : ": " + snippet);
+        }
+        return PSDeliveryHttpErrorSupport.formatExecutionError(
+                methodLabel, url, statusCode, responseData);
+    }
+
+    /**
+     * Records a transport failure and returns {@code null} once the delivery
+     * tier is marked offline; otherwise rethrows as
+     * {@link PSDeliveryClientException} with the same message.
+     */
+    private String handleTransportFailure(IOException ex)
+    {
+        failureCount++;
+        if (failureCount > MAX_FAILURES) {
+            offline = true;
+            log.info("Delivery Services are unavailable.  Suppressing further messages.");
+        }
+        logTransportFailure(ex);
+        String reqUrl = buildRequestOrigin();
+        if (!offline)
+            throw new PSDeliveryClientException("Unable to connect to delivery server at: {}." + reqUrl + ".");
+        return null;
+    }
+
+    private void logTransportFailure(IOException ex)
+    {
+        if (!offline) {
+            if (quietTransportFailures)
+                log.warn("Fatal transport error: {}", ex.getMessage());
+            else
+                log.error("Fatal transport error: {}", ex.getMessage());
+        }
+    }
+
+    private String buildRequestOrigin()
+    {
+        String reqUrl = this.requestUrl;
+        try {
+            URL parsedUrl = new URL(reqUrl);
+            reqUrl = parsedUrl.getProtocol() + "://" + parsedUrl.getHost() + ":" + parsedUrl.getPort();
+        }
+        catch (MalformedURLException e) {
+            if (!offline)
+                log.error(e.getLocalizedMessage());
+        }
+        return reqUrl;
     }
 
         private HttpClient createJdkHttpClient()
