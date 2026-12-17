@@ -105,6 +105,32 @@ describe("useDialogEscape (#3098)", () => {
     opener.remove();
   });
 
+  it("keeps one stable listener across busy flips so Escape is never swallowed (#8420)", () => {
+    const onCancel = vi.fn();
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const { rerender } = render(
+      <Harness open busy onCancel={onCancel} />,
+    );
+    const keydownAdds = () =>
+      addSpy.mock.calls.filter((c) => c[0] === "keydown").length;
+    expect(keydownAdds()).toBe(1);
+    // Busy flips (e.g. a wizard reaching its report step) must not tear
+    // down and re-register the listener: the old passive-effect version
+    // captured busy in its closure, so an Escape landing between the
+    // committing render and the re-subscription flush was ignored.
+    rerender(<Harness open busy={false} onCancel={onCancel} />);
+    expect(keydownAdds()).toBe(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    // And flipping back to busy gates Escape via the latest ref, still
+    // without re-subscribing.
+    rerender(<Harness open busy onCancel={onCancel} />);
+    expect(keydownAdds()).toBe(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    addSpy.mockRestore();
+  });
+
   it("removes keydown listener when open goes false or unmounts", () => {
     const onCancel = vi.fn();
     const addSpy = vi.spyOn(window, "addEventListener");

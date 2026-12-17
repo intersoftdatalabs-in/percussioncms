@@ -42,7 +42,14 @@
  * refuses a yes-no NUL.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useSearchParams } from "react-router";
 import {
   findAllowedTemplateMenus,
@@ -973,8 +980,17 @@ export function AssemblyHost({
   /**
    * A new preview document drops the toolbar target (the outgoing iframe
    * document lingers until its onLoad fires).
+   *
+   * <p>Layout effect (#8420): the clear must land in the same commit
+   * that renders the new preview frame. As a passive effect it could
+   * flush after an early click on a freshly painted inline region —
+   * the frame/marker were already observable while the clear was still
+   * queued — wiping the toolbar that click had just opened (observed
+   * as a full-suite Vitest flake in AssemblyHost.richToolbar under
+   * host load; passes in isolation where passive effects flush
+   * promptly).</p>
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     setRichField(null);
   }, [previewHref]);
 
