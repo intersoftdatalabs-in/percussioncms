@@ -349,6 +349,33 @@ class PSPipelineMapperRuntimePolicyTest {
     assertEquals(0, result.getRowCount(), "exists-suppressed rows must not leak raw backend fields");
   }
 
+  @Test
+  @DisplayName("SQL: all fields condition-suppressed yields empty result under both policies")
+  void sql_allSuppressedEmptyDocPolicy() throws Exception {
+    List<Map<String, Object>> canned =
+        List.of(row("itemSku", "sku-1", "qty", 3), row("itemSku", "sku-2", "qty", 7));
+
+    PipelineIrDocument allowed = sqlDoc("sqlAllSuppressedAllowed", true);
+    for (MappingEntryIr m : allowed.findResource("Q").getStages().getMapper().getMappings()) {
+      m.setCondition("qty > 99");
+    }
+    IPSPipelineRuntimeService runtimeAllowed =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), fakeSql(canned));
+    PipelineExecuteResult allowedResult =
+        runtimeAllowed.execute(allowed, allowed.findResource("Q"), PipelineExecuteRequest.empty());
+    assertEquals(0, allowedResult.getRowCount(), "all-suppressed rows must drop, not append {}");
+
+    PipelineIrDocument forced = sqlDoc("sqlAllSuppressedForced", false);
+    for (MappingEntryIr m : forced.findResource("Q").getStages().getMapper().getMappings()) {
+      m.setCondition("qty > 99");
+    }
+    IPSPipelineRuntimeService runtimeForced =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), fakeSql(canned));
+    PipelineExecuteResult forcedResult =
+        runtimeForced.execute(forced, forced.findResource("Q"), PipelineExecuteRequest.empty());
+    assertEquals(1, forcedResult.getRowCount(), "forced policy contributes exactly one mimicked row");
+  }
+
   // ---- fixtures ----
 
   private static String bundledUrl() {

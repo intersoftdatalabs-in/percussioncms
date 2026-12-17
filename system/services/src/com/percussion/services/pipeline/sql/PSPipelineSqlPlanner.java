@@ -1841,7 +1841,13 @@ public final class PSPipelineSqlPlanner {
           dest.put(m.jsonField, transformed);
         }
       }
-      out.add(dest);
+      // A row whose every field was condition-suppressed carries no document
+      // fields: drop it (mirroring HTTP mapRows) so an all-suppressed result
+      // is truly empty and the allowEmptyDocReturn policy applies upstream.
+      // Passthrough native columns keep dest non-empty and the row survives.
+      if (!dest.isEmpty()) {
+        out.add(dest);
+      }
     }
     return out;
   }
@@ -1865,6 +1871,9 @@ public final class PSPipelineSqlPlanner {
     for (ColumnMapping m : mappings) {
       try {
         if (!PSPipelineMappingEvaluator.matchesCondition(m.entry.getCondition(), Map.of())) {
+          // Fail closed on tampered transforms even for suppressed fields.
+          PSPipelineMappingEvaluator.validateTransform(
+              m.entry.getTransform(), m.entry.getTransformArgs());
           continue;
         }
         dest.put(

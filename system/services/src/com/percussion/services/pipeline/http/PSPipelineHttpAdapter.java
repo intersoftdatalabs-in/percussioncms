@@ -454,6 +454,8 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
       }
       try {
         if (!PSPipelineMappingEvaluator.matchesCondition(m.getCondition(), Map.of())) {
+          // Fail closed on tampered transforms even for suppressed fields.
+          PSPipelineMappingEvaluator.validateTransform(m.getTransform(), m.getTransformArgs());
           continue;
         }
         forced.put(
