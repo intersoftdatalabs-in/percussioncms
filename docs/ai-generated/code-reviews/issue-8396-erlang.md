@@ -197,3 +197,25 @@ Independent Erlang review BLOCKed PR #8444: `FolderAdaptor.updateSectionInfo` br
   Tests run: 5360, Failures: 0, Errors: 0, Skipped: 124. No new warnings in touched files.
 - Scope: BLOCK + test only. Non-blocking residuals remain tracked in #8443/#8445/#8446.
   This record is not an approval; Erlang re-review is pending.
+
+## Erlang re-review — PR #8444 LGTM (2026-12-17, one retry after erlang-fix)
+
+Independent re-review verdict: **LGTM**, subject to green checks on the final head.
+Full sanitized static gate + agy review: `docs/ai-generated/code-reviews/pr-8444-erlang.md`.
+
+- **BLOCK closed:** `FolderAdaptor.java:816-817` includes `blog` alongside `section`;
+  `PSSiteSectionService.update` (`applyValidatedSectionUpdate` + `updateSectionFolder`) never
+  writes `no_type`, so blog type is preserved. `FolderAdaptorBlogSectionInfoTest` drives public
+  `updateFolder` with a blog-typed section, asserts the captured properties, and fails without
+  the fix (mutation claim spot-verified); re-run green (1 test).
+- **Static gate:** `mkd-code-review analyze --pack percussion --machine-only` → 0 in-diff
+  findings, 28 preexisting (2 suppressed). New preexisting FolderAdaptor rows appended to
+  #8445 (paths) / #8446 (complexity `updateSectionInfo` cognitive=48).
+- **agy (`gemini-pro-orchestrator-neon`, full diff vs `origin/main`):** `0 [BLOCK]`,
+  `1 [NON-BLOCKING]` (ArchitectureShell site-change reset — already #8443). Explicitly confirms
+  the FolderAdaptor blog fix + regression test. The 4 prior `[NON-BLOCKING]` items were
+  re-adjudicated and remain non-blocking residuals (#8443; seedKey description; null
+  `updateBlog` 500-vs-400) — not overturned, with evidence in `pr-8444-erlang.md`.
+- **Checks:** code head `d0ebae6041` — QA wiring/product-docs/signed-commits pass;
+  CodeQL Analyze jobs were IN_PROGRESS at append time. Merge only after checks green on
+  this docs-only head.
