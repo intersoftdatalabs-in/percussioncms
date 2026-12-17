@@ -165,14 +165,107 @@ describe("contentTypeChoiceCatalog helpers (CD-07)", () => {
     });
   });
 
+  it("builds a global PUT payload, preserving type case and defaulting sortOrder (#8411)", () => {
+    expect(toChoiceCatalogPayload({ type: " GLOBAL ", globalId: 7 })).toEqual({
+      type: "GLOBAL",
+      sortOrder: "ascending",
+      globalId: 7,
+    });
+    // globalId omitted when absent; type-specific entries never leak into global.
+    expect(
+      toChoiceCatalogPayload({
+        type: "global",
+        entries: [{ value: "stale", label: "Stale" }],
+      }),
+    ).toEqual({ type: "global", sortOrder: "ascending" });
+  });
+
+  it("builds lookup and internalLookup payloads, omitting blank fields (#8411)", () => {
+    expect(
+      toChoiceCatalogPayload({
+        type: "InternalLookup",
+        lookupHref: " ../sys_lookup/foo.xml ",
+        lookupName: "  ",
+        lookupParams: [{ name: " q ", value: "abc" }],
+      }),
+    ).toEqual({
+      type: "InternalLookup",
+      sortOrder: "ascending",
+      lookupHref: "../sys_lookup/foo.xml",
+      lookupParams: [{ name: "q", value: "abc" }],
+    });
+    // Lookup with only blank fields leaves no lookup keys behind.
+    expect(
+      toChoiceCatalogPayload({ type: "lookup", lookupHref: "  ", lookupName: "" }),
+    ).toEqual({ type: "lookup", sortOrder: "ascending" });
+  });
+
+  it("builds a tableinfo PUT payload, trimming and dropping blank columns (#8411)", () => {
+    expect(
+      toChoiceCatalogPayload({
+        type: "TABLEINFO",
+        table: {
+          dataSource: " ds ",
+          tableName: " RXLOOKUP ",
+          labelColumn: " LABEL ",
+          valueColumn: " VALUE ",
+        },
+      }),
+    ).toEqual({
+      type: "TABLEINFO",
+      sortOrder: "ascending",
+      table: {
+        dataSource: "ds",
+        tableName: "RXLOOKUP",
+        labelColumn: "LABEL",
+        valueColumn: "VALUE",
+      },
+    });
+    // A table whose fields are all blank (or absent) is omitted entirely.
+    expect(
+      toChoiceCatalogPayload({
+        type: "tableinfo",
+        table: { tableName: "  ", labelColumn: "", valueColumn: " " },
+      }),
+    ).toEqual({ type: "tableinfo", sortOrder: "ascending" });
+    expect(toChoiceCatalogPayload({ type: "tableinfo" })).toEqual({
+      type: "tableinfo",
+      sortOrder: "ascending",
+    });
+    // Non-table types never carry a table, but common fields still apply.
+    expect(
+      toChoiceCatalogPayload({
+        type: "mystery",
+        table: { tableName: "T" },
+        nullEntry: { value: "", label: "None" },
+      }),
+    ).toEqual({
+      type: "mystery",
+      sortOrder: "ascending",
+      nullEntry: { value: "", label: "None" },
+    });
+  });
+
   it("reports missing required fields before PUT", () => {
     expect(choiceCatalogPayloadError(null)).toBeNull();
     expect(choiceCatalogPayloadError({ type: "local", entries: [] })).toBe("local-entries");
     expect(choiceCatalogPayloadError({ type: "global" })).toBe("global-id");
+    expect(choiceCatalogPayloadError({ type: "global", globalId: -1 })).toBe("global-id");
+    expect(choiceCatalogPayloadError({ type: "global", globalId: 0 })).toBeNull();
     expect(choiceCatalogPayloadError({ type: "lookup" })).toBe("lookup-href");
+    expect(choiceCatalogPayloadError({ type: "internalLookup", lookupHref: "  " })).toBe(
+      "lookup-href",
+    );
+    expect(choiceCatalogPayloadError({ type: "tableinfo" })).toBe("table");
     expect(choiceCatalogPayloadError({ type: "tableinfo", table: { tableName: "T" } })).toBe(
       "table",
     );
+    expect(
+      choiceCatalogPayloadError({
+        type: "tableinfo",
+        table: { tableName: "T", labelColumn: "L", valueColumn: "V" },
+      }),
+    ).toBeNull();
     expect(
       choiceCatalogPayloadError({
         type: "local",

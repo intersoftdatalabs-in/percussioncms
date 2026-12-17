@@ -371,63 +371,55 @@ function payloadDefaultSelected(
   return rows.length > 0 ? rows : undefined;
 }
 
-/**
- * Wire {@code choices} for PUT .../controlProperties. {@code type: none} clears.
- * Callers omit this object entirely when the catalog is unchanged.
- */
-export function toChoiceCatalogPayload(
-  catalog: ContentTypeChoiceCatalog | null | undefined,
-): ContentTypeChoiceCatalog {
-  if (isChoiceCatalogNone(catalog)) {
-    return { type: "none" };
+function payloadLookupFields(
+  src: ContentTypeChoiceCatalog,
+): Pick<ContentTypeChoiceCatalog, "lookupHref" | "lookupName" | "lookupParams"> {
+  const out: Pick<ContentTypeChoiceCatalog, "lookupHref" | "lookupName" | "lookupParams"> = {};
+  const href = (src.lookupHref || "").trim();
+  if (href) {
+    out.lookupHref = href;
   }
-  const src = catalog as ContentTypeChoiceCatalog;
-  const type = (src.type || "").trim();
-  const out: ContentTypeChoiceCatalog = { type };
-  const sortOrder = (src.sortOrder || "").trim() || "ascending";
-  out.sortOrder = sortOrder;
-  if (type.toLowerCase() === "global" && src.globalId != null) {
-    out.globalId = src.globalId;
+  const lookupName = (src.lookupName || "").trim();
+  if (lookupName) {
+    out.lookupName = lookupName;
   }
-  if (type.toLowerCase() === "local") {
-    out.entries = payloadEntries(src);
+  const lookupParams = payloadLookupParams(src.lookupParams);
+  if (lookupParams) {
+    out.lookupParams = lookupParams;
   }
-  if (type.toLowerCase() === "lookup" || type.toLowerCase() === "internallookup") {
-    const href = (src.lookupHref || "").trim();
-    if (href) {
-      out.lookupHref = href;
-    }
-    const lookupName = (src.lookupName || "").trim();
-    if (lookupName) {
-      out.lookupName = lookupName;
-    }
-    const lookupParams = payloadLookupParams(src.lookupParams);
-    if (lookupParams) {
-      out.lookupParams = lookupParams;
-    }
+  return out;
+}
+
+function payloadTable(
+  table: ContentTypeChoiceTable | undefined,
+): ContentTypeChoiceTable | undefined {
+  if (!table) {
+    return undefined;
   }
-  if (type.toLowerCase() === "tableinfo" && src.table) {
-    const table: ContentTypeChoiceTable = {};
-    const dataSource = (src.table.dataSource || "").trim();
-    const tableName = (src.table.tableName || "").trim();
-    const labelColumn = (src.table.labelColumn || "").trim();
-    const valueColumn = (src.table.valueColumn || "").trim();
-    if (dataSource) {
-      table.dataSource = dataSource;
-    }
-    if (tableName) {
-      table.tableName = tableName;
-    }
-    if (labelColumn) {
-      table.labelColumn = labelColumn;
-    }
-    if (valueColumn) {
-      table.valueColumn = valueColumn;
-    }
-    if (Object.keys(table).length > 0) {
-      out.table = table;
-    }
+  const out: ContentTypeChoiceTable = {};
+  const dataSource = (table.dataSource || "").trim();
+  const tableName = (table.tableName || "").trim();
+  const labelColumn = (table.labelColumn || "").trim();
+  const valueColumn = (table.valueColumn || "").trim();
+  if (dataSource) {
+    out.dataSource = dataSource;
   }
+  if (tableName) {
+    out.tableName = tableName;
+  }
+  if (labelColumn) {
+    out.labelColumn = labelColumn;
+  }
+  if (valueColumn) {
+    out.valueColumn = valueColumn;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function payloadCommonFields(
+  src: ContentTypeChoiceCatalog,
+): Pick<ContentTypeChoiceCatalog, "nullEntry" | "defaultSelected" | "filter"> {
+  const out: Pick<ContentTypeChoiceCatalog, "nullEntry" | "defaultSelected" | "filter"> = {};
   const nullEntry = payloadNullEntry(src);
   if (nullEntry) {
     out.nullEntry = nullEntry;
@@ -440,6 +432,42 @@ export function toChoiceCatalogPayload(
   if (filter) {
     out.filter = filter;
   }
+  return out;
+}
+
+/**
+ * Wire {@code choices} for PUT .../controlProperties. {@code type: none} clears.
+ * Callers omit this object entirely when the catalog is unchanged.
+ */
+export function toChoiceCatalogPayload(
+  catalog: ContentTypeChoiceCatalog | null | undefined,
+): ContentTypeChoiceCatalog {
+  if (isChoiceCatalogNone(catalog)) {
+    return { type: "none" };
+  }
+  const src = catalog as ContentTypeChoiceCatalog;
+  const type = (src.type || "").trim();
+  const kind = type.toLowerCase();
+  const out: ContentTypeChoiceCatalog = {
+    type,
+    sortOrder: (src.sortOrder || "").trim() || "ascending",
+  };
+  if (kind === "global" && src.globalId != null) {
+    out.globalId = src.globalId;
+  }
+  if (kind === "local") {
+    out.entries = payloadEntries(src);
+  }
+  if (kind === "lookup" || kind === "internallookup") {
+    Object.assign(out, payloadLookupFields(src));
+  }
+  if (kind === "tableinfo") {
+    const table = payloadTable(src.table);
+    if (table) {
+      out.table = table;
+    }
+  }
+  Object.assign(out, payloadCommonFields(src));
   return out;
 }
 
@@ -481,6 +509,18 @@ export function choiceCatalogsEqual(  a: ContentTypeChoiceCatalog | null | undef
   return JSON.stringify(toChoiceCatalogPayload(a)) === JSON.stringify(toChoiceCatalogPayload(b));
 }
 
+function tablePayloadError(table: ContentTypeChoiceTable | undefined): string | null {
+  if (
+    !table ||
+    !(table.tableName || "").trim() ||
+    !(table.labelColumn || "").trim() ||
+    !(table.valueColumn || "").trim()
+  ) {
+    return "table";
+  }
+  return null;
+}
+
 /** Client-side check before PUT so 400s from empty local/global catalogs stay in the SPA. */
 export function choiceCatalogPayloadError(
   catalog: ContentTypeChoiceCatalog | null | undefined,
@@ -498,21 +538,14 @@ export function choiceCatalogPayloadError(
       return "global-id";
     }
   }
-  if (type === "lookup" || type === "internallookup") {
-    if (!(catalog?.lookupHref || "").trim()) {
-      return "lookup-href";
-    }
+  if (
+    (type === "lookup" || type === "internallookup") &&
+    !(catalog?.lookupHref || "").trim()
+  ) {
+    return "lookup-href";
   }
   if (type === "tableinfo") {
-    const table = catalog?.table;
-    if (
-      !table ||
-      !(table.tableName || "").trim() ||
-      !(table.labelColumn || "").trim() ||
-      !(table.valueColumn || "").trim()
-    ) {
-      return "table";
-    }
+    return tablePayloadError(catalog?.table);
   }
   return null;
 }
