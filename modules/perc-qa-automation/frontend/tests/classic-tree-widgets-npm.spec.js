@@ -33,9 +33,10 @@
  *
  * <p>#8074 host note: every finder_js.jsp host retired with the primary
  * bridges (dashboard.jsp and webmgt.jsp 301 to SPA Home/Editor), so no
- * classic page loads FancyTree anymore. The page-load test below is
- * skipped; the asset-resolution test still pins the npm bytes and the
- * DynaTree removal.</p>
+ * classic page loads FancyTree anymore. #8344 then deleted finder_js.jsp
+ * itself (with the rest of the unused cm/app includes cluster). The
+ * page-load test below is skipped; the asset-resolution test still pins the
+ * npm bytes and the DynaTree removal.</p>
  */
 
 const { test, expect } = require("@playwright/test");

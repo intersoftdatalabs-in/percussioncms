@@ -940,7 +940,8 @@ function main() {
     buildBundlesFromConfig("static-bundles.json", 2);
     buildBundlesFromConfig("common-ui-bundle.json", 2);
 
-    // Phase 3: Create compatibility aliases for non-.min versions (for PercProcessMonitor.jsp)
+    // Phase 3: Create compatibility aliases for non-.min versions (classic
+    // hosts requested non-min names; PercProcessMonitor.jsp retired in #8344)
     console.log("\n🔗 Creating compatibility aliases...");
     const jslibMinDir = path.join(OUTPUT_DIR, "jslibMin");
     const cssMinDir = path.join(OUTPUT_DIR, "cssMin");

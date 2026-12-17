@@ -412,15 +412,21 @@ public class PSWebUiSpaFallbackFilterTest {
           PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(
               ("/ui/admin/tools/" + tool).toLowerCase()));
     }
-    // Kept: the AdminAuthentication shared include still passes through
-    // (null = no redirect). #8175 retired console/index (see pages[] above);
-    // #8176 retired the ConvertVariant/RxFix tools (see tools[] above).
-    assertNull(
+    // #8344: AdminAuthentication retired — the JSF auth include imported
+    // the deleted PSTopNavigation bean (uncompilable if hit) and had zero JSP
+    // callers; bookmarks 301 to SPA Admin. #8175 retired console/index (see
+    // pages[] above); #8176 retired the ConvertVariant/RxFix tools (tools[]).
+    assertEquals(
+        "/cm/app/?view=admin",
         PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
             "/ui/admin/AdminAuthentication.jsp", null));
-    assertFalse(
+    assertEquals(
+        "/cm/app/?view=admin&x=1",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/Rhythmyx/ui/admin/AdminAuthentication.jsp", "x=1"));
+    assertTrue(
         PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(
-            "/ui/admin/AdminAuthentication.jsp"));
+            "/ui/admin/adminauthentication.jsp"));
     assertFalse(PSWebUiSpaFallbackFilter.isRetiredSchedulerAdminJsp(null));
   }
 
@@ -443,13 +449,107 @@ public class PSWebUiSpaFallbackFilterTest {
           PSWebUiSpaFallbackFilter.isRetiredWorkflowDialogJsp(
               ("/ui/activeassembly/workflow/" + pane).toLowerCase()));
     }
-    assertNull(
+    // #8344: UserStatus.jsp is retired with the AA status/help fragments and
+    // now 301s to SPA Assembly (not an editor pass-through anymore).
+    assertEquals(
+        "/cm/app/?view=assembly",
         PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
             "/ui/activeassembly/UserStatus.jsp", null));
     assertFalse(
         PSWebUiSpaFallbackFilter.isRetiredWorkflowDialogJsp(
             "/ui/activeassembly/userstatus.jsp"));
     assertFalse(PSWebUiSpaFallbackFilter.isRetiredWorkflowDialogJsp(null));
+  }
+
+  @Test
+  public void retiredContentJspsRedirectToExplorerView() {
+    // #8344: eleven Dojo ui/content fragments deleted (dojo.js gone);
+    // MetaDataTable.jsp still ships (sys_Templates.xsl references it) and
+    // must pass through with no redirect.
+    String[] pages = {
+      "ContentBrowserDialog.jsp",
+      "CreateItem.jsp",
+      "addressbarpanel.jsp",
+      "commandpanel.jsp",
+      "filteringtable.jsp",
+      "filterpanel.jsp",
+      "searchpanel.jsp",
+      "selecttemplate.jsp",
+      "sitefolderparam.jsp",
+      "sitesfolderpanel.jsp",
+      "snippetpicker.jsp"
+    };
+    for (String page : pages) {
+      assertEquals(
+          "/cm/app/?view=explorer",
+          PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+              "/ui/content/" + page, null));
+      assertEquals(
+          "/cm/app/?view=explorer&sys_folderid=7",
+          PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+              "/Rhythmyx/ui/content/" + page, "sys_folderid=7"));
+      assertTrue(
+          PSWebUiSpaFallbackFilter.isRetiredContentJsp(
+              ("/ui/content/" + page).toLowerCase()));
+    }
+    assertNull(
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/ui/content/MetaDataTable.jsp", null));
+    assertFalse(
+        PSWebUiSpaFallbackFilter.isRetiredContentJsp("/ui/content/metadatatable.jsp"));
+    assertFalse(PSWebUiSpaFallbackFilter.isRetiredContentJsp(null));
+  }
+
+  @Test
+  public void retiredProcessMonitorJspsRedirectToHomeGadgets() {
+    // #8344: PercProcessMonitor.jsp popup host deleted; the monitor lives on
+    // SPA Home gadgets. Default section=gadgets mirrors the dashboard 301.
+    assertEquals(
+        "/cm/app/?view=home&section=gadgets",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/app/popups/PercProcessMonitor.jsp", null));
+    assertEquals(
+        "/cm/app/?view=home&section=gadgets",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/pages/app/popups/PercProcessMonitor.jsp", null));
+    assertEquals(
+        "/cm/app/?view=home&section=library",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/cm/app/popups/PercProcessMonitor.jsp", "section=library"));
+    assertTrue(
+        PSWebUiSpaFallbackFilter.isRetiredProcessMonitorJsp(
+            "/cm/app/popups/percprocessmonitor.jsp"));
+    assertTrue(
+        PSWebUiSpaFallbackFilter.isRetiredProcessMonitorJsp(
+            "/rhythmyx/cm/pages/app/popups/percprocessmonitor.jsp"));
+    assertFalse(
+        PSWebUiSpaFallbackFilter.isRetiredProcessMonitorJsp(
+            "/cm/app/popups/otherpopup.jsp"));
+    assertFalse(PSWebUiSpaFallbackFilter.isRetiredProcessMonitorJsp(null));
+  }
+
+  @Test
+  public void retiredActiveAssemblyJspsRedirectToAssemblyView() {
+    // #8344: AA UserStatus / about-help fragments deleted; stragglers land
+    // on the SPA Assembly entry. Sibling AA pages pass through.
+    assertEquals(
+        "/cm/app/?view=assembly",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/ui/activeassembly/UserStatus.jsp", null));
+    assertEquals(
+        "/cm/app/?view=assembly",
+        PSWebUiSpaFallbackFilter.buildRetiredJspRedirectLocation(
+            "/Rhythmyx/ui/activeassembly/help/aboutaahelp.jsp", null));
+    assertTrue(
+        PSWebUiSpaFallbackFilter.isRetiredActiveAssemblyJsp(
+            "/ui/activeassembly/userstatus.jsp"));
+    assertTrue(
+        PSWebUiSpaFallbackFilter.isRetiredActiveAssemblyJsp(
+            "/ui/activeassembly/help/aboutaahelp.jsp"));
+    assertFalse(
+        PSWebUiSpaFallbackFilter.isRetiredActiveAssemblyJsp(
+            "/ui/activeassembly/workflow/workflowactions.jsp"));
+    assertFalse(PSWebUiSpaFallbackFilter.isRetiredActiveAssemblyJsp(null));
   }
 
   @Test

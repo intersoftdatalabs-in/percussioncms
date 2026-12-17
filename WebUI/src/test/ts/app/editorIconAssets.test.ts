@@ -18,12 +18,13 @@
 /**
  * Static-resource contract for editor toolbar icons (#3332 / parent #3329).
  *
- * The files live under {@code /cm/images/icons/editor}. Toolbar JSPs must
- * request that canonical tree — not {@code /cm/pages/app/images/...} which
- * 404s under the SPA mount.
+ * The files live under {@code /cm/images/icons/editor}. The classic toolbar
+ * JSPs that used to request them were retired in #8344 (the SPA editor
+ * toolbar requests the canonical tree — not {@code /cm/pages/app/images/...}
+ * which 404s under the SPA mount).
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -34,14 +35,16 @@ const TOOLBAR_JSPS = [
   "cm/pages/app/includes/content_toolbar.jsp",
 ] as const;
 
+// #8344: the classic content_toolbar.jsp includes (and the whole unused
+// cm/app includes cluster) are retired; the SPA editor toolbar owns the
+// icons now. This spec therefore only pins that the retired toolbar JSPs
+// stay deleted while the canonical icon assets keep shipping.
+const RETIRED_TOOLBAR_JSPS = TOOLBAR_JSPS;
+
 const EDITOR_ICONS = [
   "cm/images/icons/editor/delete.png",
   "cm/images/icons/editor/edit.png",
 ] as const;
-
-function read(rel: string): string {
-  return readFileSync(resolve(webappRoot, rel), "utf8").replace(/\r\n/g, "\n");
-}
 
 describe("editor toolbar icon assets (#3332)", () => {
   it("ships delete.png and edit.png under /cm/images/icons/editor", () => {
@@ -50,14 +53,9 @@ describe("editor toolbar icon assets (#3332)", () => {
     }
   });
 
-  it("toolbar JSPs request canonical /cm/images paths, not SPA-mount images", () => {
-    for (const rel of TOOLBAR_JSPS) {
-      const text = read(rel);
-      expect(text, rel).toContain('src="/cm/images/icons/editor/delete.png"');
-      expect(text, rel).toContain('src="/cm/images/icons/editor/edit.png"');
-      expect(text, rel).not.toContain("/cm/pages/app/images/");
-      expect(text, rel).not.toContain("/cm/app/images/icons/editor/");
-      expect(text, rel).toContain("onerror=");
+  it("retired classic toolbar JSPs stay deleted (#8344)", () => {
+    for (const rel of RETIRED_TOOLBAR_JSPS) {
+      expect(existsSync(resolve(webappRoot, rel)), rel).toBe(false);
     }
   });
 });

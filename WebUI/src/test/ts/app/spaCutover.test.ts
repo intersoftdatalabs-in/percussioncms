@@ -356,8 +356,10 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
     // per-row detail affordance is its React replacement. #8175: console + index
     // retired — the Server Console tool is their React replacement. #8176: the
     // last two MyFaces/JSF Admin tools (ConvertVariant/RxFix) retired to React
-    // Admin Tools. Kept: the AdminAuthentication shared include.
+    // Admin Tools. #8344: AdminAuthentication retired (uncompilable JSF auth
+    // include; bookmarks 301 to SPA Admin via the scheduler-admin servlet).
     const retiredTop = [
+      "AdminAuthentication.jsp",
       "ScheduledTask.jsp",
       "ScheduledTaskList.jsp",
       "RemoveConfirmation.jsp",
@@ -385,15 +387,11 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
     for (const file of retiredTools) {
       expect(existsSync(resolve(webappRoot, `ui/admin/tools/${file}`)), file).toBe(false);
     }
-    // Kept scheduler-console pages remain in the distribution.
-    // (AdminAuthentication.jsp stays as a shared auth include; the former
-    // ConvertVariant/RxFix includers were retired in #8176.)
-    const kept = [
-      "ui/admin/AdminAuthentication.jsp",
-    ];
-    for (const rel of kept) {
-      expect(existsSync(resolve(webappRoot, rel)), rel).toBe(true);
-    }
+    // No scheduler-console pages remain in the distribution. (The former
+    // AdminAuthentication shared include was retired in #8344 and the former
+    // ConvertVariant/RxFix includers were retired in #8176; the retiredTop
+    // loop above pins AdminAuthentication.jsp deleted, and the .faces
+    // spellings are mapped below alongside the .jsp URLs.)
     const filter = read(
       resolve(
         __dirname,
@@ -438,7 +436,8 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
     // in-context transitions, comment enforcement, and ad-hoc assignees via REST
     // (us4-item-transitions asserts zero legacy-CE requests). The Dojo
     // WorkflowActions.js dialog panes are deleted; stragglers 301 to the SPA
-    // editor shell. Sibling UserStatus.jsp / help pages keep shipping.
+    // editor shell. Sibling UserStatus.jsp / help pages were retired in
+    // #8344 under the AA status/help predicate (see the #8344 test below).
     const panes = [
       "workflowactions.jsp",
       "adhocsearch.jsp",
@@ -458,7 +457,8 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
       "ui/activeassembly/UserStatus.jsp",
       "ui/activeassembly/help/aboutaahelp.jsp",
     ]) {
-      expect(existsSync(resolve(webappRoot, rel)), rel).toBe(true);
+      // Retired in #8344 (see below); no longer kept in the distribution.
+      expect(existsSync(resolve(webappRoot, rel)), rel).toBe(false);
     }
     const filter = read(
       resolve(
@@ -484,6 +484,143 @@ describe("PR-5 aggressive index.jsp SPA cutover (retained)", () => {
     // Filter covers the /ui/activeassembly/workflow tree so bypassed bookmarks
     // still 301 (same belt-and-braces as /ui/admin/* in #6140).
     expect(webXml).toContain("<url-pattern>/ui/activeassembly/workflow/*</url-pattern>");
+  });
+
+  it("legacy WebUI fragments are retired; bookmarks 301 to SPA (#8344)", () => {
+    // Child of #4530. The uncompilable AdminAuthentication include, dead
+    // layout/nav tags, Dojo ui/content dialogs (except MetaDataTable.jsp,
+    // still referenced by sys_Templates.xsl), AA status/help fragments, the
+    // unused classic cm/app includes, and PercProcessMonitor.jsp are deleted
+    // from every shipped tree (src app/pages + war mirror); bookmarks 301 to
+    // SPA Admin/Explorer/Home-gadgets/Assembly via filter + exact servlets.
+    // perc_newSiteDialog.jsp was already retired by #8226 (stays deleted,
+    // pinned by retired-legacy-template-editor.test.ts).
+    const contentRetired = [
+      "ContentBrowserDialog.jsp",
+      "CreateItem.jsp",
+      "addressbarpanel.jsp",
+      "commandpanel.jsp",
+      "filteringtable.jsp",
+      "filterpanel.jsp",
+      "searchpanel.jsp",
+      "selecttemplate.jsp",
+      "sitefolderparam.jsp",
+      "sitesfolderpanel.jsp",
+      "snippetpicker.jsp",
+    ];
+    for (const file of contentRetired) {
+      expect(
+        existsSync(resolve(webappRoot, `ui/content/${file}`)),
+        file,
+      ).toBe(false);
+    }
+    // Kept: MetaDataTable.jsp still ships (sys_Templates.xsl:3779).
+    expect(
+      existsSync(resolve(webappRoot, "ui/content/MetaDataTable.jsp")),
+      "ui/content/MetaDataTable.jsp",
+    ).toBe(true);
+    // Dead header/layout/nav fragments (ui/header.jsp consumers
+    // banner/error/userstatus now inline its stylesheet links).
+    for (const rel of [
+      "ui/header.jsp",
+      "WEB-INF/tags/layout/admin.tag",
+      "WEB-INF/tags/layout/publishing.tag",
+      "WEB-INF/tags/layout/pubruntime.tag",
+      "WEB-INF/tags/nav/adminbreadcrumbs.tag",
+      "WEB-INF/tags/nav/editorbreadcrumbs.tag",
+      "WEB-INF/tags/nav/listbreadcrumbs.tag",
+      "WEB-INF/tags/nav/runtimebreadcrumbs.tag",
+    ]) {
+      expect(existsSync(resolve(webappRoot, rel)), rel).toBe(false);
+    }
+    for (const rel of ["ui/banner.jsp", "ui/error.jsp", "ui/userstatus.jsp"]) {
+      const text = read(resolve(webappRoot, rel));
+      expect(text, rel).not.toContain('file="header.jsp"');
+      expect(text, rel).toContain("/sys_resources/css/templates.css");
+    }
+    // Unused classic cm/app includes + Process Monitor popup (app, pages,
+    // and war mirrors).
+    const includesRetired = [
+      "includes/header.jsp",
+      "includes/mainnav.jsp",
+      "includes/finder.jsp",
+      "includes/finder_js.jsp",
+      "includes/content_toolbar.jsp",
+      "includes/minuetCommonTemplates/alertTemplates.jsp",
+      "includes/minuetCommonTemplates/navigationTemplates.jsp",
+      "includes/serverEditors/serverEditor.jsp",
+      "includes/serverEditors/propEditor.jsp",
+      "includes/serverEditors/propReadOnlyEditor.jsp",
+      "popups/PercProcessMonitor.jsp",
+    ];
+    for (const rel of includesRetired) {
+      expect(
+        existsSync(resolve(webappRoot, `cm/app/${rel}`)),
+        `cm/app/${rel}`,
+      ).toBe(false);
+      expect(
+        existsSync(resolve(webappRoot, `cm/pages/app/${rel}`)),
+        `cm/pages/app/${rel}`,
+      ).toBe(false);
+      expect(
+        existsSync(resolve(__dirname, `../../../../war/app/${rel}`)),
+        `war/app/${rel}`,
+      ).toBe(false);
+    }
+    // Kept classic includes still ship (importTemplate.jsp hosts, #8226).
+    for (const rel of ["includes/common_js.jsp", "includes/common_css.jsp"]) {
+      expect(
+        existsSync(resolve(webappRoot, `cm/app/${rel}`)),
+        `cm/app/${rel}`,
+      ).toBe(true);
+    }
+    // The unvalidated view=popup redirect branch is closed in every tree.
+    for (const p of [
+      read(appIndex),
+      read(pagesIndex),
+      read(resolve(__dirname, "../../../../war/app/index.jsp")),
+    ]) {
+      expect(p).not.toContain('view.equals("popup")');
+      // The removal note sits inside the scriptlet: it must be a Java
+      // comment, never a JSP comment (Jasper cannot compile `<%--` there).
+      expect(p).not.toContain("<%-- #8344");
+      expect(p).toContain("// #8344: the unvalidated view=popup");
+    }
+    // ?view=assembly must dispatch to entry=assembly (not unavailable):
+    // both src trees list it in spaViews and map entry=view for it.
+    for (const p of [read(appIndex), read(pagesIndex)]) {
+      expect(p).toContain('"assembly"');
+      expect(p).toContain('"assembly".equals(view)');
+    }
+    const filter = read(
+      resolve(
+        __dirname,
+        "../../../main/java/com/percussion/webui/filter/PSWebUiSpaFallbackFilter.java",
+      ),
+    );
+    expect(filter).toContain("isRetiredContentJsp");
+    expect(filter).toContain("isRetiredProcessMonitorJsp");
+    expect(filter).toContain("isRetiredActiveAssemblyJsp");
+    const redirect = read(
+      resolve(
+        __dirname,
+        "../../../main/java/com/percussion/webui/util/PSEditorHostRedirect.java",
+      ),
+    );
+    expect(redirect).toContain("isRetiredContentJsp");
+    expect(redirect).toContain("isRetiredProcessMonitorJsp");
+    expect(redirect).toContain("isRetiredActiveAssemblyJsp");
+    const webXml = read(resolve(webappRoot, "WEB-INF/web.xml"));
+    expect(webXml).toContain("PSRetiredContentRedirect");
+    expect(webXml).toContain("PSRetiredActiveAssemblyRedirect");
+    expect(webXml).toContain("/cm/app/popups/PercProcessMonitor.jsp");
+    expect(webXml).toContain("/cm/pages/app/popups/PercProcessMonitor.jsp");
+    expect(webXml).toContain("/ui/content/ContentBrowserDialog.jsp");
+    expect(webXml).toContain("/Rhythmyx/ui/content/snippetpicker.jsp");
+    expect(webXml).toContain("/ui/activeassembly/UserStatus.jsp");
+    expect(webXml).toContain("<url-pattern>/ui/content/*</url-pattern>");
+    // MetaDataTable.jsp is not retired: no redirect mapping for it.
+    expect(webXml).not.toContain("/ui/content/MetaDataTable.jsp");
   });
 
   it("does not pack retired perc_architecture bundles (#3099)", () => {

@@ -127,6 +127,35 @@ legacy JSP files no longer ship in the 8.2 distribution. In-context workflow
 transitions — including comment enforcement and ad-hoc assignees — live in the
 editor workflow panel, which transitions through REST, never the retired panes.
 
+Bookmarks to the retired legacy WebUI fragments also return HTTP 301 to the SPA
+shell, and the legacy JSP files no longer ship in the 8.2 distribution:
+
+- `ui/admin/AdminAuthentication.jsp` → SPA **Admin** (`?view=admin`). The old
+  shared include imported a JSF bean that no longer exists, so it could not
+  load; it had no remaining callers.
+- `ui/content/*.jsp` Dojo dialogs (`ContentBrowserDialog.jsp`, `CreateItem.jsp`,
+  `addressbarpanel.jsp`, `commandpanel.jsp`, `filteringtable.jsp`,
+  `filterpanel.jsp`, `searchpanel.jsp`, `selecttemplate.jsp`,
+  `sitefolderparam.jsp`, `sitesfolderpanel.jsp`, `snippetpicker.jsp`) → SPA
+  **Explorer** (`?view=explorer`). These fragments loaded the removed Dojo
+  library and could not run; browsing, search, and creation live in Explorer,
+  and template/snippet picking lives in Assembly. `MetaDataTable.jsp` is not
+  retired and still ships (template metadata still references it).
+- `cm/app/popups/PercProcessMonitor.jsp` (and the `cm/pages/app` mirror) → SPA
+  **Home** gadgets (`?view=home&section=gadgets`), where the process monitor
+  widget now lives. The Home Gadgets section is the landing page whenever the
+  bookmark carries no `section` parameter.
+- `ui/activeassembly/UserStatus.jsp` and
+  `ui/activeassembly/help/aboutaahelp.jsp` → SPA **Assembly**
+  (`?view=assembly`).
+
+The classic `cm/app` includes cluster (`header`, `mainnav`, `finder`,
+`finder_js`, `content_toolbar`, the minuet common templates, and the server
+editors) is likewise retired and no longer ships; the SPA shell owns that
+chrome. The old `?view=popup` dispatcher link form is closed: it reflected the
+raw `popuppage` parameter into a redirect location and is no longer honored.
+Use the SPA routes above instead of stored popup bookmarks.
+
 Each tab should show its list or empty state. If a tab cannot load its data, the rest of
 the Admin shell (title and tab list) stays usable so you can switch tabs or reload —
 you should not see a full-page **Unable to load Admin** / **Unable to load Administration**

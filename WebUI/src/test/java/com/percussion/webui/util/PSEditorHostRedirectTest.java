@@ -136,11 +136,15 @@ public class PSEditorHostRedirectTest {
           PSEditorHostRedirect.isRetiredSchedulerAdminJsp(
               "/ui/admin/tools/" + tool + ".faces"));
     }
-    // Kept pages still pass through: the AdminAuthentication shared include.
-    // console/index retired in #8175 and ConvertVariant/RxFix tools retired in
-    // #8176 (asserted in pages[]/tools[] above).
-    assertFalse(
-        PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/AdminAuthentication.jsp"));
+    // #8344: AdminAuthentication retired (uncompilable JSF auth include with
+    // zero JSP callers) and now matches the scheduler-admin predicate so its
+    // bookmarks 301 to SPA Admin. console/index retired in #8175 and
+    // ConvertVariant/RxFix tools retired in #8176 (asserted above).
+    assertTrue(
+        PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin/adminauthentication.jsp"));
+    assertTrue(
+        PSEditorHostRedirect.isRetiredSchedulerAdminJsp(
+            "/rhythmyx/ui/admin/adminauthentication.faces"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/ui/admin-scheduledtask.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp("/cm/app/tasklogs.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredSchedulerAdminJsp(null));
@@ -149,7 +153,9 @@ public class PSEditorHostRedirectTest {
   @Test
   public void retiredWorkflowDialogJspsMatchActiveAssemblyWorkflowTree() {
     // #6139 FR-002: three AA workflow dialog-pane fragments retired from
-    // ui/activeassembly/workflow. Sibling UserStatus.jsp / help pages keep passing through.
+    // ui/activeassembly/workflow. Sibling UserStatus.jsp / help pages are
+    // retired in #8344 under the AA status/help predicate (asserted in
+    // retiredActiveAssemblyJspsMatchStatusAndHelpTree below), not this one.
     String[] panes = {"workflowactions.jsp", "adhocsearch.jsp", "adhocresults.jsp"};
     for (String pane : panes) {
       assertTrue(
@@ -170,6 +176,78 @@ public class PSEditorHostRedirectTest {
     assertFalse(
         PSEditorHostRedirect.isRetiredWorkflowDialogJsp("/cm/app/workflowactions.jsp"));
     assertFalse(PSEditorHostRedirect.isRetiredWorkflowDialogJsp(null));
+  }
+
+  @Test
+  public void retiredContentJspsMatchDojoUiContentTree() {
+    // #8344: eleven Dojo ui/content fragments retired; MetaDataTable.jsp
+    // (still referenced by sys_Templates.xsl) is NOT retired.
+    String[] pages = {
+      "contentbrowserdialog.jsp",
+      "createitem.jsp",
+      "addressbarpanel.jsp",
+      "commandpanel.jsp",
+      "filteringtable.jsp",
+      "filterpanel.jsp",
+      "searchpanel.jsp",
+      "selecttemplate.jsp",
+      "sitefolderparam.jsp",
+      "sitesfolderpanel.jsp",
+      "snippetpicker.jsp"
+    };
+    for (String page : pages) {
+      assertTrue(
+          PSEditorHostRedirect.isRetiredContentJsp("/ui/content/" + page));
+      assertTrue(
+          PSEditorHostRedirect.isRetiredContentJsp("/Rhythmyx/ui/content/" + page));
+    }
+    assertFalse(
+        PSEditorHostRedirect.isRetiredContentJsp("/ui/content/metadatatable.jsp"));
+    assertFalse(
+        PSEditorHostRedirect.isRetiredContentJsp("/ui/content-other/searchpanel.jsp"));
+    assertFalse(PSEditorHostRedirect.isRetiredContentJsp("/cm/app/searchpanel.jsp"));
+    assertFalse(PSEditorHostRedirect.isRetiredContentJsp(null));
+  }
+
+  @Test
+  public void retiredProcessMonitorJspMatchesPopupsTree() {
+    // #8344: PercProcessMonitor.jsp popup host retired in both app trees.
+    assertTrue(
+        PSEditorHostRedirect.isRetiredProcessMonitorJsp(
+            "/cm/app/popups/percprocessmonitor.jsp"));
+    assertTrue(
+        PSEditorHostRedirect.isRetiredProcessMonitorJsp(
+            "/cm/pages/app/popups/percprocessmonitor.jsp"));
+    assertTrue(
+        PSEditorHostRedirect.isRetiredProcessMonitorJsp(
+            "/Rhythmyx/cm/app/popups/percprocessmonitor.jsp"));
+    assertFalse(
+        PSEditorHostRedirect.isRetiredProcessMonitorJsp(
+            "/cm/app/percprocessmonitor.jsp"));
+    assertFalse(
+        PSEditorHostRedirect.isRetiredProcessMonitorJsp(
+            "/cm/app/popups/otherpopup.jsp"));
+    assertFalse(PSEditorHostRedirect.isRetiredProcessMonitorJsp(null));
+  }
+
+  @Test
+  public void retiredActiveAssemblyJspsMatchStatusAndHelpTree() {
+    // #8344: UserStatus.jsp / help/aboutaahelp.jsp retired.
+    assertTrue(
+        PSEditorHostRedirect.isRetiredActiveAssemblyJsp(
+            "/ui/activeassembly/userstatus.jsp"));
+    assertTrue(
+        PSEditorHostRedirect.isRetiredActiveAssemblyJsp(
+            "/ui/activeassembly/help/aboutaahelp.jsp"));
+    assertTrue(
+        PSEditorHostRedirect.isRetiredActiveAssemblyJsp(
+            "/Rhythmyx/ui/activeassembly/userstatus.jsp"));
+    assertFalse(
+        PSEditorHostRedirect.isRetiredActiveAssemblyJsp(
+            "/ui/activeassembly/workflow/workflowactions.jsp"));
+    assertFalse(
+        PSEditorHostRedirect.isRetiredActiveAssemblyJsp("/cm/app/userstatus.jsp"));
+    assertFalse(PSEditorHostRedirect.isRetiredActiveAssemblyJsp(null));
   }
 
   @Test
