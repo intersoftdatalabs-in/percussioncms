@@ -3117,7 +3117,13 @@ export function ContentTypeDetailPanel({
                 {DEV_MSG.CT_FIELD_ADD}
               </button>
             </div>
-            <div style={{ overflowX: "auto" }}>
+            <div
+              style={{ overflowX: "auto" }}
+              tabIndex={0}
+              role="region"
+              aria-label={DEV_MSG.CT_FIELDS_TABLE_REGION}
+              data-testid="developer-ct-fields-scroll-region"
+            >
               <table
                 data-testid="developer-ct-fields-table"
                 style={{
