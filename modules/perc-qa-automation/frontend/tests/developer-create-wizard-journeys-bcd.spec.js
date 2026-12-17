@@ -163,10 +163,15 @@ async function createTrialTypeViaWizard(page, prefix, onName) {
 
 /** Lock-held UI delete of a trial content type; polls REST to 404. */
 async function deleteTrialTypeViaUi(page, typeName) {
-  const status = page.locator('[data-testid="developer-ct-lock-status"]');
-  if (!/locked by you/i.test((await status.innerText()).trim())) {
-    await page.locator('[data-testid="developer-ct-lock"]').click();
-    await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+  // Edit/Save/Cancel toolbar (#8000/#8019): Edit acquires the design lock,
+  // Save releases it, and the lock icon's title carries the locked state.
+  const status = page.locator('[data-testid="developer-ct-lock-icon"]');
+  const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+  await expect(status).toBeVisible({ timeout: 20_000 });
+  if (!/locked by/i.test((await status.getAttribute("title")) || "")) {
+    await expect(lockBtn).toBeEnabled({ timeout: 20_000 });
+    await lockBtn.click();
+    await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
   }
   await page.locator('[data-testid="developer-ct-delete"]').click();
   await expect(page.locator('[data-testid="developer-catalog-confirm-dialog"]')).toBeVisible();
@@ -354,7 +359,9 @@ async function cleanupJourneyBTrial(page, trial) {
 
 /** Journey C `finally` teardown: item, view, search, then type. */
 async function cleanupJourneyCTrial(page, trial) {
-  await quietRecycleAndPurgeItem(page, trial.itemId, trial.itemName);
+  if (!trial.purged) {
+    await quietRecycleAndPurgeItem(page, trial.itemId, trial.itemName);
+  }
   if (!trial.drained) {
     await quietDrainIndexQueue(page, trial.searchName, trial.itemName);
   }
@@ -381,7 +388,9 @@ async function cleanupJourneyCTrial(page, trial) {
  * modification with it -- no separate UI restore is attempted here.
  */
 async function cleanupJourneyDTrial(page, trial) {
-  await quietRecycleAndPurgeItem(page, trial.itemId, trial.itemName);
+  if (!trial.purged) {
+    await quietRecycleAndPurgeItem(page, trial.itemId, trial.itemName);
+  }
   await quietDeleteTrialType(page, trial.typeName);
 }
 
@@ -738,10 +747,14 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       await expect(detail).toBeVisible({ timeout: 30_000 });
 
       // Associate the trial type (lock → add → save), mirroring the
-      // content-type-assoc surface.
+      // content-type-assoc surface. Template detail is tabbed (#7992):
+      // the association editor lives on the Content Types tab.
       const lockBtn = page.locator('[data-testid="developer-tpl-lock-edit"]');
       const saveBtn = page.locator('[data-testid="developer-tpl-lock-save"]');
       const status = page.locator('[data-testid="developer-tpl-lock-icon"]');
+      const ctTab = page.locator('[data-testid="developer-tpl-tab-content-types"]');
+      await expect(ctTab).toBeVisible({ timeout: 30_000 });
+      await ctTab.click();
       await expect(lockBtn).toBeEnabled();
       await lockBtn.click();
       await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
@@ -762,16 +775,22 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       await expect(assocRow.first()).toBeVisible();
 
       // Slot assignment renders for the assembled template (perc.page ships
-      // slots, so the slots table must render inside the Slots section).
+      // slots, so the slots editor must render inside the Slots tab).
+      const slotsTab = page.locator('[data-testid="developer-tpl-tab-slots"]');
+      await expect(slotsTab).toBeVisible({ timeout: 20_000 });
+      await slotsTab.click();
       const slotsSection = page.locator('[data-testid="developer-tpl-slots"]');
       await expect(slotsSection).toBeVisible({ timeout: 20_000 });
       const slotsTable = page.locator('[data-testid="developer-tpl-slots-table"]');
       await expect(slotsTable).toBeVisible({ timeout: 20_000 });
-      expect(await slotsTable.locator("tbody tr").count()).toBeGreaterThan(0);
+      const slotBoxes = page.locator('[data-testid^="developer-tpl-slot-check-"]');
+      expect(await slotBoxes.count()).toBeGreaterThan(0);
       await page.screenshot({ path: "test-results/live-proof-7529-journey-b.png" });
 
-      // Restore: Save released the lock, so re-acquire Edit before removing.
+      // Restore: Save released the lock, so re-acquire Edit on the Content
+      // Types tab before removing the association.
       await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
+      await ctTab.click();
       await lockBtn.click();
       await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await assocRow
@@ -852,6 +871,7 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       itemId: null,
       itemName: null,
       drained: false,
+      purged: false,
     };
     try {
       // Trial type half: a wizard-created type to own the created item.
@@ -1102,6 +1122,9 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       await saveTrialItemTitleViaRest(page, createdItemId, "sys_title", createdName);
       await recycleTrialItemViaRest(page, createdItemId, createdName);
       await purgeTrialItemViaRest(page, createdItemId);
+      // Already purged: skip the finally teardown's recycle/checkout retry,
+      // which would log a server ERROR for the purged content id.
+      trial.purged = true;
       await drainIndexQueueForItem(page, searchName, createdName);
       trial.drained = true;
       await page.goto(developerUrl("views"), { waitUntil: "networkidle" });
@@ -1203,7 +1226,7 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
     await loginAsAdmin(page);
     // Trial state for best-effort `finally` teardown (#7595).
-    const trial = { typeName: null, itemId: null, itemName: null };
+    const trial = { typeName: null, itemId: null, itemName: null, purged: false };
     try {
       const typeName = await createTrialTypeViaWizard(page, "JourneyD", (n) => {
         trial.typeName = n;
@@ -1227,6 +1250,11 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
         });
       trial.itemId = ruleItemId;
       trial.itemName = ruleItemName;
+      // Field-rule expressions live on the detail panel's Field Config tab
+      // (#7991/#8019); the default Fields tab keeps it hidden.
+      const fieldConfigTab = page.locator('[data-testid="developer-ct-tab-field-config"]');
+      await expect(fieldConfigTab).toBeVisible({ timeout: 30_000 });
+      await fieldConfigTab.click();
       const fieldSelect = page.locator('[data-testid="developer-ct-fr-field"]');
       await expect(fieldSelect).toBeVisible({ timeout: 20_000 });
       // Drive all rule writes at sys_title (not the select default): UI
@@ -1241,16 +1269,16 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
         timeout: 20_000,
       });
 
-      const lockBtn = page.locator('[data-testid="developer-ct-lock"]');
-      const saveBtn = page.locator('[data-testid="developer-ct-save"]');
-      const status = page.locator('[data-testid="developer-ct-lock-status"]');
+      const lockBtn = page.locator('[data-testid="developer-ct-lock-edit"]');
+      const saveBtn = page.locator('[data-testid="developer-ct-lock-save"]');
+      const status = page.locator('[data-testid="developer-ct-lock-icon"]');
       const ctNotice = page.locator('[data-testid="developer-ct-detail-notice"]');
       const ctError = page.locator('[data-testid="developer-ct-detail-error"]');
       const frError = page.locator('[data-testid="developer-ct-fr-error"]');
 
       await expect(lockBtn).toBeEnabled({ timeout: 30_000 });
       await lockBtn.click();
-      await expect(status).toHaveText(/Locked by you/i, { timeout: 20_000 });
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
       await expect(validation).toBeEnabled();
 
       const originalText = await validation.inputValue();
@@ -1269,6 +1297,8 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
         throw new Error(`Field-rule save failed: ${(await frError.innerText()).trim()}`);
       }
       await expect(ctNotice).toContainText(/saved/i);
+      // Save persists and releases the design lock (#8000).
+      await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
 
       const ruleUrl =
         `${BASE_URL}/Rhythmyx/services/contenttypes/${encodeURIComponent(typeName)}` +
@@ -1306,6 +1336,11 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       await page.screenshot({ path: "test-results/live-proof-7582-journey-d.png" });
 
       // Restore the original expressions now that the firing proof is done.
+      // The first Save released the lock, so re-acquire Edit first.
+      await expect(lockBtn).toBeEnabled({ timeout: 20_000 });
+      await lockBtn.click();
+      await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
+      await expect(validation).toBeEnabled();
       await validation.fill(originalText);
       if ((await validation.inputValue()) !== originalText) {
         throw new Error("restore fill did not take");
@@ -1336,6 +1371,9 @@ test.describe("Create wizard Journeys B-D trials (#7529)", () => {
       // deleting the type with queued events logs a server ERROR), then
       // clean up the trial type.
       await purgeTrialItemViaRest(page, ruleItemId);
+      // Already purged: skip the finally teardown's recycle/checkout retry,
+      // which would log a server ERROR for the purged content id.
+      trial.purged = true;
       await page.waitForTimeout(30_000);
       await deleteTrialTypeViaUi(page, typeName);
 
