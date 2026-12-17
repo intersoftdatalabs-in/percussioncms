@@ -207,6 +207,9 @@ public class PSCommentsService implements IPSCommentsService {
 
       try {
         var deliveryClient = new PSDeliveryClient();
+        // Same degradation contract as getCommentsSummaries: this catch WARNs
+        // and returns an empty list, so transport failures stay at WARN (#8449).
+        deliveryClient.setQuietTransportFailures(true);
         deliveryClient.setLicenseOverride(licenseId);
         var mapper = JsonMapper.builder().build();
         var responseMapObj =
@@ -472,6 +475,10 @@ public class PSCommentsService implements IPSCommentsService {
     }
     try {
       var deliveryClient = new PSDeliveryClient();
+      // Read/enrichment path: failures degrade to the WARN below + empty
+      // summaries. Quiet mode keeps an absent DTS (CMS-only deployments)
+      // from logging Fatal-transport ERRORs inside the client (#8449).
+      deliveryClient.setQuietTransportFailures(true);
       deliveryClient.setLicenseOverride(licenseId);
       var mapper = JsonMapper.builder().build();
 

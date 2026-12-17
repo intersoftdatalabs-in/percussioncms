@@ -129,6 +129,31 @@ public class PSDeliveryClient implements IPSDeliveryClient
    }
 
    private int failureCount;  //the number of failures reported.
+
+   /**
+    * When {@code true}, transport and request-execution failures are logged at
+    * WARN instead of ERROR. Set by callers that treat delivery failures as
+    * expected degradation (for example absent DTS comments enrichment in a
+    * CMS-only deployment) and already report the failure themselves; see #8449.
+    */
+   private boolean quietTransportFailures;
+
+   /**
+    * @return {@code true} if transport failures are logged at WARN instead of ERROR
+    */
+   public boolean isQuietTransportFailures()
+   {
+      return quietTransportFailures;
+   }
+
+   /**
+    * @param quietTransportFailures {@code true} to log transport failures at WARN
+    *                               instead of ERROR (caller handles the failure)
+    */
+   public void setQuietTransportFailures(boolean quietTransportFailures)
+   {
+      this.quietTransportFailures = quietTransportFailures;
+   }
     private static final int MAX_FAILURES=30; //The maximum number of failures before we assume the DTS is offline.
 
     /**
@@ -673,12 +698,21 @@ public class PSDeliveryClient implements IPSDeliveryClient
             HttpRequest request = builder.method(methodType.name(), publisher).build();
             return this.executeHttpRequest(request, methodType.name(), this.requestUrl);
         }
+        catch (PSDeliveryClientException e)
+        {
+            // Already reported by executeHttpRequest (transport/status failure);
+            // do not log a second, misleading "request body" ERROR (#8449).
+            throw e;
+        }
         catch (Exception e)
         {
             String errorMessage = "Error in trying to set the request body for the HTTP method";
 
-            log.error(errorMessage, e);
-            throw new PSDeliveryClientException(errorMessage);
+            if (quietTransportFailures)
+               log.warn(errorMessage, e);
+            else
+               log.error(errorMessage, e);
+            throw new PSDeliveryClientException(errorMessage, e);
         }
 
     }
@@ -757,7 +791,12 @@ public class PSDeliveryClient implements IPSDeliveryClient
               log.info("Delivery Services are unavailable.  Suppressing further messages.");
            }
            if(!offline)
-              log.error("Fatal transport error: {}" , ex.getMessage());
+           {
+              if (quietTransportFailures)
+                 log.warn("Fatal transport error: {}" , ex.getMessage());
+              else
+                 log.error("Fatal transport error: {}" , ex.getMessage());
+           }
 
            String reqUrl = this.requestUrl;
            try

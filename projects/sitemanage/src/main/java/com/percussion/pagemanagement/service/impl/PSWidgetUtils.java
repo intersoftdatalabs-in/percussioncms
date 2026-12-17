@@ -29,6 +29,7 @@ import com.percussion.pagemanagement.data.PSWidgetItem;
 import com.percussion.pagemanagement.data.PSWidgetPropertyDataType;
 import com.percussion.share.dao.PSSerializerUtils;
 import com.percussion.share.data.PSCollectionUtils;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -229,7 +230,12 @@ public class PSWidgetUtils {
    * @param def the widget definition, assumed not <code>null</code>.
    */
   public static void setDefaultValuesFromDefinition(PSWidgetItem item, PSWidgetDefinition def) {
-    setDefaultValuesFromDefinition(item.getProperties(), def.getUserPref());
+    // PSWidgetItem.getProperties() returns an unmodifiable view, so defaults
+    // cannot be put into it directly (#8449: UnsupportedOperationException
+    // during search-index assembly). Apply defaults to a copy and write back.
+    Map<String, Object> props = new HashMap<>(item.getProperties());
+    setDefaultValuesFromDefinition(props, def.getUserPref());
+    item.setProperties(props);
   }
 
   /**

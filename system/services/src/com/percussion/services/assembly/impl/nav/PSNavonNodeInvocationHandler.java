@@ -17,6 +17,7 @@
 package com.percussion.services.assembly.impl.nav;
 
 import com.percussion.cms.PSCmsException;
+import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.services.assembly.IPSAssemblyResult;
 import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.IPSProxyNode;
@@ -47,6 +48,8 @@ import javax.jcr.Property;
 import javax.jcr.RepositoryException;
 
 import org.apache.commons.collections4.MultiValuedMap;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /**
  * This invocation handler wraps the behavior of the content node, augmenting it
@@ -58,6 +61,8 @@ import org.apache.commons.collections4.MultiValuedMap;
  */
 public class PSNavonNodeInvocationHandler implements InvocationHandler
 {
+   private static final Logger ms_log = LogManager.getLogger(PSNavonNodeInvocationHandler.class);
+
    private static final String NAV_PROXIED_NODE = "nav:proxiedNode";
 
    private static final String NAV_PREFIX = "nav:";
@@ -445,10 +450,23 @@ public class PSNavonNodeInvocationHandler implements InvocationHandler
                .getAssemblyService();
                IPSAssemblyResult item = (IPSAssemblyResult) m_helper
                .getAssemblyItem();
-               String url = asm.getLandingPageLink(item, node, tid);
-               if (url != null)
+               try
                {
-                  m_landingPageUrl = new PSProperty(NAV_URL, node, url);
+                  String url = asm.getLandingPageLink(item, node, tid);
+                  if (url != null)
+                  {
+                     m_landingPageUrl = new PSProperty(NAV_URL, node, url);
+                  }
+               }
+               catch (PSAssemblyException e)
+               {
+                  // Landing template does not bind $pagelink (e.g. provisioned
+                  // blog templates, #8449). Keep the default "#" URL instead
+                  // of failing nav property access for the whole assembly.
+                  ms_log.warn(
+                        "No landing page link for template {}. Error: {}",
+                        tid,
+                        PSExceptionUtils.getMessageForLog(e));
                }
             }
          }
