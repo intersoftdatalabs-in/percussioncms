@@ -292,6 +292,39 @@ class ContentTypeAdaptorFieldPropertiesTest {
   }
 
   @Test
+  void cd05FtsFlags_localFieldCreate_appliesBodyFlags() {
+    PSBackEndTable table = new PSBackEndTable("CT_PAGE");
+    ContentTypeField body = new ContentTypeField();
+    body.setEnableTransformation(true);
+    body.setTokenizeSearchContent(true);
+    body.setUserCustomizable(false);
+    // Explicit visible flag applies after enable-transformation (same ordering as PUT detail).
+    body.setVisibleToGlobalQuery(false);
+
+    PSField field = ContentTypeAdaptor.newPersistableLocalField(table, "summary", body);
+
+    com.percussion.design.objectstore.PSSearchProperties props = field.getSearchProperties();
+    assertTrue(props.isEnableTransformation());
+    assertTrue(props.isTokenizeSearchContent());
+    assertFalse(props.isUserCustomizable());
+    assertFalse(props.isVisibleToGlobalQuery());
+  }
+
+  @Test
+  void cd05FtsFlags_localFieldCreate_omittedFlagsKeepDefaults() {
+    PSBackEndTable table = new PSBackEndTable("CT_PAGE");
+
+    PSField field = ContentTypeAdaptor.newPersistableLocalField(table, "summary", null);
+
+    com.percussion.design.objectstore.PSSearchProperties props = field.getSearchProperties();
+    assertTrue(props.isUserSearchable());
+    assertTrue(props.isVisibleToGlobalQuery());
+    assertFalse(props.isEnableTransformation());
+    assertFalse(props.isTokenizeSearchContent());
+    assertTrue(props.isUserCustomizable());
+  }
+
+  @Test
   void cd05FieldProperties_mnemonicOverOneChar_throws400() throws Exception {
     PSItemDefinition def = buildDefWithLocalField("summary");
     when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);

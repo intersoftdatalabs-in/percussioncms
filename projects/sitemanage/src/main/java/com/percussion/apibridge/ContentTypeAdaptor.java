@@ -4041,13 +4041,15 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     f.setShowInSummary(field.isShowInSummary());
     f.setShowInPreview(field.isShowInPreview());
     f.setShowClearBinary(field.getClearBinaryParam() != null);
-    f.setIncludeInMultiFieldQuery(field.getSearchProperties().isVisibleToGlobalQuery());
+    // getSearchProperties() clones on every call; read the flags from one snapshot.
+    PSSearchProperties searchProps = field.getSearchProperties();
+    f.setIncludeInMultiFieldQuery(searchProps.isVisibleToGlobalQuery());
     // #8348: remaining PSSearchProperties FTS flags. visibleToGlobalQuery mirrors
     // includeInMultiFieldQuery (same stored flag, explicit API name).
-    f.setVisibleToGlobalQuery(field.getSearchProperties().isVisibleToGlobalQuery());
-    f.setEnableTransformation(field.getSearchProperties().isEnableTransformation());
-    f.setTokenizeSearchContent(field.getSearchProperties().isTokenizeSearchContent());
-    f.setUserCustomizable(field.getSearchProperties().isUserCustomizable());
+    f.setVisibleToGlobalQuery(searchProps.isVisibleToGlobalQuery());
+    f.setEnableTransformation(searchProps.isEnableTransformation());
+    f.setTokenizeSearchContent(searchProps.isTokenizeSearchContent());
+    f.setUserCustomizable(searchProps.isUserCustomizable());
     int occurrence = field.getOccurrenceDimension(null);
     f.setRequired(
         occurrence == PSField.OCCURRENCE_DIMENSION_REQUIRED

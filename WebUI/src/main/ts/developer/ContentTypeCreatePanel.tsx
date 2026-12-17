@@ -159,13 +159,16 @@ export function ContentTypeCreatePanel({
   }
 
   function toggleWorkflow(name: string, checked: boolean) {
-    setSelectedWorkflows(
-      checked
-        ? [...selectedWorkflows, name]
-        : selectedWorkflows.filter((n) => n !== name),
-    );
-    if (!checked && defaultWorkflowName === name) {
-      setDefaultWorkflowName("");
+    const next = checked
+      ? [...selectedWorkflows, name]
+      : selectedWorkflows.filter((n) => n !== name);
+    setSelectedWorkflows(next);
+    // Keep the default radio in sync with the payload: checking the first workflow
+    // makes it default; unchecking the default promotes the first remaining pick.
+    if (checked && !next.includes(defaultWorkflowName)) {
+      setDefaultWorkflowName(name);
+    } else if (!checked && defaultWorkflowName === name) {
+      setDefaultWorkflowName(next[0] || "");
     }
   }
 

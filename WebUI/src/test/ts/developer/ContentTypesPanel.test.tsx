@@ -64,6 +64,24 @@ vi.mock("../../../main/ts/api/developer/contentTypeFieldRules", async (importOri
   };
 });
 
+vi.mock("../../../main/ts/api/developer/workflowsApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/developer/workflowsApi")>();
+  return {
+    ...actual,
+    listWorkflows: vi.fn().mockResolvedValue([]),
+  };
+});
+
+vi.mock("../../../main/ts/api/developer/assemblyApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/developer/assemblyApi")>();
+  return {
+    ...actual,
+    listCommunities: vi.fn().mockResolvedValue([]),
+  };
+});
+
 vi.mock("../../../main/ts/developer/ObjectAclSection", () => ({
   ObjectAclSection: (props: {
     objectGuid?: string | null;
@@ -196,6 +214,7 @@ describe("ContentTypesPanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "qaType" },
     });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
