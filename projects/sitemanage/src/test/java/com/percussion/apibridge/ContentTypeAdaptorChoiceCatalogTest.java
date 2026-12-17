@@ -22,18 +22,21 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.design.objectstore.PSChoiceFilter;
 import com.percussion.design.objectstore.PSChoiceTableInfo;
 import com.percussion.design.objectstore.PSChoices;
 import com.percussion.design.objectstore.PSDefaultSelected;
 import com.percussion.design.objectstore.PSDisplayText;
 import com.percussion.design.objectstore.PSEntry;
 import com.percussion.design.objectstore.PSParam;
+import com.percussion.design.objectstore.PSTextLiteral;
 import com.percussion.design.objectstore.PSUrlRequest;
 import com.percussion.rest.contenttypes.ContentTypeChoiceCatalog;
 import com.percussion.rest.contenttypes.ContentTypeChoiceDefaultSelected;
 import com.percussion.rest.contenttypes.ContentTypeChoiceEntry;
 import com.percussion.rest.contenttypes.ContentTypeChoiceFilter;
 import com.percussion.rest.contenttypes.ContentTypeChoiceFilterField;
+import com.percussion.rest.contenttypes.ContentTypeChoiceLookupParam;
 import com.percussion.rest.contenttypes.ContentTypeChoiceNullEntry;
 import com.percussion.rest.contenttypes.ContentTypeChoiceTable;
 import com.percussion.util.PSCollection;
@@ -185,6 +188,90 @@ class ContentTypeAdaptorChoiceCatalogTest {
     table.setTableName("RXLOOKUP");
     body.setTable(table);
     assertThrows(IllegalArgumentException.class, () -> ContentTypeAdaptor.fromChoiceCatalog(body));
+  }
+
+  @Test
+  void lookupParams_roundTripThroughCatalog() {
+    PSCollection<PSParam> params = new PSCollection<>(PSParam.class);
+    params.add(new PSParam("q", new PSTextLiteral("abc")));
+    params.add(new PSParam("empty", new PSTextLiteral("")));
+    PSChoices lookup =
+        new PSChoices(new PSUrlRequest("lookups", "../sys_lookup/foo.xml", params), PSChoices.TYPE_LOOKUP);
+
+    ContentTypeChoiceCatalog cat = ContentTypeAdaptor.toChoiceCatalog(lookup);
+    assertEquals(2, cat.getLookupParams().size());
+    assertEquals("q", cat.getLookupParams().get(0).getName());
+    assertEquals("abc", cat.getLookupParams().get(0).getValue());
+    assertEquals("empty", cat.getLookupParams().get(1).getName());
+    assertEquals("", cat.getLookupParams().get(1).getValue());
+
+    PSChoices back = ContentTypeAdaptor.fromChoiceCatalog(cat);
+    PSParam first = (PSParam) back.getLookup().getQueryParameters().next();
+    assertEquals("q", first.getName());
+    assertEquals("abc", first.getValue().getValueText());
+  }
+
+  @Test
+  void lookupParams_emptyOnGet_isOmitted() {
+    PSChoices lookup =
+        new PSChoices(
+            new PSUrlRequest(null, "../sys_lookup/bar.xml", new PSCollection<>(PSParam.class)),
+            PSChoices.TYPE_INTERNAL_LOOKUP);
+    ContentTypeChoiceCatalog cat = ContentTypeAdaptor.toChoiceCatalog(lookup);
+    assertNull(cat.getLookupParams());
+  }
+
+  @Test
+  void lookupParams_blankName_is400() {
+    ContentTypeChoiceCatalog body = new ContentTypeChoiceCatalog();
+    body.setType("lookup");
+    body.setLookupHref("../sys_lookup/foo.xml");
+    body.setLookupParams(List.of(new ContentTypeChoiceLookupParam("  ", "x")));
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> ContentTypeAdaptor.fromChoiceCatalog(body));
+    assertTrue(ex.getMessage().contains("choices.lookupParams[0]"));
+  }
+
+  @Test
+  void filterLookupParams_roundTripThroughCatalog() {
+    PSCollection<PSChoiceFilter.DependentField> deps =
+        new PSCollection<>(PSChoiceFilter.DependentField.class);
+    deps.add(new PSChoiceFilter.DependentField("category", PSChoiceFilter.DependentField.TYPE_OPTIONAL));
+    PSCollection<PSParam> params = new PSCollection<>(PSParam.class);
+    params.add(new PSParam("site", new PSTextLiteral("main")));
+    PSChoiceFilter filter =
+        new PSChoiceFilter(deps, new PSUrlRequest("flt", "../sys_lookup/filter.xml", params));
+    PSChoices choices =
+        new PSChoices(
+            new PSUrlRequest(null, "../sys_lookup/main.xml", new PSCollection<>(PSParam.class)),
+            PSChoices.TYPE_LOOKUP);
+    choices.setChoiceFilter(filter);
+
+    ContentTypeChoiceCatalog cat = ContentTypeAdaptor.toChoiceCatalog(choices);
+    assertEquals(1, cat.getFilter().getLookupParams().size());
+    assertEquals("site", cat.getFilter().getLookupParams().get(0).getName());
+    assertEquals("main", cat.getFilter().getLookupParams().get(0).getValue());
+
+    PSChoices back = ContentTypeAdaptor.fromChoiceCatalog(cat);
+    PSParam first =
+        (PSParam) back.getChoiceFilter().getLookup().getQueryParameters().next();
+    assertEquals("site", first.getName());
+    assertEquals("main", first.getValue().getValueText());
+  }
+
+  @Test
+  void filterLookupParams_blankName_is400() {
+    ContentTypeChoiceCatalog body = new ContentTypeChoiceCatalog();
+    body.setType("local");
+    body.setEntries(List.of(new ContentTypeChoiceEntry("open", "Open")));
+    ContentTypeChoiceFilter filter = new ContentTypeChoiceFilter();
+    filter.setDependentFields(List.of(new ContentTypeChoiceFilterField("category", "optional")));
+    filter.setLookupHref("../sys_lookup/filter.xml");
+    filter.setLookupParams(List.of(new ContentTypeChoiceLookupParam(null, "x")));
+    body.setFilter(filter);
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> ContentTypeAdaptor.fromChoiceCatalog(body));
+    assertTrue(ex.getMessage().contains("choices.filter.lookupParams[0]"));
   }
 
   @Test

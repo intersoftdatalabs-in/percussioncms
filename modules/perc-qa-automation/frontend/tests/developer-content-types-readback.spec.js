@@ -292,6 +292,7 @@ test.describe("Developer content-types catalog readback (#5956)", () => {
     await page.locator('[data-testid="developer-ct-create-label"]').fill(label);
     await nextBtn.click();
     await page.locator('[data-testid="developer-ct-create-description"]').fill(description);
+    await nextBtn.click();
     const saveBtn = page.locator('[data-testid="developer-ct-create-save"]');
     await saveBtn.click();
     const detail = page.locator('[data-testid="developer-ct-detail"]');

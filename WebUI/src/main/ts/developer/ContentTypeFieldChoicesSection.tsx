@@ -21,6 +21,7 @@ import type {
   ContentTypeChoiceDefaultSelected,
   ContentTypeChoiceEntry,
   ContentTypeChoiceFilterField,
+  ContentTypeChoiceLookupParam,
 } from "../api/developer/types";
 import { moveChoiceEntry } from "../api/developer/contentTypeChoiceCatalog";
 import { catalogColors, tableRow } from "./catalogStyles";
@@ -64,6 +65,10 @@ export function ContentTypeFieldChoicesSection({
   const [newDefaultSeq, setNewDefaultSeq] = useState("0");
   const [newFilterField, setNewFilterField] = useState("");
   const [newFilterDep, setNewFilterDep] = useState("optional");
+  const [newLookupParamName, setNewLookupParamName] = useState("");
+  const [newLookupParamValue, setNewLookupParamValue] = useState("");
+  const [newFilterParamName, setNewFilterParamName] = useState("");
+  const [newFilterParamValue, setNewFilterParamValue] = useState("");
 
   const type = catalogType(catalog);
   const showSource = type !== "none";
@@ -176,6 +181,99 @@ export function ContentTypeFieldChoicesSection({
       },
     });
     setNewFilterField("");
+  }
+
+  function addLookupParam() {
+    if (!canEdit) {
+      return;
+    }
+    const name = newLookupParamName.trim();
+    if (!name) {
+      return;
+    }
+    patch({
+      lookupParams: [
+        ...(catalog?.lookupParams || []),
+        { name, value: newLookupParamValue },
+      ],
+    });
+    setNewLookupParamName("");
+    setNewLookupParamValue("");
+  }
+
+  function updateLookupParam(
+    index: number,
+    field: keyof ContentTypeChoiceLookupParam,
+    value: string,
+  ) {
+    if (!canEdit) {
+      return;
+    }
+    patch({
+      lookupParams: (catalog?.lookupParams || []).map((p, i) =>
+        i === index ? { ...p, [field]: value } : p,
+      ),
+    });
+  }
+
+  function removeLookupParam(index: number) {
+    if (!canEdit) {
+      return;
+    }
+    patch({
+      lookupParams: (catalog?.lookupParams || []).filter((_, i) => i !== index),
+    });
+  }
+
+  function addFilterParam() {
+    if (!canEdit) {
+      return;
+    }
+    const name = newFilterParamName.trim();
+    if (!name) {
+      return;
+    }
+    patch({
+      filter: {
+        ...(catalog?.filter || {}),
+        lookupParams: [
+          ...(catalog?.filter?.lookupParams || []),
+          { name, value: newFilterParamValue },
+        ],
+      },
+    });
+    setNewFilterParamName("");
+    setNewFilterParamValue("");
+  }
+
+  function updateFilterParam(
+    index: number,
+    field: keyof ContentTypeChoiceLookupParam,
+    value: string,
+  ) {
+    if (!canEdit) {
+      return;
+    }
+    patch({
+      filter: {
+        ...(catalog?.filter || {}),
+        lookupParams: (catalog?.filter?.lookupParams || []).map((p, i) =>
+          i === index ? { ...p, [field]: value } : p,
+        ),
+      },
+    });
+  }
+
+  function removeFilterParam(index: number) {
+    if (!canEdit) {
+      return;
+    }
+    patch({
+      filter: {
+        ...(catalog?.filter || {}),
+        lookupParams: (catalog?.filter?.lookupParams || []).filter((_, i) => i !== index),
+      },
+    });
   }
 
   function removeFilterField(index: number) {
@@ -452,6 +550,136 @@ export function ContentTypeFieldChoicesSection({
               readOnly={!canEdit}
               onChange={(e) => patch({ lookupName: e.target.value })}
             />
+          </div>
+          <div>
+            <p style={{ margin: "0 0 6px", fontSize: "0.9rem" }}>
+              {DEV_MSG.CT_CHOICES_LOOKUP_PARAMS}
+            </p>
+            {(catalog?.lookupParams || []).length === 0 ? (
+              <p
+                style={{ color: catalogColors.empty }}
+                data-testid="developer-ct-ch-lookup-param-empty"
+              >
+                {DEV_MSG.CT_CHOICES_LOOKUP_PARAM_EMPTY}
+              </p>
+            ) : (
+              <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+                {(catalog?.lookupParams || []).map((p, i) => (
+                  <li
+                    key={`lookup-param-${i}`}
+                    data-testid={`developer-ct-ch-lookup-param-${i}`}
+                    style={{
+                      ...tableRow,
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr auto",
+                      gap: 8,
+                      alignItems: "center",
+                      padding: "6px 0",
+                    }}
+                  >
+                    <input
+                      type="text"
+                      data-testid={`developer-ct-ch-lookup-param-name-${i}`}
+                      aria-label={`${DEV_MSG.CT_CHOICES_LOOKUP_PARAM_NAME} ${i}`}
+                      style={inputStyle}
+                      value={p.name || ""}
+                      disabled={!canEdit}
+                      readOnly={!canEdit}
+                      onChange={(ev) => updateLookupParam(i, "name", ev.target.value)}
+                    />
+                    <input
+                      type="text"
+                      data-testid={`developer-ct-ch-lookup-param-value-${i}`}
+                      aria-label={`${DEV_MSG.CT_CHOICES_LOOKUP_PARAM_VALUE} ${i}`}
+                      style={inputStyle}
+                      value={p.value || ""}
+                      disabled={!canEdit}
+                      readOnly={!canEdit}
+                      onChange={(ev) => updateLookupParam(i, "value", ev.target.value)}
+                    />
+                    <button
+                      type="button"
+                      data-testid={`developer-ct-ch-lookup-param-remove-${i}`}
+                      disabled={!canEdit}
+                      onClick={() => removeLookupParam(i)}
+                      style={{
+                        ...smallBtnStyle,
+                        cursor: canEdit ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      {DEV_MSG.CT_ASSOC_REMOVE}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div
+              style={{
+                marginTop: "8px",
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr auto",
+                gap: "8px",
+                alignItems: "end",
+              }}
+            >
+              <div>
+                <label
+                  htmlFor="ct-ch-lookup-param-add-name"
+                  style={{ display: "block", marginBottom: 4 }}
+                >
+                  {DEV_MSG.CT_CHOICES_LOOKUP_PARAM_NAME}
+                </label>
+                <input
+                  id="ct-ch-lookup-param-add-name"
+                  data-testid="developer-ct-ch-lookup-param-add-name"
+                  type="text"
+                  style={inputStyle}
+                  value={newLookupParamName}
+                  disabled={!canEdit}
+                  readOnly={!canEdit}
+                  onChange={(e) => {
+                    if (canEdit) {
+                      setNewLookupParamName(e.target.value);
+                    }
+                  }}
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="ct-ch-lookup-param-add-value"
+                  style={{ display: "block", marginBottom: 4 }}
+                >
+                  {DEV_MSG.CT_CHOICES_LOOKUP_PARAM_VALUE}
+                </label>
+                <input
+                  id="ct-ch-lookup-param-add-value"
+                  data-testid="developer-ct-ch-lookup-param-add-value"
+                  type="text"
+                  style={inputStyle}
+                  value={newLookupParamValue}
+                  disabled={!canEdit}
+                  readOnly={!canEdit}
+                  onChange={(e) => {
+                    if (canEdit) {
+                      setNewLookupParamValue(e.target.value);
+                    }
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                data-testid="developer-ct-ch-lookup-param-add"
+                disabled={!canEdit || !newLookupParamName.trim()}
+                onClick={addLookupParam}
+                style={{
+                  ...smallBtnStyle,
+                  padding: "8px 12px",
+                  cursor: !canEdit || !newLookupParamName.trim() ? "not-allowed" : "pointer",
+                }}
+              >
+                {DEV_MSG.CT_ASSOC_ADD}
+              </button>
+            </div>
           </div>
         </div>
       ) : null}
@@ -789,6 +1017,123 @@ export function ContentTypeFieldChoicesSection({
                     })
                   }
                 />
+              </div>
+              <div>
+                <p style={{ margin: "0 0 6px", fontSize: "0.9rem" }}>
+                  {DEV_MSG.CT_CHOICES_FILTER_PARAMS}
+                </p>
+                {(catalog?.filter?.lookupParams || []).map((p, i) => (
+                  <div
+                    key={`filter-param-${i}`}
+                    data-testid={`developer-ct-ch-filter-param-${i}`}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr auto",
+                      gap: 8,
+                      marginBottom: 6,
+                      alignItems: "center",
+                    }}
+                  >
+                    <input
+                      type="text"
+                      data-testid={`developer-ct-ch-filter-param-name-${i}`}
+                      aria-label={`${DEV_MSG.CT_CHOICES_LOOKUP_PARAM_NAME} ${i}`}
+                      style={inputStyle}
+                      value={p.name || ""}
+                      disabled={!canEdit}
+                      readOnly={!canEdit}
+                      onChange={(ev) => updateFilterParam(i, "name", ev.target.value)}
+                    />
+                    <input
+                      type="text"
+                      data-testid={`developer-ct-ch-filter-param-value-${i}`}
+                      aria-label={`${DEV_MSG.CT_CHOICES_LOOKUP_PARAM_VALUE} ${i}`}
+                      style={inputStyle}
+                      value={p.value || ""}
+                      disabled={!canEdit}
+                      readOnly={!canEdit}
+                      onChange={(ev) => updateFilterParam(i, "value", ev.target.value)}
+                    />
+                    <button
+                      type="button"
+                      data-testid={`developer-ct-ch-filter-param-remove-${i}`}
+                      disabled={!canEdit}
+                      onClick={() => removeFilterParam(i)}
+                      style={{
+                        ...smallBtnStyle,
+                        cursor: canEdit ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      {DEV_MSG.CT_ASSOC_REMOVE}
+                    </button>
+                  </div>
+                ))}
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr auto",
+                    gap: 8,
+                    alignItems: "end",
+                  }}
+                >
+                  <div>
+                    <label
+                      htmlFor="ct-ch-filter-param-add-name"
+                      style={{ display: "block", marginBottom: 4 }}
+                    >
+                      {DEV_MSG.CT_CHOICES_LOOKUP_PARAM_NAME}
+                    </label>
+                    <input
+                      id="ct-ch-filter-param-add-name"
+                      data-testid="developer-ct-ch-filter-param-add-name"
+                      type="text"
+                      style={inputStyle}
+                      value={newFilterParamName}
+                      disabled={!canEdit}
+                      readOnly={!canEdit}
+                      onChange={(e) => {
+                        if (canEdit) {
+                          setNewFilterParamName(e.target.value);
+                        }
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="ct-ch-filter-param-add-value"
+                      style={{ display: "block", marginBottom: 4 }}
+                    >
+                      {DEV_MSG.CT_CHOICES_LOOKUP_PARAM_VALUE}
+                    </label>
+                    <input
+                      id="ct-ch-filter-param-add-value"
+                      data-testid="developer-ct-ch-filter-param-add-value"
+                      type="text"
+                      style={inputStyle}
+                      value={newFilterParamValue}
+                      disabled={!canEdit}
+                      readOnly={!canEdit}
+                      onChange={(e) => {
+                        if (canEdit) {
+                          setNewFilterParamValue(e.target.value);
+                        }
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="developer-ct-ch-filter-param-add"
+                    disabled={!canEdit || !newFilterParamName.trim()}
+                    onClick={addFilterParam}
+                    style={{
+                      ...smallBtnStyle,
+                      padding: "8px 12px",
+                      cursor: !canEdit || !newFilterParamName.trim() ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {DEV_MSG.CT_ASSOC_ADD}
+                  </button>
+                </div>
               </div>
             </div>
             {(catalog?.filter?.dependentFields || []).map((f, i) => (

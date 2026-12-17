@@ -22,6 +22,7 @@ import type {
   ContentTypeChoiceEntry,
   ContentTypeChoiceFilter,
   ContentTypeChoiceFilterField,
+  ContentTypeChoiceLookupParam,
   ContentTypeChoiceNullEntry,
   ContentTypeChoiceTable,
 } from "./types";
@@ -159,6 +160,17 @@ function parseNullEntry(raw: unknown): ContentTypeChoiceNullEntry | undefined {
   return out;
 }
 
+function parseLookupParams(raw: unknown): ContentTypeChoiceLookupParam[] {
+  return asJacksonArray<ContentTypeChoiceLookupParam>(
+    raw,
+    ["ContentTypeChoiceLookupParam", "contentTypeChoiceLookupParam", "lookupParams"],
+    (o) => "name" in o || "value" in o,
+  ).map((p) => ({
+    name: typeof p.name === "string" ? p.name : "",
+    value: typeof p.value === "string" ? p.value : p.value == null ? "" : String(p.value),
+  }));
+}
+
 function parseFilter(raw: unknown): ContentTypeChoiceFilter | undefined {
   const rec = asRecord(raw);
   if (!rec) {
@@ -177,7 +189,13 @@ function parseFilter(raw: unknown): ContentTypeChoiceFilter | undefined {
   if (lookupName) {
     out.lookupName = lookupName;
   }
-  return out.dependentFields || out.lookupHref || out.lookupName ? out : undefined;
+  const lookupParams = parseLookupParams(rec.lookupParams);
+  if (lookupParams.length > 0) {
+    out.lookupParams = lookupParams;
+  }
+  return out.dependentFields || out.lookupHref || out.lookupName || out.lookupParams
+    ? out
+    : undefined;
 }
 
 /** Flatten GET/PUT {@code choices} JSON, including JAXB envelopes. */
@@ -206,6 +224,10 @@ export function parseChoiceCatalog(raw: unknown): ContentTypeChoiceCatalog | nul
   const lookupName = asTrimmed(rec.lookupName);
   if (lookupName) {
     out.lookupName = lookupName;
+  }
+  const lookupParams = parseLookupParams(rec.lookupParams);
+  if (lookupParams.length > 0) {
+    out.lookupParams = lookupParams;
   }
   const entries = parseEntries(rec.entries);
   if (entries.length > 0) {
@@ -259,6 +281,18 @@ function payloadEntries(catalog: ContentTypeChoiceCatalog): ContentTypeChoiceEnt
     }));
 }
 
+function payloadLookupParams(
+  rows: ContentTypeChoiceLookupParam[] | undefined,
+): ContentTypeChoiceLookupParam[] | undefined {
+  const out = (rows || [])
+    .map((p) => ({
+      name: (p.name || "").trim(),
+      value: p.value == null ? "" : String(p.value),
+    }))
+    .filter((p) => p.name.length > 0);
+  return out.length > 0 ? out : undefined;
+}
+
 function payloadFilter(catalog: ContentTypeChoiceCatalog): ContentTypeChoiceFilter | undefined {
   const filter = catalog.filter;
   if (!filter) {
@@ -278,6 +312,10 @@ function payloadFilter(catalog: ContentTypeChoiceCatalog): ContentTypeChoiceFilt
   const lookupName = (filter.lookupName || "").trim();
   if (lookupName) {
     out.lookupName = lookupName;
+  }
+  const lookupParams = payloadLookupParams(filter.lookupParams);
+  if (lookupParams) {
+    out.lookupParams = lookupParams;
   }
   return out;
 }
@@ -362,6 +400,10 @@ export function toChoiceCatalogPayload(
     const lookupName = (src.lookupName || "").trim();
     if (lookupName) {
       out.lookupName = lookupName;
+    }
+    const lookupParams = payloadLookupParams(src.lookupParams);
+    if (lookupParams) {
+      out.lookupParams = lookupParams;
     }
   }
   if (type.toLowerCase() === "tableinfo" && src.table) {

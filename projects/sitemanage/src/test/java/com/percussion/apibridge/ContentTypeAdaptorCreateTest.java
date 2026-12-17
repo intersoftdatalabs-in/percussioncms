@@ -33,7 +33,12 @@ import static org.mockito.Mockito.when;
 
 import com.percussion.cms.objectstore.PSItemDefinition;
 import com.percussion.cms.objectstore.server.PSItemDefManager;
+import com.percussion.design.objectstore.PSContentEditor;
+import com.percussion.design.objectstore.PSWorkflowInfo;
 import com.percussion.rest.contenttypes.ContentTypeDetail;
+import com.percussion.rest.contenttypes.NamedObjectRef;
+import com.percussion.services.workflow.IPSWorkflowService;
+import com.percussion.services.workflow.data.PSWorkflow;
 import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.utils.request.PSRequestInfoBase;
 import com.percussion.webservices.PSErrorException;
@@ -321,6 +326,66 @@ class ContentTypeAdaptorCreateTest {
     IllegalStateException ex =
         assertThrows(IllegalStateException.class, () -> adaptor.createContentType(null, body));
     assertTrue(ex.getMessage().contains("Failed to create content type"));
+  }
+
+  @Test
+  void create_withInitialWorkflows_appliesToEditorBeforeSave() throws Exception {
+    IPSWorkflowService workflowService = mock(IPSWorkflowService.class);
+    PSWorkflow wf = mock(PSWorkflow.class);
+    when(wf.getGUID())
+        .thenReturn(
+            new com.percussion.services.guidmgr.data.PSGuid(
+                com.percussion.services.catalog.PSTypeEnum.WORKFLOW, 4));
+    when(workflowService.findWorkflowsByName("Simple Workflow")).thenReturn(List.of(wf));
+    ContentTypeAdaptor wfAdaptor =
+        new ContentTypeAdaptor(designWs, itemDefManager, systemDesign, () -> true, workflowService);
+
+    PSItemDefinition def = stubCreatedDefinition("percNewType", 9001);
+    PSContentEditor editor = mock(PSContentEditor.class);
+    when(def.getContentEditor()).thenReturn(editor);
+    when(editor.getWorkflowId()).thenReturn(-1);
+    when(designWs.createContentTypes(eq(List.of("percNewType")), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+
+    NamedObjectRef simple = new NamedObjectRef();
+    simple.setName("Simple Workflow");
+    ContentTypeDetail body = new ContentTypeDetail();
+    body.setName("percNewType");
+    body.setAllowedWorkflows(List.of(simple));
+    body.setDefaultWorkflow(simple);
+
+    wfAdaptor.createContentType(null, body);
+
+    verify(editor).setWorkflowId(4);
+    ArgumentCaptor<PSWorkflowInfo> info = ArgumentCaptor.forClass(PSWorkflowInfo.class);
+    verify(editor).setWorkflowInfo(info.capture());
+    assertEquals(4, info.getValue().getValues().next());
+    verify(designWs).saveContentTypes(anyList(), eq(true), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void create_unknownInitialWorkflow_is400AndNothingSaved() throws Exception {
+    IPSWorkflowService workflowService = mock(IPSWorkflowService.class);
+    when(workflowService.findWorkflowsByName("Nope Workflow")).thenReturn(List.of());
+    ContentTypeAdaptor wfAdaptor =
+        new ContentTypeAdaptor(designWs, itemDefManager, systemDesign, () -> true, workflowService);
+
+    PSItemDefinition def = stubCreatedDefinition("percNewType", 9001);
+    PSContentEditor editor = mock(PSContentEditor.class);
+    when(def.getContentEditor()).thenReturn(editor);
+    when(designWs.createContentTypes(eq(List.of("percNewType")), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+
+    NamedObjectRef nope = new NamedObjectRef();
+    nope.setName("Nope Workflow");
+    ContentTypeDetail body = new ContentTypeDetail();
+    body.setName("percNewType");
+    body.setAllowedWorkflows(List.of(nope));
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> wfAdaptor.createContentType(null, body));
+    assertTrue(ex.getMessage().contains("workflow not found"));
+    verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
   }
 
   private PSItemDefinition stubCreatedDefinition(String name, int typeId) throws Exception {

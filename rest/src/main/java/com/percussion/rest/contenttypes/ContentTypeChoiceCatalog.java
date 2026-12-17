@@ -39,7 +39,8 @@ import java.util.List;
   ContentTypeChoiceFilter.class,
   ContentTypeChoiceFilterField.class,
   ContentTypeChoiceNullEntry.class,
-  ContentTypeChoiceDefaultSelected.class
+  ContentTypeChoiceDefaultSelected.class,
+  ContentTypeChoiceLookupParam.class
 })
 @Schema(description = "Choice catalog for a content type field control")
 public class ContentTypeChoiceCatalog {
@@ -63,6 +64,13 @@ public class ContentTypeChoiceCatalog {
 
   @Schema(description = "Optional lookup request name")
   private String lookupName;
+
+  @Schema(
+      description =
+          "URL query parameters ({@code PSParam}) for lookup / internalLookup requests."
+              + " GET: omitted when none. PUT: omit/null clears; present replaces."
+              + " Each entry needs a non-blank name (400 otherwise).")
+  private List<ContentTypeChoiceLookupParam> lookupParams;
 
   @Schema(description = "Table info when type is tableinfo")
   private ContentTypeChoiceTable table;
@@ -130,6 +138,14 @@ public class ContentTypeChoiceCatalog {
 
   public void setLookupName(String lookupName) {
     this.lookupName = lookupName;
+  }
+
+  public List<ContentTypeChoiceLookupParam> getLookupParams() {
+    return lookupParams;
+  }
+
+  public void setLookupParams(List<ContentTypeChoiceLookupParam> lookupParams) {
+    this.lookupParams = lookupParams;
   }
 
   public ContentTypeChoiceTable getTable() {

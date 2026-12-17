@@ -5,7 +5,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as assemblyApi from "../../../main/ts/api/developer/assemblyApi";
 import * as contentTypesApi from "../../../main/ts/api/developer/contentTypesApi";
+import * as workflowsApi from "../../../main/ts/api/developer/workflowsApi";
 import { ContentTypeCreatePanel } from "../../../main/ts/developer/ContentTypeCreatePanel";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 
@@ -18,7 +20,27 @@ vi.mock("../../../main/ts/api/developer/contentTypesApi", async (importOriginal)
   };
 });
 
+vi.mock("../../../main/ts/api/developer/workflowsApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/developer/workflowsApi")>();
+  return {
+    ...actual,
+    listWorkflows: vi.fn(),
+  };
+});
+
+vi.mock("../../../main/ts/api/developer/assemblyApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/developer/assemblyApi")>();
+  return {
+    ...actual,
+    listCommunities: vi.fn(),
+  };
+});
+
 const createContentType = contentTypesApi.createContentType as ReturnType<typeof vi.fn>;
+const listWorkflows = workflowsApi.listWorkflows as ReturnType<typeof vi.fn>;
+const listCommunities = assemblyApi.listCommunities as ReturnType<typeof vi.fn>;
 
 describe("ContentTypeCreatePanel", () => {
   beforeEach(() => {
@@ -26,6 +48,10 @@ describe("ContentTypeCreatePanel", () => {
       message: (key: string) => key,
     };
     createContentType.mockReset();
+    listWorkflows.mockReset();
+    listWorkflows.mockResolvedValue([]);
+    listCommunities.mockReset();
+    listCommunities.mockResolvedValue([]);
   });
 
   it("gates Continue on a valid name before the details step", () => {
@@ -56,8 +82,8 @@ describe("ContentTypeCreatePanel", () => {
     expect(screen.queryByTestId("developer-ct-create-save")).toBeNull();
   });
 
-  it("walks the wizard: identity then details then back", () => {
-    render(<ContentTypeCreatePanel onBack={() => MKD-REDAC} />);
+  it("walks the wizard: identity then details then communities/workflows then back", () => {
+    render(<ContentTypeCreatePanel onBack={() => undefined} />);
     expect(
       screen
         .getByTestId("developer-ct-create-wizard-step-0")
@@ -72,8 +98,22 @@ describe("ContentTypeCreatePanel", () => {
         .getByTestId("developer-ct-create-wizard-step-1")
         .getAttribute("aria-current"),
     ).toBe("step");
+    // Save lives on the final Communities & Workflows step (#8348).
+    expect(screen.queryByTestId("developer-ct-create-save")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
+    expect(
+      screen
+        .getByTestId("developer-ct-create-wizard-step-2")
+        .getAttribute("aria-current"),
+    ).toBe("step");
     expect(screen.getByTestId("developer-ct-create-save")).toBeTruthy();
     expect(screen.queryByTestId("developer-ct-create-wizard-next")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-prev"));
+    expect(
+      screen
+        .getByTestId("developer-ct-create-wizard-step-1")
+        .getAttribute("aria-current"),
+    ).toBe("step");
     fireEvent.click(screen.getByTestId("developer-ct-create-wizard-prev"));
     expect(
       screen
@@ -96,6 +136,7 @@ describe("ContentTypeCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-label"), {
       target: { value: "QA" },
     });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
@@ -122,6 +163,7 @@ describe("ContentTypeCreatePanel", () => {
       target: { value: "qaType" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     expect(createContentType).toHaveBeenCalledTimes(1);
@@ -142,6 +184,7 @@ describe("ContentTypeCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
       target: { value: "qaType" },
     });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
@@ -168,6 +211,7 @@ describe("ContentTypeCreatePanel", () => {
       target: { value: "percPage" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-create-error")).toBeTruthy();
@@ -190,6 +234,7 @@ describe("ContentTypeCreatePanel", () => {
       target: { value: "qaType" },
     });
     fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
     fireEvent.click(screen.getByTestId("developer-ct-create-save"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-ct-create-error")).toBeTruthy();
@@ -200,5 +245,71 @@ describe("ContentTypeCreatePanel", () => {
     expect(screen.getByTestId("developer-ct-create-error").textContent).toContain(
       "Admin role required",
     );
+  });
+
+  it("sends picked workflows and default on create (#8348)", async () => {
+    listWorkflows.mockResolvedValue([
+      { workflowName: "Review Workflow" },
+      { workflowName: "Simple Workflow" },
+    ]);
+    listCommunities.mockResolvedValue([{ name: "Main Site" }]);
+    createContentType.mockResolvedValue({ name: "qaType", enabled: true });
+    const onCreated = vi.fn();
+    render(<ContentTypeCreatePanel onBack={() => undefined} onCreated={onCreated} />);
+    fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
+      target: { value: "qaType" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
+    // Communities list is reference-only (ACL-owned visibility, CD-19).
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-create-community-0").textContent).toContain(
+        "Main Site",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-create-workflow-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-create-workflow-select-0"));
+    fireEvent.click(screen.getByTestId("developer-ct-create-workflow-select-1"));
+    fireEvent.click(screen.getByTestId("developer-ct-create-workflow-default-1"));
+    fireEvent.click(screen.getByTestId("developer-ct-create-save"));
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalled();
+    });
+    expect(createContentType).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "qaType",
+        allowedWorkflows: [
+          { name: "Review Workflow", label: "Review Workflow" },
+          { name: "Simple Workflow", label: "Simple Workflow" },
+        ],
+        defaultWorkflow: { name: "Simple Workflow", label: "Simple Workflow" },
+      }),
+    );
+    const body = createContentType.mock.calls[0][0] as Record<string, unknown>;
+    expect(body.communities).toBeUndefined();
+  });
+
+  it("omits workflows from the create body when none are picked (#8348)", async () => {
+    listWorkflows.mockResolvedValue([{ workflowName: "Review Workflow" }]);
+    createContentType.mockResolvedValue({ name: "qaType", enabled: true });
+    const onCreated = vi.fn();
+    render(<ContentTypeCreatePanel onBack={() => undefined} onCreated={onCreated} />);
+    fireEvent.change(screen.getByTestId("developer-ct-create-name"), {
+      target: { value: "qaType" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
+    fireEvent.click(screen.getByTestId("developer-ct-create-wizard-next"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ct-create-workflow-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ct-create-save"));
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalled();
+    });
+    const body = createContentType.mock.calls[0][0] as Record<string, unknown>;
+    expect(body.allowedWorkflows).toBeUndefined();
+    expect(body.defaultWorkflow).toBeUndefined();
   });
 });

@@ -178,6 +178,120 @@ class ContentTypeAdaptorFieldPropertiesTest {
   }
 
   @Test
+  void cd05FtsFlags_roundTripUpdateAndGet() throws Exception {
+    PSItemDefinition def = buildDefWithLocalField("summary");
+    when(itemDefManager.getItemDef(eq("311"), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+    when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+    when(itemDefManager.getItemDef(eq("percPage"), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+
+    PSObjectSummary lockedBySelf = new PSObjectSummary(guid, "percPage");
+    lockedBySelf.setLockedInfo("test-session", "Admin", 30);
+    when(systemDesign.isLocked(anyList(), eq("Admin"))).thenReturn(List.of(lockedBySelf));
+    when(designWs.loadContentTypes(anyList(), eq(false), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+    when(designWs.loadContentTypes(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("summary");
+    patch.setEnableTransformation(true);
+    patch.setTokenizeSearchContent(true);
+    patch.setUserCustomizable(false);
+    // Explicit visible flag applies after enable-transformation (whose setter also marks the
+    // field visible), so the stored value is false here.
+    patch.setVisibleToGlobalQuery(false);
+    ContentTypeDetail body = new ContentTypeDetail();
+    body.setFields(List.of(patch));
+
+    ContentTypeDetail updated = adaptor.updateContentType(null, "311", body);
+
+    verify(designWs).saveContentTypes(anyList(), eq(false), eq("test-session"), eq("Admin"));
+    ContentTypeField out =
+        updated.getFields().stream()
+            .filter(f -> "summary".equals(f.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertTrue(out.getEnableTransformation());
+    assertTrue(out.getTokenizeSearchContent());
+    assertFalse(out.getUserCustomizable());
+    assertFalse(out.getVisibleToGlobalQuery());
+    assertFalse(out.getIncludeInMultiFieldQuery());
+  }
+
+  @Test
+  void cd05FtsFlags_omittedFlagsPreserveStoredValues() throws Exception {
+    PSItemDefinition def = buildDefWithLocalField("summary");
+    PSField field = (PSField) def.getFieldSet().get("summary");
+    // PSField.getSearchProperties() returns a clone; set it back to persist the presets.
+    com.percussion.design.objectstore.PSSearchProperties preset = field.getSearchProperties();
+    preset.setEnableTransformation(true);
+    preset.setTokenizeSearchContent(true);
+    preset.setUserCustomizable(false);
+    preset.setVisibleToGlobalQuery(false);
+    field.setSearchProperties(preset);
+    when(itemDefManager.getItemDef(eq("311"), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+    when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+
+    PSObjectSummary lockedBySelf = new PSObjectSummary(guid, "percPage");
+    lockedBySelf.setLockedInfo("test-session", "Admin", 30);
+    when(systemDesign.isLocked(anyList(), eq("Admin"))).thenReturn(List.of(lockedBySelf));
+    when(designWs.loadContentTypes(anyList(), eq(false), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+    when(designWs.loadContentTypes(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("summary");
+    patch.setTokenizeSearchContent(false);
+    ContentTypeDetail body = new ContentTypeDetail();
+    body.setFields(List.of(patch));
+
+    ContentTypeDetail updated = adaptor.updateContentType(null, "311", body);
+    ContentTypeField out = updated.getFields().get(0);
+    assertTrue(out.getEnableTransformation());
+    assertFalse(out.getTokenizeSearchContent());
+    assertFalse(out.getUserCustomizable());
+    assertFalse(out.getVisibleToGlobalQuery());
+  }
+
+  @Test
+  void cd05FtsFlags_enableTransformationLocked_throws400() throws Exception {
+    PSItemDefinition def = buildDefWithLocalField("summary");
+    PSField field = (PSField) def.getFieldSet().get("summary");
+    // The lock setter is package-private in the objectstore package and setSearchProperties
+    // preserves the field's existing lock state, so lock the field's own props reflectively
+    // (the binary-column fixup path would do the same in production).
+    var propsField = PSField.class.getDeclaredField("m_searchProps");
+    propsField.setAccessible(true);
+    Object ownProps = propsField.get(field);
+    var lockSetter =
+        ownProps.getClass().getDeclaredMethod("setEnableTransformationLocked", boolean.class);
+    lockSetter.setAccessible(true);
+    lockSetter.invoke(ownProps, true);
+    when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+    when(itemDefManager.getItemDef(eq("311"), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);
+
+    PSObjectSummary lockedBySelf = new PSObjectSummary(guid, "percPage");
+    lockedBySelf.setLockedInfo("test-session", "Admin", 30);
+    when(systemDesign.isLocked(anyList(), eq("Admin"))).thenReturn(List.of(lockedBySelf));
+    when(designWs.loadContentTypes(anyList(), eq(false), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+    when(designWs.loadContentTypes(anyList(), eq(true), eq(false), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(def));
+
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("summary");
+    patch.setEnableTransformation(true);
+    ContentTypeDetail body = new ContentTypeDetail();
+    body.setFields(List.of(patch));
+
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.updateContentType(null, "311", body));
+    assertTrue(ex.getMessage().contains("enableTransformation is locked"));
+    verify(designWs, never()).saveContentTypes(anyList(), eq(false), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
   void cd05FieldProperties_mnemonicOverOneChar_throws400() throws Exception {
     PSItemDefinition def = buildDefWithLocalField("summary");
     when(itemDefManager.getItemDef(eq(311L), eq(PSItemDefManager.COMMUNITY_ANY))).thenReturn(def);

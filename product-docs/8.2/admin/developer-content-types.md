@@ -17,7 +17,7 @@ and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's
 | Tab | Contents |
 |-----|----------|
 | **Fields** | Default tab: local fields table and add form, **Include system or shared field**, and inline **Field required** / **Field searchable** quick-save controls. |
-| **Field config** | **Field properties** (storage size, default value, mime type mode/value, mnemonic, error label, summary/preview/clear-binary/multi-field-query flags), **Control properties**, **Field choices**, and **Field rules**. |
+| **Field config** | **Field properties** (storage size, default value, mime type mode/value, mnemonic, error label, summary/preview/clear-binary flags, and full-text search flags: multi-field query, enable search transformation, tokenize search content, user customizable), **Control properties**, **Field choices** (including lookup URL parameters), and **Field rules**. |
 | **Child sets** | Child field sets associated with the content type. |
 | **Templates & Workflows** | **Allowed templates** and **Allowed workflows** associations. |
 | **Properties** | **Enabled**, **Hidden from menu**, and **Search indexing** toggles, **Icon strategy**, **Name** / **Label** / **Description** (plus inline **Set label** / **Set description**), and any design gaps. |
@@ -25,7 +25,10 @@ and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's
 
 Admins can **create** a content type from this catalog (**New content type**) or with
 `POST /services/contenttypes`
-(JSON `name` required; unique, no spaces; optional `label` / `description` / `enabled`).
+(JSON `name` required; unique, no spaces; optional `label` / `description` / `enabled` /
+`allowedWorkflows` / `defaultWorkflow` — initial workflows are applied in the same create flow;
+an unknown workflow name is **400** and nothing is saved). Community visibility is not a
+create-time property: it is controlled by ACLs after creation.
 That call persists the type (Workbench Finish). Create and save share the packed
 NODEDEF design-object id for the new type (the default editor template id `0` is
 not used as the lock or persist identity). A successful create is then
@@ -157,13 +160,17 @@ panel.
 1. Sign in as **Admin**.
 2. Open **Developer → Content types**, or deep-link
    `spa.jsp?entry=developer&section=content-types`.
-3. Click **New content type**. Create is a two-step wizard (shared
+3. Click **New content type**. Create is a three-step wizard (shared
    create-wizard chrome, #7493): step **1. Name and label** takes the unique
    **Name** (letters, digits, underscore, and period; no spaces) plus the
    optional **Label**. **Continue** stays disabled until the name is valid;
    going back to an earlier step is always allowed from the step indicator.
    Step **2. Details** takes the optional **Description** and **Enabled**
-   (defaults to on), then **Create content type**.
+   (defaults to on). Step **3. Communities and workflows** (optional) lists the
+   server communities for reference — community visibility is ACL-owned and is
+   not set here — and lets you pick the initial **allowed workflows** and the
+   **default workflow**; picked workflows are saved with the new type. Leave
+   every workflow unpicked to keep the server default. Then **Create content type**.
 4. Click **Create content type**. The product calls
    `POST /services/contenttypes` and opens the new type's detail panel.
    **Back to list** shows the type in the catalog.
@@ -550,6 +557,33 @@ flag.
    checkbox stays as it was.
 5. Without a lock, **Mark field searchable** stays **disabled**.
 
+### Full-text search field properties (after Edit)
+
+The **Field properties** section of the **Field config** tab carries the
+per-field full-text search (FTS) flags stored on the field's search properties,
+next to the existing **Include in multi-field query** checkbox:
+
+* **Include in multi-field query** — the field is visible to the full-text
+  global (multi-field) query. On REST this is `includeInMultiFieldQuery`, also
+  returned as its explicit alias `visibleToGlobalQuery` (same stored value;
+  when both are sent on save, `visibleToGlobalQuery` wins).
+* **Enable search transformation** — `enableTransformation`. Turning it on also
+  marks the field visible to the global query. For binary data types the value
+  is forced by the data type; trying to change a locked value is **400**.
+* **Tokenize search content** — `tokenizeSearchContent`. When on, the field
+  content is indexed as a single token (punctuation is not a word separator).
+* **User customizable search properties** — `userCustomizable`.
+
+The four checkboxes are **disabled** until you hold the lock (they also apply
+to system and shared fields, like multi-field query participation). Saving the
+content type writes only the flags you changed on
+`PUT /services/contenttypes/{idOrName}` (`fields[].visibleToGlobalQuery` /
+`includeInMultiFieldQuery`, `fields[].enableTransformation`,
+`fields[].tokenizeSearchContent`, `fields[].userCustomizable`); omitted flags
+keep their stored values, and a following GET returns them. The same flags are
+accepted when a local field is created with
+`POST /services/contenttypes/{idOrName}/fields`.
+
 ### Parent field order (after Edit)
 
 The Fields table lists parent fields in display order (`sequence` on GET).
@@ -657,7 +691,12 @@ After **Edit**:
      the full entry list in the new order. Entries you never touched keep
      their values — only this field's catalog is replaced.
    * **Keyword (global)** — set the keyword / lookup table id.
-   * **Lookup** / **Internal lookup** — set the lookup href (optional name).
+   * **Lookup** / **Internal lookup** — set the lookup href (optional name) and
+     optional **Lookup URL parameters**: name/value rows sent as the request's
+     query parameters (`choices.lookupParams`; each row needs a parameter name,
+     otherwise the save is **400**). A following GET lists them back.
+     The choice **filter** lookup carries its own parameter rows the same way
+     (`choices.filter.lookupParams`).
    * **Table** — set table name, label column, and value column.
 3. Optionally include a **null entry**, **default selected** rows, and a
    **choice filter** (lookup href plus dependent fields).

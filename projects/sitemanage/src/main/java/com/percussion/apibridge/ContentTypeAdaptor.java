@@ -79,6 +79,7 @@ import com.percussion.rest.contenttypes.ContentTypeChoiceDefaultSelected;
 import com.percussion.rest.contenttypes.ContentTypeChoiceEntry;
 import com.percussion.rest.contenttypes.ContentTypeChoiceFilter;
 import com.percussion.rest.contenttypes.ContentTypeChoiceFilterField;
+import com.percussion.rest.contenttypes.ContentTypeChoiceLookupParam;
 import com.percussion.rest.contenttypes.ContentTypeChoiceNullEntry;
 import com.percussion.rest.contenttypes.ContentTypeChoiceTable;
 import com.percussion.rest.contenttypes.ContentTypeControlProperty;
@@ -391,6 +392,10 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         def.setEnabled(true);
       }
       applyMetaUpdates(def, body);
+      // #8348: initial workflows chain into the same create flow (applied before the first
+      // save below) so the create wizard's Communities & Workflows step persists atomically
+      // with the new type instead of requiring a follow-up locked PUT.
+      applyWorkflowUpdates(def, body);
       if (keepTypeId > 0) {
         def.setTypeId(keepTypeId);
         def.setId(keepTypeId);
@@ -2912,13 +2917,63 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     if (patch.getSearchable() != null) {
       field.setUserSearchable(patch.getSearchable());
     }
-    if (patch.getIncludeInMultiFieldQuery() != null) {
-      PSSearchProperties searchProps = field.getSearchProperties();
-      searchProps.setVisibleToGlobalQuery(patch.getIncludeInMultiFieldQuery());
-      field.setSearchProperties(searchProps);
-    }
+    applySearchPropertyFlags(field, patch);
     applyLocalFieldWorkbenchProperties(def, field, patch);
     applyFieldOccurrenceOrRequired(field, patch);
+  }
+
+  /**
+   * Apply the {@code PSSearchProperties} FTS flags from a PUT detail patch (#8348). Omitted
+   * (null) flags leave the stored value unchanged. {@code visibleToGlobalQuery} mirrors the
+   * legacy {@code includeInMultiFieldQuery} name (same stored flag); when both are supplied the
+   * explicit {@code visibleToGlobalQuery} wins. Enable-transformation is applied first because
+   * its setter also marks the field visible to the global query — an explicit visible flag in the
+   * same patch then applies on top.
+   */
+  private static void applySearchPropertyFlags(PSField field, ContentTypeField patch) {
+    if (patch.getEnableTransformation() == null
+        && patch.getTokenizeSearchContent() == null
+        && patch.getUserCustomizable() == null
+        && patch.getVisibleToGlobalQuery() == null
+        && patch.getIncludeInMultiFieldQuery() == null) {
+      return;
+    }
+    PSSearchProperties searchProps = field.getSearchProperties();
+    if (patch.getEnableTransformation() != null) {
+      applyEnableTransformation(field, searchProps, patch.getEnableTransformation());
+    }
+    if (patch.getTokenizeSearchContent() != null) {
+      searchProps.setTokenizeSearchContent(patch.getTokenizeSearchContent());
+    }
+    if (patch.getUserCustomizable() != null) {
+      searchProps.setUserCustomizable(patch.getUserCustomizable());
+    }
+    Boolean visible =
+        patch.getVisibleToGlobalQuery() != null
+            ? patch.getVisibleToGlobalQuery()
+            : patch.getIncludeInMultiFieldQuery();
+    if (visible != null) {
+      searchProps.setVisibleToGlobalQuery(visible);
+    }
+    field.setSearchProperties(searchProps);
+  }
+
+  /**
+   * Apply enable-transformation, honoring the data-type lock: a locked flag (binary types) is a
+   * 400 when the patch would change it, and a no-op when it already matches.
+   */
+  private static void applyEnableTransformation(
+      PSField field, PSSearchProperties searchProps, boolean enableTransformation) {
+    if (searchProps.isEnableTransformationLocked()) {
+      if (searchProps.isEnableTransformation() != enableTransformation) {
+        throw new IllegalArgumentException(
+            "enableTransformation is locked for field "
+                + field.getSubmitName()
+                + " by its data type");
+      }
+      return;
+    }
+    searchProps.setEnableTransformation(enableTransformation);
   }
 
   /** Occurrence wins when present; otherwise a required flag patch applies on its own. */
@@ -2962,7 +3017,11 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
         && patch.getShowInSummary() == null
         && patch.getShowInPreview() == null
         && patch.getShowClearBinary() == null
-        && patch.getIncludeInMultiFieldQuery() == null;
+        && patch.getIncludeInMultiFieldQuery() == null
+        && patch.getVisibleToGlobalQuery() == null
+        && patch.getEnableTransformation() == null
+        && patch.getTokenizeSearchContent() == null
+        && patch.getUserCustomizable() == null;
   }
 
   /**
@@ -3983,6 +4042,12 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     f.setShowInPreview(field.isShowInPreview());
     f.setShowClearBinary(field.getClearBinaryParam() != null);
     f.setIncludeInMultiFieldQuery(field.getSearchProperties().isVisibleToGlobalQuery());
+    // #8348: remaining PSSearchProperties FTS flags. visibleToGlobalQuery mirrors
+    // includeInMultiFieldQuery (same stored flag, explicit API name).
+    f.setVisibleToGlobalQuery(field.getSearchProperties().isVisibleToGlobalQuery());
+    f.setEnableTransformation(field.getSearchProperties().isEnableTransformation());
+    f.setTokenizeSearchContent(field.getSearchProperties().isTokenizeSearchContent());
+    f.setUserCustomizable(field.getSearchProperties().isUserCustomizable());
     int occurrence = field.getOccurrenceDimension(null);
     f.setRequired(
         occurrence == PSField.OCCURRENCE_DIMENSION_REQUIRED
@@ -4678,6 +4743,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     if (choices.getLookup() != null) {
       cat.setLookupHref(choices.getLookup().getHref());
       cat.setLookupName(choices.getLookup().getName());
+      cat.setLookupParams(toLookupParams(choices.getLookup()));
     }
   }
 
@@ -4761,7 +4827,10 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     String lookupName =
         StringUtils.isBlank(catalog.getLookupName()) ? null : catalog.getLookupName().trim();
     return new PSChoices(
-        new PSUrlRequest(lookupName, catalog.getLookupHref(), new PSCollection<>(PSParam.class)),
+        new PSUrlRequest(
+            lookupName,
+            catalog.getLookupHref(),
+            toParamCollection(catalog.getLookupParams(), "choices.lookupParams")),
         lookupType);
   }
 
@@ -4930,6 +4999,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     if (filter.getLookup() != null) {
       out.setLookupHref(filter.getLookup().getHref());
       out.setLookupName(filter.getLookup().getName());
+      out.setLookupParams(toLookupParams(filter.getLookup()));
     }
     return out;
   }
@@ -4976,7 +5046,50 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     return new PSChoiceFilter(
         fields,
         new PSUrlRequest(
-            lookupName, filter.getLookupHref().trim(), new PSCollection<>(PSParam.class)));
+            lookupName,
+            filter.getLookupHref().trim(),
+            toParamCollection(filter.getLookupParams(), "choices.filter.lookupParams")));
+  }
+
+  /**
+   * Package-visible for unit tests. Reads the {@code PSParam} query parameters of a lookup URL
+   * request as DTO name/value pairs (#8348). Returns {@code null} when the request carries no
+   * parameters so GET omits {@code lookupParams} entirely.
+   */
+  static List<ContentTypeChoiceLookupParam> toLookupParams(PSUrlRequest request) {
+    if (request == null) {
+      return null;
+    }
+    List<ContentTypeChoiceLookupParam> out = new ArrayList<>();
+    for (Iterator<?> it = request.getQueryParameters(); it.hasNext(); ) {
+      Object o = it.next();
+      if (o instanceof PSParam param && StringUtils.isNotBlank(param.getName())) {
+        String value = param.getValue() != null ? param.getValue().getValueText() : null;
+        out.add(new ContentTypeChoiceLookupParam(param.getName(), value));
+      }
+    }
+    return out.isEmpty() ? null : out;
+  }
+
+  /**
+   * Package-visible for unit tests. Converts lookup-param DTOs to a {@code PSParam} collection;
+   * a blank name is a 400 with the wire path in the message.
+   */
+  static PSCollection<PSParam> toParamCollection(
+      List<ContentTypeChoiceLookupParam> params, String wirePath) {
+    PSCollection<PSParam> out = new PSCollection<>(PSParam.class);
+    if (params == null) {
+      return out;
+    }
+    for (int i = 0; i < params.size(); i++) {
+      ContentTypeChoiceLookupParam p = params.get(i);
+      if (p == null || StringUtils.isBlank(p.getName())) {
+        throw new IllegalArgumentException(wirePath + "[" + i + "] name is required");
+      }
+      String value = p.getValue() != null ? p.getValue() : "";
+      out.add(new PSParam(p.getName().trim(), new PSTextLiteral(value)));
+    }
+    return out;
   }
 
   static PSCollection<PSParam> toParamCollection(List<ContentTypeControlProperty> properties) {
@@ -5392,7 +5505,28 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     }
     boolean searchable =
         body == null || body.getSearchable() == null || Boolean.TRUE.equals(body.getSearchable());
-    field.setSearchProperties(new PSSearchProperties(searchable));
+    PSSearchProperties searchProps = new PSSearchProperties(searchable);
+    if (body != null) {
+      // #8348: same FTS flags as PUT detail, applied before the visible flag (enabling
+      // transformation also marks the field visible to the global query).
+      if (body.getEnableTransformation() != null) {
+        searchProps.setEnableTransformation(body.getEnableTransformation());
+      }
+      if (body.getTokenizeSearchContent() != null) {
+        searchProps.setTokenizeSearchContent(body.getTokenizeSearchContent());
+      }
+      if (body.getUserCustomizable() != null) {
+        searchProps.setUserCustomizable(body.getUserCustomizable());
+      }
+      Boolean visible =
+          body.getVisibleToGlobalQuery() != null
+              ? body.getVisibleToGlobalQuery()
+              : body.getIncludeInMultiFieldQuery();
+      if (visible != null) {
+        searchProps.setVisibleToGlobalQuery(visible);
+      }
+    }
+    field.setSearchProperties(searchProps);
     try {
       field.setOccurrenceDimension(PSField.OCCURRENCE_DIMENSION_OPTIONAL, null);
     } catch (PSSystemValidationException e) {

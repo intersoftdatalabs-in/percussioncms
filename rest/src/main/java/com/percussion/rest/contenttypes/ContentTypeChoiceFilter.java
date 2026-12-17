@@ -40,6 +40,13 @@ public class ContentTypeChoiceFilter {
   @Schema(description = "Optional lookup request name")
   private String lookupName;
 
+  @Schema(
+      description =
+          "URL query parameters ({@code PSParam}) for the filter lookup request. GET: omitted"
+              + " when none. PUT: omit/null clears; present replaces. Each entry needs a"
+              + " non-blank name (400 otherwise).")
+  private List<ContentTypeChoiceLookupParam> lookupParams;
+
   public ContentTypeChoiceFilter() {}
 
   public List<ContentTypeChoiceFilterField> getDependentFields() {
@@ -64,5 +71,13 @@ public class ContentTypeChoiceFilter {
 
   public void setLookupName(String lookupName) {
     this.lookupName = lookupName;
+  }
+
+  public List<ContentTypeChoiceLookupParam> getLookupParams() {
+    return lookupParams;
+  }
+
+  public void setLookupParams(List<ContentTypeChoiceLookupParam> lookupParams) {
+    this.lookupParams = lookupParams;
   }
 }

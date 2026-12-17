@@ -91,6 +91,50 @@ describe("contentTypeChoiceCatalog helpers (CD-07)", () => {
     });
   });
 
+  it("round-trips lookupParams on lookup catalogs and filters (#8348)", () => {
+    const parsed = parseChoiceCatalog({
+      type: "internalLookup",
+      lookupHref: "../sys_lookup/foo.xml",
+      lookupParams: [
+        { name: "q", value: "abc" },
+        { name: "empty", value: "" },
+      ],
+      filter: {
+        dependentFields: [{ fieldRef: "category", dependencyType: "optional" }],
+        lookupHref: "../sys_lookup/filter.xml",
+        lookupParams: [{ name: "site", value: "main" }],
+      },
+    });
+    expect(parsed?.lookupParams).toEqual([
+      { name: "q", value: "abc" },
+      { name: "empty", value: "" },
+    ]);
+    expect(parsed?.filter?.lookupParams).toEqual([{ name: "site", value: "main" }]);
+
+    const payload = toChoiceCatalogPayload(parsed);
+    expect(payload.lookupParams).toEqual([
+      { name: "q", value: "abc" },
+      { name: "empty", value: "" },
+    ]);
+    expect(payload.filter?.lookupParams).toEqual([{ name: "site", value: "main" }]);
+
+    const cloned = cloneChoiceCatalog(parsed);
+    expect(cloned?.lookupParams).toEqual(parsed?.lookupParams);
+    expect(choiceCatalogsEqual(parsed, cloned)).toBe(true);
+  });
+
+  it("drops blank-name lookup params from the PUT payload", () => {
+    const payload = toChoiceCatalogPayload({
+      type: "lookup",
+      lookupHref: "../sys_lookup/foo.xml",
+      lookupParams: [
+        { name: "  ", value: "gone" },
+        { name: " keep ", value: "v" },
+      ],
+    });
+    expect(payload.lookupParams).toEqual([{ name: "keep", value: "v" }]);
+  });
+
   it("omits choices extras from a type-none PUT payload", () => {
     expect(
       toChoiceCatalogPayload({
