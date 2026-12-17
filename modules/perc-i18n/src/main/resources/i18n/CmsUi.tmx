@@ -29661,6 +29661,26 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Links">
       <tuv xml:lang="en-us"><seg>Links</seg></tuv>
     <tuv xml:lang="de"><seg>Links</seg></tuv><tuv xml:lang="fr"><seg>Liens</seg></tuv><tuv xml:lang="zh-tw"><seg>連結</seg></tuv><tuv xml:lang="es"><seg>Enlaces</seg></tuv><tuv xml:lang="nl"><seg>Koppelingen</seg></tuv><tuv xml:lang="pt"><seg>Links</seg></tuv><tuv xml:lang="ru"><seg>Ссылки</seg></tuv><tuv xml:lang="uk"><seg>Посилання</seg></tuv><tuv xml:lang="hi"><seg>लिंक</seg></tuv><tuv xml:lang="bn"><seg>লিঙ্ক</seg></tuv><tuv xml:lang="te"><seg>లింకులు</seg></tuv><tuv xml:lang="tr"><seg>Bağlantılar</seg></tuv><tuv xml:lang="ar"><seg>الروابط</seg></tuv><tuv xml:lang="he"><seg>קישורים</seg></tuv><tuv xml:lang="it"><seg>Collegamenti</seg></tuv><tuv xml:lang="ja-jp"><seg>リンク</seg></tuv><tuv xml:lang="nb"><seg>Lenker</seg></tuv><tuv xml:lang="pl"><seg>Linki</seg></tuv><tuv xml:lang="sv"><seg>Länkar</seg></tuv><tuv xml:lang="zh-cn"><seg>链接</seg></tuv><tuv xml:lang="lou"><seg>Links</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Color">
+      <tuv xml:lang="en-us"><seg>Color</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Text color">
+      <tuv xml:lang="en-us"><seg>Text color</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Highlight color">
+      <tuv xml:lang="en-us"><seg>Highlight color</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Clear text styling">
+      <tuv xml:lang="en-us"><seg>Clear text styling</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Bookmark">
+      <tuv xml:lang="en-us"><seg>Bookmark</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Bookmark name">
+      <tuv xml:lang="en-us"><seg>Bookmark name</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Apply bookmark">
+      <tuv xml:lang="en-us"><seg>Apply bookmark</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Close bookmark editor">
+      <tuv xml:lang="en-us"><seg>Close bookmark editor</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@Leave the name empty to remove the bookmark.">
+      <tuv xml:lang="en-us"><seg>Leave the name empty to remove the bookmark.</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@That bookmark name cannot be used.">
+      <tuv xml:lang="en-us"><seg>That bookmark name cannot be used.</seg></tuv></tu>
     <tu tuid="perc.ui.editor@Code">
       <tuv xml:lang="en-us"><seg>Code</seg></tuv>
     <tuv xml:lang="de"><seg>Code</seg></tuv><tuv xml:lang="fr"><seg>Code</seg></tuv><tuv xml:lang="zh-tw"><seg>程式碼</seg></tuv><tuv xml:lang="es"><seg>Código</seg></tuv><tuv xml:lang="nl"><seg>Code</seg></tuv><tuv xml:lang="pt"><seg>Código</seg></tuv><tuv xml:lang="ru"><seg>Код</seg></tuv><tuv xml:lang="uk"><seg>Код</seg></tuv><tuv xml:lang="hi"><seg>कोड</seg></tuv><tuv xml:lang="bn"><seg>কোড</seg></tuv><tuv xml:lang="te"><seg>కోడ్</seg></tuv><tuv xml:lang="tr"><seg>Kod</seg></tuv><tuv xml:lang="ar"><seg>التعليمات البرمجية</seg></tuv><tuv xml:lang="he"><seg>קוד</seg></tuv><tuv xml:lang="it"><seg>Codice</seg></tuv><tuv xml:lang="ja-jp"><seg>コード</seg></tuv><tuv xml:lang="nb"><seg>Kode</seg></tuv><tuv xml:lang="pl"><seg>Kod</seg></tuv><tuv xml:lang="sv"><seg>Kod</seg></tuv><tuv xml:lang="zh-cn"><seg>代码</seg></tuv><tuv xml:lang="lou"><seg>Code</seg></tuv></tu>

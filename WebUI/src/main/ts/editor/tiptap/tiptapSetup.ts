@@ -35,6 +35,7 @@ import { TextAlign } from "@tiptap/extension-text-align";
 import { Underline } from "@tiptap/extension-underline";
 import { StarterKit } from "@tiptap/starter-kit";
 import {
+  PercAnchor,
   PercBlockVariant,
   PercGlobalVariable,
   PercImage,
@@ -42,6 +43,7 @@ import {
   PercLink,
   PercMoreLink,
 } from "./tiptapPercussionNodes";
+import { PercTextStyle } from "./tiptapTextStyle";
 import { PercCaretCell } from "./tiptapCaretCell";
 import { AccessibleTable, ScopedTableHeader } from "./tiptapTableProperties";
 
@@ -73,8 +75,10 @@ const PercStackableCode = Code.extend({
  * toolbar/plugins, plus CMS inline attributes), images (plus CMS inline
  * attributes), tables, paragraph/heading alignment
  * ({@code rx_default_config.json} align buttons), the global-variable marker,
- * the blog more-link marker (plugin ports, #5652), and the stored
- * inline/block template-variant wrappers (relationship-preserving, #7048).</p>
+ * the blog more-link marker (plugin ports, #5652), the stored
+ * inline/block template-variant wrappers (relationship-preserving, #7048),
+ * styled {@code <span>} color/highlight runs, and {@code <a name>}
+ * bookmark anchors (#8397).</p>
  *
  * @returns a fresh extension list per call (extensions hold config state).
  */
@@ -115,5 +119,11 @@ export function createTipTapEditorExtensions(): AnyExtension[] {
     PercMoreLink,
     PercInlineVariant,
     PercBlockVariant,
+    // Styled <span> runs + bookmark anchors (#8397): the unified textStyle
+    // mark preserves allow-listed span color/highlight/class/font styling,
+    // and percAnchor keeps href-less <a name>/<a id> bookmarks — both
+    // round-trip TinyMCE output without stripping.
+    PercTextStyle,
+    PercAnchor,
   ];
 }

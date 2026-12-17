@@ -197,6 +197,31 @@ public class PSTipTapEditorKeysTmxTest {
   }
 
   /**
+   * Styled-span color + bookmark chrome for issue #8397: the Color toolbar group
+   * (text/highlight pickers, clear-styling, bookmark dialog) registers its
+   * {@code perc.ui.editor@...} keys en-us like the #8396 architecture keys;
+   * non-English sessions fall back to English until a locale back-fill adds
+   * them to the floor/above-floor lists above.
+   */
+  private static final List<String> COLOR_BOOKMARK_ENGLISH_8397 =
+      List.of(
+          "Color",
+          "Text color",
+          "Highlight color",
+          "Clear text styling",
+          "Bookmark",
+          "Bookmark name",
+          "Apply bookmark",
+          "Close bookmark editor",
+          "Leave the name empty to remove the bookmark.",
+          "That bookmark name cannot be used.");
+
+  @Test
+  public void colorBookmarkKeys_areRegisteredWithEnglish() throws Exception {
+    assertKeysRegistered(loadEnSegsByTuid(), COLOR_BOOKMARK_ENGLISH_8397);
+  }
+
+  /**
    * Above-floor locale back-fill for issue #5735: every TipTap toolbar/dialog key has a
    * non-blank TUV in each of the 12 above-floor ship locales, so those sessions render
    * translated strings instead of silent English fallback.

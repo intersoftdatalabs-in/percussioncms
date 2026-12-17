@@ -557,6 +557,23 @@
   border: 0;
 }
 
+/* Native color pickers (#8397): compact swatches sized like tool buttons. */
+.tiptapColorInput {
+  width: 26px;
+  height: 24px;
+  padding: 1px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.tiptapColorInput:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
 .tiptapStyleSelect {
   font: inherit;
   font-size: 13px;

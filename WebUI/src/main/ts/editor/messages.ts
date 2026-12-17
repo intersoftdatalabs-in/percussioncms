@@ -110,6 +110,18 @@ export const EDITOR_MSG = {
   TIPTAP_GROUP_ALIGNMENT: "perc.ui.editor@Text alignment",
   TIPTAP_GROUP_LISTS: "perc.ui.editor@Lists",
   TIPTAP_GROUP_LINKS: "perc.ui.editor@Links",
+  TIPTAP_GROUP_COLOR: "perc.ui.editor@Color",
+  TIPTAP_TEXT_COLOR: "perc.ui.editor@Text color",
+  TIPTAP_HIGHLIGHT_COLOR: "perc.ui.editor@Highlight color",
+  TIPTAP_TEXT_STYLE_CLEAR: "perc.ui.editor@Clear text styling",
+  TIPTAP_BOOKMARK: "perc.ui.editor@Bookmark",
+  TIPTAP_BOOKMARK_NAME: "perc.ui.editor@Bookmark name",
+  TIPTAP_BOOKMARK_APPLY: "perc.ui.editor@Apply bookmark",
+  TIPTAP_BOOKMARK_CLOSE: "perc.ui.editor@Close bookmark editor",
+  TIPTAP_BOOKMARK_EMPTY_HINT:
+    "perc.ui.editor@Leave the name empty to remove the bookmark.",
+  TIPTAP_BOOKMARK_UNSAFE:
+    "perc.ui.editor@That bookmark name cannot be used.",
   TIPTAP_GROUP_CODE: "perc.ui.editor@Code",
   TIPTAP_GROUP_TABLES: "perc.ui.editor@Tables",
   TIPTAP_UNDO: "perc.ui.editor@Undo",
