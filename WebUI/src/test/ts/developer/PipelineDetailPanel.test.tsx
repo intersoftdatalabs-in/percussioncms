@@ -3239,6 +3239,67 @@ describe("PipelineDetailPanel", () => {
     });
   });
 
+  it("second filter-group save persists when the server returns numeric literals (#8424)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    // Server IR round-trip returns numeric right=99 (untyped JSON); the panel
+    // must not throw in client validation on the next save.
+    putFilterGroup.mockResolvedValue({
+      type: "GROUP",
+      op: "AND",
+      children: [
+        {
+          type: "PREDICATE",
+          leftKind: "COLUMN",
+          left: "sku",
+          operator: "=",
+          rightKind: "LITERAL",
+          right: "SKU-1",
+        },
+        {
+          type: "GROUP",
+          op: "OR",
+          children: [
+            {
+              type: "PREDICATE",
+              leftKind: "COLUMN",
+              left: "qty",
+              operator: "=",
+              rightKind: "LITERAL",
+              right: "3",
+            },
+            {
+              type: "PREDICATE",
+              leftKind: "COLUMN",
+              left: "qty",
+              operator: "=",
+              rightKind: "LITERAL",
+              right: 99,
+            },
+          ],
+        },
+      ] as never,
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-filter")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("developer-pipe-filter-notice").textContent).toBe(
+        DEV_MSG.PIPE_FILTER_SAVED,
+      );
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByTestId("developer-pipe-filter-notice").textContent).toBe(
+      DEV_MSG.PIPE_FILTER_SAVED,
+    );
+  });
+
   it("filter save fail-closes on blank column and server 400", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     renderDetail(true);

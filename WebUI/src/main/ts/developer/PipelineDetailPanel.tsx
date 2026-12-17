@@ -34,6 +34,7 @@ import {
   getPager,
   getPipelineIr,
   getPipelineOpenApi,
+  normalizePipelineFilterGroupWire,
   normalizeStylesheetUriInput,
   openApiDownloadFilename,
   publishPipelineOpenApi,
@@ -1493,7 +1494,9 @@ export function PipelineDetailPanel({
             (doc.resources || []).find((r) => r.stages?.selector?.filterGroup)?.stages
               ?.selector?.filterGroup;
           if (storedGroup) {
-            setFilterGroup(storedGroup);
+            // Untyped IR JSON may carry numeric literals (#8424); normalize now
+            // so editor state stays string-typed for validation and inputs.
+            setFilterGroup(normalizePipelineFilterGroupWire(storedGroup));
           }
           const storedPage =
             (doc.resources || []).find((r) => r.resultPage?.stylesheetUri)?.resultPage;

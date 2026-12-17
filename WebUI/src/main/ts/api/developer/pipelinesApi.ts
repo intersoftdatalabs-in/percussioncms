@@ -591,6 +591,37 @@ export function wrapPipelineFilterGroupForWire(
   return { [PIPELINE_FILTER_GROUP_ROOT]: body ?? {} };
 }
 
+/**
+ * Coerce wire scalar fields of a filter group to strings (#8424). The native IR
+ * JSON is untyped: a numeric literal authored as {@code "99"} round-trips from
+ * the server as the number {@code 99}, and editor state holding a number breaks
+ * string-only consumers (validation {@code .trim()} checks, controlled inputs).
+ * Normalizing at the wire boundary keeps editor state string-typed throughout.
+ */
+export function normalizePipelineFilterGroupWire(
+  group: PipelineFilterGroup,
+): PipelineFilterGroup {
+  if (group == null || typeof group !== "object") {
+    return group;
+  }
+  const out: PipelineFilterGroup = { ...group };
+  if (out.type != null) out.type = String(out.type);
+  if (out.op != null) out.op = String(out.op);
+  if (out.leftKind != null) out.leftKind = String(out.leftKind);
+  if (out.left != null) out.left = String(out.left);
+  if (out.operator != null) out.operator = String(out.operator);
+  if (out.rightKind != null) out.rightKind = String(out.rightKind);
+  if (out.right != null) out.right = String(out.right);
+  if (Array.isArray(out.children)) {
+    out.children = out.children.map((child) =>
+      child != null && typeof child === "object"
+        ? normalizePipelineFilterGroupWire(child)
+        : child,
+    );
+  }
+  return out;
+}
+
 export function unwrapPipelineFilterGroup(payload: unknown): PipelineFilterGroup {
   if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("Filter group not found or empty response");
@@ -598,9 +629,9 @@ export function unwrapPipelineFilterGroup(payload: unknown): PipelineFilterGroup
   const root = payload as Record<string, unknown>;
   const nested = root.PipelineFilterGroup ?? root.pipelineFilterGroup;
   if (nested != null && typeof nested === "object" && !Array.isArray(nested)) {
-    return nested as PipelineFilterGroup;
+    return normalizePipelineFilterGroupWire(nested as PipelineFilterGroup);
   }
-  return root as PipelineFilterGroup;
+  return normalizePipelineFilterGroupWire(root as PipelineFilterGroup);
 }
 
 /**
