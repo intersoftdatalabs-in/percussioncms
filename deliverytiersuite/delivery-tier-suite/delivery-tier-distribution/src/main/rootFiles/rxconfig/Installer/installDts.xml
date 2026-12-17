@@ -536,9 +536,9 @@
 					  go to bin/; Linux systemd unit template MUST sit next to the .sh
 					  (DTS*Service.sh resolves dts-tomcat.service.in via dirname of $0).
 					  GH-1984: co-locate unit template + README-systemd.md under
-					  Deployment/Server on Linux. GH-1978 dual-ship: also keep template +
-					  README at install root via the * copy (not excluded). Do not drop
-					  init.d until soak (#1976).
+					  Deployment/Server on Linux. GH-1978 packaging: also keep template +
+					  README at install root via the * copy (not excluded). GH-1976:
+					  systemd-only installer scripts (no --initd SysV path).
 					-->
 					<copy todir="${install.dir}${staging.dir}/Deployment/Server">
 						<fileset dir="${install.src}">
@@ -872,7 +872,7 @@
 					<!--
 					  GH-1978 / GH-1984: on upgrade, refresh the role-specific service
 					  installer and co-located systemd unit template + README under
-					  Deployment/Server so dual-ship assets match the shipping payload.
+					  Deployment/Server so systemd-only assets match the shipping payload.
 					  Same intentional excludes as fresh install: only one role script,
 					  not both Production+Staging.
 					-->

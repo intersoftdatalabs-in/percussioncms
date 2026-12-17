@@ -232,8 +232,9 @@ template for DTS), installs the native units
 --systemd`), asserts `systemctl enable/start/stop/restart/status` +
 `journalctl -u` green, verifies `TimeoutStartSec=1800` via `systemctl
 show -p TimeoutStartUSec` plus a controlled slow start past systemd's 90s
-default, exercises `--initd` only, uninstall + no-leftover check, and
-init.d → systemd migration reinstall before removing the cell. This is
+default, exercises `--initd` rejection (GH-1976 systemd-only), a seeded legacy
+init.d-only → systemd migration on install, and uninstall + no-leftover check
+before removing the cell. This is
 the agent-runnable GH-1989 soak target (owner decision 2026-12-14);
 bare-metal SELinux/AppArmor policy validation remains release validation.
 No dependence on host systemd.

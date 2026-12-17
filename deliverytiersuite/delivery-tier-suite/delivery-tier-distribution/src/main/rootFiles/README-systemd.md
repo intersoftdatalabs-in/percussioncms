@@ -1,73 +1,65 @@
 # Percussion DTS Linux services (systemd)
 
-Production and Staging DTS installers prefer a **native systemd unit** when
-systemd is available (same approach as CMS Jetty / GH-962; docs parity for slice
-[#1977](https://github.com/intersoftdatalabs-in/percussioncms/issues/1977)).
+Production and Staging DTS installers install a **native systemd unit**
+(same approach as CMS Jetty / GH-962; docs parity for slice
+[#1977](https://github.com/intersoftdatalabs-in/percussioncms/issues/1977)). Linux
+services are **systemd-only** (GH-1976 REPLACE decision — see **Deprecation
+status** below).
 
 |         Installer         |   Default service name    |
 |---------------------------|---------------------------|
 | `DTSProductionService.sh` | `PercussionProductionDTS` |
 | `DTSStagingService.sh`    | `PercussionStagingDTS`    |
 
-### Dual-ship policy (keep init.d until soak)
+### Systemd-only policy (GH-1976)
 
-**Both** systemd and init.d paths ship together. Keep init.d until a live Linux
-install soak signs off and ops review completes (GH-1978 residual; do not remove
-init.d under GH-1976 without human approval). Packaging guards:
-`DtsLinuxServiceDualShipPackagingTest`.
+The classic `--initd` SysV registration path is removed, and a legacy
+init.d-only install is migrated to the native unit on install. Packaging guards:
+`DtsLinuxServiceSystemdOnlyPackagingTest`.
 
 Shared unit template: `dts-tomcat.service.in` (must sit next to the role
 installer under `Deployment/Server/` after install/upgrade — `installDts.xml`
 co-locates it with `DTS*Service.sh`; GH-1984). Ops README also remains at the
 DTS install root and is co-located under `Deployment/Server/` on Linux.
 
-SysV/init.d remains available as:
-
-1. **Start helper** — `ExecStart` / `ExecStop` invoke `/etc/init.d/<ServiceName>`
-   even when a native unit is registered. The installer does **not** call
-   chkconfig / update-rc.d on the systemd path, but because that helper exists,
-   `systemctl enable <ServiceName>` on Debian/Ubuntu invokes
-   `systemd-sysv-install enable <ServiceName>` and creates classic SysV rc boot
-   links alongside the native enablement link — see **SysV rc link sync on
-   Debian/Ubuntu** below.
-2. **Fallback** — when systemd is absent, or when forced with `--initd`.
-
-**init.d is not removed** by this feature. Do not delete SysV scripts or the
-`--initd` path when operating dual-ship hosts. Windows `.bat` installers are
-unchanged (Tomcat Windows service).
+The generated `/etc/init.d/<ServiceName>` file remains on the systemd path only
+as the **start helper** — `ExecStart` / `ExecStop` invoke it. The installer does
+**not** call chkconfig / update-rc.d on the systemd path, but because that helper
+exists, `systemctl enable <ServiceName>` on Debian/Ubuntu invokes
+`systemd-sysv-install enable <ServiceName>` and creates classic SysV rc boot
+links alongside the native enablement link — see **SysV rc link sync on
+Debian/Ubuntu** below. Windows `.bat` installers are unchanged (Tomcat Windows
+service).
 
 ## Deprecation status (GH-962 slice 4 / #1976)
 
-**init.d is NOT deprecated or removed by this release.** Dual-ship (native systemd
-unit **plus** the classic init.d start helper and `--initd` fallback) remains the
-**permanent policy** until operations explicitly decides otherwise.
+**init.d is replaced by systemd in this release** (written ops decision recorded
+on [#1976](https://github.com/intersoftdatalabs-in/percussioncms/issues/1976),
+option A — REPLACE; supersedes the earlier deferred/dual-ship records).
 
-- **Prerequisites for any deprecation** (not yet met): a signed-off live Linux
-  dual-ship soak (GH-1989) **and** a written operations decision recorded on
-  #962 or #1976.
-- **Escape hatch retained:** `--initd` continues to force classic SysV/init.d
-  registration and writes **no** native unit file. The init.d helper under
-  `/etc/init.d/<ServiceName>` is still installed on the systemd path as the
-  `ExecStart`/`ExecStop` target.
-- **No removal in this slice:** `DTS*Service.sh --initd`, SysV boot
-  registration (`chkconfig`/`update-rc.d`), and `/etc/init.d` helper generation
-  are all retained. Forcing `--initd` on a systemd-capable host prints an
-  informational notice only; it does **not** fail or change behavior.
-- **Upgrade path:** existing `/etc/init.d/PercussionProductionDTS` (and Staging)
-  customers are unaffected.
-
-If operations later approves a deprecation timeline, it will be announced in this
-README and the product help site before any removal ships. Until then, treat
-dual-ship as permanent.
+- **Prerequisites — met:** signed-off live Linux dual-ship soak (GH-1989 closed,
+  soak PR #8225 merged) **and** the written ops decision on #1976.
+- **Removed:** `DTS*Service.sh --initd` and SysV boot registration
+  (`chkconfig`/`update-rc.d`) as an install path. `--initd` is now rejected with
+  a clear removed-message instead of silently changing behavior.
+- **Retained only as ExecStart helper:** the generated `/etc/init.d/<ServiceName>`
+  start helper is still installed on the systemd path as the
+  `ExecStart`/`ExecStop` target (no SysV registration by the installer).
+- **Upgrade path:** reinstall is required. The installer **migrates** a legacy
+  init.d-only install for the same service name on install: it stops the legacy
+  service, removes its SysV registration and files, then installs the native
+  unit (see **Migration from init.d-only** below). A pre-existing systemd unit
+  keeps the uninstall-first refusal.
+- **Non-systemd hosts:** no longer supported (no init.d-only carve-out); install
+  fails closed when systemd is absent.
 
 ## Install flags
 
 |    Flag     |                                       Behavior                                       |
 |-------------|--------------------------------------------------------------------------------------|
-| (default)   | Prefer native systemd when `/run/systemd/system` exists and `systemctl` is available |
-| `--systemd` | **Require** systemd; fail install if not available                                   |
-| `--initd`   | Force classic SysV/init.d registration only; **no** native unit file                 |
-| both flags  | Rejected (`Cannot combine --systemd and --initd`)                                    |
+| (default)   | Install the native systemd unit (required; fails closed when systemd is absent)      |
+| `--systemd` | **Require** systemd; fail install if not available (same as default)                   |
+| `--initd`   | **Removed (GH-1976)** — rejected with a removed-message; systemd-only install         |
 
 ## Install
 
@@ -79,8 +71,7 @@ sudo ./DTSProductionService.sh [ServiceName] install
 sudo ./DTSStagingService.sh [ServiceName] install
 
 # Flags (optional):
-#   --systemd   require systemd
-#   --initd     force classic SysV/init.d registration only
+#   --systemd   require systemd (fail if missing; this is the default behavior)
 ```
 
 On systemd hosts the installer writes:
@@ -150,9 +141,9 @@ The QA automation systemd container soak (`perc-devctl qa-service-lifecycle --pr
 in the source tree) drives real in-container `systemctl enable/start/stop/restart/status`
 + `journalctl`, checks the shipped `Deployment/Server/` role script + `dts-tomcat.service.in`
 layout, verifies `TimeoutStartSec=1800` plus a controlled slow start and the
-Debian/Ubuntu `systemctl enable` SysV rc link sync, and exercises `--initd` only,
-uninstall + no-leftover checks, and init.d → systemd migration. Bare-metal
-SELinux/AppArmor policy validation remains release validation.
+Debian/Ubuntu `systemctl enable` SysV rc link sync, and exercises `--initd` rejection,
+uninstall + no-leftover checks, and seeded legacy init.d-only → systemd migration on
+install. Bare-metal SELinux/AppArmor policy validation remains release validation.
 
 ## Dry-run install checklist (no live root)
 
@@ -165,11 +156,11 @@ SELinux/AppArmor policy validation remains release validation.
    - `TimeoutStartSec` ≥ 900 (default **1800**), journal stdout/stderr
    - `WantedBy=multi-user.target`, `After=network.target`
    - Privilege model documented
-3. **Flags**: both installers document `--systemd` and `--initd`; both together fail.
-4. **Init.d retained**: systemd path keeps the init.d helper for ExecStart and the
+3. **Flags**: both installers document `--systemd`; `--initd` is rejected as removed (GH-1976).
+4. **Systemd-only**: systemd path keeps the init.d helper only for ExecStart and the
    installer skips chkconfig/update-rc.d; on Debian/Ubuntu `systemctl enable` still syncs
-   SysV rc links via `systemd-sysv-install` (see above); `--initd` registers classic boot
-   directly via chkconfig/update-rc.d.
+   SysV rc links via `systemd-sysv-install` (see above); a legacy init.d-only install
+   (helper present, no unit) is migrated on install.
 5. **Run structural tests** (no root):
 
    ```bash
@@ -191,26 +182,35 @@ default files, clears SysV rc links for that service name (including links synce
 
 ## Migration from init.d-only
 
-Always **uninstall then install** (do not layer a second registration on the same name):
+Reinstall is required, and the installer **migrates** a legacy init.d-only install
+for the same service name automatically on install (GH-1976) — provided the legacy
+install belongs to this install tree (same `CATALINA_HOME` in `/etc/default/<name>`; a
+same-named service from a different tree keeps the uninstall-first refusal). If the
+legacy default file is missing or records no home, migration proceeds on the helper
+marker alone and logs the home as `unknown`:
 
-1. `sudo ./DTSProductionService.sh PercussionProductionDTS uninstall`
-2. `sudo ./DTSProductionService.sh PercussionProductionDTS install` (picks systemd when available)
-3. `sudo systemctl start PercussionProductionDTS`
-4. `sudo systemctl status PercussionProductionDTS` and
+1. `sudo ./DTSProductionService.sh PercussionProductionDTS install` — detects the
+   legacy helper with no systemd unit, stops the legacy service if running,
+   removes its SysV registration and files, then installs and enables the native unit
+2. `sudo systemctl start PercussionProductionDTS`
+3. `sudo systemctl status PercussionProductionDTS` and
    `journalctl -u PercussionProductionDTS -n 50 --no-pager`
 
-Same pattern for Staging (`DTSStagingService.sh` / `PercussionStagingDTS`).
+Same pattern for Staging (`DTSStagingService.sh` / `PercussionStagingDTS`). A manual
+uninstall → install remains valid, and is still required when a systemd unit
+already exists (the installer refuses to layer registrations).
 
-## Force init.d (no systemd unit)
+## `--initd` removed (GH-1976)
 
 ```bash
-sudo ./DTSProductionService.sh PercussionProductionDTS install --initd
-sudo ./DTSStagingService.sh PercussionStagingDTS install --initd
+sudo ./DTSProductionService.sh PercussionProductionDTS install --initd   # rejected: systemd-only
+sudo ./DTSStagingService.sh PercussionStagingDTS install --initd          # rejected: systemd-only
 ```
 
-Use when the host has no systemd, or when operators intentionally keep SysV-only
-boot registration. The init.d script remains the start helper on the systemd path
-as well — forcing `--initd` only changes **boot registration**.
+Classic SysV/init.d registration is no longer offered. Linux services are
+systemd-only; hosts without systemd are unsupported. The generated
+`/etc/init.d/<ServiceName>` file remains only as the native unit's
+`ExecStart`/`ExecStop` start helper.
 
 ## Windows
 

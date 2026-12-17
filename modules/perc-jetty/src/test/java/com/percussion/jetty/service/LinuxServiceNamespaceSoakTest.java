@@ -59,7 +59,7 @@ class LinuxServiceNamespaceSoakTest {
   }
 
   @Test
-  void cmsInstall_systemdInitdUninstallAndMigration() throws Exception {
+  void cmsInstall_systemdUninstallLegacyMigrationAndInitdRejection() throws Exception {
     assumeTrue(new ProcessBuilder("unshare", "--help").start().waitFor() == 0, "unshare missing");
     Path repo = repoRoot();
     Path work = Files.createTempDirectory(Files.createDirectories(Path.of("target")), "cms-soak-");
@@ -107,9 +107,14 @@ class LinuxServiceNamespaceSoakTest {
       assertTrue(unit.contains("TimeoutStartSec=1800"), unit);
       assertTrue(unit.contains("StandardOutput=journal"), unit);
       assertTrue(unit.contains("StandardError=journal"), unit);
-      String chk = read(evidence.resolve("cms-initd-chkconfig.log"));
-      assertTrue(chk.contains("PercussionCMS on"), chk);
-      assertTrue(!chk.contains("enable "), chk);
+      String chk = read(evidence.resolve("cms-migration-chkconfig.log"));
+      assertTrue(chk.contains("PercussionCMS off"), chk);
+      assertTrue(
+          read(evidence.resolve("cms-initd-rejected.log")).contains("--initd is removed"));
+      assertTrue(
+          read(evidence.resolve("cms-nosystemd.log")).contains("systemd is required"));
+      assertTrue(
+          read(evidence.resolve("cms-wrongtree.log")).contains("different install tree"));
     } finally {
       deleteTree(work);
     }

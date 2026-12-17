@@ -28,7 +28,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * GH-1983: structural contract for the shipped {@code defaults/bin/rxjetty.sh} start-helper
- * template used by {@code install-jetty-service.sh} (systemd and {@code --initd}).
+ * template used by {@code install-jetty-service.sh} on the systemd path
+ * ({@code --initd} SysV registration removed GH-1976; helper kept for ExecStart).
  *
  * <p>The template is sed-substituted ({@code ${rxjetty_service}}) into {@code
  * /etc/init.d/<ServiceName>} and must fork + write {@code JETTY_PID} for {@code Type=forking}

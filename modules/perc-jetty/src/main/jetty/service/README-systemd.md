@@ -3,68 +3,54 @@
 ## Overview
 
 On modern Linux hosts, `install-jetty-service.sh` installs a **native systemd unit**
-for the CMS Jetty process (default name `PercussionCMS`). SysV/init.d remains
-available as:
+for the CMS Jetty process (default name `PercussionCMS`). Linux services are
+**systemd-only** (GH-1976 REPLACE decision — see **Deprecation status** below):
+the classic `--initd` SysV registration path is removed, and a legacy
+init.d-only install is migrated to the native unit on install.
 
-### Dual-ship policy (keep init.d until soak)
-
-**Both** the native systemd unit path and the classic init.d path ship together
-(dual-ship). Do **not** remove product init.d until a live Linux install soak has
-been signed off and ops review completes (see GH-1978 residual soak; GH-1976
-deprecation is out of scope until then). Packaging regression tests under
-`com.percussion.jetty.service.ServiceDualShipPackagingTest` guard this surface.
-
-1. **Start helper** — `ExecStart` / `ExecStop` always invoke `/etc/init.d/<ServiceName>`
-   even when a native unit is registered. The installer does **not** call
-   chkconfig / update-rc.d on the systemd path, but because that helper exists,
-   `systemctl enable <ServiceName>` on Debian/Ubuntu invokes
-   `systemd-sysv-install enable <ServiceName>` and creates classic SysV rc boot
-   links alongside the native enablement link — see **SysV rc link sync on
-   Debian/Ubuntu** below.
-2. **Fallback** — when systemd is absent, or when forced with `--initd`.
+The generated `/etc/init.d/<ServiceName>` file remains on the systemd path only
+as the `ExecStart` / `ExecStop` **start helper** (it is not SysV-registered by
+the installer). Because that helper exists, `systemctl enable <ServiceName>` on
+Debian/Ubuntu invokes `systemd-sysv-install enable <ServiceName>` and creates
+classic SysV rc boot links alongside the native enablement link — see **SysV rc
+link sync on Debian/Ubuntu** below. Packaging regression tests under
+`com.percussion.jetty.service.ServiceSystemdOnlyPackagingTest` guard this surface.
 
 This addresses [GitHub issue #962](https://github.com/intersoftdatalabs-in/percussioncms/issues/962)
 (parent of slice [#1977](https://github.com/intersoftdatalabs-in/percussioncms/issues/1977)):
 short start timeouts and empty journals when systemd wraps LSB init scripts during
 long post-upgrade startups.
 
-**init.d is not removed** by this feature. Do not delete SysV scripts or the
-`--initd` path when operating dual-ship hosts.
-
 ## Deprecation status (GH-962 slice 4 / #1976)
 
-**init.d is NOT deprecated or removed by this release.** Dual-ship (native systemd
-unit **plus** the classic init.d start helper and `--initd` fallback) remains the
-**permanent policy** until operations explicitly decides otherwise.
+**init.d is replaced by systemd in this release** (written ops decision recorded
+on [#1976](https://github.com/intersoftdatalabs-in/percussioncms/issues/1976),
+option A — REPLACE; supersedes the earlier deferred/dual-ship records).
 
-- **Prerequisites for any deprecation** (not yet met): a signed-off live Linux
-  dual-ship soak (GH-1989) **and** a written operations decision recorded on
-  #962 or #1976 (keep dual forever vs. deprecation timeline vs. init.d-only
-  for non-systemd hosts).
-- **Escape hatch retained:** `--initd` continues to force classic SysV/init.d
-  registration and writes **no** native unit file. The init.d helper under
-  `/etc/init.d/<ServiceName>` is still installed on the systemd path as the
-  `ExecStart`/`ExecStop` target.
-- **No removal in this slice:** `install-jetty-service.sh --initd`, SysV boot
-  registration (`chkconfig`/`update-rc.d`), and `/etc/init.d` helper generation
-  are all retained. Forcing `--initd` on a systemd-capable host prints an
-  informational notice only; it does **not** fail or change behavior.
-- **Upgrade path:** existing `/etc/init.d/PercussionCMS` (and DTS) customers are
-  unaffected. To move a host to the native unit, uninstall then install again
-  (see **Migration from init.d-only installs** above); do not layer registrations.
-
-If operations later approves a deprecation timeline, it will be announced in this
-README and the product help site before any removal ships. Until then, treat
-dual-ship as permanent.
+- **Prerequisites — met:** signed-off live Linux dual-ship soak (GH-1989 closed,
+  soak PR #8225 merged) **and** the written ops decision on #1976.
+- **Removed:** `install-jetty-service.sh --initd` and SysV boot registration
+  (`chkconfig`/`update-rc.d`) as an install path. `--initd` is now rejected with
+  a clear removed-message instead of silently changing behavior.
+- **Retained only as ExecStart helper:** the generated `/etc/init.d/<ServiceName>`
+  start helper is still installed on the systemd path as the
+  `ExecStart`/`ExecStop` target (no SysV registration by the installer).
+- **Upgrade path:** reinstall is required. The installer **migrates** a legacy
+  init.d-only install for the same service name on install: it stops the legacy
+  service, removes its SysV registration and files, then installs the native
+  unit (see **Migration from init.d-only installs** below). A pre-existing
+  systemd unit keeps the uninstall-first refusal.
+- **Non-systemd hosts:** no longer supported (no init.d-only carve-out); every
+  current major Linux OS uses systemd by default. Install fails closed when
+  systemd is absent.
 
 ## Install flags
 
 |    Flag     |                                        Behavior                                         |
 |-------------|-----------------------------------------------------------------------------------------|
-| (default)   | Prefer native systemd when `/run/systemd/system` exists and `systemctl` is available    |
-| `--systemd` | **Require** systemd; fail install if not available                                      |
-| `--initd`   | Force classic init.d / chkconfig (or update-rc.d) registration; **no** native unit file |
-| both flags  | Rejected (`Cannot combine --systemd and --initd`)                                       |
+| (default)   | Install the native systemd unit (required; fails closed when systemd is absent)         |
+| `--systemd` | **Require** systemd; fail install if not available (same as default)                      |
+| `--initd`   | **Removed (GH-1976)** — rejected with a removed-message; systemd-only install             |
 
 ## Install (systemd — default when available)
 
@@ -72,8 +58,7 @@ dual-ship as permanent.
 # Must run as root (or via sudo). There is no --dry-run flag.
 sudo ./install-jetty-service.sh [ServiceName] install
 # optional flags:
-#   --systemd   require systemd (fail if missing)
-#   --initd     force classic init.d / chkconfig path
+#   --systemd   require systemd (fail if missing; this is the default behavior)
 ```
 
 Prompts for the run-as user (same as before), writes:
@@ -85,8 +70,8 @@ Prompts for the run-as user (same as before), writes:
 | Unit         | `/etc/systemd/system/<ServiceName>.service`                                                                                           |
 
 The start-helper template ships at `<rxDir>/jetty/defaults/bin/rxjetty.sh` (GH-1983). Install
-substitutes `${rxjetty_service}` into `/etc/init.d/<ServiceName>` for **both** systemd and
-`--initd` paths. Service install hard-fails if that template is missing.
+substitutes `${rxjetty_service}` into `/etc/init.d/<ServiceName>` on the systemd path
+(helper only — no SysV registration). Service install hard-fails if that template is missing.
 
 Then:
 
@@ -140,13 +125,14 @@ the supported dry-run path (see checklist below).
 
 CI also runs a **user-namespace soak** (`scripts/linux-service-namespace-soak.sh`) that
 executes this installer against private `/etc`, `/run`, and `/var` mounts and a fake
-`systemctl`. That proves install / `--initd` / uninstall / init.d→systemd migration and
-that the rendered unit keeps `TimeoutStartSec=1800`. The QA automation systemd container
-soak (`perc-devctl qa-service-lifecycle --product cms` in the source tree) additionally
+`systemctl`. That proves systemd install / uninstall / legacy init.d-only→systemd
+migration on install / `--initd` rejection and that the rendered unit keeps
+`TimeoutStartSec=1800`. The QA automation systemd container soak
+(`perc-devctl qa-service-lifecycle --product cms` in the source tree) additionally
 drives real in-container `systemctl enable/start/stop/restart/status` + `journalctl`,
 checks the shipped `jetty/service/` layout, verifies `TimeoutStartUSec`, a controlled
-slow start, and the Debian/Ubuntu `systemctl enable` SysV rc link sync, and repeats
-`--initd` only + uninstall + migration. Neither soak removes init.d; bare-metal
+slow start, the Debian/Ubuntu `systemctl enable` SysV rc link sync, `--initd`
+rejection, and seeded legacy init.d-only → systemd migration on install. Bare-metal
 SELinux/AppArmor policy validation remains release validation.
 
 ## Dry-run install checklist (no live root)
@@ -163,11 +149,11 @@ Use this on a packaging machine, CI agent, or non-root workstation:
    - `TimeoutStartSec` ≥ 900 (default **1800**), `StandardOutput`/`StandardError=journal`
    - `WantedBy=multi-user.target`, `After=network.target`
    - Privilege model documented (no bare `User=` without docs)
-3. **Flags**: script documents `--systemd` and `--initd`; both together must fail.
-4. **Init.d retained**: systemd path keeps `/etc/init.d/<name>` as ExecStart helper and
+3. **Flags**: script documents `--systemd`; `--initd` must be rejected as removed (GH-1976).
+4. **Systemd-only**: systemd path keeps `/etc/init.d/<name>` only as ExecStart helper and
    the installer skips chkconfig/update-rc.d; on Debian/Ubuntu `systemctl enable` still
-   syncs SysV rc links via `systemd-sysv-install` (see above); `--initd` registers
-   classic boot directly via chkconfig/update-rc.d.
+   syncs SysV rc links via `systemd-sysv-install` (see above); a legacy init.d-only
+   install (helper present, no unit) is migrated on install.
 5. **Run structural tests** (no root):
 
    ```bash
@@ -203,20 +189,33 @@ default files, clears SysV rc links for that service name (including links synce
 
 ## Migration from init.d-only installs
 
-Always **uninstall then install** (do not layer a second registration on the same name):
+Reinstall is required, and the installer **migrates** a legacy init.d-only install
+for the same service name automatically on install (GH-1976) — provided the legacy
+install belongs to this install tree (same `JETTY_BASE` in `/etc/default/<name>`; a
+same-named service from a different tree keeps the uninstall-first refusal). If the
+legacy default file is missing or records no base, migration proceeds on the helper
+marker alone and logs the base as `unknown`:
+
+1. `sudo ./install-jetty-service.sh PercussionCMS install` — detects the legacy
+   helper with no systemd unit, stops the legacy service if running, removes its
+   SysV registration and files, then installs and enables the native unit
+2. `sudo systemctl start PercussionCMS`
+3. `sudo systemctl status PercussionCMS` and `journalctl -u PercussionCMS -n 50 --no-pager`
+
+A manual uninstall → install (below) remains valid, and is still required when a
+systemd unit already exists (the installer refuses to layer registrations):
 
 1. `sudo ./install-jetty-service.sh PercussionCMS uninstall` (stops service if running)
-2. `sudo ./install-jetty-service.sh PercussionCMS install` (picks systemd when available)
+2. `sudo ./install-jetty-service.sh PercussionCMS install`
 3. `sudo systemctl start PercussionCMS`
-4. `sudo systemctl status PercussionCMS` and `journalctl -u PercussionCMS -n 50 --no-pager`
 
-## Force init.d (no systemd unit)
+## `--initd` removed (GH-1976)
 
 ```bash
-sudo ./install-jetty-service.sh PercussionCMS install --initd
+sudo ./install-jetty-service.sh PercussionCMS install --initd   # rejected: systemd-only
 ```
 
-Use when the host has no systemd, or when operators intentionally keep SysV-only
-boot registration. The init.d script remains the start helper on the systemd path
-as well — forcing `--initd` only changes **boot registration**, not the existence
-of the helper script on a later native-unit reinstall.
+Classic SysV/init.d registration is no longer offered. Linux services are
+systemd-only; hosts without systemd are unsupported. The generated
+`/etc/init.d/<ServiceName>` file remains only as the native unit's
+`ExecStart`/`ExecStop` start helper.

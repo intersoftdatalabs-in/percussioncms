@@ -79,13 +79,13 @@ binds / `--device` are absent; never `--privileged`, never host cgroups
 (`jetty/service/` for CMS; `Deployment/Server/` role script + unit
 template for DTS), installs the native service units via the shipped
 installer scripts (`install-jetty-service.sh` / `DTSProductionService.sh`
-`install --systemd` — the GH-962 / #1988 dual-ship path), then drives the
+`install --systemd` — the GH-962 / #1988 path, systemd-only since GH-1976), then drives the
 test instance lifecycle with real `systemctl enable/start/stop/restart/
 status` + `journalctl -u` assertions. It verifies the rendered unit's
 `TimeoutStartUSec` (1800s) and runs a controlled 95s slow-start fixture
-past systemd's 90s default timeout, then exercises `--initd` only
-(no native unit alongside SysV registration), uninstall with a
-no-leftover-units/links check, and init.d → systemd migration reinstall
+past systemd's 90s default timeout, then exercises `--initd` rejection
+(GH-1976 systemd-only), a seeded legacy init.d-only → systemd migration on
+install, uninstall with a no-leftover-units/links check,
 before removing the cell. This is the agent-runnable soak target for
 GH-1989 (owner decision 2026-12-14); bare-metal SELinux/AppArmor policy
 validation remains release validation. Host systemd is structurally

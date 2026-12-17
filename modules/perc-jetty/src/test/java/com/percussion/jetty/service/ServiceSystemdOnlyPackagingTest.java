@@ -36,21 +36,22 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * GH-1978 / GH-962 slice 3: packaging dual-ship proof for CMS Jetty Linux service assets.
+ * GH-1978 / GH-962 slice 3, GH-1976 slice 4: packaging proof for CMS Jetty Linux service assets.
  *
- * <p>Asserts that the dual-ship surface (native systemd unit template + init.d installer + ops
+ * <p>Asserts that the systemd-only surface (native systemd unit template + installer + ops
  * README) remains present under {@code src/main/jetty/service/}, is staged into the assembly
  * distribution tree, and is present in the packaged zip/tar when those artifacts exist. Does not
- * perform a live {@code systemctl} soak (deferred to ops residual on #1978).
+ * perform a live {@code systemctl} soak.
  *
- * <p><b>Dual-ship policy:</b> keep init.d fallback until a real Linux install soak signs off; do
- * not remove product init.d without human ops review (Child D / #1976).
+ * <p><b>GH-1976 policy:</b> init.d is REPLACED by systemd (written ops decision on #1976; soak
+ * signed off on #1989). The {@code --initd} SysV registration path is removed; a legacy
+ * init.d-only install migrates on install.
  */
-class ServiceDualShipPackagingTest {
+class ServiceSystemdOnlyPackagingTest {
 
   private static final Path SERVICE_SRC = Path.of("src", "main", "jetty", "service");
 
-  /** Required dual-ship files under service/ (Linux path + docs). */
+  /** Required systemd-only files under service/ (Linux path + docs). */
   private static final String[] REQUIRED_LINUX_SERVICE_FILES = {
     "install-jetty-service.sh", "percussion-cms.service.in", "README-systemd.md",
   };
@@ -76,44 +77,48 @@ class ServiceDualShipPackagingTest {
   }
 
   @Test
-  void sourceTree_shipsDualShipLinuxServiceAssets() {
+  void sourceTree_shipsSystemdOnlyLinuxServiceAssets() {
     for (String name : REQUIRED_LINUX_SERVICE_FILES) {
       Path f = serviceDir.resolve(name);
-      assertTrue(Files.isRegularFile(f), () -> "missing dual-ship source " + f.toAbsolutePath());
+      assertTrue(
+          Files.isRegularFile(f), () -> "missing systemd-only source " + f.toAbsolutePath());
     }
     assertTrue(
         Files.isRegularFile(serviceDir.resolve(INSTALL_BAT)),
-        "Windows service installer must still ship alongside Linux dual-ship");
+        "Windows service installer must still ship alongside Linux systemd-only");
   }
 
   @Test
-  void installScript_retainsInitdFallback_dualShipPolicy() throws IOException {
+  void installScript_isSystemdOnlyWithLegacyMigration_gh1976Policy() throws IOException {
     Path script = serviceDir.resolve("install-jetty-service.sh");
     String text = Files.readString(script, StandardCharsets.UTF_8);
-    assertTrue(text.contains("--initd"), "force init.d flag required until soak (#1978)");
-    assertTrue(text.contains("enableSysV") || text.contains("/etc/init.d/"), "init.d path present");
+    assertTrue(text.contains("--initd is removed"), "--initd removal message (GH-1976)");
+    assertTrue(text.contains("validateLegacyInitdInstall"), "legacy migration validation present");
+    assertTrue(text.contains("teardownLegacyInitdInstall"), "legacy migration teardown present");
     assertTrue(text.contains("is_systemd_available"), "systemd path present");
     assertTrue(text.contains("installSystemdUnit"), "native unit install present");
-    // Policy note: no single-path-only packaging — both mechanisms stay in one script
+    assertTrue(text.contains("/etc/init.d/"), "ExecStart helper path present");
+    // GH-1976: SysV registration path and deferred dual-ship claim are gone.
+    assertFalse(text.contains("function enableSysV"), "SysV registration path removed");
     assertFalse(
-        text.contains("init.d is removed") || text.contains("initd removed"),
-        "must not claim init.d removed while dual-ship policy is active");
+        text.contains("DEFERRED. Dual-ship is the permanent"),
+        "must not claim deferred dual-ship after GH-1976 decision");
   }
 
   @Test
-  void readme_documentsDualShipAndKeepInitdUntilSoak() throws IOException {
+  void readme_documentsSystemdOnlyAndMigration() throws IOException {
     Path readme = serviceDir.resolve("README-systemd.md");
     String text = Files.readString(readme, StandardCharsets.UTF_8);
     assertTrue(
         text.contains("init.d") || text.contains("SysV"),
-        "README must document init.d / SysV fallback");
-    assertTrue(text.contains("--initd"), "README must document --initd force path");
+        "README must document init.d helper / SysV sync contract");
+    assertTrue(text.contains("--initd"), "README must document --initd removal");
     assertTrue(
-        text.toLowerCase().contains("dual-ship")
-            || text.contains("keep init.d")
-            || text.contains("until soak")
-            || text.contains("fallback"),
-        "README must state dual-ship / keep-init.d-until-soak policy");
+        text.toLowerCase().contains("systemd-only")
+            && text.toLowerCase().contains("migrat"),
+        "README must state systemd-only policy and legacy migration");
+    assertFalse(
+        text.contains("permanent policy"), "README must not claim dual-ship permanent");
   }
 
   @Test
@@ -136,7 +141,7 @@ class ServiceDualShipPackagingTest {
   }
 
   @Test
-  void packagedZip_containsServiceDualShipAssetsWhenPresent() throws IOException {
+  void packagedZip_containsServiceSystemdOnlyAssetsWhenPresent() throws IOException {
     List<Path> archives = findPackagedArchives();
     assumeTrue(
         !archives.isEmpty(),
@@ -157,7 +162,7 @@ class ServiceDualShipPackagingTest {
         String needle = "service/" + required;
         assertTrue(
             names.stream().anyMatch(n -> n.equals(needle) || n.endsWith("/" + needle)),
-            () -> archive + " must contain " + needle + " (GH-1978 dual-ship packaging)");
+            () -> archive + " must contain " + needle + " (GH-1976 systemd-only packaging)");
       }
     }
   }
