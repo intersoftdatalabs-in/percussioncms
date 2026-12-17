@@ -173,7 +173,7 @@ describe("Bootstrap owns tooltip on classic pages; autocomplete is jQuery UI (is
         `<a style="float: right;" href="javascript:void(0);" class="perc-last-comment-menubar">` +
         `<span class="perc-font-icon icon-comment"></span></a>`;
       const commentIcon = window.jQuery(".perc-last-comment-menubar");
-      // Verbatim shape of the PercFinderView call site.
+      // Verbatim shape of the classic Bootstrap Tooltip call site.
       new window.bootstrap.Tooltip(commentIcon[0], {
         html: true,
         title: "<p class='perc-comment-tip'>some comment</p>",
@@ -389,10 +389,7 @@ describe("npm print-this 2.0.0 serves the site-summary print call (issue #7178)"
 });
 
 describe("ported call-site sources use only the replacement APIs (issue #7178)", () => {
-  const FINDER = [
-    "app/js/legacy/views/PercFinderView.js",
-    "views/PercFinderView.js",
-  ];
+  // PercFinderView.js twins retired in #8394; only surviving callers pinned.
   const PUBLISH = [
     "app/js/legacy/views/PublishView.js",
     "views/PublishView.js",
@@ -408,7 +405,7 @@ describe("ported call-site sources use only the replacement APIs (issue #7178)",
   const read = (rel) => readFileSync(join(WEBAPP_CM, rel), "utf8");
 
   it("tooltips use the Bootstrap 5 API, not bassistance or jQUI options", () => {
-    for (const rel of [...FINDER, ...PUBLISH]) {
+    for (const rel of PUBLISH) {
       const src = read(rel);
       for (const needle of [
         "new bootstrap.Tooltip(",
@@ -432,7 +429,6 @@ describe("ported call-site sources use only the replacement APIs (issue #7178)",
         expect(src, `${rel} still uses bassistance/jQUI ${banned}`).not.toContain(banned);
       }
     }
-    expect(read(FINDER[0])).toContain('customClass: "perc-comment-tooltip"');
     expect(read(PUBLISH[0])).toContain('customClass: "perc-publish-tooltip"');
   });
 

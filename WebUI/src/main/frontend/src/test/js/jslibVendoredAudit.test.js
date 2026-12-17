@@ -88,7 +88,7 @@
  *
  * | path | version | license | consumer | npm | migration |
  * |------|---------|---------|----------|-----|-----------|
- * | widgets/htmldiff.js (+ war twin, reconciled byte-identical #7378) | htmldiff@0.0.4 lineage (2012-08-14 tnwinc cut; upstream repo deleted post-2026-04-archive) | MIT (SPDX: MIT; (c) 2012 The Network Inc., banner + full text in file) | LIVE: compare.jsp twins + common_js.jsp twins + static-bundles.json (perc_webmgt bundle) + PercCompareService.js global | htmldiff@0.0.4 REJECTED (source-only coffee, broken main, dead upstream) | #7378 RETAINED (provenance banner + parity lock, stay-pinned guard) |
+ * | widgets/htmldiff.js (+ war twin, reconciled byte-identical #7378) | htmldiff@0.0.4 lineage (2012-08-14 tnwinc cut; upstream repo deleted post-2026-04-archive) | MIT (SPDX: MIT; (c) 2012 The Network Inc., banner + full text in file) | LIVE: common_js.jsp twins + PercCompareService.js global | htmldiff@0.0.4 REJECTED (source-only coffee, broken main, dead upstream) | #7378 RETAINED (provenance banner + parity lock, stay-pinned guard) |
  * | css/superfish.css + app/css/legacy/superfish.css (identical orphans, older cut than npm 1.7.10) | pre-1.7.10 superfish | MIT (upstream) | NONE (live pages use npm-backed jslib copies) | superfish@1.7.10 (#6430) | #7380 RETIRED: orphans + war twin deleted, PercDropdown consumers retargeted to jslib |
  * | {gadgets,widgets}/repository/common/lib/uploadify/ (v2.1.0 css+swf+fla dupes) + uploadify feature.xml twins | Uploadify 2.1.0 (2009 Garcia/Nickels) | MIT-style grant in css header | NONE (feature.xml points at swfobject.js + jquery.uploadify.v2.1.0.min.js which do not exist; Flash dead 2020) | n/a (dead upstream) | #7380 RETIRED: dirs + feature entries (src twins + war mirror) deleted |
  * | themes/smoothness/jquery-ui-1.8.9.custom.css | MIGRATED #7381: npm jquery-ui 1.14 dist theme at corrected URL themes/smoothness/jquery-ui.css (stock 1.12.1 bundle, not a custom cut) | MIT (dist banner + pkg) | same smoothness theme, npm-backed | jquery-ui | #7381 DONE |
@@ -319,7 +319,8 @@ const RETIRED_7179 = [
  * = UNSTATED provenance) extends the jQuery UI datepicker with the
  * showTime/stepMinutes/stepHours/altTimeField/time24h options and renders
  * into #ui-timepicker-div — the exact surface the live sys_CalendarSimple
- * control, PercScheduleDialog, PercFinderView, and PercPageView rely on.
+ * control, PercScheduleDialog, and PercPageView rely on (PercFinderView
+ * retired in #8394).
  * Upstream is dead (milesich.com long gone) with no same-lineage npm
  * artifact; the only npm candidate, Trent Richardson's
  * jquery-ui-timepicker-addon 1.6.3 (MIT, 2016), is an incompatible lineage:
@@ -1043,7 +1044,8 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
     );
     // #8117 retired the compare.jsp htmldiff window: compare.jsp now only
     // redirects to the React Assembly Compare view, so the remaining live
-    // consumer is includes/common_js.jsp (plus static-bundles.json below).
+    // consumer is includes/common_js.jsp (the perc_webmgt pack retired in
+    // #8394).
     for (const tree of ["app", "pages/app"]) {
       const common = fs.readFileSync(
         path.join(WEBAPP_CM, tree, "includes", "common_js.jsp"),
@@ -1065,13 +1067,14 @@ describe("jslib vendored-JS slice-1 audit (issue #7165)", () => {
         `${tree}/compare.jsp must not load the retired htmldiff window`,
       ).not.toContain("widgets/htmldiff.js");
     }
+    // The retired perc_webmgt page pack (#8394) no longer carries htmldiff.
     expect(
       fs.readFileSync(
         path.join(FRONTEND_ROOT, "..", "resources", "minify", "static-bundles.json"),
         "utf8",
       ),
-      "static-bundles.json lost htmldiff",
-    ).toContain("htmldiff");
+      "static-bundles.json should not resurrect perc_webmgt/htmldiff",
+    ).not.toContain("htmldiff");
   });
 
   it("slice-5A: orphan superfish.css twins stay deleted (retired #7380)", () => {

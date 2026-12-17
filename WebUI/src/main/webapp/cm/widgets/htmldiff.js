@@ -46,8 +46,8 @@
  * Live consumers (stable URLs, do not move): cm/app/compare.jsp +
  * cm/pages/app/compare.jsp (`/cm/widgets/htmldiff.js` script tag),
  * cm/app/includes/common_js.jsp + cm/pages/app/includes/common_js.jsp
- * twins, static-bundles.json (`jslibMin/perc_webmgt.packed.js` entry),
- * PercCompareService.js twins (`htmldiff(page1, page2)` global).
+ * twins, PercCompareService.js twins (`htmldiff(page1, page2)` global). The
+ * `perc_webmgt.packed.js` page pack retired in #8394.
  */
 !(function () {
   var e, n, t, r, i, f, _, a, o, s, u, h, l, c, d, b, p;
