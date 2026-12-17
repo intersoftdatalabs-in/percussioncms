@@ -80,21 +80,9 @@ public final class PSPipelineValueCoercion {
     try {
       switch (type) {
         case WhereClauseIr.TYPE_NUMBER:
-          if (raw instanceof Number n) {
-            return new BigDecimal(n.toString());
-          }
-          return new BigDecimal(text);
+          return coerceNumber(raw, text);
         case WhereClauseIr.TYPE_BOOLEAN:
-          if (raw instanceof Boolean b) {
-            return b;
-          }
-          if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
-            return Boolean.TRUE;
-          }
-          if ("false".equalsIgnoreCase(text) || "0".equals(text)) {
-            return Boolean.FALSE;
-          }
-          throw new PSPipelineIrException("Value '" + raw + "' is not a BOOLEAN literal");
+          return coerceBoolean(raw, text);
         case WhereClauseIr.TYPE_DATE:
           return toTimestamp(raw, text);
         default:
@@ -105,6 +93,26 @@ public final class PSPipelineValueCoercion {
       throw new PSPipelineIrException(
           "Value '" + raw + "' is not a NUMBER literal", e);
     }
+  }
+
+  private static BigDecimal coerceNumber(Object raw, String text) {
+    if (raw instanceof Number n) {
+      return new BigDecimal(n.toString());
+    }
+    return new BigDecimal(text);
+  }
+
+  private static Boolean coerceBoolean(Object raw, String text) throws PSPipelineIrException {
+    if (raw instanceof Boolean b) {
+      return b;
+    }
+    if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
+      return Boolean.TRUE;
+    }
+    if ("false".equalsIgnoreCase(text) || "0".equals(text)) {
+      return Boolean.FALSE;
+    }
+    throw new PSPipelineIrException("Value '" + raw + "' is not a BOOLEAN literal");
   }
 
   private static Timestamp toTimestamp(Object raw, String text) throws PSPipelineIrException {
@@ -147,64 +155,85 @@ public final class PSPipelineValueCoercion {
   public static List<Object> resolveValues(WhereClauseIr clause, PipelineExecuteRequest request)
       throws PSPipelineIrException {
     PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
-    String kind =
-        clause.getRightKind() != null
-            ? clause.getRightKind().trim().toUpperCase(Locale.ROOT)
-            : "";
+    String kind = normalizedRightKind(clause);
     List<Object> values = new ArrayList<>();
     // Typed coercion applies only to authored LITERAL/COLLECTION values; request-context
     // sources keep their server-provided runtime types (no stale valueType surprises).
-    String effectiveType =
-        (WhereClauseIr.KIND_LITERAL.equals(kind) || WhereClauseIr.KIND_COLLECTION.equals(kind))
-            ? clause.getValueType()
-            : null;
+    String effectiveType = effectiveValueType(kind, clause);
     if (WhereClauseIr.KIND_COLLECTION.equals(kind)) {
-      List<String> declared = new ArrayList<>();
-      if (clause.getRightValues() != null) {
-        for (String element : clause.getRightValues()) {
-          if (element != null && !element.isBlank()) {
-            declared.add(element);
-          }
-        }
-      }
-      if (!declared.isEmpty()) {
-        for (String element : declared) {
-          values.add(coerce(element, effectiveType));
-        }
-        return values;
-      }
-      // Source-named collection: multi-valued request param (classic PSHtmlParameter parity).
-      Object sourced = lookupIgnoreCase(req.getParams(), clause.getRight());
-      flattenInto(values, sourced, clause, true, effectiveType);
+      return resolveCollectionValues(clause, req, effectiveType);
+    }
+    SourcedOperand operand = sourceForKind(kind, clause, req);
+    if (operand == null) {
       return values;
     }
-    Object sourced;
-    boolean splitComma = false;
-    switch (kind) {
-      case WhereClauseIr.KIND_LITERAL:
-        sourced = clause.getRight();
-        break;
-      case WhereClauseIr.KIND_PARAM:
-        sourced = lookupIgnoreCase(req.getParams(), clause.getRight());
-        splitComma = isCollectionOperator(clause.getOperator());
-        break;
-      case WhereClauseIr.KIND_USER_CONTEXT:
-        sourced = lookupIgnoreCase(req.getUserContext(), clause.getRight());
-        break;
-      case WhereClauseIr.KIND_HEADER:
-        sourced = lookupHeader(req.getHeaders(), clause.getRight());
-        break;
-      case WhereClauseIr.KIND_COOKIE:
-        sourced = lookupIgnoreCase(req.getCookies(), clause.getRight());
-        break;
-      case WhereClauseIr.KIND_CMS_ITEM_STATUS:
-        sourced = lookupIgnoreCase(req.getCmsItemStatus(), clause.getRight());
-        break;
-      default:
-        return values;
-    }
-    flattenInto(values, sourced, clause, splitComma, effectiveType);
+    flattenInto(values, operand.value(), clause, operand.splitComma(), effectiveType);
     return values;
+  }
+
+  private record SourcedOperand(Object value, boolean splitComma) {}
+
+  private static String normalizedRightKind(WhereClauseIr clause) {
+    return clause.getRightKind() != null
+        ? clause.getRightKind().trim().toUpperCase(Locale.ROOT)
+        : "";
+  }
+
+  private static String effectiveValueType(String kind, WhereClauseIr clause) {
+    if (WhereClauseIr.KIND_LITERAL.equals(kind)
+        || WhereClauseIr.KIND_COLLECTION.equals(kind)) {
+      return clause.getValueType();
+    }
+    return null;
+  }
+
+  private static List<Object> resolveCollectionValues(
+      WhereClauseIr clause, PipelineExecuteRequest req, String effectiveType)
+      throws PSPipelineIrException {
+    List<Object> values = new ArrayList<>();
+    List<String> declared = declaredCollectionValues(clause);
+    if (!declared.isEmpty()) {
+      for (String element : declared) {
+        values.add(coerce(element, effectiveType));
+      }
+      return values;
+    }
+    // Source-named collection: multi-valued request param (classic PSHtmlParameter parity).
+    Object sourced = lookupIgnoreCase(req.getParams(), clause.getRight());
+    flattenInto(values, sourced, clause, true, effectiveType);
+    return values;
+  }
+
+  private static List<String> declaredCollectionValues(WhereClauseIr clause) {
+    List<String> declared = new ArrayList<>();
+    if (clause.getRightValues() == null) {
+      return declared;
+    }
+    for (String element : clause.getRightValues()) {
+      if (element != null && !element.isBlank()) {
+        declared.add(element);
+      }
+    }
+    return declared;
+  }
+
+  private static SourcedOperand sourceForKind(
+      String kind, WhereClauseIr clause, PipelineExecuteRequest req) {
+    return switch (kind) {
+      case WhereClauseIr.KIND_LITERAL -> new SourcedOperand(clause.getRight(), false);
+      case WhereClauseIr.KIND_PARAM -> new SourcedOperand(
+          lookupIgnoreCase(req.getParams(), clause.getRight()),
+          isCollectionOperator(clause.getOperator()));
+      case WhereClauseIr.KIND_USER_CONTEXT -> new SourcedOperand(
+          lookupIgnoreCase(req.getUserContext(), clause.getRight()), false);
+      case WhereClauseIr.KIND_HEADER -> new SourcedOperand(
+          lookupHeader(req.getHeaders(), clause.getRight()), false);
+      case WhereClauseIr.KIND_COOKIE -> new SourcedOperand(
+          lookupIgnoreCase(req.getCookies(), clause.getRight()), false);
+      case WhereClauseIr.KIND_CMS_ITEM_STATUS -> new SourcedOperand(
+          lookupIgnoreCase(req.getCmsItemStatus(), clause.getRight()), false);
+      default -> null;
+    };
   }
 
   private static void flattenInto(
@@ -218,33 +247,49 @@ public final class PSPipelineValueCoercion {
       return;
     }
     if (sourced instanceof Collection<?> collection) {
-      for (Object element : collection) {
-        if (element != null) {
-          values.add(coerce(element, effectiveType));
-        }
-      }
+      flattenCollection(values, collection, effectiveType);
       return;
     }
     if (sourced.getClass().isArray()) {
-      int length = Array.getLength(sourced);
-      for (int i = 0; i < length; i++) {
-        Object element = Array.get(sourced, i);
-        if (element != null) {
-          values.add(coerce(element, effectiveType));
-        }
-      }
+      flattenArray(values, sourced, effectiveType);
       return;
     }
     if (splitComma && sourced instanceof String text && text.contains(",")) {
-      for (String part : text.split(",")) {
-        String trimmed = part.trim();
-        if (!trimmed.isEmpty()) {
-          values.add(coerce(trimmed, effectiveType));
-        }
-      }
+      flattenCommaSeparated(values, text, effectiveType);
       return;
     }
     values.add(coerce(sourced, effectiveType));
+  }
+
+  private static void flattenCollection(
+      List<Object> values, Collection<?> collection, String effectiveType)
+      throws PSPipelineIrException {
+    for (Object element : collection) {
+      if (element != null) {
+        values.add(coerce(element, effectiveType));
+      }
+    }
+  }
+
+  private static void flattenArray(List<Object> values, Object sourced, String effectiveType)
+      throws PSPipelineIrException {
+    int length = Array.getLength(sourced);
+    for (int i = 0; i < length; i++) {
+      Object element = Array.get(sourced, i);
+      if (element != null) {
+        values.add(coerce(element, effectiveType));
+      }
+    }
+  }
+
+  private static void flattenCommaSeparated(
+      List<Object> values, String text, String effectiveType) throws PSPipelineIrException {
+    for (String part : text.split(",")) {
+      String trimmed = part.trim();
+      if (!trimmed.isEmpty()) {
+        values.add(coerce(trimmed, effectiveType));
+      }
+    }
   }
 
   /** Exact-then-case-insensitive map lookup (headers/params tolerate case variants). */
