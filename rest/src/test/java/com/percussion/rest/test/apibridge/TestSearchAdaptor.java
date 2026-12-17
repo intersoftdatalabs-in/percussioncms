@@ -51,6 +51,10 @@ public class TestSearchAdaptor implements ISearchAdaptor {
     viewAll.setName("View_All");
     viewAll.setLabel("All");
     viewAll.setType("View");
+    viewAll.setSearchEngineType("internal");
+    viewAll.setSearchMode("advanced");
+    viewAll.setFolderPath("//Sites/Default");
+    viewAll.setIncludeSubFolders(true);
     return List.of(viewAll);
   }
 

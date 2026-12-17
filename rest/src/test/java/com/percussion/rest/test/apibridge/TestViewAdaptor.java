@@ -30,7 +30,15 @@ public class TestViewAdaptor implements IViewAdaptor {
 
   @Override
   public List<ViewDef> listViews() {
-    return List.of();
+    ViewDef viewAll = new ViewDef();
+    viewAll.setName("View_All");
+    viewAll.setLabel("All");
+    viewAll.setType("View");
+    viewAll.setSearchEngineType("internal");
+    viewAll.setSearchMode("advanced");
+    viewAll.setFolderPath("//Sites/Default");
+    viewAll.setIncludeSubFolders(true);
+    return List.of(viewAll);
   }
 
   @Override

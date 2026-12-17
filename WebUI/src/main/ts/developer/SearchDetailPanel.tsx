@@ -60,6 +60,7 @@ import {
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
+import { applyFtsOptions, ftsText } from "./ftsOptions";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
 import { SearchRenameSection } from "./SearchRenameSection";
@@ -153,6 +154,14 @@ export function SearchDetailPanel({
   const [type, setType] = useState(SEARCH_TYPE_STANDARD);
   const [url, setUrl] = useState("");
   const [displayFormatId, setDisplayFormatId] = useState("");
+  const [searchEngineType, setSearchEngineType] = useState("");
+  const [searchMode, setSearchMode] = useState("");
+  const [fullTextQuery, setFullTextQuery] = useState("");
+  const [queryType, setQueryType] = useState("");
+  const [expansionLevel, setExpansionLevel] = useState("");
+  const [bodyFilter, setBodyFilter] = useState("");
+  const [folderPath, setFolderPath] = useState("");
+  const [includeSubFolders, setIncludeSubFolders] = useState<boolean | null>(null);
   const [draftFields, setDraftFields] = useState<SearchFieldSummary[]>([]);
   const [addSource, setAddSource] = useState("");
   const [addOperator, setAddOperator] = useState(SEARCH_FIELD_OPERATORS[0]?.value || "like");
@@ -203,7 +212,15 @@ export function SearchDetailPanel({
         setDescription(d.description || "");
         setType(typeFromDetail(d, SEARCH_TYPE_STANDARD));
         setUrl(d.url || "");
-        setDisplayFormatId(d.displayFormatId || "");
+        setDisplayFormatId(d.displayFormatId == null ? "" : String(d.displayFormatId));
+        setSearchEngineType(ftsText(d.searchEngineType));
+        setSearchMode(ftsText(d.searchMode));
+        setFullTextQuery(ftsText(d.fullTextQuery));
+        setQueryType(ftsText(d.queryType));
+        setExpansionLevel(ftsText(d.expansionLevel));
+        setBodyFilter(ftsText(d.bodyFilter));
+        setFolderPath(ftsText(d.folderPath));
+        setIncludeSubFolders(d.includeSubFolders ?? null);
         const fields = normalizeSearchFields(d.fields);
         setDraftFields(fields);
         setAddSource(catalogFieldsNotInUse(fields)[0]?.source || "");
@@ -225,10 +242,27 @@ export function SearchDetailPanel({
   const loadedDescription = detail?.description || "";
   const loadedType = typeFromDetail(detail, SEARCH_TYPE_STANDARD);
   const loadedUrl = detail?.url || "";
-  const loadedDf = detail?.displayFormatId || "";
+  const loadedDf = detail?.displayFormatId == null ? "" : String(detail.displayFormatId);
+  const loadedEngine = ftsText(detail?.searchEngineType);
+  const loadedMode = ftsText(detail?.searchMode);
+  const loadedFullText = ftsText(detail?.fullTextQuery);
+  const loadedQueryType = ftsText(detail?.queryType);
+  const loadedExpansion = ftsText(detail?.expansionLevel);
+  const loadedBodyFilter = ftsText(detail?.bodyFilter);
+  const loadedFolder = ftsText(detail?.folderPath);
+  const loadedSubFolders = detail?.includeSubFolders ?? null;
   const customUrl = isCustomSearchType(type);
   const writeKey = idOrName || createdKey || normalizeSearchName(name);
   const packaged = isPackagedSearch(idOrName || createdKey || name);
+  const optionsDirty =
+    searchEngineType !== loadedEngine ||
+    searchMode !== loadedMode ||
+    fullTextQuery !== loadedFullText ||
+    queryType !== loadedQueryType ||
+    expansionLevel !== loadedExpansion ||
+    bodyFilter !== loadedBodyFilter ||
+    folderPath !== loadedFolder ||
+    includeSubFolders !== loadedSubFolders;
   const dirty =
     isNew ||
     normalizeSearchName(name) !== loadedName ||
@@ -236,7 +270,8 @@ export function SearchDetailPanel({
     description !== loadedDescription ||
     canonicalSearchType(type) !== canonicalSearchType(loadedType) ||
     normalizeSearchUrl(url) !== normalizeSearchUrl(loadedUrl) ||
-    displayFormatId !== loadedDf;
+    displayFormatId !== loadedDf ||
+    optionsDirty;
   const loadedFields = normalizeSearchFields(detail?.fields);
   const hideFieldEditor = packaged || customUrl;
   const fields = hideFieldEditor ? loadedFields : draftFields;
@@ -259,15 +294,31 @@ export function SearchDetailPanel({
   const canSaveFields = !busy && heldLock && fieldsDirty && detail != null;
 
   function writeBody(): SearchWriteBody {
+    // The REST catalog can return displayFormatId as a JSON number (legacy
+    // int-typed wire value); coerce before trim so save never throws
+    // "trim is not a function". Mirrors ViewDetailPanel.
+    const df = displayFormatId == null ? "" : String(displayFormatId);
     const body: SearchWriteBody = {
       name: isNew ? normalizeSearchName(name) : detail?.name || normalizeSearchName(name),
       label,
       description,
       type: canonicalSearchType(type),
     };
-    if (displayFormatId.trim()) {
-      body.displayFormatId = displayFormatId.trim();
+    if (df.trim()) {
+      body.displayFormatId = df.trim();
     }
+    // FTS / folder scope: when dirty send every option (empty clears), otherwise
+    // carry only the non-empty values so create keeps them.
+    applyFtsOptions(body, optionsDirty, {
+      searchEngineType,
+      searchMode,
+      fullTextQuery,
+      queryType,
+      expansionLevel,
+      bodyFilter,
+      folderPath,
+      includeSubFolders,
+    });
     if (customUrl) {
       body.customSearch = true;
       body.url = normalizeSearchUrl(url);
@@ -335,7 +386,8 @@ export function SearchDetailPanel({
         label: detail?.label,
         description: detail?.description,
         type: typeFromDetail(detail, type),
-        displayFormatId: detail?.displayFormatId,
+        displayFormatId:
+          detail?.displayFormatId == null ? undefined : String(detail.displayFormatId),
         fields: draftFields,
       });
       setDetail(saved);
@@ -366,7 +418,15 @@ export function SearchDetailPanel({
     setDescription(saved.description || "");
     setType(typeFromDetail(saved, SEARCH_TYPE_STANDARD));
     setUrl(saved.url || "");
-    setDisplayFormatId(saved.displayFormatId || "");
+    setDisplayFormatId(saved.displayFormatId == null ? "" : String(saved.displayFormatId));
+    setSearchEngineType(ftsText(saved.searchEngineType));
+    setSearchMode(ftsText(saved.searchMode));
+    setFullTextQuery(ftsText(saved.fullTextQuery));
+    setQueryType(ftsText(saved.queryType));
+    setExpansionLevel(ftsText(saved.expansionLevel));
+    setBodyFilter(ftsText(saved.bodyFilter));
+    setFolderPath(ftsText(saved.folderPath));
+    setIncludeSubFolders(saved.includeSubFolders ?? null);
     const savedFields = normalizeSearchFields(saved.fields);
     setDraftFields(savedFields);
     setAddSource(catalogFieldsNotInUse(savedFields)[0]?.source || "");
@@ -585,6 +645,116 @@ export function SearchDetailPanel({
           autoComplete="off"
         />
       </div>
+      <fieldset
+        data-testid="developer-sr-fts"
+        style={{ border: `1px solid ${catalogColors.softBorder}`, borderRadius: "4px", marginBottom: "12px" }}
+      >
+        <legend style={{ padding: "0 4px" }}>{DEV_MSG.FTS_SECTION}</legend>
+        <div style={fieldStyle}>
+          <label htmlFor="sr-engine">{DEV_MSG.FTS_ENGINE}</label>
+          <select
+            id="sr-engine"
+            data-testid="developer-sr-engine"
+            style={inputStyle}
+            value={searchEngineType}
+            disabled={fieldDisabled}
+            onChange={(e) => setSearchEngineType(e.target.value)}
+          >
+            <option value="">{DEV_MSG.FTS_ENGINE_DEFAULT}</option>
+            <option value="internal">{DEV_MSG.FTS_ENGINE_INTERNAL}</option>
+            <option value="external">{DEV_MSG.FTS_ENGINE_EXTERNAL}</option>
+          </select>
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="sr-mode">{DEV_MSG.FTS_MODE}</label>
+          <select
+            id="sr-mode"
+            data-testid="developer-sr-mode"
+            style={inputStyle}
+            value={searchMode}
+            disabled={fieldDisabled}
+            onChange={(e) => setSearchMode(e.target.value)}
+          >
+            <option value="">{DEV_MSG.FTS_MODE_DEFAULT}</option>
+            <option value="simple">{DEV_MSG.FTS_MODE_SIMPLE}</option>
+            <option value="advanced">{DEV_MSG.FTS_MODE_ADVANCED}</option>
+          </select>
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="sr-fulltext">{DEV_MSG.FTS_FULLTEXT}</label>
+          <input
+            id="sr-fulltext"
+            data-testid="developer-sr-fulltext"
+            style={inputStyle}
+            value={fullTextQuery}
+            disabled={fieldDisabled}
+            onChange={(e) => setFullTextQuery(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="sr-folder">{DEV_MSG.FTS_FOLDER}</label>
+          <input
+            id="sr-folder"
+            data-testid="developer-sr-folder-path"
+            style={{ ...inputStyle, fontFamily: "monospace" }}
+            value={folderPath}
+            disabled={fieldDisabled}
+            onChange={(e) => setFolderPath(e.target.value)}
+            autoComplete="off"
+          />
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.FTS_HINT}
+          </span>
+        </div>
+        <div style={{ ...fieldStyle, flexDirection: "row", alignItems: "center", gap: "8px" }}>
+          <input
+            id="sr-subfolders"
+            data-testid="developer-sr-include-subfolders"
+            type="checkbox"
+            checked={includeSubFolders ?? folderPath.trim() !== ""}
+            disabled={fieldDisabled}
+            onChange={(e) => setIncludeSubFolders(e.target.checked)}
+          />
+          <label htmlFor="sr-subfolders">{DEV_MSG.FTS_SUBFOLDERS}</label>
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="sr-querytype">{DEV_MSG.FTS_QUERYTYPE}</label>
+          <input
+            id="sr-querytype"
+            data-testid="developer-sr-query-type"
+            style={inputStyle}
+            value={queryType}
+            disabled={fieldDisabled}
+            onChange={(e) => setQueryType(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="sr-expansion">{DEV_MSG.FTS_EXPANSION}</label>
+          <input
+            id="sr-expansion"
+            data-testid="developer-sr-expansion-level"
+            style={inputStyle}
+            value={expansionLevel}
+            disabled={fieldDisabled}
+            onChange={(e) => setExpansionLevel(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        <div style={fieldStyle}>
+          <label htmlFor="sr-bodyfilter">{DEV_MSG.FTS_BODYFILTER}</label>
+          <input
+            id="sr-bodyfilter"
+            data-testid="developer-sr-body-filter"
+            style={inputStyle}
+            value={bodyFilter}
+            disabled={fieldDisabled}
+            onChange={(e) => setBodyFilter(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+      </fieldset>
     </>
   );
 

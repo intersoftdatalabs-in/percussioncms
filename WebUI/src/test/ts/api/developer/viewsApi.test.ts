@@ -251,6 +251,16 @@ describe("view wire wrap", () => {
     ]);
   });
 
+  it("normalizes a scalar designGaps string (JAXB one-element collapse)", () => {
+    expect(
+      withoutStaleViewWriteGap(
+        "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
+      ),
+    ).toEqual([
+      "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
+    ]);
+  });
+
   it("does not drop a similar substring that is not the exact stale gap", () => {
     expect(
       withoutStaleViewWriteGap([

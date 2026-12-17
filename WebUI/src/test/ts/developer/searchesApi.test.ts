@@ -415,6 +415,12 @@ describe("search wire wrap", () => {
       ]),
     ).toEqual(["Views are a separate catalog (Developer Views / UI-07)"]);
   });
+
+  it("normalizes a scalar designGaps string (JAXB one-element collapse)", () => {
+    expect(
+      withoutStaleSearchWriteGap("Views are a separate catalog (Developer Views / UI-07)"),
+    ).toEqual(["Views are a separate catalog (Developer Views / UI-07)"]);
+  });
 });
 
 describe("searchesApi write paths", () => {

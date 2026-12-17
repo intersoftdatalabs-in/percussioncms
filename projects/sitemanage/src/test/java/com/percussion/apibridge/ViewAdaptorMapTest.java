@@ -7,8 +7,13 @@ package com.percussion.apibridge;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.cms.objectstore.PSSFields;
@@ -78,6 +83,89 @@ class ViewAdaptorMapTest {
     assertTrue(
         d.getDesignGaps().stream()
             .noneMatch(g -> g.toLowerCase().contains("create / update / delete not supported")));
+    assertTrue(
+        d.getDesignGaps().stream().noneMatch(g -> g.toLowerCase().contains("rename")),
+        "rename is supported since #8125; stale DESIGN_GAPS must be gone");
+  }
+
+  @Test
+  void toDef_mapsFtsAndFolderScope() {
+    PSSearch s = mock(PSSearch.class);
+    when(s.getFieldContainer()).thenReturn(null);
+    when(s.getProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE))
+        .thenReturn(PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL);
+    when(s.useExternalSearch()).thenReturn(true);
+    when(s.getProperty(PSSearch.PROP_SEARCH_MODE)).thenReturn(PSSearch.SEARCH_MODE_SIMPLE);
+    when(s.getProperty(PSSearch.PROP_FULLTEXTQUERY)).thenReturn("foo bar");
+    when(s.getProperty(PSSearch.PROP_QUERYTYPE)).thenReturn(PSSearch.QT_PATTERN);
+    when(s.getProperty(PSSearch.PROP_EXPANSIONLEVEL)).thenReturn("3");
+    when(s.getProperty(PSSearch.PROP_BODYFILTER)).thenReturn("body only");
+    when(s.getProperty(PSSearch.PROP_FOLDER_PATH)).thenReturn("//Sites/Default");
+    when(s.getProperty(PSSearch.PROP_FOLDER_PATH_RECURSE)).thenReturn("true");
+
+    ViewDef d = ViewAdaptor.toDef(s);
+
+    assertEquals(PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL, d.getSearchEngineType());
+    assertTrue(d.isUseExternalSearch());
+    assertEquals(PSSearch.SEARCH_MODE_SIMPLE, d.getSearchMode());
+    assertEquals("foo bar", d.getFullTextQuery());
+    assertEquals(PSSearch.QT_PATTERN, d.getQueryType());
+    assertEquals("3", d.getExpansionLevel());
+    assertEquals("body only", d.getBodyFilter());
+    assertEquals("//Sites/Default", d.getFolderPath());
+    assertTrue(d.getIncludeSubFolders());
+  }
+
+  @Test
+  void toDef_absentFolderRecurseIsNull() {
+    PSSearch s = mock(PSSearch.class);
+    when(s.getFieldContainer()).thenReturn(null);
+
+    assertNull(ViewAdaptor.toDef(s).getIncludeSubFolders());
+  }
+
+  @Test
+  void applyViewOptions_writesProvidedValues() {
+    PSSearch domain = mock(PSSearch.class);
+    ViewDef body = new ViewDef();
+    body.setSearchEngineType(PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL);
+    body.setSearchMode(PSSearch.SEARCH_MODE_ADVANCED);
+    body.setFullTextQuery("q");
+    body.setFolderPath("//Sites/Default");
+    body.setIncludeSubFolders(false);
+
+    ViewAdaptor.applyViewOptions(domain, body);
+
+    verify(domain).setProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL);
+    verify(domain).setProperty(PSSearch.PROP_SEARCH_MODE, PSSearch.SEARCH_MODE_ADVANCED);
+    verify(domain).setProperty(PSSearch.PROP_FULLTEXTQUERY, "q");
+    verify(domain).setProperty(PSSearch.PROP_FOLDER_PATH, "//Sites/Default");
+    verify(domain).setProperty(PSSearch.PROP_FOLDER_PATH_RECURSE, "false");
+  }
+
+  @Test
+  void applyViewOptions_blankEngineWithExternalFlagClears() {
+    PSSearch domain = mock(PSSearch.class);
+    ViewDef body = new ViewDef();
+    body.setSearchEngineType("");
+    body.setUseExternalSearch(true);
+
+    ViewAdaptor.applyViewOptions(domain, body);
+
+    verify(domain).removeProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE, null);
+    verify(domain, never()).setProperty(eq(PSSearch.PROP_SEARCH_ENGINE_TYPE), any());
+  }
+
+  @Test
+  void applyViewOptions_blankClearsAndNullLeavesUnchanged() {
+    PSSearch domain = mock(PSSearch.class);
+    ViewDef body = new ViewDef();
+    body.setFolderPath("  ");
+
+    ViewAdaptor.applyViewOptions(domain, body);
+
+    verify(domain).removeProperty(PSSearch.PROP_FOLDER_PATH, null);
+    verify(domain, never()).setProperty(eq(PSSearch.PROP_SEARCH_MODE), any());
   }
 
   @Test

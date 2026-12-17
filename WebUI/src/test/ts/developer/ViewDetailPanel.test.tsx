@@ -666,6 +666,52 @@ describe("ViewDetailPanel", () => {
     expect(screen.getByTestId("developer-vw-editor-notice").textContent).toBe(DEV_MSG.VW_SAVED);
   });
 
+  it("lock-gates FTS & folder-scope controls and persists them on save (#8346)", async () => {
+    getViewDetail.mockResolvedValue(sampleDetail);
+    saveView.mockResolvedValue(sampleDetail);
+    render(<ViewDetailPanel idOrName="My View" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-fts")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-vw-engine") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-vw-folder-path") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+
+    fireEvent.click(screen.getByTestId("developer-vw-lock-edit"));
+    expect((screen.getByTestId("developer-vw-engine") as HTMLSelectElement).disabled).toBe(false);
+
+    fireEvent.change(screen.getByTestId("developer-vw-engine"), {
+      target: { value: "external" },
+    });
+    fireEvent.change(screen.getByTestId("developer-vw-mode"), { target: { value: "simple" } });
+    fireEvent.change(screen.getByTestId("developer-vw-fulltext"), {
+      target: { value: "foo bar" },
+    });
+    // Click before setting the folder path: with a folder path set the box
+    // renders checked (runtime defaults recurse=true), so a later click would
+    // toggle it off instead of persisting an explicit true.
+    fireEvent.click(screen.getByTestId("developer-vw-include-subfolders"));
+    fireEvent.change(screen.getByTestId("developer-vw-folder-path"), {
+      target: { value: "//Sites/Default" },
+    });
+
+    fireEvent.click(screen.getByTestId("developer-vw-lock-save"));
+    await waitFor(() => {
+      expect(saveView).toHaveBeenCalled();
+    });
+    expect(saveView).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        searchEngineType: "external",
+        searchMode: "simple",
+        fullTextQuery: "foo bar",
+        folderPath: "//Sites/Default",
+        includeSubFolders: true,
+      }),
+    );
+  });
+
   it("saves label changes on an existing view", async () => {
     getViewDetail.mockResolvedValue(sampleDetail);
     saveView.mockResolvedValue({

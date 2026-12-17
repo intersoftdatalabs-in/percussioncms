@@ -84,9 +84,7 @@ public class SearchAdaptor implements ISearchAdaptor {
 
   /** Catalog-level capability notes. Attached on detail only (REST-GAPS-02 list dedup). */
   static final List<String> DESIGN_GAPS =
-      List.of(
-          "Views are a separate catalog (Developer Views / UI-07)",
-          "Search rename is not supported on PUT (name is the catalog key)");
+      List.of("Views are a separate catalog (Developer Views / UI-07)");
 
   /**
    * Installer / perc.System search names — field criteria are not mutated from this catalog (409).
@@ -864,6 +862,15 @@ public class SearchAdaptor implements ISearchAdaptor {
     d.setStandardSearch(s.isStandardSearch());
     d.setUserCustomizable(s.isUserCustomizable());
     d.setCaseSensitive(s.isCaseSensitive());
+    d.setSearchEngineType(s.getProperty(PSSearch.PROP_SEARCH_ENGINE_TYPE));
+    d.setUseExternalSearch(s.useExternalSearch());
+    d.setSearchMode(s.getProperty(PSSearch.PROP_SEARCH_MODE));
+    d.setFullTextQuery(s.getProperty(PSSearch.PROP_FULLTEXTQUERY));
+    d.setQueryType(s.getProperty(PSSearch.PROP_QUERYTYPE));
+    d.setExpansionLevel(s.getProperty(PSSearch.PROP_EXPANSIONLEVEL));
+    d.setBodyFilter(s.getProperty(PSSearch.PROP_BODYFILTER));
+    d.setFolderPath(s.getProperty(PSSearch.PROP_FOLDER_PATH));
+    d.setIncludeSubFolders(readIncludeSubFolders(s));
     d.setFields(mapFields(s.getFieldContainer()));
     d.setDesignGaps(includeDesignGaps ? new ArrayList<>(DESIGN_GAPS) : null);
     return d;
@@ -934,6 +941,10 @@ public class SearchAdaptor implements ISearchAdaptor {
     if (custom && StringUtils.isNotBlank(body.getUrl())) {
       domain.setUrl(body.getUrl().trim());
     }
+    if (isPackagedSearch(domain.getName()) && hasSearchOptions(body)) {
+      throw new WebApplicationException("Packaged/system searches cannot be option-edited", 409);
+    }
+    applySearchOptions(domain, body);
     if (body.getFields() != null) {
       if (isPackagedSearch(domain.getName())) {
         throw new WebApplicationException(
@@ -941,6 +952,61 @@ public class SearchAdaptor implements ISearchAdaptor {
       }
       applyFields(domain, body.getFields());
     }
+  }
+
+  /** Read folder-scope include-sub-folders; {@code null} when the property is absent. */
+  static Boolean readIncludeSubFolders(PSSearch s) {
+    String recurse = s.getProperty(PSSearch.PROP_FOLDER_PATH_RECURSE);
+    return recurse == null ? null : Boolean.valueOf(!"false".equalsIgnoreCase(recurse.trim()));
+  }
+
+  /**
+   * Apply FTS and folder-scope options. A {@code null} value leaves the stored property unchanged;
+   * a blank string clears it. {@code useExternalSearch=true} without an explicit engine type writes
+   * {@code external}.
+   */
+  static void applySearchOptions(PSSearch domain, SearchDef body) {
+    String engine = body.getSearchEngineType();
+    if (engine == null && body.isUseExternalSearch()) {
+      engine = PSSearch.SEARCH_ENGINE_TYPE_EXTERNAL;
+    }
+    setOrRemoveProperty(domain, PSSearch.PROP_SEARCH_ENGINE_TYPE, engine);
+    setOrRemoveProperty(domain, PSSearch.PROP_SEARCH_MODE, body.getSearchMode());
+    setOrRemoveProperty(domain, PSSearch.PROP_FULLTEXTQUERY, body.getFullTextQuery());
+    setOrRemoveProperty(domain, PSSearch.PROP_QUERYTYPE, body.getQueryType());
+    setOrRemoveProperty(domain, PSSearch.PROP_EXPANSIONLEVEL, body.getExpansionLevel());
+    setOrRemoveProperty(domain, PSSearch.PROP_BODYFILTER, body.getBodyFilter());
+    setOrRemoveProperty(domain, PSSearch.PROP_FOLDER_PATH, body.getFolderPath());
+    if (body.getIncludeSubFolders() != null) {
+      setOrRemoveProperty(
+          domain,
+          PSSearch.PROP_FOLDER_PATH_RECURSE,
+          body.getIncludeSubFolders() ? "true" : "false");
+    }
+  }
+
+  private static void setOrRemoveProperty(PSSearch domain, String name, String value) {
+    if (value == null) {
+      return;
+    }
+    if (value.isBlank()) {
+      domain.removeProperty(name, null);
+    } else {
+      domain.setProperty(name, value.trim());
+    }
+  }
+
+  /** True when the body carries any FTS / folder-scope option (packaged searches are 409). */
+  static boolean hasSearchOptions(SearchDef body) {
+    return body.getSearchEngineType() != null
+        || body.isUseExternalSearch()
+        || body.getSearchMode() != null
+        || body.getFullTextQuery() != null
+        || body.getQueryType() != null
+        || body.getExpansionLevel() != null
+        || body.getBodyFilter() != null
+        || body.getFolderPath() != null
+        || body.getIncludeSubFolders() != null;
   }
 
   /** Installer catalog searches are not field-edited from this REST surface. */

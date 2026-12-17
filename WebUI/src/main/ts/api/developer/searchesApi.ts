@@ -35,6 +35,16 @@ export type SearchWriteBody = Pick<
 > & {
   /** Omit to leave stored criteria unchanged. Empty array clears criteria. */
   fields?: SearchDef["fields"];
+  /** FTS / folder-scope options; omit to leave stored values unchanged. */
+  searchEngineType?: SearchDef["searchEngineType"];
+  useExternalSearch?: SearchDef["useExternalSearch"];
+  searchMode?: SearchDef["searchMode"];
+  fullTextQuery?: SearchDef["fullTextQuery"];
+  queryType?: SearchDef["queryType"];
+  expansionLevel?: SearchDef["expansionLevel"];
+  bodyFilter?: SearchDef["bodyFilter"];
+  folderPath?: SearchDef["folderPath"];
+  includeSubFolders?: SearchDef["includeSubFolders"];
 };
 
 /** Jackson / JAXB root for SearchDef (UNWRAP_ROOT_VALUE on POST/PUT). */
@@ -328,8 +338,12 @@ const STALE_WRITE_GAP = /create\s*\/\s*update\s*\/\s*delete/i;
 const STALE_FIELD_GAP = /field criterion editing not supported/i;
 
 /** Drop pre-UI-06 write and pre-UI-08 field-criterion gaps on GET detail. */
-export function withoutStaleSearchWriteGap(gaps: string[] | undefined | null): string[] {
-  const incoming = gaps && gaps.length > 0 ? gaps : [...SEARCH_DESIGN_GAPS];
+export function withoutStaleSearchWriteGap(
+  gaps: string[] | string | undefined | null,
+): string[] {
+  // JAXB collapses a one-element list to a bare value (#7582); normalize first.
+  const list = typeof gaps === "string" ? [gaps] : Array.isArray(gaps) ? gaps : [];
+  const incoming = list.length > 0 ? list : [...SEARCH_DESIGN_GAPS];
   const filtered = incoming.filter((g) => !STALE_WRITE_GAP.test(g) && !STALE_FIELD_GAP.test(g));
   return filtered.length > 0 ? filtered : [...SEARCH_DESIGN_GAPS];
 }

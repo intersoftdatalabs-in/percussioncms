@@ -389,6 +389,125 @@ describe("SearchDetailPanel", () => {
     );
   });
 
+  it("lock-gates FTS & folder-scope controls and persists them on save (#8346)", async () => {
+    getSearchDetail.mockResolvedValue(sampleDetail);
+    saveSearch.mockResolvedValue(sampleDetail);
+    const onSaved = vi.fn();
+    render(
+      <SearchDetailPanel idOrName="All Content" onBack={() => undefined} onSaved={onSaved} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-fts")).toBeTruthy();
+    });
+    // Locked until Edit.
+    expect((screen.getByTestId("developer-sr-engine") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-sr-folder-path") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    expect((screen.getByTestId("developer-sr-engine") as HTMLSelectElement).disabled).toBe(false);
+
+    fireEvent.change(screen.getByTestId("developer-sr-engine"), {
+      target: { value: "external" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sr-mode"), { target: { value: "simple" } });
+    fireEvent.change(screen.getByTestId("developer-sr-fulltext"), {
+      target: { value: "foo bar" },
+    });
+    // Click before setting the folder path: with a folder path set the box
+    // renders checked (runtime defaults recurse=true), so a later click would
+    // toggle it off instead of persisting an explicit true.
+    fireEvent.click(screen.getByTestId("developer-sr-include-subfolders"));
+    fireEvent.change(screen.getByTestId("developer-sr-folder-path"), {
+      target: { value: "//Sites/Default" },
+    });
+
+    fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
+    await waitFor(() => {
+      expect(saveSearch).toHaveBeenCalled();
+    });
+    expect(saveSearch).toHaveBeenCalledWith(
+      "All Content",
+      expect.objectContaining({
+        searchEngineType: "external",
+        searchMode: "simple",
+        fullTextQuery: "foo bar",
+        folderPath: "//Sites/Default",
+        includeSubFolders: true,
+      }),
+    );
+  });
+
+  it("coerces a numeric displayFormatId from the wire before save (#8346)", async () => {
+    // The REST catalog can return displayFormatId as a JSON number; save must
+    // not throw "trim is not a function" and should send the string form.
+    getSearchDetail.mockResolvedValue({
+      ...sampleDetail,
+      displayFormatId: 1 as unknown as string,
+    });
+    saveSearch.mockResolvedValue({ ...sampleDetail, displayFormatId: "1" });
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-sr-label"), {
+      target: { value: "Numeric df" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-lock-save"));
+    await waitFor(() => {
+      expect(saveSearch).toHaveBeenCalled();
+    });
+    expect(saveSearch).toHaveBeenCalledWith(
+      "All Content",
+      expect.objectContaining({ displayFormatId: "1" }),
+    );
+    expect(screen.queryByTestId("developer-sr-detail-error")).toBeNull();
+  });
+
+  it("keeps numeric wire values for FTS options without crashing (#8346)", async () => {
+    // JAXB/Jettison can emit numeric-looking strings as JSON numbers: a
+    // folder-id folderPath and expansionLevel "0" must survive load.
+    getSearchDetail.mockResolvedValue({
+      ...sampleDetail,
+      folderPath: 301 as unknown as string,
+      expansionLevel: 0 as unknown as string,
+      queryType: 32 as unknown as string,
+    });
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-folder-path")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-sr-folder-path") as HTMLInputElement).value).toBe(
+      "301",
+    );
+    expect(
+      (screen.getByTestId("developer-sr-expansion-level") as HTMLInputElement).value,
+    ).toBe("0");
+    expect((screen.getByTestId("developer-sr-query-type") as HTMLInputElement).value).toBe(
+      "32",
+    );
+    expect(screen.queryByTestId("developer-sr-detail-error")).toBeNull();
+  });
+
+  it("shows include sub-folders checked for a legacy row with folderPath and no stored flag (#8346)", async () => {
+    // Runtime execution defaults an absent recurse flag to true when a folder
+    // scope is set; the checkbox must not claim otherwise.
+    getSearchDetail.mockResolvedValue({
+      ...sampleDetail,
+      folderPath: "//Sites/Default",
+      includeSubFolders: undefined,
+    });
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-include-subfolders")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("developer-sr-include-subfolders") as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+
   it("deletes after confirm and omits delete chrome in create mode", async () => {
     getSearchDetail.mockResolvedValue(sampleDetail);
     deleteSearch.mockResolvedValue(undefined);

@@ -1308,6 +1308,24 @@ export interface SearchDef {
   standardSearch?: boolean;
   userCustomizable?: boolean;
   caseSensitive?: boolean;
+  /** PSSearch PROP_SEARCH_ENGINE_TYPE: "internal" | "external". */
+  searchEngineType?: string;
+  /** Read-only convenience derived from searchEngineType + kind. */
+  useExternalSearch?: boolean;
+  /** PSSearch PROP_SEARCH_MODE: "simple" | "advanced". */
+  searchMode?: string;
+  /** PSSearch PROP_FULLTEXTQUERY. */
+  fullTextQuery?: string;
+  /** PSSearch PROP_QUERYTYPE (legacy). */
+  queryType?: string;
+  /** PSSearch PROP_EXPANSIONLEVEL (legacy). */
+  expansionLevel?: string;
+  /** PSSearch PROP_BODYFILTER ("Filter with"). */
+  bodyFilter?: string;
+  /** PSSearch PROP_FOLDER_PATH — folder-scope root path or folder id. */
+  folderPath?: string;
+  /** PSSearch PROP_FOLDER_PATH_RECURSE. */
+  includeSubFolders?: boolean;
   fields?: SearchFieldSummary[];
   designGaps?: string[];
 }
@@ -1380,6 +1398,24 @@ export interface ViewDef {
   view?: boolean;
   userCustomizable?: boolean;
   caseSensitive?: boolean;
+  /** PSSearch PROP_SEARCH_ENGINE_TYPE: "internal" | "external". */
+  searchEngineType?: string;
+  /** Read-only convenience derived from searchEngineType + kind. */
+  useExternalSearch?: boolean;
+  /** PSSearch PROP_SEARCH_MODE: "simple" | "advanced". */
+  searchMode?: string;
+  /** PSSearch PROP_FULLTEXTQUERY. */
+  fullTextQuery?: string;
+  /** PSSearch PROP_QUERYTYPE (legacy). */
+  queryType?: string;
+  /** PSSearch PROP_EXPANSIONLEVEL (legacy). */
+  expansionLevel?: string;
+  /** PSSearch PROP_BODYFILTER ("Filter with"). */
+  bodyFilter?: string;
+  /** PSSearch PROP_FOLDER_PATH — folder-scope root path or folder id. */
+  folderPath?: string;
+  /** PSSearch PROP_FOLDER_PATH_RECURSE. */
+  includeSubFolders?: boolean;
   fields?: ViewFieldSummary[];
   designGaps?: string[];
 }

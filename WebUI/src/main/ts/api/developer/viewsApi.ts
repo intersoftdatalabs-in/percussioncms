@@ -31,7 +31,18 @@ export { resolveViewObjectGuid };
 export type ViewWriteBody = Pick<
   ViewDef,
   "name" | "label" | "description" | "type" | "displayFormatId" | "fields" | "url" | "customView"
->;
+> & {
+  /** FTS / folder-scope options; omit to leave stored values unchanged. */
+  searchEngineType?: ViewDef["searchEngineType"];
+  useExternalSearch?: ViewDef["useExternalSearch"];
+  searchMode?: ViewDef["searchMode"];
+  fullTextQuery?: ViewDef["fullTextQuery"];
+  queryType?: ViewDef["queryType"];
+  expansionLevel?: ViewDef["expansionLevel"];
+  bodyFilter?: ViewDef["bodyFilter"];
+  folderPath?: ViewDef["folderPath"];
+  includeSubFolders?: ViewDef["includeSubFolders"];
+};
 
 /** Jackson / JAXB root for ViewDef (UNWRAP_ROOT_VALUE on POST/PUT). */
 export const VIEW_DEF_ROOT = "ViewDef";
@@ -376,8 +387,12 @@ const STALE_WRITE_GAPS = new Set([
 ]);
 
 /** Drop the pre-UI-07 write gap when REST still attaches it on GET detail. */
-export function withoutStaleViewWriteGap(gaps: string[] | undefined | null): string[] {
-  const incoming = gaps && gaps.length > 0 ? gaps : [...VIEW_DESIGN_GAPS];
+export function withoutStaleViewWriteGap(
+  gaps: string[] | string | undefined | null,
+): string[] {
+  // JAXB collapses a one-element list to a bare value (#7582); normalize first.
+  const list = typeof gaps === "string" ? [gaps] : Array.isArray(gaps) ? gaps : [];
+  const incoming = list.length > 0 ? list : [...VIEW_DESIGN_GAPS];
   const filtered = incoming.filter((g) => !STALE_WRITE_GAPS.has(g));
   return filtered.length > 0 ? filtered : [...VIEW_DESIGN_GAPS];
 }

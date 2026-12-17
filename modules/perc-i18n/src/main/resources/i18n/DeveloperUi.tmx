@@ -4742,6 +4742,35 @@
     <tu tuid="perc.ui.developer@Hide from menu">
       <tuv xml:lang="en-us"><seg>Hide from menu</seg></tuv>
     <tuv xml:lang="ar"><seg>إخفاء من القائمة</seg></tuv><tuv xml:lang="bn"><seg>মেনু থেকে লুকান</seg></tuv><tuv xml:lang="de"><seg>Aus Menü ausblenden</seg></tuv><tuv xml:lang="es"><seg>Ocultar del menú</seg></tuv><tuv xml:lang="fr"><seg>Masquer du menu</seg></tuv><tuv xml:lang="he"><seg>הסתר מהתפריט</seg></tuv><tuv xml:lang="hi"><seg>मेनू से छिपाएँ</seg></tuv><tuv xml:lang="it"><seg>Nascondi dal menu</seg></tuv><tuv xml:lang="ja-jp"><seg>メニューから隠す</seg></tuv><tuv xml:lang="nb"><seg>Skjul fra menyen</seg></tuv><tuv xml:lang="nl"><seg>Verbergen in menu</seg></tuv><tuv xml:lang="pl"><seg>Ukryj w menu</seg></tuv><tuv xml:lang="pt"><seg>Ocultar do menu</seg></tuv><tuv xml:lang="ru"><seg>Скрыть из меню</seg></tuv><tuv xml:lang="sv"><seg>Göm från menyn</seg></tuv><tuv xml:lang="te"><seg>మెను నుండి దాచు</seg></tuv><tuv xml:lang="tr"><seg>Menüden gizle</seg></tuv><tuv xml:lang="uk"><seg>Приховати в меню</seg></tuv><tuv xml:lang="zh-cn"><seg>从菜单中隐藏</seg></tuv><tuv xml:lang="zh-tw"><seg>從菜單中隱藏</seg></tuv><tuv xml:lang="lou"><seg>Kaché dépi menu</seg></tuv></tu>
+    <!-- #8346: developer Searches/Views FTS + folder-scope chrome (parent #1690). en-us only. -->
+    <tu tuid="perc.ui.developer@Full-text search &amp; folder scope">
+      <tuv xml:lang="en-us"><seg>Full-text search &amp; folder scope</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Search engine">
+      <tuv xml:lang="en-us"><seg>Search engine</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Internal (database)">
+      <tuv xml:lang="en-us"><seg>Internal (database)</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@External (full-text)">
+      <tuv xml:lang="en-us"><seg>External (full-text)</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Search mode">
+      <tuv xml:lang="en-us"><seg>Search mode</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Simple (full text only)">
+      <tuv xml:lang="en-us"><seg>Simple (full text only)</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Advanced (fields + full text)">
+      <tuv xml:lang="en-us"><seg>Advanced (fields + full text)</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Full-text query">
+      <tuv xml:lang="en-us"><seg>Full-text query</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Query type">
+      <tuv xml:lang="en-us"><seg>Query type</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Expansion level">
+      <tuv xml:lang="en-us"><seg>Expansion level</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Body filter">
+      <tuv xml:lang="en-us"><seg>Body filter</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Folder scope path">
+      <tuv xml:lang="en-us"><seg>Folder scope path</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Include sub-folders">
+      <tuv xml:lang="en-us"><seg>Include sub-folders</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Folder scope limits results to a folder. Leave blank for all folders.">
+      <tuv xml:lang="en-us"><seg>Folder scope limits results to a folder. Leave blank for all folders.</seg></tuv></tu>
     <!-- #8345: Developer Templates create wizard, General properties, delete (parent #1690). en-us only. -->
     <tu tuid="perc.ui.developer@New template">
       <tuv xml:lang="en-us"><seg>New template</seg></tuv>
