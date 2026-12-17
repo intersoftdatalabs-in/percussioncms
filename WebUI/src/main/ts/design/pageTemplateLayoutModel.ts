@@ -277,25 +277,43 @@ export function updateRegionCssClass(
 }
 
 /**
+ * True when the region at {@code path} can be removed while leaving at least
+ * one descendant region in the tree. Removing a subtree that contains the only
+ * outer region would wipe the whole layout, so it is refused.
+ */
+export function canRemoveRegion(
+  layout: PageTemplateLayout,
+  path: readonly number[],
+): boolean {
+  if (path.length === 0) return false;
+  const flat = flattenRegions(layout.rootRegion);
+  const targetRow = flat.find((row) => samePath(row.path, path));
+  if (!targetRow) return false;
+  const removedIds = new Set<string>();
+  collectRegionIdsBeneath(targetRow.region, removedIds);
+  return flat.some((row) => !removedIds.has(row.region.regionId));
+}
+
+/**
  * Remove the region at {@code path} (and its descendant regions) along with
  * any widget associations for removed regions. Refuses to remove the last
- * remaining descendant region; root itself cannot be removed.
+ * remaining descendant region (including a sole outer region with children);
+ * root itself cannot be removed.
  */
 export function removeRegion(
   layout: PageTemplateLayout,
   path: readonly number[],
 ): PageTemplateLayout {
-  if (path.length === 0) return layout;
-  const flat = flattenRegions(layout.rootRegion);
-  const targetRow = flat.find((row) => samePath(row.path, path));
-  if (!targetRow) return layout;
-  if (flat.length <= 1) return layout;
+  if (!canRemoveRegion(layout, path)) return layout;
+  const target = flattenRegions(layout.rootRegion).find((row) =>
+    samePath(row.path, path),
+  );
+  if (!target) return layout;
   const removedIds = new Set<string>();
-  collectRegionIdsBeneath(targetRow.region, removedIds);
+  collectRegionIdsBeneath(target.region, removedIds);
   const parentPath = path.slice(0, -1);
   const index = path[path.length - 1];
   const rootRegion = removeChildAtPath(layout.rootRegion, parentPath, index);
-  if (rootRegion === layout.rootRegion) return layout;
   return {
     ...layout,
     rootRegion,

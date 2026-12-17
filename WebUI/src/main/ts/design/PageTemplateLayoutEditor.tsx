@@ -41,6 +41,7 @@ import {
   addChildRegion,
   addWidget,
   addWidgetProperty,
+  canRemoveRegion,
   cloneLayout,
   flattenRegions,
   issuesForRegionPath,
@@ -215,27 +216,17 @@ export function PageTemplateLayoutEditor({
     [widgetOptions],
   );
 
-  function applyLayout(next: PageTemplateLayout): void {
+  function patchLayout(
+    updater: (current: PageTemplateLayout) => PageTemplateLayout,
+  ): void {
+    if (!layout) return;
+    const next = updater(layout);
+    if (next === layout) return;
     setLayout(next);
     setNotice(null);
     setValidation(null);
     setIssues([]);
     setError(null);
-  }
-
-  function patchLayout(
-    updater: (current: PageTemplateLayout) => PageTemplateLayout,
-  ): void {
-    setLayout((current) => {
-      if (!current) return current;
-      const next = updater(current);
-      if (next === current) return current;
-      setNotice(null);
-      setValidation(null);
-      setIssues([]);
-      setError(null);
-      return next;
-    });
   }
 
   function handleAddWidget(regionId: string): void {
@@ -575,15 +566,6 @@ export function PageTemplateLayoutEditor({
               const regionErrors = issuesForRegionPath(issues, row.path);
               const selectedWidget =
                 selectedWidgetByRegion[region.regionId] || "";
-              const currentDefMissing =
-                Boolean(region.regionId) &&
-                widgets.some(
-                  (widget) =>
-                    widget.definitionId &&
-                    !widgetOptions.some(
-                      (option) => option.id === widget.definitionId,
-                    ),
-                );
               return (
                 <div
                   key={row.path.join("-")}
@@ -665,7 +647,7 @@ export function PageTemplateLayoutEditor({
                         "{0}",
                         region.regionId,
                       )}
-                      disabled={disabled || flatRegions.length <= 1}
+                      disabled={disabled || !canRemoveRegion(layout, row.path)}
                       danger
                       onClick={() =>
                         patchLayout((current) => removeRegion(current, row.path))
@@ -1000,16 +982,6 @@ export function PageTemplateLayoutEditor({
                       >
                         {DESIGN_MSG.LAYOUT_WIDGET_ADD}
                       </ActionButton>
-                      {currentDefMissing ? (
-                        <span
-                          style={{
-                            color: catalogColors.muted,
-                            fontSize: "0.8rem",
-                          }}
-                        >
-                          {DESIGN_MSG.LAYOUT_WIDGET_CATALOG_EMPTY}
-                        </span>
-                      ) : null}
                     </div>
                   </div>
                 </div>

@@ -94,6 +94,14 @@ describe("pageTemplateLayoutModel region tree editing (#8395)", () => {
     // Only one region left: removal is refused.
     expect(removeRegion(withoutContent, [1])).toBe(withoutContent);
   });
+
+  it("refuses to remove the sole outer region even when it has children", () => {
+    const layout = sample();
+    // [1] is the outer "container" region; it has the "content" child.
+    // Removing it would leave zero regions and cannot be recovered in the editor.
+    expect(removeRegion(layout, [1])).toBe(layout);
+    expect(flattenRegions(layout.rootRegion)).toHaveLength(2);
+  });
 });
 
 describe("pageTemplateLayoutModel widget editing (#8395)", () => {

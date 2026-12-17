@@ -291,4 +291,21 @@ describe("pageTemplateLayoutApi", () => {
       },
     ]);
   });
+
+  it("listLayoutWidgets parses XML and throws on malformed XML", async () => {
+    get.mockResolvedValueOnce(
+      "<WidgetSummarys><WidgetSummary><id>percWidgetOne</id><name>One</name></WidgetSummary></WidgetSummarys>",
+    );
+    expect(await listLayoutWidgets()).toEqual([
+      {
+        id: "percWidgetOne",
+        name: "One",
+        label: undefined,
+        description: undefined,
+        type: undefined,
+      },
+    ]);
+    get.mockResolvedValueOnce("<WidgetSummary><id>broken");
+    await expect(listLayoutWidgets()).rejects.toThrow(/invalid XML/i);
+  });
 });

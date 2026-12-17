@@ -228,6 +228,13 @@ export async function listLayoutThemes(): Promise<LayoutThemeOption[]> {
 
 function parseWidgetSummaryXml(xml: string): LayoutWidgetOption[] {
   const doc = new DOMParser().parseFromString(xml, "application/xml");
+  if (
+    !doc.documentElement ||
+    doc.getElementsByTagName("parsererror").length > 0 ||
+    doc.documentElement.tagName === "parsererror"
+  ) {
+    throw new Error("Widget summary: invalid XML response");
+  }
   const byId = new Map<string, LayoutWidgetOption>();
   const nodes = doc.getElementsByTagName("WidgetSummary");
   for (let i = 0; i < nodes.length; i += 1) {
