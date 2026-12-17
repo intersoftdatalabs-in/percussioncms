@@ -378,6 +378,9 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     String session = currentSession();
     String user = currentUser();
     assertNameUnique(name);
+    // #8348: resolve initial workflow refs before createContentTypes allocates identity/lock,
+    // so an unknown workflow is a 400 with nothing created (no leaked lock or burned GUID).
+    validateInitialWorkflows(body);
     try {
       List<PSItemDefinition> created =
           designSvc.createContentTypes(Collections.singletonList(name), session, user);
@@ -2639,6 +2642,20 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       names.add(fieldName.trim());
     }
     mapper.setSharedFieldExcludes(names);
+  }
+
+  /**
+   * Resolve initial create-time workflow refs without mutating anything (#8348). Runs before
+   * {@code createContentTypes} so an unknown ref fails 400 before identity/lock allocation;
+   * {@link #applyWorkflowUpdates} re-resolves when applying onto the created definition.
+   */
+  private void validateInitialWorkflows(ContentTypeDetail body) {
+    if (body.getDefaultWorkflow() != null) {
+      resolveWorkflowUuid(body.getDefaultWorkflow(), "defaultWorkflow");
+    }
+    if (body.getAllowedWorkflows() != null) {
+      collectAllowedWorkflowIds(body.getAllowedWorkflows());
+    }
   }
 
   /**

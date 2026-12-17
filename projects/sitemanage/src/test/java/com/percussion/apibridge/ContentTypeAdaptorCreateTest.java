@@ -385,6 +385,8 @@ class ContentTypeAdaptorCreateTest {
     IllegalArgumentException ex =
         assertThrows(IllegalArgumentException.class, () -> wfAdaptor.createContentType(null, body));
     assertTrue(ex.getMessage().contains("workflow not found"));
+    // Validated before createContentTypes: no identity/lock allocated, nothing saved.
+    verify(designWs, never()).createContentTypes(anyList(), any(), any());
     verify(designWs, never()).saveContentTypes(anyList(), anyBoolean(), any(), any());
   }
 
