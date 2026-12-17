@@ -29,6 +29,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 function adminPackagesUrl() {
   return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=packages&_=${Date.now()}`;
@@ -194,6 +195,110 @@ test.describe("Admin Package Manager @packages @admin", () => {
 
     expect(consoleErrors).toEqual([]);
     await expect(page.getByTestId("visibility-error")).toHaveCount(0);
+  });
+
+  test("Admin can upload/install .ppkg, inspect elements, export .ppkg, and reject invalid uploads (#8398)", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      consoleErrors.push(String(err));
+    });
+
+    await loginAsAdmin(page);
+    await openPackagesTab(page);
+
+    // 1) Invalid upload fail-closed validation in dialog
+    await page.getByTestId("packages-upload-btn").click();
+    await expect(page.getByTestId("packages-upload-dialog")).toBeVisible();
+    await page.getByTestId("packages-upload-input").setInputFiles({
+      name: "not-a-package.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("not a ppkg archive"),
+    });
+    await page.getByTestId("packages-upload-submit").click();
+    await expect(page.getByTestId("packages-upload-error")).toContainText(
+      ".ppkg",
+      { timeout: 10_000 },
+    );
+    await expect(page.getByTestId("packages-upload-dialog")).toBeVisible();
+
+    // 2) Valid .ppkg upload and install
+    const fixturePath = path.join(
+      __dirname,
+      "fixtures",
+      "perc.Test.ppkg",
+    );
+    await page
+      .getByTestId("packages-upload-input")
+      .setInputFiles(fixturePath);
+    await page.getByTestId("packages-upload-submit").click();
+    await expect(page.getByTestId("packages-upload-result")).toContainText(
+      "perc.Test",
+      { timeout: 90_000 },
+    );
+    await page.getByTestId("packages-upload-close").click();
+    await expect(page.getByTestId("package-row-perc.Test")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    // 3) Package element inspector
+    const testPkgCheckbox = page.getByTestId("package-select-perc.Test");
+    await expect(testPkgCheckbox).toBeEnabled({ timeout: 15_000 });
+    await testPkgCheckbox.check();
+    await page.getByTestId("packages-elements-btn").click();
+    await expect(page.getByTestId("packages-elements-dialog")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("packages-elements-table")).toBeVisible({
+      timeout: 20_000,
+    });
+    const elementRows = page.locator('[data-testid^="package-element-row-"]');
+    await expect(elementRows.first()).toBeVisible({ timeout: 15_000 });
+    expect(await elementRows.count()).toBeGreaterThan(0);
+    await page.getByTestId("packages-elements-close").click();
+
+    // 4) Export .ppkg download
+    const exportDownload = page.waitForEvent("download", {
+      timeout: 90_000,
+    });
+    await page.getByTestId("packages-export-btn").click();
+    const download = await exportDownload;
+    expect(download.suggestedFilename()).toMatch(/\.ppkg$/i);
+    const archivePath = await download.path();
+    expect(archivePath).toBeTruthy();
+    expect(fs.statSync(archivePath).size).toBeGreaterThan(0);
+    await expect(page.getByTestId("packages-feedback-banner")).toContainText(
+      ".ppkg",
+      { timeout: 30_000 },
+    );
+    await proofScreenshot(
+      page,
+      "issue-8398-package-upload-elements-export.png",
+    );
+
+    // 5) Cleanup: uninstall the test package so reruns stay idempotent
+    await page.getByTestId("packages-uninstall-btn").click();
+    await expect(page.getByTestId("packages-uninstall-dialog")).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.getByTestId("packages-uninstall-confirm").click();
+    await expect(page.getByTestId("packages-uninstall-close")).toBeVisible({
+      timeout: 90_000,
+    });
+    await page.getByTestId("packages-uninstall-close").click();
+    await expect(page.getByTestId("package-row-perc.Test")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    expect(consoleErrors).toEqual([]);
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
   });
 
   test("non-Admin cannot access Admin Packages tab", async ({ page }) => {

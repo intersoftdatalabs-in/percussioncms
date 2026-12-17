@@ -19,11 +19,16 @@ import { formatApiError, isSessionRedirectError } from "../../api/client";
 import {
   checkPackageDependencies,
   convertPackageToSource,
+  downloadPackageArchive,
+  exportPackageArchive,
+  fetchPackageElements,
   fetchPackages,
   getPackageValidationResults,
   reapplyPackageConfig,
   reapplyPackageVisibility,
   uninstallPackage,
+  uploadAndInstallPackage,
+  type PackageElements,
   type PackageInfo,
   type PkgUiResponse,
   type UninstallMessage,
@@ -74,6 +79,20 @@ type ActiveModal =
       pkg: PackageInfo;
       step: "confirm" | "converting" | "done";
       result: PkgUiResponse | null;
+      error: string | null;
+    }
+  | {
+      kind: "upload";
+      file: File | null;
+      step: "select" | "uploading" | "done";
+      result: PkgUiResponse | null;
+      error: string | null;
+    }
+  | {
+      kind: "elements";
+      pkg: PackageInfo;
+      loading: boolean;
+      result: PackageElements | null;
       error: string | null;
     };
 
@@ -151,13 +170,16 @@ export const PackagesSection: React.FC = () => {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasModalOpenRef = useRef<boolean>(false);
   const verifyRequestIdRef = useRef<number>(0);
+  const elementsRequestIdRef = useRef<number>(0);
 
   const isModalBusy =
     modal !== null &&
     ((modal.kind === "verify" && modal.loading) ||
       (modal.kind === "uninstall" &&
         (modal.step === "checking" || modal.step === "uninstalling")) ||
-      (modal.kind === "convert" && modal.step === "converting"));
+      (modal.kind === "convert" && modal.step === "converting") ||
+      (modal.kind === "upload" && modal.step === "uploading") ||
+      (modal.kind === "elements" && modal.loading));
 
   const loadPackages = useCallback(async () => {
     setLoading(true);
@@ -226,8 +248,11 @@ export const PackagesSection: React.FC = () => {
       if (e.key === "Escape") {
         if (!isModalBusy) {
           const shouldRefresh =
-            (modal.kind === "uninstall" || modal.kind === "convert") &&
-            modal.step === "done";
+            ((modal.kind === "uninstall" || modal.kind === "convert") &&
+              modal.step === "done") ||
+            (modal.kind === "upload" &&
+              modal.step === "done" &&
+              modal.result?.type === "SUCCESS");
           closeModalAndMaybeRefresh(shouldRefresh);
         }
         return;
@@ -317,6 +342,8 @@ export const PackagesSection: React.FC = () => {
     singleSelected.lockStatus !== "Locked" &&
     !busyAction;
   const canReapply = selectedPackages.length >= 1 && !busyAction;
+  const canInspectElements = singleSelected !== null && !busyAction;
+  const canExport = singleSelected !== null && !busyAction;
 
   const allVisibleSelected =
     selectableVisible.length > 0 &&
@@ -586,6 +613,170 @@ export const PackagesSection: React.FC = () => {
     }
   };
 
+  const handleOpenUpload = () => {
+    setFeedback(null);
+    setModal({
+      kind: "upload",
+      file: null,
+      step: "select",
+      result: null,
+      error: null,
+    });
+  };
+
+  const handleUploadFileChange = (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file =
+      e.target.files && e.target.files.length > 0 ? e.target.files[0] : null;
+    setModal((prev) =>
+      prev && prev.kind === "upload"
+        ? { ...prev, file, result: null, error: null }
+        : prev,
+    );
+  };
+
+  const handleConfirmUpload = async () => {
+    if (!modal || modal.kind !== "upload") {
+      return;
+    }
+    if (!modal.file) {
+      setModal((prev) =>
+        prev && prev.kind === "upload"
+          ? { ...prev, error: message(ADMIN_MSG.PKG_UPLOAD_NO_FILE) }
+          : prev,
+      );
+      return;
+    }
+    const file = modal.file;
+    if (!file.name.toLowerCase().endsWith(".ppkg")) {
+      setModal((prev) =>
+        prev && prev.kind === "upload"
+          ? { ...prev, error: message(ADMIN_MSG.PKG_UPLOAD_INVALID_EXTENSION) }
+          : prev,
+      );
+      return;
+    }
+    setModal((prev) =>
+      prev && prev.kind === "upload"
+        ? { ...prev, step: "uploading", result: null, error: null }
+        : prev,
+    );
+    try {
+      const res = await uploadAndInstallPackage(file);
+      if (!mountedRef.current) {
+        return;
+      }
+      const succeeded = res.type === "SUCCESS";
+      setModal((prev) =>
+        prev && prev.kind === "upload"
+          ? {
+              ...prev,
+              step: "done",
+              result: succeeded ? res : null,
+              error: succeeded
+                ? null
+                : formatServerReportText(res.message) ||
+                  message(ADMIN_MSG.PKG_UPLOAD_FAILED),
+            }
+          : prev,
+      );
+    } catch (err) {
+      if (isSessionRedirectError(err) || !mountedRef.current) {
+        return;
+      }
+      setModal((prev) =>
+        prev && prev.kind === "upload"
+          ? {
+              ...prev,
+              step: "done",
+              result: null,
+              error: formatApiError(err, message(ADMIN_MSG.PKG_UPLOAD_FAILED)),
+            }
+          : prev,
+      );
+    }
+  };
+
+  const handleOpenElements = async () => {
+    if (!singleSelected) {
+      return;
+    }
+    const target = singleSelected;
+    const reqId = elementsRequestIdRef.current + 1;
+    elementsRequestIdRef.current = reqId;
+    setModal({
+      kind: "elements",
+      pkg: target,
+      loading: true,
+      result: null,
+      error: null,
+    });
+    try {
+      const res = await fetchPackageElements(target.name);
+      if (!mountedRef.current || elementsRequestIdRef.current !== reqId) {
+        return;
+      }
+      setModal((prev) =>
+        prev && prev.kind === "elements" && prev.pkg.name === target.name
+          ? { ...prev, loading: false, result: res }
+          : prev,
+      );
+    } catch (err) {
+      if (
+        isSessionRedirectError(err) ||
+        !mountedRef.current ||
+        elementsRequestIdRef.current !== reqId
+      ) {
+        return;
+      }
+      setModal((prev) =>
+        prev && prev.kind === "elements" && prev.pkg.name === target.name
+          ? {
+              ...prev,
+              loading: false,
+              error: formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)),
+            }
+          : prev,
+      );
+    }
+  };
+
+  const handleExport = async () => {
+    if (!singleSelected) {
+      return;
+    }
+    const target = singleSelected;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      const downloaded = await exportPackageArchive(target.name);
+      if (!mountedRef.current) {
+        return;
+      }
+      downloadPackageArchive(downloaded.bytes, downloaded.filename);
+      setFeedback({
+        kind: "success",
+        text: formatMessage(
+          message(ADMIN_MSG.PKG_EXPORT_OK),
+          downloaded.filename,
+        ),
+      });
+    } catch (err) {
+      if (isSessionRedirectError(err) || !mountedRef.current) {
+        return;
+      }
+      setFeedback({
+        kind: "error",
+        text: formatApiError(err, message(ADMIN_MSG.PKG_EXPORT_FAILED)),
+      });
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction(false);
+      }
+    }
+  };
+
   const renderSortHeader = (key: SortKey, label: string) => {
     const indicator =
       sortKey === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
@@ -711,6 +902,33 @@ export const PackagesSection: React.FC = () => {
               )}
             </span>
           )}
+          <button
+            type="button"
+            className={styles.btn}
+            disabled={busyAction}
+            onClick={handleOpenUpload}
+            data-testid="packages-upload-btn"
+          >
+            {message(ADMIN_MSG.PKG_UPLOAD)}
+          </button>
+          <button
+            type="button"
+            className={styles.btn}
+            disabled={!canInspectElements}
+            onClick={() => void handleOpenElements()}
+            data-testid="packages-elements-btn"
+          >
+            {message(ADMIN_MSG.PKG_ELEMENTS)}
+          </button>
+          <button
+            type="button"
+            className={styles.btn}
+            disabled={!canExport}
+            onClick={() => void handleExport()}
+            data-testid="packages-export-btn"
+          >
+            {message(ADMIN_MSG.PKG_EXPORT)}
+          </button>
           <button
             type="button"
             className={styles.btn}
@@ -1209,6 +1427,193 @@ export const PackagesSection: React.FC = () => {
                   </button>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modal && modal.kind === "upload" && (
+        <div className={styles.modalBackdrop}>
+          <div
+            ref={dialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="packages-upload-title"
+            className={styles.modalDialog}
+            data-testid="packages-upload-dialog"
+          >
+            <div className={styles.modalHeader}>
+              <h3 id="packages-upload-title">
+                {message(ADMIN_MSG.PKG_UPLOAD_TITLE)}
+              </h3>
+            </div>
+            <div className={styles.modalBody}>
+              <p>{message(ADMIN_MSG.PKG_UPLOAD_DESCRIPTION)}</p>
+              {modal.step !== "done" && (
+                <>
+                  <label htmlFor="packages-upload-input">
+                    {message(ADMIN_MSG.PKG_UPLOAD_FILE_LABEL)}
+                  </label>
+                  <input
+                    id="packages-upload-input"
+                    type="file"
+                    accept=".ppkg"
+                    disabled={modal.step === "uploading"}
+                    onChange={handleUploadFileChange}
+                    data-testid="packages-upload-input"
+                  />
+                </>
+              )}
+              {modal.step === "uploading" && (
+                <p role="status">{message(ADMIN_MSG.PKG_UPLOAD_RUNNING)}</p>
+              )}
+              {modal.error && (
+                <div
+                  role="alert"
+                  className={`${styles.banner} ${styles.bannerError}`}
+                  data-testid="packages-upload-error"
+                >
+                  {modal.error}
+                </div>
+              )}
+              {modal.step === "done" && modal.result && (
+                <>
+                  <div>
+                    <span className={statusBadgeClass(modal.result.type)}>
+                      {modal.result.type}
+                    </span>
+                  </div>
+                  <pre
+                    className={styles.resultPre}
+                    data-testid="packages-upload-result"
+                  >
+                    {formatServerReportText(modal.result.message) ||
+                      message(ADMIN_MSG.PKG_UPLOAD_DONE)}
+                  </pre>
+                </>
+              )}
+            </div>
+            <div className={styles.modalFooter}>
+              {modal.step === "done" ? (
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnPrimary}`}
+                  onClick={() =>
+                    closeModalAndMaybeRefresh(modal.result?.type === "SUCCESS")
+                  }
+                  data-testid="packages-upload-close"
+                >
+                  {message(ADMIN_MSG.PKG_CLOSE)}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    disabled={modal.step === "uploading"}
+                    onClick={() => closeModalAndMaybeRefresh(false)}
+                    data-testid="packages-upload-cancel"
+                  >
+                    {message(ADMIN_MSG.CANCEL)}
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.btnPrimary}`}
+                    disabled={modal.step === "uploading"}
+                    onClick={() => void handleConfirmUpload()}
+                    data-testid="packages-upload-submit"
+                  >
+                    {message(ADMIN_MSG.PKG_UPLOAD_SUBMIT)}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modal && modal.kind === "elements" && (
+        <div className={styles.modalBackdrop}>
+          <div
+            ref={dialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="packages-elements-title"
+            className={styles.modalDialog}
+            data-testid="packages-elements-dialog"
+          >
+            <div className={styles.modalHeader}>
+              <h3 id="packages-elements-title">
+                {formatMessage(
+                  message(ADMIN_MSG.PKG_ELEMENTS_TITLE),
+                  modal.pkg.name,
+                )}
+              </h3>
+            </div>
+            <div className={styles.modalBody}>
+              {modal.loading && (
+                <p role="status">{message(ADMIN_MSG.PKG_ELEMENTS_LOADING)}</p>
+              )}
+              {modal.error && (
+                <div
+                  role="alert"
+                  className={`${styles.banner} ${styles.bannerError}`}
+                >
+                  {modal.error}
+                </div>
+              )}
+              {!modal.loading && modal.result && (
+                <div className={styles.tableWrap}>
+                  {modal.result.elements.length === 0 ? (
+                    <p data-testid="packages-elements-empty">
+                      {message(ADMIN_MSG.PKG_ELEMENTS_EMPTY)}
+                    </p>
+                  ) : (
+                    <table
+                      className={styles.table}
+                      data-testid="packages-elements-table"
+                    >
+                      <thead>
+                        <tr>
+                          <th scope="col">
+                            {message(ADMIN_MSG.PKG_ELEMENTS_COL_TYPE)}
+                          </th>
+                          <th scope="col">
+                            {message(ADMIN_MSG.PKG_ELEMENTS_COL_GUID)}
+                          </th>
+                          <th scope="col">
+                            {message(ADMIN_MSG.PKG_ELEMENTS_COL_VERSION)}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {modal.result.elements.map((element, idx) => (
+                          <tr
+                            key={`${element.objectGuid}-${element.objectType}-${idx}`}
+                            data-testid={`package-element-row-${idx}`}
+                          >
+                            <td>{element.typeName || "—"}</td>
+                            <td>{element.objectGuid || "—"}</td>
+                            <td>{element.version}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className={styles.modalFooter}>
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnPrimary}`}
+                onClick={() => closeModalAndMaybeRefresh(false)}
+                data-testid="packages-elements-close"
+              >
+                {message(ADMIN_MSG.PKG_CLOSE)}
+              </button>
             </div>
           </div>
         </div>

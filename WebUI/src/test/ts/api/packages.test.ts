@@ -19,12 +19,17 @@ import * as client from "../../../main/ts/api/client";
 import {
   checkPackageDependencies,
   convertPackageToSource,
+  exportPackageArchive,
   fetchCommunityPackages,
   fetchPackageCommunities,
+  fetchPackageElements,
   fetchPackages,
   getPackageValidationResults,
+  packageExportFilename,
   parseCommunityPackagesPayload,
   parsePackageCommunitiesPayload,
+  parsePackageElementsPayload,
+  parsePackageExportFilename,
   parsePackagesPayload,
   parsePkgUiResponse,
   parseUninstallMessages,
@@ -33,11 +38,14 @@ import {
   uninstallPackage,
   updateCommunityPackages,
   updatePackageCommunities,
+  uploadAndInstallPackage,
 } from "../../../main/ts/api/packages";
 
 vi.mock("../../../main/ts/api/client", () => ({
   get: vi.fn(),
+  getBinary: vi.fn(),
   postForm: vi.fn(),
+  postMultipart: vi.fn(),
 }));
 
 describe("api/packages", () => {
@@ -195,5 +203,103 @@ describe("api/packages", () => {
     expect(client.postForm).toHaveBeenCalledWith(
       "/services/pkgmgt/updateCommunityPackages.json?communityName=Site%20A&selectedPkgs=pkg1",
     );
+  });
+
+
+  it("parses packageElements payloads across wrapped and direct shapes", () => {
+    const sample = {
+      objectType: 4,
+      typeName: "Template",
+      objectGuid: "1-4-42",
+      version: 3,
+    };
+    expect(
+      parsePackageElementsPayload({
+        PackageElements: { packageName: "perc.Test", element: [sample] },
+      }),
+    ).toEqual({ packageName: "perc.Test", elements: [sample] });
+    expect(
+      parsePackageElementsPayload({
+        packageElements: { packageName: "p", elements: { ...sample, version: "7" } },
+      }),
+    ).toEqual({
+      packageName: "p",
+      elements: [{ ...sample, version: 7 }],
+    });
+    expect(parsePackageElementsPayload([sample]).elements).toEqual([sample]);
+    expect(parsePackageElementsPayload(null)).toEqual({
+      packageName: "",
+      elements: [],
+    });
+  });
+
+  it("fetches package elements with encoded query params", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      PackageElements: { packageName: "my pkg", element: [] },
+    });
+    const result = await fetchPackageElements("my pkg");
+    expect(client.get).toHaveBeenCalledWith(
+      "/services/pkgmgt/packageElements.json?packageName=my%20pkg",
+    );
+    expect(result.packageName).toBe("my pkg");
+  });
+
+  it("uploads and installs a .ppkg archive via multipart", async () => {
+    const file = new File([new Uint8Array([0x50, 0x4b, 3, 4])], "perc.Test.ppkg", {
+      type: "application/octet-stream",
+    });
+    vi.mocked(client.postMultipart).mockResolvedValue({
+      Response: { type: "SUCCESS", message: "Installed package perc.Test." },
+    });
+    const res = await uploadAndInstallPackage(file);
+    expect(res).toEqual({
+      type: "SUCCESS",
+      message: "Installed package perc.Test.",
+    });
+    expect(client.postMultipart).toHaveBeenCalledTimes(1);
+    const [url, form] = vi.mocked(client.postMultipart).mock.calls[0];
+    expect(url).toBe("/services/pkgmgt/installPackage.json");
+    expect(form).toBeInstanceOf(FormData);
+    expect((form as FormData).get("file")).toBeTruthy();
+  });
+
+  it("rejects non-.ppkg uploads client-side and surfaces server validation errors", async () => {
+    const bad = new File(["x"], "notes.txt", { type: "text/plain" });
+    await expect(uploadAndInstallPackage(bad)).rejects.toThrow("Only .ppkg");
+    expect(client.postMultipart).not.toHaveBeenCalled();
+
+    const good = new File([new Uint8Array([0x50, 0x4b])], "evil.ppkg");
+    vi.mocked(client.postMultipart).mockRejectedValue({
+      status: 400,
+      statusText: "Bad Request",
+      body: { Response: { type: "FAILURE", message: "Only .ppkg package files" } },
+    });
+    await expect(uploadAndInstallPackage(good)).rejects.toThrow(
+      "Only .ppkg package files",
+    );
+  });
+
+  it("exports a package archive and parses content-disposition filename", async () => {
+    const bytes = new Uint8Array([0x50, 0x4b, 3, 4]);
+    vi.mocked(client.getBinary).mockResolvedValue({
+      bytes,
+      contentType: "application/octet-stream",
+      contentDisposition: 'attachment; filename="perc.Test.ppkg"',
+      status: 200,
+    });
+    const result = await exportPackageArchive("perc.Test");
+    expect(client.getBinary).toHaveBeenCalledWith(
+      "/services/pkgmgt/exportPackage?packageName=perc.Test",
+    );
+    expect(result).toEqual({
+      bytes,
+      filename: "perc.Test.ppkg",
+      contentType: "application/octet-stream",
+    });
+    expect(parsePackageExportFilename("attachment; filename*=UTF-8''my%20pkg.ppkg")).toBe(
+      "my pkg.ppkg",
+    );
+    expect(packageExportFilename("a/b:c")).toBe("a_b_c.ppkg");
+    expect(packageExportFilename("already.ppkg")).toBe("already.ppkg");
   });
 });

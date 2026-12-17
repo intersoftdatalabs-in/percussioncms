@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { get, postForm } from "./client";
+import { get, getBinary, postForm, postMultipart } from "./client";
 import { asJsonRecord } from "./jsonList";
 import { PATHS } from "./paths";
 
@@ -223,6 +223,211 @@ export async function convertPackageToSource(
   const url = `${PATHS.PKGMGT_CONVERT_TO_SOURCE}?packageName=${encodeURIComponent(packageName)}`;
   const payload = await postForm<unknown>(url);
   return parsePkgUiResponse(payload);
+}
+
+export interface PackageElement {
+  objectType: number;
+  typeName: string;
+  objectGuid: string;
+  version: number;
+}
+
+export interface PackageElements {
+  packageName: string;
+  elements: PackageElement[];
+}
+
+function asNumber(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  const parsed = Number(asString(value));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function normalizePackageElement(
+  rec: Record<string, unknown>,
+): PackageElement {
+  return {
+    objectType: asNumber(rec.objectType ?? rec.type),
+    typeName: asString(rec.typeName ?? rec.objectTypeName ?? rec.type),
+    objectGuid: asString(rec.objectGuid ?? rec.guid ?? rec.objectId ?? rec.id),
+    version: asNumber(rec.version),
+  };
+}
+
+/**
+ * Parses {@code GET /services/pkgmgt/packageElements.json} across wrapped and
+ * direct JSON shapes (PackageElements root or array).
+ */
+export function parsePackageElementsPayload(payload: unknown): PackageElements {
+  if (Array.isArray(payload)) {
+    return {
+      packageName: "",
+      elements: toRecordArray(payload).map(normalizePackageElement),
+    };
+  }
+  const root = asJsonRecord(payload);
+  if (!root) {
+    return { packageName: "", elements: [] };
+  }
+  const wrapped = asJsonRecord(root.PackageElements ?? root.packageElements);
+  const inner = wrapped ?? root;
+  const packageName = asString(inner.packageName ?? inner.name);
+  const rawList =
+    inner.element ?? inner.elements ?? inner.Element ?? inner.ElementList;
+  return {
+    packageName,
+    elements: toRecordArray(rawList).map(normalizePackageElement),
+  };
+}
+
+export async function fetchPackageElements(
+  packageName: string,
+): Promise<PackageElements> {
+  const url = `${PATHS.PKGMGT_PACKAGE_ELEMENTS}?packageName=${encodeURIComponent(packageName)}`;
+  const payload = await get<unknown>(url);
+  return parsePackageElementsPayload(payload);
+}
+
+function isStatusError(err: unknown): err is { status: number; body: unknown } {
+  return (
+    !!err &&
+    typeof err === "object" &&
+    typeof (err as { status?: unknown }).status === "number"
+  );
+}
+
+/**
+ * Uploads and installs a {@code .ppkg} archive (#8398). Client-side extension
+ * check mirrors the server fail-closed validator; server 4xx/5xx messages are
+ * surfaced verbatim through an Error.
+ */
+export async function uploadAndInstallPackage(
+  file: File,
+): Promise<PkgUiResponse> {
+  if (!file || !file.name) {
+    throw new Error("A .ppkg package file is required.");
+  }
+  if (!file.name.toLowerCase().endsWith(".ppkg")) {
+    throw new Error("Only .ppkg package files can be uploaded.");
+  }
+  const form = new FormData();
+  form.append("file", file, file.name);
+  try {
+    const payload = await postMultipart<unknown>(
+      PATHS.PKGMGT_INSTALL_PACKAGE,
+      form,
+    );
+    return parsePkgUiResponse(payload);
+  } catch (err) {
+    if (isStatusError(err)) {
+      const parsed = parsePkgUiResponse(err.body);
+      if (parsed.message) {
+        throw new Error(parsed.message);
+      }
+      if (typeof err.body === "string" && err.body.trim()) {
+        throw new Error(err.body.trim());
+      }
+    }
+    throw err;
+  }
+}
+
+const UNSAFE_FILENAME_CHARS = /[\u0000-\u001f\u007f"\\/:*?<>|]/g;
+
+function sanitizePackageBasename(packageName: string): string {
+  const raw = packageName == null ? "" : String(packageName).trim();
+  let base = raw.replace(UNSAFE_FILENAME_CHARS, "_").trim();
+  if (!base || base === "." || base === "..") {
+    base = "package";
+  }
+  return base;
+}
+
+/**
+ * Safe {@code .ppkg} download basename for a package name (mirrors the server
+ * {@code PSPackageExport.exportFilename}).
+ */
+export function packageExportFilename(packageName: string): string {
+  const base = sanitizePackageBasename(packageName);
+  return base.toLowerCase().endsWith(".ppkg") ? base : `${base}.ppkg`;
+}
+
+/** Filename from {@code Content-Disposition}, preferring RFC 5987 filename*. */
+export function parsePackageExportFilename(header: string): string {
+  const raw = header == null ? "" : String(header);
+  if (!raw.trim()) {
+    return "";
+  }
+  const star = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(raw);
+  if (star) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"+|"+$/g, ""));
+    } catch {
+      return star[1].trim().replace(/^"+|"+$/g, "");
+    }
+  }
+  const quoted = /filename\s*=\s*"([^"]+)"/i.exec(raw);
+  if (quoted) {
+    return quoted[1];
+  }
+  const unquoted = /filename\s*=\s*([^;]+)/i.exec(raw);
+  return unquoted ? unquoted[1].trim() : "";
+}
+
+export interface PackageExportDownload {
+  bytes: Uint8Array<ArrayBuffer>;
+  filename: string;
+  contentType: string;
+}
+
+export async function exportPackageArchive(
+  packageName: string,
+): Promise<PackageExportDownload> {
+  const url = `${PATHS.PKGMGT_EXPORT_PACKAGE}?packageName=${encodeURIComponent(packageName)}`;
+  const downloaded = await getBinary(url);
+  const fromHeader = parsePackageExportFilename(downloaded.contentDisposition);
+  return {
+    bytes: downloaded.bytes,
+    filename: fromHeader || packageExportFilename(packageName),
+    contentType: downloaded.contentType || "application/octet-stream",
+  };
+}
+
+/** Trigger a browser download of an exported {@code .ppkg} archive. */
+export function downloadPackageArchive(
+  bytes: Uint8Array<ArrayBuffer>,
+  filename: string,
+): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const name = packageExportFilename(filename || "package");
+  let url = "";
+  let objectUrl: string | null = null;
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    const blob = new Blob([bytes], { type: "application/octet-stream" });
+    objectUrl = URL.createObjectURL(blob);
+    url = objectUrl;
+  }
+  if (!url) {
+    return;
+  }
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.rel = "noopener";
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  if (objectUrl && typeof URL.revokeObjectURL === "function") {
+    const toRevoke = objectUrl;
+    globalThis.setTimeout(() => {
+      URL.revokeObjectURL(toRevoke);
+    }, 1000);
+  }
 }
 
 export interface PackageCommunityAssociation {

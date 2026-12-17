@@ -9,7 +9,7 @@ tags: [admin, packages, operations]
 
 # Package Manager
 
-Administrators can inspect and manage installed CMS packages in the React Admin UI under **Admin → Packages** (`/cm/app/admin/packages`). Access to **Admin → Packages** requires the **Admin** role.
+Administrators can inspect, upload, export, and manage installed CMS packages in the React Admin UI under **Admin → Packages** (`/cm/app/admin/packages`). Access to **Admin → Packages** requires the **Admin** role.
 
 ## Packages Table
 
@@ -29,11 +29,35 @@ Select one or more packages using the row checkboxes to enable toolbar actions:
 
 | Action | Selection | Guards & Behavior |
 |---|---|---|
+| **Upload & Install .ppkg** | None | Opens the upload dialog and installs the selected `.ppkg` archive. Non-`.ppkg` files, path-bearing names, empty or non-archive payloads, and files over 100 MB fail closed with a clear validation error. On success the package list refreshes. |
+| **View Elements** | Single package | Opens the Package Elements dialog listing the installed package's recorded design-object elements (`Element Type`, `Object GUID`, `Version`). |
+| **Export .ppkg** | Single package | Exports the installed package as a downloadable `.ppkg` archive through the server export job. The browser download uses a `Content-Disposition` filename ending in `.ppkg`. |
 | **Verify** | Single package | Runs package validation and displays the server validation report in a modal dialog. |
 | **Reapply Configuration** | One or more | Reapplies package configuration settings for all selected packages. |
 | **Reapply Visibility** | One or more | Reapplies community visibility settings for all selected packages. |
 | **Convert to Source** | Single package | Disabled for `Locked` packages. Prompts for confirmation and converts the deployed package back to a source package. |
 | **Uninstall** | Single package | Disabled for `System` packages. Checks package dependencies first; if dependent objects exist, displays dependency warnings before confirming removal. |
+
+## Upload & Install a `.ppkg` Package
+
+1. In **Admin → Packages**, select **Upload & Install .ppkg**.
+2. Choose a `.ppkg` archive file from the file picker (`.ppkg` extension only).
+3. Select **Upload & Install**. While the server installs the package the dialog shows a progress status.
+4. Review the result message. On validation or install failure the dialog remains open with the server's error message so you can correct the file and retry.
+
+The server validates the uploaded file name and content fail-closed before running the installer:
+- only `.ppkg` files are accepted, with no `/`, `\\`, `:` or `..` path segments;
+- the payload must be a non-empty ZIP-compatible package archive no larger than 100 MB;
+- installation requires the **Admin** server access level;
+- temporary upload files are removed after the install attempt.
+
+## Inspect Package Elements
+
+Select one installed package in the **Packages** table and select **View Elements**. The **Package Elements** dialog lists the design-object elements recorded for that package by type, object GUID, and version. Packages with no recorded elements show an empty-state message.
+
+## Export a Package as `.ppkg`
+
+Select one installed package and select **Export .ppkg**. The server builds an export archive with the deployment export job and streams it back as an `application/octet-stream` attachment; the browser downloads it as `<package-name>.ppkg`. A success banner reports the exported filename, and export failures appear as an error banner.
 
 ## Package Visibility
 

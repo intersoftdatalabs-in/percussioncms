@@ -1,0 +1,169 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.percussion.i18n;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+/**
+ * Parity guard between Admin Package Manager TypeScript message keys ({@code
+ * WebUI/src/main/ts/admin/messages.ts}, {@code perc.ui.admin.packages@...}) and {@code CmsUi.tmx}
+ * (#8398).
+ *
+ * <p>Asserts every {@code perc.ui.admin.packages@} key defined in {@code messages.ts} is cataloged
+ * in {@code CmsUi.tmx} exactly once with a matching {@code en-us} source segment.
+ */
+public class PSAdminPackagesMessagesTmxParityTest {
+
+  private static final String PREFIX = "perc.ui.admin.packages@";
+  private static final Pattern KEY_PATTERN = Pattern.compile("\"(perc\\.ui\\.admin\\.packages@[^\"]+)\"");
+
+  @Test
+  public void allAdminPackagesKeys_areCatalogedInCmsUiTmx() throws Exception {
+    Path messagesTs = resolveMessagesTs();
+    assertNotNull(messagesTs, "WebUI/src/main/ts/admin/messages.ts not found");
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+
+    Set<String> tsKeys = new LinkedHashSet<>();
+    Matcher matcher = KEY_PATTERN.matcher(Files.readString(messagesTs, StandardCharsets.UTF_8));
+    while (matcher.find()) {
+      tsKeys.add(matcher.group(1));
+    }
+    assertFalse(tsKeys.isEmpty(), "Expected perc.ui.admin.packages@ keys in admin/messages.ts");
+
+    Map<String, List<String>> enSegsByTuid = new LinkedHashMap<>();
+    Document doc = parse(cmsUi);
+    NodeList tus = doc.getElementsByTagName("tu");
+    for (int i = 0; i < tus.getLength(); i++) {
+      Element tu = (Element) tus.item(i);
+      String tuid = tu.getAttribute("tuid");
+      if (!tuid.startsWith(PREFIX)) {
+        continue;
+      }
+      List<String> enSegs = enSegsByTuid.computeIfAbsent(tuid, k -> new ArrayList<>());
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        if (!"en-us".equalsIgnoreCase(tuv.getAttribute("xml:lang").toLowerCase(Locale.ROOT))) {
+          continue;
+        }
+        NodeList segs = tuv.getElementsByTagName("seg");
+        if (segs.getLength() > 0) {
+          enSegs.add(segs.item(0).getTextContent());
+        }
+      }
+    }
+
+    List<String> missing = new ArrayList<>();
+    List<String> mismatched = new ArrayList<>();
+    for (String tuid : tsKeys) {
+      String expectedEn = tuid.substring(PREFIX.length());
+      List<String> enSegs = enSegsByTuid.get(tuid);
+      if (enSegs == null || enSegs.isEmpty()) {
+        missing.add(tuid);
+        continue;
+      }
+      if (enSegs.size() != 1 || !expectedEn.equals(enSegs.get(0))) {
+        mismatched.add(tuid + " -> " + enSegs);
+      }
+    }
+    assertTrue(missing.isEmpty(), "CmsUi.tmx missing perc.ui.admin.packages@ keys: " + missing);
+    assertTrue(
+        mismatched.isEmpty(), "CmsUi.tmx en-us segments differ from messages.ts: " + mismatched);
+  }
+
+  private static Document parse(Path tmx) throws Exception {
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+    factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+    return factory.newDocumentBuilder().parse(tmx.toFile());
+  }
+
+  private static Path resolveMessagesTs() throws URISyntaxException {
+    URL url = PSAdminPackagesMessagesTmxParityTest.class.getResource("/i18n/CmsUi.tmx");
+    if (url != null && "file".equalsIgnoreCase(url.getProtocol())) {
+      Path tmx = Paths.get(url.toURI());
+      Path root = tmx;
+      for (int i = 0; i < 4 && root != null; i++) {
+        root = root.getParent();
+      }
+      if (root != null) {
+        Path candidate = root.resolve("WebUI").resolve("src").resolve("main").resolve("ts")
+            .resolve("admin").resolve("messages.ts");
+        if (Files.isRegularFile(candidate)) {
+          return candidate;
+        }
+      }
+    }
+    Path[] candidates =
+        new Path[] {
+          Paths.get("..", "..", "WebUI", "src", "main", "ts", "admin", "messages.ts"),
+          Paths.get("WebUI", "src", "main", "ts", "admin", "messages.ts"),
+        };
+    for (Path candidate : candidates) {
+      Path abs = candidate.toAbsolutePath().normalize();
+      if (Files.isRegularFile(abs)) {
+        return abs;
+      }
+    }
+    return null;
+  }
+
+  private static Path resolveCmsUiTmx() throws URISyntaxException {
+    URL url = PSAdminPackagesMessagesTmxParityTest.class.getResource("/i18n/CmsUi.tmx");
+    if (url != null && "file".equalsIgnoreCase(url.getProtocol())) {
+      Path p = Paths.get(url.toURI());
+      if (Files.isRegularFile(p)) {
+        return p;
+      }
+    }
+    Path[] candidates =
+        new Path[] {
+          Paths.get("src", "main", "resources", "i18n", "CmsUi.tmx"),
+          Paths.get("modules", "perc-i18n", "src", "main", "resources", "i18n", "CmsUi.tmx"),
+        };
+    for (Path candidate : candidates) {
+      Path abs = candidate.toAbsolutePath().normalize();
+      if (Files.isRegularFile(abs)) {
+        return abs;
+      }
+    }
+    return null;
+  }
+}

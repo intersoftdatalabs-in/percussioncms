@@ -462,6 +462,25 @@ export async function postForm<T>(
 }
 
 /**
+ * POST a {@link FormData} multipart body. The browser owns the
+ * {@code Content-Type} boundary header, so it is never set here; CSRF and
+ * Accept headers still flow through {@link buildHeaders}.
+ */
+export async function postMultipart<T>(
+  url: string,
+  form: FormData,
+  headers?: HeadersInit,
+): Promise<T> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: buildHeaders(headers, false),
+    credentials: "same-origin",
+    body: form,
+  });
+  return handleResponse<T>(response);
+}
+
+/**
  * GET raw bytes (pipeline binary retrieve, similar octet-stream downloads).
  * Does not JSON-parse the body. Failures still use {@link ApiError}.
  */

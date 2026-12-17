@@ -239,7 +239,7 @@ export const ADMIN_MSG = {
   TAB_PACKAGES: "perc.ui.admin@Packages",
   PKG_TITLE: "perc.ui.admin.packages@Package Manager",
   PKG_DESCRIPTION:
-    "perc.ui.admin.packages@Inspect installed CMS packages, verify integrity, reapply configuration or community visibility, convert unlocked packages to source, or uninstall user packages.",
+    "perc.ui.admin.packages@Inspect installed CMS packages, upload and install .ppkg archives, view package elements, export packages, verify integrity, reapply configuration or community visibility, convert unlocked packages to source, or uninstall user packages.",
   PKG_FILTER_LABEL: "perc.ui.admin.packages@Filter packages",
   PKG_FILTER_PLACEHOLDER:
     "perc.ui.admin.packages@Filter by name, publisher, or description...",
@@ -337,4 +337,38 @@ export const ADMIN_MSG = {
   PKG_VIS_RESET: "perc.ui.admin.packages@Discard Changes",
   PKG_VIS_SAVE_OK:
     "perc.ui.admin.packages@Visibility associations saved successfully.",
+  PKG_UPLOAD: "perc.ui.admin.packages@Upload & Install .ppkg",
+  PKG_UPLOAD_TITLE:
+    "perc.ui.admin.packages@Upload & Install .ppkg Package",
+  PKG_UPLOAD_DESCRIPTION:
+    "perc.ui.admin.packages@Select a .ppkg package archive to upload and install on the server.",
+  PKG_UPLOAD_FILE_LABEL:
+    "perc.ui.admin.packages@Package file (.ppkg)",
+  PKG_UPLOAD_NO_FILE:
+    "perc.ui.admin.packages@Choose a .ppkg file to upload.",
+  PKG_UPLOAD_INVALID_EXTENSION:
+    "perc.ui.admin.packages@Only .ppkg package files can be uploaded.",
+  PKG_UPLOAD_SUBMIT: "perc.ui.admin.packages@Upload & Install",
+  PKG_UPLOAD_RUNNING:
+    "perc.ui.admin.packages@Uploading and installing package...",
+  PKG_UPLOAD_DONE:
+    "perc.ui.admin.packages@Package uploaded and installed successfully.",
+  PKG_UPLOAD_FAILED:
+    "perc.ui.admin.packages@Package upload or install failed.",
+  PKG_ELEMENTS: "perc.ui.admin.packages@View Elements",
+  PKG_ELEMENTS_TITLE:
+    "perc.ui.admin.packages@Package Elements: {0}",
+  PKG_ELEMENTS_LOADING:
+    "perc.ui.admin.packages@Loading package elements...",
+  PKG_ELEMENTS_EMPTY:
+    "perc.ui.admin.packages@This package has no recorded elements.",
+  PKG_ELEMENTS_COL_TYPE: "perc.ui.admin.packages@Element Type",
+  PKG_ELEMENTS_COL_GUID: "perc.ui.admin.packages@Object GUID",
+  PKG_ELEMENTS_COL_VERSION: "perc.ui.admin.packages@Version",
+  PKG_EXPORT: "perc.ui.admin.packages@Export .ppkg",
+  PKG_EXPORT_RUNNING:
+    "perc.ui.admin.packages@Exporting package...",
+  PKG_EXPORT_OK: "perc.ui.admin.packages@Package exported as {0}.",
+  PKG_EXPORT_FAILED:
+    "perc.ui.admin.packages@Package export failed.",
 } as const;
