@@ -10,6 +10,8 @@ import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as pipelinesApi from "../../../main/ts/api/developer/pipelinesApi";
 import { downloadXmlFile } from "../../../main/ts/api/developer/contentTypeImportExport";
 import { listExtensions } from "../../../main/ts/api/developer/extensionsApi";
+import * as databaseExplorerApi from "../../../main/ts/api/developer/databaseExplorerApi";
+import * as applicationFilesApi from "../../../main/ts/api/developer/applicationFilesApi";
 import {
   downloadBundleFile,
   exportPipelineApplication,
@@ -41,6 +43,16 @@ vi.mock("../../../main/ts/api/developer/pipelineImportExport", () => ({
   exportPipelineBundle: vi.fn(),
   downloadBundleFile: vi.fn(),
 }));
+vi.mock("../../../main/ts/api/developer/databaseExplorerApi", async (importOriginal) => ({
+  ...((await importOriginal()) as Record<string, unknown>),
+  listDatabaseExplorerDatasources: vi.fn().mockResolvedValue([]),
+  listDatabaseExplorerTables: vi.fn().mockResolvedValue([]),
+  listDatabaseExplorerColumns: vi.fn().mockResolvedValue([]),
+}));
+vi.mock("../../../main/ts/api/developer/applicationFilesApi", async (importOriginal) => ({
+  ...((await importOriginal()) as Record<string, unknown>),
+  listApplicationFiles: vi.fn().mockResolvedValue([]),
+}));
 
 vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) => ({
   ...((await importOriginal()) as Record<string, unknown>),
@@ -69,6 +81,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   putHooks: vi.fn(),
   putFilterGroup: vi.fn(),
   putMapper: vi.fn(),
+  guessPipelineMapper: vi.fn(),
   putUpdater: vi.fn(),
   putTransactionMode: vi.fn(),
   putBinaryResource: vi.fn(),
@@ -81,6 +94,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   getCacheConfig: vi.fn().mockResolvedValue({ present: false, enabled: false, additionalKeys: [], dependencies: [] }),
   putCacheConfig: vi.fn(),
   createPipelineResource: vi.fn(),
+  createPipelineResourceFromTable: vi.fn(),
   updatePipelineResource: vi.fn(),
   deletePipelineResource: vi.fn(),
   getLastTrace: vi.fn(),
@@ -117,7 +131,18 @@ const putHooks = pipelinesApi.putHooks as ReturnType<typeof vi.fn>;
 const listExtensionsMock = listExtensions as ReturnType<typeof vi.fn>;
 const putFilterGroup = pipelinesApi.putFilterGroup as ReturnType<typeof vi.fn>;
 const putMapper = pipelinesApi.putMapper as ReturnType<typeof vi.fn>;
+const guessPipelineMapper = pipelinesApi.guessPipelineMapper as ReturnType<typeof vi.fn>;
 const putUpdater = pipelinesApi.putUpdater as ReturnType<typeof vi.fn>;
+const createPipelineResourceFromTable = pipelinesApi.createPipelineResourceFromTable as ReturnType<
+  typeof vi.fn
+>;
+const listDatabaseExplorerDatasources =
+  databaseExplorerApi.listDatabaseExplorerDatasources as ReturnType<typeof vi.fn>;
+const listDatabaseExplorerTables =
+  databaseExplorerApi.listDatabaseExplorerTables as ReturnType<typeof vi.fn>;
+const listDatabaseExplorerColumns =
+  databaseExplorerApi.listDatabaseExplorerColumns as ReturnType<typeof vi.fn>;
+const listApplicationFiles = applicationFilesApi.listApplicationFiles as ReturnType<typeof vi.fn>;
 const putTransactionMode = pipelinesApi.putTransactionMode as ReturnType<typeof vi.fn>;
 const putBinaryResource = pipelinesApi.putBinaryResource as ReturnType<typeof vi.fn>;
 const retrieveBinaryResource = pipelinesApi.retrieveBinaryResource as ReturnType<
@@ -222,6 +247,16 @@ describe("PipelineDetailPanel", () => {
     listExtensionsMock.mockResolvedValue([]);
     putFilterGroup.mockReset();
     putMapper.mockReset();
+    guessPipelineMapper.mockReset();
+    createPipelineResourceFromTable.mockReset();
+    listDatabaseExplorerDatasources.mockReset();
+    listDatabaseExplorerDatasources.mockResolvedValue([]);
+    listDatabaseExplorerTables.mockReset();
+    listDatabaseExplorerTables.mockResolvedValue([]);
+    listDatabaseExplorerColumns.mockReset();
+    listDatabaseExplorerColumns.mockResolvedValue([]);
+    listApplicationFiles.mockReset();
+    listApplicationFiles.mockResolvedValue([]);
     putUpdater.mockReset();
     putTransactionMode.mockReset();
     putBinaryResource.mockReset();
@@ -4290,5 +4325,181 @@ describe("PipelineDetailPanel", () => {
     });
     expect(resourceInput).not.toBeDisabled();
     expect(resourceInput).toHaveValue("contenteditor");
+  });
+
+  it("loads live catalog pickers, guesses mappings, and creates from a DB table (#8352)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr
+      .mockResolvedValueOnce({ irVersion: "1.0", source: "NATIVE", resources: [] })
+      .mockResolvedValue({
+        irVersion: "1.0",
+        source: "NATIVE",
+        resources: [
+          {
+            name: "ordersFromTable",
+            kind: "QUERY",
+            stages: {
+              backendTank: {
+                adapterType: "SQL",
+                datasourceId: "cms",
+                tables: [{ alias: "o", table: "ORDERS" }],
+                joins: [],
+              },
+              mapper: {
+                allowEmptyDocReturn: false,
+                mappings: [
+                  { documentField: "id", backend: "o.ID", backendKind: "COLUMN" },
+                ],
+              },
+            },
+          },
+        ],
+      });
+    listDatabaseExplorerDatasources.mockResolvedValue([
+      { id: "cms", displayName: "CMS repository", repository: true, available: true },
+    ]);
+    listDatabaseExplorerTables.mockResolvedValue([
+      { name: "ORDERS", type: "TABLE", schema: "PUBLIC" },
+    ]);
+    listDatabaseExplorerColumns.mockResolvedValue([
+      { name: "ID", typeName: "INTEGER", nullable: false, primaryKey: true },
+      { name: "ORDER_ID", typeName: "INTEGER", nullable: false, primaryKey: false },
+    ]);
+    listApplicationFiles.mockResolvedValue([
+      { path: "schemas/orders.json", name: "orders.json", directory: false },
+    ]);
+    guessPipelineMapper.mockResolvedValue({
+      mappings: [
+        { documentField: "id", backend: "o.ID", backendKind: "COLUMN" },
+        { documentField: "orderId", backend: "o.ORDER_ID", backendKind: "COLUMN" },
+      ],
+      allowEmptyDocReturn: false,
+    });
+    createPipelineResourceFromTable.mockResolvedValue({
+      name: "ordersFromTable",
+      kind: "QUERY",
+    });
+
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    await waitFor(() => {
+      expect(listDatabaseExplorerDatasources).toHaveBeenCalled();
+      expect(listApplicationFiles).toHaveBeenCalledWith("sys_cmpDocuments");
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-io"));
+
+    // Datasource picker comes from the live Database Explorer catalog.
+    const dsPick = screen.getByTestId(
+      "developer-pipe-datasource-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(dsPick.options).map((o) => o.value)).toContain("cms");
+    });
+    fireEvent.change(dsPick, { target: { value: "cms" } });
+    expect(screen.getByTestId("developer-pipe-datasource-id")).toHaveValue("cms");
+
+    // Schema picker lists application files as local file URLs.
+    const schemaPick = screen.getByTestId(
+      "developer-pipe-page-tank-schema-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(schemaPick.options).map((o) => o.value)).toContain(
+        "file:///schemas/orders.json",
+      );
+    });
+
+    // SQL tank table + column pickers populate from the live catalog.
+    const tablePick = screen.getByTestId(
+      "developer-pipe-sql-table-pick-0",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(tablePick.options).map((o) => o.value)).toContain("ORDERS");
+    });
+    fireEvent.change(tablePick, { target: { value: "ORDERS" } });
+    expect(screen.getByTestId("developer-pipe-sql-table-name-0")).toHaveValue("ORDERS");
+    fireEvent.click(screen.getByTestId("developer-pipe-sql-join-add"));
+    const joinPick = screen.getByTestId(
+      "developer-pipe-sql-join-left-pick-0",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(listDatabaseExplorerColumns).toHaveBeenCalledWith(
+        "cms",
+        "ORDERS",
+        "PUBLIC",
+      );
+      expect(Array.from(joinPick.options).map((o) => o.value)).toContain("ORDERS.ID");
+    });
+
+    // Guess mappings previews rows into the editor and posts candidate doc fields.
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-processing"));
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-guess-fields"), {
+      target: { value: "id, orderId" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-mapper-guess"));
+    await waitFor(() => {
+      expect(guessPipelineMapper).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        documentFields: ["id", "orderId"],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-mapper-backend-0")).toHaveValue("o.ID");
+      expect(screen.getByTestId("developer-pipe-mapper-backend-1")).toHaveValue("o.ORDER_ID");
+      expect(screen.getByTestId("developer-pipe-mapper-notice").textContent).toContain("2");
+    });
+
+    // Updater key picker appends catalog columns and shows primary-key hints.
+    const keyPick = screen.getByTestId(
+      "developer-pipe-updater-key-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(keyPick.options).map((o) => o.value)).toContain("ORDERS.ID");
+    });
+    fireEvent.change(keyPick, { target: { value: "ORDERS.ID" } });
+    expect(screen.getByTestId("developer-pipe-updater-key-columns")).toHaveValue("ORDERS.ID");
+    expect(
+      screen.getByTestId("developer-pipe-updater-key-catalog-hint").textContent,
+    ).toContain("ID");
+
+    // Create-from-table flow (overview resource CRUD).
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-overview"));
+    const fromDs = screen.getByTestId(
+      "developer-pipe-from-table-ds-pick",
+    ) as HTMLSelectElement;
+    fireEvent.change(fromDs, { target: { value: "cms" } });
+    const fromTable = screen.getByTestId(
+      "developer-pipe-from-table-table-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(fromTable.options).map((o) => o.value)).toContain("ORDERS");
+    });
+    fireEvent.change(fromTable, { target: { value: "ORDERS" } });
+    fireEvent.change(screen.getByTestId("developer-pipe-from-table-name"), {
+      target: { value: "ordersFromTable" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-from-table-create"));
+    await waitFor(() => {
+      expect(createPipelineResourceFromTable).toHaveBeenCalledWith("sys_cmpDocuments", {
+        name: "ordersFromTable",
+        kind: "QUERY",
+        datasourceId: "cms",
+        table: "ORDERS",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-res-notice").textContent).toContain(
+        "ordersFromTable",
+      );
+    });
+    // The created resource's IR tank + starter mappings sync into the editors
+    // (refresh is never suppressed), replacing the previous guess rows.
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-sql-table-alias-0")).toHaveValue("o");
+      expect(screen.getByTestId("developer-pipe-sql-table-name-0")).toHaveValue("ORDERS");
+      expect(screen.getByTestId("developer-pipe-mapper-doc-0")).toHaveValue("id");
+      expect(screen.getByTestId("developer-pipe-mapper-backend-0")).toHaveValue("o.ID");
+    });
   });
 });

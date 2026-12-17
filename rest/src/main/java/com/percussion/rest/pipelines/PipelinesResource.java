@@ -1608,6 +1608,90 @@ public class PipelinesResource {
     }
   }
 
+  /**
+   * Admin: create a native IR resource from a live JDBC table (§4 "From database table"). Reads
+   * column metadata from the allow-listed datasource and persists a SQL backend tank plus starter
+   * mapper mappings. Duplicate resource names return 409.
+   */
+  @POST
+  @Path("/{app}/resources/fromTable")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Create a native pipeline resource from a live JDBC table",
+      description =
+          "Admin only. Introspects an allow-listed JDBC datasource table and creates a query"
+              + " resource with a SQL backend tank referencing the table plus starter COLUMN"
+              + " mapper mappings. Never echoes JDBC URLs or credentials. Duplicate resource"
+              + " names return 409.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Created",
+            content = @Content(schema = @Schema(implementation = PipelineResourceIr.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid name, datasource, or table"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "409", description = "Resource name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineResourceIr createResourceFromTable(
+      @PathParam("app") String app, PipelineResourceFromTableRequest request) {
+    try {
+      if (request == null) {
+        throw new IllegalArgumentException("Resource body is required");
+      }
+      return requireAdaptor().createResourceFromTable(uriInfo.getBaseUri(), app, request);
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Admin: suggest mapper rows by name similarity ("Guess", MAP-06). Read-only preview (nothing
+   * persisted). Backend columns default to live JDBC metadata for the resource's datasource-bound
+   * SQL backend tank.
+   */
+  @POST
+  @Path("/{app}/resources/{resource}/mapper/guess")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Suggest mapper rows by name similarity (Guess, MAP-06)",
+      description =
+          "Admin only. Returns guessed document-to-backend COLUMN mapping rows by matching field"
+              + " names (case- and separator-insensitive). Read-only preview: nothing is"
+              + " persisted; save through PUT .../mapper. Backend columns default to live JDBC"
+              + " metadata for the resource's datasource-bound SQL backend tank.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Guessed mappings",
+            content = @Content(schema = @Schema(implementation = PipelineMapper.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid name or missing candidates"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application or resource not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineMapper guessMapper(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelineMapperGuessRequest body) {
+    try {
+      return requireAdaptor()
+          .guessMapper(
+              uriInfo.getBaseUri(), app, resource, body != null ? body : new PipelineMapperGuessRequest());
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   /** Admin: edit or rename an existing native IR resource (APP-03). */
   @PUT
   @Path("/{app}/resources/{resource}")

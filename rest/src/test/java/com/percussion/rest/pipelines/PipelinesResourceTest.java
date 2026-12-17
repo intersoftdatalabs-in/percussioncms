@@ -52,6 +52,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 @Tag("UnitTest")
 public class PipelinesResourceTest {
@@ -1699,5 +1700,76 @@ public class PipelinesResourceTest {
             () -> resource.putHooks("app", "items", new PipelineHooks()));
     assertEquals(400, ex.getResponse().getStatus());
     assertEquals("invalid hook extensionRef", ex.getMessage());
+  }
+
+  @Test
+  public void guessMapperDelegatesToAdaptor() {
+    PipelineMapperGuessRequest req = new PipelineMapperGuessRequest();
+    req.setDocumentFields(List.of("id", "orderId"));
+    PipelineMapper guessed = new PipelineMapper();
+    PipelineMapperEntry row = new PipelineMapperEntry();
+    row.setDocumentField("orderId");
+    row.setBackend("o.ORDER_ID");
+    row.setBackendKind("COLUMN");
+    guessed.setMappings(List.of(row));
+    when(adaptor.guessMapper(any(), eq("app"), eq("orders"), eq(req))).thenReturn(guessed);
+
+    PipelineMapper out = resource.guessMapper("app", "orders", req);
+
+    assertEquals(1, out.getMappings().size());
+    assertEquals("o.ORDER_ID", out.getMappings().get(0).getBackend());
+    verify(adaptor).guessMapper(any(), eq("app"), eq("orders"), eq(req));
+  }
+
+  @Test
+  public void guessMapperNullBodyUsesEmptyRequest() {
+    PipelineMapper guessed = new PipelineMapper();
+    when(adaptor.guessMapper(any(), eq("app"), eq("orders"), any())).thenReturn(guessed);
+
+    PipelineMapper out = resource.guessMapper("app", "orders", null);
+
+    assertSame(guessed, out);
+    ArgumentCaptor<PipelineMapperGuessRequest> cap =
+        ArgumentCaptor.forClass(PipelineMapperGuessRequest.class);
+    verify(adaptor).guessMapper(any(), eq("app"), eq("orders"), cap.capture());
+    assertTrue(cap.getValue().getDocumentFields().isEmpty());
+  }
+
+  @Test
+  public void guessMapperMapsIllegalArgumentTo400() {
+    when(adaptor.guessMapper(any(), eq("app"), eq("orders"), any()))
+        .thenThrow(new IllegalArgumentException("Guess requires candidate documentFields"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.guessMapper("app", "orders", new PipelineMapperGuessRequest()));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void createResourceFromTableDelegatesToAdaptor() {
+    PipelineResourceFromTableRequest req = new PipelineResourceFromTableRequest();
+    req.setName("ordersFromTable");
+    req.setDatasourceId("cms");
+    req.setTable("ORDERS");
+    PipelineResourceIr resIr = new PipelineResourceIr();
+    resIr.setName("ordersFromTable");
+    resIr.setKind("QUERY");
+    when(adaptor.createResourceFromTable(any(), eq("app"), eq(req))).thenReturn(resIr);
+
+    PipelineResourceIr out = resource.createResourceFromTable("app", req);
+
+    assertEquals("ordersFromTable", out.getName());
+    verify(adaptor).createResourceFromTable(any(), eq("app"), eq(req));
+  }
+
+  @Test
+  public void createResourceFromTableRejectsNullBodyWith400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.createResourceFromTable("app", null));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).createResourceFromTable(any(), any(), any());
   }
 }

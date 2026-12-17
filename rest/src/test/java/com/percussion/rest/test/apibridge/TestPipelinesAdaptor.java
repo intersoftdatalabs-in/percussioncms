@@ -436,6 +436,23 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   @Override
+  public com.percussion.services.pipeline.model.PipelineResourceIr createResourceFromTable(
+      URI baseUri, String appName, com.percussion.rest.pipelines.PipelineResourceFromTableRequest request) {
+    return null;
+  }
+
+  @Override
+  public PipelineMapper guessMapper(
+      URI baseUri,
+      String appName,
+      String resourceName,
+      com.percussion.rest.pipelines.PipelineMapperGuessRequest request) {
+    PipelineMapper out = new PipelineMapper();
+    out.setAllowEmptyDocReturn(Boolean.FALSE);
+    return out;
+  }
+
+  @Override
   public com.percussion.services.pipeline.model.PipelineResourceIr updateResource(
       URI baseUri, String appName, String resourceName, PipelineResourceRequest request) {
     return null;

@@ -244,6 +244,30 @@ stays on `GET …/openapi`.
   the mutation identity when the request supplies no `keyColumns` (request
   keys win when present, otherwise mapped `params`); mutations without any
   resolvable keys still fail closed.
+- **Key columns against live unique indexes (BDT-06 / UPD-03).** When the
+  selected resource has a datasource-bound SQL backend tank (a table bound to
+  an allow-listed datasource via **JDBC datasource backend** / **SQL backend
+  tables & joins**), saving updater keys also validates each key against live
+  JDBC metadata: every key must exist in the table's columns and the key set
+  must cover a primary key or unique index on its table (a superset of a
+  unique index is still unique; a non-key column fails closed with **400**
+  naming the table and its unique keys). Multi-table tanks require
+  `alias.column` keys; single-table tanks accept bare names or the table
+  alias. Unreadable metadata fails closed with **400** rather than a silent
+  pass. Resources without a datasource-bound SQL tank keep the mapped-column
+  validation only.
+- **Guess auto-mapping (MAP-06).** In **Field mappings**, enter candidate
+  document field names (comma-separated, for example `id, orderId`) in
+  **Document fields for Guess** and choose **Guess mappings** to call
+  `POST /services/pipelines/{app}/resources/{resource}/mapper/guess`. The
+  server matches backend columns to document fields by name similarity
+  (case- and separator-insensitive, comparing both the full path and the last
+  path segment, so `ORDER_ID` maps to `orderId` and `/root/customerName` maps
+  to `CUSTOMER_NAME`), assigning each document field once. Backend columns
+  default to live JDBC metadata for a datasource-bound SQL backend tank
+  (qualified `alias.COLUMN`) or the resource's existing `COLUMN` mappings.
+  The guess is a **preview**: it fills the editor rows without persisting;
+  choose **Save field mappings** to persist them.
 - **Transaction scope** saves the atomicity mode for multi-plan update
   mutations on the selected native **update** resource via
   `PUT /services/pipelines/{app}/resources/{resource}/transactionMode`
@@ -409,10 +433,49 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    the submitted row count is reported. The URL allow-list, redirect refusal,
    body cap, and header/parameter rules are the same as the HTTP `QUERY` path.
 
+## Product path — design-time catalog pickers & create from DB table
+
+The pipeline editors are catalog-driven (#8352, CAT-01..CAT-03): every
+datasource, table, column, join, filter column, sort column, mapper backend,
+updater key, and schema input stays a free-text field **and** has a companion
+catalog picker populated from the connected server, so manual entry always
+remains available when a catalog is empty or unavailable.
+
+1. **Datasource** pickers list live allow-listed Database Explorer catalog ids
+   (`GET /services/databaseexplorer`). Selecting one writes the same value the
+   manual input uses. **Refresh catalog** reloads datasources, tables,
+   columns, and the application-files schema list after a schema or datasource
+   change.
+2. **Table / view** pickers list live tables for the selected datasource
+   (`GET /services/databaseexplorer/{id}/tables`). Choosing a table fills the
+   SQL tank table row (alias defaults to the table name when blank).
+3. **Column** pickers (join left/right, nested filter predicates, pager sort
+   lines, mapper backend fields, updater key columns) list live columns for the
+   referenced tables (`GET /services/databaseexplorer/{id}/tables/{table}/columns`)
+   as `alias.COLUMN` plus bare column options; primary-key columns are marked
+   `(PK)` and the updater section shows the catalog primary-key hint.
+4. **Schema source** in **Page Data Tank** offers non-directory files from the
+   application-files catalog (`GET /services/applicationfiles/{app}`) as local
+   `file:///` URLs while keeping manual URL entry.
+5. **Create from DB table** in **Overview → resource CRUD** lets **Admins**
+   choose a datasource and table, name the resource, and create it via
+   `POST /services/pipelines/{app}/resources/fromTable`. The server
+   introspects the table's live JDBC columns and persists a native query
+   resource with a SQL backend tank referencing that table (allow-listed
+   `datasourceId` bound) plus starter `COLUMN` mappings (each column mapped to
+   a camelCase document field, for example `ORDER_ID` → `orderId`). Unknown
+   datasource/table names are **400** (never echoing JDBC URLs or
+   credentials); duplicate resource names are **409**.
+6. If the Database Explorer catalog is unavailable, the section shows a muted
+   note and the manual inputs keep working. Surface-filtered Playwright lives
+   under
+   `modules/perc-qa-automation/frontend/tests/developer-pipelines-catalog-pickers.spec.js`.
+
 ## Product path — JDBC datasource backend
 
 1. As **Admin**, open an application detail page.
-2. In **JDBC datasource backend**, enter a **Datasource id** — a named
+2. In **JDBC datasource backend**, pick an allow-listed catalog id in the
+   **Pick datasource** picker or enter a **Datasource id** — a named
    allow-listed catalog token such as `cms` (configured in
    `server.properties` as `databaseExplorer.allowListedDatasources`). This is
    never a JDBC URL: raw URLs, credentials, and non-allow-listed ids fail
@@ -814,6 +877,10 @@ Notes for operators and integrators:
   `HEADER` operand, `NUMBER` typed literal) save + reload persistence + Test
   invoke lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-value-bindings.spec.js`.
+- Surface-filtered Playwright for live catalog pickers, create-from-table,
+  Guess auto-mapping, and primary-key vs non-unique updater key validation
+  lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-catalog-pickers.spec.js`.
 - Surface-filtered Playwright for field mappings save + Test invoke projection lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-mapper-persist.spec.js`.
 - Surface-filtered Playwright for conditional/transformed mappings, the
@@ -859,13 +926,15 @@ The chrome calls:
 | OpenAPI | `GET /services/pipelines/{idOrName}/openapi` (`format=yaml` default, or `json`) |
 | HTTP tank | `PUT /services/pipelines/{app}/resources/{resource}/backendTank` (**Admin**) |
 | SQL backend tank | `PUT /services/pipelines/{app}/resources/{resource}/sqlBackendTank` (**Admin**; tables + ANSI joins; optional allow-listed `datasourceId` routes execution) |
+| Create resource from table | `POST /services/pipelines/{app}/resources/fromTable` (**Admin**; live JDBC introspection → SQL backend tank + starter `COLUMN` mappings; duplicate **409**) |
+| Guess mappings | `POST /services/pipelines/{app}/resources/{resource}/mapper/guess` (**Admin**; read-only name-similarity preview `{documentFields?, backendColumns?}`; defaults backend columns to live JDBC metadata for a datasource-bound SQL tank) |
 | Selector | `PUT /services/pipelines/{app}/resources/{resource}/selector` (**Admin**; `nativeStatement` single-SELECT validated + `unique` DISTINCT) |
 | Page Data Tank | `PUT /services/pipelines/{app}/resources/{resource}/pageTank` (**Admin**; `schemaSource` absolute URL + `actionTypeXmlField`) |
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
 | Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params, condition, `onError` FAIL\|CONTINUE) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
 | Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform`, `transformArgs`; stage carries `allowEmptyDocReturn`) |
-| Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**) |
+| Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**; datasource-bound SQL tanks validate `keyColumns` against live primary-key/unique-index metadata) |
 | Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only) |
 | Binary resource | `PUT /services/pipelines/{app}/resources/{resource}/binaryResource` (**Admin**) |
 | Retrieve binary | `GET /services/pipelines/{app}/resources/{resource}/binary` |

@@ -57,6 +57,8 @@ import {
   wrapPipelineUpdaterForWire,
   unwrapPipelineUpdater,
   putUpdater,
+  guessPipelineMapper,
+  createPipelineResourceFromTable,
   wrapPipelineTransactionModeForWire,
   unwrapPipelineTransactionMode,
   putTransactionMode,
@@ -897,6 +899,62 @@ describe("pipelinesApi mapper mappings persist (#6714)", () => {
         PipelineUpdater: { allowInsert: true, allowUpdate: true },
       }),
     ).toEqual({ allowInsert: true, allowUpdate: true });
+  });
+
+  it("unwrapPipelineUpdater normalizes a singular keyColumns scalar (#8352)", () => {
+    expect(
+      unwrapPipelineUpdater({
+        PipelineUpdater: { allowUpdate: true, keyColumns: "CONTENTID" },
+      }).keyColumns,
+    ).toEqual(["CONTENTID"]);
+    expect(
+      unwrapPipelineUpdater({ allowUpdate: true, keyColumns: ["A", "B"] }).keyColumns,
+    ).toEqual(["A", "B"]);
+  });
+
+  it("guessPipelineMapper POSTs wrapped candidate fields and unwraps mappings", async () => {
+    const spy = vi.spyOn(client, "post").mockResolvedValue({
+      PipelineMapper: {
+        mappings: { documentField: "orderId", backend: "o.ORDER_ID", backendKind: "COLUMN" },
+        allowEmptyDocReturn: false,
+      },
+    });
+    const out = await guessPipelineMapper("app x", "res/one", {
+      documentFields: ["orderId"],
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app x")}/resources/${encodeURIComponent(
+        "res/one",
+      )}/mapper/guess`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineMapperGuessRequest: { documentFields: ["orderId"] },
+    });
+    expect(out.mappings).toEqual([
+      { documentField: "orderId", backend: "o.ORDER_ID", backendKind: "COLUMN" },
+    ]);
+  });
+
+  it("createPipelineResourceFromTable POSTs wrapped request and unwraps resource", async () => {
+    const spy = vi.spyOn(client, "post").mockResolvedValue({
+      PipelineResourceIr: { name: "ordersFromTable", kind: "QUERY" },
+    });
+    const out = await createPipelineResourceFromTable("app x", {
+      name: "ordersFromTable",
+      datasourceId: "cms",
+      table: "ORDERS",
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app x")}/resources/fromTable`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineResourceFromTableRequest: {
+        name: "ordersFromTable",
+        datasourceId: "cms",
+        table: "ORDERS",
+      },
+    });
+    expect(out.name).toBe("ordersFromTable");
   });
 
   it("putUpdater PUTs encoded path with WRAP_ROOT body", async () => {
