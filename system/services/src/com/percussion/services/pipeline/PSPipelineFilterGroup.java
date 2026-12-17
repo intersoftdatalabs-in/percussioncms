@@ -335,8 +335,16 @@ public final class PSPipelineFilterGroup {
     if (value instanceof java.sql.Timestamp ts) {
       return ts.toInstant();
     }
+    // java.sql.Date/Time override toInstant() to throw UnsupportedOperationException (#8440 B1):
+    // DATE via its local date at start of day, TIME and generic util.Date via epoch millis.
+    if (value instanceof java.sql.Date sqlDate) {
+      return sqlDate.toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant();
+    }
+    if (value instanceof java.sql.Time sqlTime) {
+      return java.time.Instant.ofEpochMilli(sqlTime.getTime());
+    }
     if (value instanceof java.util.Date d) {
-      return d.toInstant();
+      return java.time.Instant.ofEpochMilli(d.getTime());
     }
     if (value instanceof java.time.Instant instant) {
       return instant;

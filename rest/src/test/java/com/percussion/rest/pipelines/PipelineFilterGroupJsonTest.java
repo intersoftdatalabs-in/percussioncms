@@ -45,11 +45,11 @@ class PipelineFilterGroupJsonTest {
   @Test
   @DisplayName("wrapped collection predicate deserializes rightValues and valueType")
   void wrappedCollectionPredicate_deserializesExpandedFields() throws Exception {
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8351,
+    // same as #7457/#7495) — JSON wire payload literal; backslashes are Java string
+    // escapes, not an OS path.
     String json =
-        "{\"PipelineFilterGroup\":{\"type\":\"GROUP\",\"op\":\"AND\",\"children\":["
-            + "{\"type\":\"PREDICATE\",\"leftKind\":\"COLUMN\",\"left\":\"sku\","
-            + "\"operator\":\"IN\",\"rightKind\":\"COLLECTION\","
-            + "\"rightValues\":[\"SKU-1\",\"SKU-9\"],\"valueType\":\"STRING\"}]}}";
+        "{\"PipelineFilterGroup\":{\"type\":\"GROUP\",\"op\":\"AND\",\"children\":[{\"type\":\"PREDICATE\",\"leftKind\":\"COLUMN\",\"left\":\"sku\",\"operator\":\"IN\",\"rightKind\":\"COLLECTION\",\"rightValues\":[\"SKU-1\",\"SKU-9\"],\"valueType\":\"STRING\"}]}}";
 
     PipelineFilterGroup body = MAPPER.readValue(json, PipelineFilterGroup.class);
 

@@ -220,6 +220,39 @@ class PSPipelineFilterGroupTest {
   }
 
   @Test
+  void filterRows_sqlDateRowMatchesDateLiteral() throws Exception {
+    // #8440 B1: java.sql.Date.toInstant() throws UnsupportedOperationException; a JDBC
+    // DATE row value must still match a DATE-typed literal by its local date.
+    FilterGroupIr pred = predicate("released", "=", "2026-01-15");
+    pred.setValueType(WhereClauseIr.TYPE_DATE);
+    List<Map<String, Object>> rows =
+        List.of(
+            Map.of("sku", "SKU-1", "released", java.sql.Date.valueOf("2026-01-15")),
+            Map.of("sku", "SKU-2", "released", java.sql.Date.valueOf("2026-02-01")));
+    List<Map<String, Object>> out =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, pred), rows, PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("SKU-1", out.get(0).get("sku"));
+  }
+
+  @Test
+  void filterRows_sqlTimeRowFiltersWithoutThrowing() throws Exception {
+    // #8440 B1: java.sql.Time.toInstant() throws UnsupportedOperationException; filtering
+    // a JDBC TIME row value must not throw and must still match its time-of-day text.
+    FilterGroupIr pred = predicate("starts", "=", "10:30:00");
+    List<Map<String, Object>> rows =
+        List.of(
+            Map.of("sku", "SKU-1", "starts", java.sql.Time.valueOf("10:30:00")),
+            Map.of("sku", "SKU-2", "starts", java.sql.Time.valueOf("11:00:00")));
+    List<Map<String, Object>> out =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, pred), rows, PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("SKU-1", out.get(0).get("sku"));
+  }
+
+  @Test
   void filterRows_blankLiteralOmittedWhenOmitWhenNull() throws Exception {
     FilterGroupIr pred = predicate("sku", "=", "  ");
     pred.setOmitWhenNull(true);

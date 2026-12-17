@@ -537,7 +537,7 @@ public final class PSClassicPipelineImporter {
       kind = WhereClauseIr.KIND_LITERAL;
       text =
           dateLiteral.getDate() != null
-              ? dateLiteral.getDate().toInstant().toString()
+              ? java.time.Instant.ofEpochMilli(dateLiteral.getDate().getTime()).toString()
               : value.getValueText();
       valueType = WhereClauseIr.TYPE_DATE;
     } else if (value instanceof PSLiteral) {
