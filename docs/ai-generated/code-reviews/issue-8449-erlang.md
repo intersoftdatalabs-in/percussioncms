@@ -6,7 +6,7 @@ Machine analysis found **15** finding(s), **0** blocking bug(s). LLM skipped (ma
 
 - Base: origin/main
 - Head: HEAD
-- Files: 10 analyzed
+- Files: 11 analyzed
 - In-diff: 0 finding(s); preexisting: 15
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -171,3 +171,18 @@ approve
 - Status: open
 
 > Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+
+### LLM review (agy / gemini-pro-orchestrator-neon)
+
+No `[BLOCK]` findings — **no actionable regressions**.
+
+### [NON-BLOCKING] Findings
+
+1. **[PSCommentsServiceDegradationTest.java:167-182](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/projects/sitemanage/src/test/java/com/percussion/comments/service/impl/PSCommentsServiceDegradationTest.java#L167-L182)** — `[NON-BLOCKING]`: `getCommentsOnPage_unreachableCommentsServerReturnsEmptyWithoutClientErrors` asserts `captured.errors.isEmpty()` but omits the `captured.warnings.stream().anyMatch(m -> m.contains("Fatal transport error"))` check that `getCommentCountsForSite_unreachableCommentsServerReturnsEmptyWithoutClientErrors` includes at line 162. Adding the same WARN assertion would ensure a future setup regression cannot bypass the socket and pass vacuously.
+2. **[PSCommentsServiceDegradationTest.java:151](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/projects/sitemanage/src/test/java/com/percussion/comments/service/impl/PSCommentsServiceDegradationTest.java#L151)** and **[PSCommentsServiceDegradationTest.java:170](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/projects/sitemanage/src/test/java/com/percussion/comments/service/impl/PSCommentsServiceDegradationTest.java#L170)** — `[NON-BLOCKING]`: Raw generic array declarations (`List<...> resultHolder[] = new List[1]`); `AtomicReference<List<...>>` avoids unchecked warnings and C-style array syntax.
+3. **[PSNavonNodeInvocationHandler.java:466-469](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/system/services/src/com/percussion/services/assembly/impl/nav/PSNavonNodeInvocationHandler.java#L466-L469)** — `[NON-BLOCKING]`: Minor log-format nit (`"No landing page link for template {} Error: {}"` is missing punctuation between `{}` and `Error:`).
+
+### Checklist Summary (per `AGENTS.md`)
+- **Correctness & contracts:** All 5 production edits (`PSDeliveryClient`, `PSCommentsService`, `PSSiteSectionService`, `PSWidgetUtils`, `PSNavonNodeInvocationHandler`) preserve existing contracts, degrade cleanly to empty/default values with WARN logs, and avoid double-logging/masking transport exceptions.
+- **Behavioral tests:** Every production change has focused behavioral regression tests covering both failure-degradation and happy-path/default modes.
+- **Cross-platform paths / security / headers / rules:** No OS-specific path joins introduced; all new 2026 files carry the `Copyright (c) 2026 Intersoft Data Labs, Inc.` Apache 2.0 header; no agent-rule files modified; `product-docs/` N/A for internal error-degradation fix.

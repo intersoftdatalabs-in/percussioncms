@@ -37,6 +37,7 @@ import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -148,13 +149,15 @@ class PSCommentsServiceDegradationTest {
   void getCommentCountsForSite_unreachableCommentsServerReturnsEmptyWithoutClientErrors()
       throws Exception {
     stubUnreachableCommentsServer();
-    List<PSCommentsSummary> resultHolder[] = new List[1];
+    AtomicReference<List<PSCommentsSummary>> resultHolder = new AtomicReference<>();
 
     CapturingAppender captured =
-        captureDeliveryClientLogs(() -> resultHolder[0] = service.getCommentCountsForSite("Site"));
+        captureDeliveryClientLogs(
+            () -> resultHolder.set(service.getCommentCountsForSite("Site")));
 
-    assertNotNull(resultHolder[0]);
-    assertTrue(resultHolder[0].isEmpty(), "unreachable comments server must degrade to empty counts");
+    assertNotNull(resultHolder.get());
+    assertTrue(
+        resultHolder.get().isEmpty(), "unreachable comments server must degrade to empty counts");
     assertTrue(
         captured.errors.isEmpty(),
         "quiet transport failures must not log ERRORs, got: " + captured.errors);
@@ -167,16 +170,20 @@ class PSCommentsServiceDegradationTest {
   void getCommentsOnPage_unreachableCommentsServerReturnsEmptyWithoutClientErrors()
       throws Exception {
     stubUnreachableCommentsServer();
-    List<PSComment> resultHolder[] = new List[1];
+    AtomicReference<List<PSComment>> resultHolder = new AtomicReference<>();
 
     CapturingAppender captured =
         captureDeliveryClientLogs(
-            () -> resultHolder[0] = service.getCommentsOnPage("Site", "post.html", null, null));
+            () -> resultHolder.set(service.getCommentsOnPage("Site", "post.html", null, null)));
 
-    assertNotNull(resultHolder[0]);
-    assertTrue(resultHolder[0].isEmpty(), "unreachable comments server must degrade to empty list");
+    assertNotNull(resultHolder.get());
+    assertTrue(
+        resultHolder.get().isEmpty(), "unreachable comments server must degrade to empty list");
     assertTrue(
         captured.errors.isEmpty(),
         "quiet transport failures must not log ERRORs, got: " + captured.errors);
+    assertTrue(
+        captured.warnings.stream().anyMatch(m -> m.contains("Fatal transport error")),
+        "expected WARN transport failure, got warnings=" + captured.warnings);
   }
 }

@@ -464,7 +464,7 @@ public class PSNavonNodeInvocationHandler implements InvocationHandler
                   // blog templates, #8449). Keep the default "#" URL instead
                   // of failing nav property access for the whole assembly.
                   ms_log.warn(
-                        "No landing page link for template {} Error: {}",
+                        "No landing page link for template {}. Error: {}",
                         tid,
                         PSExceptionUtils.getMessageForLog(e));
                }
