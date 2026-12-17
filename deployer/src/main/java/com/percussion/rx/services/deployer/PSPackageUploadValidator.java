@@ -156,55 +156,36 @@ public final class PSPackageUploadValidator {
     if (in == null) {
       throw new PSPackageValidationException("Package file content is required.");
     }
-    byte[] header = new byte[2];
-    int headerCount = 0;
-    long total = 0;
-    boolean headerChecked = false;
-    byte[] buffer = new byte[BUFFER_SIZE];
+    byte[] header = in.readNBytes(2);
+    if (header.length == 0) {
+      throw new PSPackageValidationException("Uploaded package file is empty.");
+    }
+    validateZipHeader(header);
+    long total = header.length;
+    if (total > maxBytes) {
+      throw tooLarge(maxBytes);
+    }
     try (OutputStream out = Files.newOutputStream(target)) {
+      out.write(header);
+      byte[] buffer = new byte[BUFFER_SIZE];
       int read;
       while ((read = in.read(buffer)) != -1) {
         if (read == 0) {
           continue;
         }
-        int pos = 0;
-        if (!headerChecked) {
-          while (pos < read && headerCount < 2) {
-            header[headerCount++] = buffer[pos++];
-          }
-          if (headerCount < 2) {
-            continue;
-          }
-          validateZipHeader(header);
-          out.write(header);
-          total += 2;
-          if (total > maxBytes) {
-            throw tooLarge(maxBytes);
-          }
-          headerChecked = true;
-        }
-        if (pos >= read) {
-          continue;
-        }
-        int remaining = read - pos;
-        total += remaining;
+        total += read;
         if (total > maxBytes) {
           throw tooLarge(maxBytes);
         }
-        out.write(buffer, pos, remaining);
+        out.write(buffer, 0, read);
       }
-    }
-    if (headerCount == 0) {
-      throw new PSPackageValidationException("Uploaded package file is empty.");
-    }
-    if (!headerChecked) {
-      throw new PSPackageValidationException(
-          "Uploaded file is not a valid .ppkg package archive.");
     }
   }
 
   private static void validateZipHeader(byte[] header) throws PSPackageValidationException {
-    if (header[0] != (byte) 0x50 || header[1] != (byte) 0x4B) {
+    if (header.length < 2
+        || header[0] != (byte) 0x50
+        || header[1] != (byte) 0x4B) {
       throw new PSPackageValidationException(
           "Uploaded file is not a valid .ppkg package archive.");
     }
