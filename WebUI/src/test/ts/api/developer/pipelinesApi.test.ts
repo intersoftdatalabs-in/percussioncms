@@ -44,6 +44,10 @@ import {
   wrapPipelineWebhookHooksForWire,
   unwrapPipelineWebhookHooks,
   putWebhookHooks,
+  wrapPipelineHooksForWire,
+  unwrapPipelineHooks,
+  getHooks,
+  putHooks,
   wrapPipelineFilterGroupForWire,
   unwrapPipelineFilterGroup,
   putFilterGroup,
@@ -1128,5 +1132,114 @@ describe("pipelinesApi Slice D request tracing", () => {
     expect(out.present).toBe(true);
     expect(out.maxRowsPerPage).toBe(50);
     expect(out.sort?.[0]?.column).toBe("ORDERS.ORDER_DATE");
+  });
+});
+
+describe("pipelinesApi lifecycle hooks", () => {
+  it("wraps and unwraps PipelineHooks with singular-list tolerance", () => {
+    expect(
+      wrapPipelineHooksForWire({
+        pre: [
+          {
+            extensionRef: "builtin/pipeline/sys_setRequestParam",
+            parameters: [{ name: "flag", value: "yes" }],
+            onError: "FAIL",
+          },
+        ],
+        post: [],
+      }),
+    ).toEqual({
+      PipelineHooks: {
+        pre: [
+          {
+            extensionRef: "builtin/pipeline/sys_setRequestParam",
+            parameters: [{ name: "flag", value: "yes" }],
+            onError: "FAIL",
+          },
+        ],
+        post: [],
+      },
+    });
+    expect(
+      unwrapPipelineHooks({
+        PipelineHooks: {
+          pre: {
+            extensionRef: "builtin/pipeline/sys_setRequestParam",
+            parameters: { name: "flag", value: "yes" },
+          },
+          post: [],
+        },
+      }),
+    ).toEqual({
+      pre: [
+        {
+          extensionRef: "builtin/pipeline/sys_setRequestParam",
+          parameters: [{ name: "flag", value: "yes" }],
+        },
+      ],
+      post: [],
+    });
+  });
+
+  it("getHooks GETs the hooks path and normalizes response", async () => {
+    const spy = vi.spyOn(client, "get").mockResolvedValue({
+      PipelineHooks: {
+        pre: [
+          {
+            extensionRef: "builtin/pipeline/sys_setRequestParam",
+            onError: "CONTINUE",
+            parameters: [],
+          },
+        ],
+        post: [],
+      },
+    });
+    const out = await getHooks("app with spaces", "res/one");
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/hooks`,
+    );
+    expect(out.pre).toHaveLength(1);
+    expect(out.pre?.[0].onError).toBe("CONTINUE");
+  });
+
+  it("putHooks PUTs encoded path with WRAP_ROOT body", async () => {
+    const spy = vi.spyOn(client, "put").mockResolvedValue({
+      PipelineHooks: {
+        pre: [
+          {
+            extensionRef: "builtin/pipeline/sys_markResult",
+            parameters: [{ name: "tag", value: "post-ok" }],
+            onError: "FAIL",
+          },
+        ],
+        post: [],
+      },
+    });
+    const out = await putHooks("app with spaces", "res/one", {
+      pre: [
+        {
+          extensionRef: "builtin/pipeline/sys_markResult",
+          parameters: [{ name: "tag", value: "post-ok" }],
+          onError: "FAIL",
+        },
+      ],
+      post: [],
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/resources/${encodeURIComponent("res/one")}/hooks`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineHooks: {
+        pre: [
+          {
+            extensionRef: "builtin/pipeline/sys_markResult",
+            parameters: [{ name: "tag", value: "post-ok" }],
+            onError: "FAIL",
+          },
+        ],
+        post: [],
+      },
+    });
+    expect(out.pre?.[0].extensionRef).toBe("builtin/pipeline/sys_markResult");
   });
 });

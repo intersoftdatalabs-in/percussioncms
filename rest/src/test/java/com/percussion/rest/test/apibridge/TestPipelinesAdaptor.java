@@ -34,6 +34,9 @@ import com.percussion.rest.pipelines.PipelineSqlBackendTank;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
+import com.percussion.rest.pipelines.PipelineHook;
+import com.percussion.rest.pipelines.PipelineHooks;
+import com.percussion.rest.pipelines.PipelineHookParam;
 import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
@@ -235,6 +238,53 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
       out.setHttpMethod("POST");
     }
     return out;
+  }
+
+  @Override
+  public PipelineHooks getHooks(URI baseUri, String appName, String resourceName) {
+    return new PipelineHooks();
+  }
+
+  @Override
+  public PipelineHooks putHooks(
+      URI baseUri, String appName, String resourceName, PipelineHooks hooks) {
+    PipelineHooks out = hooks != null ? hooks : new PipelineHooks();
+    if (out.getPre() == null) {
+      out.setPre(List.of());
+    }
+    if (out.getPost() == null) {
+      out.setPost(List.of());
+    }
+    for (PipelineHook hook : out.getPre()) {
+      if (hook != null) {
+        normalizeHook(hook);
+      }
+    }
+    for (PipelineHook hook : out.getPost()) {
+      if (hook != null) {
+        normalizeHook(hook);
+      }
+    }
+    return out;
+  }
+
+  private static void normalizeHook(PipelineHook hook) {
+    if (hook.getOnError() == null || hook.getOnError().isBlank()) {
+      hook.setOnError("FAIL");
+    }
+    if (hook.getParameters() == null) {
+      hook.setParameters(List.of());
+    }
+    for (PipelineHookParam param : hook.getParameters()) {
+      if (param != null) {
+        if (param.getSource() == null || param.getSource().isBlank()) {
+          param.setSource("LITERAL");
+        }
+        if (param.getValueType() == null || param.getValueType().isBlank()) {
+          param.setValueType("STRING");
+        }
+      }
+    }
   }
 
   @Override

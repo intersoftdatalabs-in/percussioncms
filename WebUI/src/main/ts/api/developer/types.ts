@@ -642,6 +642,36 @@ export interface PipelineWebhookHooks {
   httpMethod?: string;
 }
 
+/** One named parameter on a lifecycle hook (parent #1690 HOK-03). */
+export interface PipelineHookParam {
+  name?: string;
+  /** Literal text, or the request parameter name when {@code source} is REQUEST_PARAM. */
+  value?: string;
+  /** LITERAL (default) or REQUEST_PARAM. */
+  source?: string;
+  /** STRING (default), NUMBER, or BOOLEAN. */
+  valueType?: string;
+}
+
+/** One ordered lifecycle hook / Java exit on a pipeline resource. */
+export interface PipelineHook {
+  name?: string;
+  extensionRef?: string;
+  parameters?: PipelineHookParam[];
+  condition?: string;
+  /** FAIL (default) or CONTINUE. */
+  onError?: string;
+}
+
+/**
+ * Ordered pre/post lifecycle hooks body/result for
+ * GET/PUT /services/pipelines/{app}/resources/{resource}/hooks.
+ */
+export interface PipelineHooks {
+  pre?: PipelineHook[];
+  post?: PipelineHook[];
+}
+
 /**
  * Body/result for PUT/DELETE /services/pipelines/{app}/resources/{resource}/datasourceBackend
  * and POST .../datasourceBackend/test.
@@ -855,6 +885,7 @@ export interface PipelineIrResource {
   pipeName?: string;
   stages?: PipelineIrStages;
   webhookHooks?: PipelineWebhookHooks;
+  hooks?: PipelineHooks;
   binary?: PipelineBinaryResource;
   resultPage?: PipelineResultPage;
   /** Classic import inspect list (path-safe stylesheets). */

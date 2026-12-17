@@ -9,6 +9,7 @@ import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapConte
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import * as pipelinesApi from "../../../main/ts/api/developer/pipelinesApi";
 import { downloadXmlFile } from "../../../main/ts/api/developer/contentTypeImportExport";
+import { listExtensions } from "../../../main/ts/api/developer/extensionsApi";
 import {
   downloadBundleFile,
   exportPipelineApplication,
@@ -30,6 +31,10 @@ import {
 
 vi.mock("../../../main/ts/api/developer/contentTypeImportExport", () => ({
   downloadXmlFile: vi.fn(),
+}));
+vi.mock("../../../main/ts/api/developer/extensionsApi", async (importOriginal) => ({
+  ...((await importOriginal()) as Record<string, unknown>),
+  listExtensions: vi.fn().mockResolvedValue([]),
 }));
 vi.mock("../../../main/ts/api/developer/pipelineImportExport", () => ({
   exportPipelineApplication: vi.fn(),
@@ -60,6 +65,8 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   deleteDatasourceBackend: vi.fn(),
   testDatasourceBackendConnection: vi.fn(),
   putWebhookHooks: vi.fn(),
+  getHooks: vi.fn().mockResolvedValue({ pre: [], post: [] }),
+  putHooks: vi.fn(),
   putFilterGroup: vi.fn(),
   putMapper: vi.fn(),
   putUpdater: vi.fn(),
@@ -105,6 +112,9 @@ const deleteDatasourceBackend = pipelinesApi.deleteDatasourceBackend as ReturnTy
 const testDatasourceBackendConnection =
   pipelinesApi.testDatasourceBackendConnection as ReturnType<typeof vi.fn>;
 const putWebhookHooks = pipelinesApi.putWebhookHooks as ReturnType<typeof vi.fn>;
+const getHooks = pipelinesApi.getHooks as ReturnType<typeof vi.fn>;
+const putHooks = pipelinesApi.putHooks as ReturnType<typeof vi.fn>;
+const listExtensionsMock = listExtensions as ReturnType<typeof vi.fn>;
 const putFilterGroup = pipelinesApi.putFilterGroup as ReturnType<typeof vi.fn>;
 const putMapper = pipelinesApi.putMapper as ReturnType<typeof vi.fn>;
 const putUpdater = pipelinesApi.putUpdater as ReturnType<typeof vi.fn>;
@@ -205,6 +215,11 @@ describe("PipelineDetailPanel", () => {
     deleteDatasourceBackend.mockReset();
     testDatasourceBackendConnection.mockReset();
     putWebhookHooks.mockReset();
+    getHooks.mockReset();
+    getHooks.mockResolvedValue({ pre: [], post: [] });
+    putHooks.mockReset();
+    listExtensionsMock.mockReset();
+    listExtensionsMock.mockResolvedValue([]);
     putFilterGroup.mockReset();
     putMapper.mockReset();
     putUpdater.mockReset();
@@ -438,6 +453,7 @@ describe("PipelineDetailPanel", () => {
     expect(screen.queryByTestId("developer-pipe-invoke")).toBeNull();
     expect(screen.queryByTestId("developer-pipe-http")).toBeNull();
     expect(screen.queryByTestId("developer-pipe-webhook")).toBeNull();
+    expect(screen.queryByTestId("developer-pipe-hooks")).toBeNull();
     expect(screen.queryByTestId("developer-pipe-mapper")).toBeNull();
     expect(screen.queryByTestId("developer-pipe-binary")).toBeNull();
     expect(screen.queryByTestId("developer-pipe-problems")).toBeNull();
@@ -1830,6 +1846,217 @@ describe("PipelineDetailPanel", () => {
         (screen.getByTestId("developer-pipe-page-tank-action-field") as HTMLInputElement).value,
       ).toBe("");
     });
+  });
+
+  it("loads lifecycle hooks from GET and saves ordered authored hooks", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getHooks.mockResolvedValue({
+      pre: [
+        {
+          name: "first",
+          extensionRef: "Java/global/percussion/system/sys_emptyDoc",
+          condition: "TYPE == locale",
+          onError: "CONTINUE",
+          parameters: [
+            { name: "mode", value: "run", source: "LITERAL", valueType: "STRING" },
+          ],
+        },
+      ],
+      post: [],
+    });
+    listExtensionsMock.mockResolvedValue([
+      { fqn: "Java/global/percussion/system/sys_emptyDoc" },
+      { fqn: "builtin/pipeline/sys_markResult" },
+    ]);
+    putHooks.mockImplementation(async (_app: string, _resource: string, body: unknown) => body);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-hooks")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-hooks-pre-0-extension") as HTMLInputElement).value,
+      ).toBe("Java/global/percussion/system/sys_emptyDoc");
+      expect(
+        (screen.getByTestId("developer-pipe-hooks-pre-0-condition") as HTMLInputElement).value,
+      ).toBe("TYPE == locale");
+      expect(
+        (screen.getByTestId("developer-pipe-hooks-pre-0-on-error") as HTMLSelectElement).value,
+      ).toBe("CONTINUE");
+      expect(
+        (screen.getByTestId("developer-pipe-hooks-pre-0-param-0-name") as HTMLInputElement).value,
+      ).toBe("mode");
+    });
+    await waitFor(() => {
+      const datalist = document.getElementById("developer-pipe-hooks-extensions");
+      expect(
+        datalist?.querySelector(
+          'option[value="Java/global/percussion/system/sys_emptyDoc"]',
+        ),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-pre-add"));
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-1-extension"), {
+      target: { value: " builtin/pipeline/sys_setRequestParam " },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-1-name"), {
+      target: { value: " second " },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-1-on-error"), {
+      target: { value: "CONTINUE" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-pre-1-param-add"));
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-1-param-0-name"), {
+      target: { value: "flag" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-1-param-0-value"), {
+      target: { value: "yes" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-pre-1-up"));
+
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-post-add"));
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-post-0-extension"), {
+      target: { value: "builtin/pipeline/sys_markResult" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-post-0-param-add"));
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-post-0-param-0-name"), {
+      target: { value: "tag" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-post-0-param-0-value"), {
+      target: { value: "post-ok" },
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-save"));
+    await waitFor(() => {
+      expect(putHooks).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        pre: [
+          {
+            name: "second",
+            extensionRef: "builtin/pipeline/sys_setRequestParam",
+            parameters: [
+              { name: "flag", value: "yes", source: "LITERAL", valueType: "STRING" },
+            ],
+            onError: "CONTINUE",
+          },
+          {
+            name: "first",
+            extensionRef: "Java/global/percussion/system/sys_emptyDoc",
+            parameters: [
+              { name: "mode", value: "run", source: "LITERAL", valueType: "STRING" },
+            ],
+            condition: "TYPE == locale",
+            onError: "CONTINUE",
+          },
+        ],
+        post: [
+          {
+            extensionRef: "builtin/pipeline/sys_markResult",
+            parameters: [
+              { name: "tag", value: "post-ok", source: "LITERAL", valueType: "STRING" },
+            ],
+            onError: "FAIL",
+          },
+        ],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-hooks-notice").textContent).toBe(
+        DEV_MSG.PIPE_HOOKS_SAVED,
+      );
+    });
+  });
+
+  it("lifecycle hooks save fail-closes blank refs and invalid param values", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getHooks.mockResolvedValue({
+      pre: [
+        {
+          extensionRef: "builtin/pipeline/sys_setRequestParam",
+          onError: "FAIL",
+          parameters: [],
+        },
+      ],
+      post: [],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-hooks-pre-0-extension") as HTMLInputElement).value,
+      ).toBe("builtin/pipeline/sys_setRequestParam");
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-0-extension"), {
+      target: { value: "   " },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-hooks-error").textContent).toBe(
+        DEV_MSG.PIPE_HOOKS_REF_REQUIRED,
+      );
+    });
+    expect(putHooks).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-0-extension"), {
+      target: { value: "builtin/pipeline/sys_setRequestParam" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-pre-0-param-add"));
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-hooks-error").textContent).toBe(
+        DEV_MSG.PIPE_HOOKS_PARAM_NAME_REQUIRED,
+      );
+    });
+    expect(putHooks).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-0-param-0-name"), {
+      target: { value: "count" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-0-param-0-type"), {
+      target: { value: "NUMBER" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-0-param-0-value"), {
+      target: { value: "abc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-hooks-error").textContent).toBe(
+        DEV_MSG.PIPE_HOOKS_PARAM_NUMBER_INVALID,
+      );
+    });
+    expect(putHooks).not.toHaveBeenCalled();
+  });
+
+  it("cancels lifecycle hook edits back to the loaded snapshot", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getHooks.mockResolvedValue({
+      pre: [
+        {
+          extensionRef: "Java/global/percussion/system/sys_emptyDoc",
+          onError: "FAIL",
+          parameters: [],
+        },
+      ],
+      post: [],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-hooks-pre-0-extension") as HTMLInputElement).value,
+      ).toBe("Java/global/percussion/system/sys_emptyDoc");
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-pre-0-extension"), {
+      target: { value: "builtin/pipeline/sys_fail" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-cancel"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-hooks-pre-0-extension") as HTMLInputElement).value,
+      ).toBe("Java/global/percussion/system/sys_emptyDoc");
+    });
+    expect(putHooks).not.toHaveBeenCalled();
   });
 
   it("Admin saves webhook hooks for the selected resource", async () => {

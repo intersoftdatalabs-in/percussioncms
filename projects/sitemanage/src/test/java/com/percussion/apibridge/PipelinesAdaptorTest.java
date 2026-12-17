@@ -73,6 +73,9 @@ import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
+import com.percussion.rest.pipelines.PipelineHook;
+import com.percussion.rest.pipelines.PipelineHooks;
+import com.percussion.rest.pipelines.PipelineHookParam;
 import com.percussion.rest.pipelines.PipelineWebhookHooks;
 import com.percussion.security.PSSecurityToken;
 import com.percussion.server.PSRequest;
@@ -95,6 +98,9 @@ import com.percussion.services.pipeline.model.PipelineStagesIr;
 import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
 import com.percussion.services.pipeline.model.WhereClauseIr;
+import com.percussion.services.pipeline.model.PipelineHookIr;
+import com.percussion.services.pipeline.model.PipelineHookParamIr;
+import com.percussion.services.pipeline.model.PipelineHooksIr;
 import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.UpdaterStageIr;
 import com.percussion.services.pipeline.IPSPipelineIrService;
@@ -3392,6 +3398,371 @@ class PipelinesAdaptorTest {
           persisted.findResource("items").getWebhookHooks().getPreUrl());
       verify(app, never()).setName(any());
     }
+  }
+
+  @Test
+  void putHooks_requiresAdmin() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> false,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHooks(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      new PipelineHooks()));
+      assertEquals(403, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void putHooks_rejectsInvalidBodyAndHooks() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException missing =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHooks(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      (PipelineHooks) null));
+      assertEquals(400, missing.getResponse().getStatus());
+      assertTrue(missing.getMessage().contains("body is required"), missing.getMessage());
+
+      PipelineHooks badRefBody = new PipelineHooks();
+      PipelineHook badRef = new PipelineHook();
+      badRef.setExtensionRef("  ");
+      badRefBody.setPre(List.of(badRef));
+      WebApplicationException blankRef =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHooks(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      badRefBody));
+      assertEquals(400, blankRef.getResponse().getStatus());
+      assertTrue(blankRef.getMessage().contains("extensionRef"), blankRef.getMessage());
+
+      PipelineHooks badConditionBody = new PipelineHooks();
+      PipelineHook badCond = new PipelineHook();
+      badCond.setExtensionRef("builtin/pipeline/sys_markResult");
+      badCond.setCondition("meta.adapterType ~= HTTP");
+      badConditionBody.setPost(List.of(badCond));
+      WebApplicationException badCondition =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHooks(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      badConditionBody));
+      assertEquals(400, badCondition.getResponse().getStatus());
+      assertTrue(badCondition.getMessage().contains("condition"), badCondition.getMessage());
+
+      PipelineHooks badParamsBody = new PipelineHooks();
+      PipelineHook badParams = new PipelineHook();
+      badParams.setExtensionRef("builtin/pipeline/sys_setRequestParam");
+      PipelineHookParam dup1 = new PipelineHookParam("a", "1");
+      PipelineHookParam dup2 = new PipelineHookParam("a", "2");
+      badParams.setParameters(List.of(dup1, dup2));
+      badParamsBody.setPre(List.of(badParams));
+      WebApplicationException dup =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHooks(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      badParamsBody));
+      assertEquals(400, dup.getResponse().getStatus());
+      assertTrue(dup.getMessage().contains("duplicate"), dup.getMessage());
+
+      WebApplicationException badApp =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putHooks(
+                      URI.create("http://localhost/"),
+                      "../etc",
+                      "items",
+                      new PipelineHooks()));
+      assertEquals(400, badApp.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void putHooks_normalizesAndSavesNativeIr() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHooks body = new PipelineHooks();
+      PipelineHook pre = new PipelineHook();
+      pre.setName("  set flag ");
+      pre.setExtensionRef("  builtin/pipeline/sys_setRequestParam  ");
+      pre.setCondition("  TYPE == locale  ");
+      pre.setOnError(" continue ");
+      PipelineHookParam literal = new PipelineHookParam("flag", "yes");
+      literal.setSource("  ");
+      PipelineHookParam fromRequest = new PipelineHookParam("copy", "  flag ");
+      fromRequest.setSource("request_param");
+      fromRequest.setValueType(" string ");
+      pre.setParameters(List.of(literal, fromRequest));
+      body.setPre(List.of(pre));
+      PipelineHook post = new PipelineHook();
+      post.setExtensionRef("builtin/pipeline/sys_markResult");
+      body.setPost(List.of(post));
+
+      PipelineHooks saved =
+          adaptor.putHooks(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+
+      assertEquals(1, saved.getPre().size());
+      PipelineHook savedPre = saved.getPre().get(0);
+      assertEquals("set flag", savedPre.getName());
+      assertEquals("builtin/pipeline/sys_setRequestParam", savedPre.getExtensionRef());
+      assertEquals("TYPE == locale", savedPre.getCondition());
+      assertEquals("CONTINUE", savedPre.getOnError());
+      assertEquals(2, savedPre.getParameters().size());
+      assertEquals("LITERAL", savedPre.getParameters().get(0).getSource());
+      assertEquals("STRING", savedPre.getParameters().get(0).getValueType());
+      assertEquals("REQUEST_PARAM", savedPre.getParameters().get(1).getSource());
+      assertEquals("flag", savedPre.getParameters().get(1).getValue());
+      assertEquals("FAIL", saved.getPost().get(0).getOnError());
+      assertTrue(saved.getPost().get(0).getParameters().isEmpty());
+
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineIrDocument persisted = cap.getValue();
+      assertEquals(PipelineIrDocument.SOURCE_NATIVE, persisted.getSource());
+      PipelineHooksIr stored = persisted.findResource("items").getHooks();
+      assertNotNull(stored);
+      assertEquals(1, stored.getPre().size());
+      PipelineHookIr storedHook = stored.getPre().get(0);
+      assertEquals("builtin/pipeline/sys_setRequestParam", storedHook.getExtensionRef());
+      assertEquals("set flag", storedHook.getName());
+      assertEquals("TYPE == locale", storedHook.getCondition());
+      assertEquals("CONTINUE", storedHook.getOnError());
+      assertEquals(2, storedHook.getParameters().size());
+      PipelineHookParamIr storedCopy = storedHook.getParameters().get(1);
+      assertEquals("copy", storedCopy.getName());
+      assertEquals("flag", storedCopy.getValue());
+      assertEquals("REQUEST_PARAM", storedCopy.getSource());
+      assertEquals("STRING", storedCopy.getValueType());
+      verify(app, never()).setName(any());
+    }
+  }
+
+  @Test
+  void getHooks_readsPersistedNativeHooks() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = nativeDoc("sys_cmpDocuments", "items", "QUERY");
+    PipelineHooksIr hooks = new PipelineHooksIr();
+    PipelineHookIr pre = new PipelineHookIr();
+    pre.setName("marker");
+    pre.setExtensionRef("builtin/pipeline/sys_markResult");
+    pre.setCondition("meta.adapterType == HTTP");
+    pre.setOnError(PipelineHookIr.ON_ERROR_CONTINUE);
+    PipelineHookParamIr param = new PipelineHookParamIr("tag", "post-ok");
+    param.setSource(PipelineHookParamIr.SOURCE_LITERAL);
+    param.setValueType(PipelineHookParamIr.TYPE_STRING);
+    pre.setParameters(List.of(param));
+    hooks.setPre(List.of(pre));
+    doc.findResource("items").setHooks(hooks);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHooks out =
+          adaptor.getHooks(URI.create("http://localhost/"), "sys_cmpDocuments", "items");
+      assertNotNull(out);
+      assertEquals(1, out.getPre().size());
+      assertEquals("marker", out.getPre().get(0).getName());
+      assertEquals("builtin/pipeline/sys_markResult", out.getPre().get(0).getExtensionRef());
+      assertEquals("CONTINUE", out.getPre().get(0).getOnError());
+      assertEquals("tag", out.getPre().get(0).getParameters().get(0).getName());
+      assertEquals("post-ok", out.getPre().get(0).getParameters().get(0).getValue());
+      assertTrue(out.getPost().isEmpty());
+    }
+  }
+
+  @Test
+  void getHooks_fallsBackToClassicImportedExits() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+
+    PSDataSet ds = mock(PSDataSet.class);
+    when(ds.getName()).thenReturn("items");
+    PSCollection dataSets = new PSCollection(PSDataSet.class);
+    dataSets.add(ds);
+    PSApplication app = mock(PSApplication.class);
+    when(app.getDataSets()).thenReturn(dataSets);
+    PipelineIrDocument imported = nativeDoc("sys_cmpDocuments", "items", "QUERY");
+    PipelineHooksIr hooks = new PipelineHooksIr();
+    PipelineHookIr pre = new PipelineHookIr();
+    pre.setExtensionRef("Java/global/percussion/system/sys_emptyDoc");
+    hooks.setPre(List.of(pre));
+    imported.findResource("items").setHooks(hooks);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHooks out =
+          adaptor.getHooks(URI.create("http://localhost/"), "sys_cmpDocuments", "items");
+      assertNotNull(out);
+      assertEquals(1, out.getPre().size());
+      assertEquals(
+          "Java/global/percussion/system/sys_emptyDoc", out.getPre().get(0).getExtensionRef());
+      assertEquals("FAIL", out.getPre().get(0).getOnError());
+    }
+  }
+
+  @Test
+  void getHooks_unknownApplicationOrResourceReturnsNull() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PSApplication app = mock(PSApplication.class);
+    when(app.getDataSets()).thenReturn(null);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      assertNull(
+          adaptor.getHooks(URI.create("http://localhost/"), "missing", "items"));
+      assertNull(
+          adaptor.getHooks(URI.create("http://localhost/"), "sys_cmpDocuments", "nope"));
+    }
+  }
+
+  @Test
+  void testInvoke_lifecycleHooksRequireExplicitConfirm() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = nativeDoc("hookApp", "hooked", "QUERY");
+    PipelineHooksIr hooks = new PipelineHooksIr();
+    PipelineHookIr pre = new PipelineHookIr();
+    pre.setExtensionRef("builtin/pipeline/sys_fail");
+    hooks.setPre(List.of(pre));
+    doc.findResource("hooked").setHooks(hooks);
+    when(ir.load("hookApp")).thenReturn(Optional.of(doc));
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("http-query");
+    when(runtime.execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class)))
+        .thenReturn(expected);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.testInvoke(
+                    URI.create("http://localhost/services/"),
+                    "hookApp",
+                    "hooked",
+                    new PipelineTestInvokeRequest()));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("lifecycle hooks"), ex.getMessage());
+    verify(runtime, never())
+        .execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class));
+
+    PipelineTestInvokeRequest confirmed = new PipelineTestInvokeRequest();
+    confirmed.setConfirm(Boolean.TRUE);
+    PipelineTestInvokeResult out =
+        adaptor.testInvoke(
+            URI.create("http://localhost/services/"), "hookApp", "hooked", confirmed);
+    assertEquals("http-query", out.getResult().getOperation());
   }
 
   @TempDir private Path publishTempDir;

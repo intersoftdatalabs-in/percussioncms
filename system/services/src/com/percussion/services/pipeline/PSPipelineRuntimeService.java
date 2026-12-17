@@ -18,9 +18,11 @@
 package com.percussion.services.pipeline;
 
 import com.percussion.services.pipeline.binary.PSPipelineBinaryAdapter;
+import com.percussion.services.pipeline.hooks.IPSPipelineHookInvoker;
 import com.percussion.services.pipeline.hooks.IPSPipelinePostExecuteHook;
 import com.percussion.services.pipeline.hooks.IPSPipelinePreExecuteHook;
 import com.percussion.services.pipeline.hooks.PipelineHookContext;
+import com.percussion.services.pipeline.hooks.PSPipelineHookExecutor;
 import com.percussion.services.pipeline.hooks.PSPipelineHttpWebhookInvoker;
 import com.percussion.services.pipeline.http.IPSPipelineHttpAdapter;
 import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
@@ -33,6 +35,7 @@ import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PagerStageIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
+import com.percussion.services.pipeline.model.PipelineHooksIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelinePagingMeta;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
@@ -71,6 +74,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   private final PSPipelineBinaryAdapter binaryAdapter;
   private final List<IPSPipelinePreExecuteHook> preHooks;
   private final List<IPSPipelinePostExecuteHook> postHooks;
+  private final PSPipelineHookExecutor hookExecutor;
   /**
    * Optional datasource routing (parent #1690, BDT slice): maps a validated allow-listed
    * backend-tank {@code datasourceId} to its JDBC adapter. {@code null} keeps the legacy
@@ -158,6 +162,49 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   }
 
   /**
+   * Production constructor with datasource routing and default IR lifecycle hook executor
+   * (parent #1690, HOK-01..HOK-06). The runtime executes ordered pre/post hooks from the
+   * resource IR; no hardcoded empty hook lists are required at the wiring site.
+   */
+  public PSPipelineRuntimeService(
+      IPSPipelineIrService irService,
+      IPSPipelineSqlAdapter sqlAdapter,
+      IPSPipelineHttpAdapter httpAdapter,
+      Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver) {
+    this(
+        irService,
+        sqlAdapter,
+        httpAdapter,
+        List.of(),
+        List.of(),
+        datasourceAdapterResolver,
+        PSPipelineRequestTraceStore.getInstance(),
+        null);
+  }
+
+  /**
+   * Test/extensibility constructor: inject the IR hook invoker that runs resource lifecycle hooks.
+   */
+  public PSPipelineRuntimeService(
+      IPSPipelineIrService irService,
+      IPSPipelineSqlAdapter sqlAdapter,
+      IPSPipelineHttpAdapter httpAdapter,
+      List<IPSPipelinePreExecuteHook> preHooks,
+      List<IPSPipelinePostExecuteHook> postHooks,
+      Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver,
+      IPSPipelineHookInvoker hookInvoker) {
+    this(
+        irService,
+        sqlAdapter,
+        httpAdapter,
+        preHooks,
+        postHooks,
+        datasourceAdapterResolver,
+        PSPipelineRequestTraceStore.getInstance(),
+        hookInvoker);
+  }
+
+  /**
    * Package-visible for tests that isolate last-trace storage from the process singleton.
    */
   PSPipelineRuntimeService(
@@ -174,7 +221,8 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
         preHooks,
         postHooks,
         null,
-        traceStore != null ? traceStore : PSPipelineRequestTraceStore.getInstance());
+        traceStore != null ? traceStore : PSPipelineRequestTraceStore.getInstance(),
+        null);
   }
 
   /** Package-visible for tests that combine a resolver with an isolated trace store. */
@@ -186,6 +234,27 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       List<IPSPipelinePostExecuteHook> postHooks,
       Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver,
       PSPipelineRequestTraceStore traceStore) {
+    this(
+        irService,
+        sqlAdapter,
+        httpAdapter,
+        preHooks,
+        postHooks,
+        datasourceAdapterResolver,
+        traceStore,
+        null);
+  }
+
+  /** Package-visible full constructor with isolated trace store and hook invoker. */
+  PSPipelineRuntimeService(
+      IPSPipelineIrService irService,
+      IPSPipelineSqlAdapter sqlAdapter,
+      IPSPipelineHttpAdapter httpAdapter,
+      List<IPSPipelinePreExecuteHook> preHooks,
+      List<IPSPipelinePostExecuteHook> postHooks,
+      Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver,
+      PSPipelineRequestTraceStore traceStore,
+      IPSPipelineHookInvoker hookInvoker) {
     this.irService = Objects.requireNonNull(irService, "irService");
     this.sqlAdapter = Objects.requireNonNull(sqlAdapter, "sqlAdapter");
     this.httpAdapter = httpAdapter != null ? httpAdapter : new PSPipelineHttpAdapter();
@@ -195,6 +264,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     this.webhookInvoker = new PSPipelineHttpWebhookInvoker();
     this.traceStore = traceStore != null ? traceStore : PSPipelineRequestTraceStore.getInstance();
     this.datasourceAdapterResolver = datasourceAdapterResolver;
+    this.hookExecutor = new PSPipelineHookExecutor(hookInvoker);
   }
 
   @Override
@@ -359,6 +429,10 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     if (clock != null) {
       clock.stage("preHooks", "ok", null);
     }
+    PipelineHooksIr resourceHooks = ctx.getResource() != null ? ctx.getResource().getHooks() : null;
+    if (resourceHooks != null && resourceHooks.getPre() != null) {
+      hookExecutor.runPre(resourceHooks.getPre(), ctx, hookStageSink(clock));
+    }
     webhookInvoker.invokePre(ctx);
     if (clock != null) {
       String preStatus =
@@ -377,10 +451,19 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     if (clock != null) {
       clock.stage("postHooks", "ok", null);
     }
+    PipelineHooksIr resourceHooks = ctx.getResource() != null ? ctx.getResource().getHooks() : null;
+    if (resourceHooks != null && resourceHooks.getPost() != null) {
+      hookExecutor.runPost(resourceHooks.getPost(), ctx, result, hookStageSink(clock));
+    }
     webhookInvoker.invokePost(ctx, result);
     if (clock != null) {
       clock.stage("postWebhook", "ok", null);
     }
+  }
+
+  /** Timed-stage sink for IR lifecycle hooks; null when tracing is disabled. */
+  private static PSPipelineHookExecutor.StageSink hookStageSink(StageClock clock) {
+    return clock == null ? null : clock::stage;
   }
 
   /** Surface pre-webhook outcome on the result metadata when present. */
@@ -720,6 +803,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
             resource.getKind(),
             resource.getStages(),
             resource.getWebhookHooks(),
+            resource.getHooks(),
             resource.getResultPage());
     Map<String, Object> rawParams = req.getParams();
     Map<String, Object> typedParams =

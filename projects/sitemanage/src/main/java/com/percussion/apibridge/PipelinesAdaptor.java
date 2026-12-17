@@ -69,6 +69,9 @@ import com.percussion.rest.pipelines.PipelinePagerSort;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
+import com.percussion.rest.pipelines.PipelineHook;
+import com.percussion.rest.pipelines.PipelineHooks;
+import com.percussion.rest.pipelines.PipelineHookParam;
 import com.percussion.rest.pipelines.PipelineWebhookHooks;
 import com.percussion.security.PSAuthorizationException;
 import com.percussion.security.PSSecurityToken;
@@ -107,12 +110,15 @@ import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PipelineBinaryResourceIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
+import com.percussion.services.pipeline.hooks.PSPipelineHooksValidator;
+import com.percussion.services.pipeline.model.PipelineHookIr;
+import com.percussion.services.pipeline.model.PipelineHookParamIr;
+import com.percussion.services.pipeline.model.PipelineHooksIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
-import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
@@ -830,6 +836,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
               + " without it test invoke is read-only and webhooks never fire",
           400);
     }
+    if (!Boolean.TRUE.equals(req.getConfirm()) && hasConfiguredHooks(resource)) {
+      throw new WebApplicationException(
+          "Test invoke on a resource with lifecycle hooks requires explicit confirm=true;"
+              + " without it test invoke is read-only and hooks never run",
+          400);
+    }
     PipelineExecuteRequest exec = new PipelineExecuteRequest();
     exec.setParams(req.getParams());
     exec.setRows(req.getRows());
@@ -864,6 +876,13 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     return resource != null
         && resource.getWebhookHooks() != null
         && resource.getWebhookHooks().isPresent();
+  }
+
+  /** True when the resource has ordered pre/post lifecycle hooks (Java exits) configured. */
+  private static boolean hasConfiguredHooks(PipelineResourceIr resource) {
+    return resource != null
+        && resource.getHooks() != null
+        && resource.getHooks().isPresent();
   }
 
   /**
@@ -2143,6 +2162,194 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     saved.setPostUrl(stored.getPostUrl());
     saved.setHttpMethod(stored.getHttpMethod());
     return saved;
+  }
+
+  @Override
+  public PipelineHooks getHooks(URI baseUri, String appName, String resourceName) {
+    requireAdmin();
+    String app = requireValidApplicationName(appName);
+    String resource = requireValidResourceName(resourceName);
+    PSSecurityToken tok = currentHooksToken();
+    String name = resolveApplicationName(app, summaryLoader.apply(tok));
+    if (name == null) {
+      return null;
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument nativeDoc = ir.load(name).orElse(null);
+      PipelineResourceIr nativeRes =
+          nativeDoc != null ? nativeDoc.findResource(resource) : null;
+      if (nativeRes != null) {
+        return toHooksResponse(nativeRes.getHooks());
+      }
+      PSApplication classicApp = applicationLoader.apply(name, tok);
+      PSDataSet classicDs = findClassicDataSet(classicApp, resource);
+      if (classicDs == null) {
+        return null;
+      }
+      PipelineIrDocument imported = ir.importClassicApplication(classicApp);
+      PipelineResourceIr importedRes = imported.findResource(resource);
+      return importedRes != null ? toHooksResponse(importedRes.getHooks()) : new PipelineHooks();
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to load pipeline hooks";
+      if (isNotFoundMessage(msg)) {
+        return null;
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  @Override
+  public PipelineHooks putHooks(
+      URI baseUri, String appName, String resourceName, PipelineHooks hooks) {
+    requireAdmin();
+    String app = requireValidApplicationName(appName);
+    String resource = requireValidResourceName(resourceName);
+    if (hooks == null) {
+      throw new WebApplicationException("Pipeline hooks body is required", 400);
+    }
+    PipelineHooksIr irHooks = toHooksIr(hooks);
+    try {
+      PSPipelineHooksValidator.validate(irHooks);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Invalid pipeline hooks", 400);
+    }
+    PSSecurityToken tok = currentHooksToken();
+    String name = resolveApplicationName(app, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr resourceIr = findOrCreateQueryResource(doc, resource);
+      resourceIr.setHooks(irHooks);
+      ir.save(doc);
+      return toHooksResponse(irHooks);
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist pipeline hooks";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /** Guard: lifecycle hook read/write requires a current request security token. */
+  private static PSSecurityToken currentHooksToken() {
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline hooks access");
+    }
+    return req.getSecurityToken();
+  }
+
+  /** Converts the persisted lifecycle hooks IR back to the REST echo shape. */
+  private static PipelineHooks toHooksResponse(PipelineHooksIr stored) {
+    PipelineHooks out = new PipelineHooks();
+    if (stored == null) {
+      return out;
+    }
+    out.setPre(toHookListResponse(stored.getPre()));
+    out.setPost(toHookListResponse(stored.getPost()));
+    return out;
+  }
+
+  private static List<PipelineHook> toHookListResponse(List<PipelineHookIr> hooks) {
+    List<PipelineHook> out = new ArrayList<>();
+    if (hooks == null) {
+      return out;
+    }
+    for (PipelineHookIr hook : hooks) {
+      if (hook == null) {
+        continue;
+      }
+      PipelineHook dto = new PipelineHook();
+      dto.setName(blankToNull(hook.getName()));
+      dto.setExtensionRef(hook.getExtensionRef() != null ? hook.getExtensionRef().trim() : null);
+      dto.setCondition(blankToNull(hook.getCondition()));
+      dto.setOnError(hook.resolvedOnError());
+      List<PipelineHookParam> params = new ArrayList<>();
+      if (hook.getParameters() != null) {
+        for (PipelineHookParamIr param : hook.getParameters()) {
+          if (param == null) {
+            continue;
+          }
+          PipelineHookParam p = new PipelineHookParam();
+          p.setName(param.getName() != null ? param.getName().trim() : null);
+          p.setValue(param.getValue());
+          p.setSource(param.resolvedSource());
+          p.setValueType(param.resolvedValueType());
+          params.add(p);
+        }
+      }
+      dto.setParameters(params);
+      out.add(dto);
+    }
+    return out;
+  }
+
+  /** Normalizes a REST hooks body into validated IR hooks. */
+  private static PipelineHooksIr toHooksIr(PipelineHooks body) {
+    PipelineHooksIr out = new PipelineHooksIr();
+    out.setPre(toHookListIr(body.getPre()));
+    out.setPost(toHookListIr(body.getPost()));
+    return out;
+  }
+
+  private static List<PipelineHookIr> toHookListIr(List<PipelineHook> hooks) {
+    List<PipelineHookIr> out = new ArrayList<>();
+    if (hooks == null) {
+      return out;
+    }
+    for (PipelineHook dto : hooks) {
+      if (dto == null) {
+        out.add(null);
+        continue;
+      }
+      PipelineHookIr hook = new PipelineHookIr();
+      hook.setName(dto.getName() != null ? blankToNull(dto.getName().trim()) : null);
+      hook.setExtensionRef(dto.getExtensionRef() != null ? dto.getExtensionRef().trim() : null);
+      String condition = dto.getCondition() != null ? dto.getCondition().trim() : null;
+      hook.setCondition(blankToNull(condition));
+      String policy = dto.getOnError() != null ? dto.getOnError().trim() : null;
+      hook.setOnError(
+          StringUtils.isBlank(policy)
+              ? PipelineHookIr.ON_ERROR_FAIL
+              : policy.toUpperCase(Locale.ROOT));
+      List<PipelineHookParamIr> params = new ArrayList<>();
+      if (dto.getParameters() != null) {
+        for (PipelineHookParam dtoParam : dto.getParameters()) {
+          if (dtoParam == null) {
+            params.add(null);
+            continue;
+          }
+          PipelineHookParamIr param = new PipelineHookParamIr();
+          param.setName(dtoParam.getName() != null ? dtoParam.getName().trim() : null);
+          String source = dtoParam.getSource() != null ? dtoParam.getSource().trim() : null;
+          String normalizedSource =
+              StringUtils.isBlank(source)
+                  ? PipelineHookParamIr.SOURCE_LITERAL
+                  : source.toUpperCase(Locale.ROOT);
+          param.setSource(normalizedSource);
+          String rawValue = dtoParam.getValue();
+          if (PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(normalizedSource) && rawValue != null) {
+            rawValue = rawValue.trim();
+          }
+          param.setValue(rawValue);
+          String valueType = dtoParam.getValueType() != null ? dtoParam.getValueType().trim() : null;
+          param.setValueType(
+              StringUtils.isBlank(valueType)
+                  ? PipelineHookParamIr.TYPE_STRING
+                  : valueType.toUpperCase(Locale.ROOT));
+          params.add(param);
+        }
+      }
+      hook.setParameters(params);
+      out.add(hook);
+    }
+    return out;
   }
 
   @Override

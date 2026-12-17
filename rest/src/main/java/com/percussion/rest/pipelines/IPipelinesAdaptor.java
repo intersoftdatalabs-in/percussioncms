@@ -133,6 +133,26 @@ public interface IPipelinesAdaptor {
       URI baseUri, String appName, String resourceName, PipelineWebhookHooks hooks);
 
   /**
+   * Admin: read ordered lifecycle hooks / Java exits for one pipeline resource (parent #1690,
+   * HOK-01..HOK-06, CND-03). Native IR hooks win; classic imported input/result exits fill the gap
+   * when no native resource/hooks are stored.
+   *
+   * @return ordered pre/post hooks, or {@code null} when the application/resource is not visible
+   */
+  PipelineHooks getHooks(URI baseUri, String appName, String resourceName);
+
+  /**
+   * Admin: persist ordered lifecycle hooks / Java exits on a native pipeline resource. Full
+   * replace: omitted/empty lists clear that phase. Blank or unsafe extension references, unknown
+   * error policies, malformed conditions, and invalid/non-coercible parameters are rejected (400).
+   * Classic XML Applications are not mutated.
+   *
+   * @return saved hooks, never {@code null}
+   */
+  PipelineHooks putHooks(
+      URI baseUri, String appName, String resourceName, PipelineHooks hooks);
+
+  /**
    * Admin: persist nested AND/OR selector filter groups on a native pipeline resource. Classic
    * XML Applications are not mutated. Malformed groups, leftover HTTP credentials, and non-local
    * backends are rejected.

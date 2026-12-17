@@ -52,8 +52,7 @@ public final class PSPipelineRuntimeServiceLocator {
                   PSPipelineIrServiceLocator.getPipelineIrService(),
                   new UnconfiguredSqlAdapter(),
                   new PSPipelineHttpAdapter(),
-                  List.of(),
-                  List.of());
+                  (Function<String, IPSPipelineSqlAdapter>) null);
           SERVICE.set(svc);
         }
       }
@@ -82,8 +81,6 @@ public final class PSPipelineRuntimeServiceLocator {
         PSPipelineIrServiceLocator.getPipelineIrService(),
         new UnconfiguredSqlAdapter(),
         new PSPipelineHttpAdapter(),
-        List.of(),
-        List.of(),
         datasourceAdapterResolver);
   }
 
