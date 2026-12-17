@@ -1627,84 +1627,154 @@ public class PSPublishingJob implements Runnable
             psvc.loadEditionTasks(edition.getGUID());
       }
       boolean post = m_statusCallback != null;
-      boolean success;
-      
-      if (post)
-      {
-         IPSPublisherJobStatus status = getStatus();
-         success = status.countFailedItems() == 0;
-      }
-      else
-      {
-         success = true;
-      }
-      
-      IPSEditionTaskLog log;
-      
+      boolean success = !post || getStatus().countFailedItems() == 0;
+
       for(IPSEditionTaskDef task : m_tasks)
       {
          // Tasks will be in order, so we can just run through and run each
          // one
-         if ((post && task.getSequence() >= 0) ||
-               (!post && task.getSequence() < 0))
+         if (isTaskInPhase(task, post))
          {
-            log = psvc.createEditionTaskLog();
-            log.setTaskId(task.getTaskId());
-            log.setJobId(m_jobid);
-            log.setStatus(false);
-            
-            PSPublishingJob.log.info("Running edition task {}" , task.getExtensionName());
-            PSStopwatch sw = new PSStopwatch();
-            sw.start();
-            try
-            {
-               IPSEditionTask ext = getTask(task.getExtensionName());
-               ext.perform(edition, site, start_time, end_time, m_jobid,
-                     duration, success, task.getParams(), 
-                     m_statusCallback);
-               log.setStatus(true);
-            }
-            catch(Exception e)
-            {
-               m_hasTaskError = true;
-               
-               String msg = "Failure running edition task name="
-                     + task.getExtensionName()
-                     + ". The underlying error is: " + e.getLocalizedMessage();
-               String serverLog = "Failed to run edition task name="
-                  + task.getExtensionName()
-                  + ", while running publishing Job id=" + m_jobid
-                  + ", Edition " + getLogLabel(edition) + ".";
-               if (task.getContinueOnFailure())
-               {
-                  PSPublishingJob.log.warn(serverLog, e);
-               }
-               else if (post)
-               {
-                  msg = msg + ", terminating task processing";
-                  PSPublishingJob.log.error(serverLog, e);
-               }
-               else
-               {
-                  msg = msg + ", terminating edition";
-                  PSPublishingJob.log.error(serverLog, e);
-               }
-               log.setMessage(msg);
-               recordTaskFailure(psvc, msg);
-               if (!task.getContinueOnFailure() && !post)
-               {
-                  throw new RuntimeException(e);
-               }
-            }
-            finally
-            {
-               sw.stop();
-               log.setElapsed((int) sw.elapsed());
-               psvc.saveEditionTaskLog(log);
-            }
+            runEditionTask(psvc, task, edition, site, start_time, end_time,
+                  duration, success, post);
          }
       }
-      
+
+   }
+
+   /**
+    * Determines whether a task belongs to the phase being run (pre- or
+    * post-edition).
+    *
+    * @param task the edition task definition, assumed never <code>null</code>.
+    * @param post <code>true</code> when running post-edition tasks.
+    * @return <code>true</code> if the task should run in the current phase.
+    */
+   private static boolean isTaskInPhase(IPSEditionTaskDef task, boolean post)
+   {
+      int sequence = task.getSequence();
+      return post ? sequence >= 0 : sequence < 0;
+   }
+
+   /**
+    * Runs a single edition task and records its execution log.
+    *
+    * @param psvc the publisher service, assumed never <code>null</code>.
+    * @param task the task to run, assumed never <code>null</code>.
+    * @param edition the edition, assumed never <code>null</code>.
+    * @param site the site, assumed never <code>null</code>.
+    * @param start_time the start time for the job.
+    * @param end_time the end time for the job.
+    * @param duration the duration of the job.
+    * @param success whether the job has succeeded so far.
+    * @param post <code>true</code> when running post-edition tasks.
+    */
+   private void runEditionTask(IPSPublisherService psvc, IPSEditionTaskDef task,
+         IPSEdition edition, IPSSite site, Date start_time, Date end_time,
+         long duration, boolean success, boolean post)
+   {
+      IPSEditionTaskLog log = psvc.createEditionTaskLog();
+      log.setTaskId(task.getTaskId());
+      log.setJobId(m_jobid);
+      log.setStatus(false);
+
+      PSPublishingJob.log.info("Running edition task {}" , task.getExtensionName());
+      PSStopwatch sw = new PSStopwatch();
+      sw.start();
+      try
+      {
+         IPSEditionTask ext = getTask(task.getExtensionName());
+         ext.perform(edition, site, start_time, end_time, m_jobid,
+               duration, success, task.getParams(), 
+               m_statusCallback);
+         log.setStatus(true);
+      }
+      catch(Exception e)
+      {
+         handleEditionTaskFailure(psvc, task, edition, post, log, e);
+      }
+      finally
+      {
+         sw.stop();
+         log.setElapsed((int) sw.elapsed());
+         psvc.saveEditionTaskLog(log);
+      }
+   }
+
+   /**
+    * Records and logs a task failure, terminating the edition when the task
+    * is a pre-edition task that does not continue on failure.
+    *
+    * @param psvc the publisher service, assumed never <code>null</code>.
+    * @param task the failed task, assumed never <code>null</code>.
+    * @param edition the edition, assumed never <code>null</code>.
+    * @param post <code>true</code> when running post-edition tasks.
+    * @param log the edition task log, assumed never <code>null</code>.
+    * @param e the failure that occurred, assumed never <code>null</code>.
+    */
+   private void handleEditionTaskFailure(IPSPublisherService psvc,
+         IPSEditionTaskDef task, IPSEdition edition, boolean post,
+         IPSEditionTaskLog log, Exception e)
+   {
+      m_hasTaskError = true;
+
+      String msg = editionTaskFailureMessage(task, e, post);
+      String serverLog = "Failed to run edition task name="
+         + task.getExtensionName()
+         + ", while running publishing Job id=" + m_jobid
+         + ", Edition " + getLogLabel(edition) + ".";
+      if (task.getContinueOnFailure())
+      {
+         PSPublishingJob.log.warn(serverLog, e);
+      }
+      else
+      {
+         PSPublishingJob.log.error(serverLog, e);
+      }
+      log.setMessage(msg);
+      recordTaskFailure(psvc, msg);
+      if (terminatesEdition(task, post))
+      {
+         throw new RuntimeException(e);
+      }
+   }
+
+   /**
+    * Builds the failure message recorded for a failed edition task. A task
+    * that does not continue on failure reports whether task processing or the
+    * whole edition was terminated.
+    *
+    * @param task the failed task, assumed never <code>null</code>.
+    * @param e the failure that occurred, assumed never <code>null</code>.
+    * @param post <code>true</code> when running post-edition tasks.
+    * @return the failure message, never <code>null</code>.
+    */
+   private static String editionTaskFailureMessage(IPSEditionTaskDef task,
+         Exception e, boolean post)
+   {
+      String msg = "Failure running edition task name="
+            + task.getExtensionName()
+            + ". The underlying error is: " + e.getLocalizedMessage();
+      if (task.getContinueOnFailure())
+      {
+         return msg;
+      }
+      return msg + (post
+            ? ", terminating task processing"
+            : ", terminating edition");
+   }
+
+   /**
+    * Determines whether a task failure aborts the edition. Only pre-edition
+    * tasks that do not continue on failure terminate the edition.
+    *
+    * @param task the failed task, assumed never <code>null</code>.
+    * @param post <code>true</code> when running post-edition tasks.
+    * @return <code>true</code> if the failure terminates the edition.
+    */
+   private static boolean terminatesEdition(IPSEditionTaskDef task, boolean post)
+   {
+      return !task.getContinueOnFailure() && !post;
    }
    
    /**
