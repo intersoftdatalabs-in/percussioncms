@@ -32773,6 +32773,15 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.contentBrowser@Loading preview">
       <tuv xml:lang="en-us"><seg>Loading preview</seg></tuv>
     <tuv xml:lang="lou"><seg>Ap chaje prévi</seg></tuv><tuv xml:lang="de"><seg>Vorschau wird geladen</seg></tuv></tu>
+    <!-- #8342: Active Assembly authoring-depth keys (cross-slot drag hint, Edit Outlines / Preview-Only toggle). -->
+    <tu tuid="perc.ui.assembly@Drag to another slot to move">
+      <tuv xml:lang="en-us"><seg>Drag to another slot to move</seg></tuv></tu>
+    <tu tuid="perc.ui.assembly@Edit outlines">
+      <tuv xml:lang="en-us"><seg>Edit outlines</seg></tuv></tu>
+    <tu tuid="perc.ui.assembly@Preview only">
+      <tuv xml:lang="en-us"><seg>Preview only</seg></tuv></tu>
+    <tu tuid="perc.ui.assembly@Preview only — edit outlines hidden">
+      <tuv xml:lang="en-us"><seg>Preview only — edit outlines hidden</seg></tuv></tu>
 
   </body>
 </tmx>

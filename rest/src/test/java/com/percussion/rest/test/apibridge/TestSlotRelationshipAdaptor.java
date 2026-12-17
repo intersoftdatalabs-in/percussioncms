@@ -39,13 +39,17 @@ public class TestSlotRelationshipAdaptor implements ISlotRelationshipAdaptor {
 
   @Override
   public SlotRelationship add(SlotAddRequest request) {
+    // Deterministic human-readable labels (#8342) so the shared Spring context and
+    // resource tests exercise the optional title/label fields end to end.
     return new SlotRelationship(
         1,
         request.getOwnerId(),
         request.getDependentId(),
         request.getSlotId(),
         request.getTemplateId(),
-        0);
+        0,
+        "Test item " + request.getDependentId(),
+        "Test template " + request.getTemplateId());
   }
 
   @Override
@@ -60,7 +64,15 @@ public class TestSlotRelationshipAdaptor implements ISlotRelationshipAdaptor {
 
   @Override
   public SlotRelationship changeTemplateSlot(int relationshipId, SlotTemplateSlotRequest request) {
-    return new SlotRelationship(relationshipId, 0, 0, request.getSlotId(), request.getTemplateId(), 0);
+    return new SlotRelationship(
+        relationshipId,
+        0,
+        0,
+        request.getSlotId(),
+        request.getTemplateId(),
+        0,
+        null,
+        "Test template " + request.getTemplateId());
   }
 
   @Override

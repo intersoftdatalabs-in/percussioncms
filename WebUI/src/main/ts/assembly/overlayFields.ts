@@ -1021,6 +1021,171 @@ export function parseAaFieldObjectId(
   }
 }
 
+/** PSAAObjectId JSON array: index 0 = node type, 9 = slot id, 10 = relationship id. */
+export const AA_OBJECT_NODE_TYPE_INDEX = 0;
+export const AA_OBJECT_SLOT_ID_INDEX = 9;
+export const AA_OBJECT_RELATIONSHIP_ID_INDEX = 10;
+
+/** Classic AA node types carried at PSAAObjectId index 0. */
+export const AA_NODE_TYPE_SLOT = 1;
+export const AA_NODE_TYPE_SNIPPET = 2;
+
+export interface AaSlotObjectId {
+  nodeType: number | null;
+  contentId: string;
+  slotId: number | null;
+  relationshipId: number | null;
+}
+
+function positiveIntOrNull(value: unknown): number | null {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * Parse a classic {@code PSAAObjectId} JSON-array id for slot / snippet selection
+ * (#8342 direct-on-canvas selection). Slot and snippet markers carry the numeric
+ * slot id at index 9 and the relationship id at index 10.
+ */
+export function parseAaSlotObjectId(
+  raw: string | null | undefined,
+): AaSlotObjectId | null {
+  if (raw == null) {
+    return null;
+  }
+  const text = decodeAaObjectIdText(raw).trim();
+  if (!text.startsWith("[")) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!Array.isArray(parsed) || parsed.length <= AA_OBJECT_SLOT_ID_INDEX) {
+      return null;
+    }
+    return {
+      nodeType: positiveIntOrNull(parsed[AA_OBJECT_NODE_TYPE_INDEX]) ?? (parsed[AA_OBJECT_NODE_TYPE_INDEX] === 0 ? 0 : null),
+      contentId: String(parsed[AA_OBJECT_CONTENT_ID_INDEX] ?? "").trim(),
+      slotId: positiveIntOrNull(parsed[AA_OBJECT_SLOT_ID_INDEX]),
+      relationshipId: positiveIntOrNull(parsed[AA_OBJECT_RELATIONSHIP_ID_INDEX]),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface CanvasSlotLike {
+  slotId: number;
+  name?: string;
+  label?: string;
+  items: readonly { relationshipId: number; dependentId?: number }[];
+}
+
+export interface CanvasSlotSelection {
+  slotId: number;
+  relationshipId: number | null;
+}
+
+function slotById(
+  slots: readonly CanvasSlotLike[],
+  slotId: number | null,
+): CanvasSlotLike | null {
+  if (slotId == null) {
+    return null;
+  }
+  return slots.find((slot) => slot.slotId === slotId) ?? null;
+}
+
+function selectionForSlot(
+  slot: CanvasSlotLike,
+  relationshipId: number | null,
+  dependentId: string,
+): CanvasSlotSelection {
+  const byRel =
+    relationshipId != null
+      ? slot.items.find((item) => item.relationshipId === relationshipId)
+      : undefined;
+  if (byRel) {
+    return { slotId: slot.slotId, relationshipId: byRel.relationshipId };
+  }
+  const wanted = Number(dependentId);
+  const byDependent =
+    Number.isFinite(wanted) && wanted > 0
+      ? slot.items.find((item) => item.dependentId === wanted)
+      : undefined;
+  return {
+    slotId: slot.slotId,
+    relationshipId: byDependent?.relationshipId ?? null,
+  };
+}
+
+/**
+ * Resolve a click inside the assembled preview to a canvas slot (#8342). Explicit
+ * {@code data-assembly-slot-id} markers win, then classic {@code PsAaSnippet} /
+ * {@code PsAaSlot} markers and their PSAAObjectId slot/relationship ids, then the
+ * slot marker label. Unknown slots resolve to {@code null} so a stray click never
+ * selects a slot the canvas does not have.
+ */
+export function resolveCanvasSlotSelection(
+  target: unknown,
+  slots: readonly CanvasSlotLike[],
+): CanvasSlotSelection | null {
+  const el = target as Element | null;
+  if (el == null || typeof el.closest !== "function" || slots.length === 0) {
+    return null;
+  }
+  const explicit = el.closest("[data-assembly-slot-id]");
+  if (explicit) {
+    const slot = slotById(
+      slots,
+      positiveIntOrNull(explicit.getAttribute("data-assembly-slot-id")),
+    );
+    if (slot) {
+      return selectionForSlot(
+        slot,
+        positiveIntOrNull(explicit.getAttribute("data-assembly-relationship-id")),
+        explicit.getAttribute("data-assembly-dependent-id") ?? "",
+      );
+    }
+  }
+  const snippet = el.closest(".PsAaSnippet");
+  if (snippet) {
+    const parsed = parseAaSlotObjectId(snippet.getAttribute("id"));
+    const slot =
+      slotById(slots, parsed?.slotId ?? null) ??
+      slots.find((row) =>
+        parsed?.relationshipId != null
+          ? row.items.some((item) => item.relationshipId === parsed.relationshipId)
+          : false,
+      ) ??
+      null;
+    if (slot) {
+      return selectionForSlot(slot, parsed?.relationshipId ?? null, parsed?.contentId ?? "");
+    }
+  }
+  const slotEl = el.closest(".PsAaSlot");
+  if (slotEl) {
+    const parsed = parseAaSlotObjectId(slotEl.getAttribute("id"));
+    const byId = slotById(slots, parsed?.slotId ?? null);
+    if (byId) {
+      return { slotId: byId.slotId, relationshipId: null };
+    }
+    const label = (
+      slotEl.getAttribute("psaalabel") ??
+      slotEl.getAttribute("psAaLabel") ??
+      ""
+    ).trim();
+    if (label) {
+      const byLabel = slots.find(
+        (row) => (row.label?.trim() ?? "") === label || (row.name?.trim() ?? "") === label,
+      );
+      if (byLabel) {
+        return { slotId: byLabel.slotId, relationshipId: null };
+      }
+    }
+  }
+  return null;
+}
+
 function knownFieldNames(fields: OverlayField[]): Set<string> {
   return new Set(fields.map((f) => f.name));
 }
@@ -1467,12 +1632,70 @@ export function clearFieldOverlay(root: ParentNode): void {
     html.removeAttribute("data-assembly-value");
     html.removeAttribute("data-assembly-required");
     html.removeAttribute("data-assembly-number");
+    html.removeAttribute("data-assembly-preview-only");
+    html.removeAttribute("data-assembly-was-editable");
+    html.style.display = "";
+    html.style.outline = "";
     html.removeAttribute("spellcheck");
     const testId = html.getAttribute("data-testid") ?? "";
     if (testId.startsWith("assembly-inline-field-")) {
       html.removeAttribute("data-testid");
     }
   });
+}
+
+/** Marker left on a painted node while Preview Only hides its edit chrome (#8342). */
+export const PREVIEW_ONLY_ATTR = "data-assembly-preview-only";
+const PREVIEW_ONLY_WAS_EDITABLE_ATTR = "data-assembly-was-editable";
+
+/**
+ * Hide or restore the inline edit chrome on a painted preview document (#8342
+ * Edit Outlines / Preview-Only toggle). Preview-only strips {@code contenteditable}
+ * (remembering which nodes were editable), suppresses the outline, and hides the
+ * mounted link/date/keyword inputs in place; turning it off restores exactly those
+ * nodes. Values are untouched, so a later save still reads the same edits. Returns
+ * the number of painted nodes toggled.
+ */
+export function setPreviewOnly(root: ParentNode, previewOnly: boolean): number {
+  let toggled = 0;
+  if (previewOnly) {
+    root.querySelectorAll("[data-assembly-field]").forEach((el) => {
+      const html = el as HTMLElement;
+      if (html.getAttribute(PREVIEW_ONLY_ATTR) === "true") {
+        return;
+      }
+      const editable = html.contentEditable === "true";
+      html.setAttribute(PREVIEW_ONLY_WAS_EDITABLE_ATTR, editable ? "true" : "false");
+      html.setAttribute(PREVIEW_ONLY_ATTR, "true");
+      if (isFormValueElement(html)) {
+        html.style.display = "none";
+      } else {
+        // Set the attribute explicitly (and the property for jsdom): removing
+        // contenteditable after setting "false" would leave "inherit" in Chromium.
+        html.setAttribute("contenteditable", "false");
+        html.contentEditable = "false";
+        html.style.outline = "none";
+      }
+      toggled += 1;
+    });
+    return toggled;
+  }
+  root.querySelectorAll(`[${PREVIEW_ONLY_ATTR}="true"]`).forEach((el) => {
+    const html = el as HTMLElement;
+    if (isFormValueElement(html)) {
+      html.style.display = "";
+    } else {
+      html.style.outline = "";
+      if (html.getAttribute(PREVIEW_ONLY_WAS_EDITABLE_ATTR) === "true") {
+        html.setAttribute("contenteditable", "true");
+        html.contentEditable = "true";
+      }
+    }
+    html.removeAttribute(PREVIEW_ONLY_ATTR);
+    html.removeAttribute(PREVIEW_ONLY_WAS_EDITABLE_ATTR);
+    toggled += 1;
+  });
+  return toggled;
 }
 
 /**

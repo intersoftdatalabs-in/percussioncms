@@ -70,6 +70,28 @@ public class SlotRelationshipResourceTest {
   }
 
   @Test
+  public void addSuccessCarriesHumanReadableLabels() {
+    // #8342: optional dependentTitle/templateLabel ride the wire unchanged; the
+    // six-arg constructor leaves them null for older callers (backward-compatible).
+    SlotAddRequest req = new SlotAddRequest();
+    req.setOwnerId(10);
+    req.setDependentId(20);
+    req.setSlotId(3);
+    req.setTemplateId(4);
+    SlotRelationship created =
+        new SlotRelationship(99, 10, 20, 3, 4, 0, "Spring Announcement", "Callout snippet");
+    when(adaptor.add(req)).thenReturn(created);
+    SlotRelationship out = resource.add(req);
+    assertSame(created, out);
+    assertEquals("Spring Announcement", out.getDependentTitle());
+    assertEquals("Callout snippet", out.getTemplateLabel());
+
+    SlotRelationship legacy = new SlotRelationship(99, 10, 20, 3, 4, 0);
+    assertEquals(null, legacy.getDependentTitle());
+    assertEquals(null, legacy.getTemplateLabel());
+  }
+
+  @Test
   public void addMissingIdsIs400() {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.add(new SlotAddRequest()));

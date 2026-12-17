@@ -18,6 +18,7 @@ package com.percussion.apibridge;
 
 import com.intsof.percussioncms.auditlog.codes.WebserviceErrorCodes;
 import com.percussion.cms.objectstore.PSAaRelationship;
+import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.cms.objectstore.PSRelationshipFilter;
 import com.percussion.cms.objectstore.server.PSItemDefManager;
 import com.percussion.design.objectstore.PSRelationshipConfig;
@@ -37,6 +38,8 @@ import com.percussion.services.assembly.PSAssemblyServiceLocator;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.IPSGuidManager;
 import com.percussion.services.guidmgr.PSGuidManagerLocator;
+import com.percussion.services.legacy.IPSCmsObjectMgr;
+import com.percussion.services.legacy.PSCmsObjectMgrLocator;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.types.PSPair;
@@ -45,12 +48,15 @@ import com.percussion.webservices.content.IPSContentWs;
 import com.percussion.webservices.content.PSContentWsLocator;
 import jakarta.ws.rs.WebApplicationException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeSet;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -68,17 +74,33 @@ public class SlotRelationshipAdaptor implements ISlotRelationshipAdaptor {
   private final AssemblyLookup assembly;
   private final GuidFactory guids;
   private final TypeNamer typeNamer;
+  private final DependentNamer dependentNamer;
 
   public SlotRelationshipAdaptor() {
-    this(liveContentWs(), liveAssembly(), liveGuids(), SlotRelationshipAdaptor::liveTypeName);
+    this(
+        liveContentWs(),
+        liveAssembly(),
+        liveGuids(),
+        SlotRelationshipAdaptor::liveTypeName,
+        SlotRelationshipAdaptor::liveDependentNames);
   }
 
   SlotRelationshipAdaptor(
       ContentWs contentWs, AssemblyLookup assembly, GuidFactory guids, TypeNamer typeNamer) {
+    this(contentWs, assembly, guids, typeNamer, ids -> Map.of());
+  }
+
+  SlotRelationshipAdaptor(
+      ContentWs contentWs,
+      AssemblyLookup assembly,
+      GuidFactory guids,
+      TypeNamer typeNamer,
+      DependentNamer dependentNamer) {
     this.contentWs = contentWs;
     this.assembly = assembly;
     this.guids = guids;
     this.typeNamer = typeNamer;
+    this.dependentNamer = dependentNamer;
   }
 
   @Override
@@ -340,9 +362,7 @@ public class SlotRelationshipAdaptor implements ISlotRelationshipAdaptor {
     List<PSAaRelationship> rels =
         contentWs.loadSlotContentRelationships(guids.content(ownerId), slot.getGUID());
     if (rels != null) {
-      for (PSAaRelationship rel : rels) {
-        items.add(toWire(rel));
-      }
+      items.addAll(toWireAll(rels));
     }
     String name = StringUtils.defaultString(slot.getName());
     String label = StringUtils.defaultIfBlank(slot.getLabel(), name);
@@ -356,8 +376,7 @@ public class SlotRelationshipAdaptor implements ISlotRelationshipAdaptor {
     List<PSAaRelationship> rels = contentWs.loadContentRelations(filter, true);
     Map<Integer, SlotCanvasSlot> bySlot = new LinkedHashMap<>();
     if (rels != null) {
-      for (PSAaRelationship rel : rels) {
-        SlotRelationship wire = toWire(rel);
+      for (SlotRelationship wire : toWireAll(rels)) {
         SlotCanvasSlot slot =
             bySlot.computeIfAbsent(
                 wire.getSlotId(),
@@ -398,7 +417,48 @@ public class SlotRelationshipAdaptor implements ISlotRelationshipAdaptor {
     return -1;
   }
 
-  private static SlotRelationship toWire(PSAaRelationship rel) {
+  /**
+   * Batch-enrich relationships with human-readable labels (#8342): dependent titles come from
+   * one component-summary lookup for the whole batch (same peer as
+   * {@code AssemblyRevisionCompareBuilder.liveNames}); template labels from the assembly
+   * template catalog, cached per template id. A failed lookup leaves the optional field
+   * {@code null} — the numeric-id wire shape is unchanged, so the canvas never fails here.
+   */
+  private List<SlotRelationship> toWireAll(List<PSAaRelationship> rels) {
+    Map<Integer, String> titles = dependentTitles(rels);
+    Map<Integer, String> templateLabels = new HashMap<>();
+    List<SlotRelationship> out = new ArrayList<>(rels.size());
+    for (PSAaRelationship rel : rels) {
+      out.add(toWire(rel, titles, templateLabels));
+    }
+    return out;
+  }
+
+  private Map<Integer, String> dependentTitles(List<PSAaRelationship> rels) {
+    List<Integer> ids = new ArrayList<>();
+    for (PSAaRelationship rel : rels) {
+      if (rel != null && rel.getDependent() != null) {
+        ids.add(rel.getDependent().getId());
+      }
+    }
+    if (ids.isEmpty()) {
+      return Map.of();
+    }
+    try {
+      Map<Integer, String> names = dependentNamer.names(new TreeSet<>(ids));
+      return names == null ? Map.of() : names;
+    } catch (RuntimeException e) {
+      log.debug("Slot dependent title lookup failed: {}", e.toString());
+      return Map.of();
+    }
+  }
+
+  private SlotRelationship toWire(PSAaRelationship rel) {
+    return toWireAll(List.of(rel)).get(0);
+  }
+
+  private SlotRelationship toWire(
+      PSAaRelationship rel, Map<Integer, String> titles, Map<Integer, String> templateLabels) {
     int rid = rel.getId();
     int ownerId = rel.getOwner() != null ? rel.getOwner().getId() : 0;
     int dependentId = rel.getDependent() != null ? rel.getDependent().getId() : 0;
@@ -417,7 +477,24 @@ public class SlotRelationshipAdaptor implements ISlotRelationshipAdaptor {
     } catch (RuntimeException ignored) {
       sortRank = 0;
     }
-    return new SlotRelationship(rid, ownerId, dependentId, slotId, templateId, sortRank);
+    String dependentTitle = StringUtils.trimToNull(titles.get(dependentId));
+    String templateLabel =
+        templateId > 0 ? templateLabels.computeIfAbsent(templateId, this::templateLabel) : null;
+    return new SlotRelationship(
+        rid, ownerId, dependentId, slotId, templateId, sortRank, dependentTitle, templateLabel);
+  }
+
+  private String templateLabel(int templateId) {
+    try {
+      IPSAssemblyTemplate template = assembly.findTemplate(guids.template(templateId));
+      if (template != null) {
+        return StringUtils.trimToNull(
+            StringUtils.defaultIfBlank(template.getLabel(), template.getName()));
+      }
+    } catch (Exception e) {
+      log.debug("Slot template label lookup failed for {}: {}", templateId, e.toString());
+    }
+    return null;
   }
 
   private static CollectionSafe<PSPair<IPSGuid, IPSGuid>> safeAssociations(IPSTemplateSlot slot) {
@@ -444,9 +521,33 @@ public class SlotRelationshipAdaptor implements ISlotRelationshipAdaptor {
     }
   }
 
+  /** Dependent titles via component summaries — same live peer as the revision compare. */
+  private static Map<Integer, String> liveDependentNames(Collection<Integer> contentIds) {
+    Map<Integer, String> out = new LinkedHashMap<>();
+    if (contentIds == null || contentIds.isEmpty()) {
+      return out;
+    }
+    IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
+    List<PSComponentSummary> summaries = cms.loadComponentSummaries(new TreeSet<>(contentIds));
+    if (summaries != null) {
+      for (PSComponentSummary summary : summaries) {
+        if (summary != null) {
+          out.put(summary.getContentId(), StringUtils.defaultString(summary.getName()));
+        }
+      }
+    }
+    return out;
+  }
+
   @FunctionalInterface
   interface TypeNamer {
     String name(int contentTypeId);
+  }
+
+  /** Batch dependent-item titles by content id; missing ids stay absent (client falls back). */
+  @FunctionalInterface
+  interface DependentNamer {
+    Map<Integer, String> names(Collection<Integer> contentIds);
   }
 
   interface GuidFactory {

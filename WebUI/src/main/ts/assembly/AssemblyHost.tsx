@@ -69,6 +69,7 @@ import {
   moveSlotRelationship,
   removeSlotRelationship,
   type SlotCanvas,
+  type SlotRelationship,
 } from "../api/contentExplorer/slotRelationshipApi";
 import type { MenuAction, SelectionResult } from "../api/contentExplorer/types";
 import { getContentTypeDetail } from "../api/developer/contentTypesApi";
@@ -129,7 +130,9 @@ import {
   persistOverlayEdits,
   readOverlayEdits,
   repaintFieldOverlay,
+  resolveCanvasSlotSelection,
   restoreOverlayValues,
+  setPreviewOnly,
   scalarOverlayFields,
   type OverlayField,
   type OverlayFieldEdit,
@@ -165,6 +168,20 @@ export interface AssemblyTemplateOption {
 
 /** Drag payload for reordering a slot relationship on the assembly canvas. */
 export const SLOT_ITEM_DRAG_MIME = "application/x-perc-assembly-slot-item";
+
+/**
+ * Human-readable slot-item label (#8342): dependent title when the server resolved
+ * one, snippet template label in parentheses when present, and the numeric
+ * {@code Item <dependentId>} fallback otherwise so older payloads still read well.
+ */
+export function slotItemLabel(
+  item: Pick<SlotRelationship, "dependentId" | "dependentTitle" | "templateLabel">,
+): string {
+  const title = item.dependentTitle?.trim();
+  const base = title || `${message(ASSEMBLY_MSG.SLOT_ITEM)} ${item.dependentId}`;
+  const template = item.templateLabel?.trim();
+  return template ? `${base} (${template})` : base;
+}
 
 function defaultLoadKeywords(): Promise<KeywordSummary[]> {
   return listKeywords(true);
@@ -597,6 +614,13 @@ export function AssemblyHost({
   >("status");
   const [dragRelId, setDragRelId] = useState<number | null>(null);
   const [dragOverRelId, setDragOverRelId] = useState<number | null>(null);
+  const [dragOverSlotId, setDragOverSlotId] = useState<number | null>(null);
+  /** Preview-Only (#8342): hides inline edit outlines/chrome in the preview. */
+  const [previewOnly, setPreviewOnlyState] = useState(false);
+  const previewOnlyRef = useRef(false);
+  /** Latest canvas for the preview-document click listener (attached once per doc). */
+  const canvasRef = useRef<SlotCanvas | null>(null);
+  canvasRef.current = canvas;
   const [dialog, setDialog] = useState<
     null | "add" | "create" | "change"
   >(null);
@@ -858,6 +882,12 @@ export function AssemblyHost({
       }
       root.setAttribute("data-aa-rich-listeners", "true");
       const showForEvent = (event: Event): void => {
+        // Preview Only (#8342): inline HTML nodes keep their field markers, but
+        // clicking one must not reopen the rich-text editing toolbar.
+        if (previewOnlyRef.current) {
+          setRichField(null);
+          return;
+        }
         const candidate = event.target as unknown as {
           closest?: (selector: string) => Element | null;
         } | null;
@@ -883,6 +913,32 @@ export function AssemblyHost({
     [],
   );
 
+  /**
+   * Direct-on-canvas slot selection (#8342): a click on a slot/snippet marker
+   * inside the preview iframe selects that slot (and snippet) in the host chip
+   * bar. Attached with the overlay paint like the rich-toolbar listeners, one
+   * marker per preview document; resolution reads the latest canvas via ref.
+   */
+  const attachCanvasSlotSelectionListeners = useCallback((doc: Document): void => {
+    const root = doc.documentElement;
+    if (root == null || root.getAttribute("data-aa-slot-listeners") === "true") {
+      return;
+    }
+    root.setAttribute("data-aa-slot-listeners", "true");
+    doc.addEventListener("click", (event: Event) => {
+      const selection = resolveCanvasSlotSelection(
+        event.target,
+        canvasRef.current?.slots ?? [],
+      );
+      if (selection == null) {
+        return;
+      }
+      setSelectedSlotId(selection.slotId);
+      setSelectedRelId(selection.relationshipId);
+      setSlotNotice(null);
+    });
+  }, []);
+
   const paintFieldOverlay = useCallback(() => {
     const doc = getPreviewDocument(frameRef.current);
     if (doc == null || contentId == null || !schemaReady) {
@@ -893,12 +949,17 @@ export function AssemblyHost({
     const painted = repaintFieldOverlay(doc, overlayFields, ownerId);
     setInlineFieldNames([...new Set(painted.hits.map((h) => h.name))]);
     attachRichToolbarListeners(doc);
+    attachCanvasSlotSelectionListeners(doc);
+    // A repaint must not resurrect edit chrome while Preview Only is on (#8342).
+    if (previewOnlyRef.current) {
+      setPreviewOnly(doc, true);
+    }
     // A second paint (iframe load after the author cleared a datetime) must
     // not adopt the in-progress values as the saved baseline.
     if (!painted.preserved) {
       fieldBaselineRef.current = snapshotFieldBaseline(ownerId, [doc, fieldBarNode()]);
     }
-  }, [contentId, overlayFields, getPreviewDocument, schemaReady, attachRichToolbarListeners]);
+  }, [contentId, overlayFields, getPreviewDocument, schemaReady, attachRichToolbarListeners, attachCanvasSlotSelectionListeners]);
 
   useEffect(() => {
     paintFieldOverlay();
@@ -1199,6 +1260,77 @@ export function AssemblyHost({
     }
   }
 
+  function findCanvasItem(
+    relationshipId: number,
+  ): { slotId: number; item: SlotRelationship } | null {
+    for (const slot of canvas?.slots ?? []) {
+      const item = slot.items.find((row) => row.relationshipId === relationshipId);
+      if (item) {
+        return { slotId: slot.slotId, item };
+      }
+    }
+    return null;
+  }
+
+  /** True when the in-flight drag belongs to a different slot than {@code targetSlotId}. */
+  function isCrossSlotDrag(targetSlotId: number): boolean {
+    const draggedId = dragRelIdRef.current;
+    if (draggedId == null) {
+      return false;
+    }
+    const found = findCanvasItem(draggedId);
+    return found != null && found.slotId !== targetSlotId;
+  }
+
+  /**
+   * Cross-slot move (#8342): dropping a snippet chip on another slot chip writes
+   * through {@code changeSlotTemplateSlot} with the snippet's current template,
+   * then selects the target slot and the replacement relationship.
+   */
+  async function handleSlotChipDrop(
+    event: React.DragEvent<HTMLButtonElement>,
+    targetSlotId: number,
+  ): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+    const draggedId = slotItemDragId(event);
+    dragRelIdRef.current = null;
+    setDragRelId(null);
+    setDragOverRelId(null);
+    setDragOverSlotId(null);
+    if (draggedId == null || canvas == null) {
+      return;
+    }
+    const found = findCanvasItem(draggedId);
+    if (found == null || found.slotId === targetSlotId) {
+      return;
+    }
+    setSlotNotice(null);
+    try {
+      const created = await changeSlotTemplate(
+        draggedId,
+        targetSlotId,
+        found.item.templateId,
+      );
+      setSelectedSlotId(targetSlotId);
+      setSelectedRelId(created?.relationshipId ?? draggedId);
+      await refreshCanvas();
+    } catch {
+      setSlotNotice(message(ASSEMBLY_MSG.SLOT_FAILED));
+    }
+  }
+
+  /** Edit Outlines / Preview-Only toggle (#8342): hide or restore inline edit chrome. */
+  function togglePreviewOnly(next: boolean): void {
+    previewOnlyRef.current = next;
+    setPreviewOnlyState(next);
+    setRichField(null);
+    const doc = getPreviewDocument(frameRef.current);
+    if (doc != null) {
+      setPreviewOnly(doc, next);
+    }
+  }
+
   async function runCheckOut(): Promise<void> {
     if (contentId == null || workflowRunning) {
       return;
@@ -1489,6 +1621,17 @@ export function AssemblyHost({
         <span className={styles.note}>{message(ASSEMBLY_MSG.NOTE)}</span>
         <button
           type="button"
+          className={styles.slotBtn}
+          data-testid="assembly-preview-only-toggle"
+          aria-pressed={previewOnly}
+          onClick={() => togglePreviewOnly(!previewOnly)}
+        >
+          {message(
+            previewOnly ? ASSEMBLY_MSG.EDIT_OUTLINES : ASSEMBLY_MSG.PREVIEW_ONLY,
+          )}
+        </button>
+        <button
+          type="button"
           className={styles.close}
           data-testid="assembly-close"
           onClick={() => {
@@ -1620,6 +1763,28 @@ export function AssemblyHost({
                 className={styles.slotChip}
                 data-testid={`assembly-slot-${slot.slotId}`}
                 data-selected={selectedSlotId === slot.slotId ? "true" : "false"}
+                data-drop-target={
+                  dragOverSlotId === slot.slotId ? "true" : undefined
+                }
+                onDragOver={(event) => {
+                  if (!isCrossSlotDrag(slot.slotId)) {
+                    return;
+                  }
+                  event.preventDefault();
+                  event.stopPropagation();
+                  try {
+                    event.dataTransfer.dropEffect = "move";
+                  } catch {
+                    // Drop effect is best-effort feedback only.
+                  }
+                  setDragOverSlotId(slot.slotId);
+                }}
+                onDragLeave={() =>
+                  setDragOverSlotId((current) =>
+                    current === slot.slotId ? null : current,
+                  )
+                }
+                onDrop={(event) => void handleSlotChipDrop(event, slot.slotId)}
                 onClick={() => {
                   setSelectedSlotId(slot.slotId);
                   setSelectedRelId(null);
@@ -1646,11 +1811,11 @@ export function AssemblyHost({
                 data-drop-target={
                   dragOverRelId === item.relationshipId ? "true" : undefined
                 }
-                draggable={selectedSlot.items.length > 1}
+                draggable
                 title={
                   selectedSlot.items.length > 1
                     ? message(ASSEMBLY_MSG.SLOT_DRAG_HINT)
-                    : undefined
+                    : message(ASSEMBLY_MSG.SLOT_CROSS_SLOT_HINT)
                 }
                 onDragStart={(event) =>
                   beginSlotItemDrag(event, item.relationshipId)
@@ -1687,13 +1852,14 @@ export function AssemblyHost({
                   dragRelIdRef.current = null;
                   setDragRelId(null);
                   setDragOverRelId(null);
+                  setDragOverSlotId(null);
                 }}
                 onDrop={(event) =>
                   void handleSlotItemDrop(event, item.relationshipId)
                 }
                 onClick={() => setSelectedRelId(item.relationshipId)}
               >
-                {message(ASSEMBLY_MSG.SLOT_ITEM)} {item.dependentId}
+                {slotItemLabel(item)}
               </button>
             ))}
           </div>
@@ -1724,7 +1890,10 @@ export function AssemblyHost({
             disabled={selectedSlotItem == null}
             aria-label={
               selectedSlotItem != null
-                ? `${message(ASSEMBLY_MSG.SLOT_EDIT)} ${selectedSlotItem.dependentId}`
+                ? `${message(ASSEMBLY_MSG.SLOT_EDIT)} ${
+                    selectedSlotItem.dependentTitle?.trim() ||
+                    selectedSlotItem.dependentId
+                  }`
                 : undefined
             }
             onClick={() => void runEditSlotItem()}
@@ -1783,14 +1952,30 @@ export function AssemblyHost({
           </span>
         ) : null}
       </div>
-      <div className={styles.fieldBar} data-testid="assembly-field-bar">
+      <div
+        className={styles.fieldBar}
+        data-testid="assembly-field-bar"
+        data-preview-only={previewOnly ? "true" : undefined}
+      >
         <span className={styles.label}>{message(ASSEMBLY_MSG.FIELDS)}</span>
         {overlayFields.length === 0 ? (
           <span data-testid="assembly-field-empty">
             {message(ASSEMBLY_MSG.FIELD_EMPTY)}
           </span>
         ) : (
-          <div className={styles.fieldList} data-testid="assembly-field-list">
+          <>
+            {previewOnly ? (
+              <span data-testid="assembly-field-preview-only">
+                {message(ASSEMBLY_MSG.PREVIEW_ONLY_ON)}
+              </span>
+            ) : null}
+            {/* Keep the uncontrolled list mounted (hidden) in Preview Only so
+                unsaved edits and the field baseline survive a toggle round-trip. */}
+            <div
+              className={styles.fieldList}
+              data-testid="assembly-field-list"
+              hidden={previewOnly || undefined}
+            >
             {overlayFields.map((field) => {
               const inline = inlineFieldNames.includes(field.name);
               return (
@@ -1986,14 +2171,18 @@ export function AssemblyHost({
                 </label>
               );
             })}
-          </div>
+            </div>
+          </>
         )}
         <button
           type="button"
           className={styles.slotBtn}
           data-testid="assembly-field-save"
           disabled={
-            savingFields || fieldPayload == null || overlayFields.length === 0
+            previewOnly ||
+            savingFields ||
+            fieldPayload == null ||
+            overlayFields.length === 0
           }
           onClick={() => void handleSaveFields()}
         >
@@ -2006,7 +2195,10 @@ export function AssemblyHost({
           className={styles.slotBtn}
           data-testid="assembly-field-cancel"
           disabled={
-            savingFields || fieldPayload == null || overlayFields.length === 0
+            previewOnly ||
+            savingFields ||
+            fieldPayload == null ||
+            overlayFields.length === 0
           }
           onClick={handleCancelFields}
         >
