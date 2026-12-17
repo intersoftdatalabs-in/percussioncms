@@ -16,6 +16,7 @@
  */
 package com.percussion.delivery.client;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -171,6 +172,29 @@ public class PSDeliveryClientTransportFailureTest {
         captured.errors.isEmpty(),
         "quiet mode must not log ERRORs for a caller-handled transport failure, got: "
             + captured.errors);
+  }
+
+  @Test
+  public void persistentTransportFailuresMarkOfflineAndSuppressFurtherLogs() throws Exception {
+    PSDeliveryClient client = client(true);
+    client.setFailureCount(30);
+    PSDeliveryActionOptions options =
+        new PSDeliveryActionOptions(
+            unreachableInfo(),
+            "/perc-comments-services/comment/pageswithcomments/Site",
+            HttpMethodType.GET,
+            true);
+
+    CapturingAppender captured = captureClientLogs(() -> assertEquals("", client.getString(options)));
+
+    assertTrue(client.isOffline(), "failureCount > MAX_FAILURES must mark client offline");
+    assertEquals(31, client.getFailureCount());
+    assertTrue(
+        captured.warnings.isEmpty(),
+        "offline client must suppress further transport WARNs, got: " + captured.warnings);
+    assertTrue(
+        captured.errors.isEmpty(),
+        "offline client must suppress further transport ERRORs, got: " + captured.errors);
   }
 
   @Test
