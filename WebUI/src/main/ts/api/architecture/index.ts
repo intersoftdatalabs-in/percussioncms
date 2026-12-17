@@ -67,15 +67,21 @@ export {
   sectionTypeLabel,
 } from "./mapSectionTree";
 export {
+  applyBlogPropertiesForm,
   applySectionPropertiesForm,
   applyTitleToProperties,
+  buildUpdateBlogPropertiesBody,
   canEditSectionProperties,
   canToggleRequiresLogin,
   buildCreateExternalLinkBody,
   buildCreateSectionFromFolderBody,
   buildCreateSectionLinkPath,
   buildCreateSiteSectionBody,
+  mapCreateBlogSectionDialogToFields,
   mapCreateSectionDialogToFields,
+  validateBlogPostForm,
+  validateBlogPropertiesForm,
+  validateCreateBlogSectionForm,
   validateCreateSectionForm,
   buildMoveSiteSectionBody,
   buildReplaceLandingPageBody,
@@ -96,6 +102,7 @@ export {
   BLOG_NAVON_NAVIGATION_SUPPORT,
   findNavNodeById,
   findSiblingPlacement,
+  isBlogNode,
   isBlogSectionType,
   isExternalLinkType,
   isNavNodeInSubtree,
@@ -120,11 +127,27 @@ export {
   validateSourceFolderPath,
 } from "./sectionMutations";
 export type {
+  BlogPostFormValues,
+  BlogPropertiesFormValues,
+  CreateBlogSectionDialogFields,
   CreateSectionDialogFields,
   SectionPropertiesFormValues,
 } from "./sectionMutations";
+export {
+  blogPostsUrl,
+  deriveBlogFolderPath,
+  loadBlogPosts,
+  loadSiteBlogs,
+  parseBlogPostsPayload,
+  parseBlogPropertiesList,
+  siteBlogsUrl,
+  updateBlogProperties,
+} from "./blogApi";
 export type {
   CreateExternalLinkFields,
+  BlogPostWire,
+  BlogPostsWire,
+  BlogPropertiesWire,
   CreateSectionFromFolderFields,
   CreateSiteSectionFields,
   MoveSiteSectionFields,

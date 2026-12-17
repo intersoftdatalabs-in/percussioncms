@@ -28,6 +28,12 @@ export type {
   CreateSectionDialogFields,
   CreateSectionDialogProps,
 } from "./CreateSectionDialog";
+export { CreateBlogSectionDialog } from "./CreateBlogSectionDialog";
+export type { CreateBlogSectionDialogProps } from "./CreateBlogSectionDialog";
+export { BlogPropertiesDialog } from "./BlogPropertiesDialog";
+export type { BlogPropertiesDialogProps } from "./BlogPropertiesDialog";
+export { BlogPostsDialog } from "./BlogPostsDialog";
+export type { BlogPostsDialogProps } from "./BlogPostsDialog";
 export { CreateSectionFromFolderDialog } from "./CreateSectionFromFolderDialog";
 export type { CreateSectionFromFolderDialogProps } from "./CreateSectionFromFolderDialog";
 export { MoveSectionDialog } from "./MoveSectionDialog";

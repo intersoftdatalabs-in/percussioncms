@@ -118,6 +118,18 @@ public interface IPSSiteSectionService
       throws PSSiteSectionException, PSValidationException;
 
   /**
+   * Updates editable properties of a blog section: landing-page link title, landing-page summary
+   * (description) and the folder's blog post template binding. The navon display title is updated
+   * with the title. Rejects a section whose folder has no blog post template binding (not a blog).
+   *
+   * @param req blog properties carrying the section {@code id}, {@code title} and
+   *     {@code blogPostTemplateId}; never <code>null</code>.
+   * @return the updated blog properties, never <code>null</code>.
+   */
+  PSSiteBlogProperties updateBlog(PSSiteBlogProperties req)
+      throws PSValidationException, PSDataServiceException;
+
+  /**
    * Replaces the landing page for the specified section.
    *
    * @param request the request info contains the info of the new landing page and the target

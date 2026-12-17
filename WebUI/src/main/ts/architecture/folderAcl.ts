@@ -25,7 +25,10 @@
  * security-panel folder ids.</p>
  */
 
-import { canEditSectionProperties } from "../api/architecture/sectionMutations";
+import {
+  canEditSectionProperties,
+  isBlogSectionType,
+} from "../api/architecture/sectionMutations";
 import type {
   NavTreeNode,
   SiteSectionPropertiesWire,
@@ -81,6 +84,9 @@ export function canEditFolderAcl(
   node: NavTreeNode | null,
   options?: SectionFolderPathOptions,
 ): boolean {
+  if (!node || isBlogSectionType(node.sectionType)) {
+    return false;
+  }
   if (!canEditSectionProperties(node)) {
     return false;
   }

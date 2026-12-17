@@ -224,6 +224,20 @@ public class PSSiteSectionRestService {
     }
   }
 
+  @POST
+  @Path("/updateBlog")
+  @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  @Consumes({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  public PSSiteBlogProperties updateBlog(PSSiteBlogProperties req)
+      throws PSValidationException, PSDataServiceException {
+    try {
+      return siteSectionService.updateBlog(req);
+    } catch (PSDataServiceException e) {
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw e;
+    }
+  }
+
   @GET
   @Path("/landingTemplate/{id}")
   @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})

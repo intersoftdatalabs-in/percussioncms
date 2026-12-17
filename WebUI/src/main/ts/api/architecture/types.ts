@@ -184,3 +184,41 @@ export interface CreateSectionFromFolderFields {
   pageName: string;
   parentFolderPath: string;
 }
+
+/**
+ * Wire row for {@code GET /sitemanage/section/blogs/{siteName}} /
+ * {@code POST /sitemanage/section/updateBlog}
+ * ({@code PSSiteBlogProperties}, root {@code SiteBlogProperties}).
+ */
+export interface BlogPropertiesWire {
+  id: string;
+  pageId?: string | null;
+  title: string;
+  description: string;
+  blogPostTemplateId: string;
+  /** Finder/repository path of the blog landing page (from server {@code path}). */
+  path?: string | null;
+  /** Derived blog folder path (parent of the landing page path). */
+  folderPath?: string | null;
+  lastPublishDate?: string | null;
+}
+
+/** Wire row for one post in {@code PSSiteBlogPosts.posts} ({@code PSItemProperties}). */
+export interface BlogPostWire {
+  id?: string | null;
+  name?: string | null;
+  title?: string | null;
+  path?: string | null;
+  summary?: string | null;
+  postDate?: string | null;
+  author?: string | null;
+  status?: string | null;
+}
+
+/** Parsed {@code GET /sitemanage/section/blogPosts/{id}} response ({@code PSSiteBlogPosts}). */
+export interface BlogPostsWire {
+  blogTitle: string;
+  blogSectionPath: string;
+  blogPostTemplateId: string;
+  posts: BlogPostWire[];
+}

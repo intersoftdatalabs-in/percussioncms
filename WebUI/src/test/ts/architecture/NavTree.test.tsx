@@ -326,7 +326,7 @@ describe("NavTree (#3095 / #3354)", () => {
     expect(onDrop).not.toHaveBeenCalled();
 
     onDrop.mockClear();
-    fireEvent.drop(screen.getByTestId("nav-tree-item-blog-1"), {
+    fireEvent.drop(screen.getByTestId("nav-tree-item-link-1"), {
       dataTransfer: mockDataTransfer({
         [FINDER_PAGE_MIME]: serializeFinderItemDrag({
           id: "page-9",
@@ -335,6 +335,22 @@ describe("NavTree (#3095 / #3354)", () => {
       }),
     });
     expect(onDrop).not.toHaveBeenCalled();
+
+    // Blogs are first-class landing-page hosts (#8396).
+    onDrop.mockClear();
+    fireEvent.drop(screen.getByTestId("nav-tree-item-blog-1"), {
+      dataTransfer: mockDataTransfer({
+        [FINDER_PAGE_MIME]: serializeFinderItemDrag({
+          id: "page-9",
+          type: "page",
+        }),
+      }),
+    });
+    expect(onDrop).toHaveBeenCalledWith({
+      sectionId: "blog-1",
+      pageId: "page-9",
+      pageLabel: "page-9",
+    });
   });
 
   it("Escape during dragover does not fire a landing drop (#3660)", () => {

@@ -18,11 +18,13 @@
 // REFACTORED: CP-JAVA11
 package com.percussion.sitemanage.data;
 
+import com.fasterxml.jackson.annotation.JsonRootName;
 import com.percussion.share.data.PSAbstractDataObject;
 import jakarta.xml.bind.annotation.XmlRootElement;
 
 /** This class contains information for a blog of a site. */
 @XmlRootElement(name = "SiteBlogProperties")
+@JsonRootName("SiteBlogProperties")
 public class PSSiteBlogProperties extends PSAbstractDataObject {
 
   private static final long serialVersionUID = 1L;

@@ -28,6 +28,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArchitectureShell } from "../../../main/ts/architecture/ArchitectureShell";
 import * as homeApi from "../../../main/ts/api/home/homeApi";
 import * as sectionApi from "../../../main/ts/api/architecture/sectionApi";
+import * as blogApi from "../../../main/ts/api/architecture/blogApi";
+import * as editorHost from "../../../main/ts/editor/openEditorHost";
 
 const treeFixture = {
   id: "root",
@@ -64,6 +66,8 @@ describe("ArchitectureShell (#3095/#3096)", () => {
       },
     };
     vi.restoreAllMocks();
+    // Every test loads site blogs after the tree; default to none.
+    vi.spyOn(blogApi, "loadSiteBlogs").mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -1674,7 +1678,7 @@ describe("ArchitectureShell (#3095/#3096)", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("treats blog navons as read-only in Navigation (#3351)", async () => {
+  it("supports first-class blog navons in Navigation (#8396)", async () => {
     const treeWithBlog = {
       ...treeFixture,
       children: [
@@ -1691,6 +1695,16 @@ describe("ArchitectureShell (#3095/#3096)", () => {
     };
     vi.spyOn(homeApi, "fetchSites").mockResolvedValue([{ name: "Demo" }]);
     vi.spyOn(sectionApi, "loadSectionTree").mockResolvedValue(treeWithBlog);
+    vi.spyOn(blogApi, "loadSiteBlogs").mockResolvedValue([
+      {
+        id: "blog-1",
+        title: "News blog",
+        description: "News",
+        blogPostTemplateId: "tpl-post",
+        path: "/Sites/Demo/NewsBlog/index.html",
+        folderPath: "/Sites/Demo/NewsBlog",
+      },
+    ]);
 
     render(<ArchitectureShell embedded initialSite="Demo" />);
     await waitFor(() => {
@@ -1700,9 +1714,18 @@ describe("ArchitectureShell (#3095/#3096)", () => {
       /blog/i,
     );
     expect(screen.getByTestId("architecture-blog-note").textContent).toMatch(
-      /blog/i,
+      /first-class/i,
     );
-    expect(screen.queryByTestId("architecture-action-create-blog")).toBeNull();
+    expect(screen.getByTestId("architecture-blog-note").textContent).not.toMatch(
+      /remains outside this editor/i,
+    );
+    expect(
+      (
+        screen.getByTestId(
+          "architecture-action-create-blog",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
 
     fireEvent.click(screen.getByTestId("nav-tree-item-blog-1"));
     expect(
@@ -1712,14 +1735,21 @@ describe("ArchitectureShell (#3095/#3096)", () => {
     expect(
       (screen.getByTestId("architecture-action-landing") as HTMLButtonElement)
         .disabled,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       (
         screen.getByTestId(
           "architecture-action-properties",
         ) as HTMLButtonElement
       ).disabled,
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      (
+        screen.getByTestId(
+          "architecture-action-blog-posts",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
     expect(
       (
         screen.getByTestId(
@@ -1742,5 +1772,256 @@ describe("ArchitectureShell (#3095/#3096)", () => {
       (screen.getByTestId("architecture-action-delete") as HTMLButtonElement)
         .disabled,
     ).toBe(false);
+  });
+
+  it("creates a blog section from the Create blog section dialog (#8396)", async () => {
+    vi.spyOn(homeApi, "fetchSites").mockResolvedValue([{ name: "Demo" }]);
+    vi.spyOn(sectionApi, "loadSectionTree").mockResolvedValue(treeFixture);
+    vi.spyOn(homeApi, "fetchBlogListTemplates").mockResolvedValue([
+      { id: "tpl-index", name: "Blog Index" },
+    ]);
+    vi.spyOn(homeApi, "fetchBlogPostTemplates").mockResolvedValue([
+      { id: "tpl-post", name: "Blog Post" },
+    ]);
+    const createSpy = vi
+      .spyOn(sectionApi, "createSiteSection")
+      .mockResolvedValue({ id: "blog-new", title: "Company news" });
+
+    render(<ArchitectureShell embedded initialSite="Demo" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("nav-tree-item-root")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("nav-tree-item-root"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "architecture-action-create-blog",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("architecture-action-create-blog"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("architecture-create-blog-dialog"),
+      ).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId(
+          "architecture-create-blog-index-template",
+        ) as HTMLSelectElement).value,
+      ).toBe("tpl-index");
+    });
+    fireEvent.change(
+      screen.getByTestId("architecture-create-blog-title"),
+      { target: { value: "Company news" } },
+    );
+    fireEvent.click(screen.getByTestId("architecture-create-blog-submit"));
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pageTitle: "Company news",
+        pageLinkTitle: "Company news",
+        pageName: "company-news.html",
+        pageUrlIdentifier: "company-news",
+        templateId: "tpl-index",
+        blogPostTemplateId: "tpl-post",
+        sectionType: "blog",
+        copyTemplates: true,
+        folderPath: "//Sites/Demo",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("architecture-create-blog-dialog"),
+      ).toBeNull();
+    });
+  });
+
+  it("edits blog section properties from Architecture (#8396)", async () => {
+    const treeWithBlog = {
+      ...treeFixture,
+      children: [
+        ...treeFixture.children,
+        {
+          id: "blog-1",
+          title: "News blog",
+          folderPath: "//Sites/Demo/NewsBlog",
+          sectionType: "blog" as const,
+          requiresLogin: false,
+          children: [],
+        },
+      ],
+    };
+    vi.spyOn(homeApi, "fetchSites").mockResolvedValue([{ name: "Demo" }]);
+    vi.spyOn(sectionApi, "loadSectionTree").mockResolvedValue(treeWithBlog);
+    vi.spyOn(blogApi, "loadSiteBlogs").mockResolvedValue([
+      {
+        id: "blog-1",
+        title: "News blog",
+        description: "Old description",
+        blogPostTemplateId: "tpl-post",
+        path: "/Sites/Demo/NewsBlog/index.html",
+        folderPath: "/Sites/Demo/NewsBlog",
+      },
+    ]);
+    vi.spyOn(homeApi, "fetchBlogPostTemplates").mockResolvedValue([
+      { id: "tpl-post", name: "Blog Post" },
+      { id: "tpl-post-2", name: "Blog Post 2" },
+    ]);
+    const updateSpy = vi
+      .spyOn(blogApi, "updateBlogProperties")
+      .mockResolvedValue({});
+
+    render(<ArchitectureShell embedded initialSite="Demo" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("nav-tree-item-blog-1")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("nav-tree-item-blog-1"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "architecture-action-properties",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("architecture-action-properties"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("architecture-blog-properties-dialog"),
+      ).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId(
+          "architecture-blog-properties-title",
+        ) as HTMLInputElement).value,
+      ).toBe("News blog");
+    });
+    fireEvent.change(
+      screen.getByTestId("architecture-blog-properties-title"),
+      { target: { value: "Company news" } },
+    );
+    fireEvent.change(
+      screen.getByTestId("architecture-blog-properties-description"),
+      { target: { value: "New description" } },
+    );
+    fireEvent.click(screen.getByTestId("architecture-blog-properties-submit"));
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "blog-1",
+        title: "Company news",
+        description: "New description",
+        blogPostTemplateId: "tpl-post",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("architecture-blog-properties-dialog"),
+      ).toBeNull();
+    });
+  });
+
+  it("lists and quick-creates blog posts from Architecture (#8396)", async () => {
+    const treeWithBlog = {
+      ...treeFixture,
+      children: [
+        ...treeFixture.children,
+        {
+          id: "blog-1",
+          title: "News blog",
+          folderPath: "//Sites/Demo/NewsBlog",
+          sectionType: "blog" as const,
+          requiresLogin: false,
+          children: [],
+        },
+      ],
+    };
+    vi.spyOn(homeApi, "fetchSites").mockResolvedValue([{ name: "Demo" }]);
+    vi.spyOn(sectionApi, "loadSectionTree").mockResolvedValue(treeWithBlog);
+    vi.spyOn(blogApi, "loadSiteBlogs").mockResolvedValue([
+      {
+        id: "blog-1",
+        title: "News blog",
+        description: "",
+        blogPostTemplateId: "tpl-post",
+        path: "/Sites/Demo/NewsBlog/index.html",
+        folderPath: "/Sites/Demo/NewsBlog",
+      },
+    ]);
+    const postsSpy = vi.spyOn(blogApi, "loadBlogPosts").mockResolvedValue({
+      blogTitle: "News blog",
+      blogSectionPath: "//Sites/Demo/NewsBlog",
+      blogPostTemplateId: "tpl-post",
+      posts: [
+        {
+          id: "10-1",
+          name: "hello.html",
+          title: "Hello world",
+          path: "/Sites/Demo/NewsBlog/hello.html",
+        },
+      ],
+    });
+    const createPostSpy = vi
+      .spyOn(homeApi, "createPageAndItem")
+      .mockResolvedValue({
+        path: "/Sites/Demo/NewsBlog/launch.html",
+        itemId: "20-1",
+      });
+    const openSpy = vi
+      .spyOn(editorHost, "openEditorHost")
+      .mockResolvedValue(true);
+
+    render(<ArchitectureShell embedded initialSite="Demo" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("nav-tree-item-blog-1")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("nav-tree-item-blog-1"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "architecture-action-blog-posts",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("architecture-action-blog-posts"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("architecture-blog-posts-list"),
+      ).toBeTruthy();
+    });
+    expect(postsSpy).toHaveBeenCalledWith("blog-1");
+    expect(
+      screen.getByTestId("architecture-blog-post-row-0").textContent,
+    ).toContain("Hello world");
+    fireEvent.change(
+      screen.getByTestId("architecture-blog-post-title-input"),
+      { target: { value: "Launch Post" } },
+    );
+    fireEvent.click(screen.getByTestId("architecture-blog-post-create-submit"));
+    await waitFor(() => {
+      expect(createPostSpy).toHaveBeenCalledWith({
+        name: "launch-post.html",
+        title: "Launch Post",
+        linkTitle: "Launch Post",
+        templateId: "tpl-post",
+        folderPath: "/Sites/Demo/NewsBlog",
+      });
+    });
+    expect(openSpy).toHaveBeenCalledWith({
+      id: "20-1",
+      path: "/Sites/Demo/NewsBlog/launch.html",
+    });
   });
 });
