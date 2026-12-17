@@ -8,8 +8,10 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   pickPreferredLocaleTag,
+  pickSpanishLocaleTag,
   localeLanguageFamily,
   DEFAULT_PREFERRED_NON_ENGLISH,
+  SPANISH_PREFERRED_LOCALES,
 } = require("../helpers/pick-locale-tag");
 
 describe("pickPreferredLocaleTag", () => {
@@ -53,6 +55,40 @@ describe("pickPreferredLocaleTag", () => {
   it("exports a non-empty default preferred list", () => {
     assert.ok(DEFAULT_PREFERRED_NON_ENGLISH.length >= 3);
     assert.ok(DEFAULT_PREFERRED_NON_ENGLISH.includes("de-de"));
+  });
+});
+
+describe("pickSpanishLocaleTag (#8428)", () => {
+  it("prefers es-es over es / es-mx", () => {
+    assert.equal(
+      pickSpanishLocaleTag(["en-us", "es", "es-mx", "es-es"]),
+      "es-es",
+    );
+  });
+
+  it("falls back to es, then es-mx", () => {
+    assert.equal(pickSpanishLocaleTag(["en-us", "es-mx", "es"]), "es");
+    assert.equal(pickSpanishLocaleTag(["en-us", "es-mx"]), "es-mx");
+  });
+
+  it("accepts any other es* tag when no preferred tag is present", () => {
+    assert.equal(pickSpanishLocaleTag(["en-us", "es-419"]), "es-419");
+    assert.equal(pickSpanishLocaleTag(["en-us", "es_AR"]), "es_AR");
+  });
+
+  it("matches case-insensitively and returns the available tag verbatim", () => {
+    assert.equal(pickSpanishLocaleTag(["en-US", "ES-ES"]), "ES-ES");
+  });
+
+  it("returns null when no Spanish tag is available", () => {
+    assert.equal(pickSpanishLocaleTag(["en-us", "de-de", "hi-in"]), null);
+    assert.equal(pickSpanishLocaleTag([]), null);
+    assert.equal(pickSpanishLocaleTag(null), null);
+    assert.equal(pickSpanishLocaleTag(undefined), null);
+  });
+
+  it("exports the spec preference order es-es / es / es-mx", () => {
+    assert.deepEqual([...SPANISH_PREFERRED_LOCALES], ["es-es", "es", "es-mx"]);
   });
 });
 

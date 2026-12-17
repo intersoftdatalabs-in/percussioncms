@@ -52,6 +52,44 @@ function pickPreferredLocaleTag(
 }
 
 /**
+ * Preferred Spanish login tags for the #2094 Finder/dashboard locale smoke
+ * (order matches the spec expectation: es-es / es / es-mx).
+ */
+const SPANISH_PREFERRED_LOCALES = Object.freeze(["es-es", "es", "es-mx"]);
+
+/**
+ * Pick a Spanish login locale tag from the install's available login list.
+ *
+ * <p>Preference order is {@link SPANISH_PREFERRED_LOCALES}; when none of
+ * those exact tags is present, any other {@code es*} tag (e.g. {@code es-419})
+ * is accepted in available-list order. Matching is case-insensitive and
+ * treats {@code _} like {@code -}; the available tag is returned verbatim
+ * (trimmed) so callers can post it back to the login form unchanged.</p>
+ *
+ * @param {string[]|null|undefined} available option values from login UI
+ * @returns {string|null} selected Spanish tag or null when none is available
+ */
+function pickSpanishLocaleTag(available) {
+  if (!Array.isArray(available) || available.length === 0) {
+    return null;
+  }
+  const tags = available.map((v) => String(v || "").trim()).filter(Boolean);
+  const normalized = (tag) => tag.toLowerCase().replace(/_/g, "-");
+  for (const preferred of SPANISH_PREFERRED_LOCALES) {
+    const hit = tags.find((tag) => normalized(tag) === preferred);
+    if (hit) {
+      return hit;
+    }
+  }
+  for (const tag of tags) {
+    if (localeLanguageFamily(normalized(tag)) === "es") {
+      return tag;
+    }
+  }
+  return null;
+}
+
+/**
  * Map a login locale tag to the TMX language family used in CmsUi.tmx
  * (usually base language: de, hi, es).
  *
@@ -74,6 +112,8 @@ function localeLanguageFamily(tag) {
 
 module.exports = {
   DEFAULT_PREFERRED_NON_ENGLISH,
+  SPANISH_PREFERRED_LOCALES,
   pickPreferredLocaleTag,
+  pickSpanishLocaleTag,
   localeLanguageFamily,
 };
