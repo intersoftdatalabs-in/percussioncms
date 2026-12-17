@@ -29,7 +29,10 @@ import java.util.List;
  * Content type design summary for the Developer module (read + partial write).
  *
  * <p>{@code POST /services/contenttypes} creates a type from {@code name} (required; unique,
- * no spaces) plus optional label, description, and enabled, then persists it (Workbench Finish).
+ * no spaces) plus optional label, description, enabled, and initial {@code allowedWorkflows} /
+ * {@code defaultWorkflow} (#8348: applied in the same create flow before the first save), then
+ * persists it (Workbench Finish). Community visibility is ACL-owned (CD-19) and is not a
+ * create-time design property.
  * Field rule expressions use {@code GET/PUT .../fields/{fieldName}/ruleExpressions} (held
  * design lock for write). Control properties use {@code GET/PUT
  * .../fields/{fieldName}/controlProperties}. Local field create/delete uses {@code

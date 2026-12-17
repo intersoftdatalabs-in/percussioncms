@@ -30,7 +30,9 @@ import java.util.List;
  * <p>Jackson root wrap is {@code ContentTypeFieldControlProperties}. GET always returns {@code
  * properties} (may be empty). PUT is a full replace of {@code properties} (empty clears). {@code
  * choices} omitted on PUT leaves the catalog unchanged; present replaces (type {@code none}
- * clears), including choice filter, null-entry, and default-selected.
+ * clears), including choice filter, null-entry, and default-selected. HTTP PUT bodies are bound
+ * by {@link ContentTypeFieldControlPropertiesJsonReader} so CXF JAXB/UNWRAP_ROOT_VALUE cannot drop
+ * {@code properties} or the nested {@code choices.lookupParams} (#8348).
  */
 @XmlRootElement(name = "ContentTypeFieldControlProperties")
 @JsonInclude(JsonInclude.Include.NON_NULL)

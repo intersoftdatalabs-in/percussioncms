@@ -139,16 +139,21 @@ test.describe("Create wizard Journey A: type-to-model (#7493)", () => {
     await expect(nextBtn).toBeEnabled();
     await nextBtn.click();
 
-    // Step 1 (details): description + enabled, then the panel create action.
+    // Step 1 (details): description + enabled. Step 2 (Communities & Workflows,
+    // #8348) is final and carries the panel create action.
     await expect(
       page.locator('[data-testid="developer-ct-create-wizard-step-1"]'),
+    ).toHaveAttribute("aria-current", "step");
+    await page
+      .locator('[data-testid="developer-ct-create-description"]')
+      .fill("Journey A trial type");
+    await nextBtn.click();
+    await expect(
+      page.locator('[data-testid="developer-ct-create-wizard-step-2"]'),
     ).toHaveAttribute("aria-current", "step");
     await expect(
       page.locator('[data-testid="developer-ct-create-wizard-next"]'),
     ).toHaveCount(0);
-    await page
-      .locator('[data-testid="developer-ct-create-description"]')
-      .fill("Journey A trial type");
     await page.locator('[data-testid="developer-ct-create-save"]').click();
 
     // Type-to-model: the new type opens in the detail panel.

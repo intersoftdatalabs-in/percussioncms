@@ -94,6 +94,14 @@ export interface ContentTypeFieldSummary {
   showClearBinary?: boolean;
   /** True when field is included in full-text multi-field query (CD-05). */
   includeInMultiFieldQuery?: boolean;
+  /** Visible to global query — explicit alias of includeInMultiFieldQuery (#8348). */
+  visibleToGlobalQuery?: boolean;
+  /** Search transformation enabled for the field (CD-05, #8348). */
+  enableTransformation?: boolean;
+  /** Content tokenized as a single search token (CD-05, #8348). */
+  tokenizeSearchContent?: boolean;
+  /** Field search properties are user customizable (CD-05, #8348). */
+  userCustomizable?: boolean;
 }
 
 /** One control parameter name/value (CD-07 GET/PUT .../controlProperties). */
@@ -122,11 +130,18 @@ export interface ContentTypeChoiceFilterField {
   dependencyType?: string;
 }
 
+/** One lookup URL query parameter (CD-07, #8348 {@code lookupParams}). */
+export interface ContentTypeChoiceLookupParam {
+  name?: string;
+  value?: string;
+}
+
 /** Choice filter extras (CD-07 {@code choices.filter}). */
 export interface ContentTypeChoiceFilter {
   dependentFields?: ContentTypeChoiceFilterField[];
   lookupHref?: string;
   lookupName?: string;
+  lookupParams?: ContentTypeChoiceLookupParam[];
 }
 
 /** Null entry added to a field choice catalog. */
@@ -157,6 +172,7 @@ export interface ContentTypeChoiceCatalog {
   sortOrder?: string;
   lookupHref?: string;
   lookupName?: string;
+  lookupParams?: ContentTypeChoiceLookupParam[];
   entries?: ContentTypeChoiceEntry[];
   table?: ContentTypeChoiceTable;
   filter?: ContentTypeChoiceFilter;

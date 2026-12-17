@@ -15,14 +15,16 @@
  * limitations under the License.
  */
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { isApiError } from "../api/client";
+import { listCommunities } from "../api/developer/assemblyApi";
 import {
   createContentType,
   isContentTypeCreateReady,
   normalizeContentTypeName,
   type ContentTypeCreateBody,
 } from "../api/developer/contentTypesApi";
+import { listWorkflows } from "../api/developer/workflowsApi";
 import type { ContentTypeDetail } from "../api/developer/types";
 import { catalogColors, errorAlert } from "./catalogStyles";
 import {
@@ -63,6 +65,8 @@ function createErrorFallback(err: unknown): string {
 
 /**
  * CD-01 create chrome: POST /services/contenttypes (name required; unique, no spaces).
+ * Steps: identity → details → optional Communities & Workflows (#8348; workflows persist on
+ * create, communities are reference-only — visibility is ACL-owned, CD-19).
  */
 export function ContentTypeCreatePanel({
   onBack,
@@ -81,6 +85,55 @@ export function ContentTypeCreatePanel({
   const [step, setStep] = useState(0);
   const inflight = useRef(false);
 
+  // Optional Communities & Workflows step (#8348). Workflows are saved on create; the
+  // community list is reference-only because content-type community visibility is ACL-owned
+  // (CD-19), not a create-time design property.
+  const [workflowNames, setWorkflowNames] = useState<string[]>([]);
+  const [selectedWorkflows, setSelectedWorkflows] = useState<string[]>([]);
+  const [defaultWorkflowName, setDefaultWorkflowName] = useState("");
+  const [workflowsLoading, setWorkflowsLoading] = useState(true);
+  const [workflowsError, setWorkflowsError] = useState(false);
+  const [communityNames, setCommunityNames] = useState<string[]>([]);
+  const [communitiesLoading, setCommunitiesLoading] = useState(true);
+  const [communitiesError, setCommunitiesError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    listWorkflows()
+      .then((list) => {
+        if (cancelled) return;
+        setWorkflowNames(
+          (list || [])
+            .map((w) => (typeof w.workflowName === "string" ? w.workflowName.trim() : ""))
+            .filter((n) => n.length > 0),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setWorkflowsError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setWorkflowsLoading(false);
+      });
+    listCommunities()
+      .then((list) => {
+        if (cancelled) return;
+        setCommunityNames(
+          (list || [])
+            .map((c) => (typeof c.name === "string" ? c.name.trim() : ""))
+            .filter((n) => n.length > 0),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setCommunitiesError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setCommunitiesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const canSave = !busy && isContentTypeCreateReady({ name });
 
   function writeBody(): ContentTypeCreateBody {
@@ -95,7 +148,28 @@ export function ContentTypeCreatePanel({
     if (description.trim()) {
       body.description = description;
     }
+    if (selectedWorkflows.length > 0) {
+      body.allowedWorkflows = selectedWorkflows.map((n) => ({ name: n, label: n }));
+      const defName = selectedWorkflows.includes(defaultWorkflowName)
+        ? defaultWorkflowName
+        : selectedWorkflows[0];
+      body.defaultWorkflow = { name: defName, label: defName };
+    }
     return body;
+  }
+
+  function toggleWorkflow(name: string, checked: boolean) {
+    const next = checked
+      ? [...selectedWorkflows, name]
+      : selectedWorkflows.filter((n) => n !== name);
+    setSelectedWorkflows(next);
+    // Keep the default radio in sync with the payload: checking the first workflow
+    // makes it default; unchecking the default promotes the first remaining pick.
+    if (checked && !next.includes(defaultWorkflowName)) {
+      setDefaultWorkflowName(name);
+    } else if (!checked && defaultWorkflowName === name) {
+      setDefaultWorkflowName(next[0] || "");
+    }
   }
 
   async function handleCreate(): Promise<void> {
@@ -185,7 +259,7 @@ export function ContentTypeCreatePanel({
               />
             </div>
           </>
-        ) : (
+        ) : step === 1 ? (
           <>
             <div style={fieldStyle}>
               <label htmlFor="ct-create-desc">
@@ -219,6 +293,112 @@ export function ContentTypeCreatePanel({
               <label htmlFor="ct-create-enabled">
                 {DEV_MSG.CT_FORM_ENABLED}
               </label>
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={fieldStyle}>
+              <span style={{ fontWeight: 600 }}>{DEV_MSG.CT_WIZ_WORKFLOWS}</span>
+              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                {DEV_MSG.CT_WIZ_WORKFLOWS_HINT}
+              </span>
+              {workflowsLoading ? (
+                <p data-testid="developer-ct-create-workflows-loading">
+                  {DEV_MSG.CT_WIZ_WORKFLOWS_LOADING}
+                </p>
+              ) : workflowsError ? (
+                <p
+                  data-testid="developer-ct-create-workflows-error"
+                  style={{ color: catalogColors.error }}
+                >
+                  {DEV_MSG.CT_WIZ_WORKFLOWS_ERROR}
+                </p>
+              ) : workflowNames.length === 0 ? (
+                <p data-testid="developer-ct-create-workflows-empty">
+                  {DEV_MSG.CT_WIZ_WORKFLOWS_EMPTY}
+                </p>
+              ) : (
+                <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+                  {workflowNames.map((wfName, i) => {
+                    const selected = selectedWorkflows.includes(wfName);
+                    return (
+                      <li
+                        key={`ct-create-wf-${i}`}
+                        data-testid={`developer-ct-create-workflow-${i}`}
+                        data-workflow-name={wfName}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          padding: "4px 0",
+                        }}
+                      >
+                        <input
+                          id={`ct-create-wf-${i}`}
+                          type="checkbox"
+                          data-testid={`developer-ct-create-workflow-select-${i}`}
+                          checked={selected}
+                          disabled={busy}
+                          onChange={(e) => toggleWorkflow(wfName, e.target.checked)}
+                        />
+                        <label htmlFor={`ct-create-wf-${i}`}>{wfName}</label>
+                        <label
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "4px",
+                            color: catalogColors.muted,
+                            fontSize: "0.85rem",
+                          }}
+                        >
+                          <input
+                            type="radio"
+                            name="ct-create-default-workflow"
+                            data-testid={`developer-ct-create-workflow-default-${i}`}
+                            checked={selected && defaultWorkflowName === wfName}
+                            disabled={busy || !selected}
+                            onChange={() => setDefaultWorkflowName(wfName)}
+                          />
+                          {DEV_MSG.CT_WIZ_DEFAULT_WORKFLOW}
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+            <div style={fieldStyle}>
+              <span style={{ fontWeight: 600 }}>{DEV_MSG.CT_WIZ_COMMUNITIES}</span>
+              <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                {DEV_MSG.CT_WIZ_COMMUNITIES_HINT}
+              </span>
+              {communitiesLoading ? (
+                <p data-testid="developer-ct-create-communities-loading">
+                  {DEV_MSG.CT_WIZ_COMMUNITIES_LOADING}
+                </p>
+              ) : communitiesError ? (
+                <p
+                  data-testid="developer-ct-create-communities-error"
+                  style={{ color: catalogColors.error }}
+                >
+                  {DEV_MSG.CT_WIZ_COMMUNITIES_ERROR}
+                </p>
+              ) : communityNames.length === 0 ? (
+                <p data-testid="developer-ct-create-communities-empty">
+                  {DEV_MSG.CT_WIZ_COMMUNITIES_EMPTY}
+                </p>
+              ) : (
+                <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+                  {communityNames.map((cName, i) => (
+                    <li
+                      key={`ct-create-community-${i}`}
+                      data-testid={`developer-ct-create-community-${i}`}
+                    >
+                      {cName}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             <div
@@ -274,4 +454,5 @@ export function ContentTypeCreatePanel({
 const CT_CREATE_STEPS: readonly DeveloperCreateWizardStep[] = [
   { id: "identity", title: DEV_MSG.CT_WIZ_STEP_IDENTITY },
   { id: "details", title: DEV_MSG.CT_WIZ_STEP_DETAILS },
+  { id: "communitiesWorkflows", title: DEV_MSG.CT_WIZ_STEP_COMMUNITIES_WORKFLOWS },
 ];

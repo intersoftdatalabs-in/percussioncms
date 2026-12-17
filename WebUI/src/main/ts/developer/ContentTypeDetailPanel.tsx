@@ -202,6 +202,10 @@ export type FieldDraft = {
   showInPreview: boolean;
   showClearBinary: boolean;
   includeInMultiFieldQuery: boolean;
+  visibleToGlobalQuery: boolean;
+  enableTransformation: boolean;
+  tokenizeSearchContent: boolean;
+  userCustomizable: boolean;
 };
 
 function fieldKey(f: ContentTypeFieldSummary): string {
@@ -212,6 +216,9 @@ function toDrafts(fields: unknown): Record<string, FieldDraft> {
   const out: Record<string, FieldDraft> = {};
   for (const f of normalizeContentTypeFields(fields)) {
     if (!f.name) continue;
+    // visibleToGlobalQuery is the explicit alias of includeInMultiFieldQuery (#8348); older
+    // payloads may carry only one of the two names.
+    const ftsVisible = f.visibleToGlobalQuery ?? f.includeInMultiFieldQuery;
     out[fieldKey(f)] = {
       name: f.name,
       fieldSet: f.fieldSet || "",
@@ -228,7 +235,11 @@ function toDrafts(fields: unknown): Record<string, FieldDraft> {
       showInSummary: !!f.showInSummary,
       showInPreview: !!f.showInPreview,
       showClearBinary: !!f.showClearBinary,
-      includeInMultiFieldQuery: !!f.includeInMultiFieldQuery,
+      includeInMultiFieldQuery: !!ftsVisible,
+      visibleToGlobalQuery: !!ftsVisible,
+      enableTransformation: !!f.enableTransformation,
+      tokenizeSearchContent: !!f.tokenizeSearchContent,
+      userCustomizable: !!f.userCustomizable,
     };
   }
   return out;
@@ -255,6 +266,10 @@ export type ContentTypeFieldPatch = {
   showInPreview?: boolean;
   showClearBinary?: boolean;
   includeInMultiFieldQuery?: boolean;
+  visibleToGlobalQuery?: boolean;
+  enableTransformation?: boolean;
+  tokenizeSearchContent?: boolean;
+  userCustomizable?: boolean;
 };
 
 function findInitialFieldDraft(
@@ -275,6 +290,10 @@ function isFieldDraftPatchNeeded(
     initial.searchable !== draft.searchable ||
     initial.required !== draft.required ||
     initial.includeInMultiFieldQuery !== draft.includeInMultiFieldQuery ||
+    initial.visibleToGlobalQuery !== draft.visibleToGlobalQuery ||
+    initial.enableTransformation !== draft.enableTransformation ||
+    initial.tokenizeSearchContent !== draft.tokenizeSearchContent ||
+    initial.userCustomizable !== draft.userCustomizable ||
     (draft.local &&
       (initial.label !== draft.label ||
         initial.defaultValue !== draft.defaultValue ||
@@ -295,6 +314,18 @@ function applySharedFieldPatchFlags(
 ): void {
   if (!initial || initial.includeInMultiFieldQuery !== draft.includeInMultiFieldQuery) {
     patch.includeInMultiFieldQuery = draft.includeInMultiFieldQuery;
+  }
+  if (!initial || initial.visibleToGlobalQuery !== draft.visibleToGlobalQuery) {
+    patch.visibleToGlobalQuery = draft.visibleToGlobalQuery;
+  }
+  if (!initial || initial.enableTransformation !== draft.enableTransformation) {
+    patch.enableTransformation = draft.enableTransformation;
+  }
+  if (!initial || initial.tokenizeSearchContent !== draft.tokenizeSearchContent) {
+    patch.tokenizeSearchContent = draft.tokenizeSearchContent;
+  }
+  if (!initial || initial.userCustomizable !== draft.userCustomizable) {
+    patch.userCustomizable = draft.userCustomizable;
   }
 }
 
@@ -3861,10 +3892,52 @@ export function ContentTypeDetailPanel({
                     disabled={!canEdit}
                     onChange={(e) => {
                       if (!canEdit) return;
-                      updateFieldDraft(selKey, { includeInMultiFieldQuery: e.target.checked });
+                      updateFieldDraft(selKey, {
+                        includeInMultiFieldQuery: e.target.checked,
+                        visibleToGlobalQuery: e.target.checked,
+                      });
                     }}
                   />
                   {DEV_MSG.CT_FIELD_PROP_MULTI_FIELD_QUERY}
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <input
+                    type="checkbox"
+                    data-testid="developer-ct-field-prop-enable-transformation"
+                    checked={selDraft.enableTransformation}
+                    disabled={!canEdit}
+                    onChange={(e) => {
+                      if (!canEdit) return;
+                      updateFieldDraft(selKey, { enableTransformation: e.target.checked });
+                    }}
+                  />
+                  {DEV_MSG.CT_FIELD_PROP_ENABLE_TRANSFORMATION}
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <input
+                    type="checkbox"
+                    data-testid="developer-ct-field-prop-tokenize-search"
+                    checked={selDraft.tokenizeSearchContent}
+                    disabled={!canEdit}
+                    onChange={(e) => {
+                      if (!canEdit) return;
+                      updateFieldDraft(selKey, { tokenizeSearchContent: e.target.checked });
+                    }}
+                  />
+                  {DEV_MSG.CT_FIELD_PROP_TOKENIZE_SEARCH}
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                  <input
+                    type="checkbox"
+                    data-testid="developer-ct-field-prop-user-customizable"
+                    checked={selDraft.userCustomizable}
+                    disabled={!canEdit}
+                    onChange={(e) => {
+                      if (!canEdit) return;
+                      updateFieldDraft(selKey, { userCustomizable: e.target.checked });
+                    }}
+                  />
+                  {DEV_MSG.CT_FIELD_PROP_USER_CUSTOMIZABLE}
                 </label>
               </div>
             </section>

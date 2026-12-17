@@ -329,7 +329,18 @@ export type ContentTypeUpdateBody = {
   hideFromMenu?: boolean;
   fields?: Pick<
     ContentTypeFieldSummary,
-    "name" | "fieldSet" | "searchable" | "required" | "occurrence" | "label" | "sequence"
+    | "name"
+    | "fieldSet"
+    | "searchable"
+    | "required"
+    | "occurrence"
+    | "label"
+    | "sequence"
+    | "includeInMultiFieldQuery"
+    | "visibleToGlobalQuery"
+    | "enableTransformation"
+    | "tokenizeSearchContent"
+    | "userCustomizable"
   >[];
   /** Omit to leave unchanged; non-null list is a full replace. Prefer CD-08 PUT. */
   allowedWorkflows?: NamedObjectRef[];
@@ -351,6 +362,13 @@ export type ContentTypeCreateBody = {
   label?: string;
   description?: string;
   enabled?: boolean;
+  /**
+   * Initial allowed workflows, applied by the server in the same create flow (#8348).
+   * Omit to leave the design-service default.
+   */
+  allowedWorkflows?: NamedObjectRef[];
+  /** Initial default workflow, applied on create (#8348). */
+  defaultWorkflow?: NamedObjectRef | null;
 };
 
 /** Internal names: letters, digits, underscore, and period (REST/PSStringUtils). */

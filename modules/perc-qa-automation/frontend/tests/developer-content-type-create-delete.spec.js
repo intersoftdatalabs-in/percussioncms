@@ -141,6 +141,13 @@ test.describe("Developer content type create/delete (#4055 / CD-01)", () => {
     await page.locator('[data-testid="developer-ct-create-name"]').fill("percQaLive");
     await expect(nextBtn).toBeEnabled();
     await nextBtn.click();
+    // Step 1 (details) has no Save; the final Communities & Workflows step (#8348) does.
+    await expect(page.locator('[data-testid="developer-ct-create-wizard-step-1"]')).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+    await expect(page.locator('[data-testid="developer-ct-create-save"]')).toHaveCount(0);
+    await nextBtn.click();
     const saveBtn = page.locator('[data-testid="developer-ct-create-save"]');
     await expect(saveBtn).toBeEnabled();
     await page.locator('[data-testid="developer-ct-create-back"]').click();
@@ -191,6 +198,7 @@ test.describe("Developer content type create/delete (#4055 / CD-01)", () => {
     await expect(page.locator('[data-testid="developer-ct-create"]')).toBeVisible();
     await page.locator('[data-testid="developer-ct-create-name"]').fill("percPage");
     await page.locator('[data-testid="developer-ct-create-label"]').fill("Duplicate Page");
+    await page.locator('[data-testid="developer-ct-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-ct-create-wizard-next"]').click();
     await page.locator('[data-testid="developer-ct-create-save"]').click();
 

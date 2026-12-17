@@ -39,6 +39,10 @@ function draft(overrides: Partial<FieldDraft> = {}): FieldDraft {
     showInPreview: false,
     showClearBinary: false,
     includeInMultiFieldQuery: false,
+    visibleToGlobalQuery: false,
+    enableTransformation: false,
+    tokenizeSearchContent: false,
+    userCustomizable: false,
     ...overrides,
   };
 }
@@ -51,7 +55,35 @@ describe("toContentTypeFieldPatch", () => {
       searchable: false,
       required: false,
       includeInMultiFieldQuery: false,
+      visibleToGlobalQuery: false,
+      enableTransformation: false,
+      tokenizeSearchContent: false,
+      userCustomizable: false,
     });
+  });
+
+  it("emits changed FTS flags (#8348) and omits unchanged ones", () => {
+    const initial = draft();
+    const changed = toContentTypeFieldPatch(
+      draft({
+        visibleToGlobalQuery: true,
+        includeInMultiFieldQuery: true,
+        enableTransformation: true,
+        tokenizeSearchContent: true,
+      }),
+      initial,
+    );
+    expect(changed.visibleToGlobalQuery).toBe(true);
+    expect(changed.includeInMultiFieldQuery).toBe(true);
+    expect(changed.enableTransformation).toBe(true);
+    expect(changed.tokenizeSearchContent).toBe(true);
+    expect(changed.userCustomizable).toBeUndefined();
+
+    const unchanged = toContentTypeFieldPatch(draft(), initial);
+    expect(unchanged.visibleToGlobalQuery).toBeUndefined();
+    expect(unchanged.enableTransformation).toBeUndefined();
+    expect(unchanged.tokenizeSearchContent).toBeUndefined();
+    expect(unchanged.userCustomizable).toBeUndefined();
   });
 
   it("omits includeInMultiFieldQuery when unchanged against initial", () => {

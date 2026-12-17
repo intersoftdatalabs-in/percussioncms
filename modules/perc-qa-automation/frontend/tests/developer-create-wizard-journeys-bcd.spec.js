@@ -154,6 +154,7 @@ async function createTrialTypeViaWizard(page, prefix, onName) {
   await page
     .locator('[data-testid="developer-ct-create-description"]')
     .fill("Journeys B-D trial type");
+  await page.locator('[data-testid="developer-ct-create-wizard-next"]').click();
   await page.locator('[data-testid="developer-ct-create-save"]').click();
   const detail = page.locator('[data-testid="developer-ct-detail"]');
   await expect(detail).toBeVisible({ timeout: 30_000 });

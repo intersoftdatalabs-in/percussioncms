@@ -195,8 +195,39 @@ public class ContentTypeField {
   @Schema(
       description =
           "True when field is included in full-text multi-field query (visible to global query)."
-              + " Writable on PUT detail (held design lock).")
+              + " Writable on PUT detail (held design lock). Mirrors {@code visibleToGlobalQuery}"
+              + " (#8348); when both are supplied on PUT, {@code visibleToGlobalQuery} wins.")
   private Boolean includeInMultiFieldQuery;
+
+  @Schema(
+      description =
+          "True when the field is visible to the full-text global (multi-field) query on"
+              + " {@code PSSearchProperties}. GET always returns it alongside"
+              + " {@code includeInMultiFieldQuery} (same value). Writable on PUT detail (held"
+              + " design lock); omitted leaves unchanged.")
+  private Boolean visibleToGlobalQuery;
+
+  @Schema(
+      description =
+          "True when search transformation is enabled for the field ({@code PSSearchProperties}"
+              + " enableTransformation). Enabling also marks the field visible to the global"
+              + " query. Writable on PUT detail (held design lock); omitted leaves unchanged."
+              + " A lock-forced value (binary data types) is 400 when the patch changes it.")
+  private Boolean enableTransformation;
+
+  @Schema(
+      description =
+          "True when field content is tokenized as a single search token (punctuation is not a"
+              + " word separator) on {@code PSSearchProperties}. Writable on PUT detail (held"
+              + " design lock); omitted leaves unchanged.")
+  private Boolean tokenizeSearchContent;
+
+  @Schema(
+      description =
+          "True when the field search properties are user customizable on"
+              + " {@code PSSearchProperties}. Writable on PUT detail (held design lock); omitted"
+              + " leaves unchanged.")
+  private Boolean userCustomizable;
 
   public ContentTypeField() {}
 
@@ -446,5 +477,37 @@ public class ContentTypeField {
 
   public void setIncludeInMultiFieldQuery(Boolean includeInMultiFieldQuery) {
     this.includeInMultiFieldQuery = includeInMultiFieldQuery;
+  }
+
+  public Boolean getVisibleToGlobalQuery() {
+    return visibleToGlobalQuery;
+  }
+
+  public void setVisibleToGlobalQuery(Boolean visibleToGlobalQuery) {
+    this.visibleToGlobalQuery = visibleToGlobalQuery;
+  }
+
+  public Boolean getEnableTransformation() {
+    return enableTransformation;
+  }
+
+  public void setEnableTransformation(Boolean enableTransformation) {
+    this.enableTransformation = enableTransformation;
+  }
+
+  public Boolean getTokenizeSearchContent() {
+    return tokenizeSearchContent;
+  }
+
+  public void setTokenizeSearchContent(Boolean tokenizeSearchContent) {
+    this.tokenizeSearchContent = tokenizeSearchContent;
+  }
+
+  public Boolean getUserCustomizable() {
+    return userCustomizable;
+  }
+
+  public void setUserCustomizable(Boolean userCustomizable) {
+    this.userCustomizable = userCustomizable;
   }
 }
