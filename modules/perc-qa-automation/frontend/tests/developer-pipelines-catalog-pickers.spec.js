@@ -28,7 +28,9 @@
  * fails closed (400), and the UI shows the catalog primary-key hint.
  *
  * Requires `databaseExplorer.allowListedDatasources` on the QA cell (e.g.
- * `cms=repository`). Empty catalog is a setup failure, not a skip.
+ * `cms=repository`); fresh `perc-devctl qa-up` H2 cells seed it
+ * automatically (#8462) — set it manually on dev-mode cells. Empty
+ * catalog is a setup failure, not a skip.
  *
  * Surface-filtered QA:
  * <pre>

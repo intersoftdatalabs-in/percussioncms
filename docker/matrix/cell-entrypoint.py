@@ -17,6 +17,17 @@ DEMO_SITES       optional; when unset, CMS+H2 silent installs pass ``--demo-site
                  so Explorer /Sites is non-empty after qa-up (#3001 / #2989).
                  Set ``DEMO_SITES=false`` to skip sample-site seed. Explicit
                  true/false always wins. DTS product never seeds demo sites.
+QA seed (behavior, not an env var)
+                 CMS+H2 cells seed ``databaseExplorer.allowListedDatasources=
+                 cms=repository`` into the installed
+                 ``rxconfig/Server/server.properties`` after silent install
+                 and before product start (#8462), so Database Explorer /
+                 Pipelines catalog-picker specs run on a fresh ``qa-up``
+                 without manual in-cell surgery. QA cells only: shipped
+                 installs keep the key absent (empty catalog) unless an
+                 operator sets it, and a non-blank value already present
+                 in the installed file is preserved. DTS and non-H2 CMS
+                 cells never seed.
 KEEP_ALIVE       true (default) → stream logs after start so the container stays up
 START (--no-start) true (default) → start the product after install; --no-start
                  skips the direct launch so a service manager (systemd
@@ -35,6 +46,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -49,6 +61,13 @@ EXIT_INSTALL = 2
 EXIT_START = 3
 
 DEFAULT_INSTALL_ROOT = "/opt/Percussion"
+# QA-cell-only Database Explorer allow-list seed (#8462). The shipped
+# server.properties template intentionally leaves the key absent (empty
+# catalog = fail-closed) for real installs; only ephemeral CMS+H2 matrix
+# cells get the repository datasource so the catalog-picker specs can run.
+QA_ALLOWLIST_KEY = "databaseExplorer.allowListedDatasources"
+QA_ALLOWLIST_VALUE = "cms=repository"
+SERVER_PROPERTIES_REL = Path("rxconfig") / "Server" / "server.properties"
 CMS_START = Path("jetty") / "StartJetty.sh"
 DTS_START_PRIMARY = "TomcatStartup.sh"
 DTS_START_FALLBACK = "startup.sh"
@@ -88,6 +107,89 @@ def resolve_demo_sites(
     if raw is not None and str(raw).strip() != "":
         return _env_bool("DEMO_SITES", False)
     return str(db_type or "").strip().lower() == "h2"
+
+
+def resolve_qa_database_explorer_seed(product: str, db_type: str) -> bool:
+    """Whether to seed the QA Database Explorer allow-list (#8462).
+
+    Mirrors the demo-sites scope: CMS on embedded H2 only — the ``qa-up``
+    cell shape the Database Explorer / Pipelines catalog-picker specs run
+    against. DTS cells have no ``rxconfig/Server/server.properties`` and
+    external-DB CMS matrix cells keep the shipped empty-catalog default.
+    """
+    return (
+        str(product or "").strip().lower() == "cms"
+        and str(db_type or "").strip().lower() == "h2"
+    )
+
+
+def seed_qa_database_explorer_allowlist(
+    install_root: Path, *, product: str, db_type: str
+) -> bool:
+    """Seed ``databaseExplorer.allowListedDatasources`` on a fresh QA cell.
+
+    Runs in-container after the silent install created
+    ``rxconfig/Server/server.properties`` and before the product starts,
+    so the value is picked up at first boot with no extra Jetty restart
+    (#8462). A non-blank value already in the installed file is preserved;
+    a blank value is replaced. Missing/unreadable properties files log a
+    warning and return False — the install itself already succeeded, and
+    the affected specs fail loudly on their own precondition message
+    instead of the whole matrix cell failing to install.
+
+    Returns True when the property was written by this call.
+    """
+    if not resolve_qa_database_explorer_seed(product, db_type):
+        return False
+    # Path parts only (no separator literals): this runs in a Linux cell
+    # but is unit-tested on Windows hosts.
+    props = install_root / SERVER_PROPERTIES_REL
+    if not props.is_file():
+        LOG.warning(
+            "QA allowlist seed skipped: %s not found after install", props
+        )
+        return False
+    try:
+        text = props.read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError as exc:
+        LOG.warning("QA allowlist seed skipped: cannot read %s: %s", props, exc)
+        return False
+    seeded_line = f"{QA_ALLOWLIST_KEY}={QA_ALLOWLIST_VALUE}"
+    key_re = re.compile(r"\s*" + re.escape(QA_ALLOWLIST_KEY) + r"\s*[=:]")
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "!")):
+            continue
+        match = key_re.match(line)
+        if not match:
+            continue
+        if line[match.end():].strip():
+            LOG.info(
+                "QA allowlist seed skipped: %s already set in %s",
+                QA_ALLOWLIST_KEY,
+                props,
+            )
+            return False
+        lines[idx] = seeded_line
+        break
+    else:
+        lines.append(seeded_line)
+    try:
+        with props.open(
+            "w", encoding="utf-8", errors="surrogateescape", newline="\n"
+        ) as fh:
+            fh.write("\n".join(lines) + "\n")
+    except OSError as exc:
+        LOG.warning("QA allowlist seed skipped: cannot write %s: %s", props, exc)
+        return False
+    LOG.info(
+        "Seeded %s=%s in %s (QA cell only, #8462)",
+        QA_ALLOWLIST_KEY,
+        QA_ALLOWLIST_VALUE,
+        props,
+    )
+    return True
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -421,6 +523,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     rc = run_install(install_argv, dry_run=args.dry_run)
     if rc != EXIT_OK:
         return rc
+
+    # #8462: seed before start so a fresh CMS+H2 QA cell boots with the
+    # Database Explorer allow-list already in effect (no manual in-cell
+    # edit + Jetty restart). Dry-run installs nothing, so it cannot seed.
+    if args.dry_run:
+        LOG.info(
+            "DRY-RUN: qa database-explorer allowlist seed (product=%s db=%s)",
+            args.product,
+            args.db_type,
+        )
+    else:
+        seed_qa_database_explorer_allowlist(
+            install_root, product=args.product, db_type=args.db_type
+        )
 
     if args.start:
         rc = start_product(args.product, install_root, dry_run=args.dry_run)
