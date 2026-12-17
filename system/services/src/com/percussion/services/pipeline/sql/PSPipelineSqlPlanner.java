@@ -1794,6 +1794,7 @@ public final class PSPipelineSqlPlanner {
     List<Map<String, Object>> out = new ArrayList<>(rows.size());
     for (Map<String, Object> row : rows) {
       Map<String, Object> dest = new LinkedHashMap<>(row);
+      Map<String, Object> context = conditionContext(row, mappings);
       for (ColumnMapping m : mappings) {
         if (!hasConditionOrTransform(m.entry)) {
           continue;
@@ -1803,7 +1804,6 @@ public final class PSPipelineSqlPlanner {
           continue;
         }
         Object value = row.get(actualKey);
-        Map<String, Object> context = conditionContext(row, m);
         boolean applies;
         Object transformed;
         try {
@@ -1820,10 +1820,17 @@ public final class PSPipelineSqlPlanner {
                   + ": " + e.getMessage(),
               e);
         }
+        // Only a key that IS this mapping's JSON field (possibly a case variant
+        // from JDBC labels) is owned by this mapping. A backend-column key on a
+        // native-statement row is a passthrough/native column: never delete it
+        // (it may be another mapping's field), just add/omit the JSON field.
+        boolean jsonFieldKey = actualKey.equalsIgnoreCase(m.jsonField);
         if (!applies) {
-          dest.remove(actualKey);
+          if (jsonFieldKey) {
+            dest.remove(actualKey);
+          }
         } else {
-          if (!actualKey.equals(m.jsonField)) {
+          if (jsonFieldKey && !actualKey.equals(m.jsonField)) {
             dest.remove(actualKey);
           }
           dest.put(m.jsonField, transformed);
@@ -1878,7 +1885,12 @@ public final class PSPipelineSqlPlanner {
       return true;
     }
     String transform = PSPipelineMappingEvaluator.normalizeTransform(entry.getTransform());
-    return !transform.isEmpty() && !transform.equals("none") && !transform.equals("identity");
+    if (!transform.isEmpty() && !transform.equals("none") && !transform.equals("identity")) {
+      return true;
+    }
+    // Stray args on an identity transform still fail closed at runtime (validateTransform
+    // rejects them), symmetric with the HTTP adapter.
+    return entry.getTransformArgs() != null && !entry.getTransformArgs().isEmpty();
   }
 
   /** First row key matching any candidate (exact, then case-insensitive), or {@code null}. */
@@ -1906,25 +1918,36 @@ public final class PSPipelineSqlPlanner {
   }
 
   /**
-   * Condition subject context for one SQL row: the row itself plus put-if-absent aliases so a
-   * condition may name the JSON field, the bare backend column, the qualified backend, the
-   * document field, or any case variant (JDBC labels vary by database).
+   * Condition subject context for one SQL row: the row itself plus case variants of every row
+   * key (JDBC labels vary by database, and hook-condition subjects resolve case-sensitively),
+   * plus — for every mapping — its JSON field, bare column, qualified backend, and document
+   * field aliases bound (put-if-absent, so real row keys win) to the single value resolved
+   * for that mapping. Binding each alias to the mapping's resolved value keeps conditions
+   * correct when the SELECT aliases a column as the JSON field and the backend name is absent.
    */
-  private static Map<String, Object> conditionContext(Map<String, Object> row, ColumnMapping m) {
+  private static Map<String, Object> conditionContext(
+      Map<String, Object> row, List<ColumnMapping> mappings) {
     Map<String, Object> context = new LinkedHashMap<>(row);
-    String[] aliases = {m.jsonField, m.column, m.entry.getBackend(), m.documentField};
-    for (String alias : aliases) {
-      if (alias == null || alias.isBlank()) {
+    for (Map.Entry<String, Object> e : row.entrySet()) {
+      if (e.getKey() == null) {
         continue;
       }
-      String trimmed = alias.trim();
-      context.putIfAbsent(trimmed, row.get(findRowKey(row, trimmed, null, null)));
-      context.putIfAbsent(
-          trimmed.toLowerCase(Locale.ROOT),
-          row.get(findRowKey(row, trimmed, null, null)));
-      context.putIfAbsent(
-          trimmed.toUpperCase(Locale.ROOT),
-          row.get(findRowKey(row, trimmed, null, null)));
+      context.putIfAbsent(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
+      context.putIfAbsent(e.getKey().toUpperCase(Locale.ROOT), e.getValue());
+    }
+    for (ColumnMapping m : mappings) {
+      String actualKey = findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
+      Object value = actualKey != null ? row.get(actualKey) : null;
+      String[] aliases = {m.jsonField, m.column, m.entry.getBackend(), m.documentField};
+      for (String alias : aliases) {
+        if (alias == null || alias.isBlank()) {
+          continue;
+        }
+        String trimmed = alias.trim();
+        context.putIfAbsent(trimmed, value);
+        context.putIfAbsent(trimmed.toLowerCase(Locale.ROOT), value);
+        context.putIfAbsent(trimmed.toUpperCase(Locale.ROOT), value);
+      }
     }
     return context;
   }

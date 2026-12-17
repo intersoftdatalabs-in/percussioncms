@@ -511,8 +511,10 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     }
     List<Map<String, Object>> out = new ArrayList<>();
     boolean anyValue = false;
+    boolean conditionSuppressed = false;
     for (Map<String, Object> src : raw) {
       Map<String, Object> dest = new LinkedHashMap<>();
+      Map<String, Object> context = conditionContext(src, mappings);
       for (MappingEntryIr m : mappings) {
         if (m == null || m.getDocumentField() == null || m.getDocumentField().isBlank()) {
           continue;
@@ -521,8 +523,10 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
         // Per-mapping condition (MAP-05/CND-02) over the source row: a false condition omits
         // the document field for this row. The transform (MAP-04) then runs on the value.
         try {
-          if (!PSPipelineMappingEvaluator.matchesCondition(
-              m.getCondition(), conditionContext(src, m))) {
+          if (!PSPipelineMappingEvaluator.matchesCondition(m.getCondition(), context)) {
+            if (value != null) {
+              conditionSuppressed = true;
+            }
             continue;
           }
           value =
@@ -545,34 +549,56 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     }
     // Classic XML mapper columns (e.g. link/@url) do not match HTTP JSON keys —
     // keep the fetched document fields instead of an all-null mapped document.
+    // Fields intentionally omitted by a false condition (backend value present)
+    // are NOT that classic mismatch: never fall back to the raw backend rows,
+    // which would leak unmapped fields and bypass the allowEmptyDocReturn
+    // policy the caller applies to an empty result.
+    if (conditionSuppressed) {
+      return out;
+    }
     return !anyValue || out.isEmpty() ? raw : out;
   }
 
   /**
-   * Condition subject context for one HTTP source row: the row itself plus put-if-absent aliases
-   * (backend as written, its last {@code .} segment, the document field, and case variants) so
-   * conditions may name backend or document fields regardless of JSON key casing.
+   * Condition subject context for one HTTP source row: the row itself plus case variants of
+   * every source key, plus — for every mapping — its backend (as written and its last {@code
+   * .} segment) and document-field aliases bound (put-if-absent, so real source keys win) to
+   * that mapping's backend value. Binding the document-field alias to the backend value (not
+   * to a lookup of the document field itself) keeps conditions naming the document field
+   * correct when it differs from the backend key.
    */
   private static Map<String, Object> conditionContext(
-      Map<String, Object> src, MappingEntryIr m) {
+      Map<String, Object> src, List<MappingEntryIr> mappings) {
     Map<String, Object> context = new LinkedHashMap<>(src);
-    List<String> aliases = new ArrayList<>();
-    String backend = m.getBackend() != null ? m.getBackend().trim() : "";
-    if (!backend.isBlank()) {
-      aliases.add(backend);
-      int dot = backend.lastIndexOf('.');
-      if (dot >= 0 && dot < backend.length() - 1) {
-        aliases.add(backend.substring(dot + 1));
+    for (Map.Entry<String, Object> e : src.entrySet()) {
+      if (e.getKey() == null) {
+        continue;
       }
+      context.putIfAbsent(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
+      context.putIfAbsent(e.getKey().toUpperCase(Locale.ROOT), e.getValue());
     }
-    if (m.getDocumentField() != null && !m.getDocumentField().isBlank()) {
-      aliases.add(m.getDocumentField().trim());
-    }
-    for (String alias : aliases) {
-      Object value = lookupBackend(src, alias);
-      context.putIfAbsent(alias, value);
-      context.putIfAbsent(alias.toLowerCase(Locale.ROOT), value);
-      context.putIfAbsent(alias.toUpperCase(Locale.ROOT), value);
+    for (MappingEntryIr m : mappings) {
+      if (m == null) {
+        continue;
+      }
+      Object value = lookupBackend(src, m.getBackend());
+      List<String> aliases = new ArrayList<>();
+      String backend = m.getBackend() != null ? m.getBackend().trim() : "";
+      if (!backend.isBlank()) {
+        aliases.add(backend);
+        int dot = backend.lastIndexOf('.');
+        if (dot >= 0 && dot < backend.length() - 1) {
+          aliases.add(backend.substring(dot + 1));
+        }
+      }
+      if (m.getDocumentField() != null && !m.getDocumentField().isBlank()) {
+        aliases.add(m.getDocumentField().trim());
+      }
+      for (String alias : aliases) {
+        context.putIfAbsent(alias, value);
+        context.putIfAbsent(alias.toLowerCase(Locale.ROOT), value);
+        context.putIfAbsent(alias.toUpperCase(Locale.ROOT), value);
+      }
     }
     return context;
   }

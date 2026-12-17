@@ -1136,6 +1136,7 @@ export function PipelineDetailPanel({
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const draftSnapshotRef = useRef<PipelineDraftSnapshot | null>(null);
   const suppressIrSyncForRef = useRef<PipelineIrDocument | null>(null);
+  const irRefreshSeqRef = useRef(0);
   const lastSnapshotSyncRef = useRef<{
     ir: PipelineIrDocument | null;
     resourceKey: string;
@@ -3057,9 +3058,10 @@ export function PipelineDetailPanel({
       if (mountedRef.current) setFilterBusy(false);
     }
     if (savedOk && !options?.skipIrRefresh) {
+      const seq = ++irRefreshSeqRef.current;
       try {
         const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
+        if (mountedRef.current && seq === irRefreshSeqRef.current) setIr(nextIr);
       } catch {
         // persist succeeded; IR refresh is best-effort
       }
@@ -3359,9 +3361,12 @@ export function PipelineDetailPanel({
 
   /** Best-effort IR refresh after a successful persist; never fails the save. */
   async function refreshIrSilently(options?: { suppressSync?: boolean }): Promise<void> {
+    const seq = ++irRefreshSeqRef.current;
     try {
       const nextIr = await getPipelineIr(idOrName);
-      if (mountedRef.current) {
+      // A later save may have started a newer refresh while this one was in
+      // flight; only the newest response may replace IR state.
+      if (mountedRef.current && seq === irRefreshSeqRef.current) {
         if (options?.suppressSync) {
           suppressIrSyncForRef.current = nextIr;
         }

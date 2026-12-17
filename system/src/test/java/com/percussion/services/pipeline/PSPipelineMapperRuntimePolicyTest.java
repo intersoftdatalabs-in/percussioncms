@@ -204,6 +204,130 @@ class PSPipelineMapperRuntimePolicyTest {
     assertTrue(ex.getMessage().contains("Invalid mapper condition/transform"), ex.getMessage());
   }
 
+  @Test
+  @DisplayName("SQL: native backend-keyed rows keep passthrough columns; uppercase labels resolve")
+  void sql_postProjection_nativeBackendKeys() throws Exception {
+    PipelineIrDocument doc = sqlDoc("sqlNativeKeys", false);
+    MappingEntryIr premium = new MappingEntryIr();
+    premium.setDocumentField("premiumSku");
+    premium.setBackend("SKU");
+    premium.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    premium.setCondition("qty > 5");
+    premium.setTransform("prefix");
+    premium.setTransformArgs(List.of("PRE-"));
+    doc.findResource("Q").getStages().getMapper().getMappings().add(premium);
+
+    // Native-statement style rows: backend column names (not JSON fields), uppercase JDBC label.
+    Map<String, Object> first = new LinkedHashMap<>();
+    first.put("sku", "sku-1");
+    first.put("QTY", 3);
+    Map<String, Object> second = new LinkedHashMap<>();
+    second.put("sku", "sku-2");
+    second.put("QTY", 7);
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), fakeSql(List.of(first, second)));
+    PipelineExecuteResult result =
+        runtime.execute(doc, doc.findResource("Q"), PipelineExecuteRequest.empty());
+
+    assertEquals(2, result.getRowCount());
+    Map<String, Object> row0 = result.getRows().get(0);
+    assertEquals("sku-1", row0.get("sku"), "false condition must not delete the native column " + row0);
+    assertEquals("SKU-1", row0.get("itemSku"));
+    assertFalse(row0.containsKey("premiumSku"), row0.toString());
+    Map<String, Object> row1 = result.getRows().get(1);
+    assertEquals("sku-2", row1.get("sku"), "true condition must not delete the native column " + row1);
+    assertEquals("PRE-sku-2", row1.get("premiumSku"));
+  }
+
+  @Test
+  @DisplayName("SQL: unmodifiable row maps do not trip condition-context alias binding")
+  void sql_postProjection_unmodifiableRows() throws Exception {
+    PipelineIrDocument doc = sqlDoc("sqlImmutableRows", false);
+    MappingEntryIr premium = new MappingEntryIr();
+    premium.setDocumentField("premiumSku");
+    premium.setBackend("SKU");
+    premium.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    premium.setCondition("qty > 5");
+    premium.setTransform("prefix");
+    premium.setTransformArgs(List.of("PRE-"));
+    doc.findResource("Q").getStages().getMapper().getMappings().add(premium);
+
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(
+            new PSPipelineIrService(tempDir),
+            fakeSql(
+                List.of(
+                    Map.of("itemSku", "sku-1", "qty", 3, "premiumSku", "sku-1"),
+                    Map.of("itemSku", "sku-2", "qty", 7, "premiumSku", "sku-2"))));
+    PipelineExecuteResult result =
+        runtime.execute(doc, doc.findResource("Q"), PipelineExecuteRequest.empty());
+
+    assertEquals(2, result.getRowCount());
+    assertFalse(result.getRows().get(0).containsKey("premiumSku"));
+    assertEquals("PRE-sku-2", result.getRows().get(1).get("premiumSku"));
+  }
+
+  @Test
+  @DisplayName("SQL: identity transform with stray args fails closed at runtime")
+  void sql_identityWithStrayArgsFailsClosed() throws Exception {
+    PipelineIrDocument doc = sqlDoc("sqlIdentityArgs", true);
+    MappingEntryIr bad = new MappingEntryIr();
+    bad.setDocumentField("premiumSku");
+    bad.setBackend("SKU");
+    bad.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    bad.setTransform("identity");
+    bad.setTransformArgs(List.of("stray"));
+    doc.findResource("Q").getStages().getMapper().getMappings().add(bad);
+
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(
+            new PSPipelineIrService(tempDir),
+            fakeSql(List.of(sqlRow("sku-1", 3, "sku-1"))));
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> runtime.execute(doc, doc.findResource("Q"), PipelineExecuteRequest.empty()));
+    assertTrue(ex.getMessage().contains("Invalid mapper condition/transform"), ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("HTTP: all conditions suppressed returns empty document, never raw rows")
+  void http_allSuppressedNotRaw() throws Exception {
+    PipelineIrDocument doc = httpDoc("allSuppressed", bundledUrl());
+    doc.findResource("items").getStages().getMapper().setAllowEmptyDocReturn(true);
+    for (MappingEntryIr m : doc.findResource("items").getStages().getMapper().getMappings()) {
+      m.setCondition("qty > 99");
+    }
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteResult result =
+        runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
+
+    assertEquals(0, result.getRowCount(), "suppressed rows must not leak raw backend fields");
+    assertTrue(result.getRows() == null || result.getRows().isEmpty(), String.valueOf(result.getRows()));
+  }
+
+  @Test
+  @DisplayName("HTTP: condition may name the document field (bound to the backend value)")
+  void http_documentFieldAliasCondition() throws Exception {
+    PipelineIrDocument doc = httpDoc("docFieldAlias", bundledUrl());
+    MappingEntryIr premium = new MappingEntryIr();
+    premium.setDocumentField("premiumSku");
+    premium.setBackend("sku");
+    premium.setBackendKind(MappingEntryIr.BACKEND_KIND_OTHER);
+    premium.setCondition("premiumSku == 'SKU-2'");
+    doc.findResource("items").getStages().getMapper().getMappings().add(premium);
+
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteResult result =
+        runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
+
+    assertEquals(2, result.getRowCount());
+    assertFalse(result.getRows().get(0).containsKey("premiumSku"), result.getRows().get(0).toString());
+    assertEquals("SKU-2", result.getRows().get(1).get("premiumSku"));
+  }
+
   // ---- fixtures ----
 
   private static String bundledUrl() {
