@@ -84,6 +84,7 @@ import java.util.Optional;
 import com.percussion.services.pipeline.binary.PSPipelineBinaryPath;
 import com.percussion.services.pipeline.xsl.PSPipelineResultPagePath;
 import com.percussion.services.pipeline.http.PSPipelineHttpUrl;
+import com.percussion.services.pipeline.model.BackendTableRefIr;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.MappingEntryIr;
@@ -4193,6 +4194,169 @@ class PipelinesAdaptorTest {
       assertTrue(cleared.isPresent());
       assertTrue(cleared.getMappings().isEmpty());
     }
+  }
+
+  @Test
+  void putMapper_persistsConditionTransformArgs() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineMapper body = new PipelineMapper();
+      PipelineMapperEntry row = new PipelineMapperEntry();
+      row.setDocumentField("premiumSku");
+      row.setBackend("sku");
+      row.setBackendKind("COLUMN");
+      row.setCondition(" qty > 5 ");
+      row.setTransform("PREFIX");
+      row.setTransformArgs(List.of("PRE-"));
+      body.setMappings(List.of(row));
+      PipelineMapper saved =
+          adaptor.putMapper(URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      PipelineMapperEntry echoed = saved.getMappings().get(0);
+      assertEquals("qty > 5", echoed.getCondition());
+      assertEquals("prefix", echoed.getTransform());
+      assertEquals(List.of("PRE-"), echoed.getTransformArgs());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      MappingEntryIr persisted =
+          cap.getValue().findResource("items").getStages().getMapper().getMappings().get(0);
+      assertEquals("qty > 5", persisted.getCondition());
+      assertEquals("prefix", persisted.getTransform());
+      assertEquals(List.of("PRE-"), persisted.getTransformArgs());
+    }
+  }
+
+  @Test
+  void putMapper_rejectsInvalidConditionTransform() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineMapper badTransform = new PipelineMapper();
+      PipelineMapperEntry badRow = new PipelineMapperEntry();
+      badRow.setDocumentField("itemSku");
+      badRow.setBackend("sku");
+      badRow.setTransform("runAnything");
+      badTransform.setMappings(List.of(badRow));
+      WebApplicationException transformEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putMapper(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", badTransform));
+      assertEquals(400, transformEx.getResponse().getStatus());
+      assertTrue(transformEx.getMessage().contains("Mapping row 1"), transformEx.getMessage());
+
+      PipelineMapper badCondition = new PipelineMapper();
+      PipelineMapperEntry condRow = new PipelineMapperEntry();
+      condRow.setDocumentField("itemSku");
+      condRow.setBackend("sku");
+      condRow.setCondition("qty >> 5");
+      badCondition.setMappings(List.of(condRow));
+      WebApplicationException conditionEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putMapper(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", badCondition));
+      assertEquals(400, conditionEx.getResponse().getStatus());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void nativeIrProblems_andMerge() {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName("DatasetQ");
+    resource.setKind(PipelineResourceIr.KIND_QUERY);
+    PipelineStagesIr stages = new PipelineStagesIr();
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    BackendTableRefIr t1 = new BackendTableRefIr();
+    t1.setAlias("T1");
+    t1.setTable("PSX_ADMINLOOKUP");
+    BackendTableRefIr t2 = new BackendTableRefIr();
+    t2.setAlias("T2");
+    t2.setTable("PSX_LOOKUP_EXTRA");
+    tank.setTables(List.of(t1, t2)); // two tables, no join edges -> broken join graph
+    stages.setBackendTank(tank);
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    MappingEntryIr unknownAlias = new MappingEntryIr();
+    unknownAlias.setDocumentField("itemName");
+    unknownAlias.setBackend("ZZZ.NAME");
+    unknownAlias.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    MappingEntryIr dup = new MappingEntryIr();
+    dup.setDocumentField("itemName");
+    dup.setBackend("T1.NAME");
+    dup.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    dup.setTransform("runAnything");
+    mapper.setMappings(List.of(unknownAlias, dup));
+    stages.setMapper(mapper);
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowUpdate(true);
+    updater.setKeyColumns(List.of("NOPE_COL")); // stale: no mapped column matches
+    stages.setUpdater(updater);
+    resource.setStages(stages);
+    doc.getResources().add(resource);
+
+    List<ApplicationValidationProblem> problems = PipelinesAdaptor.nativeIrProblems(doc);
+    List<String> codes = problems.stream().map(ApplicationValidationProblem::getCode).toList();
+    assertTrue(codes.contains("NATIVE_IR_MAPPER_TANK"), codes.toString());
+    assertTrue(codes.contains("NATIVE_IR_MAPPER"), codes.toString());
+    assertTrue(codes.contains("NATIVE_IR_TRANSFORM"), codes.toString());
+    assertTrue(codes.contains("NATIVE_IR_JOIN"), codes.toString());
+    assertTrue(codes.contains("NATIVE_IR_UPDATER_KEY"), codes.toString());
+    assertTrue(
+        problems.stream().anyMatch(p -> "DatasetQ".equals(p.getResource())),
+        codes.toString());
+
+    ApplicationValidationProblem warning = new ApplicationValidationProblem();
+    warning.setSeverity(CollectingApplicationValidator.SEVERITY_WARNING);
+    warning.setCode("1400");
+    warning.setMessage("classic warning");
+    ApplicationValidationResult classic =
+        PipelinesAdaptor.toValidationResult(7, "sys_cmpDocuments", List.of(warning));
+    ApplicationValidationResult merged = PipelinesAdaptor.mergeNativeIrProblems(classic, doc);
+    assertEquals(Boolean.FALSE, merged.getValid());
+    assertEquals(1 + problems.size(), merged.getProblems().size());
+    assertEquals(1, merged.getWarningCount());
+    assertTrue(merged.getErrorCount() >= 5, String.valueOf(merged.getErrorCount()));
+    assertEquals("1400", merged.getProblems().get(0).getCode());
   }
 
   @Test

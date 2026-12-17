@@ -963,6 +963,9 @@ class PSPipelineRuntimeServiceTest {
     assertEquals(1, result.getAffectedRows());
 
     PipelineIrDocument qdoc = nativeQueryDoc("qDel", "Q");
+    // MAP-07: the no-match query asserts the truly-empty document, so opt into
+    // allowEmptyDocReturn (the default false policy would mimic one all-null row).
+    qdoc.findResource("Q").getStages().getMapper().setAllowEmptyDocReturn(true);
     PipelineExecuteResult q =
         runtime.execute(
             qdoc,
@@ -1197,6 +1200,8 @@ class PSPipelineRuntimeServiceTest {
     assertEquals(1, result.getAffectedRows());
 
     PipelineIrDocument qdoc = nativeQueryDoc("qDelPersist", "Q");
+    // MAP-07: assert the truly-empty document, so opt into allowEmptyDocReturn.
+    qdoc.findResource("Q").getStages().getMapper().setAllowEmptyDocReturn(true);
     PipelineExecuteResult q =
         runtime.execute(
             qdoc,

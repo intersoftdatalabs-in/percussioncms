@@ -2238,6 +2238,143 @@ describe("PipelineDetailPanel", () => {
     expect(putMapper).not.toHaveBeenCalled();
   });
 
+  it("clientMapperRowError mirrors server transform argument shapes", () => {
+    expect(
+      clientMapperRowError([
+        { documentField: "premiumSku", backend: "sku", transform: "prefix", transformArgs: ["PRE-"] },
+      ]),
+    ).toBeNull();
+    expect(
+      clientMapperRowError([
+        { documentField: "premiumSku", backend: "sku", transform: "prefix" },
+      ]),
+    ).toBe(DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED);
+    expect(
+      clientMapperRowError([
+        { documentField: "itemSku", backend: "sku", transform: "replace", transformArgs: ["a"] },
+      ]),
+    ).toBe(DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED);
+    expect(
+      clientMapperRowError([
+        { documentField: "itemSku", backend: "sku", transform: "upper", transformArgs: ["x"] },
+      ]),
+    ).toBe(DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED);
+    expect(
+      clientMapperRowError([
+        { documentField: "itemSku", backend: "sku", transform: "upper", condition: "qty > 5" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("savedMapperRows preserves condition/transform/args incl. singular collapse", () => {
+    expect(
+      savedMapperRows({
+        mappings: [
+          {
+            documentField: "premiumSku",
+            backend: "sku",
+            backendKind: "COLUMN",
+            condition: "qty > 5",
+            transform: "prefix",
+            transformArgs: "PRE-",
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        documentField: "premiumSku",
+        backend: "sku",
+        backendKind: "COLUMN",
+        condition: "qty > 5",
+        transform: "prefix",
+        transformArgs: ["PRE-"],
+      },
+    ]);
+  });
+
+  it("Admin authors condition + transform/args and saves them", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putMapper.mockResolvedValue({
+      mappings: [
+        {
+          documentField: "premiumSku",
+          backend: "sku",
+          backendKind: "COLUMN",
+          condition: "qty > 5",
+          transform: "prefix",
+          transformArgs: ["PRE-"],
+        },
+      ],
+      allowEmptyDocReturn: false,
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-mapper")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-doc-0"), {
+      target: { value: "premiumSku" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-backend-0"), {
+      target: { value: "sku" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-kind-0"), {
+      target: { value: "COLUMN" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-transform-0"), {
+      target: { value: "prefix" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-args-0"), {
+      target: { value: "PRE-" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-mapper-condition-0"), {
+      target: { value: "qty > 5" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-mapper-save"));
+    await waitFor(() => {
+      expect(putMapper).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        mappings: [
+          {
+            documentField: "premiumSku",
+            backend: "sku",
+            backendKind: "COLUMN",
+            condition: "qty > 5",
+            transform: "prefix",
+            transformArgs: ["PRE-"],
+          },
+        ],
+        allowEmptyDocReturn: false,
+      });
+    });
+  });
+
+  it("renders native IR validation diagnostics flagged in Problems", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getApplicationValidation.mockResolvedValue({
+      id: 1,
+      name: "sys_cmpDocuments",
+      valid: false,
+      errorCount: 1,
+      warningCount: 0,
+      problems: [
+        {
+          severity: "ERROR",
+          code: "NATIVE_IR_JOIN",
+          message: "Backend tank has 2 tables but no join edges on resource DatasetQ",
+          resource: "DatasetQ",
+          path: "resources/DatasetQ/backendTank/joins",
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-problem-row-0")).toBeTruthy();
+    });
+    const row = screen.getByTestId("developer-pipe-problem-row-0");
+    expect(row.getAttribute("data-native-ir")).toBe("true");
+    expect(row.textContent).toContain("NATIVE_IR_JOIN");
+  });
+
   it("Admin saves updater policy for the selected resource", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     renderDetail(true);

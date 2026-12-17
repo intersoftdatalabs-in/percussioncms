@@ -30,6 +30,7 @@ import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.CacheStageIr;
 import com.percussion.services.pipeline.model.FilterGroupIr;
 import com.percussion.services.pipeline.model.HttpMutationResult;
+import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PagerStageIr;
@@ -534,6 +535,13 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     requireHttpQueryKind(resource);
     List<Map<String, Object>> rows = httpAdapter.query(resource, req);
     rows = applyHttpFilterGroup(resource, rows, req);
+    if (rows == null || rows.isEmpty()) {
+      // MAP-07: the empty-document policy also holds at final document shaping, so a filter
+      // group that drops every row honors allowEmptyDocReturn exactly like an empty backend
+      // result (adapter already applied it pre-filter; this re-applies idempotently).
+      rows = PSPipelineHttpAdapter.emptyDocReturnRows(resource);
+    }
+    recordMapperMeta(resource, result);
     result.setOperation("http-query");
     result.setKind(PipelineResourceIr.KIND_QUERY);
     result.setRows(rows);
@@ -612,12 +620,35 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     IPSPipelineSqlAdapter adapter = adapterFor(resource);
     PSPipelineSqlPlan plan = PSPipelineSqlPlanner.planQuery(resource, req);
     List<Map<String, Object>> rows = adapter.query(plan);
+    // MAP-04/MAP-05: per-mapping conditions and transforms run as a post-projection step over
+    // the JDBC rows (never as SQL text). MAP-07: honor allowEmptyDocReturn on an empty result.
+    rows = PSPipelineSqlPlanner.applyMapperPostProjection(resource, rows);
+    if (rows == null || rows.isEmpty()) {
+      MapperStageIr mapper =
+          resource.getStages() != null ? resource.getStages().getMapper() : null;
+      if (mapper != null && mapper.isPresent() && !mapper.isAllowEmptyDocReturn()) {
+        Map<String, Object> forced = PSPipelineSqlPlanner.forcedEmptyRow(resource);
+        if (forced != null) {
+          rows = List.of(forced);
+        }
+      }
+    }
+    recordMapperMeta(resource, result);
     result.setOperation("query");
     result.setRows(rows);
     result.getMeta().put("sqlDescription", plan.getDescription());
     result.getMeta().put("parameterCount", plan.getParameters().size());
     if (datasourceAdapterResolver != null) {
       recordDatasourceMeta(resource, result);
+    }
+  }
+
+  /** Surface the persisted mapper empty-document policy on query results (MAP-07 observability). */
+  private static void recordMapperMeta(PipelineResourceIr resource, PipelineExecuteResult result) {
+    MapperStageIr mapper =
+        resource.getStages() != null ? resource.getStages().getMapper() : null;
+    if (mapper != null && mapper.isPresent()) {
+      result.getMeta().put("allowEmptyDocReturn", mapper.isAllowEmptyDocReturn());
     }
   }
 

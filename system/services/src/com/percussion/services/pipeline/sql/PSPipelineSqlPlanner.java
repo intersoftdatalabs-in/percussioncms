@@ -18,6 +18,7 @@
 package com.percussion.services.pipeline.sql;
 
 import com.percussion.services.pipeline.PSPipelineIrException;
+import com.percussion.services.pipeline.PSPipelineMappingEvaluator;
 import com.percussion.services.pipeline.model.BackendJoinIr;
 import com.percussion.services.pipeline.model.BackendTableRefIr;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
@@ -1579,7 +1580,9 @@ public final class PSPipelineSqlPlanner {
       }
       QualifiedColumn qc = parseBackendColumn(backend);
       String jsonField = jsonFieldFromDocument(entry.getDocumentField(), qc.column);
-      out.add(new ColumnMapping(qc.tableAlias, qc.column, jsonField, entry.getDocumentField()));
+      out.add(
+          new ColumnMapping(
+              qc.tableAlias, qc.column, jsonField, entry.getDocumentField(), entry));
     }
     return out;
   }
@@ -1763,17 +1766,187 @@ public final class PSPipelineSqlPlanner {
     return parts.length > 0 ? parts[0] : "";
   }
 
+  /**
+   * SQL mapper post-projection (MAP-04/MAP-05, parent #1690): apply per-mapping conditions and
+   * safe built-in transforms to JDBC rows <em>after</em> the generated/native SELECT runs, so
+   * transforms never reach SQL text. A false condition omits that document field from the row; a
+   * true condition (or none) writes the transformed value under the mapping's JSON field.
+   *
+   * <p>Rows are returned unchanged (same list) when the mapper stage is absent or no mapping
+   * carries a condition or non-identity transform. Mappings whose JSON field is absent from a row
+   * (native-statement aliases that do not match the mapper) are skipped, preserving native
+   * columns. Malformed conditions/transforms fail closed.
+   *
+   * @throws PSPipelineIrException when a condition or transform is invalid at runtime
+   */
+  public static List<Map<String, Object>> applyMapperPostProjection(
+      PipelineResourceIr resource, List<Map<String, Object>> rows) throws PSPipelineIrException {
+    Objects.requireNonNull(resource, "resource");
+    if (rows == null || rows.isEmpty()) {
+      return rows;
+    }
+    List<ColumnMapping> mappings = columnMappings(resource);
+    boolean anyConditionOrTransform =
+        mappings.stream().anyMatch(m -> hasConditionOrTransform(m.entry));
+    if (!anyConditionOrTransform) {
+      return rows;
+    }
+    List<Map<String, Object>> out = new ArrayList<>(rows.size());
+    for (Map<String, Object> row : rows) {
+      Map<String, Object> dest = new LinkedHashMap<>(row);
+      for (ColumnMapping m : mappings) {
+        if (!hasConditionOrTransform(m.entry)) {
+          continue;
+        }
+        String actualKey = findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
+        if (actualKey == null) {
+          continue;
+        }
+        Object value = row.get(actualKey);
+        Map<String, Object> context = conditionContext(row, m);
+        boolean applies;
+        Object transformed;
+        try {
+          applies =
+              PSPipelineMappingEvaluator.matchesCondition(m.entry.getCondition(), context);
+          transformed =
+              applies
+                  ? PSPipelineMappingEvaluator.applyTransform(
+                      m.entry.getTransform(), m.entry.getTransformArgs(), value)
+                  : value;
+        } catch (IllegalArgumentException e) {
+          throw new PSPipelineIrException(
+              "Invalid mapper condition/transform on resource " + resource.getName()
+                  + ": " + e.getMessage(),
+              e);
+        }
+        if (!applies) {
+          dest.remove(actualKey);
+        } else {
+          if (!actualKey.equals(m.jsonField)) {
+            dest.remove(actualKey);
+          }
+          dest.put(m.jsonField, transformed);
+        }
+      }
+      out.add(dest);
+    }
+    return out;
+  }
+
+  /**
+   * The classic forced null row for the {@code allowEmptyDocReturn=false} policy (MAP-07): one
+   * row carrying every mapped JSON field with a {@code null} value (transforms still run, so a
+   * {@code default} transform substitutes its argument; conditions evaluate against the all-null
+   * row). Returns {@code null} when the resource has no {@code COLUMN} mappings to null-fill.
+   *
+   * @throws PSPipelineIrException when a condition or transform is invalid at runtime
+   */
+  public static Map<String, Object> forcedEmptyRow(PipelineResourceIr resource)
+      throws PSPipelineIrException {
+    Objects.requireNonNull(resource, "resource");
+    List<ColumnMapping> mappings = columnMappings(resource);
+    if (mappings.isEmpty()) {
+      return null;
+    }
+    Map<String, Object> dest = new LinkedHashMap<>();
+    for (ColumnMapping m : mappings) {
+      try {
+        if (!PSPipelineMappingEvaluator.matchesCondition(m.entry.getCondition(), Map.of())) {
+          continue;
+        }
+        dest.put(
+            m.jsonField,
+            PSPipelineMappingEvaluator.applyTransform(
+                m.entry.getTransform(), m.entry.getTransformArgs(), null));
+      } catch (IllegalArgumentException e) {
+        throw new PSPipelineIrException(
+            "Invalid mapper condition/transform on resource " + resource.getName()
+                + ": " + e.getMessage(),
+            e);
+      }
+    }
+    return dest;
+  }
+
+  /** True when a mapping carries a condition or a non-identity transform. */
+  private static boolean hasConditionOrTransform(MappingEntryIr entry) {
+    if (entry == null) {
+      return false;
+    }
+    if (entry.getCondition() != null && !entry.getCondition().isBlank()) {
+      return true;
+    }
+    String transform = PSPipelineMappingEvaluator.normalizeTransform(entry.getTransform());
+    return !transform.isEmpty() && !transform.equals("none") && !transform.equals("identity");
+  }
+
+  /** First row key matching any candidate (exact, then case-insensitive), or {@code null}. */
+  private static String findRowKey(
+      Map<String, Object> row, String jsonField, String column, String backend) {
+    List<String> candidates = new ArrayList<>();
+    for (String candidate : new String[] {jsonField, column, backend}) {
+      if (candidate != null && !candidate.isBlank() && !candidates.contains(candidate.trim())) {
+        candidates.add(candidate.trim());
+      }
+    }
+    for (String candidate : candidates) {
+      if (row.containsKey(candidate)) {
+        return candidate;
+      }
+    }
+    for (String candidate : candidates) {
+      for (String key : row.keySet()) {
+        if (key != null && key.equalsIgnoreCase(candidate)) {
+          return key;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Condition subject context for one SQL row: the row itself plus put-if-absent aliases so a
+   * condition may name the JSON field, the bare backend column, the qualified backend, the
+   * document field, or any case variant (JDBC labels vary by database).
+   */
+  private static Map<String, Object> conditionContext(Map<String, Object> row, ColumnMapping m) {
+    Map<String, Object> context = new LinkedHashMap<>(row);
+    String[] aliases = {m.jsonField, m.column, m.entry.getBackend(), m.documentField};
+    for (String alias : aliases) {
+      if (alias == null || alias.isBlank()) {
+        continue;
+      }
+      String trimmed = alias.trim();
+      context.putIfAbsent(trimmed, row.get(findRowKey(row, trimmed, null, null)));
+      context.putIfAbsent(
+          trimmed.toLowerCase(Locale.ROOT),
+          row.get(findRowKey(row, trimmed, null, null)));
+      context.putIfAbsent(
+          trimmed.toUpperCase(Locale.ROOT),
+          row.get(findRowKey(row, trimmed, null, null)));
+    }
+    return context;
+  }
+
   private static final class ColumnMapping {
     final String tableAlias; // nullable
     final String column;
     final String jsonField;
     final String documentField;
+    final MappingEntryIr entry;
 
-    ColumnMapping(String tableAlias, String column, String jsonField, String documentField) {
+    ColumnMapping(
+        String tableAlias,
+        String column,
+        String jsonField,
+        String documentField,
+        MappingEntryIr entry) {
       this.tableAlias = tableAlias;
       this.column = column;
       this.jsonField = jsonField;
       this.documentField = documentField;
+      this.entry = entry;
     }
   }
 }

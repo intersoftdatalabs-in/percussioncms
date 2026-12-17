@@ -1680,6 +1680,11 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Each mapping row needs a document field and a backend field.",
   PIPE_MAPPER_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving field mappings.",
+  PIPE_MAPPER_CONDITION: "perc.ui.developer@Condition",
+  PIPE_MAPPER_TRANSFORM: "perc.ui.developer@Transform",
+  PIPE_MAPPER_TRANSFORM_ARGS: "perc.ui.developer@Transform arguments",
+  PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED:
+    "perc.ui.developer@Transform arguments do not match the selected transform. default, prefix, and suffix need one argument; replace needs a search and a replacement argument; other transforms take none.",
   PIPE_UPDATER: "perc.ui.developer@Update policy",
   PIPE_UPDATER_HINT:
     "perc.ui.developer@Allow insert, update, and delete independently on this native update resource. All three off locks the resource: Test invoke with a mutation operation then fails closed. Classic XML Applications are not rewritten.",

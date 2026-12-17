@@ -4975,5 +4975,11 @@
       <tuv xml:lang="en-us"><seg>NUMBER hook parameter values must be numeric.</seg></tuv></tu>
     <tu tuid="perc.ui.developer@BOOLEAN hook parameter values must be true or false.">
       <tuv xml:lang="en-us"><seg>BOOLEAN hook parameter values must be true or false.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Transform">
+      <tuv xml:lang="en-us"><seg>Transform</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Transform arguments">
+      <tuv xml:lang="en-us"><seg>Transform arguments</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Transform arguments do not match the selected transform. default, prefix, and suffix need one argument; replace needs a search and a replacement argument; other transforms take none.">
+      <tuv xml:lang="en-us"><seg>Transform arguments do not match the selected transform. default, prefix, and suffix need one argument; replace needs a search and a replacement argument; other transforms take none.</seg></tuv></tu>
   </body>
 </tmx>

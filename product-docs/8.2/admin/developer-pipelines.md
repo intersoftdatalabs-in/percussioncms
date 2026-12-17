@@ -188,6 +188,25 @@ stays on `GET …/openapi`.
   Applications, and Test invoke projects HTTP fixture rows through the saved
   mappings (for example `itemSku` / `itemName` keys instead of the raw `sku` /
   `name` fixture keys).
+- **Conditional mappings** attach an optional **condition** to a mapping row
+  (for example `qty > 5`). The condition is one predicate over the source row —
+  `exists`, `notExists`, `==`, `!=`, `>`, `>=`, `<`, `<=`, or `contains` — and a
+  **false** condition omits that document field for the row at execute time
+  (selectively for HTTP rows and SQL post-projection rows alike). Blank means
+  the mapping always applies; malformed conditions are **400** at save.
+- **Mapper transforms** apply a safe built-in function to the mapped value after
+  it is read: `upper`, `lower`, `trim`, `title`, `slug`, `length`, `default`,
+  `prefix`, `suffix`, or `replace`, with comma-separated literal arguments
+  (`default`/`prefix`/`suffix` take one argument, `replace` takes a search and
+  a replacement, the rest take none). Unknown transforms and wrong argument
+  counts are **400** at save and fail closed at execute.
+- **Return empty document when no rows match** (`allowEmptyDocReturn`) is
+  honored at runtime in both adapters. When the backend result is empty,
+  **checked** returns the empty document (no rows); **unchecked** (the classic
+  default) mimics one row of mapped `null` values for downstream processing —
+  conditions and transforms still apply to that forced row, so a `default`
+  transform substitutes its argument. The policy is echoed as
+  `allowEmptyDocReturn` result metadata on query executes.
 - **Update policy** saves insert/update/delete allow flags on the selected
   native **update** resource via
   `PUT /services/pipelines/{app}/resources/{resource}/updater`. Each flag is
@@ -265,7 +284,12 @@ stays on `GET …/openapi`.
   enabled).
 - **Problems** loads Admin `GET /services/pipelines/{idOrName}/validation` when
   that endpoint is present. If validation REST is not deployed yet, the section
-  shows a soft empty state instead of failing the page.
+  shows a soft empty state instead of failing the page. The response merges
+  classic object-store problems with **native IR structural diagnostics**
+  (codes prefixed `NATIVE_IR_`): mapper rows referencing unknown backend tank
+  table aliases, duplicate document fields, invalid conditions/transforms,
+  stale updater key columns, broken join graphs, and unsafe native selector
+  statements.
 
 Graph editing remains a later slice (see detail **design gaps** when present).
 Auxiliary-file transfer ships as bundle export/import (below).
@@ -622,7 +646,9 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
    automatically.
 2. When validation REST is available, rows show severity, code, message, and
    optional resource/path. An empty list means the application validated with no
-   errors or warnings.
+   errors or warnings. Native IR problems (codes starting `NATIVE_IR_`) are
+   merged into the same table and name the resource and stage path (for
+   example `resources/DatasetQ/backendTank/joins`).
 3. When validation REST is **not** available (**404**), the section shows a soft
    empty message that validation is deferred — the rest of the detail page still
    works (including Test invoke, Pipe IR, and Start/Stop).
@@ -746,6 +772,10 @@ Integrator notes: [REST API — Pipelines](id:developer-rest).
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-nested-filter-groups.spec.js`.
 - Surface-filtered Playwright for field mappings save + Test invoke projection lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-mapper-persist.spec.js`.
+- Surface-filtered Playwright for conditional/transformed mappings, the
+  `allowEmptyDocReturn` runtime policy, and native IR validation diagnostics
+  lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-mapper-conditions.spec.js`.
 - Surface-filtered Playwright for binary resource save + retrieve lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-binary-resource.spec.js`.
 - Surface-filtered Playwright for request tracing + last-trace lives under
@@ -790,7 +820,7 @@ The chrome calls:
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
 | Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params, condition, `onError` FAIL\|CONTINUE) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
-| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**) |
+| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform`, `transformArgs`; stage carries `allowEmptyDocReturn`) |
 | Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**) |
 | Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only) |
 | Binary resource | `PUT /services/pipelines/{app}/resources/{resource}/binaryResource` (**Admin**) |
@@ -800,7 +830,7 @@ The chrome calls:
 | Last trace | `GET /services/pipelines/{idOrName}/lastTrace` (**Admin**) |
 | Test invoke | `POST /services/pipelines/{app}/resources/{resource}/execute` |
 | Test invoke (read-only) | `POST /services/pipelines/{app}/resources/{resource}/testInvoke` (confirm required for update resources, webhooks, or lifecycle hooks) |
-| Problems | `GET /services/pipelines/{idOrName}/validation` (**Admin**; soft-empty if absent) |
+| Problems | `GET /services/pipelines/{idOrName}/validation` (**Admin**; classic + native IR `NATIVE_IR_*` diagnostics merged; soft-empty if absent) |
 | Export XML | `GET /services/pipelines/{idOrName}/export` (**Admin**; XML attachment) |
 | Import XML | `POST /services/pipelines/import` (**Admin**; create-only, duplicate is **409**) |
 | Export bundle | `GET /services/pipelines/{idOrName}/exportBundle` (**Admin**; zip attachment: design XML + auxiliary files) |
