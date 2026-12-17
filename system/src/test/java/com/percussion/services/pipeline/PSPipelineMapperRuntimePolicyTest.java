@@ -328,6 +328,27 @@ class PSPipelineMapperRuntimePolicyTest {
     assertEquals("SKU-2", result.getRows().get(1).get("premiumSku"));
   }
 
+  @Test
+  @DisplayName("HTTP: exists-condition suppression with absent backend value is not raw fallback")
+  void http_existsSuppressedNotRaw() throws Exception {
+    PipelineIrDocument doc = httpDoc("existsSuppressed", bundledUrl());
+    doc.findResource("items").getStages().getMapper().setAllowEmptyDocReturn(true);
+    MappingEntryIr only = new MappingEntryIr();
+    only.setDocumentField("x");
+    only.setBackend("nosuch");
+    only.setBackendKind(MappingEntryIr.BACKEND_KIND_OTHER);
+    only.setCondition("nosuch exists");
+    doc.findResource("items").getStages().getMapper()
+        .setMappings(new java.util.ArrayList<>(List.of(only)));
+
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteResult result =
+        runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
+
+    assertEquals(0, result.getRowCount(), "exists-suppressed rows must not leak raw backend fields");
+  }
+
   // ---- fixtures ----
 
   private static String bundledUrl() {

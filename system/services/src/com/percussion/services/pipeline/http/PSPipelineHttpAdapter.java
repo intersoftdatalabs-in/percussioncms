@@ -524,9 +524,13 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
         // the document field for this row. The transform (MAP-04) then runs on the value.
         try {
           if (!PSPipelineMappingEvaluator.matchesCondition(m.getCondition(), context)) {
-            if (value != null) {
-              conditionSuppressed = true;
-            }
+            // Blank conditions always match, so reaching here means a real
+            // condition suppressed this field — even when the backend value is
+            // null/absent (e.g. a "field exists" condition). Never fall back
+            // to raw backend rows for intentionally suppressed fields.
+            conditionSuppressed = true;
+            // Fail closed on tampered transforms even for suppressed rows.
+            PSPipelineMappingEvaluator.validateTransform(m.getTransform(), m.getTransformArgs());
             continue;
           }
           value =

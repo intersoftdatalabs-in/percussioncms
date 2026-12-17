@@ -1809,11 +1809,16 @@ public final class PSPipelineSqlPlanner {
         try {
           applies =
               PSPipelineMappingEvaluator.matchesCondition(m.entry.getCondition(), context);
-          transformed =
-              applies
-                  ? PSPipelineMappingEvaluator.applyTransform(
-                      m.entry.getTransform(), m.entry.getTransformArgs(), value)
-                  : value;
+          if (applies) {
+            transformed =
+                PSPipelineMappingEvaluator.applyTransform(
+                    m.entry.getTransform(), m.entry.getTransformArgs(), value);
+          } else {
+            // Fail closed on tampered transforms even for suppressed rows.
+            PSPipelineMappingEvaluator.validateTransform(
+                m.entry.getTransform(), m.entry.getTransformArgs());
+            transformed = value;
+          }
         } catch (IllegalArgumentException e) {
           throw new PSPipelineIrException(
               "Invalid mapper condition/transform on resource " + resource.getName()
