@@ -18,6 +18,7 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -185,7 +186,12 @@ export const PackageVisibilityView: React.FC<PackageVisibilityViewProps> = ({
     [draftKey, draftsByKey, savedAssigned],
   );
 
-  useEffect(() => {
+  // Layout effect (same class as #8420 / #8423): the highlight reset must land
+  // in the same commit as the owner/mode change. As a passive effect it could
+  // flush after the test/user selects an option on the freshly rendered list,
+  // wiping that selection and leaving the transfer button permanently disabled
+  // under full-suite jsdom contention (#8429).
+  useLayoutEffect(() => {
     setAvailableHighlight([]);
     setAssignedHighlight([]);
   }, [mode, effectiveOwner]);

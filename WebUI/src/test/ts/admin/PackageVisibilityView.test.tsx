@@ -15,7 +15,8 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { flushSync } from "react-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../main/ts/api/client";
 import { PackageVisibilityView } from "../../../main/ts/admin/packages/PackageVisibilityView";
@@ -341,6 +342,46 @@ describe("PackageVisibilityView", () => {
       "Enterprise",
       "Marketing",
     ]);
+  });
+
+  it("clears transfer highlights in the same commit as an owner change (#8429)", async () => {
+    render(<PackageVisibilityView />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("visibility-master-item-perc.alpha"),
+      ).toBeTruthy();
+    });
+
+    // Highlight Enterprise on perc.alpha (available: Enterprise, Marketing).
+    selectOptions(
+      screen.getByTestId(
+        "visibility-available-select",
+      ) as HTMLSelectElement,
+      ["Enterprise"],
+    );
+    expect(
+      (screen.getByTestId("visibility-add-btn") as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Switch to perc.beta (available: Enterprise). The highlight reset must
+    // land in the owner-change commit, not in a deferred passive effect that
+    // could flush after a selection on the new owner's list and wipe it.
+    act(() => {
+      flushSync(() => {
+        (
+          screen.getByTestId(
+            "visibility-master-item-perc.beta",
+          ) as HTMLButtonElement
+        ).click();
+      });
+      const betaAvailable = screen.getByTestId(
+        "visibility-available-select",
+      ) as HTMLSelectElement;
+      expect(
+        Array.from(betaAvailable.selectedOptions).map((opt) => opt.value),
+      ).toEqual([]);
+    });
   });
 
   it("passes WCAG 2.1 AA accessibility audit", async () => {
