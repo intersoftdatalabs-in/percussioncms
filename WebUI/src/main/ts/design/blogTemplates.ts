@@ -48,6 +48,64 @@ export function eligibilityByTemplateName(
   return byName;
 }
 
+/**
+ * Names present in the eligibility catalog but absent from the panel's
+ * assembly-template list (issue #8412).
+ *
+ * <p>The catalog is keyed by pagemanagement (site) template name, while
+ * {@code TemplateLibraryPanel} lists modern assembly templates
+ * ({@code GET /services/templates}) — two disjoint catalogs. Provisioned
+ * blog base templates ({@code BlogIndexBase} / {@code BlogPostBase}) are
+ * pagemanagement site templates, so they never appear as panel rows on
+ * their own and the name-keyed badge join can never match them. The panel
+ * surfaces these missing names as synthesized rows (badged, no assembly
+ * editor actions) so provisioning results are visible and filterable.
+ * Comparison is case-insensitive, matching the server-side unique-name
+ * rule for templates.
+ */
+export function missingCatalogTemplateNames(
+  templateNames: readonly (string | undefined)[],
+  catalog: Record<string, BlogEligibility>,
+): string[] {
+  const present = new Set<string>();
+  for (const name of templateNames) {
+    if (name) {
+      present.add(name.toLowerCase());
+    }
+  }
+  return Object.keys(catalog).filter((name) => !present.has(name.toLowerCase()));
+}
+
+/**
+ * Append synthesized rows for catalog templates missing from {@code items}
+ * (issue #8412; see {@link missingCatalogTemplateNames}). Synthesized rows
+ * carry only name/label — callers render them display-only (no assembly
+ * editor actions). Returns the merged rows plus the synthesized names so
+ * the caller can suppress per-row actions for them.
+ */
+export function withCatalogTemplates<T extends { templateName?: string }>(
+  items: readonly T[],
+  catalog: Record<string, BlogEligibility>,
+): { rows: T[]; synthesizedNames: ReadonlySet<string> } {
+  const synthesizedNames = new Set(
+    missingCatalogTemplateNames(
+      items.map((t) => t.templateName),
+      catalog,
+    ),
+  );
+  if (synthesizedNames.size === 0) {
+    return { rows: [...items], synthesizedNames };
+  }
+  const extra = [...synthesizedNames].map(
+    (name) =>
+      ({
+        templateName: name,
+        templateLabel: name,
+      }) as unknown as T,
+  );
+  return { rows: [...items, ...extra], synthesizedNames };
+}
+
 /** True when the row passes the blog eligibility filter. Unknown never matches a specific filter. */
 export function matchesBlogFilter(
   eligibility: BlogEligibility | undefined,

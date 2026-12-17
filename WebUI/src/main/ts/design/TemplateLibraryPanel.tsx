@@ -43,6 +43,7 @@ import { CreateTemplateDialog } from "./CreateTemplateDialog";
 import { DeleteTemplateDialog } from "./DeleteTemplateDialog";
 import {
   matchesBlogFilter,
+  withCatalogTemplates,
   type BlogEligibility,
   type BlogEligibilityFilter,
 } from "./blogTemplates";
@@ -136,16 +137,28 @@ export function TemplateLibraryPanel({
     };
   }, [reloadTick]);
 
+  // Rows = assembly templates plus synthesized rows for pagemanagement
+  // templates that exist only in the eligibility catalog (issue #8412):
+  // provisioned blog base templates live in the pagemanagement catalog, so
+  // without synthesis they never render as panel rows and can never show
+  // their Blog badges or pass the blog-eligibility filter. Synthesized
+  // rows are display-only — the assembly source editor cannot open them.
+  const merged = useMemo(() => {
+    if (!items) return null;
+    return withCatalogTemplates(items, eligibilityCatalog);
+  }, [items, eligibilityCatalog]);
+  const synthesizedNames = merged?.synthesizedNames ?? new Set<string>();
+
   const sorted = useMemo(() => {
-    if (!items) return [];
-    return [...items].sort((a, b) =>
+    if (!merged) return [];
+    return [...merged.rows].sort((a, b) =>
       (a.templateLabel || a.templateName || "").localeCompare(
         b.templateLabel || b.templateName || "",
         undefined,
         { sensitivity: "base" },
       ),
     );
-  }, [items]);
+  }, [merged]);
 
   // Best-effort blog eligibility catalog (issue #8343): one server-side call
   // indexed by template name; failures leave every row unknown (unbadged).
@@ -360,7 +373,7 @@ export function TemplateLibraryPanel({
       <CatalogStatus testId="design-tpl-loading">{DESIGN_MSG.TPL_LOADING}</CatalogStatus>
     );
   }
-  if (items.length === 0) {
+  if ((merged?.rows.length ?? 0) === 0) {
     return (
       <div data-testid="design-tpl-panel">
         {toolbar}
@@ -396,7 +409,10 @@ export function TemplateLibraryPanel({
           DESIGN_MSG.TPL_COL_ACTIONS,
         ]}
         rows={visible.map((t, index) => {
-          const openKey = templateSelectionKey(t);
+          // Synthesized pagemanagement rows have no assembly editor target.
+          const openKey = synthesizedNames.has(t.templateName ?? "")
+            ? null
+            : templateSelectionKey(t);
           const label = t.templateLabel || t.templateName || openKey || "—";
           return {
             key: String(t.templateId ?? t.templateName ?? `tpl-${index}`),
