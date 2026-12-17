@@ -303,6 +303,15 @@ public class PSSearchProperties extends PSComponent {
         // default value in case loading into a non-clean field
         setUserSearchable(true);
 
+      // OPTIONAL: read enableTransformation before visibleToGlobalQuery. Its setter marks the
+      // field visible to the global query when true, so the explicit XML visible attribute must
+      // apply afterwards to preserve the written value (same order as copyFrom; #8348).
+      data = tree.getElementData(ENABLE_TRANSFORMATION_ATTR);
+      if (data != null) setEnableTransformation(data.equalsIgnoreCase(BOOLEAN_ENUM[0]));
+      else
+        // default value in case loading into a non-clean field
+        setEnableTransformation(false);
+
       // OPTIONAL
       data = tree.getElementData(GLOBAL_QUERY_VISIBLE_ATTR);
       if (data != null) setVisibleToGlobalQuery(data.equalsIgnoreCase(BOOLEAN_ENUM[0]));
@@ -316,13 +325,6 @@ public class PSSearchProperties extends PSComponent {
       else
         // default value in case loading into a non-clean field
         setTokenizeSearchContent(false);
-
-      // OPTIONAL
-      data = tree.getElementData(ENABLE_TRANSFORMATION_ATTR);
-      if (data != null) setEnableTransformation(data.equalsIgnoreCase(BOOLEAN_ENUM[0]));
-      else
-        // default value in case loading into a non-clean field
-        setEnableTransformation(false);
 
       // OPTIONAL
       data = tree.getElementData(USER_CUSTOMIZABLE_ATTR);
