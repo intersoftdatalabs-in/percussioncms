@@ -72,6 +72,41 @@ class SlotRelationshipAdaptorTest {
   }
 
   @Test
+  void canvas_populatesHumanReadableTitleAndTemplateLabel() {
+    // #8342: titles batch from the dependent namer; template label from the catalog.
+    FakeContentWs ws = new FakeContentWs();
+    FakeAssembly assembly = new FakeAssembly();
+    IPSTemplateSlot slot = fakeSlot(5, "sidebar", "Sidebar", List.of());
+    assembly.slots.put(5, slot);
+    assembly.templates.put(7, fakeTemplate(7, "rffPgGeneric", Set.of(slot)));
+    assembly.templates.put(4, fakeTemplate(4, "Callout snippet", Set.of()));
+    ws.slotRels.put(key(10, 5), List.of(fakeRel(99, 10, 20, 5, 4, 0)));
+
+    SlotRelationshipAdaptor adaptor =
+        new SlotRelationshipAdaptor(
+            ws, assembly, new FakeGuids(), id -> "rffEvent", ids -> Map.of(20, "Spring Announcement"));
+    SlotRelationship item = adaptor.canvas(10, 7).getSlots().get(0).getItems().get(0);
+    assertEquals("Spring Announcement", item.getDependentTitle());
+    assertEquals("Callout snippet", item.getTemplateLabel());
+  }
+
+  @Test
+  void canvas_missingTitleAndTemplate_leaveOptionalLabelsNull() {
+    // Backward-compatible fallback: unresolved labels stay null, ids still ride the wire.
+    FakeContentWs ws = new FakeContentWs();
+    FakeAssembly assembly = new FakeAssembly();
+    IPSTemplateSlot slot = fakeSlot(5, "sidebar", "Sidebar", List.of());
+    assembly.slots.put(5, slot);
+    assembly.templates.put(7, fakeTemplate(7, "rffPgGeneric", Set.of(slot)));
+    ws.slotRels.put(key(10, 5), List.of(fakeRel(99, 10, 20, 5, 4, 0)));
+
+    SlotRelationship item = adaptor(ws, assembly).canvas(10, 7).getSlots().get(0).getItems().get(0);
+    assertEquals(20, item.getDependentId());
+    assertEquals(null, item.getDependentTitle());
+    assertEquals(null, item.getTemplateLabel());
+  }
+
+  @Test
   void add_delegatesToContentWs() {
     FakeContentWs ws = new FakeContentWs();
     ws.addResult = fakeRel(12, 10, 20, 5, 4, 1);

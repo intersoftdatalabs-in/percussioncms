@@ -45,6 +45,32 @@ describe("slotRelationshipApi unwrap", () => {
     });
   });
 
+  it("carries optional human-readable labels when the server sends them (#8342)", () => {
+    const rel = unwrapSlotRelationship({
+      relationshipId: 9,
+      ownerId: 42,
+      dependentId: 7,
+      slotId: 3,
+      templateId: 4,
+      sortRank: 1,
+      dependentTitle: "Spring Announcement",
+      templateLabel: "Callout snippet",
+    });
+    expect(rel.dependentTitle).toBe("Spring Announcement");
+    expect(rel.templateLabel).toBe("Callout snippet");
+    // Blank labels unwrap as absent so the host falls back to numeric ids.
+    const blank = unwrapSlotRelationship({
+      relationshipId: 9,
+      ownerId: 42,
+      dependentId: 7,
+      slotId: 3,
+      dependentTitle: "  ",
+      templateLabel: null,
+    });
+    expect(blank.dependentTitle).toBeUndefined();
+    expect(blank.templateLabel).toBeUndefined();
+  });
+
   it("unwraps a canvas with nested slots", () => {
     const canvas = unwrapSlotCanvas({
       ownerId: 42,

@@ -173,7 +173,8 @@
   opacity: 0.55;
 }
 
-.itemChip[data-drop-target="true"] {
+.itemChip[data-drop-target="true"],
+.slotChip[data-drop-target="true"] {
   outline: 2px solid #93c5fd;
   outline-offset: 1px;
 }
@@ -250,6 +251,11 @@
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: center;
+}
+
+/* Author display:flex would override the UA [hidden] rule (#8342 review). */
+.fieldList[hidden] {
+  display: none;
 }
 
 .fieldChip {

@@ -3824,6 +3824,15 @@ Slot add / create / arrange use relationship REST, not Data Flow
 | `GET` | `/services/assembly/slot-relationships/allowed-types?slotId=` | Content types allowed in the slot (Create) |
 | `GET` | `/services/assembly/slot-relationships/allowed-templates?slotId=&contentTypeId=` | Snippet templates allowed in the slot (Add / Create / Change) |
 
+Each `SlotRelationship` in a canvas (and in Add / Change responses) also carries the optional
+`dependentTitle` (the dependent item's title) and `templateLabel` (the snippet template's label)
+when the server can resolve them (#8342). Both fields are backward-compatible additions: when a
+label cannot be resolved it is absent/null and clients fall back to the numeric
+`dependentId` / `templateId`. Moving a snippet to another slot is still
+`POST /services/assembly/slot-relationships/{relationshipId}/template-slot` with the target
+`slotId` (and the snippet's `templateId`), which is what the Active Assembly slot-chip
+drag-and-drop posts.
+
 See [Content Explorer](id:admin-content-explorer) server actions.
 
 ## Content editor fields (Explorer)

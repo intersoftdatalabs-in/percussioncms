@@ -32,6 +32,10 @@ export interface SlotRelationship {
   slotId: number;
   templateId: number;
   sortRank: number;
+  /** Human-readable dependent title when the server resolved it (#8342); absent otherwise. */
+  dependentTitle?: string;
+  /** Human-readable snippet template label when resolved (#8342); absent otherwise. */
+  templateLabel?: string;
 }
 
 export interface SlotCanvasSlot {
@@ -100,8 +104,18 @@ function requireNum(value: unknown, field: string): number {
   return n;
 }
 
+function optionalText(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 export function unwrapSlotRelationship(payload: unknown): SlotRelationship {
   const inner = unwrapInner(payload, ["SlotRelationship", "slotRelationship"]);
+  const dependentTitle = optionalText(inner.dependentTitle ?? inner.DependentTitle);
+  const templateLabel = optionalText(inner.templateLabel ?? inner.TemplateLabel);
   return {
     relationshipId: requireNum(
       inner.relationshipId ?? inner.RelationshipId,
@@ -112,6 +126,10 @@ export function unwrapSlotRelationship(payload: unknown): SlotRelationship {
     slotId: requireNum(inner.slotId ?? inner.SlotId, "slotId"),
     templateId: optionalNum(inner.templateId ?? inner.TemplateId),
     sortRank: optionalNum(inner.sortRank ?? inner.SortRank),
+    // Optional #8342 labels: only present when the server sent non-blank text, so older
+    // payloads unwrap identically and the host falls back to numeric ids.
+    ...(dependentTitle ? { dependentTitle } : {}),
+    ...(templateLabel ? { templateLabel } : {}),
   };
 }
 
