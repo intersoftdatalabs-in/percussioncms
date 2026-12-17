@@ -177,3 +177,23 @@ Reviewed `git diff origin/main...HEAD` (`b1bab87d32`, 35 files) against repo `AG
 - **Backend & REST:** `PSSiteSectionService.updateBlog` validates inputs, verifies blog folder/template existence, guards against site copy, checks out and releases the landing page in `finally`, and avoids mutating navon/folder on checkout failure. `PSSiteSectionService.create` now saves `blogIndexTemplate` and persists `no_type=blog`.
 - **Frontend & API:** URL encoding (`encodeURIComponent`), Jackson root wrapping (`SiteBlogProperties`), client validation, Escape/busy guards, and legacy blog detection (`isBlogNode`) are consistent and well-tested.
 - **i18n, Docs, QA, & Headers:** All new files use the 2026 Intersoft Apache 2.0 header; `PSArchitectureBlogKeysTmxTest.java` uses portable `Paths.get`/`Files.newInputStream` with XXE disabled; `CmsUi.tmx`, Playwright specs, and `product-docs/8.2/` (`architecture-navigation.md`, `rest.md`) are all updated in lockstep.
+
+## Erlang-fix record — PR #8444 BLOCK (2026-12-17)
+
+Independent Erlang review BLOCKed PR #8444: `FolderAdaptor.updateSectionInfo` branched only on
+`section`/`externallink`, so REST Folders `SectionInfo` updates to blog folders (which now persist
+`no_type=blog` via `PSSiteSectionService.create`) silently skipped `sectionService.update(req)`.
+
+- **Fix commit:** `0825f9b27b1d08cdbc4682648c78e3f01e9f3af1` — `FolderAdaptor.java` now includes
+  `PSSectionTypeEnum.blog` alongside `section` in `updateSectionInfo`;
+  `PSSiteSectionService.update` does not overwrite `no_type`, so the blog type is preserved.
+- **Test:** `FolderAdaptorBlogSectionInfoTest` drives public `FolderAdaptor.updateFolder` with a
+  blog-typed section and asserts `sectionService.update` is invoked with the new
+  displayTitle/navClass/targetWindow. Mutation-checked: fails without the fix
+  ("Wanted but not invoked: sectionService.update").
+- **Machine gate:** `mkd-code-review analyze --pack percussion --machine-only` on the fix diff →
+  0 in-diff findings, approve (15 preexisting findings in `FolderAdaptor.java`).
+- **Full suite:** `cd projects/sitemanage && ../../mvnw package` → BUILD SUCCESS,
+  Tests run: 5360, Failures: 0, Errors: 0, Skipped: 124. No new warnings in touched files.
+- Scope: BLOCK + test only. Non-blocking residuals remain tracked in #8443/#8445/#8446.
+  This record is not an approval; Erlang re-review is pending.
