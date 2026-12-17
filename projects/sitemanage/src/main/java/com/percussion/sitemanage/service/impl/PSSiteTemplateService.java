@@ -69,6 +69,9 @@ import com.percussion.sitemanage.service.AssignTemplateList;
 import com.percussion.sitemanage.service.IPSSiteImportService;
 import com.percussion.sitemanage.service.IPSSiteSectionMetaDataService;
 import com.percussion.sitemanage.service.IPSSiteTemplateService;
+import com.percussion.sitemanage.service.PSBlogBaseTemplatesRequest;
+import com.percussion.sitemanage.service.PSBlogTemplateEligibility;
+import com.percussion.sitemanage.service.PSBlogTemplateEligibilityList;
 import com.percussion.sitemanage.service.PSPageToTemplatePair;
 import com.percussion.sitemanage.service.PSSiteTemplates;
 import com.percussion.sitemanage.service.PSSiteTemplates.CreateTemplate;
@@ -378,6 +381,150 @@ public class PSSiteTemplateService implements IPSSiteTemplateService {
     } catch (PSDataServiceException | IPSPathService.PSPathNotFoundServiceException e) {
       throw new WebApplicationException(e.getMessage());
     }
+  }
+
+  /**
+   * Provisions blog base templates for one site (issue #8343). See {@link
+   * IPSSiteTemplateService#provisionBlogBaseTemplates}.
+   */
+  @Override
+  @POST
+  @Path("/blog-base-templates")
+  @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  @Consumes({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  public List<PSTemplateSummary> provisionBlogBaseTemplates(PSBlogBaseTemplatesRequest request) {
+    if (request == null
+        || StringUtils.isBlank(request.getSiteId())
+        || StringUtils.isBlank(request.getIndexSourceTemplateId())
+        || StringUtils.isBlank(request.getPostSourceTemplateId())) {
+      throw new WebApplicationException(
+          "siteId, indexSourceTemplateId and postSourceTemplateId are required", 400);
+    }
+    String siteId = request.getSiteId().trim();
+    PSSiteSummary site;
+    try {
+      site = siteDao.find(siteId);
+    } catch (Exception e) {
+      throw new WebApplicationException("Site not found: " + siteId, 404);
+    }
+    if (site == null) {
+      throw new WebApplicationException("Site not found: " + siteId, 404);
+    }
+    try {
+      var results = new ArrayList<PSTemplateSummary>();
+      results.add(
+          provisionBlogBaseTemplate(
+              siteId,
+              request.getIndexSourceTemplateId().trim(),
+              request.getIndexTemplateName(),
+              PSBlogBaseTemplateProvisioner.DEFAULT_INDEX_TEMPLATE_NAME,
+              PSBlogBaseTemplateProvisioner.BLOG_INDEX_WIDGET_ID,
+              "blog index"));
+      results.add(
+          provisionBlogBaseTemplate(
+              siteId,
+              request.getPostSourceTemplateId().trim(),
+              request.getPostTemplateName(),
+              PSBlogBaseTemplateProvisioner.DEFAULT_POST_TEMPLATE_NAME,
+              PSBlogBaseTemplateProvisioner.BLOG_POST_WIDGET_ID,
+              "blog post"));
+      return new PSTemplateSummaryList(results);
+    } catch (PSDataServiceException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new WebApplicationException(e.getMessage());
+    }
+  }
+
+  /**
+   * Blog eligibility catalog for the Design template library (issue #8343). See {@link
+   * IPSSiteTemplateService#findBlogTemplateEligibility}.
+   */
+  @Override
+  @GET
+  @Path("/blog-eligibility")
+  @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  public List<PSBlogTemplateEligibility> findBlogTemplateEligibility() {
+    try {
+      var results = new PSBlogTemplateEligibilityList();
+      var summaries = templateService.findAllUserTemplates();
+      if (summaries == null) {
+        return results;
+      }
+      for (var summary : summaries) {
+        if (summary == null || StringUtils.isBlank(summary.getId())) {
+          continue;
+        }
+        var template = templateService.load(summary.getId());
+        if (template == null) {
+          continue;
+        }
+        results.add(
+            new PSBlogTemplateEligibility(
+                template.getName(),
+                template.hasWidget(PSBlogBaseTemplateProvisioner.BLOG_INDEX_WIDGET_ID),
+                template.hasWidget(PSBlogBaseTemplateProvisioner.BLOG_POST_WIDGET_ID)));
+      }
+      return results;
+    } catch (PSDataServiceException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new WebApplicationException(e.getMessage());
+    }
+  }
+
+  /**
+   * Returns the site's existing eligible template for {@code widgetId} when one exists;
+   * otherwise clones {@code sourceTemplateId} onto the site under a unique name, ensures the
+   * clone carries the widget, and saves it.
+   */
+  private PSTemplateSummary provisionBlogBaseTemplate(
+      String siteId,
+      String sourceTemplateId,
+      String requestedName,
+      String defaultName,
+      String widgetId,
+      String kindLabel)
+      throws PSDataServiceException {
+    var eligible = findTemplatesBySite(siteId, widgetId);
+    if (eligible != null && !eligible.isEmpty()) {
+      return eligible.get(0);
+    }
+    var existingNames = new ArrayList<String>();
+    for (var existing : findTemplatesBySite(siteId)) {
+      if (existing != null && StringUtils.isNotBlank(existing.getName())) {
+        existingNames.add(existing.getName());
+      }
+    }
+    String name =
+        PSBlogBaseTemplateProvisioner.uniqueTemplateName(
+            PSBlogBaseTemplateProvisioner.sanitizeTemplateName(requestedName, defaultName),
+            existingNames);
+    var created = templateService.createTemplate(name, sourceTemplateId, siteId);
+    if (created == null || StringUtils.isBlank(created.getId())) {
+      throw new PSDataServiceException(
+          "Could not create " + kindLabel + " base template from source " + sourceTemplateId);
+    }
+    try {
+      var template = templateService.load(created.getId());
+      if (PSBlogBaseTemplateProvisioner.ensureWidget(template, widgetId)) {
+        templateService.save(template, siteId);
+      }
+    } catch (RuntimeException | PSDataServiceException e) {
+      // Best-effort cleanup so a failed save does not leave a non-eligible orphan clone.
+      try {
+        templateService.delete(created.getId());
+      } catch (Exception cleanupFailure) {
+        log.debug(
+            "Could not clean up failed {} base template {}: {}",
+            kindLabel,
+            created.getId(),
+            cleanupFailure.toString());
+      }
+      throw e;
+    }
+    var summary = templateService.find(created.getId());
+    return summary != null ? summary : created;
   }
 
   @Override

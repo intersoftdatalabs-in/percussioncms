@@ -23,7 +23,9 @@ import { searchExtended } from "../contentExplorer/searchApi";
 import type { PSSearchCriteria } from "../contentExplorer/types";
 import type {
   AssetTypeSummary,
+  BlogBaseTemplatesRequest,
   BlogSummary,
+  BlogTemplateEligibility,
   ContentListItem,
   CreatePageRequest,
   FolderChild,
@@ -520,6 +522,62 @@ export async function fetchBlogPostTemplates(
   siteName: string,
 ): Promise<TemplateSummary[]> {
   return fetchTemplatesWithWidget(siteName, BLOG_POST_WIDGET_ID);
+}
+
+/**
+ * Provision blog base templates for a site (issue #8343, gaps G-02/G-03/G-04).
+ * POSTs the {@code BlogBaseTemplates} body to sitemanage; the server clones
+ * each source layout template onto the site, adds the Blog List / Blog Post
+ * widget to the clone, and returns the created/reused summaries (index
+ * first, post second). Sites that already have an eligible template for a
+ * kind get that template back for the kind instead of a duplicate clone.
+ */
+export async function provisionBlogBaseTemplates(
+  request: BlogBaseTemplatesRequest,
+): Promise<TemplateSummary[]> {
+  const data = await post<unknown>(PATHS.SITE_TEMPLATES_BLOG_BASE, {
+    BlogBaseTemplates: {
+      siteId: request.siteId,
+      indexSourceTemplateId: request.indexSourceTemplateId,
+      postSourceTemplateId: request.postSourceTemplateId,
+      indexTemplateName: request.indexTemplateName ?? "",
+      postTemplateName: request.postTemplateName ?? "",
+    },
+  });
+  return unwrapTemplateSummaries(data);
+}
+
+/**
+ * Blog eligibility catalog for the Design template library (issue #8343):
+ * GET the sitemanage catalog (one row per user template with Blog List /
+ * Blog Post widget presence, computed server-side via {@code hasWidget}).
+ * System/base templates carry no pagemanagement widgets and are absent —
+ * callers treat missing names as unknown, never as an error.
+ */
+export async function fetchBlogEligibilityCatalog(): Promise<
+  BlogTemplateEligibility[]
+> {
+  const data = await get<unknown>(PATHS.SITE_TEMPLATES_BLOG_ELIGIBILITY);
+  const rows: unknown[] = Array.isArray(data)
+    ? data
+    : ((data as Record<string, unknown>)?.BlogTemplateEligibilityList as unknown[] | undefined) ??
+      ((data as Record<string, unknown>)?.BlogTemplateEligibility as unknown[] | undefined) ??
+      ((data as Record<string, unknown>)?.ArrayList as unknown[] | undefined) ??
+      [];
+  const list = Array.isArray(rows) ? rows : [rows];
+  return list.flatMap((raw) => {
+    if (raw == null || typeof raw !== "object") return [];
+    const o = raw as Record<string, unknown>;
+    const name = o.templateName ?? o.name;
+    if (name == null || !String(name).trim()) return [];
+    return [
+      {
+        templateName: String(name),
+        blogList: o.blogList === true || o.isBlogList === true,
+        blogPost: o.blogPost === true || o.isBlogPost === true,
+      },
+    ];
+  });
 }
 
 /**

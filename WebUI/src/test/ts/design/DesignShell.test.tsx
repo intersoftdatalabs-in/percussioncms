@@ -19,6 +19,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as assemblyApi from "../../../main/ts/api/developer/assemblyApi";
+import * as homeApi from "../../../main/ts/api/home/homeApi";
 import {
   DesignShell,
   normalizeDesignSection,
@@ -35,6 +36,22 @@ vi.mock("../../../main/ts/api/developer/assemblyApi", () => ({
   lockTemplate: vi.fn().mockResolvedValue({ locker: "Admin" }),
   unlockTemplate: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock("../../../main/ts/api/home/homeApi", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../main/ts/api/home/homeApi")>();
+  return {
+    ...actual,
+    fetchSites: vi.fn().mockResolvedValue([{ name: "Demo" }]),
+    fetchTemplatesForSite: vi
+      .fn()
+      .mockResolvedValue([{ id: "src-1", name: "Layout" }]),
+    fetchReadonlyTemplateSummaries: vi.fn().mockResolvedValue([]),
+    fetchBlogListTemplates: vi.fn().mockResolvedValue([]),
+    fetchBlogPostTemplates: vi.fn().mockResolvedValue([]),
+    provisionBlogBaseTemplates: vi.fn(),
+    fetchBlogEligibilityCatalog: vi.fn().mockResolvedValue([]),
+  };
+});
 
 const listTemplates = assemblyApi.listTemplates as ReturnType<typeof vi.fn>;
 
@@ -67,5 +84,13 @@ describe("DesignShell (#2808)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("design-tpl-empty")).toBeTruthy();
     });
+  });
+
+  it("opens the blog base dialog from the BlogsWidget deep link (#8343)", async () => {
+    render(<DesignShell embedded initialBlogBaseOpen />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-blog-base-dialog")).toBeTruthy();
+    });
+    expect(homeApi.fetchSites).toHaveBeenCalled();
   });
 });

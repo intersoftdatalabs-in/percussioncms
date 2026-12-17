@@ -65,6 +65,40 @@ const KEYS = {
   TPL_COL_DESCRIPTION: "perc.ui.design.modern@Description",
   TPL_COL_ACTIONS: "perc.ui.design.modern@Actions",
   TPL_OPEN_ARIA: "perc.ui.design.modern@Edit template assembler, slots, source, and bindings for {0}",
+  TPL_COL_BLOG: "perc.ui.design.modern@Blog",
+  TPL_BLOG_LIST_BADGE: "perc.ui.design.modern@Blog List",
+  TPL_BLOG_POST_BADGE: "perc.ui.design.modern@Blog Post",
+  TPL_BLOG_FILTER_LABEL: "perc.ui.design.modern@Blog eligibility",
+  TPL_BLOG_FILTER_ALL: "perc.ui.design.modern@All templates",
+  TPL_BLOG_FILTER_LIST: "perc.ui.design.modern@Blog List eligible",
+  TPL_BLOG_FILTER_POST: "perc.ui.design.modern@Blog Post eligible",
+  TPL_BLOG_FILTER_EMPTY:
+    "perc.ui.design.modern@No templates match this blog eligibility filter.",
+  TPL_BLOG_BASE_CREATE: "perc.ui.design.modern@Create Blog Base Templates",
+  TPL_BLOG_BASE_ARIA:
+    "perc.ui.design.modern@Create blog index and blog post base templates for a site",
+  TPL_BLOG_BASE_TITLE: "perc.ui.design.modern@Create Blog Base Templates",
+  TPL_BLOG_BASE_HINT:
+    "perc.ui.design.modern@Clones the chosen layout templates onto the site and adds the Blog List / Blog Post widget to each clone, so Home Create Blog can use them. Existing eligible templates are reused instead of duplicated.",
+  TPL_BLOG_BASE_SITE: "perc.ui.design.modern@Site",
+  TPL_BLOG_BASE_INDEX_SOURCE: "perc.ui.design.modern@Blog index layout template",
+  TPL_BLOG_BASE_POST_SOURCE: "perc.ui.design.modern@Blog post layout template",
+  TPL_BLOG_BASE_INDEX_NAME: "perc.ui.design.modern@Blog index template name",
+  TPL_BLOG_BASE_POST_NAME: "perc.ui.design.modern@Blog post template name",
+  TPL_BLOG_BASE_ELIGIBLE_NONE:
+    "perc.ui.design.modern@No eligible blog templates on this site yet.",
+  TPL_BLOG_BASE_ELIGIBLE_SOME:
+    "perc.ui.design.modern@This site already has eligible blog templates; provisioning reuses them.",
+  TPL_BLOG_BASE_SUBMIT: "perc.ui.design.modern@Create blog base templates",
+  TPL_BLOG_BASE_CANCEL: "perc.ui.design.modern@Cancel",
+  TPL_BLOG_BASE_BUSY: "perc.ui.design.modern@Creating blog base templates…",
+  TPL_BLOG_BASE_ERROR: "perc.ui.design.modern@Could not create blog base templates.",
+  TPL_BLOG_BASE_SITE_REQUIRED: "perc.ui.design.modern@Choose a site.",
+  TPL_BLOG_BASE_SOURCE_REQUIRED:
+    "perc.ui.design.modern@Choose a layout template for both the blog index and the blog post.",
+  TPL_BLOG_BASE_NAME_REQUIRED:
+    "perc.ui.design.modern@Template names are required and cannot contain spaces.",
+  TPL_BLOG_BASE_SUCCESS: "perc.ui.design.modern@Blog base templates ready: {0}",
   DRAWER_TITLE: "perc.ui.design.modern@Template details",
   DRAWER_CLOSE: "perc.ui.design.modern@Close",
   DRAWER_CLOSE_ARIA: "perc.ui.design.modern@Close template details",

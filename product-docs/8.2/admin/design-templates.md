@@ -98,6 +98,33 @@ written.**
 If create fails (duplicate name, invalid name, or server error), the dialog stays open and
 shows an operator-facing message. Correct the fields and try again.
 
+## Blog template eligibility and blog base templates
+
+A template can serve as a blog **list (index)** template only when it contains the **Blog
+List** widget (`percBlogIndexPage`), and as a blog **post** template only when it contains the
+**Blog Post** widget (`percBlogPost`). Home **Create Blog** enforces the same rule: a site
+with no eligible template for either kind cannot create a blog section. Bare and demo sites
+often ship page templates but no blog-eligible ones.
+
+In the template library:
+
+- The **Blog** column badges templates that contain the Blog List / Blog Post widget.
+- The **Blog eligibility** filter narrows the list to Blog List eligible or Blog Post
+  eligible templates.
+- **Create Blog Base Templates** opens a guided provisioning flow: choose the site and a
+  layout template for the blog index and the blog post, then confirm. The server clones each
+  layout template onto the site and adds the required widget to the clone, so the new
+  templates are blog-eligible immediately. If the site already has an eligible template for a
+  kind, that template is reused instead of creating a duplicate.
+
+After provisioning, open Home → **Blogs** → **New blog**: the blog list and blog post
+template dropdowns offer the provisioned templates. The Blogs gadget's
+"no eligible templates" warning also links directly to this provisioning flow
+(`/cm/app/design/templates?blogBase=1`).
+
+Provisioning requires an Admin or Designer role (same gate as Design). Template names default
+to `BlogIndexBase` / `BlogPostBase` and are unique-ified on the site when they already exist.
+
 ## Choose an assembler (HTML-first, Markdown, Velocity)
 
 Each assembly template stores an **assembler** (a render plugin). Percussion CMS 8.2

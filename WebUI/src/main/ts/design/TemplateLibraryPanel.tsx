@@ -38,8 +38,14 @@ import {
   mutedCell,
   openButtonStyle,
 } from "../developer/catalogStyles";
+import { BlogBaseTemplatesDialog } from "./BlogBaseTemplatesDialog";
 import { CreateTemplateDialog } from "./CreateTemplateDialog";
 import { DeleteTemplateDialog } from "./DeleteTemplateDialog";
+import {
+  matchesBlogFilter,
+  type BlogEligibility,
+  type BlogEligibilityFilter,
+} from "./blogTemplates";
 import { DESIGN_MSG } from "./messages";
 import { TemplateSourceEditor } from "./TemplateSourceEditor";
 
@@ -74,11 +80,21 @@ function listErrMsg(err: unknown, fallback: string): string {
  * @param initialSelected key of the template to open on mount — the retired
  *   editTemplate bridge selection (#8074), translated to
  *   {@code ?entry=design&templateId=} by the dispatcher.
+ * @param initialBlogBaseOpen open the blog base provisioning dialog on mount
+ *   (BlogsWidget deep link {@code ?blogBase=1}, issue #8343).
+ * @param eligibilityCatalogLoader optional blog-eligibility catalog loader
+ *   (wired by DesignShell; one server-side call indexed by template name);
+ *   when absent, rows render unbadged and the blog filters match nothing
+ *   beyond "all".
  */
 export function TemplateLibraryPanel({
   initialSelected = null,
+  initialBlogBaseOpen = false,
+  eligibilityCatalogLoader,
 }: {
   initialSelected?: string | null;
+  initialBlogBaseOpen?: boolean;
+  eligibilityCatalogLoader?: () => Promise<Record<string, BlogEligibility>>;
 } = {}): React.ReactElement {
   const [items, setItems] = useState<TemplateSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +108,12 @@ export function TemplateLibraryPanel({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const [blogFilter, setBlogFilter] = useState<BlogEligibilityFilter>("all");
+  const [eligibilityCatalog, setEligibilityCatalog] = useState<
+    Record<string, BlogEligibility>
+  >({});
+  const [blogBaseOpen, setBlogBaseOpen] = useState(initialBlogBaseOpen);
+  const [blogBaseSuccess, setBlogBaseSuccess] = useState<string | null>(null);
 
   const reload = useCallback(() => {
     setReloadTick((n) => n + 1);
@@ -125,6 +147,53 @@ export function TemplateLibraryPanel({
     );
   }, [items]);
 
+  // Best-effort blog eligibility catalog (issue #8343): one server-side call
+  // indexed by template name; failures leave every row unknown (unbadged).
+  useEffect(() => {
+    if (!eligibilityCatalogLoader) {
+      return;
+    }
+    let cancelled = false;
+    eligibilityCatalogLoader()
+      .then((catalog) => {
+        if (!cancelled) {
+          setEligibilityCatalog(catalog);
+        }
+      })
+      .catch(() => {
+        // Unknown eligibility is a display state, not a panel error.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadTick, eligibilityCatalogLoader]);
+
+  const visible = useMemo(
+    () =>
+      sorted.filter((t) =>
+        matchesBlogFilter(
+          eligibilityCatalog[t.templateName ?? ""],
+          blogFilter,
+        ),
+      ),
+    [sorted, eligibilityCatalog, blogFilter],
+  );
+
+  const blogBaseDialog = (
+    <BlogBaseTemplatesDialog
+      open={blogBaseOpen}
+      onCancel={() => setBlogBaseOpen(false)}
+      onProvisioned={(names) => {
+        setBlogBaseOpen(false);
+        setBlogBaseSuccess(
+          DESIGN_MSG.TPL_BLOG_BASE_SUCCESS.replace("{0}", names.join(", ")),
+        );
+        setEligibilityCatalog({});
+        reload();
+      }}
+    />
+  );
+
   if (selected) {
     return (
       <TemplateSourceEditor
@@ -142,14 +211,48 @@ export function TemplateLibraryPanel({
     <div
       style={{
         display: "flex",
-        justifyContent: "flex-end",
+        justifyContent: "space-between",
+        alignItems: "center",
+        gap: 12,
+        flexWrap: "wrap",
         marginBottom: 12,
       }}
     >
-      <button
-        type="button"
-        data-testid="design-tpl-create"
-        aria-label={DESIGN_MSG.TPL_CREATE_ARIA}
+      <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {DESIGN_MSG.TPL_BLOG_FILTER_LABEL}
+        <select
+          data-testid="design-tpl-blog-filter"
+          aria-label={DESIGN_MSG.TPL_BLOG_FILTER_LABEL}
+          value={blogFilter}
+          onChange={(e) => setBlogFilter(e.target.value as BlogEligibilityFilter)}
+        >
+          <option value="all">{DESIGN_MSG.TPL_BLOG_FILTER_ALL}</option>
+          <option value="blog-list">{DESIGN_MSG.TPL_BLOG_FILTER_LIST}</option>
+          <option value="blog-post">{DESIGN_MSG.TPL_BLOG_FILTER_POST}</option>
+        </select>
+      </label>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button
+          type="button"
+          data-testid="design-tpl-blog-base"
+          aria-label={DESIGN_MSG.TPL_BLOG_BASE_ARIA}
+          style={{
+            background: "transparent",
+            border: `1px solid ${catalogColors.accent}`,
+            color: catalogColors.accent,
+            borderRadius: 4,
+            padding: "8px 14px",
+            cursor: "pointer",
+            font: "inherit",
+          }}
+          onClick={() => setBlogBaseOpen(true)}
+        >
+          {DESIGN_MSG.TPL_BLOG_BASE_CREATE}
+        </button>
+        <button
+          type="button"
+          data-testid="design-tpl-create"
+          aria-label={DESIGN_MSG.TPL_CREATE_ARIA}
         style={{
           background: catalogColors.accent,
           color: "#fff",
@@ -165,7 +268,8 @@ export function TemplateLibraryPanel({
         }}
       >
         {DESIGN_MSG.TPL_CREATE}
-      </button>
+        </button>
+      </div>
     </div>
   );
 
@@ -231,15 +335,23 @@ export function TemplateLibraryPanel({
     />
   );
 
+  const successBanner = blogBaseSuccess ? (
+    <CatalogStatus testId="design-tpl-blog-base-success">
+      {blogBaseSuccess}
+    </CatalogStatus>
+  ) : null;
+
   if (error) {
     return (
       <div data-testid="design-tpl-panel">
         {toolbar}
+        {successBanner}
         <CatalogStatus testId="design-tpl-error" error>
           {error}
         </CatalogStatus>
         {dialog}
         {deleteDialog}
+        {blogBaseDialog}
       </div>
     );
   }
@@ -252,10 +364,12 @@ export function TemplateLibraryPanel({
     return (
       <div data-testid="design-tpl-panel">
         {toolbar}
+        {successBanner}
         <CatalogHint>{DESIGN_MSG.TPL_HINT}</CatalogHint>
         <CatalogStatus testId="design-tpl-empty">{DESIGN_MSG.TPL_EMPTY}</CatalogStatus>
         {dialog}
         {deleteDialog}
+        {blogBaseDialog}
       </div>
     );
   }
@@ -263,7 +377,13 @@ export function TemplateLibraryPanel({
   return (
     <div data-testid="design-tpl-panel">
       {toolbar}
+      {successBanner}
       <CatalogHint>{DESIGN_MSG.TPL_HINT}</CatalogHint>
+      {visible.length === 0 ? (
+        <CatalogStatus testId="design-tpl-blog-filter-empty">
+          {DESIGN_MSG.TPL_BLOG_FILTER_EMPTY}
+        </CatalogStatus>
+      ) : null}
       <SimpleCatalogTable
         tableTestId="design-tpl-table"
         rowTestId="design-tpl-row"
@@ -272,9 +392,10 @@ export function TemplateLibraryPanel({
           DESIGN_MSG.TPL_COL_NAME,
           DESIGN_MSG.TPL_COL_ID,
           DESIGN_MSG.TPL_COL_DESCRIPTION,
+          DESIGN_MSG.TPL_COL_BLOG,
           DESIGN_MSG.TPL_COL_ACTIONS,
         ]}
-        rows={sorted.map((t, index) => {
+        rows={visible.map((t, index) => {
           const openKey = templateSelectionKey(t);
           const label = t.templateLabel || t.templateName || openKey || "—";
           return {
@@ -303,6 +424,50 @@ export function TemplateLibraryPanel({
               <span key="d" style={mutedCell}>
                 {t.templateDescription || ""}
               </span>,
+              (() => {
+                const eligibility = eligibilityCatalog[t.templateName ?? ""];
+                return (
+                  <span
+                    key="b"
+                    data-testid={`design-tpl-blog-${index}`}
+                    style={{ display: "flex", gap: 6, flexWrap: "wrap" }}
+                  >
+                    {eligibility?.blogList ? (
+                      <span
+                        data-testid={`design-tpl-blog-badge-list-${index}`}
+                        style={{
+                          border: `1px solid ${catalogColors.accent}`,
+                          color: catalogColors.accent,
+                          borderRadius: 999,
+                          padding: "1px 8px",
+                          fontSize: "0.8rem",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {DESIGN_MSG.TPL_BLOG_LIST_BADGE}
+                      </span>
+                    ) : null}
+                    {eligibility?.blogPost ? (
+                      <span
+                        data-testid={`design-tpl-blog-badge-post-${index}`}
+                        style={{
+                          border: `1px solid ${catalogColors.accent}`,
+                          color: catalogColors.accent,
+                          borderRadius: 999,
+                          padding: "1px 8px",
+                          fontSize: "0.8rem",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {DESIGN_MSG.TPL_BLOG_POST_BADGE}
+                      </span>
+                    ) : null}
+                    {!eligibility?.blogList && !eligibility?.blogPost
+                      ? DESIGN_MSG.NONE
+                      : null}
+                  </span>
+                );
+              })(),
               openKey ? (
                 <button
                   key="delete"
@@ -334,6 +499,7 @@ export function TemplateLibraryPanel({
       />
       {dialog}
       {deleteDialog}
+      {blogBaseDialog}
     </div>
   );
 }

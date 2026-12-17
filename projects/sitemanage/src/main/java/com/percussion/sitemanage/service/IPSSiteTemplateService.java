@@ -132,4 +132,26 @@ public interface IPSSiteTemplateService {
       throws PSDataServiceException, PSSiteImportException;
 
   PSTemplateSummary createTemplateFromPage(PSPageToTemplatePair pair);
+
+  /**
+   * Provisions blog base templates for one site (issue #8343, gaps G-02/G-03/G-04): clones the
+   * chosen source layout templates onto the site and ensures the clones carry the {@code
+   * percBlogIndexPage} (index) and {@code percBlogPost} (post) widgets, making them
+   * blog-eligible for Home Create Blog. When the site already has an eligible template for a
+   * kind, that template is returned for the kind and no clone is created for it.
+   *
+   * @param request site id, source template ids per kind, optional target names
+   * @return summaries of the index and post templates (index first), never {@code null}
+   */
+  List<PSTemplateSummary> provisionBlogBaseTemplates(PSBlogBaseTemplatesRequest request);
+
+  /**
+   * Blog eligibility catalog for the Design template library (issue #8343): for every user
+   * template, whether it contains the Blog List ({@code percBlogIndexPage}) and/or Blog Post
+   * ({@code percBlogPost}) widget. System/base assembly templates are not user templates and
+   * are absent from the result (they carry no pagemanagement widget associations).
+   *
+   * @return one row per user template, keyed by template name; never {@code null}
+   */
+  List<PSBlogTemplateEligibility> findBlogTemplateEligibility();
 }

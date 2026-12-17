@@ -72,6 +72,26 @@ export interface BlogSummary {
   path?: string;
 }
 
+/**
+ * Blog base provisioning request (issue #8343). The server clones each source
+ * layout template onto the site and ensures the clones carry the Blog List /
+ * Blog Post widget, making them eligible for Home Create Blog.
+ */
+/** One blog-eligibility catalog row (issue #8343, {@code PSBlogTemplateEligibility}). */
+export interface BlogTemplateEligibility {
+  templateName: string;
+  blogList: boolean;
+  blogPost: boolean;
+}
+
+export interface BlogBaseTemplatesRequest {
+  siteId: string;
+  indexSourceTemplateId: string;
+  postSourceTemplateId: string;
+  indexTemplateName?: string;
+  postTemplateName?: string;
+}
+
 /** Classic Page JSON create payload (perc_page_manager). */
 export interface CreatePageRequest {
   name: string;

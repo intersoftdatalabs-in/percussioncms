@@ -28,7 +28,7 @@ import {
 } from "../api/home/homeApi";
 import type { BlogSummary, SiteSummary, TemplateSummary } from "../api/home/types";
 import { post } from "../api/client";
-import { PATHS } from "../api/paths";
+import { PATHS, withCmsContextPrefix } from "../api/paths";
 import { styles } from "./dashboard.styles";
 import {
   sanitizeFileNameInput,
@@ -439,7 +439,15 @@ function CreateBlogSectionForm({
             {message(MSG.DASHBOARD.WIDGETS.BLOGS.NO_TEMPLATES)}{" "}
             {message(MSG.DASHBOARD.WIDGETS.BLOGS.NO_TEMPLATES_CLONE_PRE)}{" "}
             <code>{"{blog}"}-{"{source}"}</code>{" "}
-            {message(MSG.DASHBOARD.WIDGETS.BLOGS.NO_TEMPLATES_CLONE_POST)}
+            {message(MSG.DASHBOARD.WIDGETS.BLOGS.NO_TEMPLATES_CLONE_POST)}{" "}
+            {/* Deep link to the Design SPA provisioning flow (#8343, G-04). */}
+            <a
+              data-testid="blogs-create-open-design"
+              href={withCmsContextPrefix("/cm/app/design/templates?blogBase=1")}
+              style={{ fontWeight: 600 }}
+            >
+              {message(MSG.DASHBOARD.WIDGETS.BLOGS.OPEN_DESIGN_BLOG_BASE)}
+            </a>
           </p>
         )}
       {error && (
