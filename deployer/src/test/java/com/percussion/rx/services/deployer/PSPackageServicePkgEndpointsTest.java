@@ -312,9 +312,9 @@ class PSPackageServicePkgEndpointsTest {
 
   private static Attachment attachment(String filename, byte[] content) {
     Attachment attachment = mock(Attachment.class);
-    when(attachment.getContentDisposition())
-        .thenReturn(
-            new ContentDisposition("form-data; name=\"file\"; filename=\"" + filename + "\""));
+    String disposition =
+        "form-data; name=" + '"' + "file" + '"' + "; filename=" + '"' + filename + '"';
+    when(attachment.getContentDisposition()).thenReturn(new ContentDisposition(disposition));
     when(attachment.getObject(InputStream.class))
         .thenAnswer(invocation -> new ByteArrayInputStream(content));
     return attachment;

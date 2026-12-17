@@ -68,8 +68,19 @@ public class PSAdminPackagesMessagesTmxParityTest {
     }
     assertFalse(tsKeys.isEmpty(), "Expected perc.ui.admin.packages@ keys in admin/messages.ts");
 
+    Map<String, List<String>> enSegsByTuid = loadAdminPackageEnSegments(parse(cmsUi));
+    List<String> missing = new ArrayList<>();
+    List<String> mismatched = new ArrayList<>();
+    for (String tuid : tsKeys) {
+      collectKeyMismatch(tuid, enSegsByTuid.get(tuid), missing, mismatched);
+    }
+    assertTrue(missing.isEmpty(), "CmsUi.tmx missing perc.ui.admin.packages@ keys: " + missing);
+    assertTrue(
+        mismatched.isEmpty(), "CmsUi.tmx en-us segments differ from messages.ts: " + mismatched);
+  }
+
+  private static Map<String, List<String>> loadAdminPackageEnSegments(Document doc) {
     Map<String, List<String>> enSegsByTuid = new LinkedHashMap<>();
-    Document doc = parse(cmsUi);
     NodeList tus = doc.getElementsByTagName("tu");
     for (int i = 0; i < tus.getLength(); i++) {
       Element tu = (Element) tus.item(i);
@@ -78,35 +89,35 @@ public class PSAdminPackagesMessagesTmxParityTest {
         continue;
       }
       List<String> enSegs = enSegsByTuid.computeIfAbsent(tuid, k -> new ArrayList<>());
-      NodeList tuvs = tu.getElementsByTagName("tuv");
-      for (int j = 0; j < tuvs.getLength(); j++) {
-        Element tuv = (Element) tuvs.item(j);
-        if (!"en-us".equalsIgnoreCase(tuv.getAttribute("xml:lang").toLowerCase(Locale.ROOT))) {
-          continue;
-        }
-        NodeList segs = tuv.getElementsByTagName("seg");
-        if (segs.getLength() > 0) {
-          enSegs.add(segs.item(0).getTextContent());
-        }
-      }
+      collectEnglishSegments(tu, enSegs);
     }
+    return enSegsByTuid;
+  }
 
-    List<String> missing = new ArrayList<>();
-    List<String> mismatched = new ArrayList<>();
-    for (String tuid : tsKeys) {
-      String expectedEn = tuid.substring(PREFIX.length());
-      List<String> enSegs = enSegsByTuid.get(tuid);
-      if (enSegs == null || enSegs.isEmpty()) {
-        missing.add(tuid);
+  private static void collectEnglishSegments(Element tu, List<String> enSegs) {
+    NodeList tuvs = tu.getElementsByTagName("tuv");
+    for (int j = 0; j < tuvs.getLength(); j++) {
+      Element tuv = (Element) tuvs.item(j);
+      if (!"en-us".equalsIgnoreCase(tuv.getAttribute("xml:lang").toLowerCase(Locale.ROOT))) {
         continue;
       }
-      if (enSegs.size() != 1 || !expectedEn.equals(enSegs.get(0))) {
-        mismatched.add(tuid + " -> " + enSegs);
+      NodeList segs = tuv.getElementsByTagName("seg");
+      if (segs.getLength() > 0) {
+        enSegs.add(segs.item(0).getTextContent());
       }
     }
-    assertTrue(missing.isEmpty(), "CmsUi.tmx missing perc.ui.admin.packages@ keys: " + missing);
-    assertTrue(
-        mismatched.isEmpty(), "CmsUi.tmx en-us segments differ from messages.ts: " + mismatched);
+  }
+
+  private static void collectKeyMismatch(
+      String tuid, List<String> enSegs, List<String> missing, List<String> mismatched) {
+    if (enSegs == null || enSegs.isEmpty()) {
+      missing.add(tuid);
+      return;
+    }
+    String expectedEn = tuid.substring(PREFIX.length());
+    if (enSegs.size() != 1 || !expectedEn.equals(enSegs.get(0))) {
+      mismatched.add(tuid + " -> " + enSegs);
+    }
   }
 
   private static Document parse(Path tmx) throws Exception {

@@ -41,6 +41,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -57,6 +58,9 @@ import org.w3c.dom.Document;
 public class PSPackageExport {
 
   private static final Logger log = LogManager.getLogger(PSPackageExport.class);
+
+  private static final Pattern UNSAFE_FILENAME_CHARS =
+      Pattern.compile("[\\x00-\\x1F\\x7F\"\\\\/:*?<>|]");
 
   /** Runs the export job and returns the generated archive file. */
   @FunctionalInterface
@@ -250,29 +254,9 @@ public class PSPackageExport {
    * @return a basename ending with {@code .ppkg}, never {@code null}.
    */
   public static String exportFilename(String packageName) {
-    String raw = packageName == null ? "" : packageName.trim();
-    StringBuilder base = new StringBuilder();
-    for (int i = 0; i < raw.length(); i++) {
-      char c = raw.charAt(i);
-      int code = c;
-      if (code <= 31
-          || code == 127
-          || c == '"'
-          || c == '\\'
-          || c == '/'
-          || c == ':'
-          || c == '*'
-          || c == '?'
-          || c == '<'
-          || c == '>'
-          || c == '|') {
-        base.append('_');
-      } else {
-        base.append(c);
-      }
-    }
-    String sanitized = base.toString().trim();
-    if (sanitized.isEmpty() || sanitized.equals(".") || sanitized.equals("..")) {
+    String raw = StringUtils.defaultString(packageName).trim();
+    String sanitized = UNSAFE_FILENAME_CHARS.matcher(raw).replaceAll("_").trim();
+    if (sanitized.isEmpty() || ".".equals(sanitized) || "..".equals(sanitized)) {
       sanitized = "package";
     }
     if (!sanitized.toLowerCase(Locale.ROOT).endsWith(IPSDeployConstants.ARCHIVE_EXTENSION)) {
