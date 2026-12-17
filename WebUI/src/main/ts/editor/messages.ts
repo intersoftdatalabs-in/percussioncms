@@ -586,6 +586,7 @@ export const EDITOR_MSG = {
     "perc.ui.editor@All changes reverted. No unsaved changes.",
   REVIEW_STAGED: 'perc.ui.editor@Staged file "{0}"',
   REVIEW_REMOVED: "perc.ui.editor@(removed)",
+  REVIEW_CHILD_NEW_ROW: "perc.ui.editor@(new row)",
   REVIEW_STORED_FILE: "perc.ui.editor@(stored file)",
   REVIEW_ALT_LABEL: "perc.ui.editor@{0} alternative text",
   OPEN_FOLDER: "perc.ui.editor@Open folder",

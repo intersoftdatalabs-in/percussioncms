@@ -38,11 +38,23 @@ export const ASYNC_FIELD_VALIDATION_DEBOUNCE_MS = 400;
 
 /** One field the async check validates, shaped like the save payload entry. */
 export interface AsyncFieldValidationTarget {
+  /** Field name sent to the validate endpoint (server error text names it). */
   name: string;
   value: string;
   dataType?: string;
   minimum?: string;
   maximum?: string;
+  /**
+   * Error-map and debounce key when the checked value is one child-table
+   * cell (#8300); defaults to {@code name} for scalar rows. Never sent to
+   * the server.
+   */
+  key?: string;
+}
+
+/** Debounce tracker / field-error map key for a validation target. */
+export function asyncValidationKey(target: AsyncFieldValidationTarget): string {
+  return target.key ?? target.name;
 }
 
 /**
@@ -92,6 +104,20 @@ export function isLatestAsyncValidation(
   seq: number,
 ): boolean {
   return (tracker.next[name] ?? 0) === seq;
+}
+
+/**
+ * Drop every in-flight and pending check for the named keys (#8300): bumping
+ * each sequence makes late responses read as stale even when a fresh check
+ * later reuses the same key. Used when child rows move or disappear.
+ */
+export function invalidateAsyncValidations(
+  tracker: AsyncValidationTracker,
+  names: Iterable<string>,
+): void {
+  for (const name of names) {
+    tracker.next[name] = (tracker.next[name] ?? 0) + 1;
+  }
 }
 
 /**

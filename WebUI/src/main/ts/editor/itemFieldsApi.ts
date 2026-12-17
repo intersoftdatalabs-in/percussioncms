@@ -244,7 +244,13 @@ export async function validateItemEditorField(
 ): Promise<ItemEditorField> {
   const res = await post<unknown>(
     `${PATHS.ITEM_EDITOR_FIELDS}/validate/${encodeURIComponent(itemId)}`,
-    { ...field },
+    {
+      name: field.name,
+      value: field.value,
+      ...(field.dataType != null ? { dataType: field.dataType } : {}),
+      ...(field.minimum != null ? { minimum: field.minimum } : {}),
+      ...(field.maximum != null ? { maximum: field.maximum } : {}),
+    },
   );
   const root = asRecord(res);
   const body =

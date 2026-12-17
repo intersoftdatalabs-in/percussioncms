@@ -73,6 +73,7 @@ import {
   collectInvalidDateFieldErrors,
   collectRequiredFieldErrors,
   dropPersistedEditorFieldError,
+  dropPersistedEditorFieldErrorsByPrefix,
   editorFieldErrorId,
   editorFieldLabelId,
   firstInvalidEditorFieldName,
@@ -83,8 +84,10 @@ import {
 } from "./editorFieldErrors";
 import {
   ASYNC_FIELD_VALIDATION_DEBOUNCE_MS,
+  asyncValidationKey,
   asyncValidationTargetForRow,
   createAsyncValidationTracker,
+  invalidateAsyncValidations,
   isLatestAsyncValidation,
   mergeAsyncFieldError,
   scheduleAsyncValidation,
@@ -116,10 +119,18 @@ import { collectTableNulFieldErrors } from "./tableField";
 import {
   buildChildTableRenderModels,
   childCellKey,
+  childCellValueForKey,
   childDraftFromPayload,
   childDraftIsDirty,
+  childReviewDrawerEntries,
   childTablesForEditorSave,
   collectChildTableNulFieldErrors,
+  collectRequiredChildFieldErrors,
+  isChildReviewEntry,
+  maxLocalChildRowCounter,
+  parseChildTableDrafts,
+  revertChildTableReviewEntry,
+  type ChildTableColumn,
   type ChildTableDraft,
   type ChildTableModel,
 } from "./childTable";
@@ -1827,6 +1838,9 @@ export function EditorHost({
   /** Latest draft mirror so a debounced check drops when the value moved on. */
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  /** Latest child-table draft mirror for debounced async cell checks (#8300). */
+  const childTablesRef = useRef(childTables);
+  childTablesRef.current = childTables;
   /** Latest check mirror so a pending timer never calls a stale seam. */
   const validateFieldRef = useRef(validateField);
   validateFieldRef.current = validateField;
@@ -2398,7 +2412,12 @@ export function EditorHost({
             itemId,
           );
           setAutosaveNotice(
-            stored && shouldOfferAutosaveRestore(stored, fields.fields)
+            stored &&
+              shouldOfferAutosaveRestore(
+                stored,
+                fields.fields,
+                fields.childTables,
+              )
               ? stored
               : null,
           );
@@ -2692,14 +2711,27 @@ export function EditorHost({
    * English chrome outside {@code message()}.
    */
   const reviewEntries: ReviewFieldDiff[] = useMemo(
-    () =>
-      reviewDrawerEntries(payload?.fields, draft, pendingFiles, pendingClears, {
+    () => [
+      ...reviewDrawerEntries(payload?.fields, draft, pendingFiles, pendingClears, {
         binaryNames: reviewBinaryNames,
         ignoredNames: schemaReadOnlyNames,
         clearedLabel: message(EDITOR_MSG.REVIEW_REMOVED),
         stagedLabel: message(EDITOR_MSG.REVIEW_STAGED),
         storedLabel: message(EDITOR_MSG.REVIEW_STORED_FILE),
       }),
+      // Child-table row edits, additions, and deletions follow the scalar
+      // entries (#8300) so the pre-leave review counts pending grid saves.
+      ...childReviewDrawerEntries(
+        payload?.childTables,
+        childTables,
+        schema,
+        childFieldSets,
+        {
+          newRowLabel: message(EDITOR_MSG.REVIEW_CHILD_NEW_ROW),
+          removedLabel: message(EDITOR_MSG.REVIEW_REMOVED),
+        },
+      ),
+    ],
     [
       payload,
       draft,
@@ -2707,6 +2739,9 @@ export function EditorHost({
       pendingClears,
       reviewBinaryNames,
       schemaReadOnlyNames,
+      childTables,
+      schema,
+      childFieldSets,
     ],
   );
 
@@ -3076,6 +3111,25 @@ export function EditorHost({
   }
 
   /**
+   * Drop one child table's persisted cell-error anchors when its
+   * in-memory errors clear (#8300): child-cell errors persist through the
+   * same anchors as scalar fields, so clearing only React state would
+   * resurrect them on the next load. Writes directly instead of going
+   * through persistFieldErrorAnchors so a clear never flips the
+   * fresh-errors flag for the autosave recovery notice.
+   */
+  function dropPersistedChildTableErrorAnchors(tableName: string): void {
+    if (contentId == null) {
+      return;
+    }
+    dropPersistedEditorFieldErrorsByPrefix(
+      browserFieldErrorAnchorStorage(),
+      String(contentId),
+      `child:${tableName}:`,
+    );
+  }
+
+  /**
    * Render models for the repeatable child-table sections (#8202): draft
    * rows joined with the content-type schema columns.
    */
@@ -3100,6 +3154,13 @@ export function EditorHost({
     field: string,
     value: string,
   ): void {
+    const rowIndex =
+      childTables
+        .find((table) => table.name === tableName)
+        ?.rows.findIndex((row) => row.key === rowKey) ?? -1;
+    const column = childTableModels
+      .find((model) => model.name === tableName)
+      ?.columns.find((candidate) => candidate.name === field);
     setChildTables((prev) =>
       prev.map((table) =>
         table.name === tableName
@@ -3114,7 +3175,15 @@ export function EditorHost({
           : table,
       ),
     );
-    clearChildTableErrors(tableName);
+    // A cell edit does not shift row indexes, so only the edited cell's
+    // error, pending check, and persisted anchor clear — sibling cells
+    // keep their independent errors and validations (#8300 review).
+    if (rowIndex >= 0) {
+      clearChildCellError(tableName, rowIndex, field);
+    }
+    if (rowIndex >= 0 && column) {
+      scheduleAsyncChildCheck(tableName, rowIndex, column, value);
+    }
   }
 
   function addChildRow(tableName: string): void {
@@ -3136,12 +3205,65 @@ export function EditorHost({
   }
 
   /**
+   * Drop one child cell's error state (#8388 review): its pending debounce
+   * timer, in-flight async check (via tracker sequence bump), in-memory
+   * field error, and persisted sessionStorage anchor. Sibling cells are
+   * untouched — a cell edit shifts no row indexes, so their errors and
+   * pending validations stay valid. Mirrors the scalar {@code setField}
+   * clear for one key.
+   */
+  function clearChildCellError(
+    tableName: string,
+    rowIndex: number,
+    field: string,
+  ): void {
+    const key = childCellKey(tableName, rowIndex, field);
+    const timers = asyncValidationTimersRef.current;
+    const pending = timers[key];
+    if (pending !== undefined) {
+      clearTimeout(pending);
+      delete timers[key];
+    }
+    invalidateAsyncValidations(asyncValidationTrackerRef.current, [key]);
+    dropPersistedFieldErrorAnchor(key);
+    setFieldErrors((prev) => {
+      if (!(key in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  /**
    * Drop one child table's index-keyed errors. Row indexes shift on
-   * add/remove/move, so cell edits and row moves clear the whole table's
-   * errors rather than one possibly restyled key (#8202).
+   * remove/move (and on review-drawer reverts that drop/re-insert rows),
+   * so structural changes clear the whole table's errors rather than one
+   * possibly restyled key (#8202). Plain cell edits use
+   * {@code clearChildCellError} instead (#8388 review).
    */
   function clearChildTableErrors(tableName: string): void {
     const prefix = `child:${tableName}:`;
+    // Drop any pending/in-flight child async checks for this table too
+    // (#8300): row moves and deletes shift index-keyed cells, so a late
+    // response must never land on the wrong row.
+    const timers = asyncValidationTimersRef.current;
+    for (const key of Object.keys(timers)) {
+      if (key.startsWith(prefix)) {
+        clearTimeout(timers[key]);
+        delete timers[key];
+      }
+    }
+    const tracker = asyncValidationTrackerRef.current;
+    invalidateAsyncValidations(
+      tracker,
+      Object.keys(tracker.next).filter((key) => key.startsWith(prefix)),
+    );
+    // Persisted anchors must clear with the in-memory errors (#8300):
+    // otherwise a cleared child-cell error resurrects on the next load,
+    // unlike scalar fields whose clears drop their anchor.
+    dropPersistedChildTableErrorAnchors(tableName);
     setFieldErrors((prev) => {
       let touched = false;
       const next = { ...prev };
@@ -3279,13 +3401,20 @@ export function EditorHost({
       }
       failure = asyncFieldRejectionMessage(err);
     }
+    const validationKey = asyncValidationKey(field);
     if (
       asyncValidationTrackerRef.current !== tracker ||
-      !isLatestAsyncValidation(tracker, field.name, seq)
+      !isLatestAsyncValidation(tracker, validationKey, seq)
     ) {
       return;
     }
-    if (draftRef.current[field.name] !== field.value) {
+    // Scalar rows read the draft map; child cells (#8300) read the grid
+    // draft by error key so a moved/deleted cell drops the response.
+    const currentValue =
+      field.key != null
+        ? childCellValueForKey(childTablesRef.current, field.key)
+        : draftRef.current[field.name];
+    if (currentValue !== field.value) {
       return;
     }
     if (contentId == null || String(contentId) !== itemId) {
@@ -3295,17 +3424,49 @@ export function EditorHost({
     // clobber each other (#7960 Codex review). The storage write is
     // idempotent, so repeating it under StrictMode double-invoke is safe.
     setFieldErrors((prev) => {
-      const merged = mergeAsyncFieldError(prev, field.name, failure);
+      const merged = mergeAsyncFieldError(prev, validationKey, failure);
       persistFieldErrorAnchors(merged);
       return merged;
     });
   }
 
   /**
-   * Schedule the debounced async server check for one edited field (#7960).
-   * Blanks skip: required-ness and optional clears stay save-time concerns.
-   * Read-only and unknown rows skip. Re-scheduling replaces the pending
-   * timer so only the latest value per field is ever checked.
+   * Schedule one debounced async check under {@code validationKey} (#7960,
+   * #8300): scalar rows key by field name, child cells by cell error key so
+   * two rows of the same column never overwrite each other.
+   */
+  function scheduleAsyncValidationCheck(
+    validationKey: string,
+    field: AsyncFieldValidationTarget,
+  ): void {
+    if (contentId == null) {
+      return;
+    }
+    const itemId = String(contentId);
+    const timers = asyncValidationTimersRef.current;
+    const pending = timers[validationKey];
+    if (pending !== undefined) {
+      clearTimeout(pending);
+    }
+    const seq = scheduleAsyncValidation(
+      asyncValidationTrackerRef.current,
+      validationKey,
+    );
+    // Tracker identity permanently invalidates this check when a later
+    // cancel replaces the tracker, even if sequence numbers repeat (#7960
+    // Codex review: save-then-retype must not resurrect the old response).
+    const tracker = asyncValidationTrackerRef.current;
+    timers[validationKey] = setTimeout(() => {
+      delete asyncValidationTimersRef.current[validationKey];
+      void runAsyncFieldValidation(itemId, field, seq, tracker);
+    }, ASYNC_FIELD_VALIDATION_DEBOUNCE_MS);
+  }
+
+  /**
+   * Schedule the debounced async server check for one edited scalar field
+   * (#7960). Blanks skip: required-ness and optional clears stay save-time
+   * concerns. Read-only and unknown rows skip. Re-scheduling replaces the
+   * pending timer so only the latest value per field is ever checked.
    */
   function scheduleAsyncFieldCheck(name: string, value: string): void {
     if (contentId == null || !canEdit) {
@@ -3318,27 +3479,40 @@ export function EditorHost({
     if (!row || row.readOnly) {
       return;
     }
-    const itemId = String(contentId);
     const field: AsyncFieldValidationTarget = {
       ...asyncValidationTargetForRow({ ...row, value }),
     };
-    const timers = asyncValidationTimersRef.current;
-    const pending = timers[name];
-    if (pending !== undefined) {
-      clearTimeout(pending);
+    scheduleAsyncValidationCheck(name, field);
+  }
+
+  /**
+   * Schedule the advisory per-field check for one edited child cell (#8300).
+   * The wire field keeps the real column name so server rejection text names
+   * it; the cell error key keeps per-row errors separate. Blank cells skip
+   * like scalar rows (required-ness stays save-time).
+   */
+  function scheduleAsyncChildCheck(
+    tableName: string,
+    rowIndex: number,
+    column: ChildTableColumn,
+    value: string,
+  ): void {
+    if (contentId == null || !canEdit) {
+      return;
     }
-    const seq = scheduleAsyncValidation(
-      asyncValidationTrackerRef.current,
-      name,
-    );
-    // Tracker identity permanently invalidates this check when a later
-    // cancel replaces the tracker, even if sequence numbers repeat (#7960
-    // Codex review: save-then-retype must not resurrect the old response).
-    const tracker = asyncValidationTrackerRef.current;
-    timers[name] = setTimeout(() => {
-      delete asyncValidationTimersRef.current[name];
-      void runAsyncFieldValidation(itemId, field, seq, tracker);
-    }, ASYNC_FIELD_VALIDATION_DEBOUNCE_MS);
+    if (value.trim().length === 0 || column.readOnly) {
+      return;
+    }
+    const key = childCellKey(tableName, rowIndex, column.name);
+    const target = asyncValidationTargetForRow({
+      name: column.name,
+      value,
+      kind: column.kind,
+      numericInteger: column.numericInteger,
+      numericMinimum: column.numericMinimum,
+      numericMaximum: column.numericMaximum,
+    });
+    scheduleAsyncValidationCheck(key, { ...target, key });
   }
 
   function setFile(name: string, file: File | null): void {
@@ -3438,22 +3612,30 @@ export function EditorHost({
   }
 
   function requiredErrorsForDraft(): Record<string, string> {
-    return collectRequiredFieldErrors(
-      // Hidden fields (#8204) have no visible control, so a required-blank
-      // hidden value must never block Save with nothing the author can see
-      // or fix. Server gates still validate the value on the PUT.
-      rows
-        .filter((row) => row.kind !== "hidden" && !row.ruleHidden)
-        .map((row) => ({
-          name: row.name,
-          kind: row.kind,
-          required: row.required,
-          value: row.value,
-        })),
-      pendingFiles,
-      message(EDITOR_MSG.FIELD_REQUIRED),
-      pendingClears,
-    );
+    return {
+      ...collectRequiredFieldErrors(
+        // Hidden fields (#8204) have no visible control, so a required-blank
+        // hidden value must never block Save with nothing the author can see
+        // or fix. Server gates still validate the value on the PUT.
+        rows
+          .filter((row) => row.kind !== "hidden" && !row.ruleHidden)
+          .map((row) => ({
+            name: row.name,
+            kind: row.kind,
+            required: row.required,
+            value: row.value,
+          })),
+        pendingFiles,
+        message(EDITOR_MSG.FIELD_REQUIRED),
+        pendingClears,
+      ),
+      // Required child columns block Save like scalar required rows (#8300);
+      // inert blank new rows are dropped from the save payload and exempt.
+      ...collectRequiredChildFieldErrors(
+        childTableModels,
+        message(EDITOR_MSG.FIELD_REQUIRED),
+      ),
+    };
   }
 
   type SaveValidationFailure = {
@@ -5888,6 +6070,22 @@ export function EditorHost({
     if (saving) {
       return;
     }
+    if (isChildReviewEntry(name)) {
+      // Child-table entry (#8300): revert restores one stored cell, drops an
+      // added row, or re-inserts a deleted stored row — client-side only.
+      const reverted = revertChildTableReviewEntry(
+        payload?.childTables,
+        childTables,
+        name,
+      );
+      if (reverted == null) {
+        return;
+      }
+      setChildTables(reverted.draft);
+      clearChildTableErrors(reverted.tableName);
+      announceFieldRevert(name);
+      return;
+    }
     if (!applyStagedBinaryRevert(name)) {
       const restored = revertedDraftValueForField(payload?.fields, name);
       if (restored == null) {
@@ -5928,7 +6126,8 @@ export function EditorHost({
    * the next revert button (or Close review) via the focus-target effect.
    */
   function announceFieldRevert(name: string): void {
-    const label = reviewEntryLabel(name, reviewLabels);
+    const entry = reviewEntries.find((candidate) => candidate.name === name);
+    const label = entry?.label ?? reviewEntryLabel(name, reviewLabels);
     const remaining = reviewEntries.length - 1;
     setReviewNotice(
       remaining <= 0
@@ -5956,6 +6155,19 @@ export function EditorHost({
       return;
     }
     setDraft({ ...autosaveNotice.draft });
+    // Rehydrate the child-table draft with the scalar draft (#8300). An
+    // older scalar-only entry carries no childTables field: keep the loaded
+    // server rows rather than inventing grid edits that were never stored.
+    if (autosaveNotice.childTables != null) {
+      const restored = parseChildTableDrafts(autosaveNotice.childTables);
+      setChildTables(restored);
+      // Resume the local row-key counter past restored keys (#8300) so an
+      // Add row after restore never duplicates a restored row identity.
+      childTableKeyCounter.current = Math.max(
+        childTableKeyCounter.current,
+        maxLocalChildRowCounter(restored),
+      );
+    }
     setDiscardEpoch((epoch) => epoch + 1);
     focusInvalidRef.current = null;
     setFieldErrors({});
@@ -7302,11 +7514,21 @@ export function EditorHost({
         itemId,
         draft,
         visibleEditorRevision(payload.revision),
+        childTables,
       );
     } else if (autosaveNotice == null && !autosaveDiscarded) {
       clearAutosavedEditorDraft(browserAutosaveStorage(), itemId);
     }
-  }, [contentId, payload, draft, draftDirty, canEdit, autosaveNotice, autosaveDiscarded]);
+  }, [
+    contentId,
+    payload,
+    draft,
+    draftDirty,
+    canEdit,
+    autosaveNotice,
+    autosaveDiscarded,
+    childTables,
+  ]);
   const checkoutOwner = (
     restLockUser ||
     lockUser ||
@@ -8216,7 +8438,8 @@ export function EditorHost({
                 data-testid="editor-review-list"
               >
                 {reviewEntries.map((entry) => {
-                  const entryLabel = reviewEntryLabel(entry.name, reviewLabels);
+                  const entryLabel =
+                    entry.label ?? reviewEntryLabel(entry.name, reviewLabels);
                   return (
                     <li
                       key={entry.name}

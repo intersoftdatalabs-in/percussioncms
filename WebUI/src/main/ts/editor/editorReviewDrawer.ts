@@ -34,6 +34,11 @@ import type { EditorHostMode } from "./editorHostUrl";
 export interface ReviewFieldDiff {
   /** Loaded field name (or staged-binary name absent from the payload). */
   name: string;
+  /**
+   * Optional pre-rendered row label. Child-table entries (#8300) name the
+   * table, row, and changed cell here instead of a scalar field label.
+   */
+  label?: string;
   /** True for file/image rows: values are summaries, never content. */
   binary: boolean;
   /** Stored value (or stored file summary) before the edit. */
