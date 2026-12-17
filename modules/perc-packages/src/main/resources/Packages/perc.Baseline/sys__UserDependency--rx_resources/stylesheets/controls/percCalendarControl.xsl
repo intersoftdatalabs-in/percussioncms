@@ -25,8 +25,8 @@
 		<psxctl:AssociatedFileList>
 			<!-- CSS -->
 			<psxctl:FileDescriptor
-				name="perc_webmgt.packed.css" type="css" mimetype="text/css">
-				<psxctl:FileLocation>../../cm/cssMin/perc_webmgt.packed.css</psxctl:FileLocation>
+				name="jquery-ui.css" type="css" mimetype="text/css">
+				<psxctl:FileLocation>../../cm/themes/smoothness/jquery-ui.css</psxctl:FileLocation>
 				<psxctl:Timestamp />
 			</psxctl:FileDescriptor>
 			<psxctl:FileDescriptor name="ui.datepicker.css"

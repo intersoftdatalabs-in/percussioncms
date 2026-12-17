@@ -197,4 +197,25 @@ describe("dead legacy Finder assets + page packs retired (#8394)", () => {
     }
     expect(offenders, offenders.join("\n")).toEqual([]);
   });
+
+  it("leaves no package/template consumer pointing at the retired page packs", () => {
+    const roots = [
+      join(REPO_ROOT, "modules/perc-packages/src/main/resources"),
+      join(REPO_ROOT, "system/cms/content/applications"),
+    ];
+    const offenders: string[] = [];
+    for (const file of roots.flatMap((root) => walk(root))) {
+      if (!/\.(xsl|xml|contentType|html|jsp)$/.test(file)) continue;
+      const text = readFileSync(file, "utf8");
+      for (const retired of RETIRED_PACKS) {
+        if (
+          text.includes(`cm/cssMin/${retired}.packed`) ||
+          text.includes(`cm/jslibMin/${retired}.packed`)
+        ) {
+          offenders.push(`${file}: ${retired}`);
+        }
+      }
+    }
+    expect(offenders, offenders.join("\n")).toEqual([]);
+  });
 });
