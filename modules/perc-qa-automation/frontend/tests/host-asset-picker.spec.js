@@ -33,6 +33,14 @@
  * with one slot); the ContentBrowser tree itself reads the live CMS
  * folder tree.</p>
  *
+ * <p>#8290: the slot-add dialog is also the SPA home for in-picker search
+ * (the retired {@code assetPickerModern.jsp} was the only bridge host
+ * mounting {@code enableSearch: true}). The two search regression tests
+ * below are ported from that pilot onto this live surface: search
+ * submit with the no-400 gate ({@code @content-browser-search}) and
+ * search Open of an Image/page hit enabling Confirm
+ * ({@code @issue-3714}).</p>
+ *
  * <p>Run from <code>modules/perc-qa-automation/frontend</code>:</p>
  * <pre>
  *   npm test -- tests/host-asset-picker.spec.js
@@ -252,5 +260,212 @@ test.describe("US2 host-asset-picker migration (SC-002)", () => {
     await expectNoSeriousA11yViolations(page, {
       scope: '[data-testid="assembly-slot-add-dialog"]',
     });
+  });
+
+  /**
+   * #8290 (ported from the retired asset-picker pilot, #2793 / #3438):
+   * the slot-add picker mounts the shared SearchPanel; free-text and
+   * saved-search execute must not 400 on /Sites vs //Sites or a bare
+   * folderPath (SearchExecuteRequest envelope).
+   */
+  test("slot-add picker SearchPanel mounts and search is not 400 @content-browser-search @host-asset-picker", async ({
+    page,
+  }) => {
+    const searchHits = [];
+    page.on("response", (res) => {
+      const url = res.url();
+      if (
+        url.includes("/searchmanagement/") ||
+        /\/services\/searches\/[^/]+\/execute/.test(url)
+      ) {
+        searchHits.push({ url, status: res.status() });
+      }
+    });
+
+    const dialog = await openSlotAddBrowser(page);
+    await expect(dialog).toHaveAttribute("data-enable-search", "true");
+
+    const searchHost = page.locator(
+      '[data-testid="content-browser-search-panel"]',
+    );
+    await expect(searchHost).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-testid="search-panel-input"]')).toBeVisible();
+    await expect(page.locator('[data-testid="search-panel-submit"]')).toBeVisible();
+    await expect(
+      page
+        .locator(
+          '[data-testid="search-panel-saved-picker"], [data-testid="search-panel-saved-empty"], [data-testid="search-panel-saved-error"]',
+        )
+        .first(),
+    ).toBeVisible({ timeout: 20_000 });
+
+    await page.locator('[data-testid="search-panel-input"]').fill("a");
+    await page.locator('[data-testid="search-panel-submit"]').click();
+    await expect(
+      page
+        .locator(
+          '[data-testid="search-panel-results"], [data-testid="search-panel-empty"], [data-testid="search-panel-error"]',
+        )
+        .first(),
+    ).toBeVisible({ timeout: 20_000 });
+
+    const bad = searchHits.filter((h) => h.status === 400);
+    expect(bad, `search 400s: ${JSON.stringify(bad)}`).toEqual([]);
+
+    const err = page.locator('[data-testid="search-panel-error"]');
+    if (await err.isVisible()) {
+      const text = (await err.textContent()) || "";
+      expect(text).not.toMatch(/must start with/i);
+      expect(text).not.toMatch(/JAXBException|SearchExecuteRequest/i);
+    }
+
+    const savedSelect = page.locator('[data-testid="search-panel-saved-select"]');
+    if (await savedSelect.isVisible()) {
+      const values = await savedSelect.locator("option").evaluateAll((opts) =>
+        opts.map((o) => o.value).filter((v) => v && v.trim().length > 0),
+      );
+      if (values.length > 0) {
+        await savedSelect.selectOption(values[0]);
+        const run = page.locator('[data-testid="search-panel-saved-run"]');
+        if (await run.isEnabled()) {
+          await run.click();
+          await expect(
+            page
+              .locator(
+                '[data-testid="search-panel-results"], [data-testid="search-panel-empty"], [data-testid="search-panel-error"]',
+              )
+              .first(),
+          ).toBeVisible({ timeout: 20_000 });
+          const badSaved = searchHits.filter((h) => h.status === 400);
+          expect(
+            badSaved,
+            `saved-search 400s: ${JSON.stringify(badSaved)}`,
+          ).toEqual([]);
+        }
+      }
+    }
+
+    await expectNoSeriousA11yViolations(page, {
+      scope: '[data-testid="content-browser-search-panel"]',
+    });
+  });
+
+  /**
+   * #8290 (ported from the retired asset-picker pilot, #3714): CMS
+   * search returns content-type names (Image, percPage) while the old
+   * pilot host filtered allowedTypes [page, asset]. Open must select
+   * the hit so Confirm enables; confirming closes the slot-add dialog
+   * (the SPA host's SelectionResult surface, replacing the pilot's
+   * perc-content-browser-result block).
+   */
+  test("slot-add picker search Open of a CMS type (Image/page) enables Confirm @content-browser-search @host-asset-picker @issue-3714", async ({
+    page,
+  }) => {
+    const pageErrors = [];
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      pageErrors.push(String(err && err.message ? err.message : err));
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    const dialog = await openSlotAddBrowser(page);
+    await expect(dialog).toHaveAttribute("data-enable-search", "true");
+
+    const input = page.locator('[data-testid="search-panel-input"]');
+    const submit = page.locator('[data-testid="search-panel-submit"]');
+    await expect(input).toBeVisible({ timeout: 10_000 });
+
+    const queries = ["jpg", "Image", "Home"];
+    let hasResults = false;
+    for (const q of queries) {
+      await input.fill(q);
+      await submit.click();
+      const settled = page
+        .locator(
+          '[data-testid="search-panel-results"], [data-testid="search-panel-empty"], [data-testid="search-panel-error"]',
+        )
+        .first();
+      await expect(settled).toBeVisible({ timeout: 20_000 });
+      if (await page.locator('[data-testid="search-panel-results"]').isVisible()) {
+        hasResults = true;
+        break;
+      }
+    }
+    expect(
+      hasResults,
+      "QA H2 cell must return at least one search hit (jpg/Image/Home)",
+    ).toBe(true);
+
+    const rows = page.locator('[data-testid="search-panel-result-row"]');
+    await expect(rows.first()).toBeVisible();
+    const rowCount = await rows.count();
+    const folderish = (type) =>
+      type === "folder" ||
+      type === "fsfolder" ||
+      type === "site" ||
+      type.includes("navon") ||
+      type.includes("navtree");
+    const isAssetish = (type) =>
+      type.includes("image") ||
+      type === "file" ||
+      type === "asset" ||
+      type === "rfffile" ||
+      type === "percasset";
+    const isPageish = (type) =>
+      type === "page" ||
+      type === "percpage" ||
+      (type.startsWith("rff") && !isAssetish(type));
+    let chosen = -1;
+    for (let i = 0; i < rowCount; i++) {
+      const type = (
+        (await rows.nth(i).getAttribute("data-item-type")) || ""
+      ).toLowerCase();
+      if (folderish(type)) {
+        continue;
+      }
+      if (isAssetish(type) || isPageish(type)) {
+        chosen = i;
+        break;
+      }
+      if (chosen < 0) {
+        chosen = i;
+      }
+    }
+    expect(chosen, "search results must include a non-folder page or asset").toBeGreaterThanOrEqual(
+      0,
+    );
+    await rows
+      .nth(chosen)
+      .locator("button[data-testid^='search-panel-open-']")
+      .click();
+
+    await expect(
+      page.locator('[data-testid="content-browser-error"]'),
+    ).toHaveCount(0);
+    const confirm = page.locator('[data-testid="content-browser-confirm"]');
+    await expect(confirm).toBeEnabled({ timeout: 10_000 });
+    const summary = page.locator(
+      '[data-testid="content-browser-selection-summary"]',
+    );
+    await expect(summary).not.toHaveText(/No items selected/i);
+    // Console-clean boundary for the search/Open flow itself. Errors
+    // after Confirm are excluded: the hermetic fixture host (slot 3)
+    // legitimately 404s its post-confirm template lookup, which is
+    // stub noise unrelated to search.
+    const searchConsoleErrors = [...consoleErrors];
+    await confirm.click();
+    await expect(
+      page.locator('[data-testid="assembly-slot-add-dialog"]'),
+    ).toBeHidden({ timeout: 10_000 });
+
+    expect(
+      searchConsoleErrors,
+      `search console errors: ${searchConsoleErrors.join(" | ")}`,
+    ).toEqual([]);
+    expect(pageErrors, `browser errors: ${pageErrors.join(" | ")}`).toEqual([]);
   });
 });

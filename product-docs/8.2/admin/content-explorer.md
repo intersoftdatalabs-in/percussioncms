@@ -1523,9 +1523,20 @@ Slot **Add**, the modern **asset picker**, and the **page picker** open **Conten
 (tree + list). Browse to a page or asset, then **Open** a result and **Confirm**. (The standalone `*Modern.jsp` pilot pages were retired
 — pickers now open from their product surfaces: Assembly slot **Add** for
 asset/page picking, Architecture create-from-folder for folder picking; old pilot
-bookmarks redirect to `spa.jsp?entry=explorer`. The retired pilots also offered an
-embedded Search panel; no SPA picker offers in-picker search yet — use the
-Explorer **Search** panel above for free-text search.)
+bookmarks redirect to `spa.jsp?entry=explorer`.)
+
+The slot **Add** picker — from Active Assembly and from the Explorer
+slot-add dialog — also offers in-picker **search**: type free text (or
+pick a saved search), **Submit**, then **Open** a hit to select it;
+**Confirm** then hands the slot the chosen page or asset, and
+**Reveal** navigates the picker's tree/list to the hit's folder.
+Search hits whose type the picker does not allow (folders and
+navigation nodes in this item-only picker) do not select and leave
+**Confirm** disabled. The Architecture folder and landing-page
+pickers stay browse-only by design: the folder picker selects
+folders, and the landing-page picker is scoped to one site's pages —
+use the slot **Add** search or the Explorer **Search** panel above
+for free-text search there.
 
 A type that the picker does not allow still shows *Selected item type is not allowed*
 and leaves Confirm disabled. Folders and navigation nodes are not selectable in

@@ -24,12 +24,16 @@ import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
 
 vi.mock("../../../main/ts/contentBrowser/ContentBrowser", () => ({
   ContentBrowser: (props: {
+    enableSearch?: boolean;
     onConfirm?: (selection: {
       items: Array<{ id: string; name: string; path: string }>;
     }) => void;
     onCancel?: () => void;
   }) => (
-    <div data-testid="content-browser">
+    <div
+      data-testid="content-browser"
+      data-enable-search={props.enableSearch ? "true" : "false"}
+    >
       <button
         type="button"
         data-testid="content-browser-confirm"
@@ -103,6 +107,21 @@ describe("AssemblyHost slot add (#3495)", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("slot-add picker enables in-picker search (#8290)", async () => {
+    renderHost({ ...slotHostProps(), addToSlot: vi.fn() });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-slot-3")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-slot-3"));
+    fireEvent.click(screen.getByTestId("assembly-slot-add"));
+    await waitFor(() => {
+      expect(screen.getByTestId("content-browser")).toHaveAttribute(
+        "data-enable-search",
+        "true",
+      );
+    });
   });
 
   it("picker cancel does not POST a slot relationship", async () => {

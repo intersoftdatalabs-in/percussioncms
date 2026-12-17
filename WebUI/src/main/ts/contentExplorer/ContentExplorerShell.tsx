@@ -6808,6 +6808,7 @@ function ContentExplorerShellInner({
             mode="select"
             allowItemSelect
             allowFolderSelect={false}
+            enableSearch
             title={message(ASSEMBLY_MSG.SLOT_BROWSER_TITLE)}
             onCancel={() => finishSlotPicker(null)}
             onConfirm={(selection) => {
