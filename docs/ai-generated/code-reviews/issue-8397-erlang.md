@@ -6,7 +6,7 @@ Machine analysis found **1** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 10 analyzed
+- Files: 14 analyzed
 - In-diff: 1 finding(s); preexisting: 0
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -24,7 +24,7 @@ approve
 
 ### Issue 1 -- Severity: suggestion
 
-- File: WebUI/src/main/ts/editor/tiptap/tiptapPercussionNodes.ts:680 (in-diff)
+- File: WebUI/src/main/ts/editor/tiptap/tiptapPercussionNodes.ts:704 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `addCommands` cognitive=26 (max 15), cyclomatic=11 (max 15)
@@ -35,10 +35,16 @@ approve
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-Verified all three fixes from the previous round against the current uncommitted diff (`git diff origin/main` plus the three untracked files) and `@tiptap/core` 3.33.0's `injectExtensionAttributesToParseRule` behavior:
+Reviewed `git diff origin/main...HEAD` (17 files across `WebUI`, `modules/perc-i18n`, `modules/perc-qa-automation`, `product-docs/8.2`, and `docs/ai-generated`) against `AGENTS.md`.
 
-1. **TipTap default per-attribute `parseHTML` sanitizer bypass** — Fixed in [tiptapTextStyle.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/main/ts/editor/tiptap/tiptapTextStyle.ts#L320-L343) (`spanAttribute()` sets `parseHTML: () => null` on all 8 attributes) and [tiptapPercussionNodes.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/main/ts/editor/tiptap/tiptapPercussionNodes.ts#L607-L616) (`PercAnchor` sets `parseHTML: () => null` on `name` and `id`), with regression tests in [tiptapTextStyle.test.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/test/ts/editor/tiptap/tiptapTextStyle.test.tsx#L168-L189). Verified in `@tiptap/core`'s `injectExtensionAttributesToParseRule` that returning `null` skips writing the key, preserving `getAttrs` output without falling back to raw `node.getAttribute(...)`.
-2. **`PercLink` `name`/`id` sanitization** — Fixed in [tiptapPercussionNodes.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/main/ts/editor/tiptap/tiptapPercussionNodes.ts#L149-L166) via `sanitizeAnchorName` on both `parseHTML` handlers.
-3. **`insertPercAnchor` into `codeBlock` / non-inline parents** — Fixed in [tiptapPercussionNodes.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/main/ts/editor/tiptap/tiptapPercussionNodes.ts#L711-L717) with `$from.parent.canReplaceWith($from.index(), $to.index(), anchorType)` (covering both collapsed carets and ranges), with regression tests in [tiptapTextStyle.test.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/test/ts/editor/tiptap/tiptapTextStyle.test.tsx#L374-L391).
+### Findings
+
+- `[NON-BLOCKING]` [tiptapPercussionNodes.ts:677-702](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/main/ts/editor/tiptap/tiptapPercussionNodes.ts#L677-L702) — `PercAnchor.addNodeView()` omits an `update` callback, so if a user types into an empty bookmark or deletes all text inside a non-empty bookmark without changing attributes, the edit-surface `⚓` badge will not dynamically hide/appear until re-render (visual edit-surface nit only; serialized HTML is unaffected).
+- `[NON-BLOCKING]` [tiptapTextStyle.ts:244-277](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/main/ts/editor/tiptap/tiptapTextStyle.ts#L244-L277) — `parseSafeSpanStyles` unconditionally assigns `sanitize*(value)` for each declaration; a duplicate property whose later declaration is invalid (e.g., `color: red; color: notacolor`) resets the property to `null` rather than preserving the earlier valid value as CSS cascade would (fail-closed and safe).
+
+### Summary
+
+- **Security / Sanitization:** Allow-list sanitizers (`sanitizeCssColor`, `sanitizeClassList`, `sanitizeFontFamily`, `sanitizeAnchorName`) and `parseHTML: () => null` guards on `PercTextStyle` and `PercAnchor` prevent raw-attribute sanitizer bypasses; nested `<a>` prevention holds in both directions (`PercLink.setLink`, `PercAnchor.marks`, and `rangeHasNestedAnchorTarget`); non-inline parent checks (`canReplaceWith`) prevent data loss inside code blocks.
+- **AGENTS.md Gates:** New source/test files carry 2026 Intersoft Data Labs Apache 2.0 headers; all 10 new `perc.ui.editor@*` keys match across `messages.ts`, `CmsUi.tmx`, and `PSTipTapEditorKeysTmxTest.java`; `product-docs/8.2/admin/content-explorer.md`, Vitest unit/toolbar/a11y/corpus tests, and the Playwright E2E spec are all present; no agent rule files were modified.
 
 **Verdict:** no actionable regressions.
