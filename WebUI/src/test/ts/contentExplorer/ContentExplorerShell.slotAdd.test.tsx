@@ -190,6 +190,11 @@ describe("ContentExplorerShell slot add (#3495)", () => {
       "data-enable-search",
       "true",
     );
+    // The fixed overlay must scroll so the search row cannot push
+    // Cancel/Confirm below the viewport (agy BLOCK on #8290).
+    expect(
+      screen.getByTestId("explorer-slot-add-dialog").style.overflowY,
+    ).toBe("auto");
     fireEvent.click(screen.getByTestId("content-browser-cancel"));
     await waitFor(() => {
       expect(screen.queryByTestId("explorer-slot-add-dialog")).toBeNull();

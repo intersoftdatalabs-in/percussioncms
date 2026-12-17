@@ -6802,6 +6802,10 @@ function ContentExplorerShellInner({
             justifyContent: "center",
             zIndex: 40,
             padding: 24,
+            // #8290: ContentBrowser now mounts its search row here too;
+            // scroll the fixed overlay so Cancel/Confirm stay reachable
+            // (parity with AssemblyHost's .dialogPanel overflow).
+            overflowY: "auto",
           }}
         >
           <ContentBrowser
