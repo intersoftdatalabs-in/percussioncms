@@ -445,15 +445,8 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
     if (templateNameExists(name)) {
       throw new IllegalArgumentException("template name already exists: " + name);
     }
-    String assembler =
-        StringUtils.isNotBlank(body.getAssembler())
-            ? body.getAssembler().trim()
-            : DEFAULT_CREATE_ASSEMBLER;
-    if (StringUtils.isBlank(assembler)) {
-      throw new IllegalArgumentException("assembler must not be blank when provided");
-    }
-    String label =
-        StringUtils.isNotBlank(body.getLabel()) ? body.getLabel().trim() : name;
+    String assembler = resolveCreateAssembler(body.getAssembler());
+    String label = resolveCreateLabel(body.getLabel(), name);
     List<NamedObjectRef> associatedContentTypes = body.getAssociatedContentTypes();
     try {
       // Validate property enums/GUIDs and association refs before creating the template.
@@ -462,57 +455,15 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
         validateAssociatedContentTypes(associatedContentTypes);
       }
       IPSAssemblyTemplate t = asmSvc.createTemplate();
-      t.setName(name);
-      t.setLabel(label);
-      if (body.getDescription() != null) {
-        t.setDescription(body.getDescription());
-      }
-      t.setAssembler(assembler);
-      t.setMimeType("text/html");
-      t.setOutputFormat(IPSAssemblyTemplate.OutputFormat.Snippet);
-      t.setTemplateType(IPSAssemblyTemplate.TemplateType.Shared);
-      applyAssemblyProperties(t, props, true);
-      if (body.getTemplateSource() != null) {
-        t.setTemplate(body.getTemplateSource());
-      } else {
-        t.setTemplate("");
-      }
-      if (body.getBindings() != null) {
-        t.setBindings(toBindings(body.getBindings()));
-      }
-      if (body.getSlots() != null) {
-        t.setSlots(toSlots(body.getSlots()));
-      }
+      populateNewTemplate(t, body, name, label, assembler, props);
       asmSvc.saveTemplate(t);
-      if (associatedContentTypes != null && !associatedContentTypes.isEmpty()) {
-        try {
-          replaceAssociatedContentTypes(t.getGUID(), associatedContentTypes);
-        } catch (RuntimeException assocErr) {
-          // Roll back any content-type links already written, then the saved template so
-          // a failed association write never leaves an orphan that blocks a create retry.
-          rollbackAssociatedContentTypes(t.getGUID(), associatedContentTypes);
-          try {
-            asmSvc.deleteTemplate(t.getGUID());
-          } catch (Exception rollbackErr) {
-            log.error(
-                "Failed to roll back template {} after association save failure: {}",
-                name,
-                rollbackErr.getMessage(),
-                rollbackErr);
-          }
-          throw assocErr;
-        }
-      }
+      saveAssociatedContentTypesOrRollback(t, name, associatedContentTypes);
       IPSAssemblyTemplate reloaded = resolveTemplate(name);
       return reloaded != null ? toDetail(reloaded) : toDetail(t);
     } catch (IllegalArgumentException | IllegalStateException | WebApplicationException e) {
       throw e;
     } catch (PSAssemblyException e) {
-      if (templatePresent(name)) {
-        throw new IllegalArgumentException("template name already exists: " + name, e);
-      }
-      log.error("Failed to create template {}: {}", name, e.getMessage(), e);
-      throw new IllegalStateException("Failed to create template", e);
+      throw mapCreateAssemblyFailure(name, e);
     } catch (Exception e) {
       log.error(
           "Failed to create template {} ({}): {}",
@@ -522,6 +473,98 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
           e);
       throw new IllegalStateException("Failed to create template", e);
     }
+  }
+
+  /**
+   * Resolves the assembler for a new template: the trimmed request value when provided, otherwise
+   * {@link #DEFAULT_CREATE_ASSEMBLER}. Package-visible for unit tests of the extracted logic.
+   */
+  static String resolveCreateAssembler(String rawAssembler) {
+    String assembler =
+        StringUtils.isNotBlank(rawAssembler) ? rawAssembler.trim() : DEFAULT_CREATE_ASSEMBLER;
+    if (StringUtils.isBlank(assembler)) {
+      throw new IllegalArgumentException("assembler must not be blank when provided");
+    }
+    return assembler;
+  }
+
+  /**
+   * Resolves the label for a new template: the trimmed request value when provided, otherwise the
+   * validated template {@code name}. Package-visible for unit tests of the extracted logic.
+   */
+  static String resolveCreateLabel(String rawLabel, String name) {
+    return StringUtils.isNotBlank(rawLabel) ? rawLabel.trim() : name;
+  }
+
+  /** Applies the create-time field defaults and request values to a freshly created template. */
+  private void populateNewTemplate(
+      IPSAssemblyTemplate t,
+      TemplateDetail body,
+      String name,
+      String label,
+      String assembler,
+      AssemblyPropertyValues props)
+      throws PSAssemblyException {
+    t.setName(name);
+    t.setLabel(label);
+    if (body.getDescription() != null) {
+      t.setDescription(body.getDescription());
+    }
+    t.setAssembler(assembler);
+    t.setMimeType("text/html");
+    t.setOutputFormat(IPSAssemblyTemplate.OutputFormat.Snippet);
+    t.setTemplateType(IPSAssemblyTemplate.TemplateType.Shared);
+    applyAssemblyProperties(t, props, true);
+    if (body.getTemplateSource() != null) {
+      t.setTemplate(body.getTemplateSource());
+    } else {
+      t.setTemplate("");
+    }
+    if (body.getBindings() != null) {
+      t.setBindings(toBindings(body.getBindings()));
+    }
+    if (body.getSlots() != null) {
+      t.setSlots(toSlots(body.getSlots()));
+    }
+  }
+
+  /**
+   * Persists content-type associations for a just-saved template. On failure, rolls back any links
+   * already written and deletes the saved template so a failed association write never leaves an
+   * orphan that blocks a create retry, then rethrows the association failure.
+   */
+  private void saveAssociatedContentTypesOrRollback(
+      IPSAssemblyTemplate t, String name, List<NamedObjectRef> associatedContentTypes) {
+    if (associatedContentTypes == null || associatedContentTypes.isEmpty()) {
+      return;
+    }
+    try {
+      replaceAssociatedContentTypes(t.getGUID(), associatedContentTypes);
+    } catch (RuntimeException assocErr) {
+      rollbackAssociatedContentTypes(t.getGUID(), associatedContentTypes);
+      try {
+        asmSvc.deleteTemplate(t.getGUID());
+      } catch (Exception rollbackErr) {
+        log.error(
+            "Failed to roll back template {} after association save failure: {}",
+            name,
+            rollbackErr.getMessage(),
+            rollbackErr);
+      }
+      throw assocErr;
+    }
+  }
+
+  /**
+   * Maps a create-time {@link PSAssemblyException}: a name that became loadable during the failed
+   * save is a concurrent duplicate (400); anything else is a generic create failure.
+   */
+  private RuntimeException mapCreateAssemblyFailure(String name, PSAssemblyException e) {
+    if (templatePresent(name)) {
+      return new IllegalArgumentException("template name already exists: " + name, e);
+    }
+    log.error("Failed to create template {}: {}", name, e.getMessage(), e);
+    return new IllegalStateException("Failed to create template", e);
   }
 
   @Override
