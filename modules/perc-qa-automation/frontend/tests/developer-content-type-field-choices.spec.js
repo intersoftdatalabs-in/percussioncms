@@ -151,12 +151,6 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-choices"]')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(page.locator('[data-testid="developer-ct-ch-type"]')).toBeDisabled({
-    timeout: 15_000,
-  });
   try {
     await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
       timeout: 30_000,
@@ -170,7 +164,14 @@ async function openContentTypeDetail(page, namePattern) {
   if (await detailError.isVisible()) {
     throw new Error(`Content type detail error: ${(await detailError.innerText()).trim()}`);
   }
+  // Field choices live on the Field config tab (hidden until selected).
   await page.locator('[data-testid="developer-ct-tab-field-config"]').click();
+  await expect(page.locator('[data-testid="developer-ct-choices"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.locator('[data-testid="developer-ct-ch-type"]')).toBeDisabled({
+    timeout: 15_000,
+  });
   return detail;
 }
 
@@ -427,21 +428,26 @@ test.describe("Developer content type field choice catalog (CD-07 / #4046)", () 
       const afterNone = await saveControlProps("Clear choices failed", true);
       expect(afterNone.choices == null || choiceType(afterNone.choices) === "none").toBeTruthy();
     } finally {
-      const restore = await putControlPropertiesViaRest(
-        page,
-        typeName,
-        fieldName,
-        original.properties,
-        restoreChoices,
-      );
-      if (restore.status !== 200) {
-        throw new Error(
-          `restore PUT ${restore.status} ${String(restore.text).slice(0, 400)}`,
+      // Save releases the lock (#8000); re-acquire via REST for the restore
+      // PUT regardless of where the test exited, then release it.
+      const lockBase = `${BASE_URL}/Rhythmyx/services/contenttypes/${encodeURIComponent(typeName)}`;
+      await page.request.post(`${lockBase}/unlock`).catch(() => undefined);
+      await page.request.post(`${lockBase}/lock`).catch(() => undefined);
+      try {
+        const restore = await putControlPropertiesViaRest(
+          page,
+          typeName,
+          fieldName,
+          original.properties,
+          restoreChoices,
         );
-      }
-      if (await unlockBtn.isEnabled()) {
-        await unlockBtn.click();
-        await expect(status).toHaveAttribute("title", "Not locked", { timeout: 20_000 });
+        if (restore.status !== 200) {
+          throw new Error(
+            `restore PUT ${restore.status} ${String(restore.text).slice(0, 400)}`,
+          );
+        }
+      } finally {
+        await page.request.post(`${lockBase}/unlock`).catch(() => undefined);
       }
     }
 

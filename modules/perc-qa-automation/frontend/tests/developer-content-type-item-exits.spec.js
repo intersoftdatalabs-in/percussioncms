@@ -320,19 +320,20 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-item-exits"]')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(page.locator('[data-testid="developer-ct-ie-in-add-fqn"]')).toBeDisabled({
-    timeout: 15_000,
-  });
   await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
     timeout: 30_000,
   });
   await expect(page.locator('[data-testid="developer-ct-detail-loading"]')).toBeHidden({
     timeout: 15_000,
   });
+  // Item-level exits live on the Exits & Security tab (hidden until selected).
   await page.locator('[data-testid="developer-ct-tab-security"]').click();
+  await expect(page.locator('[data-testid="developer-ct-item-exits"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.locator('[data-testid="developer-ct-ie-in-add-fqn"]')).toBeDisabled({
+    timeout: 15_000,
+  });
   return detail;
 }
 
@@ -560,6 +561,9 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
     );
 
     const editAndExpectLocked = async () => {
+      if (/Locked by/i.test((await status.getAttribute("title")) || "")) {
+        return;
+      }
       await expect(lockBtn).toBeEnabled();
       await lockBtn.click();
       await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
@@ -670,6 +674,9 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
     const originalFqns = original.inputTranslations.map(exitExtension).filter(Boolean);
 
     const editAndExpectLocked = async () => {
+      if (/Locked by/i.test((await status.getAttribute("title")) || "")) {
+        return;
+      }
       await expect(lockBtn).toBeEnabled();
       await lockBtn.click();
       await expect(status).toHaveAttribute('title', /Locked by/i, { timeout: 20_000 });
@@ -727,6 +734,8 @@ test.describe("Developer content type item-level exits (CD-09 / #3895)", () => {
       const cleared = afterClear.inputTranslations[0] && afterClear.inputTranslations[0].applyWhen;
       expect(Array.isArray(cleared) ? cleared.length : 0, JSON.stringify(cleared)).toBe(0);
 
+      // Save releases the lock (#8000) — re-acquire before the restore PUT.
+      await editAndExpectLocked();
       const restore = await putItemExits(page, typeName, persistEnvelope(original));
       expect(restore.status, `restore PUT ${restore.status} ${restore.text}`).toBe(200);
       const restored = unwrapItemExits(JSON.parse(restore.text || "{}"));

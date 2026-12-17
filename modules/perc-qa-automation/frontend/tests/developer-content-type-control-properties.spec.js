@@ -131,12 +131,6 @@ async function openContentTypeDetail(page, namePattern) {
   await expect(page.locator('[data-testid="developer-ct-lock-toolbar"]')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.locator('[data-testid="developer-ct-control-props"]')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(page.locator('[data-testid="developer-ct-cp-add-name"]')).toBeDisabled({
-    timeout: 15_000,
-  });
   try {
     await expect(page.locator('[data-testid="developer-ct-lock-edit"]')).toBeEnabled({
       timeout: 30_000,
@@ -150,7 +144,14 @@ async function openContentTypeDetail(page, namePattern) {
   if (await detailError.isVisible()) {
     throw new Error(`Content type detail error: ${(await detailError.innerText()).trim()}`);
   }
+  // Control properties live on the Field config tab (hidden until selected).
   await page.locator('[data-testid="developer-ct-tab-field-config"]').click();
+  await expect(page.locator('[data-testid="developer-ct-control-props"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.locator('[data-testid="developer-ct-cp-add-name"]')).toBeDisabled({
+    timeout: 15_000,
+  });
   return detail;
 }
 
@@ -303,6 +304,9 @@ test.describe("Developer content type control property values (CD-07 / #3894)", 
     ).toBeVisible({ timeout: 20_000 });
 
     const editAndExpectLocked = async () => {
+      if (/Locked by/i.test((await status.getAttribute("title")) || "")) {
+        return;
+      }
       await expect(lockBtn).toBeEnabled();
       await lockBtn.click();
       await expect(status).toHaveAttribute("title", /Locked by/i, { timeout: 20_000 });
