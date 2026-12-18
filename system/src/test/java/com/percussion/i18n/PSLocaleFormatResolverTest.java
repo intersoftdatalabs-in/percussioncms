@@ -78,6 +78,24 @@ public class PSLocaleFormatResolverTest {
   }
 
   @Test
+  public void resolve_norwegianBokmalDefaults() {
+    PSLocaleFormat nb = PSLocaleFormatResolver.resolve("nb", PSLocaleFormatDefaults.shipped());
+    assertEquals("nb", nb.getLanguageString());
+    assertEquals(PSLocaleFormat.TEXT_DIR_LTR, nb.getTextDir());
+    assertEquals("dd.MM.yyyy", nb.getDatePattern());
+    assertEquals("HH:mm", nb.getTimePattern());
+    assertEquals(",", nb.getDecimalSep());
+    assertEquals("\u00A0", nb.getGroupingSep());
+    assertEquals("NOK", nb.getCurrencyCode());
+    assertEquals(PSLocaleFormat.FIRST_DAY_MONDAY, nb.getFirstDayOfWeek());
+    assertEquals(PSLocaleFormat.MEASUREMENT_METRIC, nb.getMeasurementSystem());
+    assertEquals("Europe/Oslo", nb.getDefaultTz());
+    assertEquals("latn", nb.getNumberingSystem());
+    assertEquals("gregory", nb.getCalendar());
+    assertEquals(List.of("nb", "en-us"), PSLocaleFormatResolver.lookupChain("nb"));
+  }
+
+  @Test
   public void resolve_exactRegionalOverridesBase() {
     Map<String, PSLocaleFormat> catalog = new HashMap<>();
     PSLocaleFormat es = new PSLocaleFormat("es");

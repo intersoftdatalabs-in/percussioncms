@@ -49,6 +49,7 @@
     <prop type="supportedlanguage">it-it</prop>
     <prop type="supportedlanguage">it-ch</prop>
     <prop type="supportedlanguage">ja-jp</prop>
+    <prop type="supportedlanguage">nb</prop>
     <prop type="supportedlanguage">nl</prop>
     <prop type="supportedlanguage">nl-nl</prop>
     <prop type="supportedlanguage">nl-be</prop>

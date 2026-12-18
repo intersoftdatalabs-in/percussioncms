@@ -82,6 +82,7 @@ export const SHIP_LOCALE_ENDONYMS: Readonly<Record<string, string>> = {
   "it-ch": "italiano (Svizzera)",
   "it-it": "italiano (Italia)",
   "ja-jp": "日本語 (日本)",
+  nb: "norsk bokmål",
   nl: "Nederlands",
   "nl-be": "Nederlands (België)",
   "nl-nl": "Nederlands (Nederland)",
@@ -128,6 +129,7 @@ const LANGUAGE_DEFAULT_REGION: Readonly<Record<string, string>> = {
   it: "IT",
   ja: "JP",
   lou: "US", // Louisiana Creole — product uses US flag for fr-us / lou
+  nb: "NO",
   nl: "NL",
   pl: "PL",
   pt: "PT",

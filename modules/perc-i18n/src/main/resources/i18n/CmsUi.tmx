@@ -64,12 +64,15 @@
     <prop type="supportedlanguage">fr-be</prop>
     <prop type="supportedlanguage">fr-us</prop>
     <prop type="supportedlanguage">lou</prop>
+    <prop type="supportedlanguage">he</prop>
+    <prop type="supportedlanguage">he-il</prop>
     <prop type="supportedlanguage">hi</prop>
     <prop type="supportedlanguage">hi-in</prop>
     <prop type="supportedlanguage">it</prop>
     <prop type="supportedlanguage">it-it</prop>
     <prop type="supportedlanguage">it-ch</prop>
     <prop type="supportedlanguage">ja-jp</prop>
+    <prop type="supportedlanguage">nb</prop>
     <prop type="supportedlanguage">nl</prop>
     <prop type="supportedlanguage">nl-nl</prop>
     <prop type="supportedlanguage">nl-be</prop>

@@ -631,6 +631,22 @@ public final class PSLocaleFormatDefaults {
     put(
         m,
         fmt(
+            "nb",
+            PSLocaleFormat.TEXT_DIR_LTR,
+            "dd.MM.yyyy",
+            "HH:mm",
+            ",",
+            // Non-breaking space: Norwegian thousands separator. A plain space is
+            // trimmed to null by PSLocaleFormat#setGroupingSep, so the resolved
+            // profile would fall back to the en-us comma.
+            "\u00A0",
+            "NOK",
+            PSLocaleFormat.FIRST_DAY_MONDAY,
+            PSLocaleFormat.MEASUREMENT_METRIC,
+            "Europe/Oslo"));
+    put(
+        m,
+        fmt(
             "pt",
             PSLocaleFormat.TEXT_DIR_LTR,
             "dd/MM/yyyy",

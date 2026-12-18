@@ -50,7 +50,10 @@ locales added by an upgrade ship usable-for-content **off** (only US English
 `en-us` is usable for content out of the box) so unused locales do not
 clutter the content editing UI. The added locales stay visible in this
 catalog — enable any of them per locale with **Set locale usable for
-content**. Upgrading from a version before 8.2 keeps previously enabled
+content**. Norwegian Bokmål (`nb`) ships as a visible base locale with its
+`Europe/Oslo` format profile (`NOK` currency, `dd.MM.yyyy` dates, 24-hour
+`HH:mm` times), so the Norwegian translations and login language option are
+available out of the box. Upgrading from a version before 8.2 keeps previously enabled
 locales usable for content automatically; when a previously configured
 locale has the same name as a newly added one, its existing property values
 stay with it and no duplicate locale is kept.
