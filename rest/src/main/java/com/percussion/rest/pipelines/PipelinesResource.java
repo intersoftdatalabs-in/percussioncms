@@ -2267,10 +2267,6 @@ public class PipelinesResource {
   }
 
   /**
-   * RFC 6266 {@code Content-Disposition}: ASCII {@code filename} fallback plus RFC 5987 {@code
-   * filename*} so non-ASCII names decode on Windows/browser clients.
-   */
-  /**
    * BIN-03 Content-Disposition for binary retrieve: only when the IR configured a disposition
    * type. {@code attachment} reuses the export RFC 6266 builder; {@code inline} mirrors it with
    * the inline token. Filename is sanitized to a header-safe basename.
@@ -2297,6 +2293,10 @@ public class PipelinesResource {
     return contentDispositionAttachment(filename);
   }
 
+  /**
+   * RFC 6266 {@code Content-Disposition}: ASCII {@code filename} fallback plus RFC 5987 {@code
+   * filename*} so non-ASCII names decode on Windows/browser clients.
+   */
   static String contentDispositionAttachment(String filename) {
     return "attachment; filename=\""
         + asciiFilenameFallback(filename)
