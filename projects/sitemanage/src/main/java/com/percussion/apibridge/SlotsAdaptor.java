@@ -53,6 +53,7 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -210,32 +211,16 @@ public class SlotsAdaptor implements ISlotsAdaptor {
     boolean slotTypeWrite = wantsSlotTypeWrite(body);
     boolean designWrite = finderWrite || assocWrite || slotTypeWrite;
     String lockPrefix = designLockPrefix(finderWrite, assocWrite, slotTypeWrite);
-    if (designWrite) {
-      requireAdmin();
-      requireSessionUserForDesignWrite();
-    } else {
-      requireSessionUserForWrite();
-    }
+    requireWriteAccess(designWrite);
     String session = currentSession();
     String user = currentUser();
     String trimmed = idOrName.trim();
     try {
-      if (designWrite) {
-        IPSTemplateSlot current = resolveSlot(trimmed, false);
-        if (current == null || current.getGUID() == null) {
-          return null;
-        }
-        requireHeldLock(current.getGUID(), lockPrefix);
-        if (finderWrite) {
-          applyFinderRelationshipUpdates(body);
-        }
+      if (!prepareDesignWrite(trimmed, body, finderWrite, designWrite, lockPrefix)) {
+        return null;
       }
-      IPSTemplateSlot slot = resolveSlot(trimmed, true);
+      IPSTemplateSlot slot = requireSlotForUpdate(trimmed, designWrite, lockPrefix);
       if (slot == null) {
-        if (designWrite) {
-          throw new WebApplicationException(
-              lockPrefix + "; design lock required or held by another user", 409);
-        }
         return null;
       }
       String previousName = StringUtils.defaultString(slot.getName());
@@ -244,33 +229,91 @@ public class SlotsAdaptor implements ISlotsAdaptor {
       // Design writes keep the held lock (clients unlock via POST .../unlock). Label-only
       // updates continue to acquire+release in one request. Rename is a properties write.
       designWs.saveSlots(Collections.singletonList(slot), !designWrite, session, user);
-      String reloadKey = trimmed;
-      String renamed = StringUtils.defaultString(slot.getName());
-      if (StringUtils.isNotBlank(renamed) && !renamed.equalsIgnoreCase(previousName)) {
-        reloadKey = renamed;
-      }
+      String reloadKey = reloadKeyAfterSave(trimmed, slot.getName(), previousName);
       IPSTemplateSlot reloaded = resolveSlot(reloadKey, false);
       return reloaded != null ? toDetail(reloaded) : toDetail(slot);
     } catch (IllegalArgumentException | IllegalStateException | WebApplicationException e) {
       throw e;
     } catch (PSErrorResultsException e) {
-      if (designWrite) {
-        throw new WebApplicationException(
-            lockPrefix + "; design lock required or held by another user", 409);
-      }
-      log.error("Failed to load slot for update {}: {}", idOrName, e.getMessage(), e);
-      throw new IllegalStateException("Failed to update slot", e);
+      throw mapUpdateLoadFailure(e, designWrite, lockPrefix, idOrName);
     } catch (PSErrorsException e) {
-      if (designWrite && isLockFailure(e)) {
-        throw new WebApplicationException(
-            lockPrefix + "; design lock required or held by another user", 409);
-      }
-      log.error("Failed to save slot {}: {}", idOrName, e.getMessage(), e);
-      throw new IllegalStateException("Failed to save slot", e);
+      throw mapUpdateSaveFailure(e, designWrite, lockPrefix, idOrName);
     } catch (Exception e) {
       log.error("Failed to update slot {}: {}", idOrName, e.getMessage(), e);
       throw new IllegalStateException("Failed to update slot", e);
     }
+  }
+
+  /** Design writes require Admin + session user; label-only writes require session user. */
+  void requireWriteAccess(boolean designWrite) {
+    if (designWrite) {
+      requireAdmin();
+      requireSessionUserForDesignWrite();
+    } else {
+      requireSessionUserForWrite();
+    }
+  }
+
+  /**
+   * Design-write precheck: the slot must exist and its lock be held by this user before finder /
+   * relationship validation runs. Returns {@code false} when the slot is missing (caller returns
+   * {@code null}); a no-op returning {@code true} for non-design writes.
+   */
+  boolean prepareDesignWrite(
+      String trimmed, SlotDetail body, boolean finderWrite, boolean designWrite, String lockPrefix)
+      throws PSErrorResultsException {
+    if (!designWrite) {
+      return true;
+    }
+    IPSTemplateSlot current = resolveSlot(trimmed, false);
+    if (current == null || current.getGUID() == null) {
+      return false;
+    }
+    requireHeldLock(current.getGUID(), lockPrefix);
+    if (finderWrite) {
+      applyFinderRelationshipUpdates(body);
+    }
+    return true;
+  }
+
+  /** EDIT-mode resolution for update; a missing slot is 409 for design writes, null otherwise. */
+  IPSTemplateSlot requireSlotForUpdate(String trimmed, boolean designWrite, String lockPrefix)
+      throws PSErrorResultsException {
+    IPSTemplateSlot slot = resolveSlot(trimmed, true);
+    if (slot == null && designWrite) {
+      throw new WebApplicationException(
+          lockPrefix + "; design lock required or held by another user", 409);
+    }
+    return slot;
+  }
+
+  /** Reload key after save: the new name when a rename happened, otherwise the original key. */
+  static String reloadKeyAfterSave(String trimmed, String savedName, String previousName) {
+    String renamed = StringUtils.defaultString(savedName);
+    if (StringUtils.isNotBlank(renamed) && !renamed.equalsIgnoreCase(previousName)) {
+      return renamed;
+    }
+    return trimmed;
+  }
+
+  static RuntimeException mapUpdateLoadFailure(
+      PSErrorResultsException e, boolean designWrite, String lockPrefix, String idOrName) {
+    if (designWrite) {
+      return new WebApplicationException(
+          lockPrefix + "; design lock required or held by another user", 409);
+    }
+    log.error("Failed to load slot for update {}: {}", idOrName, e.getMessage(), e);
+    return new IllegalStateException("Failed to update slot", e);
+  }
+
+  static RuntimeException mapUpdateSaveFailure(
+      PSErrorsException e, boolean designWrite, String lockPrefix, String idOrName) {
+    if (designWrite && isLockFailure(e)) {
+      return new WebApplicationException(
+          lockPrefix + "; design lock required or held by another user", 409);
+    }
+    log.error("Failed to save slot {}: {}", idOrName, e.getMessage(), e);
+    return new IllegalStateException("Failed to save slot", e);
   }
 
   @Override
@@ -344,35 +387,16 @@ public class SlotsAdaptor implements ISlotsAdaptor {
   @Override
   public SlotDetail createSlot(URI baseUri, SlotDetail body) {
     requireAdmin();
-    if (body == null || StringUtils.isBlank(body.getName())) {
-      throw new IllegalArgumentException("name is required");
-    }
-    String name = body.getName().trim();
-    if (containsWhitespace(name)) {
-      throw new IllegalArgumentException("name cannot contain whitespace");
-    }
-    if (name.contains("*")) {
-      throw new IllegalArgumentException("name must not contain wildcards");
-    }
+    String name = validatedCreateName(body);
     SlotType slotType = parseSlotType(body.getSlotType());
     requireSessionUserForDesignWrite();
     String session = currentSession();
     String user = currentUser();
     assertNameUnique(name);
     try {
-      List<IPSTemplateSlot> created = designWs.createSlots(List.of(name), session, user);
-      if (created == null || created.isEmpty() || created.get(0) == null) {
-        throw new IllegalStateException("Design WS createSlots returned empty");
-      }
-      IPSTemplateSlot slot = created.get(0);
-      String label = StringUtils.isNotBlank(body.getLabel()) ? body.getLabel().trim() : name;
-      slot.setLabel(label);
-      if (body.getDescription() != null) {
-        slot.setDescription(body.getDescription());
-      }
-      if (slotType != null) {
-        slot.setSlottype(slotType);
-      }
+      IPSTemplateSlot slot =
+          requireCreatedSlot(designWs.createSlots(List.of(name), session, user));
+      applyCreateSlotFields(slot, body, name, slotType);
       designWs.saveSlots(Collections.singletonList(slot), true, session, user);
       IPSTemplateSlot reloaded = resolveSlot(name, false);
       return reloaded != null ? toDetail(reloaded) : toDetail(slot);
@@ -383,12 +407,52 @@ public class SlotsAdaptor implements ISlotsAdaptor {
     } catch (PSErrorsException e) {
       throw mapCreatePersistFailure(name, e, "Failed to save new slot");
     } catch (Exception e) {
-      if (isAlreadyExistsFailure(e)) {
-        throw new WebApplicationException("Slot already exists: " + name, 409);
-      }
-      log.error("Failed to create slot {}: {}", name, e.getMessage(), e);
-      throw new IllegalStateException("Failed to create slot", e);
+      throw mapCreateGenericFailure(name, e);
     }
+  }
+
+  /** Create-name validation: required, no whitespace, no wildcards. Returns the trimmed name. */
+  static String validatedCreateName(SlotDetail body) {
+    if (body == null || StringUtils.isBlank(body.getName())) {
+      throw new IllegalArgumentException("name is required");
+    }
+    String name = body.getName().trim();
+    if (containsWhitespace(name)) {
+      throw new IllegalArgumentException("name cannot contain whitespace");
+    }
+    if (name.contains("*")) {
+      throw new IllegalArgumentException("name must not contain wildcards");
+    }
+    return name;
+  }
+
+  /** First slot returned by {@code createSlots}; an empty result is a design-WS failure. */
+  static IPSTemplateSlot requireCreatedSlot(List<IPSTemplateSlot> created) {
+    if (created == null || created.isEmpty() || created.get(0) == null) {
+      throw new IllegalStateException("Design WS createSlots returned empty");
+    }
+    return created.get(0);
+  }
+
+  /** Label (falling back to name), description, and slot type for a freshly created slot. */
+  static void applyCreateSlotFields(
+      IPSTemplateSlot slot, SlotDetail body, String name, SlotType slotType) {
+    String label = StringUtils.isNotBlank(body.getLabel()) ? body.getLabel().trim() : name;
+    slot.setLabel(label);
+    if (body.getDescription() != null) {
+      slot.setDescription(body.getDescription());
+    }
+    if (slotType != null) {
+      slot.setSlottype(slotType);
+    }
+  }
+
+  static RuntimeException mapCreateGenericFailure(String name, Exception e) {
+    if (isAlreadyExistsFailure(e)) {
+      return new WebApplicationException("Slot already exists: " + name, 409);
+    }
+    log.error("Failed to create slot {}: {}", name, e.getMessage(), e);
+    return new IllegalStateException("Failed to create slot", e);
   }
 
   @Override
@@ -686,15 +750,10 @@ public class SlotsAdaptor implements ISlotsAdaptor {
       throws PSErrorResultsException {
     String session = currentSession();
     String user = currentUser();
-    if (StringUtils.isNumeric(idOrName) || idOrName.matches("\\d+-\\d+(-\\d+)?")) {
+    if (isGuidLikeSlotId(idOrName)) {
       IPSGuid g = parseSlotGuid(idOrName);
       if (g != null) {
-        List<IPSTemplateSlot> loaded =
-            designWs.loadSlots(Collections.singletonList(g), forEdit, false, session, user);
-        if (loaded != null && !loaded.isEmpty()) {
-          return loaded.get(0);
-        }
-        return null;
+        return loadFirstSlot(g, forEdit, session, user);
       }
     }
     // Name lookup via findSlots then load
@@ -702,27 +761,50 @@ public class SlotsAdaptor implements ISlotsAdaptor {
     if (found == null || found.isEmpty()) {
       return null;
     }
+    return resolveSlotByName(found, idOrName, forEdit, session, user);
+  }
+
+  /** GUID-shaped slot ids (numeric or {@code type-uuid[-sub]}) take the load-by-GUID path. */
+  static boolean isGuidLikeSlotId(String idOrName) {
+    return StringUtils.isNumeric(idOrName) || idOrName.matches("\\d+-\\d+(-\\d+)?");
+  }
+
+  /** First slot loaded for a GUID, or {@code null} when the load returns nothing. */
+  IPSTemplateSlot loadFirstSlot(IPSGuid guid, boolean forEdit, String session, String user)
+      throws PSErrorResultsException {
+    List<IPSTemplateSlot> loaded =
+        designWs.loadSlots(Collections.singletonList(guid), forEdit, false, session, user);
+    return loaded != null && !loaded.isEmpty() ? loaded.get(0) : null;
+  }
+
+  /**
+   * Name lookup: first summary whose name or label matches (case-insensitive) wins; a matching
+   * summary whose load comes back empty does not stop the scan. Falls back to the single-result
+   * load when no summary matched.
+   */
+  IPSTemplateSlot resolveSlotByName(
+      List<IPSCatalogSummary> found, String idOrName, boolean forEdit, String session, String user)
+      throws PSErrorResultsException {
     for (IPSCatalogSummary sum : found) {
       if (sum == null || sum.getGUID() == null) {
         continue;
       }
       if (idOrName.equalsIgnoreCase(sum.getName()) || idOrName.equalsIgnoreCase(sum.getLabel())) {
-        List<IPSTemplateSlot> loaded =
-            designWs.loadSlots(
-                Collections.singletonList(sum.getGUID()), forEdit, false, session, user);
-        if (loaded != null && !loaded.isEmpty()) {
-          return loaded.get(0);
+        IPSTemplateSlot loaded = loadFirstSlot(sum.getGUID(), forEdit, session, user);
+        if (loaded != null) {
+          return loaded;
         }
       }
     }
-    // Fallback: first match if single result
+    return loadSingleFallbackSlot(found, forEdit, session, user);
+  }
+
+  /** Fallback: load the sole {@code findSlots} result when it has a GUID, else {@code null}. */
+  IPSTemplateSlot loadSingleFallbackSlot(
+      List<IPSCatalogSummary> found, boolean forEdit, String session, String user)
+      throws PSErrorResultsException {
     if (found.size() == 1 && found.get(0) != null && found.get(0).getGUID() != null) {
-      List<IPSTemplateSlot> loaded =
-          designWs.loadSlots(
-              Collections.singletonList(found.get(0).getGUID()), forEdit, false, session, user);
-      if (loaded != null && !loaded.isEmpty()) {
-        return loaded.get(0);
-      }
+      return loadFirstSlot(found.get(0).getGUID(), forEdit, session, user);
     }
     return null;
   }
@@ -762,13 +844,7 @@ public class SlotsAdaptor implements ISlotsAdaptor {
 
   private SlotDetail toDetail(IPSTemplateSlot slot) {
     SlotDetail d = new SlotDetail();
-    try {
-      if (slot.getGUID() != null) {
-        d.setGuid(ApiUtils.convertGuid(slot.getGUID()));
-      }
-    } catch (Exception e) {
-      log.warn("Could not convert slot GUID for {}: {}", slot.getName(), e.getMessage(), e);
-    }
+    applySlotGuid(d, slot);
     d.setName(slot.getName());
     d.setLabel(labelOrName(slot));
     d.setDescription(slot.getDescription());
@@ -778,6 +854,26 @@ public class SlotsAdaptor implements ISlotsAdaptor {
     d.setSystemSlot(slot.isSystemSlot());
     d.setFinderName(slot.getFinderName());
     d.setRelationshipName(slot.getRelationshipName());
+    applyFinderArgumentsAndDefinitionMaps(d, slot);
+    List<SlotAssociationSummary> associations = toAssociationSummaries(slot);
+    d.setAssociations(associations.isEmpty() ? null : associations);
+    d.setDesignGaps(SLOT_DESIGN_GAPS.isEmpty() ? null : new ArrayList<>(SLOT_DESIGN_GAPS));
+    return d;
+  }
+
+  /** GUID conversion is best-effort: a failure logs a warning and leaves the GUID unset. */
+  static void applySlotGuid(SlotDetail d, IPSTemplateSlot slot) {
+    try {
+      if (slot.getGUID() != null) {
+        d.setGuid(ApiUtils.convertGuid(slot.getGUID()));
+      }
+    } catch (Exception e) {
+      log.warn("Could not convert slot GUID for {}: {}", slot.getName(), e.getMessage(), e);
+    }
+  }
+
+  /** Finder arguments (null when absent/empty) plus definition layout/styles copies. */
+  static void applyFinderArgumentsAndDefinitionMaps(SlotDetail d, IPSTemplateSlot slot) {
     Map<String, String> args = slot.getFinderArguments();
     if (args != null && !args.isEmpty()) {
       d.setFinderArguments(new HashMap<>(args));
@@ -794,36 +890,52 @@ public class SlotsAdaptor implements ISlotsAdaptor {
     if (styles != null && !styles.isEmpty()) {
       d.setSlotStyles(new HashMap<>(styles));
     }
+  }
 
+  /**
+   * Association summaries for a slot. Catalogs are only consulted when {@code
+   * getSlotAssociations()} is non-null (an empty collection still consults them, as before); null
+   * pairs are skipped.
+   */
+  List<SlotAssociationSummary> toAssociationSummaries(IPSTemplateSlot slot) {
     List<SlotAssociationSummary> associations = new ArrayList<>();
-    if (slot.getSlotAssociations() != null) {
-      Map<Integer, IPSCatalogSummary> contentTypes = contentTypeSummariesByUuid();
-      Map<Integer, IPSCatalogSummary> templates = templateSummariesByUuid();
-      for (PSPair<IPSGuid, IPSGuid> pair : slot.getSlotAssociations()) {
-        if (pair == null) continue;
-        SlotAssociationSummary a = new SlotAssociationSummary();
-        try {
-          if (pair.getFirst() != null) {
-            a.setContentTypeGuid(ApiUtils.convertGuid(pair.getFirst()));
-            applyCatalogNames(a, pair.getFirst(), contentTypes, true);
-          }
-          if (pair.getSecond() != null) {
-            a.setTemplateGuid(ApiUtils.convertGuid(pair.getSecond()));
-            applyCatalogNames(a, pair.getSecond(), templates, false);
-          }
-        } catch (Exception e) {
-          log.warn(
-              "Could not convert association GUID for slot {}: {}",
-              slot.getName(),
-              e.getMessage(),
-              e);
-        }
-        associations.add(a);
-      }
+    Collection<PSPair<IPSGuid, IPSGuid>> pairs = slot.getSlotAssociations();
+    if (pairs == null) {
+      return associations;
     }
-    d.setAssociations(associations.isEmpty() ? null : associations);
-    d.setDesignGaps(SLOT_DESIGN_GAPS.isEmpty() ? null : new ArrayList<>(SLOT_DESIGN_GAPS));
-    return d;
+    Map<Integer, IPSCatalogSummary> contentTypes = contentTypeSummariesByUuid();
+    Map<Integer, IPSCatalogSummary> templates = templateSummariesByUuid();
+    for (PSPair<IPSGuid, IPSGuid> pair : pairs) {
+      if (pair == null) continue;
+      associations.add(toAssociationSummary(slot, pair, contentTypes, templates));
+    }
+    return associations;
+  }
+
+  /** One association pair to its summary; GUID conversion failures leave fields unset. */
+  static SlotAssociationSummary toAssociationSummary(
+      IPSTemplateSlot slot,
+      PSPair<IPSGuid, IPSGuid> pair,
+      Map<Integer, IPSCatalogSummary> contentTypes,
+      Map<Integer, IPSCatalogSummary> templates) {
+    SlotAssociationSummary a = new SlotAssociationSummary();
+    try {
+      if (pair.getFirst() != null) {
+        a.setContentTypeGuid(ApiUtils.convertGuid(pair.getFirst()));
+        applyCatalogNames(a, pair.getFirst(), contentTypes, true);
+      }
+      if (pair.getSecond() != null) {
+        a.setTemplateGuid(ApiUtils.convertGuid(pair.getSecond()));
+        applyCatalogNames(a, pair.getSecond(), templates, false);
+      }
+    } catch (Exception e) {
+      log.warn(
+          "Could not convert association GUID for slot {}: {}",
+          slot.getName(),
+          e.getMessage(),
+          e);
+    }
+    return a;
   }
 
   private static void applyCatalogNames(
