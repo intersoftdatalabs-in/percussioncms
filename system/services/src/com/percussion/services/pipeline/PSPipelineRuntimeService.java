@@ -375,7 +375,9 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
         PSPipelineBinaryPath.requireSafeSqlIdentifier(binary.getSqlKeyParam(), "key param", false);
     Object keyValue = req != null && req.getParams() != null ? req.getParams().get(keyParam) : null;
     if (keyValue == null) {
-      throw new PSPipelineIrException("Binary SQL key parameter not found: " + keyParam);
+      // Avoid "not found" phrasing: the adaptor maps not-found messages to a generic
+      // 404, but a missing required key parameter is a 400 naming the parameter (agy #8406).
+      throw new PSPipelineIrException("Binary SQL key parameter is required: " + keyParam);
     }
     String sql = "SELECT " + blobColumn + " FROM " + table + " WHERE " + keyColumn + " = ?";
     PSPipelineSqlPlan plan =

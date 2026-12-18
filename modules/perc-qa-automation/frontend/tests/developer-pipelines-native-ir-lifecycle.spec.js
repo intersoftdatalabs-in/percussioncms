@@ -171,8 +171,10 @@ test.describe("Developer Pipelines Native IR lifecycle (#8406)", () => {
             headers: { Accept: "application/json" },
           });
           if (!r.ok) return false;
-          const d = await r.json();
-          return d.active === true;
+          const body = await r.json();
+          // Jackson WRAP_ROOT_VALUE nests the detail (peer security spec pattern).
+          const detail = body.ApplicationDetail ?? body.applicationDetail ?? body;
+          return detail.active === true && detail.enabled === true;
         },
         appName,
         { timeout: 60_000, polling: 2_000 },

@@ -5966,15 +5966,17 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       rollbackPartialImport(name, tok);
       throw mapImportSaveFailure(e, name);
     } catch (Exception e) {
-      rollbackPartialImport(name, tok);
       // A requestRoot collision wrapped in PSServerException is a conflict, not a 500
-      // (peer updateApplicationMetadata cause-walk, agy non-blocking #8406).
+      // (peer updateApplicationMetadata cause-walk, agy non-blocking #8406). Check before
+      // rollback: a wrapped PSNonUnique means a competing app owns the name/root, and
+      // deleting here could remove that winner's application (agy non-blocking #8406).
       for (Throwable cur = e; cur != null; cur = cur.getCause()) {
         if (cur instanceof PSNonUniqueException) {
           throw new WebApplicationException(
               "Application already exists: " + name, Response.Status.CONFLICT);
         }
       }
+      rollbackPartialImport(name, tok);
       log.error("Failed to import Native IR pipeline application {}", name, e);
       throw new IllegalStateException("Failed to import Native IR pipeline application", e);
     }
