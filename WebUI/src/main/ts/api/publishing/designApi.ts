@@ -274,19 +274,29 @@ export async function listEditionPublishServers(
  * name when none declare one. Free text stays allowed in the editor, so a
  * name the catalog filters out can still be entered.
  */
-async function extensionNamesForInterface(interfaceToken: string): Promise<string[]> {
-  const extensions = await listExtensions();
-  const names = (rows: typeof extensions) =>
-    rows
-      .map((ext) => ext.extensionName?.trim() ?? "")
-      .filter((name) => name.length > 0);
+function namesForInterface(
+  extensions: Awaited<ReturnType<typeof listExtensions>>,
+  interfaceToken: string,
+): string[] {
+  const names = extensions
+    .map((ext) => ext.extensionName?.trim() ?? "")
+    .filter((name) => name.length > 0);
   const matched = extensions.filter((ext) =>
     normalizeSupportedInterfaces(ext.supportedInterfaces).some((iface) =>
       iface.includes(interfaceToken),
     ),
   );
-  const picked = matched.length > 0 ? matched : extensions;
-  return [...new Set(names(picked))];
+  const picked =
+    matched.length > 0
+      ? matched
+          .map((ext) => ext.extensionName?.trim() ?? "")
+          .filter((name) => name.length > 0)
+      : names;
+  return [...new Set(picked)];
+}
+
+async function extensionNamesForInterface(interfaceToken: string): Promise<string[]> {
+  return namesForInterface(await listExtensions(), interfaceToken);
 }
 
 export async function listEditionTaskExtensionNames(): Promise<string[]> {
@@ -310,6 +320,21 @@ export async function listContentListGeneratorExtensionNames(): Promise<string[]
  */
 export async function listContentListExpanderExtensionNames(): Promise<string[]> {
   return extensionNamesForInterface("IPSTemplateExpander");
+}
+
+/**
+ * Both content-list picker catalogs from one extension fetch (the editor opens
+ * both pickers together). Same filtering and fallback as the single loaders.
+ */
+export async function listContentListPickerExtensionNames(): Promise<{
+  generators: string[];
+  expanders: string[];
+}> {
+  const extensions = await listExtensions();
+  return {
+    generators: namesForInterface(extensions, "IPSContentListGenerator"),
+    expanders: namesForInterface(extensions, "IPSTemplateExpander"),
+  };
 }
 
 function unwrapEdition(data: unknown): EditionSummary {

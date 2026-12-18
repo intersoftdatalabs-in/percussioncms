@@ -25,16 +25,10 @@ vi.mock("@/api/publishing/designApi", () => ({
   createContentList: (...args: unknown[]) => createContentList(...args),
   updateContentList: (...args: unknown[]) => updateContentList(...args),
   deleteContentList: vi.fn(),
-  listContentListGeneratorExtensionNames: vi
-    .fn()
-    .mockResolvedValue([
-      "Java/global/percussion/system/sys_SearchGenerator",
-    ]),
-  listContentListExpanderExtensionNames: vi
-    .fn()
-    .mockResolvedValue([
-      "Java/global/percussion/system/sys_SiteTemplateExpander",
-    ]),
+  listContentListPickerExtensionNames: vi.fn().mockResolvedValue({
+    generators: ["Java/global/percussion/system/sys_SearchGenerator"],
+    expanders: ["Java/global/percussion/system/sys_SiteTemplateExpander"],
+  }),
 }));
 
 vi.mock("@/api/developer/itemFiltersApi", () => ({

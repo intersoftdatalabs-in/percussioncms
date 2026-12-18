@@ -34,8 +34,7 @@ vi.mock("@/api/publishing/designApi", () => ({
   createContentList: (...args: unknown[]) => createContentList(...args),
   updateContentList: (...args: unknown[]) => updateContentList(...args),
   deleteContentList: vi.fn(),
-  listContentListGeneratorExtensionNames: vi.fn().mockResolvedValue([]),
-  listContentListExpanderExtensionNames: vi.fn().mockResolvedValue([]),
+  listContentListPickerExtensionNames: vi.fn().mockResolvedValue({ generators: [], expanders: [] }),
 }));
 
 vi.mock("@/api/developer/itemFiltersApi", () => ({

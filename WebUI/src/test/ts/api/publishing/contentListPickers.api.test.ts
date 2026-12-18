@@ -21,6 +21,7 @@ import {
   getContentList,
   listContentListExpanderExtensionNames,
   listContentListGeneratorExtensionNames,
+  listContentListPickerExtensionNames,
   listContentLists,
   unwrapContentList,
 } from "@/api/publishing/designApi";
@@ -81,6 +82,13 @@ describe("content list pickers and params designApi (#8400)", () => {
     await expect(listContentListExpanderExtensionNames()).resolves.toEqual([
       "Java/global/percussion/system/sys_SiteTemplateExpander",
     ]);
+  });
+
+  it("loads both picker catalogs together", async () => {
+    await expect(listContentListPickerExtensionNames()).resolves.toEqual({
+      generators: ["Java/global/percussion/system/sys_SearchGenerator"],
+      expanders: ["Java/global/percussion/system/sys_SiteTemplateExpander"],
+    });
   });
 
   it("posts param maps in the JAXB entry form on create", async () => {

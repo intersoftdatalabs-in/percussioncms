@@ -20,8 +20,7 @@ import { listItemFilters } from "../../api/developer/itemFiltersApi";
 import {
   createContentList,
   deleteContentList,
-  listContentListExpanderExtensionNames,
-  listContentListGeneratorExtensionNames,
+  listContentListPickerExtensionNames,
   updateContentList,
   type ContentListSummary,
 } from "../../api/publishing/designApi";
@@ -225,13 +224,10 @@ export function ContentListEditor({
     let cancelled = false;
     void (async () => {
       try {
-        const [generators, expanders] = await Promise.all([
-          listContentListGeneratorExtensionNames(),
-          listContentListExpanderExtensionNames(),
-        ]);
+        const pickers = await listContentListPickerExtensionNames();
         if (!cancelled) {
-          setGeneratorNames(generators);
-          setExpanderNames(expanders);
+          setGeneratorNames(pickers.generators);
+          setExpanderNames(pickers.expanders);
         }
       } catch {
         if (!cancelled) {
@@ -278,6 +274,7 @@ export function ContentListEditor({
               data-testid={`${testIdPrefix}-key-${index}`}
               value={row.key}
               onChange={(e) => updateParamRow(setter, index, "key", e.target.value)}
+              onKeyDown={handleKeyDown}
             />
             <label htmlFor={`${testIdPrefix}-value-${index}`}>
               {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.PARAM_VALUE)}
@@ -289,6 +286,7 @@ export function ContentListEditor({
               onChange={(e) =>
                 updateParamRow(setter, index, "value", e.target.value)
               }
+              onKeyDown={handleKeyDown}
             />
             <button
               type="button"

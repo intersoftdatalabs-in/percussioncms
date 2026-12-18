@@ -35,6 +35,9 @@ vi.mock("@/api/publishing/designApi", () => ({
   reorderEditionTask: vi.fn(),
   listEditionPublishServers: vi.fn().mockResolvedValue([]),
   listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
+  listContentListGeneratorExtensionNames: vi
+    .fn()
+    .mockResolvedValue(["Java/global/percussion/system/sys_SearchGenerator"]),
   listEditionsBySite: vi.fn().mockResolvedValue([]),
   createEdition: vi.fn(),
   updateEdition: vi.fn(),
@@ -118,6 +121,14 @@ describe("DesignSection content list generator", () => {
     );
     expect(screen.getByTestId("contentlist-generator-input")).toHaveValue(
       "sys_Search",
+    );
+    // Registered generator suggestions reach the panel datalist (#8400).
+    await waitFor(() =>
+      expect(
+        document.querySelector(
+          '#contentlist-generator-suggestions option[value="Java/global/percussion/system/sys_SearchGenerator"]',
+        ),
+      ).not.toBeNull(),
     );
     expect(screen.queryByText("/Rhythmyx/contentlist")).not.toBeInTheDocument();
   }

@@ -2535,22 +2535,21 @@ public class PSPublishingDesignRestService {
       }
     }
     // Expander mirrors the generator: omitted leaves it stored, blank clears it, overlong or a
-    // non-blank value on a legacy list is a 400 that writes nothing. On create a freshly built
-    // list reads legacy until its generator is written, so the legacy check is update-only
-    // (same as the generator rule above).
+    // non-blank value on a legacy list is a 400 that writes nothing. The length bound applies on
+    // create too (like description); only the legacy check is update-only, because on create a
+    // freshly built list reads legacy until its generator is written (same as the generator).
+    String trimmedExpander = body.getExpander() == null ? null : body.getExpander().trim();
+    if (trimmedExpander != null
+        && trimmedExpander.length() > MAX_CONTENT_LIST_EXPANDER_LENGTH) {
+      throw badRequest(CONTENT_LIST_EXPANDER_TOO_LONG);
+    }
     String nextExpander = null;
-    boolean applyExpander = !isCreate && body.getExpander() != null;
+    boolean applyExpander = !isCreate && trimmedExpander != null;
     if (applyExpander) {
-      nextExpander = body.getExpander().trim();
-      if (nextExpander.length() > MAX_CONTENT_LIST_EXPANDER_LENGTH) {
-        throw badRequest(CONTENT_LIST_EXPANDER_TOO_LONG);
-      }
-      if (!nextExpander.isEmpty() && cl.isLegacy()) {
+      if (!trimmedExpander.isEmpty() && cl.isLegacy()) {
         throw badRequest(CONTENT_LIST_EXPANDER_LEGACY);
       }
-      if (nextExpander.isEmpty()) {
-        nextExpander = null;
-      }
+      nextExpander = trimmedExpander.isEmpty() ? null : trimmedExpander;
     }
     // Parameter maps: omitted (null) leaves the stored map, a sent map replaces it (empty
     // clears). Blank names are a 400; blank values are dropped. Non-empty maps on a legacy list
@@ -2590,8 +2589,8 @@ public class PSPublishingDesignRestService {
     }
     if (applyExpander) {
       cl.setExpander(nextExpander);
-    } else if (isCreate && body.getExpander() != null && !body.getExpander().isBlank()) {
-      cl.setExpander(body.getExpander().trim());
+    } else if (isCreate && trimmedExpander != null && !trimmedExpander.isEmpty()) {
+      cl.setExpander(trimmedExpander);
     }
     if (nextGeneratorParams != null) {
       cl.setGeneratorParams(new LinkedHashMap<>(nextGeneratorParams));

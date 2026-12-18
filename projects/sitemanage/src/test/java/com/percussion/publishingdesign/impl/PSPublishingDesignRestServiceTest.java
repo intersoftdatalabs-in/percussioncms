@@ -1200,6 +1200,42 @@ class PSPublishingDesignRestServiceTest {
   }
 
   @Test
+  void createContentList_expanderTooLong_400_neverSaves() throws Exception {
+    IPSContentList created = mock(IPSContentList.class);
+    when(publisherService.createContentList("NightCl")).thenReturn(created);
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setName("NightCl");
+    body.setExpander(
+        "e".repeat(PSPublishingDesignRestService.MAX_CONTENT_LIST_EXPANDER_LENGTH + 1));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.createContentList(body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(PSPublishingDesignRestService.CONTENT_LIST_EXPANDER_TOO_LONG, ex.getMessage());
+    verify(created, never()).setExpander(any());
+    verify(publisherService, never()).saveContentList(any());
+  }
+
+  @Test
+  void createContentList_blankParamName_400_neverSaves() throws Exception {
+    IPSContentList created = mock(IPSContentList.class);
+    when(publisherService.createContentList("NightCl")).thenReturn(created);
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setName("NightCl");
+    body.setExpanderParams(Map.of(" ", "value"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.createContentList(body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(
+        PSPublishingDesignRestService.CONTENT_LIST_EXPANDER_PARAM_NAME_REQUIRED, ex.getMessage());
+    verify(created, never()).setExpanderParams(any());
+    verify(publisherService, never()).saveContentList(any());
+  }
+
+  @Test
   void updateContentList_duplicateNameWithGenerator_409_doesNotChangeGenerator() throws Exception {
     when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
     IPSContentList loaded = mock(IPSContentList.class);
