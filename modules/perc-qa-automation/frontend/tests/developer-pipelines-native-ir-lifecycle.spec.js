@@ -171,8 +171,8 @@ test.describe("Developer Pipelines Native IR lifecycle (#8406)", () => {
             headers: { Accept: "application/json" },
           });
           if (!r.ok) return false;
-          const t = await r.text();
-          return t.includes('"active":true');
+          const d = await r.json();
+          return d.active === true;
         },
         appName,
         { timeout: 60_000, polling: 2_000 },
