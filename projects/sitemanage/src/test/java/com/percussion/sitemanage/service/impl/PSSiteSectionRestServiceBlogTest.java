@@ -18,13 +18,16 @@ package com.percussion.sitemanage.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.share.validation.PSValidationErrorsBuilder;
 import com.percussion.sitemanage.data.PSSiteBlogProperties;
+import jakarta.ws.rs.WebApplicationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
@@ -75,5 +78,25 @@ class PSSiteSectionRestServiceBlogTest {
     when(siteSectionService.updateBlog(any(PSSiteBlogProperties.class)))
         .thenThrow(new PSDataServiceException("template lookup failed"));
     assertThrows(PSDataServiceException.class, () -> rest.updateBlog(new PSSiteBlogProperties()));
+  }
+
+  @Test
+  void updateBlogNullBodyReturnsBadRequest() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> rest.updateBlog(null));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertTrue(String.valueOf(ex.getMessage()).contains("blog properties are required"));
+    verifyNoInteractions(siteSectionService);
+  }
+
+  @Test
+  void updateBlogMapsIllegalArgumentToBadRequest() throws Exception {
+    when(siteSectionService.updateBlog(any(PSSiteBlogProperties.class)))
+        .thenThrow(new IllegalArgumentException("req may not be null"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> rest.updateBlog(new PSSiteBlogProperties()));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertTrue(String.valueOf(ex.getMessage()).contains("req may not be null"));
   }
 }

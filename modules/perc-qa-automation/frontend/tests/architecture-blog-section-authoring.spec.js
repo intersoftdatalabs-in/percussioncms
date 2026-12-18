@@ -358,6 +358,34 @@ test.describe("Architecture blog section authoring (#8396)", () => {
       )
       .toContain(description);
 
+    // 4b. Reopening the dialog reseeds the form from the reloaded blog,
+    // including description (seedKey covers description, #8448).
+    const refreshedItem = page.getByRole("treeitem", {
+      name: new RegExp(editedTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"),
+    });
+    await expect(refreshedItem).toBeVisible({ timeout: 30_000 });
+    await refreshedItem.click();
+    await expect(
+      page.getByTestId("architecture-action-properties"),
+    ).toBeEnabled({ timeout: 15_000 });
+    await page.getByTestId("architecture-action-properties").click();
+    await expect(propsDialog).toBeVisible({ timeout: 15_000 });
+    await expect
+      .poll(
+        async () =>
+          page
+            .getByTestId("architecture-blog-properties-description")
+            .inputValue()
+            .catch(() => ""),
+        {
+          timeout: 15_000,
+          message: "blog properties description did not reseed on reopen",
+        },
+      )
+      .toBe(description);
+    await page.getByTestId("architecture-blog-properties-cancel").click();
+    await expect(propsDialog).toHaveCount(0, { timeout: 15_000 });
+
     // 5. List posts and quick-create a post with the bound blog post template.
     const editedItem = page.getByRole("treeitem", {
       name: new RegExp(editedTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"),

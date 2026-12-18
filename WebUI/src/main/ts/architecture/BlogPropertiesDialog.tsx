@@ -116,7 +116,7 @@ export function BlogPropertiesDialog({
   useDialogEscape(open, busy, onCancel);
 
   const seedKey = open
-    ? `${initial?.id ?? ""}|${initial?.title ?? ""}|${initial?.blogPostTemplateId ?? ""}`
+    ? `${initial?.id ?? ""}|${initial?.title ?? ""}|${initial?.description ?? ""}|${initial?.blogPostTemplateId ?? ""}`
     : "";
   useEffect(() => {
     if (!open) return;
