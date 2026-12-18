@@ -97,18 +97,6 @@ public class PSLocaleSpecificLuceneAnalyzer implements IPSLuceneAnalyzer {
   }
 
   /**
-   * Should create an instance of class that implements org.apache.lucene.analysis.Analyzer and
-   * return based on the supplied locale.
-   *
-   * @param language The language string in the form of two letter language code hyphen two letter
-   *     country code. For example en-us. The intended caller of this method is {@link
-   *     PSLuceneAnalyzerFactory}
-   * @return An object of the class that implements org.apache.lucene.analysis.Analyzer. May be
-   *     <code>null</code>.
-   * @throws PSExtensionProcessingException if an exception occurs which prevents the proper
-   *     handling of this request.
-   */
-  /**
    * Language-code ({@link Locale#getLanguage()}) to analyzer factory dispatch table. Replaces the
    * former 38-case {@code switch} in {@link #getAnalyzer} (cyclomatic complexity 38, issue #8522)
    * with a single map lookup; unmapped languages fall back to {@link EnglishAnalyzer}, exactly as
@@ -154,6 +142,19 @@ public class PSLocaleSpecificLuceneAnalyzer implements IPSLuceneAnalyzer {
           Map.entry("sv", SwedishAnalyzer::new),
           Map.entry("th", ThaiAnalyzer::new),
           Map.entry("tr", TurkishAnalyzer::new));
+
+  /**
+   * Should create an instance of class that implements org.apache.lucene.analysis.Analyzer and
+   * return based on the supplied locale.
+   *
+   * @param language The language string in the form of two letter language code hyphen two letter
+   *     country code. For example en-us. The intended caller of this method is {@link
+   *     PSLuceneAnalyzerFactory}
+   * @return An object of the class that implements org.apache.lucene.analysis.Analyzer. May be
+   *     <code>null</code>.
+   * @throws PSExtensionProcessingException if an exception occurs which prevents the proper
+   *     handling of this request.
+   */
 
   @Override
   public Analyzer getAnalyzer(String language) throws PSExtensionProcessingException {
