@@ -128,39 +128,72 @@ public final class PSPipelineJsonSchemaValidator {
     if (depth > MAX_SCHEMA_DEPTH) {
       throw new PSPipelineIrException("JSON Schema contract is nested too deeply at " + path);
     }
-    Object ref = schema.get("$ref");
-    if (ref != null) {
-      if (!(ref instanceof String refText) || !refText.startsWith("#")) {
-        throw new PSPipelineIrException(
-            "JSON Schema $ref must be a local pointer (#/...) at " + path + ": " + ref);
-      }
-      resolveRef(root, refText, path);
-    }
+    checkRefKeyword(schema, root, path);
     forEachSubschema(schema, (child, childPath) -> checkSchema(child, root, depth + 1, childPath));
-    Object type = schema.get("type");
-    if (type != null && !(type instanceof String) && !(type instanceof List<?>)) {
-      throw new PSPipelineIrException("JSON Schema type must be a string or array at " + path);
+    checkTypeKeyword(schema.get("type"), path);
+    checkRequiredKeyword(schema, path);
+    checkPatternKeywords(schema, path);
+  }
+
+  private static void checkRefKeyword(
+      Map<String, Object> schema, Map<String, Object> root, String path)
+      throws PSPipelineIrException {
+    Object ref = schema.get("$ref");
+    if (ref == null) {
+      return;
     }
-    if (type instanceof String typeName && !SUPPORTED_TYPES.contains(typeName)) {
+    if (!(ref instanceof String refText) || !refText.startsWith("#")) {
+      throw new PSPipelineIrException(
+          "JSON Schema $ref must be a local pointer (#/...) at " + path + ": " + ref);
+    }
+    resolveRef(root, refText, path);
+  }
+
+  private static void checkTypeKeyword(Object type, String path) throws PSPipelineIrException {
+    if (type == null) {
+      return;
+    }
+    if (type instanceof String typeName) {
+      checkTypeName(typeName, path);
+      return;
+    }
+    if (type instanceof List<?> typeList) {
+      checkTypeList(typeList, path);
+      return;
+    }
+    throw new PSPipelineIrException("JSON Schema type must be a string or array at " + path);
+  }
+
+  private static void checkTypeName(String typeName, String path) throws PSPipelineIrException {
+    if (!SUPPORTED_TYPES.contains(typeName)) {
       throw new PSPipelineIrException(
           "JSON Schema type '" + typeName + "' is not supported at " + path);
     }
-    if (type instanceof List<?> typeList) {
-      if (typeList.isEmpty()) {
-        // JSON Schema requires type arrays to be non-empty (#8512): fail closed instead of
-        // letting an empty type list match every instance.
-        throw new PSPipelineIrException("JSON Schema type must be a non-empty array at " + path);
-      }
-      for (Object t : typeList) {
-        if (!(t instanceof String typeName) || !SUPPORTED_TYPES.contains(typeName)) {
-          throw new PSPipelineIrException(
-              "JSON Schema type '" + t + "' is not supported at " + path);
-        }
+  }
+
+  private static void checkTypeList(List<?> typeList, String path) throws PSPipelineIrException {
+    if (typeList.isEmpty()) {
+      // JSON Schema requires type arrays to be non-empty (#8512): fail closed instead of
+      // letting an empty type list match every instance.
+      throw new PSPipelineIrException("JSON Schema type must be a non-empty array at " + path);
+    }
+    for (Object t : typeList) {
+      if (!(t instanceof String typeName) || !SUPPORTED_TYPES.contains(typeName)) {
+        throw new PSPipelineIrException(
+            "JSON Schema type '" + t + "' is not supported at " + path);
       }
     }
+  }
+
+  private static void checkRequiredKeyword(Map<String, Object> schema, String path)
+      throws PSPipelineIrException {
     if (schema.containsKey("required") && !(schema.get("required") instanceof List<?>)) {
       throw new PSPipelineIrException("JSON Schema required must be an array at " + path);
     }
+  }
+
+  private static void checkPatternKeywords(Map<String, Object> schema, String path)
+      throws PSPipelineIrException {
     if (schema.containsKey("pattern")) {
       requirePattern(schema.get("pattern"), path);
     }
