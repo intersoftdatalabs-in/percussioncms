@@ -3203,6 +3203,61 @@ describe("PipelineDetailPanel", () => {
     });
   });
 
+  it("loads security settings when admin flips true on the same mount", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getSecurity.mockResolvedValue({
+      acl: [{ name: "Default", type: "USER", accessLevel: 1 }],
+      aclMultiMembership: "mergeMaximumAccess",
+      encryptorRequired: true,
+      encryptorKeyStrength: 128,
+      notifierProviderType: 1,
+      notifierServer: "smtp.example.test",
+      notifierFrom: "pipe@example.test",
+      notifierRecipients: [{ name: "ops@example.test", sendEnabled: true }],
+    });
+    const { rerender } = renderDetail(false);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-detail-title")).toBeTruthy();
+    });
+    expect(getSecurity).not.toHaveBeenCalled();
+
+    // Same mount, same idOrName: only the bootstrap admin flag flips. The
+    // getSecurity effect must re-run (isAdmin dep, aligned with peer effects);
+    // otherwise the panel keeps empty security defaults and a later Save would
+    // overwrite the persisted ACL/encryptor/notifier settings.
+    rerender(
+      <BootstrapProvider
+        value={{
+          userName: "admin",
+          locale: "en-us",
+          entry: "developer",
+          isAdmin: true,
+          isDesigner: true,
+          isWidgetBuilderActive: false,
+          allowExternalAvatarFetch: true,
+        }}
+      >
+        <PipelineDetailPanel idOrName="sys_cmpDocuments" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(getSecurity).toHaveBeenCalledWith("sys_cmpDocuments");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-security-notifier-server") as HTMLInputElement).value,
+      ).toBe("smtp.example.test");
+    });
+    expect(
+      (screen.getByTestId("developer-pipe-security-encryptor-required") as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+  });
+
   it("rejects blank ACL entry names before saving security", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     renderDetail(true);

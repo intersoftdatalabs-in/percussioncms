@@ -598,8 +598,13 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
 
   /**
    * Required classic application data permission for this execute: QUERY for read/binary
-   * resources, and CREATE/UPDATE/DELETE for update resources by operation (request, HTTP method,
-   * or a single allowed updater flag).
+   * resources, and CREATE/UPDATE/DELETE for update resources by the operation that will actually
+   * execute. The planner ({@link PSPipelineSqlPlanner#resolveMutationOperation}) is the sole
+   * resolution authority — for a blank request operation it selects the single allowed updater
+   * flag, never the configured HTTP method — so this gate can never authorize a different
+   * operation than the one the SQL/HTTP mutation path runs (confused-deputy guard, #8403 review).
+   * Planner failures (unknown/disallowed/ambiguous operation) propagate unchanged, exactly as
+   * execution surfaces them; an ACL bit mismatch still fails as {@link #ERR_ACL_DENIED}.
    */
   private static int requiredDataAccessBit(
       PipelineResourceIr resource, PipelineExecuteRequest req) throws PSPipelineIrException {
@@ -610,55 +615,13 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     if (!PipelineResourceIr.KIND_UPDATE.equals(kind)) {
       return PSAclEntry.AACE_DATA_QUERY;
     }
-    String op = req.getOperation() != null ? req.getOperation().trim().toLowerCase(Locale.ROOT) : "";
-    if (op.isEmpty()) {
-      op = operationFromHttpMethod(resource);
-    }
-    if (op.isEmpty()) {
-      op = operationFromUpdaterFlags(resource);
-    }
+    String op = PSPipelineSqlPlanner.resolveMutationOperation(resource, req);
     return switch (op) {
-      case "insert", "create", "http-insert", "post" -> PSAclEntry.AACE_DATA_CREATE;
-      case "update", "http-update", "put", "patch" -> PSAclEntry.AACE_DATA_UPDATE;
-      case "delete", "http-delete", "remove" -> PSAclEntry.AACE_DATA_DELETE;
+      case PipelineExecuteRequest.OP_INSERT -> PSAclEntry.AACE_DATA_CREATE;
+      case PipelineExecuteRequest.OP_UPDATE -> PSAclEntry.AACE_DATA_UPDATE;
+      case PipelineExecuteRequest.OP_DELETE -> PSAclEntry.AACE_DATA_DELETE;
       default -> throw new PSPipelineIrException(ERR_ACL_DENIED);
     };
-  }
-
-  private static String operationFromHttpMethod(PipelineResourceIr resource) {
-    BackendTankStageIr tank =
-        resource.getStages() != null ? resource.getStages().getBackendTank() : null;
-    if (tank == null || !tank.isHttpAdapter() || tank.getHttpMethod() == null) {
-      return "";
-    }
-    String method = tank.getHttpMethod().trim().toUpperCase(Locale.ROOT);
-    return switch (method) {
-      case "POST" -> "insert";
-      case "PUT", "PATCH" -> "update";
-      case "DELETE" -> "delete";
-      default -> "";
-    };
-  }
-
-  private static String operationFromUpdaterFlags(PipelineResourceIr resource) {
-    if (resource.getStages() == null || resource.getStages().getUpdater() == null) {
-      return "";
-    }
-    var updater = resource.getStages().getUpdater();
-    int allowed =
-        (updater.isAllowInsert() ? 1 : 0)
-            + (updater.isAllowUpdate() ? 1 : 0)
-            + (updater.isAllowDelete() ? 1 : 0);
-    if (allowed != 1) {
-      return "";
-    }
-    if (updater.isAllowInsert()) {
-      return "insert";
-    }
-    if (updater.isAllowUpdate()) {
-      return "update";
-    }
-    return "delete";
   }
 
   private static boolean containsIgnoreCase(List<String> values, String target) {

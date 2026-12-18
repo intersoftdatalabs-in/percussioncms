@@ -1890,7 +1890,7 @@ export function PipelineDetailPanel({
       cancelled = true;
       mountedRef.current = false;
     };
-  }, [idOrName]);
+  }, [isAdmin, idOrName]);
 
   // Derive the datasource id input from the currently selected resource so the
   // input never shows a binding that belongs to a different resource. A

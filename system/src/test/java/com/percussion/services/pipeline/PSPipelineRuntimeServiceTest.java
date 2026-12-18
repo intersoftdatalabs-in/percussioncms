@@ -23,6 +23,7 @@ import com.percussion.design.objectstore.PSAclEntry;
 import com.percussion.services.pipeline.hooks.IPSPipelinePostExecuteHook;
 import com.percussion.services.pipeline.hooks.IPSPipelinePreExecuteHook;
 import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
+import com.percussion.services.pipeline.http.PSPipelineHttpUrl;
 import com.percussion.services.pipeline.model.BackendJoinIr;
 import com.percussion.services.pipeline.model.BackendTableRefIr;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
@@ -1701,6 +1702,54 @@ class PSPipelineRuntimeServiceTest {
     return m;
   }
 
+  /**
+   * HTTP UPDATE IR on the bundled fixture with wire method POST and caller-chosen updater flags.
+   * The POST method deliberately disagrees with a delete-only updater in the ACL gate test.
+   */
+  private static PipelineIrDocument httpUpdateDocFlags(
+      String appName,
+      String resourceName,
+      boolean allowInsert,
+      boolean allowUpdate,
+      boolean allowDelete) {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName(appName);
+
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName(resourceName);
+    res.setKind(PipelineResourceIr.KIND_UPDATE);
+
+    PipelineStagesIr stages = new PipelineStagesIr();
+
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    tank.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
+    tank.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+    tank.setHttpMethod("POST");
+    stages.setBackendTank(tank);
+
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    MappingEntryIr sku = new MappingEntryIr();
+    sku.setDocumentField("sku");
+    sku.setBackend("sku");
+    mapper.setMappings(List.of(sku));
+    stages.setMapper(mapper);
+
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowInsert(allowInsert);
+    updater.setAllowUpdate(allowUpdate);
+    updater.setAllowDelete(allowDelete);
+    updater.setKeyColumns(new ArrayList<>(List.of("sku")));
+    stages.setUpdater(updater);
+
+    res.setStages(stages);
+    doc.getResources().add(res);
+    return doc;
+  }
+
   @Test
   @DisplayName("execute: pager sort orders rows descending before paging")
   void execute_sortsRowsByPagerSortBeforePaging() throws Exception {
@@ -2123,6 +2172,42 @@ class PSPipelineRuntimeServiceTest {
 
     del.setUserContext(Map.of("name", "u2", "roles", List.of("Updaters")));
     assertThrows(PSPipelineIrException.class, () -> runtime.execute(doc, res, del));
+  }
+
+  @Test
+  @DisplayName(
+      "security: ACL gate resolves blank operation from sole updater flag, not HTTP method")
+  void execute_aclBlankOperationUsesSoleUpdaterFlagNotHttpMethod() throws Exception {
+    // HTTP UPDATE whose wire method is POST but whose updater allows delete only. The planner
+    // (SQL + HTTP mutate authority) resolves a blank operation to delete, so the gate must
+    // require the DELETE bit: a CREATE-only caller must not pass and execute a delete
+    // (confused deputy), and a DELETE caller must not be falsely denied because POST != delete.
+    PipelineIrDocument doc = httpUpdateDocFlags("aclHttpDelApp", "Upd", false, false, true);
+    List<PipelineAclEntryIr> acl = new ArrayList<>();
+    acl.add(aclEntry("Inserters", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_CREATE));
+    acl.add(aclEntry("Deleters", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_DELETE));
+    doc.getApp().setAcl(acl);
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineResourceIr res = doc.findResource("Upd");
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("sku", "A-1");
+
+    PipelineExecuteRequest createOnly = new PipelineExecuteRequest();
+    createOnly.setRows(List.of(row));
+    createOnly.setUserContext(Map.of("name", "u1", "roles", List.of("Inserters")));
+    PSPipelineIrException denied =
+        assertThrows(
+            PSPipelineIrException.class, () -> runtime.execute(doc, res, createOnly));
+    assertEquals(PSPipelineRuntimeService.ERR_ACL_DENIED, denied.getMessage());
+
+    PipelineExecuteRequest deleter = new PipelineExecuteRequest();
+    deleter.setRows(List.of(row));
+    deleter.setUserContext(Map.of("name", "u2", "roles", List.of("Deleters")));
+    PipelineExecuteResult result = runtime.execute(doc, res, deleter);
+    assertEquals("http-delete", result.getOperation());
+    assertEquals(1, result.getAffectedRows());
+    assertEquals("POST", result.getMeta().get("httpMethod"));
   }
 
   @Test
