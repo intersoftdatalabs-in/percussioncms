@@ -36,6 +36,7 @@ import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PipelineAclEntryIr;
 import com.percussion.services.pipeline.model.PipelineAppMeta;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
+import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.PipelineEncryptorIr;
 import com.percussion.services.pipeline.model.PagerStageIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
@@ -52,6 +53,9 @@ import com.percussion.services.pipeline.xsl.PSPipelineXslMerge;
 import com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter;
 import com.percussion.services.pipeline.sql.PSPipelineSqlPlan;
 import com.percussion.services.pipeline.sql.PSPipelineSqlPlanner;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -366,6 +370,9 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     try {
       PipelineHookContext ctx = new PipelineHookContext(document, resource, req);
       runPreExecute(ctx, clock);
+      // PDT-03/MAP-03 (#8405): opt-in JSON Schema contract on request rows/params, fail-closed
+      // before any adapter work (and before the query cache can serve stale rows).
+      validateJsonSchemaRequest(resource, req);
 
       PipelineExecuteResult result = newInitialResult(appName, resource);
       boolean isQueryResource = PipelineResourceIr.KIND_QUERY.equalsIgnoreCase(resource.getKind());
@@ -388,6 +395,13 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
         if (clock != null) {
           clock.stage("adapter", "ok", result.getOperation());
         }
+      }
+      // PDT-03/MAP-03 (#8405): validate projected result rows (nested shape included) before
+      // pager slicing, so the contract describes the full document the caller receives.
+      // Cache storage happens only AFTER validation (#8405 agy round-3): a schema-violating
+      // result must never poison the query cache for later calls.
+      validateJsonSchemaResponse(resource, result);
+      if (cached == null) {
         if (cacheKey != null
             && ("query".equals(result.getOperation()) || "http-query".equals(result.getOperation()))
             && result.getRows() != null) {
@@ -892,6 +906,9 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     // MAP-04/MAP-05: per-mapping conditions and transforms run as a post-projection step over
     // the JDBC rows (never as SQL text). MAP-07: honor allowEmptyDocReturn on an empty result.
     rows = PSPipelineSqlPlanner.applyMapperPostProjection(resource, rows);
+    // PDT-02/MAP-02 (#8405): regroup nested-JSON document fields (a/b/c, $.a.b.c) into nested
+    // document objects after conditions/transforms ran on flat leaf keys.
+    rows = PSPipelineSqlPlanner.applyNestedDocumentProjection(resource, rows);
     if (rows == null || rows.isEmpty()) {
       MapperStageIr mapper =
           resource.getStages() != null ? resource.getStages().getMapper() : null;
@@ -1043,6 +1060,125 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     return irService.getStoreBaseDir();
   }
 
+  /** Page tank stage of a resource, or {@code null} when the resource has none. */
+  private static PageTankStageIr pageTankStage(PipelineResourceIr resource) {
+    return resource.getStages() != null ? resource.getStages().getPageTank() : null;
+  }
+
+  /** True when the resource opts into JSON Schema contract validation (#8405). */
+  private static boolean jsonSchemaEnabled(PipelineResourceIr resource) {
+    PageTankStageIr stage = pageTankStage(resource);
+    return stage != null && stage.isJsonSchemaEnabled();
+  }
+
+  /**
+   * Validate submitted request rows (or the params document when no rows were submitted) against
+   * the resource's opt-in JSON Schema contract. No-op unless the contract is enabled.
+   */
+  private void validateJsonSchemaRequest(PipelineResourceIr resource, PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    if (!jsonSchemaEnabled(resource)) {
+      return;
+    }
+    // QUERY params carry WHERE filter values, not document rows — validating them against a
+    // row schema would fail every parameterized query closed. Request documents only exist
+    // on mutation resources (rows, or a params-only single-object body).
+    if (PipelineResourceIr.KIND_QUERY.equalsIgnoreCase(resource.getKind())) {
+      return;
+    }
+    List<Object> instances = new ArrayList<>();
+    if (req.getRows() != null && !req.getRows().isEmpty()) {
+      instances.addAll(req.getRows());
+    } else if (req.getParams() != null && !req.getParams().isEmpty()) {
+      instances.add(req.getParams());
+    }
+    PSPipelineJsonSchemaValidator.validateRows(
+        pageTankStage(resource), resolveJsonSchemaText(resource), instances, "request");
+  }
+
+  /** Validate projected result rows against the opt-in JSON Schema contract. */
+  private void validateJsonSchemaResponse(PipelineResourceIr resource, PipelineExecuteResult result)
+      throws PSPipelineIrException {
+    // No early return on empty rows: validateRows still parses and sanity-checks the schema,
+    // so an enabled-but-broken contract fails closed even when zero rows come back.
+    if (!jsonSchemaEnabled(resource) || result.getRows() == null) {
+      return;
+    }
+    PSPipelineJsonSchemaValidator.validateRows(
+        pageTankStage(resource),
+        resolveJsonSchemaText(resource),
+        new ArrayList<>(result.getRows()),
+        "response");
+  }
+
+  /**
+   * Resolve the configured schema text: inline {@code jsonSchema} wins; otherwise {@code
+   * jsonSchemaRef} names a file under the IR store base dir (traversal-guarded, size-capped).
+   * Returns {@code null} when neither is configured — the validator then fails closed because the
+   * contract is enabled.
+   */
+  private String resolveJsonSchemaText(PipelineResourceIr resource) throws PSPipelineIrException {
+    PageTankStageIr stage = pageTankStage(resource);
+    if (stage == null) {
+      return null;
+    }
+    if (stage.getJsonSchema() != null && !stage.getJsonSchema().isBlank()) {
+      return stage.getJsonSchema();
+    }
+    String ref = stage.getJsonSchemaRef();
+    if (ref == null || ref.isBlank()) {
+      return null;
+    }
+    Path base = irService.getStoreBaseDir();
+    if (base == null) {
+      throw new PSPipelineIrException(
+          "JSON Schema contract file "
+              + ref
+              + " cannot be resolved: no pipeline IR store is configured");
+    }
+    Path baseNormalized = base.toAbsolutePath().normalize();
+    Path target;
+    try {
+      target = baseNormalized.resolve(ref.trim()).normalize();
+    } catch (RuntimeException e) {
+      // InvalidPathException (platform-specific characters) and friends: fail closed cleanly.
+      throw new PSPipelineIrException(
+          "JSON Schema contract file reference is not a valid path: " + ref, e);
+    }
+    if (!target.startsWith(baseNormalized)) {
+      throw new PSPipelineIrException(
+          "JSON Schema contract file escapes the pipeline store: " + ref);
+    }
+    if (!Files.isRegularFile(target)) {
+      throw new PSPipelineIrException("JSON Schema contract file not found: " + ref);
+    }
+    try {
+      // Lexical containment is not enough: a symlink inside the store must not escape it.
+      if (!target.toRealPath().startsWith(baseNormalized.toRealPath())) {
+        throw new PSPipelineIrException(
+            "JSON Schema contract file escapes the pipeline store: " + ref);
+      }
+    } catch (IOException e) {
+      throw new PSPipelineIrException(
+          "Failed to resolve JSON Schema contract file: " + ref, e);
+    }
+    try {
+      if (Files.size(target) > MAX_JSON_SCHEMA_FILE_BYTES) {
+        throw new PSPipelineIrException(
+            "JSON Schema contract file exceeds "
+                + MAX_JSON_SCHEMA_FILE_BYTES
+                + " bytes: "
+                + ref);
+      }
+      return Files.readString(target, StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new PSPipelineIrException("Failed to read JSON Schema contract file: " + ref, e);
+    }
+  }
+
+  /** Size cap for app-file-referenced JSON Schema contracts (#8405). */
+  private static final int MAX_JSON_SCHEMA_FILE_BYTES = 256 * 1024;
+
   private void applyResultPageHtml(
       PipelineResourceIr resource,
       PipelineExecuteRequest req,
@@ -1140,9 +1276,34 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     }
     List<Map<String, Object>> copy = new ArrayList<>(rows.size());
     for (Map<String, Object> row : rows) {
-      copy.add(row != null ? new LinkedHashMap<>(row) : null);
+      @SuppressWarnings("unchecked")
+      Map<String, Object> rowCopy =
+          row != null ? (Map<String, Object>) deepCopyValue(row) : null;
+      copy.add(rowCopy);
     }
     return copy;
+  }
+
+  /**
+   * Deep copy of a JSON-shaped value (maps/lists copied recursively; scalars immutable). Cached
+   * nested documents (#8405) must not share mutable children with caller-visible rows.
+   */
+  private static Object deepCopyValue(Object value) {
+    if (value instanceof Map<?, ?> map) {
+      Map<String, Object> copy = new LinkedHashMap<>();
+      for (Map.Entry<?, ?> e : map.entrySet()) {
+        copy.put(String.valueOf(e.getKey()), deepCopyValue(e.getValue()));
+      }
+      return copy;
+    }
+    if (value instanceof List<?> list) {
+      List<Object> copy = new ArrayList<>(list.size());
+      for (Object item : list) {
+        copy.add(deepCopyValue(item));
+      }
+      return copy;
+    }
+    return value;
   }
 
   private void registerCacheDependencies(

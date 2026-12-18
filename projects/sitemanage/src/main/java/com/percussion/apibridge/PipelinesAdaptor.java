@@ -98,6 +98,7 @@ import com.percussion.services.pipeline.IPSPipelineIrService;
 import com.percussion.services.pipeline.IPSPipelineRuntimeService;
 import com.percussion.services.pipeline.PSPipelineFilterGroup;
 import com.percussion.services.pipeline.PSPipelineIrException;
+import com.percussion.services.pipeline.PSPipelineJsonSchemaValidator;
 import com.percussion.services.pipeline.PSPipelineMappingEvaluator;
 import com.percussion.services.pipeline.PSPipelineIrServiceLocator;
 import com.percussion.services.pipeline.PSPipelineRuntimeService;
@@ -230,6 +231,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
 
   /** Classic {@code PSPageDataTank} action-type XML field name cap (parity). */
   static final int MAX_PAGE_TANK_XML_FIELD_LEN = 255;
+
+  /** Inline JSON Schema contract cap (#8405): generous for hand-authored contracts. */
+  static final int MAX_PAGE_TANK_JSON_SCHEMA_LEN = 65536;
+
+  /** App-file JSON Schema reference cap (#8405). */
+  static final int MAX_PAGE_TANK_JSON_SCHEMA_REF_LEN = 255;
 
   static final String ADMIN_REQUIRED =
       "Admin role required to start, stop, enable, disable, validate, import or export applications, persist HTTP backend tanks, persist selector or Page Data Tank authoring, persist filter groups, persist binary resources, persist result pages, or manage request tracing";
@@ -2101,6 +2108,30 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
             400);
       }
     }
+    // JSON Schema contract (#8405, PDT-03): inline schema is validated fail-closed at save time
+    // (unknown $ref targets and malformed keywords are 400s, not runtime surprises). The ref is
+    // a store-relative path only — absolute paths, URI schemes, and parent traversal are refused
+    // here and re-guarded at execute time.
+    String jsonSchema = tank.getJsonSchema();
+    boolean clearJsonSchema = jsonSchema != null && jsonSchema.isBlank();
+    if (jsonSchema != null && !jsonSchema.isBlank()) {
+      jsonSchema = jsonSchema.trim();
+      if (jsonSchema.length() > MAX_PAGE_TANK_JSON_SCHEMA_LEN) {
+        throw new WebApplicationException(
+            "jsonSchema must be at most " + MAX_PAGE_TANK_JSON_SCHEMA_LEN + " characters", 400);
+      }
+      try {
+        PSPipelineJsonSchemaValidator.assertValidSchema(jsonSchema);
+      } catch (PSPipelineIrException e) {
+        throw new WebApplicationException(e.getMessage(), 400);
+      }
+    }
+    String jsonSchemaRef = tank.getJsonSchemaRef();
+    boolean clearJsonSchemaRef = jsonSchemaRef != null && jsonSchemaRef.isBlank();
+    if (jsonSchemaRef != null && !jsonSchemaRef.isBlank()) {
+      jsonSchemaRef = requireValidJsonSchemaRef(jsonSchemaRef.trim());
+    }
+    Boolean jsonSchemaEnabled = tank.getJsonSchemaEnabled();
 
     PSRequest req = PSSecurityFilter.getCurrentRequest();
     if (req == null) {
@@ -2116,7 +2147,17 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       PipelineIrDocument doc = loadPipelineDocumentForWrite(ir, name, tok);
       PipelineResourceIr resourceIr = findOrCreatePipelineResource(doc, resource);
       PageTankStageIr stage =
-          attachPageTank(resourceIr, schemaSource, clearSchema, actionField, clearAction);
+          attachPageTank(
+              resourceIr,
+              schemaSource,
+              clearSchema,
+              actionField,
+              clearAction,
+              jsonSchema,
+              clearJsonSchema,
+              jsonSchemaRef,
+              clearJsonSchemaRef,
+              jsonSchemaEnabled);
       ir.save(doc);
       return toPageTankResponse(stage);
     } catch (PSPipelineIrException e) {
@@ -2134,7 +2175,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       String schemaSource,
       boolean clearSchema,
       String actionField,
-      boolean clearAction) {
+      boolean clearAction,
+      String jsonSchema,
+      boolean clearJsonSchema,
+      String jsonSchemaRef,
+      boolean clearJsonSchemaRef,
+      Boolean jsonSchemaEnabled) {
     PipelineStagesIr stages =
         resourceIr.getStages() != null ? resourceIr.getStages() : new PipelineStagesIr();
     PageTankStageIr stage = stages.getPageTank() != null ? stages.getPageTank() : new PageTankStageIr();
@@ -2149,19 +2195,66 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     } else if (clearAction) {
       stage.setActionTypeXmlField(null);
     }
+    if (jsonSchema != null && !clearJsonSchema) {
+      stage.setJsonSchema(jsonSchema);
+    } else if (clearJsonSchema) {
+      stage.setJsonSchema(null);
+    }
+    if (jsonSchemaRef != null && !clearJsonSchemaRef) {
+      stage.setJsonSchemaRef(jsonSchemaRef);
+    } else if (clearJsonSchemaRef) {
+      stage.setJsonSchemaRef(null);
+    }
+    if (jsonSchemaEnabled != null) {
+      stage.setJsonSchemaEnabled(jsonSchemaEnabled);
+    }
     stages.setPageTank(stage);
     resourceIr.setStages(stages);
     return stage;
   }
 
-  /** Echo shape for a saved page tank (schema source + action-type field). */
+  /** Echo shape for a saved page tank (schema source + action-type field + JSON Schema contract). */
   static PipelinePageDataTank toPageTankResponse(PageTankStageIr stage) {
     PipelinePageDataTank out = new PipelinePageDataTank();
     if (stage != null) {
       out.setSchemaSource(stage.getSchemaSource());
       out.setActionTypeXmlField(stage.getActionTypeXmlField());
+      out.setJsonSchema(stage.getJsonSchema());
+      out.setJsonSchemaRef(stage.getJsonSchemaRef());
+      out.setJsonSchemaEnabled(stage.isJsonSchemaEnabled());
     }
     return out;
+  }
+
+  /**
+   * Validate an app-file JSON Schema reference fail-closed (#8405): a relative, portable path
+   * inside the pipeline IR store. Absolute paths (Unix or Windows drive/UNC spellings), URI
+   * schemes, and {@code ..} traversal segments are rejected; the runtime re-guards the resolved
+   * path under the store base before reading.
+   */
+  static String requireValidJsonSchemaRef(String ref) {
+    String value = ref.trim();
+    // Any drive-prefixed form (C:\abs, C:/abs, and drive-relative C:rel) is refused: the
+    // reference must stay a plain relative path inside the store on every platform.
+    boolean windowsAbsolute =
+        value.length() >= 2 && Character.isLetter(value.charAt(0)) && value.charAt(1) == ':';
+    if (value.length() > MAX_PAGE_TANK_JSON_SCHEMA_REF_LEN
+        || value.startsWith("/")
+        || value.startsWith("\\")
+        || windowsAbsolute
+        || value.contains("://")
+        || value.contains("\\")
+        || value.contains("\0")) {
+      throw new WebApplicationException(
+          "jsonSchemaRef must be a relative path inside the pipeline store", 400);
+    }
+    for (String segment : value.split("[/\\\\]")) {
+      if (segment.equals("..")) {
+        throw new WebApplicationException(
+            "jsonSchemaRef must be a relative path inside the pipeline store", 400);
+      }
+    }
+    return value;
   }
 
   /**

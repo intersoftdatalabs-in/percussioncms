@@ -19,6 +19,7 @@ package com.percussion.services.pipeline.sql;
 
 import com.percussion.services.pipeline.PSPipelineIrException;
 import com.percussion.services.pipeline.PSPipelineMappingEvaluator;
+import com.percussion.services.pipeline.PSPipelineNestedJson;
 import com.percussion.services.pipeline.model.BackendJoinIr;
 import com.percussion.services.pipeline.model.BackendTableRefIr;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
@@ -1162,7 +1163,8 @@ public final class PSPipelineSqlPlanner {
       }
       if (!backendColumnsOnly
           && (columnRef.equalsIgnoreCase(m.jsonField)
-              || (m.documentField != null && columnRef.equalsIgnoreCase(m.documentField)))) {
+              || (m.documentField != null && columnRef.equalsIgnoreCase(m.documentField))
+              || matchesFlatKeyIgnoreCase(columnRef, m))) {
         return m;
       }
     }
@@ -1241,6 +1243,14 @@ public final class PSPipelineSqlPlanner {
       if (byJson != null || containsKeyIgnoreCase(sharedParams, keyMapping.jsonField)) {
         return byJson;
       }
+      // Nested params (#8405): a shared params body may carry the key as a nested
+      // document ({address:{city:…}}) rather than a flat leaf key.
+      if (keyMapping.documentPath.size() >= 2) {
+        Object nested = PSPipelineNestedJson.findNested(sharedParams, keyMapping.documentPath);
+        if (nested != PSPipelineNestedJson.ABSENT) {
+          return nested;
+        }
+      }
     }
     return null;
   }
@@ -1267,7 +1277,13 @@ public final class PSPipelineSqlPlanner {
     if (containsKeyIgnoreCase(sharedParams, keyCol)) {
       return true;
     }
-    return keyMapping != null && containsKeyIgnoreCase(sharedParams, keyMapping.jsonField);
+    if (keyMapping != null && containsKeyIgnoreCase(sharedParams, keyMapping.jsonField)) {
+      return true;
+    }
+    return keyMapping != null
+        && keyMapping.documentPath.size() >= 2
+        && PSPipelineNestedJson.findNested(sharedParams, keyMapping.documentPath)
+            != PSPipelineNestedJson.ABSENT;
   }
 
   /** True when a key reference carries a {@code qualifier.column} shape. */
@@ -1304,6 +1320,14 @@ public final class PSPipelineSqlPlanner {
   }
 
   private static boolean containsKeyForMapping(Map<String, Object> row, ColumnMapping m) {
+    if (row == null) {
+      return false;
+    }
+    if (m.documentPath.size() >= 2
+        && PSPipelineNestedJson.findNested(row, m.documentPath)
+            != PSPipelineNestedJson.ABSENT) {
+      return true;
+    }
     String qualified = qualifiedMappingKey(m);
     if (qualified != null && containsKeyExactOrIgnoreCase(row, qualified)) {
       return true;
@@ -1311,9 +1335,16 @@ public final class PSPipelineSqlPlanner {
     if (row.containsKey(m.column) || row.containsKey(m.jsonField)) {
       return true;
     }
+    for (String flatKey : flatRowKeys(m)) {
+      if (row.containsKey(flatKey)) {
+        return true;
+      }
+    }
     for (String k : row.keySet()) {
       if (k != null
-          && (k.equalsIgnoreCase(m.column) || k.equalsIgnoreCase(m.jsonField))) {
+          && (k.equalsIgnoreCase(m.column)
+              || k.equalsIgnoreCase(m.jsonField)
+              || matchesFlatKeyIgnoreCase(k, m))) {
         return true;
       }
     }
@@ -2312,7 +2343,12 @@ public final class PSPipelineSqlPlanner {
     if (mapper == null || !mapper.isPresent() || mapper.getMappings() == null) {
       return List.of();
     }
-    List<ColumnMapping> out = new ArrayList<>();
+    // Collect eligible mappings first, then assign SQL aliases in two passes (#8405):
+    // non-nested fields reserve their leaf aliases first, so a nested mapping declared earlier
+    // (author/id before id) disambiguates around the flat field instead of renaming it to
+    // id_2 in the projected document. Declaration order is preserved in the result.
+    record Pending(MappingEntryIr entry, QualifiedColumn qc, String baseAlias, boolean nested) {}
+    List<Pending> pending = new ArrayList<>();
     for (MappingEntryIr entry : mapper.getMappings()) {
       if (entry == null) {
         continue;
@@ -2328,10 +2364,33 @@ public final class PSPipelineSqlPlanner {
         continue;
       }
       QualifiedColumn qc = parseBackendColumn(backend);
-      String jsonField = jsonFieldFromDocument(entry.getDocumentField(), qc.column);
+      String baseAlias = jsonFieldFromDocument(entry.getDocumentField(), qc.column);
+      pending.add(
+          new Pending(
+              entry,
+              qc,
+              baseAlias,
+              PSPipelineNestedJson.isNestedJsonPath(entry.getDocumentField())));
+    }
+    String[] assigned = new String[pending.size()];
+    Set<String> taken = new HashSet<>();
+    for (int pass = 0; pass < 2; pass++) {
+      boolean nestedPass = pass == 1;
+      for (int i = 0; i < pending.size(); i++) {
+        Pending p = pending.get(i);
+        if (p.nested() != nestedPass) {
+          continue;
+        }
+        assigned[i] = uniqueJsonAlias(p.baseAlias(), taken);
+        taken.add(assigned[i].toLowerCase(java.util.Locale.ROOT));
+      }
+    }
+    List<ColumnMapping> out = new ArrayList<>(pending.size());
+    for (int i = 0; i < pending.size(); i++) {
+      Pending p = pending.get(i);
       out.add(
           new ColumnMapping(
-              qc.tableAlias, qc.column, jsonField, entry.getDocumentField(), entry));
+              p.qc().tableAlias, p.qc().column, assigned[i], p.entry().getDocumentField(), p.entry()));
     }
     return out;
   }
@@ -2382,6 +2441,16 @@ public final class PSPipelineSqlPlanner {
     if (documentField == null || documentField.isBlank()) {
       return fallbackColumn;
     }
+    // Nested JSON paths (#8405: a/b/c, $.a.b.c, a.b.c) alias by leaf segment, exactly
+    // like the legacy slash/@ stripping for classic fields (link/@url -> url); the
+    // nested projection step regroups the leaf under its parent path afterwards.
+    String leaf = PSPipelineNestedJson.leafSegment(documentField);
+    if (leaf != null && !leaf.isBlank() && SAFE_IDENT.matcher(leaf).matches()) {
+      return leaf;
+    }
+    // Legacy fallback for classic XML paths whose parent segments are not nested-JSON
+    // segments (hyphens, namespace colons, XPath predicates): the pre-#8405 rule looked
+    // only at the text after the last slash. Preserved verbatim for compatibility.
     String s = documentField.trim();
     int slash = s.lastIndexOf('/');
     if (slash >= 0) {
@@ -2396,6 +2465,22 @@ public final class PSPipelineSqlPlanner {
     return s;
   }
 
+  /** Disambiguate a repeated SQL alias ({@code c} → {@code c_2}, {@code c_3}, …). */
+  private static String uniqueJsonAlias(String jsonField, Set<String> takenLowerCase) {
+    if (jsonField == null) {
+      return null;
+    }
+    if (!takenLowerCase.contains(jsonField.toLowerCase(java.util.Locale.ROOT))) {
+      return jsonField;
+    }
+    for (int n = 2; ; n++) {
+      String candidate = jsonField + "_" + n;
+      if (!takenLowerCase.contains(candidate.toLowerCase(java.util.Locale.ROOT))) {
+        return candidate;
+      }
+    }
+  }
+
   private static ColumnMapping findMappingForParam(List<ColumnMapping> mappings, String paramKey) {
     if (paramKey == null) {
       return null;
@@ -2403,14 +2488,34 @@ public final class PSPipelineSqlPlanner {
     for (ColumnMapping m : mappings) {
       if (paramKey.equalsIgnoreCase(m.column)
           || paramKey.equalsIgnoreCase(m.jsonField)
-          || (m.documentField != null && paramKey.equalsIgnoreCase(m.documentField))) {
+          || (m.documentField != null && paramKey.equalsIgnoreCase(m.documentField))
+          || matchesFlatKeyIgnoreCase(paramKey, m)) {
         return m;
       }
     }
     return null;
   }
 
+  /**
+   * Resolve a mapping's value on an UPDATE/INSERT/DELETE input row (MAP-02/#8405).
+   *
+   * <p>Nested extraction runs first for multi-segment document fields: a row body such as {@code
+   * {"address":{"city":"…"}} "} (or the {@code @} spelling {@code Properties/@Type}) yields the
+   * leaf through {@link PSPipelineNestedJson#findNested}. Flat spellings remain fully
+   * backward-compatible and are consulted next, in legacy precedence order: qualified {@code
+   * alias.column}, backend column, JSON (leaf) alias, then the document field as written and its
+   * dot-joined path — each exact, then case-insensitive.
+   */
   private static Object findValue(Map<String, Object> row, ColumnMapping m) {
+    if (row == null) {
+      return null;
+    }
+    if (m.documentPath.size() >= 2) {
+      Object nested = PSPipelineNestedJson.findNested(row, m.documentPath);
+      if (nested != PSPipelineNestedJson.ABSENT) {
+        return nested;
+      }
+    }
     String qualified = qualifiedMappingKey(m);
     if (qualified != null && containsKeyExactOrIgnoreCase(row, qualified)) {
       return valueForKeyExactOrIgnoreCase(row, qualified);
@@ -2421,14 +2526,51 @@ public final class PSPipelineSqlPlanner {
     if (row.containsKey(m.jsonField)) {
       return row.get(m.jsonField);
     }
+    for (String flatKey : flatRowKeys(m)) {
+      if (row.containsKey(flatKey)) {
+        return row.get(flatKey);
+      }
+    }
     for (Map.Entry<String, Object> e : row.entrySet()) {
       if (e.getKey() != null
           && (e.getKey().equalsIgnoreCase(m.column)
-              || e.getKey().equalsIgnoreCase(m.jsonField))) {
+              || e.getKey().equalsIgnoreCase(m.jsonField)
+              || matchesFlatKeyIgnoreCase(e.getKey(), m))) {
         return e.getValue();
       }
     }
     return null;
+  }
+
+  /** Flat spellings of a mapping on an input row: document field as written, then dot-joined. */
+  private static List<String> flatRowKeys(ColumnMapping m) {
+    List<String> keys = new ArrayList<>();
+    if (m.documentField != null && !m.documentField.isBlank()) {
+      keys.add(m.documentField.trim());
+    }
+    String dotJoined = PSPipelineNestedJson.dotJoinedPath(m.documentField);
+    if (dotJoined != null && !keys.contains(dotJoined)) {
+      keys.add(dotJoined);
+    }
+    if (!m.documentPath.isEmpty()) {
+      String slashJoined = String.join("/", m.documentPath);
+      if (!keys.contains(slashJoined)) {
+        keys.add(slashJoined);
+      }
+    }
+    return keys;
+  }
+
+  private static boolean matchesFlatKeyIgnoreCase(String key, ColumnMapping m) {
+    for (String flatKey : flatRowKeys(m)) {
+      if (key.equalsIgnoreCase(flatKey)) {
+        return true;
+      }
+    }
+    // A param/request key written as a nested path in any spelling (a/b/c, $.a.b.c, a.b.c)
+    // addresses the same mapping.
+    return m.documentPath.size() >= 2
+        && PSPipelineNestedJson.parsePath(key).equals(m.documentPath);
   }
 
   /** {@code alias.column} form for a qualified mapping, else {@code null}. */
@@ -2649,10 +2791,14 @@ public final class PSPipelineSqlPlanner {
               m.entry.getTransform(), m.entry.getTransformArgs());
           continue;
         }
-        dest.put(
-            m.jsonField,
+        Object transformed =
             PSPipelineMappingEvaluator.applyTransform(
-                m.entry.getTransform(), m.entry.getTransformArgs(), null));
+                m.entry.getTransform(), m.entry.getTransformArgs(), null);
+        if (m.nestedJson) {
+          PSPipelineNestedJson.putNested(dest, m.documentPath, transformed);
+        } else {
+          dest.put(m.jsonField, transformed);
+        }
       } catch (IllegalArgumentException e) {
         throw new PSPipelineIrException(
             "Invalid mapper condition/transform on resource " + resource.getName()
@@ -2661,6 +2807,67 @@ public final class PSPipelineSqlPlanner {
       }
     }
     return dest;
+  }
+
+  /**
+   * Nested JSON document projection for SQL query results (PDT-02/MAP-02, #8405): regroup each
+   * nested-path mapping's leaf value under its parent path so {@code a/b/c} (or {@code $.a.b.c})
+   * projects to {@code {"a":{"b":{"c":value}}}} instead of a flat {@code "c"} key.
+   *
+   * <p>Run after {@link #applyMapperPostProjection} (conditions/transforms stay on flat leaf keys,
+   * then regroup). Rows are returned unchanged (same list) when no mapping carries a nested-JSON
+   * document field — classic {@code @} paths and flat fields keep their legacy shape, and
+   * unmapped passthrough columns survive flat at the top level. A nested mapping whose leaf key is
+   * absent from a native-statement row is skipped (mirroring the post-projection ownership rule);
+   * a present {@code null} leaf still projects.
+   *
+   * @throws PSPipelineIrException never in practice (kept symmetric with the post-projection step)
+   */
+  public static List<Map<String, Object>> applyNestedDocumentProjection(
+      PipelineResourceIr resource, List<Map<String, Object>> rows) throws PSPipelineIrException {
+    Objects.requireNonNull(resource, "resource");
+    if (rows == null || rows.isEmpty()) {
+      return rows;
+    }
+    List<ColumnMapping> nested =
+        columnMappings(resource).stream().filter(m -> m.nestedJson).toList();
+    if (nested.isEmpty()) {
+      return rows;
+    }
+    List<Map<String, Object>> out = new ArrayList<>(rows.size());
+    for (Map<String, Object> row : rows) {
+      if (row == null) {
+        continue;
+      }
+      Map<String, Object> dest = new LinkedHashMap<>(row);
+      // Phase 1 (ownership): resolve every mapping against the ORIGINAL row and drop only the
+      // mapping's own JSON-alias key. Backend-column keys on native rows stay passthrough
+      // (mirroring applyConditionedMapping), and no removal can steal a nested node an earlier
+      // mapping just created (b/c then a/b) or a column two mappings share.
+      Map<ColumnMapping, Object> values = new LinkedHashMap<>();
+      for (ColumnMapping m : nested) {
+        // Conditioned/transformed mappings were already materialized (or suppressed) by
+        // applyMapperPostProjection under their JSON alias; a backend-column passthrough key
+        // must never resurrect a condition-suppressed nested field here.
+        String actualKey =
+            hasConditionOrTransform(m.entry)
+                ? (row.containsKey(m.jsonField) ? m.jsonField : findCaseInsensitiveKey(row, m.jsonField))
+                : findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
+        if (actualKey == null) {
+          continue;
+        }
+        values.put(m, row.get(actualKey));
+        if (actualKey.equalsIgnoreCase(m.jsonField)) {
+          dest.remove(actualKey);
+        }
+      }
+      // Phase 2 (projection): nest the snapshotted values.
+      for (Map.Entry<ColumnMapping, Object> e : values.entrySet()) {
+        PSPipelineNestedJson.putNested(dest, e.getKey().documentPath, e.getValue());
+      }
+      out.add(dest);
+    }
+    return out;
   }
 
   /** True when a mapping carries a condition or a non-identity transform. */
@@ -2678,6 +2885,22 @@ public final class PSPipelineSqlPlanner {
     // Stray args on an identity transform still fail closed at runtime (validateTransform
     // rejects them), symmetric with the HTTP adapter.
     return entry.getTransformArgs() != null && !entry.getTransformArgs().isEmpty();
+  }
+
+  /** Exact row key for {@code name} (case-insensitive fallback), or {@code null}. */
+  private static String findCaseInsensitiveKey(Map<String, Object> row, String name) {
+    if (name == null) {
+      return null;
+    }
+    if (row.containsKey(name)) {
+      return name;
+    }
+    for (String key : row.keySet()) {
+      if (key != null && key.equalsIgnoreCase(name)) {
+        return key;
+      }
+    }
+    return null;
   }
 
   /** First row key matching any candidate (exact, then case-insensitive), or {@code null}. */
@@ -2725,7 +2948,8 @@ public final class PSPipelineSqlPlanner {
     for (ColumnMapping m : mappings) {
       String actualKey = findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
       Object value = actualKey != null ? row.get(actualKey) : null;
-      String[] aliases = {m.jsonField, m.column, m.entry.getBackend(), m.documentField};
+      String dotJoined = PSPipelineNestedJson.dotJoinedPath(m.documentField);
+      String[] aliases = {m.jsonField, m.column, m.entry.getBackend(), m.documentField, dotJoined};
       for (String alias : aliases) {
         if (alias == null || alias.isBlank()) {
           continue;
@@ -2745,6 +2969,10 @@ public final class PSPipelineSqlPlanner {
     final String jsonField;
     final String documentField;
     final MappingEntryIr entry;
+    /** Normalized document-field path segments (#8405); empty when the field does not parse. */
+    final List<String> documentPath;
+    /** True for nested-JSON document fields eligible for nested projection (no {@code @}). */
+    final boolean nestedJson;
 
     ColumnMapping(
         String tableAlias,
@@ -2757,6 +2985,8 @@ public final class PSPipelineSqlPlanner {
       this.jsonField = jsonField;
       this.documentField = documentField;
       this.entry = entry;
+      this.documentPath = PSPipelineNestedJson.parsePath(documentField);
+      this.nestedJson = PSPipelineNestedJson.isNestedJsonPath(documentField);
     }
   }
 }

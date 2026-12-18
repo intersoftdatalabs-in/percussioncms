@@ -988,8 +988,10 @@ public class PipelinesResource {
   @Operation(
       summary = "Persist Page Data Tank schema source and action-type field on a resource",
       description =
-          "Admin only. Saves the page tank schemaSource (absolute http(s)/file URL) and"
-              + " actionTypeXmlField (max 255 chars) on native IR. Null fields preserve stored"
+          "Admin only. Saves the page tank schemaSource (absolute http(s)/file URL),"
+              + " actionTypeXmlField (max 255 chars), and the opt-in JSON Schema contract"
+              + " (jsonSchema inline text validated at save, or store-relative jsonSchemaRef,"
+              + " gated by jsonSchemaEnabled) on native IR. Null fields preserve stored"
               + " values; blank values clear them. Classic XML Applications stay read-only.",
       responses = {
         @ApiResponse(

@@ -25,8 +25,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.MappingEntryIr;
+import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -112,6 +114,62 @@ public class PipelineOpenApiGeneratorTest {
     String desc = String.valueOf(post.get("description"));
     assertTrue(desc.contains("HTTP"));
     assertTrue(desc.contains("sku"));
+  }
+
+  @Test
+  public void nestedDocumentFieldsBuildNestedRowComponentWithContractExtension() {
+    PipelineIrDocument ir = sampleIr();
+    PipelineResourceIr res = ir.getResources().get(0);
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    for (String field : List.of("sku", "address/city", "$.address.zip", "link/@url")) {
+      MappingEntryIr m = new MappingEntryIr();
+      m.setDocumentField(field);
+      mapper.getMappings().add(m);
+    }
+    res.getStages().setMapper(mapper);
+    PageTankStageIr pageTank = new PageTankStageIr();
+    pageTank.setPresent(true);
+    pageTank.setJsonSchemaEnabled(true);
+    pageTank.setJsonSchema("{\"type\":\"object\",\"required\":[\"address\"]}");
+    res.getStages().setPageTank(pageTank);
+
+    Map<String, Object> spec = PipelineOpenApiGenerator.toSpec(ir);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> components = (Map<String, Object>) spec.get("components");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> schemas = (Map<String, Object>) components.get("schemas");
+    String component = PipelineOpenApiGenerator.rowComponentName("lookupApp", "DatasetQ");
+    assertTrue(schemas.containsKey(component), "expected " + component + " in " + schemas.keySet());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> row = (Map<String, Object>) schemas.get(component);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> properties = (Map<String, Object>) row.get("properties");
+    assertTrue(properties.containsKey("sku"));
+    assertTrue(properties.containsKey("url"), "classic @ field stays a leaf property");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> address = (Map<String, Object>) properties.get("address");
+    assertEquals("object", address.get("type"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> addressProps = (Map<String, Object>) address.get("properties");
+    assertTrue(addressProps.containsKey("city"));
+    assertTrue(addressProps.containsKey("zip"));
+    assertEquals(Boolean.TRUE, row.get("x-percussion-json-schema-enabled"));
+    Object extension = row.get("x-percussion-json-schema");
+    assertTrue(extension instanceof Map<?, ?>, String.valueOf(extension));
+    assertEquals(
+        List.of("address"), ((Map<?, ?>) extension).get("required"));
+  }
+
+  @Test
+  public void rowComponentOmittedWhenNoMappingsOrContract() {
+    Map<String, Object> spec = PipelineOpenApiGenerator.toSpec(sampleIr());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> schemas =
+        (Map<String, Object>) ((Map<String, Object>) spec.get("components")).get("schemas");
+    assertFalse(
+        schemas.containsKey(PipelineOpenApiGenerator.rowComponentName("lookupApp", "DatasetQ")));
+    assertEquals(2, schemas.size());
   }
 
   private static PipelineIrDocument sampleIr() {

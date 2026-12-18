@@ -19,6 +19,7 @@ package com.percussion.services.pipeline.http;
 
 import com.percussion.services.pipeline.PSPipelineIrException;
 import com.percussion.services.pipeline.PSPipelineMappingEvaluator;
+import com.percussion.services.pipeline.PSPipelineNestedJson;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.HttpMutationResult;
 import com.percussion.services.pipeline.model.MapperStageIr;
@@ -458,7 +459,8 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
           PSPipelineMappingEvaluator.validateTransform(m.getTransform(), m.getTransformArgs());
           continue;
         }
-        forced.put(
+        putDocumentValue(
+            forced,
             m.getDocumentField().trim(),
             PSPipelineMappingEvaluator.applyTransform(
                 m.getTransform(), m.getTransformArgs(), null));
@@ -489,16 +491,32 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
   private static Map<String, Object> objectToRow(JSONObject obj) {
     Map<String, Object> row = new LinkedHashMap<>();
     for (String name : obj.keySet()) {
-      Object val = obj.opt(name);
-      if (val == JSONObject.NULL) {
-        row.put(name, null);
-      } else if (val instanceof JSONObject || val instanceof JSONArray) {
-        row.put(name, val.toString());
-      } else {
-        row.put(name, val);
-      }
+      row.put(name, jsonValue(obj.opt(name)));
     }
     return row;
+  }
+
+  /**
+   * Convert a parsed JSON node into plain {@code Map}/{@code List}/scalar values (#8405): nested
+   * backend documents stay structured so nested backend paths ({@code a/b/c}, {@code $.a.b.c})
+   * can traverse them, instead of collapsing to a JSON string. Scalars and {@code null} pass
+   * through unchanged, preserving the previous flat-row values.
+   */
+  private static Object jsonValue(Object val) {
+    if (val == null || val == JSONObject.NULL) {
+      return null;
+    }
+    if (val instanceof JSONObject obj) {
+      return objectToRow(obj);
+    }
+    if (val instanceof JSONArray array) {
+      List<Object> list = new ArrayList<>(array.length());
+      for (int i = 0; i < array.length(); i++) {
+        list.add(jsonValue(array.opt(i)));
+      }
+      return list;
+    }
+    return val;
   }
 
   static List<Map<String, Object>> mapRows(PipelineResourceIr resource, List<Map<String, Object>> raw)
@@ -544,7 +562,7 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
                   + e.getMessage(),
               e);
         }
-        dest.put(m.getDocumentField().trim(), value);
+        putDocumentValue(dest, m.getDocumentField().trim(), value);
         if (value != null && !(value instanceof String s && s.isBlank())) {
           anyValue = true;
         }
@@ -600,6 +618,15 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
       if (m.getDocumentField() != null && !m.getDocumentField().isBlank()) {
         aliases.add(m.getDocumentField().trim());
       }
+      // Nested-path spellings (#8405): conditions may name a.b.c for a/b/c fields and vice versa.
+      String backendDot = PSPipelineNestedJson.dotJoinedPath(backend);
+      if (backendDot != null) {
+        aliases.add(backendDot);
+      }
+      String documentDot = PSPipelineNestedJson.dotJoinedPath(m.getDocumentField());
+      if (documentDot != null) {
+        aliases.add(documentDot);
+      }
       for (String alias : aliases) {
         context.putIfAbsent(alias, value);
         context.putIfAbsent(alias.toLowerCase(Locale.ROOT), value);
@@ -609,6 +636,19 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     return context;
   }
 
+  /**
+   * Write a mapped value into a destination document row (#8405): nested-JSON document fields
+   * ({@code a/b/c}, {@code $.a.b.c}) nest under their parent path; every other spelling (flat
+   * keys, classic {@code @} paths) keeps the legacy verbatim flat key.
+   */
+  private static void putDocumentValue(Map<String, Object> dest, String documentField, Object value) {
+    if (PSPipelineNestedJson.isNestedJsonPath(documentField)) {
+      PSPipelineNestedJson.putNested(dest, PSPipelineNestedJson.parsePath(documentField), value);
+    } else {
+      dest.put(documentField, value);
+    }
+  }
+
   private static Object lookupBackend(Map<String, Object> src, String backend) {
     if (src == null || backend == null || backend.isBlank()) {
       return null;
@@ -616,6 +656,16 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     String key = backend.trim();
     if (src.containsKey(key)) {
       return src.get(key);
+    }
+    // Nested backend path (#8405): traverse structured source documents. Runs before the
+    // legacy last-segment fallback so "a.b.c" means a->b->c when the document has that
+    // shape, while classic "TABLE.COLUMN" backends (no such nested map) still fall through.
+    List<String> backendPath = PSPipelineNestedJson.parsePath(key);
+    if (backendPath.size() >= 2) {
+      Object nested = PSPipelineNestedJson.findNested(src, backendPath);
+      if (nested != PSPipelineNestedJson.ABSENT) {
+        return nested;
+      }
     }
     for (Map.Entry<String, Object> e : src.entrySet()) {
       if (e.getKey() != null && e.getKey().equalsIgnoreCase(key)) {

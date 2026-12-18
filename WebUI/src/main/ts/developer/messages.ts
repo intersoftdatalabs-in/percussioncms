@@ -1655,6 +1655,16 @@ export const DEV_MSG_KEYS = {
   PIPE_PAGE_TANK_SAVE_ERROR: "perc.ui.developer@Could not save Page Data Tank.",
   PIPE_PAGE_TANK_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving the Page Data Tank.",
+  PIPE_PAGE_TANK_JSON_SCHEMA: "perc.ui.developer@JSON Schema contract (inline)",
+  PIPE_PAGE_TANK_JSON_SCHEMA_PLACEHOLDER:
+    "perc.ui.developer@{\"type\":\"object\",\"required\":[\"address\"]}",
+  PIPE_PAGE_TANK_JSON_SCHEMA_REF: "perc.ui.developer@JSON Schema file reference",
+  PIPE_PAGE_TANK_JSON_SCHEMA_REF_PLACEHOLDER: "perc.ui.developer@schemas/item.json",
+  PIPE_PAGE_TANK_JSON_SCHEMA_ENABLED:
+    "perc.ui.developer@Validate payloads against the JSON Schema contract",
+  PIPE_PAGE_TANK_JSON_SCHEMA_HINT:
+    "perc.ui.developer@Optional: validate request and result rows against this JSON Schema. Inline JSON wins over the file reference; the reference is relative to the pipeline store.",
+  PIPE_DOC_TREE_TITLE: "perc.ui.developer@Document field tree",
   PIPE_WEBHOOK: "perc.ui.developer@HTTP webhook hooks",
   PIPE_WEBHOOK_HINT:
     "perc.ui.developer@Attach loopback or bundled local HTTP webhooks as pre/post execute hooks. Cloud URLs and credentials are rejected. Missing URL skips that hook (no invented delivery).",

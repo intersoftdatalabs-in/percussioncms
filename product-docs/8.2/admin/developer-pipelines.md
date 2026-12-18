@@ -631,6 +631,44 @@ Notes for operators and integrators:
    mappings (for example `itemSku` / `itemName` keys) instead of the raw
    fixture keys.
 
+## Product path — nested JSON documents & JSON Schema contracts
+
+A **Document field** may address a nested location instead of a flat key, in
+any of these spellings: `address/city`, `$.address.city`, or `address.city`.
+Query results then project a nested object — `{"address":{"city":"…"}}` —
+instead of one flat property per segment, for both SQL and HTTP resources.
+Classic XML attribute fields such as `Properties/@Type` keep their legacy
+flat leaf key, and flat keys are unchanged, so existing documents do not
+change shape. The Pipe IR inspect card gains a **Document field tree** that
+renders the saved fields with their nesting.
+
+On **UPDATE** resources the same paths read nested request bodies: a row
+such as `{"sku":"BK-1","address":{"city":"Austin"}}` binds `address/city`
+to the `CITY` column, while the legacy flat leaf key (`"city"`) still works.
+
+In **Page Data Tank** you can also attach an optional JSON Schema contract:
+
+1. Paste inline JSON under **JSON Schema contract (inline)** — or reference a
+   file under the pipeline store in **JSON Schema file reference** (relative
+   paths only; inline JSON wins when both are set).
+2. Check **Validate payloads against the JSON Schema contract** and choose
+   **Save Page Data Tank**. Malformed schemas, external `$ref` targets, and
+   traversal paths are **400** at save time; a null field preserves the
+   stored value and a blank field clears it.
+3. With the contract enabled, submitted request rows and projected result
+   rows are validated before the backend runs / before rows are returned. A
+   mismatch fails the execute closed with a `JSON Schema … validation failed
+   at $.path` error.
+4. Generated OpenAPI documents gain a per-resource `<app>_<resource>_Row`
+   component whose nested `properties` mirror the document fields, plus the
+   contract under `x-percussion-json-schema(-enabled|-ref)`.
+
+Supported schema keywords are the common core: `type`, `enum`, `const`,
+`required`, `properties` / `patternProperties` / `additionalProperties`,
+`items`, length/item/property bounds, `minimum`/`maximum` (and exclusive
+forms), `multipleOf`, `pattern`, `allOf` / `anyOf` / `oneOf` / `not`, and
+local `$ref` pointers (`#/$defs/…`). `format` is annotation-only.
+
 ## Product path — results paging (read)
 
 1. As **Admin**, open an application detail page and enter a **resource** name
@@ -936,6 +974,10 @@ Notes for operators and integrators:
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-catalog-pickers.spec.js`.
 - Surface-filtered Playwright for field mappings save + Test invoke projection lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-mapper-persist.spec.js`.
+- Surface-filtered Playwright for nested JSON document projection, the document
+  field tree, JSON Schema contract authoring, and fail-closed runtime validation
+  lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-nested-json.spec.js`.
 - Surface-filtered Playwright for conditional/transformed mappings, the
   `allowEmptyDocReturn` runtime policy, and native IR validation diagnostics
   lives under
@@ -986,7 +1028,7 @@ The chrome calls:
 | Create resource from table | `POST /services/pipelines/{app}/resources/fromTable` (**Admin**; live JDBC introspection → SQL backend tank + starter `COLUMN` mappings; duplicate **409**) |
 | Guess mappings | `POST /services/pipelines/{app}/resources/{resource}/mapper/guess` (**Admin**; read-only name-similarity preview `{documentFields?, backendColumns?}`; defaults backend columns to live JDBC metadata for a datasource-bound SQL tank) |
 | Selector | `PUT /services/pipelines/{app}/resources/{resource}/selector` (**Admin**; `nativeStatement` single-SELECT validated + `unique` DISTINCT) |
-| Page Data Tank | `PUT /services/pipelines/{app}/resources/{resource}/pageTank` (**Admin**; `schemaSource` absolute URL + `actionTypeXmlField`) |
+| Page Data Tank | `PUT /services/pipelines/{app}/resources/{resource}/pageTank` (**Admin**; `schemaSource` absolute URL + `actionTypeXmlField` + opt-in `jsonSchema` / `jsonSchemaRef` / `jsonSchemaEnabled` contract) |
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
 | Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params, condition, `onError` FAIL\|CONTINUE) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |

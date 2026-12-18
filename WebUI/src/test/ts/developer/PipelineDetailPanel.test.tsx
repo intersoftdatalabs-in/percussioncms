@@ -20,8 +20,10 @@ import {
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { PipelineDetailPanel } from "../../../main/ts/developer/PipelineDetailPanel";
 import {
+  buildDocumentFieldTree,
   buildSqlBackendTankSavePayload,
   clientMapperRowError,
+  parseDocumentFieldPath,
   emptyMapperRow,
   isSqlHttpTankConflict,
   formatNameValueLines,
@@ -1668,6 +1670,76 @@ describe("PipelineDetailPanel", () => {
         (screen.getByTestId("developer-pipe-page-tank-action-field") as HTMLInputElement).value,
       ).toBe("action");
     });
+  });
+
+  it("document field paths parse slash, JSONPath, and dotted spellings alike (#8405)", () => {
+    expect(parseDocumentFieldPath("address/city")).toEqual(["address", "city"]);
+    expect(parseDocumentFieldPath("$.address.city")).toEqual(["address", "city"]);
+    expect(parseDocumentFieldPath("link/@url")).toEqual(["link", "url"]);
+    expect(parseDocumentFieldPath("not a path!")).toEqual([]);
+    const tree = buildDocumentFieldTree([
+      "sku",
+      "address/city",
+      "$.address.zip",
+      "link/@url",
+    ]);
+    const byName = Object.fromEntries(tree.map((n) => [n.name, n]));
+    expect(byName.sku.children).toEqual([]);
+    expect(byName.url).toBeDefined();
+    expect(byName.address.children.map((c) => c.name).sort()).toEqual(["city", "zip"]);
+    expect(byName.address.children.find((c) => c.name === "city")?.path).toBe("address.city");
+  });
+
+  it("page tank JSON Schema contract hydrates and saves only changed fields (#8405)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "QUERY",
+          stages: {
+            pageTank: {
+              present: true,
+              schemaSource: "http://localhost/schema/content.dtd",
+              actionTypeXmlField: "action",
+              jsonSchema: '{"type":"object"}',
+              jsonSchemaRef: "schemas/item.json",
+              jsonSchemaEnabled: true,
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-page-tank-json-schema") as HTMLTextAreaElement)
+          .value,
+      ).toBe('{"type":"object"}');
+      expect(
+        (screen.getByTestId("developer-pipe-page-tank-json-schema-ref") as HTMLInputElement)
+          .value,
+      ).toBe("schemas/item.json");
+      expect(
+        (screen.getByTestId("developer-pipe-page-tank-json-schema-enabled") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-page-tank-json-schema"), {
+      target: { value: '{"type":"object","required":["address"]}' },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-page-tank-save"));
+    await waitFor(() => {
+      expect(putPageTank).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        jsonSchema: '{"type":"object","required":["address"]}',
+      });
+    });
+    const sent = putPageTank.mock.calls[0][2] as Record<string, unknown>;
+    expect("jsonSchemaEnabled" in sent).toBe(false);
+    expect("schemaSource" in sent).toBe(false);
   });
 
   it("selector saves only the changed field so an untouched native statement is preserved", async () => {
