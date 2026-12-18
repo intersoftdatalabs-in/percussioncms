@@ -46,6 +46,13 @@ public final class PSPipelineBinaryPath {
 
   static final int MAX_CONTENT_TYPE_CHARS = 128;
 
+  static final int MAX_IDENTIFIER_CHARS = 128;
+
+  static final int MAX_FILENAME_CHARS = 255;
+
+  private static final Pattern SQL_IDENTIFIER_PART =
+      Pattern.compile("^[A-Za-z_][A-Za-z0-9_$]*$");
+
   private static final Pattern CONTENT_TYPE =
       Pattern.compile("^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$");
 
@@ -131,6 +138,91 @@ public final class PSPipelineBinaryPath {
     }
     if (!CONTENT_TYPE.matcher(raw).matches()) {
       throw new PSPipelineIrException("Binary resource content type is invalid");
+    }
+    return raw;
+  }
+
+  /**
+   * Validate one SQL identifier part for a BLOB binding (BIN-02): a bare identifier, or
+   * {@code schema.table} for the table. Values are only ever bound as parameters; identifiers are
+   * interpolated into the SELECT, so anything beyond the safe identifier shape fails closed.
+   *
+   * @return trimmed identifier, never {@code null}
+   */
+  public static String requireSafeSqlIdentifier(String rawValue, String fieldName)
+      throws PSPipelineIrException {
+    return requireSafeSqlIdentifier(rawValue, fieldName, true);
+  }
+
+  /**
+   * As {@link #requireSafeSqlIdentifier(String, String)} with explicit qualification control:
+   * only the table may carry a {@code schema.table} qualifier; columns and the key param must
+   * be single identifier segments (a qualified blob column would miss its JDBC result label).
+   */
+  public static String requireSafeSqlIdentifier(
+      String rawValue, String fieldName, boolean allowQualified) throws PSPipelineIrException {
+    if (StringUtils.isBlank(rawValue)) {
+      throw new PSPipelineIrException("Binary SQL binding " + fieldName + " is required");
+    }
+    String raw = rawValue.trim();
+    if (raw.length() > MAX_IDENTIFIER_CHARS
+        || raw.indexOf('\0') >= 0
+        || raw.indexOf('/') >= 0
+        || raw.indexOf('\\') >= 0) {
+      throw new PSPipelineIrException("Binary SQL binding " + fieldName + " is invalid");
+    }
+    String[] parts = raw.split("\\.", -1);
+    if (!allowQualified && parts.length > 1) {
+      throw new PSPipelineIrException("Binary SQL binding " + fieldName + " is invalid");
+    }
+    for (String part : parts) {
+      if (!SQL_IDENTIFIER_PART.matcher(part).matches()) {
+        throw new PSPipelineIrException("Binary SQL binding " + fieldName + " is invalid");
+      }
+    }
+    return raw;
+  }
+
+  /**
+   * Validate the Content-Disposition type (BIN-03): blank stays {@code null} (no header),
+   * otherwise only {@code attachment} / {@code inline} (case-insensitive).
+   *
+   * @return normalized lowercase disposition, or {@code null}
+   */
+  public static String requireSafeContentDisposition(String rawValue)
+      throws PSPipelineIrException {
+    if (StringUtils.isBlank(rawValue)) {
+      return null;
+    }
+    String raw = rawValue.trim().toLowerCase(Locale.ROOT);
+    if (PipelineBinaryResourceIr.DISPOSITION_ATTACHMENT.equals(raw)
+        || PipelineBinaryResourceIr.DISPOSITION_INLINE.equals(raw)) {
+      return raw;
+    }
+    throw new PSPipelineIrException("Binary content disposition must be attachment or inline");
+  }
+
+  /**
+   * Validate a download filename (BIN-03): a single portable segment — no separators, quotes,
+   * controls, or traversal. Blank stays {@code null} (filename derived from the fixture path).
+   *
+   * @return trimmed filename, or {@code null}
+   */
+  public static String requireSafeFilename(String rawValue) throws PSPipelineIrException {
+    if (StringUtils.isBlank(rawValue)) {
+      return null;
+    }
+    String raw = rawValue.trim();
+    if (raw.length() > MAX_FILENAME_CHARS
+        || raw.indexOf('/') >= 0
+        || raw.indexOf('\\') >= 0
+        || raw.indexOf('"') >= 0
+        || raw.indexOf('\0') >= 0
+        || raw.chars().anyMatch(ch -> ch < 32 || ch == 127)
+        || ".".equals(raw)
+        || "..".equals(raw)
+        || raw.contains("..")) {
+      throw new PSPipelineIrException("Binary filename is invalid");
     }
     return raw;
   }

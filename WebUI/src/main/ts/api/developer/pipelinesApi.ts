@@ -15,12 +15,13 @@
  * limitations under the License.
  */
 
-import { get, getBinary, post, put, del } from "../client";
+import { get, getBinary, post, postText, put, del } from "../client";
 import { PATHS } from "../paths";
 import type {
   ApplicationDetail,
   ApplicationSummary,
   ApplicationValidationResult,
+  PipelineApplicationUpdateRequest,
   PipelineBinaryBytes,
   PipelineBinaryResource,
   PipelineCacheConfig,
@@ -941,7 +942,67 @@ export async function retrieveBinaryResource(
   const out = await getBinary(
     `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/binary`,
   );
-  return { bytes: out.bytes, contentType: out.contentType };
+  return {
+    bytes: out.bytes,
+    contentType: out.contentType,
+    contentDisposition: out.contentDisposition || undefined,
+    filename: parseContentDispositionFilename(out.contentDisposition),
+  };
+}
+
+/** Extract the download filename from a Content-Disposition header value (BIN-03). */
+export function parseContentDispositionFilename(
+  header: string | null | undefined,
+): string | undefined {
+  if (!header) {
+    return undefined;
+  }
+  const star = /filename\*=(?:UTF-8'')?([^;]+)/i.exec(header);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ""));
+    } catch {
+      return star[1].trim().replace(/^"|"$/g, "");
+    }
+  }
+  const plain = /filename="([^"]+)"/i.exec(header) ?? /filename=([^;]+)/i.exec(header);
+  return plain?.[1]?.trim().replace(/^"|"$/g, "") || undefined;
+}
+
+/** Jackson root for {@link PipelineApplicationUpdateRequest}. */
+export const PIPELINE_APPLICATION_UPDATE_REQUEST_ROOT =
+  "PipelineApplicationUpdateRequest";
+
+/** PUT /services/pipelines/{idOrName} — edit description/requestRoot (APP-05). */
+export async function updatePipelineApplicationMetadata(
+  idOrName: string,
+  body: PipelineApplicationUpdateRequest,
+): Promise<ApplicationDetail> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await put<unknown>(`${PATHS.PIPELINES}/${key}`, {
+    [PIPELINE_APPLICATION_UPDATE_REQUEST_ROOT]: body,
+  });
+  return unwrapApplicationDetail(payload);
+}
+
+/** POST /services/pipelines/{idOrName}/ir/promote — materialize classic app as Native IR (APP-05). */
+export async function promotePipelineToNativeIr(
+  idOrName: string,
+): Promise<PipelineIrDocument> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await post<unknown>(`${PATHS.PIPELINES}/${key}/ir/promote`, {});
+  return unwrapPipelineIrDocument(payload);
+}
+
+/** POST /services/pipelines/importIr — import a validated Native IR JSON document (APP-05). */
+export async function importPipelineNativeIr(
+  json: string | unknown,
+): Promise<ApplicationDetail> {
+  const body = typeof json === "string" ? json : JSON.stringify(json);
+  const payload = await postText<unknown>(`${PATHS.PIPELINES}/importIr`, body, {
+    "Content-Type": "application/json",
+  });
+  return unwrapApplicationDetail(payload);
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineResultPage}. */

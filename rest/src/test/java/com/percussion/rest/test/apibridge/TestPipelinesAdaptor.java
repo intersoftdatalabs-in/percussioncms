@@ -23,6 +23,7 @@ import com.percussion.rest.pipelines.ApplicationExport;
 import com.percussion.rest.pipelines.ApplicationSummary;
 import com.percussion.rest.pipelines.ApplicationValidationResult;
 import com.percussion.rest.pipelines.IPipelinesAdaptor;
+import com.percussion.rest.pipelines.PipelineApplicationUpdateRequest;
 import com.percussion.rest.pipelines.PipelineBinaryResource;
 import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
@@ -438,6 +439,30 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
 
   @Override
   public ApplicationDetail createApplication(URI baseUri, PipelineCreateRequest request) {
+    return null;
+  }
+
+  @Override
+  public ApplicationDetail updateApplicationMetadata(
+      URI baseUri, String idOrName, PipelineApplicationUpdateRequest request) {
+    ApplicationDetail detail = new ApplicationDetail();
+    detail.setName(idOrName);
+    if (request != null) {
+      detail.setDescription(request.getDescription());
+      // ApplicationDetail.appRoot carries the classic request root (peer toDetail mapping).
+      detail.setAppRoot(request.getRequestRoot());
+    }
+    return detail;
+  }
+
+  @Override
+  public com.percussion.services.pipeline.model.PipelineIrDocument promoteToNativeIr(
+      URI baseUri, String idOrName) {
+    return null;
+  }
+
+  @Override
+  public ApplicationDetail importNativeIr(URI baseUri, String json) {
     return null;
   }
 

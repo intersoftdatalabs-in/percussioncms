@@ -63,7 +63,9 @@ import {
   startApplication,
   stopApplication,
   testDatasourceBackendConnection,
+  promotePipelineToNativeIr,
   testInvokeResource,
+  updatePipelineApplicationMetadata,
   updatePipelineResource,
 } from "../api/developer/pipelinesApi";
 import { downloadXmlFile } from "../api/developer/contentTypeImportExport";
@@ -1519,6 +1521,12 @@ interface PipelineDraftSnapshot {
   txMode: string;
   binaryPath: string;
   binaryContentType: string;
+  binarySqlTable: string;
+  binarySqlBlobColumn: string;
+  binarySqlKeyColumn: string;
+  binarySqlKeyParam: string;
+  binaryDisposition: string;
+  binaryFilename: string;
   resultPageUri: string;
   resultPageExtension: string;
   resultPageMime: string;
@@ -1680,6 +1688,21 @@ export function PipelineDetailPanel({
   const fromTableInflight = useRef(false);
   const [binaryPath, setBinaryPath] = useState("pipeline-binary-fixture");
   const [binaryContentType, setBinaryContentType] = useState("text/plain");
+  const [binarySqlTable, setBinarySqlTable] = useState("");
+  const [binarySqlBlobColumn, setBinarySqlBlobColumn] = useState("");
+  const [binarySqlKeyColumn, setBinarySqlKeyColumn] = useState("");
+  const [binarySqlKeyParam, setBinarySqlKeyParam] = useState("");
+  const [binaryDisposition, setBinaryDisposition] = useState("");
+  const [binaryFilename, setBinaryFilename] = useState("");
+  const [binaryRetrievedFilename, setBinaryRetrievedFilename] = useState<string | null>(null);
+  const [metaDescription, setMetaDescription] = useState("");
+  const [metaRequestRoot, setMetaRequestRoot] = useState("");
+  const [metaBusy, setMetaBusy] = useState(false);
+  const [metaError, setMetaError] = useState<string | null>(null);
+  const [metaNotice, setMetaNotice] = useState<string | null>(null);
+  const [promoteBusy, setPromoteBusy] = useState(false);
+  const [promoteError, setPromoteError] = useState<string | null>(null);
+  const [promoteNotice, setPromoteNotice] = useState<string | null>(null);
   const [binaryBusy, setBinaryBusy] = useState(false);
   const [binaryError, setBinaryError] = useState<string | null>(null);
   const [binaryNotice, setBinaryNotice] = useState<string | null>(null);
@@ -1885,6 +1908,21 @@ export function PipelineDetailPanel({
     setFromTableBusy(false);
     setBinaryPath("pipeline-binary-fixture");
     setBinaryContentType("text/plain");
+    setBinarySqlTable("");
+    setBinarySqlBlobColumn("");
+    setBinarySqlKeyColumn("");
+    setBinarySqlKeyParam("");
+    setBinaryDisposition("");
+    setBinaryFilename("");
+    setBinaryRetrievedFilename(null);
+    setMetaDescription("");
+    setMetaRequestRoot("");
+    setMetaBusy(false);
+    setMetaError(null);
+    setMetaNotice(null);
+    setPromoteBusy(false);
+    setPromoteError(null);
+    setPromoteNotice(null);
     setBinaryBusy(false);
     setBinaryError(null);
     setBinaryNotice(null);
@@ -1942,6 +1980,9 @@ export function PipelineDetailPanel({
       .then((d) => {
         if (!cancelled) {
           setDetail(d);
+          setMetaDescription(d.description || "");
+          // ApplicationDetail.appRoot carries the classic request root (peer toDetail mapping).
+          setMetaRequestRoot(d.appRoot || "");
           setResourceName(defaultResourceName(d));
         }
       })
@@ -1954,6 +1995,12 @@ export function PipelineDetailPanel({
         if (!cancelled) {
           setIr(doc);
           setIrLoading(false);
+          if (doc.app?.requestRoot) {
+            setMetaRequestRoot((current) => current || doc.app?.requestRoot || "");
+          }
+          if (doc.app?.description) {
+            setMetaDescription((current) => current || doc.app?.description || "");
+          }
           const firstHttp = (doc.resources || []).find((r) =>
             (r.stages?.backendTank?.adapterType || "").toUpperCase().includes("HTTP"),
           );
@@ -2059,6 +2106,52 @@ export function PipelineDetailPanel({
     if (!ir || !key) return;
     const match = (ir.resources || []).find((r) => (r.name || "").trim() === key);
     if (!match) return;
+    // Hydrate binary editor fields from the stored IR binary stage (#8406 BIN-02/BIN-03).
+    // An existing resource without a binary stage resets to defaults so a previous
+    // resource's binding can never leak into a save for the newly selected resource;
+    // a SQL-only binary clears the fixture path instead of leaving the bundled default.
+    const storedBinary = match.binary;
+    if (!storedBinary) {
+      setBinaryPath((current) =>
+        current === "pipeline-binary-fixture" ? current : "pipeline-binary-fixture",
+      );
+      setBinaryContentType((current) => (current === "text/plain" ? current : "text/plain"));
+      setBinarySqlTable((current) => (current === "" ? current : ""));
+      setBinarySqlBlobColumn((current) => (current === "" ? current : ""));
+      setBinarySqlKeyColumn((current) => (current === "" ? current : ""));
+      setBinarySqlKeyParam((current) => (current === "" ? current : ""));
+      setBinaryDisposition((current) => (current === "" ? current : ""));
+      setBinaryFilename((current) => (current === "" ? current : ""));
+    } else {
+      setBinaryPath((current) =>
+        current === (storedBinary.path || "") ? current : storedBinary.path || "",
+      );
+      setBinaryContentType((current) =>
+        current === (storedBinary.contentType || "text/plain")
+          ? current
+          : storedBinary.contentType || "text/plain",
+      );
+      setBinarySqlTable((current) =>
+        current === (storedBinary.sqlTable || "") ? current : storedBinary.sqlTable || "",
+      );
+      setBinarySqlBlobColumn((current) =>
+        current === (storedBinary.sqlBlobColumn || "") ? current : storedBinary.sqlBlobColumn || "",
+      );
+      setBinarySqlKeyColumn((current) =>
+        current === (storedBinary.sqlKeyColumn || "") ? current : storedBinary.sqlKeyColumn || "",
+      );
+      setBinarySqlKeyParam((current) =>
+        current === (storedBinary.sqlKeyParam || "") ? current : storedBinary.sqlKeyParam || "",
+      );
+      setBinaryDisposition((current) =>
+        current === (storedBinary.contentDisposition || "")
+          ? current
+          : storedBinary.contentDisposition || "",
+      );
+      setBinaryFilename((current) =>
+        current === (storedBinary.filename || "") ? current : storedBinary.filename || "",
+      );
+    }
     const storedRows = (match.stages?.mapper?.mappings || []).map((m) =>
       mapperEntryFromWire(m));
     const candidate = storedRows.length > 0 ? storedRows : [emptyMapperRow()];
@@ -3866,6 +3959,58 @@ export function PipelineDetailPanel({
     }
   }
 
+  async function onSaveMetadata(): Promise<void> {
+    if (!detail || metaBusy) return;
+    setMetaBusy(true);
+    setMetaError(null);
+    setMetaNotice(null);
+    try {
+      const saved = await updatePipelineApplicationMetadata(idOrName, {
+        description: metaDescription,
+        requestRoot: metaRequestRoot.trim() || null,
+      });
+      if (!mountedRef.current) return;
+      setDetail(saved);
+      setMetaDescription(saved.description || "");
+      if (saved.appRoot) setMetaRequestRoot(saved.appRoot);
+      setMetaNotice(DEV_MSG.PIPE_META_SAVED);
+      try {
+        const nextIr = await getPipelineIr(idOrName);
+        if (mountedRef.current) setIr(nextIr);
+      } catch {
+        // Metadata persisted; IR refresh is best-effort (peer binary-save pattern).
+      }
+    } catch (err: unknown) {
+      handleStageLockConflict(err);
+      if (!mountedRef.current) return;
+      setMetaError(lifecycleErrMsg(err, DEV_MSG.PIPE_META_SAVE_ERROR));
+    } finally {
+      if (mountedRef.current) setMetaBusy(false);
+    }
+  }
+
+  async function onPromoteToNativeIr(): Promise<void> {
+    if (!detail || promoteBusy) return;
+    setPromoteBusy(true);
+    setPromoteError(null);
+    setPromoteNotice(null);
+    try {
+      const promoted = await promotePipelineToNativeIr(idOrName);
+      if (!mountedRef.current) return;
+      setIr(promoted);
+      setPromoteNotice(DEV_MSG.PIPE_IR_PROMOTED);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setPromoteError(
+        isApiError(err) && err.status === 409
+          ? DEV_MSG.PIPE_IR_PROMOTE_EXISTS
+          : lifecycleErrMsg(err, DEV_MSG.PIPE_IR_PROMOTE_ERROR),
+      );
+    } finally {
+      if (mountedRef.current) setPromoteBusy(false);
+    }
+  }
+
   async function onSaveBinaryResource(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || binaryInflight.current) return false;
     const resource = resourceName.trim();
@@ -3875,7 +4020,19 @@ export function PipelineDetailPanel({
       return false;
     }
     const path = binaryPath.trim();
-    if (!path) {
+    const sqlTable = binarySqlTable.trim();
+    const sqlBlobColumn = binarySqlBlobColumn.trim();
+    const sqlKeyColumn = binarySqlKeyColumn.trim();
+    const sqlKeyParam = binarySqlKeyParam.trim();
+    const sqlValues = [sqlTable, sqlBlobColumn, sqlKeyColumn, sqlKeyParam];
+    const hasSqlBinding = sqlValues.every((v) => v.length > 0);
+    const hasAnySql = sqlValues.some((v) => v.length > 0);
+    if (hasAnySql && !hasSqlBinding) {
+      setBinaryError(DEV_MSG.PIPE_BINARY_SQL_REQUIRED);
+      setBinaryNotice(null);
+      return false;
+    }
+    if (!path && !hasSqlBinding) {
       setBinaryError(DEV_MSG.PIPE_BINARY_PATH_REQUIRED);
       setBinaryNotice(null);
       return false;
@@ -3886,18 +4043,40 @@ export function PipelineDetailPanel({
     setBinaryNotice(null);
     try {
       const saved = await putBinaryResource(idOrName, resource, {
-        path,
+        path: path || undefined,
         contentType: binaryContentType.trim() || "application/octet-stream",
+        ...(hasSqlBinding
+          ? {
+              sqlTable,
+              sqlBlobColumn,
+              sqlKeyColumn,
+              sqlKeyParam,
+            }
+          : {}),
+        ...(binaryDisposition ? { contentDisposition: binaryDisposition } : {}),
+        ...(binaryFilename.trim() ? { filename: binaryFilename.trim() } : {}),
       });
       if (!mountedRef.current) return false;
       if (saved.path) setBinaryPath(saved.path);
       if (saved.contentType) setBinaryContentType(saved.contentType);
+      if (saved.sqlTable) setBinarySqlTable(saved.sqlTable);
+      if (saved.sqlBlobColumn) setBinarySqlBlobColumn(saved.sqlBlobColumn);
+      if (saved.sqlKeyColumn) setBinarySqlKeyColumn(saved.sqlKeyColumn);
+      if (saved.sqlKeyParam) setBinarySqlKeyParam(saved.sqlKeyParam);
+      if (saved.contentDisposition) setBinaryDisposition(saved.contentDisposition);
+      if (saved.filename) setBinaryFilename(saved.filename);
       setBinaryNotice(DEV_MSG.PIPE_BINARY_SAVED);
       if (draftSnapshotRef.current) {
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
-          binaryPath: saved.path || binaryPath,
+          binaryPath: saved.path ?? binaryPath,
           binaryContentType: saved.contentType || binaryContentType,
+          binarySqlTable: saved.sqlTable ?? binarySqlTable,
+          binarySqlBlobColumn: saved.sqlBlobColumn ?? binarySqlBlobColumn,
+          binarySqlKeyColumn: saved.sqlKeyColumn ?? binarySqlKeyColumn,
+          binarySqlKeyParam: saved.sqlKeyParam ?? binarySqlKeyParam,
+          binaryDisposition: saved.contentDisposition ?? binaryDisposition,
+          binaryFilename: saved.filename ?? binaryFilename,
         };
       }
       if (!options?.skipIrRefresh) {
@@ -3937,6 +4116,7 @@ export function PipelineDetailPanel({
       const payload = await retrieveBinaryResource(idOrName, resource);
       if (!mountedRef.current) return;
       setBinaryBytes(payload.bytes);
+      setBinaryRetrievedFilename(payload.filename || null);
       setBinaryPreviewType(payload.contentType);
       setBinaryPreview(decodeBinaryPreview(payload.bytes));
       if (payload.contentType) setBinaryContentType(payload.contentType.split(";")[0].trim());
@@ -3960,7 +4140,8 @@ export function PipelineDetailPanel({
     const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = objectUrl;
-    a.download = "pipeline-binary-fixture.bin";
+    a.download =
+      binaryRetrievedFilename || binaryFilename.trim() || "pipeline-binary-fixture.bin";
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
   }
@@ -4489,6 +4670,12 @@ export function PipelineDetailPanel({
       txMode,
       binaryPath,
       binaryContentType,
+      binarySqlTable,
+      binarySqlBlobColumn,
+      binarySqlKeyColumn,
+      binarySqlKeyParam,
+      binaryDisposition,
+      binaryFilename,
       resultPageUri,
       resultPageExtension,
       resultPageMime,
@@ -4549,7 +4736,14 @@ export function PipelineDetailPanel({
   const txDirty = snap != null && txMode !== snap.txMode;
   const binaryDirty =
     snap != null &&
-    (binaryPath !== snap.binaryPath || binaryContentType !== snap.binaryContentType);
+    (binaryPath !== snap.binaryPath ||
+      binaryContentType !== snap.binaryContentType ||
+      binarySqlTable !== snap.binarySqlTable ||
+      binarySqlBlobColumn !== snap.binarySqlBlobColumn ||
+      binarySqlKeyColumn !== snap.binarySqlKeyColumn ||
+      binarySqlKeyParam !== snap.binarySqlKeyParam ||
+      binaryDisposition !== snap.binaryDisposition ||
+      binaryFilename !== snap.binaryFilename);
   const resultPageDirty =
     snap != null &&
     (resultPageUri !== snap.resultPageUri ||
@@ -4641,6 +4835,12 @@ export function PipelineDetailPanel({
       setTxMode(savedSnap.txMode);
       setBinaryPath(savedSnap.binaryPath);
       setBinaryContentType(savedSnap.binaryContentType);
+      setBinarySqlTable(savedSnap.binarySqlTable);
+      setBinarySqlBlobColumn(savedSnap.binarySqlBlobColumn);
+      setBinarySqlKeyColumn(savedSnap.binarySqlKeyColumn);
+      setBinarySqlKeyParam(savedSnap.binarySqlKeyParam);
+      setBinaryDisposition(savedSnap.binaryDisposition);
+      setBinaryFilename(savedSnap.binaryFilename);
       setResultPageUri(savedSnap.resultPageUri);
       setResultPageExtension(savedSnap.resultPageExtension);
       setResultPageMime(savedSnap.resultPageMime);
@@ -4838,6 +5038,83 @@ export function PipelineDetailPanel({
                   <dd style={{ margin: 0, ...monoCell }}>{detail.appRoot || "—"}</dd>
                 </dl>
               </div>
+
+              {isAdmin ? (
+                <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-meta">
+                  <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_META_EDIT}</h3>
+                  <div style={{ marginBottom: "12px" }}>
+                    <label htmlFor="developer-pipe-meta-description" style={fieldLabel}>
+                      {DEV_MSG.PIPE_META_DESCRIPTION}
+                    </label>
+                    <input
+                      id="developer-pipe-meta-description"
+                      data-testid="developer-pipe-meta-description"
+                      value={metaDescription}
+                      onChange={(e) => setMetaDescription(e.target.value)}
+                      disabled={fieldsLocked || metaBusy}
+                      style={textInput}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div style={{ marginBottom: "12px" }}>
+                    <label htmlFor="developer-pipe-meta-request-root" style={fieldLabel}>
+                      {DEV_MSG.PIPE_META_REQUEST_ROOT}
+                    </label>
+                    <input
+                      id="developer-pipe-meta-request-root"
+                      data-testid="developer-pipe-meta-request-root"
+                      value={metaRequestRoot}
+                      onChange={(e) => setMetaRequestRoot(e.target.value)}
+                      disabled={fieldsLocked || metaBusy}
+                      style={textInput}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="developer-pipe-meta-save"
+                    aria-label={DEV_MSG.PIPE_META_SAVE}
+                    disabled={fieldsLocked || metaBusy}
+                    onClick={() => void onSaveMetadata()}
+                    style={metaBusy ? disabledPrimary : primaryButton}
+                  >
+                    {metaBusy ? DEV_MSG.PIPE_META_SAVING : DEV_MSG.PIPE_META_SAVE}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="developer-pipe-ir-promote"
+                    aria-label={DEV_MSG.PIPE_IR_PROMOTE}
+                    disabled={fieldsLocked || promoteBusy}
+                    onClick={() => void onPromoteToNativeIr()}
+                    style={{
+                      ...(promoteBusy ? disabledPrimary : primaryButton),
+                      marginLeft: "8px",
+                    }}
+                  >
+                    {promoteBusy ? DEV_MSG.PIPE_IR_PROMOTING : DEV_MSG.PIPE_IR_PROMOTE}
+                  </button>
+                  {metaNotice ? (
+                    <div role="status" data-testid="developer-pipe-meta-notice" style={{ ...successNotice, marginTop: "12px" }}>
+                      {metaNotice}
+                    </div>
+                  ) : null}
+                  {metaError ? (
+                    <div role="alert" data-testid="developer-pipe-meta-error" style={{ ...errorAlert, marginTop: "12px" }}>
+                      {metaError}
+                    </div>
+                  ) : null}
+                  {promoteNotice ? (
+                    <div role="status" data-testid="developer-pipe-ir-promote-notice" style={{ ...successNotice, marginTop: "12px" }}>
+                      {promoteNotice}
+                    </div>
+                  ) : null}
+                  {promoteError ? (
+                    <div role="alert" data-testid="developer-pipe-ir-promote-error" style={{ ...errorAlert, marginTop: "12px" }}>
+                      {promoteError}
+                    </div>
+                  ) : null}
+                </section>
+              ) : null}
 
               <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-datasets">
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_DATASETS}</h3>
@@ -5960,6 +6237,96 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-binary-type"
                   value={binaryContentType}
                   onChange={(e) => setBinaryContentType(e.target.value)}
+                  disabled={fieldsLocked || binaryBusy}
+                  style={textInput}
+                  autoComplete="off"
+                />
+              </div>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_BINARY_SQL_HINT}
+              </p>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-binary-sql-table" style={fieldLabel}>
+                  {DEV_MSG.PIPE_BINARY_SQL_TABLE}
+                </label>
+                <input
+                  id="developer-pipe-binary-sql-table"
+                  data-testid="developer-pipe-binary-sql-table"
+                  value={binarySqlTable}
+                  onChange={(e) => setBinarySqlTable(e.target.value)}
+                  disabled={fieldsLocked || binaryBusy}
+                  style={textInput}
+                  autoComplete="off"
+                />
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-binary-sql-column" style={fieldLabel}>
+                  {DEV_MSG.PIPE_BINARY_SQL_COLUMN}
+                </label>
+                <input
+                  id="developer-pipe-binary-sql-column"
+                  data-testid="developer-pipe-binary-sql-column"
+                  value={binarySqlBlobColumn}
+                  onChange={(e) => setBinarySqlBlobColumn(e.target.value)}
+                  disabled={fieldsLocked || binaryBusy}
+                  style={textInput}
+                  autoComplete="off"
+                />
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-binary-sql-key-column" style={fieldLabel}>
+                  {DEV_MSG.PIPE_BINARY_SQL_KEY_COLUMN}
+                </label>
+                <input
+                  id="developer-pipe-binary-sql-key-column"
+                  data-testid="developer-pipe-binary-sql-key-column"
+                  value={binarySqlKeyColumn}
+                  onChange={(e) => setBinarySqlKeyColumn(e.target.value)}
+                  disabled={fieldsLocked || binaryBusy}
+                  style={textInput}
+                  autoComplete="off"
+                />
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-binary-sql-key-param" style={fieldLabel}>
+                  {DEV_MSG.PIPE_BINARY_SQL_KEY_PARAM}
+                </label>
+                <input
+                  id="developer-pipe-binary-sql-key-param"
+                  data-testid="developer-pipe-binary-sql-key-param"
+                  value={binarySqlKeyParam}
+                  onChange={(e) => setBinarySqlKeyParam(e.target.value)}
+                  disabled={fieldsLocked || binaryBusy}
+                  style={textInput}
+                  autoComplete="off"
+                />
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-binary-disposition" style={fieldLabel}>
+                  {DEV_MSG.PIPE_BINARY_DISPOSITION}
+                </label>
+                <select
+                  id="developer-pipe-binary-disposition"
+                  data-testid="developer-pipe-binary-disposition"
+                  value={binaryDisposition}
+                  onChange={(e) => setBinaryDisposition(e.target.value)}
+                  disabled={fieldsLocked || binaryBusy}
+                  style={textInput}
+                >
+                  <option value="">{""}</option>
+                  <option value="attachment">attachment</option>
+                  <option value="inline">inline</option>
+                </select>
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-binary-filename" style={fieldLabel}>
+                  {DEV_MSG.PIPE_BINARY_FILENAME}
+                </label>
+                <input
+                  id="developer-pipe-binary-filename"
+                  data-testid="developer-pipe-binary-filename"
+                  value={binaryFilename}
+                  onChange={(e) => setBinaryFilename(e.target.value)}
                   disabled={fieldsLocked || binaryBusy}
                   style={textInput}
                   autoComplete="off"

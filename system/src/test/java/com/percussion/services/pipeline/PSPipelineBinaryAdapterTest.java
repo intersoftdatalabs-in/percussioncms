@@ -269,6 +269,186 @@ class PSPipelineBinaryAdapterTest {
         runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture", allowed).getByteLength() > 0);
   }
 
+  @Test
+  @DisplayName("runtime sandbox wiring resolves app-owned files under the IR store root (#8406)")
+  void runtime_retrieveBinary_appOwnedSandbox() throws Exception {
+    Path storeDir = tempDir.resolve("ir-sandbox");
+    Path appDir = storeDir.resolve("sys_cmpDocuments").resolve("files");
+    Files.createDirectories(appDir);
+    byte[] stored = "APP-OWNED-VIA-RUNTIME".getBytes(StandardCharsets.UTF_8);
+    Files.write(appDir.resolve("icon.bin"), stored);
+    PSPipelineIrService ir = new PSPipelineIrService(storeDir);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = binaryResource("files/icon.bin", "application/octet-stream");
+    resource.getBinary().setContentDisposition("attachment");
+    resource.getBinary().setFilename("icon-download.bin");
+    doc.getResources().add(resource);
+    ir.save(doc);
+
+    PSPipelineRuntimeService runtime = new PSPipelineRuntimeService(ir, throwingSql());
+    PipelineBinaryPayload payload = runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture");
+    assertArrayEquals(stored, payload.getBytes());
+    assertEquals("attachment", payload.getContentDisposition());
+    assertEquals("icon-download.bin", payload.getFilename());
+  }
+
+  @Test
+  @DisplayName("BIN-02 SQL BLOB binding streams the bound column with a parameterized key (#8406)")
+  void runtime_retrieveBinary_sqlBlob() throws Exception {
+    Path storeDir = tempDir.resolve("ir-blob");
+    Files.createDirectories(storeDir);
+    PSPipelineIrService ir = new PSPipelineIrService(storeDir);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = binaryResource(null, "application/pdf");
+    PipelineBinaryResourceIr binary = resource.getBinary();
+    binary.setSqlTable("docs");
+    binary.setSqlBlobColumn("data");
+    binary.setSqlKeyColumn("id");
+    binary.setSqlKeyParam("docId");
+    binary.setContentDisposition("inline");
+    binary.setFilename("doc.pdf");
+    // BIN-02 precedence (agy BLOCK #8406): a configured SQL binding wins even when a
+    // fixture path is also present (UI pre-fills the bundled token).
+    binary.setPath(PSPipelineBinaryPath.BUNDLED_TOKEN);
+    doc.getResources().add(resource);
+    ir.save(doc);
+
+    byte[] blobBytes = "%PDF-FAKE".getBytes(StandardCharsets.UTF_8);
+    PSPipelineSqlPlan[] captured = new PSPipelineSqlPlan[1];
+    IPSPipelineSqlAdapter sql =
+        new IPSPipelineSqlAdapter() {
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            captured[0] = plan;
+            return List.of(Map.of("DATA", blobBytes));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            throw new UnsupportedOperationException();
+          }
+        };
+    PSPipelineRuntimeService runtime = new PSPipelineRuntimeService(ir, sql);
+    PipelineExecuteRequest req = PipelineExecuteRequest.ofParams(Map.of("docId", 42));
+    PipelineBinaryPayload payload =
+        runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture", req);
+    assertArrayEquals(blobBytes, payload.getBytes());
+    assertEquals("application/pdf", payload.getContentType());
+    assertEquals("inline", payload.getContentDisposition());
+    assertEquals("doc.pdf", payload.getFilename());
+    assertEquals("SELECT data FROM docs WHERE id = ?", captured[0].getSql());
+    assertEquals(List.of(42), captured[0].getParameters());
+
+    PSPipelineIrException missing =
+        assertThrows(
+            PSPipelineIrException.class,
+            () ->
+                runtime.retrieveBinary(
+                    "sys_cmpDocuments", "binaryFixture", PipelineExecuteRequest.empty()));
+    assertTrue(missing.getMessage().contains("docId"), missing.getMessage());
+  }
+
+  @Test
+  @DisplayName("BIN-02 oversized JDBC Blob fails closed at the cap (#8406)")
+  void runtime_retrieveBinary_sqlBlobExceedsCap() throws Exception {
+    Path storeDir = tempDir.resolve("ir-blob-big");
+    Files.createDirectories(storeDir);
+    PSPipelineIrService ir = new PSPipelineIrService(storeDir);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = binaryResource(null, "application/octet-stream");
+    PipelineBinaryResourceIr binary = resource.getBinary();
+    binary.setSqlTable("docs");
+    binary.setSqlBlobColumn("data");
+    binary.setSqlKeyColumn("id");
+    binary.setSqlKeyParam("docId");
+    doc.getResources().add(resource);
+    ir.save(doc);
+
+    byte[] oversized = new byte[PSPipelineBinaryAdapter.DEFAULT_MAX_BODY_BYTES + 16];
+    java.sql.Blob blob =
+        (java.sql.Blob)
+            java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {java.sql.Blob.class},
+                (proxy, method, args) -> {
+                  if ("getBinaryStream".equals(method.getName())) {
+                    return new java.io.ByteArrayInputStream(oversized);
+                  }
+                  if ("length".equals(method.getName())) {
+                    return (long) oversized.length;
+                  }
+                  if ("free".equals(method.getName())) {
+                    return null;
+                  }
+                  throw new UnsupportedOperationException(method.getName());
+                });
+    IPSPipelineSqlAdapter sql =
+        new IPSPipelineSqlAdapter() {
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            return List.of(Map.of("DATA", blob));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            throw new UnsupportedOperationException();
+          }
+        };
+    PSPipelineRuntimeService runtime = new PSPipelineRuntimeService(ir, sql);
+    PipelineExecuteRequest req = PipelineExecuteRequest.ofParams(Map.of("docId", 7));
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture", req));
+    assertTrue(ex.getMessage().contains("size"), ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("BIN-02/BIN-03 validators reject unsafe identifiers, dispositions, filenames (#8406)")
+  void binaryValidators_rejectUnsafeValues() throws Exception {
+    assertEquals("docs", PSPipelineBinaryPath.requireSafeSqlIdentifier("docs", "table"));
+    assertEquals(
+        "myschema.docs",
+        PSPipelineBinaryPath.requireSafeSqlIdentifier("myschema.docs", "table"));
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineBinaryPath.requireSafeSqlIdentifier("docs; DROP TABLE x", "table"));
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineBinaryPath.requireSafeSqlIdentifier("docs WHERE 1=1", "table"));
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineBinaryPath.requireSafeSqlIdentifier("docs.data", "blob column", false));
+    assertEquals("attachment", PSPipelineBinaryPath.requireSafeContentDisposition("ATTACHMENT"));
+    assertEquals(null, PSPipelineBinaryPath.requireSafeContentDisposition(""));
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineBinaryPath.requireSafeContentDisposition("form-data"));
+    assertEquals("report.pdf", PSPipelineBinaryPath.requireSafeFilename("report.pdf"));
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineBinaryPath.requireSafeFilename("../report.pdf"));
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineBinaryPath.requireSafeFilename("a/b.pdf"));
+  }
+
   private static IPSPipelineSqlAdapter throwingSql() {
     return new IPSPipelineSqlAdapter() {
       @Override

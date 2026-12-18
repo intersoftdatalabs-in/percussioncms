@@ -229,6 +229,95 @@ public class PipelinesResource {
     }
   }
 
+  /**
+   * Admin: edit pipeline application metadata (APP-05): {@code description} / {@code
+   * requestRoot}. A {@code null} field preserves the stored value; a blank description clears it.
+   */
+  @PUT
+  @Path("/{idOrName}")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Edit pipeline application metadata (APP-05)",
+      description =
+          "Admin only. Persists description and/or requestRoot on the classic application via"
+              + " the object store (caller-held lock, never stolen) and keeps native IR metadata"
+              + " in lockstep when present. Null fields preserve stored values. Hidden"
+              + " applications are 400.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Saved; refreshed ApplicationDetail",
+            content = @Content(schema = @Schema(implementation = ApplicationDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Hidden, invalid, or missing body"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "409", description = "Design lock held by another session"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ApplicationDetail updateApplicationMetadata(
+      @PathParam("idOrName") String idOrName, PipelineApplicationUpdateRequest body) {
+    try {
+      if (body == null) {
+        throw new WebApplicationException("Metadata body is required", 400);
+      }
+      ApplicationDetail detail =
+          requireAdaptor().updateApplicationMetadata(uriInfo.getBaseUri(), idOrName, body);
+      if (detail == null) {
+        throw new WebApplicationException("Application not found", 404);
+      }
+      return detail;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Admin: materialize a classic XML Application as Native IR (APP-05). Imports the classic
+   * application and persists the pipeline-ir-v1 document; 409 when native IR already exists.
+   */
+  @POST
+  @Path("/{idOrName}/ir/promote")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Promote a classic pipeline application to Native IR (APP-05)",
+      description =
+          "Admin only. Imports the classic XML Application into Native IR and persists it"
+              + " (pipeline-ir-v1). Fails closed with 409 when native IR already exists —"
+              + " promotion never clobbers. Classic XML Applications are not mutated.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Promoted; persisted Native IR document",
+            content = @Content(schema = @Schema(implementation = PipelineIrDocument.class))),
+        @ApiResponse(responseCode = "400", description = "Hidden or invalid application"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Native IR already exists for this application"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineIrDocument promoteToNativeIr(@PathParam("idOrName") String idOrName) {
+    try {
+      PipelineIrDocument ir = requireAdaptor().promoteToNativeIr(uriInfo.getBaseUri(), idOrName);
+      if (ir == null) {
+        throw new WebApplicationException("Application not found", 404);
+      }
+      return ir;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @PUT
   @Path("/{idOrName}/enabled")
   @Consumes({MediaType.APPLICATION_JSON})
@@ -1261,8 +1350,18 @@ public class PipelinesResource {
       })
   public Response getBinary(@PathParam("app") String app, @PathParam("resource") String resource) {
     try {
+      // Forward query parameters (BIN-02 SQL BLOB key param rides ?docId=42).
+      java.util.Map<String, Object> queryParams = new java.util.LinkedHashMap<>();
+      if (uriInfo != null && uriInfo.getQueryParameters() != null) {
+        uriInfo.getQueryParameters().forEach(
+            (key, values) -> {
+              if (values != null && !values.isEmpty()) {
+                queryParams.put(key, values.get(0));
+              }
+            });
+      }
       PipelineBinaryPayload payload =
-          requireAdaptor().retrieveBinary(uriInfo.getBaseUri(), app, resource);
+          requireAdaptor().retrieveBinary(uriInfo.getBaseUri(), app, resource, queryParams);
       if (payload == null || payload.getByteLength() == 0) {
         throw new WebApplicationException("Binary fixture not found", 404);
       }
@@ -1270,7 +1369,12 @@ public class PipelinesResource {
           payload.getContentType() != null && !payload.getContentType().isBlank()
               ? payload.getContentType()
               : MediaType.APPLICATION_OCTET_STREAM;
-      return Response.ok(payload.getBytes()).type(type).build();
+      Response.ResponseBuilder builder = Response.ok(payload.getBytes()).type(type);
+      String disposition = binaryContentDisposition(payload);
+      if (disposition != null) {
+        builder.header("Content-Disposition", disposition);
+      }
+      return builder.build();
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {
@@ -2042,6 +2146,50 @@ public class PipelinesResource {
     }
   }
 
+  /**
+   * Admin: import a validated Native IR JSON document (APP-05). Create-only: duplicate app names
+   * are 409. The IR document is validated (app name, resource names) before anything persists.
+   */
+  @POST
+  @Path("/importIr")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Import a Native IR JSON document (APP-05)",
+      description =
+          "Admin-only import of one Native IR (pipeline-ir-v1) JSON document — the same"
+              + " document GET /pipelines/{idOrName}/ir returns. Creates the application shell"
+              + " from the IR metadata and persists the IR; duplicate names are 409 (no"
+              + " replace). Invalid IR is 400 with nothing persisted.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Imported",
+            content = @Content(schema = @Schema(implementation = ApplicationDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid Native IR JSON"),
+        @ApiResponse(responseCode = "403", description = "Caller is not Admin"),
+        @ApiResponse(responseCode = "409", description = "Application name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ApplicationDetail importNativeIr(
+      @RequestBody(
+              required = true,
+              description = "Native IR pipeline-ir-v1 JSON document",
+              content = @Content(mediaType = MediaType.APPLICATION_JSON))
+          String json) {
+    try {
+      ApplicationDetail detail = requireAdaptor().importNativeIr(uriInfo.getBaseUri(), json);
+      if (detail == null) {
+        throw new WebApplicationException("Failed to import Native IR", 500);
+      }
+      return detail;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   private static WebApplicationException mapMutationFailure(RuntimeException e) {
     if (e instanceof WebApplicationException wae) {
       return wae;
@@ -2116,6 +2264,33 @@ public class PipelinesResource {
       base = "pipeline";
     }
     return base;
+  }
+
+  /**
+   * BIN-03 Content-Disposition for binary retrieve: only when the IR configured a disposition
+   * type. {@code attachment} reuses the export RFC 6266 builder; {@code inline} mirrors it with
+   * the inline token. Filename is sanitized to a header-safe basename.
+   *
+   * @return header value, or {@code null} when no disposition is configured
+   */
+  static String binaryContentDisposition(PipelineBinaryPayload payload) {
+    if (payload == null || payload.getContentDisposition() == null) {
+      return null;
+    }
+    String type = payload.getContentDisposition().trim().toLowerCase(Locale.ROOT);
+    if (!"attachment".equals(type) && !"inline".equals(type)) {
+      return null;
+    }
+    String filename = sanitizeExportBasename(payload.getFilename());
+    if ("inline".equals(type)) {
+      return "inline; filename=\""
+          + asciiFilenameFallback(filename)
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (BIN-03, same
+          // class as the attachment helper below) — RFC 6266 wire literal, not a path.
+          + "\"; filename*=UTF-8''"
+          + rfc5987Encode(filename);
+    }
+    return contentDispositionAttachment(filename);
   }
 
   /**

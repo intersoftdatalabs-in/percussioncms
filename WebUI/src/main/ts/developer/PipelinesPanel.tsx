@@ -20,6 +20,7 @@ import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { isApiError } from "../api/client";
 import {
   createPipelineApplication,
+  importPipelineNativeIr,
   listApplications,
 } from "../api/developer/pipelinesApi";
 import {
@@ -150,6 +151,11 @@ export function PipelinesPanel(): React.ReactElement {
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createNotice, setCreateNotice] = useState<string | null>(null);
+  /** Native IR JSON import (APP-05, #8406): pasted pipeline-ir-v1 document text. */
+  const [irImportJson, setIrImportJson] = useState("");
+  const [irImportBusy, setIrImportBusy] = useState(false);
+  const [irImportError, setIrImportError] = useState<string | null>(null);
+  const [irImportNotice, setIrImportNotice] = useState<string | null>(null);
   // Generation guard: reset() while a file read is pending must invalidate
   // the late completion, otherwise it repopulates the cleared wizard.
   const importReadGen = useRef(0);
@@ -347,6 +353,79 @@ export function PipelinesPanel(): React.ReactElement {
       setCreateBusy(false);
     }
   }
+
+  async function handleImportNativeIr(): Promise<void> {
+    const json = irImportJson.trim();
+    if (!json) {
+      setIrImportError(DEV_MSG.PIPE_IR_IMPORT_EMPTY);
+      setIrImportNotice(null);
+      return;
+    }
+    setIrImportBusy(true);
+    setIrImportError(null);
+    setIrImportNotice(null);
+    try {
+      const created = await importPipelineNativeIr(json);
+      setIrImportJson("");
+      setIrImportNotice(
+        created.name ? `${DEV_MSG.PIPE_IR_IMPORTED} (${created.name})` : DEV_MSG.PIPE_IR_IMPORTED,
+      );
+      await refresh();
+    } catch (err) {
+      if (isApiError(err) && err.status === 409) {
+        setIrImportError(DEV_MSG.PIPE_IMPORT_DUPLICATE);
+      } else {
+        setIrImportError(panelErrMsg(err, DEV_MSG.PIPE_IR_IMPORT_ERROR));
+      }
+    } finally {
+      setIrImportBusy(false);
+    }
+  }
+
+  const irImportSection = isAdmin ? (
+    <section
+      data-testid="developer-pipe-ir-import"
+      style={{
+        marginBottom: "16px",
+        padding: "12px",
+        border: `1px solid ${catalogColors.softBorder}`,
+        borderRadius: "4px",
+      }}
+    >
+      <h3 style={{ fontSize: "1rem", margin: "0 0 4px" }}>{DEV_MSG.PIPE_IR_IMPORT}</h3>
+      <p style={{ color: catalogColors.muted, fontSize: "0.9rem", margin: "0 0 8px" }}>
+        {DEV_MSG.PIPE_IR_IMPORT_HINT}
+      </p>
+      <textarea
+        aria-label={DEV_MSG.PIPE_IR_IMPORT}
+        data-testid="developer-pipe-ir-import-json"
+        value={irImportJson}
+        disabled={irImportBusy}
+        onChange={(e) => setIrImportJson(e.target.value)}
+        rows={8}
+        style={{ width: "100%", font: "inherit", marginBottom: "8px" }}
+      />
+      <button
+        type="button"
+        data-testid="developer-pipe-ir-import-submit"
+        disabled={irImportBusy}
+        onClick={() => void handleImportNativeIr()}
+        style={openButtonStyle}
+      >
+        {irImportBusy ? DEV_MSG.PIPE_IR_IMPORTING : DEV_MSG.PIPE_IR_IMPORT_SUBMIT}
+      </button>
+      {irImportNotice ? (
+        <div role="status" data-testid="developer-pipe-ir-import-notice" style={{ marginTop: "8px" }}>
+          {irImportNotice}
+        </div>
+      ) : null}
+      {irImportError ? (
+        <div role="alert" data-testid="developer-pipe-ir-import-error" style={{ ...errorAlert, marginTop: "8px" }}>
+          {irImportError}
+        </div>
+      ) : null}
+    </section>
+  ) : null;
 
   const createSection = isAdmin ? (
     <section
@@ -599,6 +678,7 @@ export function PipelinesPanel(): React.ReactElement {
       <div data-testid="developer-pipe-panel">
         {createSection}
         {importSection}
+        {irImportSection}
         {targetNotice ? (
           <CatalogStatus testId="developer-object-target-notice">
             {targetNotice}
@@ -612,6 +692,7 @@ export function PipelinesPanel(): React.ReactElement {
     <div data-testid="developer-pipe-panel">
       {createSection}
       {importSection}
+      {irImportSection}
       <CatalogHint>{DEV_MSG.PIPE_HINT}</CatalogHint>
       {targetNotice ? (
         <CatalogStatus testId="developer-object-target-notice">

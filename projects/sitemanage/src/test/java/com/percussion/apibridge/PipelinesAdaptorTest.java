@@ -51,6 +51,7 @@ import com.percussion.rest.pipelines.ApplicationSummary;
 import com.percussion.rest.pipelines.ApplicationValidationProblem;
 import com.percussion.rest.pipelines.ApplicationValidationResult;
 import com.percussion.rest.pipelines.PipelineAclEntry;
+import com.percussion.rest.pipelines.PipelineApplicationUpdateRequest;
 import com.percussion.rest.pipelines.PipelineBinaryResource;
 import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
@@ -5679,6 +5680,197 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putBinaryResource_sqlBlobBindingAndDisposition() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineBinaryResource body = new PipelineBinaryResource();
+      body.setContentType("application/pdf");
+      body.setSqlTable("docs");
+      body.setSqlBlobColumn("data");
+      body.setSqlKeyColumn("id");
+      body.setSqlKeyParam("docId");
+      body.setContentDisposition("ATTACHMENT");
+      body.setFilename("doc.pdf");
+      PipelineBinaryResource saved =
+          adaptor.putBinaryResource(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "binaryFixture", body);
+      assertEquals(null, saved.getPath());
+      assertEquals("docs", saved.getSqlTable());
+      assertEquals("data", saved.getSqlBlobColumn());
+      assertEquals("id", saved.getSqlKeyColumn());
+      assertEquals("docId", saved.getSqlKeyParam());
+      assertEquals("attachment", saved.getContentDisposition());
+      assertEquals("doc.pdf", saved.getFilename());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineBinaryResourceIr stored = cap.getValue().findResource("binaryFixture").getBinary();
+      assertTrue(stored.hasSqlBinding());
+      assertEquals("attachment", stored.getContentDisposition());
+
+      PipelineBinaryResource partial = new PipelineBinaryResource();
+      partial.setSqlTable("docs");
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putBinaryResource(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "binaryFixture", partial));
+      assertEquals(400, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void updatePromoteAndImportIr_nativeLifecycle() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("sys_cmpDocuments");
+    doc.getApp().setDescription("old");
+    doc.getApp().setRequestRoot("r");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor.ApplicationPersistOps persistOps =
+        mock(PipelinesAdaptor.ApplicationPersistOps.class);
+    PSApplication app = mock(PSApplication.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null,
+            persistOps);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      // APP-05 metadata edit persists classic + syncs native IR.
+      PipelineApplicationUpdateRequest update = new PipelineApplicationUpdateRequest();
+      update.setDescription("Edited description");
+      update.setRequestRoot("newRoot");
+      adaptor.updateApplicationMetadata(
+          URI.create("http://localhost/"), "sys_cmpDocuments", update);
+      verify(persistOps)
+          .saveApplicationMetadata(
+              eq("sys_cmpDocuments"), eq("Edited description"), eq("newRoot"), any());
+      assertEquals("Edited description", doc.getApp().getDescription());
+      assertEquals("newRoot", doc.getApp().getRequestRoot());
+
+      // Promote conflicts when native IR already exists (no clobber).
+      when(ir.exists("sys_cmpDocuments")).thenReturn(true);
+      WebApplicationException conflict =
+          assertThrows(
+              WebApplicationException.class,
+              () -> adaptor.promoteToNativeIr(URI.create("http://localhost/"), "sys_cmpDocuments"));
+      assertEquals(409, conflict.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void promoteToNativeIr_importsClassicAndSaves() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.exists("sys_cmpDocuments")).thenReturn(false);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    PSApplication app = mock(PSApplication.class);
+    when(ir.importClassicApplication(app)).thenReturn(imported);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineIrDocument promoted =
+          adaptor.promoteToNativeIr(URI.create("http://localhost/"), "sys_cmpDocuments");
+      assertEquals(PipelineIrDocument.SOURCE_NATIVE, promoted.getSource());
+      verify(ir).save(promoted);
+    }
+  }
+
+  @Test
+  void importNativeIr_createsShellSavesIrAndRejectsDuplicate() throws Exception {
+    PSApplicationSummary existing = summary(7, "existing_app", "desc", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("native_app");
+    doc.getApp().setDescription("Native desc");
+    doc.getApp().setRequestRoot("nativeRoot");
+    doc.getApp().setEnabled(true);
+    when(ir.fromJson(anyString())).thenReturn(doc);
+    when(ir.exists("native_app")).thenReturn(false);
+    PSApplication createdHolder = mock(PSApplication.class);
+    PipelinesAdaptor.ApplicationPersistOps ops =
+        new PipelinesAdaptor.ApplicationPersistOps() {
+          @Override
+          public PSApplication createEmptyApplication() {
+            return createdHolder;
+          }
+
+          @Override
+          public void saveNewApplication(PSApplication app, PSSecurityToken token) {}
+        };
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {existing},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null,
+            ops);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      ApplicationDetail detail =
+          adaptor.importNativeIr(URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}");
+      assertEquals("native_app", detail.getName());
+      verify(createdHolder).setName("native_app");
+      verify(createdHolder).setRequestRoot("nativeRoot");
+      verify(createdHolder).setDescription("Native desc");
+      verify(ir).save(doc);
+      assertEquals(PipelineIrDocument.SOURCE_NATIVE, doc.getSource());
+
+      when(ir.fromJson(anyString())).thenAnswer(inv -> {
+        PipelineIrDocument dup = new PipelineIrDocument();
+        dup.getApp().setName("existing_app");
+        return dup;
+      });
+      WebApplicationException dupEx =
+          assertThrows(
+              WebApplicationException.class,
+              () -> adaptor.importNativeIr(URI.create("http://localhost/"), "{}"));
+      assertEquals(409, dupEx.getResponse().getStatus());
+    }
+  }
+
+  @Test
   void putResultPage_requiresAdmin() {
     PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
     PipelinesAdaptor adaptor =
@@ -5949,6 +6141,35 @@ class PipelinesAdaptorTest {
             URI.create("http://localhost/"), "sys_cmpDocuments", "binaryFixture");
     assertEquals("text/plain", payload.getContentType());
     assertEquals("PIPE-BIN-FIXTURE\n", new String(payload.getBytes()));
+  }
+
+  @Test
+  void retrieveBinary_forwardsQueryParamsToRuntime() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelineBinaryPayload expected =
+        new PipelineBinaryPayload("application/pdf", new byte[] {1, 2, 3}, null, "attachment", "doc.pdf");
+    ArgumentCaptor<PipelineExecuteRequest> reqCap =
+        ArgumentCaptor.forClass(PipelineExecuteRequest.class);
+    when(runtime.retrieveBinary(eq("sys_cmpDocuments"), eq("binaryFixture"), reqCap.capture()))
+        .thenReturn(expected);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    PipelineBinaryPayload payload =
+        adaptor.retrieveBinary(
+            URI.create("http://localhost/"),
+            "sys_cmpDocuments",
+            "binaryFixture",
+            Map.of("docId", "42"));
+    assertEquals(expected, payload);
+    assertEquals("42", reqCap.getValue().getParams().get("docId"));
   }
 
   @Test

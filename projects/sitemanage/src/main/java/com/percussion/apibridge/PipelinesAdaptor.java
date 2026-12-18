@@ -49,6 +49,7 @@ import com.percussion.rest.pipelines.ApplicationValidationProblem;
 import com.percussion.rest.pipelines.ApplicationValidationResult;
 import com.percussion.rest.pipelines.IPipelinesAdaptor;
 import com.percussion.rest.pipelines.PipelineAclEntry;
+import com.percussion.rest.pipelines.PipelineApplicationUpdateRequest;
 import com.percussion.rest.pipelines.PipelineBinaryResource;
 import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
@@ -3816,20 +3817,46 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     return req.getSecurityToken();
   }
 
-  /** Binary path + content-type validated against the Slice C path rules. */
+  /** Binary path + content-type + BIN-02 SQL binding + BIN-03 disposition validated. */
   private static final class ValidatedBinaryResource {
     private final String path;
     private final String contentType;
+    private final String sqlTable;
+    private final String sqlBlobColumn;
+    private final String sqlKeyColumn;
+    private final String sqlKeyParam;
+    private final String contentDisposition;
+    private final String filename;
 
-    private ValidatedBinaryResource(String path, String contentType) {
+    private ValidatedBinaryResource(
+        String path,
+        String contentType,
+        String sqlTable,
+        String sqlBlobColumn,
+        String sqlKeyColumn,
+        String sqlKeyParam,
+        String contentDisposition,
+        String filename) {
       this.path = path;
       this.contentType = contentType;
+      this.sqlTable = sqlTable;
+      this.sqlBlobColumn = sqlBlobColumn;
+      this.sqlKeyColumn = sqlKeyColumn;
+      this.sqlKeyParam = sqlKeyParam;
+      this.contentDisposition = contentDisposition;
+      this.filename = filename;
     }
 
     private PipelineBinaryResourceIr toStoredIr() {
       PipelineBinaryResourceIr stored = new PipelineBinaryResourceIr();
       stored.setPath(path);
       stored.setContentType(contentType);
+      stored.setSqlTable(sqlTable);
+      stored.setSqlBlobColumn(sqlBlobColumn);
+      stored.setSqlKeyColumn(sqlKeyColumn);
+      stored.setSqlKeyParam(sqlKeyParam);
+      stored.setContentDisposition(contentDisposition);
+      stored.setFilename(filename);
       return stored;
     }
 
@@ -3837,16 +3864,58 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       PipelineBinaryResource saved = new PipelineBinaryResource();
       saved.setPath(stored.getPath());
       saved.setContentType(stored.getContentType());
+      saved.setSqlTable(stored.getSqlTable());
+      saved.setSqlBlobColumn(stored.getSqlBlobColumn());
+      saved.setSqlKeyColumn(stored.getSqlKeyColumn());
+      saved.setSqlKeyParam(stored.getSqlKeyParam());
+      saved.setContentDisposition(stored.getContentDisposition());
+      saved.setFilename(stored.getFilename());
       return saved;
     }
   }
 
-  /** Validates the binary path and content type; cloud/absolute/traversal values fail closed. */
+  /**
+   * Validates the binary path/content type, the optional BIN-02 SQL binding (all-or-nothing,
+   * safe identifiers), and BIN-03 disposition/filename. Cloud/absolute/traversal values fail
+   * closed; a SQL-only binding makes the fixture path optional.
+   */
   private static ValidatedBinaryResource validateBinaryPayload(PipelineBinaryResource body) {
     try {
+      boolean anySql =
+          StringUtils.isNotBlank(body.getSqlTable())
+              || StringUtils.isNotBlank(body.getSqlBlobColumn())
+              || StringUtils.isNotBlank(body.getSqlKeyColumn())
+              || StringUtils.isNotBlank(body.getSqlKeyParam());
+      String sqlTable = null;
+      String sqlBlobColumn = null;
+      String sqlKeyColumn = null;
+      String sqlKeyParam = null;
+      if (anySql) {
+        if (!body.hasSqlBinding()) {
+          throw new PSPipelineIrException(
+              "Binary SQL binding requires table, blob column, key column, and key param");
+        }
+        sqlTable = PSPipelineBinaryPath.requireSafeSqlIdentifier(body.getSqlTable(), "table");
+        sqlBlobColumn =
+            PSPipelineBinaryPath.requireSafeSqlIdentifier(body.getSqlBlobColumn(), "blob column", false);
+        sqlKeyColumn =
+            PSPipelineBinaryPath.requireSafeSqlIdentifier(body.getSqlKeyColumn(), "key column", false);
+        sqlKeyParam =
+            PSPipelineBinaryPath.requireSafeSqlIdentifier(body.getSqlKeyParam(), "key param", false);
+      }
+      String path =
+          StringUtils.isBlank(body.getPath()) && anySql
+              ? null
+              : PSPipelineBinaryPath.requireSafe(body.getPath());
       return new ValidatedBinaryResource(
-          PSPipelineBinaryPath.requireSafe(body.getPath()),
-          PSPipelineBinaryPath.requireSafeContentType(body.getContentType()));
+          path,
+          PSPipelineBinaryPath.requireSafeContentType(body.getContentType()),
+          sqlTable,
+          sqlBlobColumn,
+          sqlKeyColumn,
+          sqlKeyParam,
+          PSPipelineBinaryPath.requireSafeContentDisposition(body.getContentDisposition()),
+          PSPipelineBinaryPath.requireSafeFilename(body.getFilename()));
     } catch (PSPipelineIrException e) {
       throw new WebApplicationException(
           e.getMessage() != null ? e.getMessage() : "Invalid binary resource path", 400);
@@ -4640,6 +4709,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
 
   @Override
   public PipelineBinaryPayload retrieveBinary(URI baseUri, String appName, String resourceName) {
+    return retrieveBinary(baseUri, appName, resourceName, Map.of());
+  }
+
+  @Override
+  public PipelineBinaryPayload retrieveBinary(
+      URI baseUri, String appName, String resourceName, Map<String, Object> params) {
     if (StringUtils.isBlank(appName) || !isSafeApplicationName(appName.trim())) {
       throw new WebApplicationException("Invalid pipeline application name", 400);
     }
@@ -4649,6 +4724,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     String safeApp = appName.trim();
     String safeResource = resourceName.trim();
     PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    if (params != null) {
+      // BIN-02: query parameters carry the SQL BLOB key (e.g. docId). Trusted context below
+      // overwrites any client-supplied userContext/headers/cookies keys.
+      req.getParams().putAll(params);
+    }
     populateTrustedContext(req);
     enforceActiveGate(safeApp);
     try {
@@ -5681,6 +5761,319 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     detail.setActive(lifecycleOps.isActive(name));
     return detail;
+  }
+
+  @Override
+  public ApplicationDetail updateApplicationMetadata(
+      URI baseUri, String idOrName, PipelineApplicationUpdateRequest request) {
+    requireAdmin();
+    if (request == null) {
+      throw new WebApplicationException("Metadata body is required", 400);
+    }
+    ResolvedApp resolved = resolveForLifecycle(idOrName);
+    if (resolved == null) {
+      return null;
+    }
+    if (resolved.summary.isHidden()) {
+      throw new WebApplicationException(HIDDEN_NOT_ALLOWED, Response.Status.BAD_REQUEST);
+    }
+    String newDescription =
+        request.getDescription() != null ? request.getDescription().trim() : null;
+    String newRequestRoot =
+        StringUtils.isNotBlank(request.getRequestRoot())
+            ? validateNewApplicationName(request.getRequestRoot())
+            : null;
+    try {
+      persistOps.saveApplicationMetadata(
+          resolved.name, newDescription, newRequestRoot, resolved.token);
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (PSNotFoundException e) {
+      return null;
+    } catch (PSNonUniqueException e) {
+      throw new WebApplicationException(
+          "Application request root already in use", Response.Status.CONFLICT);
+    } catch (PSLockedException | PSNotLockedException e) {
+      throw new WebApplicationException(
+          "Application design is locked by another session", Response.Status.CONFLICT);
+    } catch (PSSystemValidationException e) {
+      String msg =
+          StringUtils.isNotBlank(e.getMessage())
+              ? e.getMessage()
+              : "Application failed validation";
+      throw new WebApplicationException(msg, Response.Status.BAD_REQUEST);
+    } catch (PSAuthorizationException e) {
+      throw new WebApplicationException(ADMIN_REQUIRED, Response.Status.FORBIDDEN);
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Exception e) {
+      // A requestRoot rename onto an existing root directory surfaces from the object
+      // store wrapped in PSServerException (cause PSNonUniqueException) — that is a
+      // conflict, not a 500 (live #8406 QA run).
+      for (Throwable cur = e; cur != null; cur = cur.getCause()) {
+        if (cur instanceof PSNonUniqueException) {
+          throw new WebApplicationException(
+              "Application request root already in use", Response.Status.CONFLICT);
+        }
+      }
+      log.error("Failed to update pipeline application metadata {}", resolved.name, e);
+      throw new IllegalStateException("Failed to update pipeline application metadata", e);
+    }
+    syncNativeIrMetadata(resolved.name, newDescription, newRequestRoot);
+    return detailAfterLifecycle(resolved);
+  }
+
+  /**
+   * Keep native IR {@code app.description}/{@code app.requestRoot} in lockstep with the classic
+   * metadata edit (APP-05). No-op when no native IR exists yet — the next import/promotion stamps
+   * current classic metadata. A sync failure fails closed (500, never a stale 200 claim).
+   */
+  private void syncNativeIrMetadata(String name, String description, String requestRoot) {
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      if (ir == null) {
+        return;
+      }
+      PipelineIrDocument doc = ir.load(name).orElse(null);
+      if (doc == null) {
+        return;
+      }
+      if (doc.getApp() == null) {
+        doc.setApp(new PipelineAppMeta());
+      }
+      boolean changed = false;
+      if (description != null && !description.equals(doc.getApp().getDescription())) {
+        doc.getApp().setDescription(description);
+        changed = true;
+      }
+      if (requestRoot != null && !requestRoot.equals(doc.getApp().getRequestRoot())) {
+        doc.getApp().setRequestRoot(requestRoot);
+        changed = true;
+      }
+      if (changed) {
+        ir.save(doc);
+      }
+    } catch (PSPipelineIrException e) {
+      log.error("Failed to sync native IR metadata for {}", name, e);
+      throw new IllegalStateException("Failed to sync native IR metadata", e);
+    }
+  }
+
+  @Override
+  public PipelineIrDocument promoteToNativeIr(URI baseUri, String idOrName) {
+    requireAdmin();
+    if (StringUtils.isBlank(idOrName) || !isSafeApplicationName(idOrName.trim())) {
+      throw new WebApplicationException("Invalid pipeline application name", 400);
+    }
+    ResolvedApp resolved = resolveForLifecycle(idOrName);
+    if (resolved == null) {
+      return null;
+    }
+    if (resolved.summary.isHidden()) {
+      throw new WebApplicationException(HIDDEN_NOT_ALLOWED, Response.Status.BAD_REQUEST);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      if (ir.exists(resolved.name)) {
+        throw new WebApplicationException(
+            "Native IR already exists for this application", Response.Status.CONFLICT);
+      }
+      PipelineIrDocument doc = getPipelineIr(baseUri, resolved.name);
+      if (doc == null) {
+        return null;
+      }
+      doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+      if (doc.getApp() == null) {
+        doc.setApp(new PipelineAppMeta());
+      }
+      if (StringUtils.isBlank(doc.getApp().getName())) {
+        doc.getApp().setName(resolved.name);
+      }
+      ir.save(doc);
+      return doc;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSPipelineIrException e) {
+      String msg =
+          e.getMessage() != null ? e.getMessage() : "Failed to promote pipeline to Native IR";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Pipeline IR not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  @Override
+  public ApplicationDetail importNativeIr(URI baseUri, String json) {
+    requireAdmin();
+    if (StringUtils.isBlank(json)) {
+      throw new WebApplicationException("Native IR JSON is required", 400);
+    }
+    IPSPipelineIrService ir = irSupplier.get();
+    PipelineIrDocument doc;
+    try {
+      doc = ir.fromJson(json);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Invalid Native IR JSON", 400);
+    }
+    String name = validateNativeIrForImport(doc);
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline IR import");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    assertApplicationNameUnique(name, summaryLoader.apply(tok));
+    try {
+      if (ir.exists(name)) {
+        throw new WebApplicationException(
+            "Application already exists: " + name, Response.Status.CONFLICT);
+      }
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Failed to import Native IR", 400);
+    }
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName(name);
+    if (StringUtils.isBlank(doc.getApp().getRequestRoot())) {
+      doc.getApp().setRequestRoot(name);
+    }
+    PSApplication blank = persistOps.createEmptyApplication();
+    blank.setId(0);
+    blank.setName(name);
+    blank.setRequestRoot(doc.getApp().getRequestRoot());
+    if (doc.getApp().getDescription() != null) {
+      blank.setDescription(doc.getApp().getDescription().trim());
+    }
+    blank.setEnabled(doc.getApp().isEnabled());
+    try {
+      persistOps.saveNewApplication(blank, tok);
+    } catch (WebApplicationException | IllegalStateException e) {
+      rollbackPartialImport(name, tok);
+      throw mapImportSaveFailure(e, name);
+    } catch (PSNonUniqueException | PSLockedException e) {
+      throw new WebApplicationException("Application already exists: " + name, 409);
+    } catch (PSSystemValidationException e) {
+      rollbackPartialImport(name, tok);
+      String msg =
+          StringUtils.isNotBlank(e.getMessage())
+              ? e.getMessage()
+              : "Invalid pipeline application settings";
+      throw new WebApplicationException(msg, Response.Status.BAD_REQUEST);
+    } catch (PSAuthorizationException e) {
+      throw new WebApplicationException(ADMIN_REQUIRED, Response.Status.FORBIDDEN);
+    } catch (RuntimeException e) {
+      rollbackPartialImport(name, tok);
+      throw mapImportSaveFailure(e, name);
+    } catch (Exception e) {
+      // A requestRoot collision wrapped in PSServerException is a conflict, not a 500
+      // (peer updateApplicationMetadata cause-walk, agy non-blocking #8406). Check before
+      // rollback: a wrapped PSNonUnique means a competing app owns the name/root, and
+      // deleting here could remove that winner's application (agy non-blocking #8406).
+      for (Throwable cur = e; cur != null; cur = cur.getCause()) {
+        if (cur instanceof PSNonUniqueException) {
+          throw new WebApplicationException(
+              "Application already exists: " + name, Response.Status.CONFLICT);
+        }
+      }
+      rollbackPartialImport(name, tok);
+      log.error("Failed to import Native IR pipeline application {}", name, e);
+      throw new IllegalStateException("Failed to import Native IR pipeline application", e);
+    }
+    try {
+      ir.save(doc);
+    } catch (PSPipelineIrException e) {
+      // Roll the classic shell back so a retry is not a spurious 409.
+      rollbackPartialImport(name, tok);
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Failed to persist Native IR", 400);
+    } catch (RuntimeException e) {
+      // Unchecked save failures must not leak the classic shell either (agy BLOCK #8406).
+      rollbackPartialImport(name, tok);
+      throw e;
+    }
+    ApplicationDetail detail = detailLoader.load(name, tok);
+    if (detail == null) {
+      detail = toDetail(blank);
+    }
+    detail.setActive(lifecycleOps.isActive(name));
+    return detail;
+  }
+
+  /**
+   * Validate an imported Native IR document (APP-05) before anything persists: supported IR
+   * version, safe unique application/resource names, and safe binary bindings. Returns the
+   * validated application name.
+   */
+  private static String validateNativeIrForImport(PipelineIrDocument doc) {
+    if (doc == null || doc.getApp() == null) {
+      throw new WebApplicationException("Native IR app metadata is required", 400);
+    }
+    if (StringUtils.isBlank(doc.getIrVersion())) {
+      doc.setIrVersion(PipelineIrDocument.CURRENT_IR_VERSION);
+    } else if (!PipelineIrDocument.CURRENT_IR_VERSION.equals(doc.getIrVersion().trim())) {
+      throw new WebApplicationException("Unsupported pipeline IR version", 400);
+    }
+    String name = validateNewApplicationName(doc.getApp().getName());
+    if (StringUtils.isNotBlank(doc.getApp().getRequestRoot())) {
+      doc.getApp().setRequestRoot(
+          validateNewApplicationName(doc.getApp().getRequestRoot()));
+    }
+    if (doc.getResources() == null) {
+      doc.setResources(new java.util.ArrayList<>());
+    }
+    java.util.Set<String> seen = new java.util.HashSet<>();
+    for (com.percussion.services.pipeline.model.PipelineResourceIr resource :
+        doc.getResources()) {
+      if (resource == null) {
+        throw new WebApplicationException("Native IR resource is required", 400);
+      }
+      String safeName = requireValidResourceName(resource.getName());
+      resource.setName(safeName);
+      if (!seen.add(safeName)) {
+        throw new WebApplicationException("Duplicate Native IR resource name", 400);
+      }
+      validateNativeIrBinary(resource.getBinary());
+    }
+    return name;
+  }
+
+  /** Validate one imported IR binary binding (fixture path and/or BIN-02/BIN-03 fields). */
+  private static void validateNativeIrBinary(
+      com.percussion.services.pipeline.model.PipelineBinaryResourceIr binary) {
+    if (binary == null) {
+      return;
+    }
+    try {
+      boolean anySql =
+          StringUtils.isNotBlank(binary.getSqlTable())
+              || StringUtils.isNotBlank(binary.getSqlBlobColumn())
+              || StringUtils.isNotBlank(binary.getSqlKeyColumn())
+              || StringUtils.isNotBlank(binary.getSqlKeyParam());
+      if (anySql && !binary.hasSqlBinding()) {
+        throw new PSPipelineIrException(
+            "Binary SQL binding requires table, blob column, key column, and key param");
+      }
+      if (StringUtils.isNotBlank(binary.getPath())) {
+        binary.setPath(PSPipelineBinaryPath.requireSafe(binary.getPath()));
+      }
+      if (anySql) {
+        binary.setSqlTable(PSPipelineBinaryPath.requireSafeSqlIdentifier(binary.getSqlTable(), "table"));
+        binary.setSqlBlobColumn(
+            PSPipelineBinaryPath.requireSafeSqlIdentifier(binary.getSqlBlobColumn(), "blob column", false));
+        binary.setSqlKeyColumn(
+            PSPipelineBinaryPath.requireSafeSqlIdentifier(binary.getSqlKeyColumn(), "key column", false));
+        binary.setSqlKeyParam(
+            PSPipelineBinaryPath.requireSafeSqlIdentifier(binary.getSqlKeyParam(), "key param", false));
+      }
+      binary.setContentDisposition(
+          PSPipelineBinaryPath.requireSafeContentDisposition(binary.getContentDisposition()));
+      binary.setFilename(PSPipelineBinaryPath.requireSafeFilename(binary.getFilename()));
+      binary.setContentType(PSPipelineBinaryPath.requireSafeContentType(binary.getContentType()));
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Invalid Native IR binary resource", 400);
+    }
   }
 
   @Override
@@ -7343,6 +7736,17 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
 
     /**
+     * Persist description/requestRoot on an existing application (APP-05). {@code null} preserves
+     * the stored value; a blank description clears it; a blank requestRoot preserves it. Default
+     * throws: production supplies the object-store lock/load/mutate/save/release path.
+     */
+    default void saveApplicationMetadata(
+        String name, String description, String requestRoot, PSSecurityToken token)
+        throws Exception {
+      throw new UnsupportedOperationException("saveApplicationMetadata not implemented");
+    }
+
+    /**
      * Delete an existing classic application with a caller-held lock. Default throws: production
      * supplies the object-store lock/delete/release path (peer {@code
      * PSServerXmlObjectStore#deleteApplication}). Implementations throw {@link
@@ -7424,6 +7828,43 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
           store.releaseApplicationLock(lockId, name);
         } catch (RuntimeException e) {
           log.warn("Failed to release enable/disable lock for {}", name, e);
+        }
+      }
+    }
+
+    @Override
+    public void saveApplicationMetadata(
+        String name, String description, String requestRoot, PSSecurityToken tok)
+        throws Exception {
+      String session = currentSession();
+      String user = currentUser();
+      if (StringUtils.isBlank(session) || StringUtils.isBlank(user)) {
+        throw new WebApplicationException(
+            "session and user are required to edit the application metadata",
+            Response.Status.CONFLICT);
+      }
+      IPSLockerId lockId = new PSXmlObjectStoreLockerId(user, true, session);
+      PSServerXmlObjectStore store = PSServerXmlObjectStore.getInstance();
+      // Acquire-only: a held lock surfaces as PSLockedException (409), never an override.
+      store.getApplicationLock(lockId, name, 30);
+      try {
+        PSApplication app = applicationLoader.apply(name, tok);
+        if (app == null) {
+          throw new PSNotFoundException("Pipeline application not found: " + name);
+        }
+        if (description != null) {
+          app.setDescription(description);
+        }
+        if (StringUtils.isNotBlank(requestRoot)) {
+          app.setRequestRoot(requestRoot.trim());
+        }
+        // Validated save: peer saveEnabledFlag lifecycle handling.
+        store.saveApplication(app, lockId, tok, true);
+      } finally {
+        try {
+          store.releaseApplicationLock(lockId, name);
+        } catch (RuntimeException e) {
+          log.warn("Failed to release metadata-edit lock for {}", name, e);
         }
       }
     }

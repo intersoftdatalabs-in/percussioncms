@@ -785,6 +785,18 @@ export interface PipelinePageDataTank {
 export interface PipelineBinaryResource {
   path?: string;
   contentType?: string;
+  /** Optional SQL BLOB binding table (BIN-02); all four sql* fields together. */
+  sqlTable?: string;
+  /** Optional SQL BLOB column streamed on retrieve (BIN-02). */
+  sqlBlobColumn?: string;
+  /** Optional SQL key column matched against the request parameter (BIN-02). */
+  sqlKeyColumn?: string;
+  /** Optional execute-request parameter name carrying the SQL key value (BIN-02). */
+  sqlKeyParam?: string;
+  /** Optional Content-Disposition type on retrieve (BIN-03): attachment or inline. */
+  contentDisposition?: string;
+  /** Optional download filename on retrieve (BIN-03). */
+  filename?: string;
 }
 
 /** GET /services/pipelines/{app}/resources/{resource}/binary fixture bytes. */
@@ -792,6 +804,18 @@ export interface PipelineBinaryBytes {
   bytes: Uint8Array;
   contentType: string;
   path?: string;
+  /** Raw Content-Disposition response header (BIN-03), when the server emitted one. */
+  contentDisposition?: string;
+  /** Filename parsed from the Content-Disposition header (BIN-03), when present. */
+  filename?: string;
+}
+
+/** Body for PUT /services/pipelines/{idOrName} — edit app metadata (APP-05). */
+export interface PipelineApplicationUpdateRequest {
+  /** Null/omitted preserves; blank clears. */
+  description?: string | null;
+  /** Null/omitted/blank preserves. */
+  requestRoot?: string | null;
 }
 
 /** Body/result for PUT /services/pipelines/{app}/resources/{resource}/resultPage. */

@@ -1357,6 +1357,17 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
          */
         curSum = applyApplicationRename(app, appSums, curSum, renameApp, renameRoot, curAppRoot);
 
+        if (!isNewApp && !renameApp) {
+          // Refresh the cached summary from the just-saved application (#8406): a
+          // non-rename save (enabled flip, description edit) otherwise leaves
+          // summary fields stale, so activation gates reading
+          // getApplicationSummaryObjects keep answering "disabled" after an
+          // enable. addSummary(app, false) replaces the summary by app id.
+          // (renameApp already re-added the summary in applyApplicationRename.)
+          appSums.addSummary(app, false);
+          curSum = appSums.getSummary(app.getId());
+        }
+
         // create a new ACL handler for the app, whether new or renamed etc.
         curSum.setAclHandler(new PSAclHandler(app.getAcl()));
       }

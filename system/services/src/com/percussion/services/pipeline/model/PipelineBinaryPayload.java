@@ -26,11 +26,24 @@ public class PipelineBinaryPayload {
   private final String contentType;
   private final byte[] bytes;
   private final String path;
+  private final String contentDisposition;
+  private final String filename;
 
   public PipelineBinaryPayload(String contentType, byte[] bytes, String path) {
+    this(contentType, bytes, path, null, null);
+  }
+
+  public PipelineBinaryPayload(
+      String contentType,
+      byte[] bytes,
+      String path,
+      String contentDisposition,
+      String filename) {
     this.contentType = contentType;
     this.bytes = bytes != null ? bytes.clone() : new byte[0];
     this.path = path;
+    this.contentDisposition = contentDisposition;
+    this.filename = filename;
   }
 
   public String getContentType() {
@@ -49,6 +62,16 @@ public class PipelineBinaryPayload {
     return path;
   }
 
+  /** Configured Content-Disposition type (BIN-03), or {@code null} for no header. */
+  public String getContentDisposition() {
+    return contentDisposition;
+  }
+
+  /** Resolved download filename (BIN-03), or {@code null}. */
+  public String getFilename() {
+    return filename;
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -59,11 +82,13 @@ public class PipelineBinaryPayload {
     }
     return Objects.equals(contentType, that.contentType)
         && Arrays.equals(bytes, that.bytes)
-        && Objects.equals(path, that.path);
+        && Objects.equals(path, that.path)
+        && Objects.equals(contentDisposition, that.contentDisposition)
+        && Objects.equals(filename, that.filename);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(contentType, Arrays.hashCode(bytes), path);
+    return Objects.hash(contentType, Arrays.hashCode(bytes), path, contentDisposition, filename);
   }
 }
