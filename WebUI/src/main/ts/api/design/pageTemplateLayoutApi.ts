@@ -18,8 +18,11 @@
 import { get, postText } from "../client";
 import { PATHS } from "../paths";
 import {
+  directChildren,
+  directChildText,
   parsePageTemplateXml,
   parseThemeSummaryXml,
+  parseXmlDocument,
   serializePageTemplateXml,
 } from "./pageTemplateXml";
 import type {
@@ -227,21 +230,11 @@ export async function listLayoutThemes(): Promise<LayoutThemeOption[]> {
 }
 
 function parseWidgetSummaryXml(xml: string): LayoutWidgetOption[] {
-  const doc = new DOMParser().parseFromString(xml, "application/xml");
-  if (
-    !doc.documentElement ||
-    doc.getElementsByTagName("parsererror").length > 0 ||
-    doc.documentElement.tagName === "parsererror"
-  ) {
-    throw new Error("Widget summary: invalid XML response");
-  }
+  const doc = parseXmlDocument(xml, "Widget summary");
   const byId = new Map<string, LayoutWidgetOption>();
-  const nodes = doc.getElementsByTagName("WidgetSummary");
-  for (let i = 0; i < nodes.length; i += 1) {
-    const el = nodes[i];
-    if (!el) continue;
+  for (const el of directChildren(doc.documentElement, "WidgetSummary")) {
     const childText = (tag: string): string =>
-      el.getElementsByTagName(tag)[0]?.textContent?.trim() ?? "";
+      directChildText(el, tag).trim();
     const id = childText("id");
     if (!id || byId.has(id)) continue;
     byId.set(id, {

@@ -49,7 +49,10 @@ export interface LayoutPropertyRow {
 
 /** One widget instance inside a region association. */
 export interface LayoutWidgetItem {
-  /** Existing widget id; blank for a new widget (server generates an id). */
+  /**
+   * Widget id; new widgets get a client-generated positive numeric id matching
+   * the server PSWidgetItem pattern (existing ids are preserved on save).
+   */
   id: string;
   definitionId: string;
   name: string;

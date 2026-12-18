@@ -57,7 +57,8 @@ import org.xml.sax.InputSource;
  * catalog TUs. This test pins the catalog side: every key has an {@code en-us} segment matching
  * the TypeScript fallback text, and every key ships non-blank {@code <seg>} text for the full
  * 21-locale non-en ship matrix (floor + above-floor), matching the coverage of neighboring
- * translated keys.
+ * translated keys. Issue #8439 adds the Fields table scroll-region aria-label key
+ * ({@code Fields table (scrollable horizontally)}), backfilled for the same 21-locale matrix.
  *
  * <p>{@code lou} (Kouri-Vini) has no Google Translate engine support, so its TUVs are offline
  * glossary drafts from {@code scripts/i18n_lou_draft.py} and are excluded from the
@@ -75,6 +76,7 @@ public class PSDeveloperContentTypeKeysTmxTest {
           "Could not load icon strategy.",
           "Could not save icon strategy.",
           "Hide from menu",
+          "Fields table (scrollable horizontally)",
           "Source",
           "Value",
           "None",
@@ -132,7 +134,7 @@ public class PSDeveloperContentTypeKeysTmxTest {
 
   /**
    * Guards issue #7116: {@code scripts/cache/i18n_translate.json} once kept stale segments that
-   * a pipeline re-run would write back over corrected TMX. Every cache entry for these 15
+   * a pipeline re-run would write back over corrected TMX. Every cache entry for these
    * content-type sources must agree with the shipped {@code DeveloperUi.tmx} {@code <seg>}
    * (cache key is {@code sha256(target + "\\0" + source)}, same as {@code
    * i18n_translate.cache_key}). Missing keys are fine (uncached); disagreements fail.

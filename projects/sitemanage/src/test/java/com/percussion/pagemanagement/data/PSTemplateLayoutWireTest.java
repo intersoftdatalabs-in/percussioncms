@@ -35,7 +35,8 @@ import org.junit.jupiter.api.Test;
  * contract the retired classic layout editor used). This test pins the exact wire shape produced
  * by {@code WebUI/src/main/ts/api/design/pageTemplateXml.ts}: region tree, region/widget
  * associations, widget properties/CSS properties JSON values, theme, CSS override/region, and
- * server-side widget-id generation for new widgets with a blank id.</p>
+ * client-generated positive numeric widget ids for new widgets (the SPA generates legacy-style
+ * ids before save so Oval validation passes; existing ids are preserved).</p>
  */
 public class PSTemplateLayoutWireTest {
 

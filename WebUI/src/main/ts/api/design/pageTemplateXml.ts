@@ -39,7 +39,7 @@ import type {
  * no HTML parsing or innerHTML writes are involved.</p>
  */
 
-function directChildren(parent: Element, tagName: string): Element[] {
+export function directChildren(parent: Element, tagName: string): Element[] {
   const out: Element[] = [];
   const nodes = parent.children;
   for (let i = 0; i < nodes.length; i += 1) {
@@ -59,7 +59,7 @@ function firstDirectChild(
   return directChildren(parent, tagName)[0] ?? null;
 }
 
-function directChildText(
+export function directChildText(
   parent: Element | null | undefined,
   tagName: string,
 ): string {
@@ -67,7 +67,7 @@ function directChildText(
   return el?.textContent ?? "";
 }
 
-function parseXmlDocument(xml: string, errorLabel: string): Document {
+export function parseXmlDocument(xml: string, errorLabel: string): Document {
   const trimmed = (xml ?? "").trim();
   if (!trimmed) {
     throw new Error(`${errorLabel}: empty XML response`);
