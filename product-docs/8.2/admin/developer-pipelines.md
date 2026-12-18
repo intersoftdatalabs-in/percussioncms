@@ -147,12 +147,19 @@ stays on `GET …/openapi`.
   **content type** via
   `PUT /services/pipelines/{app}/resources/{resource}/binaryResource`. The
   bundled token is `pipeline-binary-fixture` (classpath bytes, no internet).
-  Cloud URLs, credentials in the path, and path traversal return **400**.
-  **Retrieve bytes** calls `GET …/binary` and shows the fixture bytes
-  (`PIPE-BIN-FIXTURE`) with the IR content type. A missing or empty fixture is
-  **404** — the server does **not** invent content. Retrieve is capped at 1 MB
-  by default; operators may raise the cap with JVM system property
-  `perc.pipeline.binary.maxBodyBytes` (positive integer, bytes).
+  App-owned relative paths resolve under the pipeline IR store app directory
+  (`<pipeline-store>/<appName>/…`) at runtime. Cloud URLs, credentials in the
+  path, and path traversal return **400**. **Retrieve bytes** calls
+  `GET …/binary` and shows the fixture bytes (`PIPE-BIN-FIXTURE`) with the IR
+  content type. A missing or empty fixture is **404** — the server does **not**
+  invent content. Retrieve is capped at 1 MB by default; operators may raise
+  the cap with JVM system property `perc.pipeline.binary.maxBodyBytes`
+  (positive integer, bytes). Optionally configure a **SQL BLOB binding**
+  (**BIN-02**: table, BLOB column, key column, and key param together; the
+  fixture path may then be blank — the key value is bound as a parameter and
+  the column bytes stream back with the configured content type) and a
+  **Content-Disposition** (**BIN-03**: `attachment` or `inline`, plus an
+  optional download **filename**; no disposition configured means no header).
 - **Result page (HTML)** attaches a **request extension** (`.html`) and a
   **local stylesheet URI** via
   `PUT /services/pipelines/{app}/resources/{resource}/resultPage`. The bundled
@@ -806,6 +813,37 @@ local `$ref` pointers (`#/$defs/…`). `format` is annotation-only.
 5. Choose **Retrieve bytes**. The preview shows the local fixture marker
    `PIPE-BIN-FIXTURE` (not invented content). Missing or empty files are
    **404**. Optionally **Download** the retrieved bytes.
+6. For a database-backed binary, set **SQL BLOB table**, **SQL BLOB column**,
+   **SQL key column**, and **SQL key param** together (all four or none;
+   identifiers are validated, partial bindings fail closed) and save. A
+   configured SQL binding takes precedence over any fixture path. Retrieve
+   (`GET …/binary?docId=42`, where `docId` is the configured key param) then
+   streams the bound BLOB column for the row whose key column equals the
+   request key param.
+7. Optionally set **Content-Disposition** (`attachment` or `inline`) and
+   **Download filename** so retrieve/download responses carry the configured
+   `Content-Disposition: …; filename="…"` header.
+
+## Product path — Native IR lifecycle (metadata, promote, import)
+
+1. As **Admin**, open an application detail page → **Overview**.
+2. **Edit application metadata**: change **Description** (blank clears;
+   untouched fields preserve values) and/or **Request root**, then choose
+   **Save metadata** (`PUT /services/pipelines/{idOrName}`). The classic
+   application is saved under a caller-held design lock (never stolen; locked
+   designs fail with **409**) and native IR metadata, when present, stays in
+   lockstep.
+3. **Promote to Native IR** materializes the classic XML application as a
+   persisted Native IR document (`POST /services/pipelines/{idOrName}/ir/promote`).
+   If native IR already exists the call fails closed with **409** — promotion
+   never clobbers. Classic XML is not mutated.
+4. From the Pipelines catalog, **Import Native IR JSON** accepts a
+   `pipeline-ir-v1` JSON document (`POST /services/pipelines/importIr`, the
+   same document `GET …/ir` returns). Import is create-only: the IR
+   `app.name` must be new (**409** on duplicates) and the document is
+   validated (version, names, binary bindings) before anything persists. A
+   classic application shell is created from the IR metadata and the IR
+   persisted; either side failing rolls the other back.
 
 ## Product path — HTML result page
 
@@ -1035,8 +1073,11 @@ The chrome calls:
 | Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform`, `transformArgs`; stage carries `allowEmptyDocReturn`) |
 | Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**; datasource-bound SQL tanks validate `keyColumns` against live primary-key/unique-index metadata; multi-table tanks require table-qualified `alias.column` keys) |
 | Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only; `all` makes multi-table fan-out atomic) |
-| Binary resource | `PUT /services/pipelines/{app}/resources/{resource}/binaryResource` (**Admin**) |
-| Retrieve binary | `GET /services/pipelines/{app}/resources/{resource}/binary` |
+| Edit metadata | `PUT /services/pipelines/{idOrName}` (**Admin**; `{description?, requestRoot?}`; null preserves, blank description clears; locked design **409**) |
+| Promote to Native IR | `POST /services/pipelines/{idOrName}/ir/promote` (**Admin**; existing native IR **409**) |
+| Import Native IR | `POST /services/pipelines/importIr` (**Admin**; `pipeline-ir-v1` JSON; create-only, duplicate **409**) |
+| Binary resource | `PUT /services/pipelines/{app}/resources/{resource}/binaryResource` (**Admin**; optional BIN-02 `sqlTable`/`sqlBlobColumn`/`sqlKeyColumn`/`sqlKeyParam` all-or-nothing + BIN-03 `contentDisposition`/`filename`) |
+| Retrieve binary | `GET /services/pipelines/{app}/resources/{resource}/binary` (streams fixture or SQL BLOB bytes; emits `Content-Disposition` when configured) |
 | Result page | `PUT /services/pipelines/{app}/resources/{resource}/resultPage` (**Admin**) |
 | Request tracing | `PUT` / `GET /services/pipelines/{idOrName}/tracing` (**Admin**) |
 | Application security | `GET` / `PUT /services/pipelines/{idOrName}/security` (**Admin**; ACL entries, data encryptor policy, notifier config) |

@@ -88,6 +88,8 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   putTransactionMode: vi.fn(),
   putBinaryResource: vi.fn(),
   retrieveBinaryResource: vi.fn(),
+  updatePipelineApplicationMetadata: vi.fn(),
+  promotePipelineToNativeIr: vi.fn(),
   putResultPage: vi.fn(),
   putTracing: vi.fn(),
   getTracing: vi.fn(),
@@ -150,6 +152,11 @@ const listApplicationFiles = applicationFilesApi.listApplicationFiles as ReturnT
 const putTransactionMode = pipelinesApi.putTransactionMode as ReturnType<typeof vi.fn>;
 const putBinaryResource = pipelinesApi.putBinaryResource as ReturnType<typeof vi.fn>;
 const retrieveBinaryResource = pipelinesApi.retrieveBinaryResource as ReturnType<
+  typeof vi.fn
+>;
+const updatePipelineApplicationMetadata =
+  pipelinesApi.updatePipelineApplicationMetadata as ReturnType<typeof vi.fn>;
+const promotePipelineToNativeIr = pipelinesApi.promotePipelineToNativeIr as ReturnType<
   typeof vi.fn
 >;
 const putResultPage = pipelinesApi.putResultPage as ReturnType<typeof vi.fn>;
@@ -267,6 +274,18 @@ describe("PipelineDetailPanel", () => {
     putTransactionMode.mockReset();
     putBinaryResource.mockReset();
     retrieveBinaryResource.mockReset();
+    updatePipelineApplicationMetadata.mockReset();
+    updatePipelineApplicationMetadata.mockResolvedValue({
+      ...sampleDetail,
+      description: "Edited description",
+    });
+    promotePipelineToNativeIr.mockReset();
+    promotePipelineToNativeIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      app: { name: "sys_cmpDocuments" },
+      resources: [],
+    });
     putResultPage.mockReset();
     putTracing.mockReset();
     getSecurity.mockReset();
@@ -3051,6 +3070,154 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-binary-error").textContent).toMatch(
         /cloud/i,
+      );
+    });
+  });
+
+  it("Admin saves SQL BLOB binding with disposition and filename (#8406)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putBinaryResource.mockResolvedValue({
+      contentType: "application/pdf",
+      sqlTable: "docs",
+      sqlBlobColumn: "data",
+      sqlKeyColumn: "id",
+      sqlKeyParam: "docId",
+      contentDisposition: "attachment",
+      filename: "doc.pdf",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-binary-sql-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-binary-path"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-binary-sql-table"), {
+      target: { value: "docs" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-binary-sql-column"), {
+      target: { value: "data" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-binary-sql-key-column"), {
+      target: { value: "id" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-binary-sql-key-param"), {
+      target: { value: "docId" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-binary-disposition"), {
+      target: { value: "attachment" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-binary-filename"), {
+      target: { value: "doc.pdf" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-binary-save"));
+    await waitFor(() => {
+      expect(putBinaryResource).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        path: undefined,
+        contentType: "text/plain",
+        sqlTable: "docs",
+        sqlBlobColumn: "data",
+        sqlKeyColumn: "id",
+        sqlKeyParam: "docId",
+        contentDisposition: "attachment",
+        filename: "doc.pdf",
+      });
+    });
+  });
+
+  it("hydrates SQL-only binary fields from IR on open (#8406)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "BINARY",
+          binary: {
+            contentType: "application/pdf",
+            sqlTable: "docs",
+            sqlBlobColumn: "data",
+            sqlKeyColumn: "id",
+            sqlKeyParam: "docId",
+            contentDisposition: "attachment",
+            filename: "doc.pdf",
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-binary-sql-table") as HTMLInputElement).value,
+      ).toBe("docs");
+    });
+    expect(
+      (screen.getByTestId("developer-pipe-binary-sql-column") as HTMLInputElement).value,
+    ).toBe("data");
+    expect(
+      (screen.getByTestId("developer-pipe-binary-disposition") as HTMLSelectElement).value,
+    ).toBe("attachment");
+    expect(
+      (screen.getByTestId("developer-pipe-binary-filename") as HTMLInputElement).value,
+    ).toBe("doc.pdf");
+    // SQL-only binding: fixture path clears instead of leaving the bundled default.
+    expect((screen.getByTestId("developer-pipe-binary-path") as HTMLInputElement).value).toBe("");
+  });
+
+  it("binary save fail-closes on partial SQL binding (#8406)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-binary-sql-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-binary-sql-table"), {
+      target: { value: "docs" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-binary-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-binary-error").textContent).toBe(
+        DEV_MSG.PIPE_BINARY_SQL_REQUIRED,
+      );
+    });
+    expect(putBinaryResource).not.toHaveBeenCalled();
+  });
+
+  it("Admin edits app metadata and promotes to Native IR (#8406)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-meta-description")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-meta-description"), {
+      target: { value: "Edited description" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-meta-request-root"), {
+      target: { value: "newRoot" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-meta-save"));
+    await waitFor(() => {
+      expect(updatePipelineApplicationMetadata).toHaveBeenCalledWith("sys_cmpDocuments", {
+        description: "Edited description",
+        requestRoot: "newRoot",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-meta-notice").textContent).toBe(
+        DEV_MSG.PIPE_META_SAVED,
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-ir-promote"));
+    await waitFor(() => {
+      expect(promotePipelineToNativeIr).toHaveBeenCalledWith("sys_cmpDocuments");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-ir-promote-notice").textContent).toBe(
+        DEV_MSG.PIPE_IR_PROMOTED,
       );
     });
   });

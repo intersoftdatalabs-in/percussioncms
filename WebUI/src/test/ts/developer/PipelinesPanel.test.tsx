@@ -10,6 +10,7 @@ import { SessionRedirectError } from "../../../main/ts/api/client";
 import {
   getApplicationDetail,
   getPipelineIr,
+  importPipelineNativeIr,
   listApplications,
 } from "../../../main/ts/api/developer/pipelinesApi";
 import * as pipeImportExport from "../../../main/ts/api/developer/pipelineImportExport";
@@ -22,6 +23,9 @@ import {
 
 vi.mock("../../../main/ts/api/developer/pipelinesApi", () => ({
   createPipelineApplication: vi.fn(),
+  importPipelineNativeIr: vi.fn(),
+  updatePipelineApplicationMetadata: vi.fn(),
+  promotePipelineToNativeIr: vi.fn(),
   listApplications: vi.fn(),
   getApplicationDetail: vi.fn(),
   startApplication: vi.fn(),
@@ -47,6 +51,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", () => ({
 }));
 
 const listApplicationsMock = vi.mocked(listApplications);
+const importPipelineNativeIrMock = vi.mocked(importPipelineNativeIr);
 const getApplicationDetailMock = vi.mocked(getApplicationDetail);
 const getPipelineIrMock = vi.mocked(getPipelineIr);
 
@@ -56,6 +61,7 @@ describe("PipelinesPanel", () => {
       message: (key: string) => key,
     };
     listApplicationsMock.mockReset();
+    importPipelineNativeIrMock.mockReset();
     getApplicationDetailMock.mockReset();
     getPipelineIrMock.mockReset();
     getPipelineIrMock.mockResolvedValue({
@@ -89,6 +95,44 @@ describe("PipelinesPanel", () => {
     expect(screen.getByTestId("developer-pipe-open").getAttribute("data-pipe-name")).toBe(
       "sys_cmpDocuments",
     );
+  });
+
+  it("imports Native IR JSON from the catalog (#8406)", async () => {
+    listApplicationsMock.mockResolvedValue([
+      {
+        id: 1,
+        name: "sys_cmpDocuments",
+        description: "System content editor app",
+        enabled: true,
+        appType: "CONTENT_EDITOR",
+        appRoot: "sys_cmpDocuments",
+      },
+    ]);
+    importPipelineNativeIrMock.mockResolvedValue({
+      id: 2,
+      name: "native_app",
+      description: "Native desc",
+      enabled: true,
+      hidden: false,
+    } as ApplicationDetail);
+    renderAsAdmin();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-ir-import-json")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-ir-import-json"), {
+      target: { value: '{"irVersion":"1.0","app":{"name":"native_app"}}' },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-ir-import-submit"));
+    await waitFor(() => {
+      expect(importPipelineNativeIrMock).toHaveBeenCalledWith(
+        '{"irVersion":"1.0","app":{"name":"native_app"}}',
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-ir-import-notice").textContent).toMatch(
+        /native_app/,
+      );
+    });
   });
 
   it("opens read-only application detail from catalog row", async () => {

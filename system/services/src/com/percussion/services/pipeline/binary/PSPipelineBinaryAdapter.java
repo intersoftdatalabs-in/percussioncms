@@ -74,6 +74,11 @@ public class PSPipelineBinaryAdapter {
     this.maxBodyBytes = maxBodyBytes;
   }
 
+  /** Configured retrieve size cap (bytes) for this adapter instance (BIN-02 bounded reads). */
+  public int getMaxBodyBytes() {
+    return maxBodyBytes;
+  }
+
   public static int resolveMaxBodyBytes() {
     String raw = System.getProperty(MAX_BODY_BYTES_PROPERTY);
     if (raw == null || raw.isBlank()) {
@@ -99,6 +104,11 @@ public class PSPipelineBinaryAdapter {
     if (binary == null || !binary.isPresent()) {
       throw new PSPipelineIrException("Binary resource not found in IR");
     }
+    if (binary.hasSqlBinding()) {
+      // SQL BLOB retrieval (BIN-02) needs the runtime SQL adapter; the runtime intercepts
+      // bound resources before delegating here. Direct adapter callers fail closed.
+      throw new PSPipelineIrException("Binary fixture not found");
+    }
     String path = PSPipelineBinaryPath.requireSafe(binary.getPath());
     String contentType = PSPipelineBinaryPath.requireSafeContentType(binary.getContentType());
     byte[] bytes;
@@ -107,13 +117,36 @@ public class PSPipelineBinaryAdapter {
     } else {
       bytes = readSandboxFile(appName, path);
     }
+    return toPayload(binary, contentType, path, bytes);
+  }
+
+  /**
+   * Build a payload from already-resolved bytes (SQL BLOB path, BIN-02), enforcing the same
+   * non-empty and size-cap rules as fixture retrieval and carrying the BIN-03 disposition /
+   * filename from the IR.
+   */
+  public PipelineBinaryPayload toPayload(
+      PipelineBinaryResourceIr binary, String contentType, String path, byte[] bytes)
+      throws PSPipelineIrException {
+    Objects.requireNonNull(binary, "binary");
     if (bytes == null || bytes.length == 0) {
       throw new PSPipelineIrException("Binary fixture not found");
     }
     if (bytes.length > maxBodyBytes) {
       throw new PSPipelineIrException("Binary fixture exceeds size limit");
     }
-    return new PipelineBinaryPayload(contentType, bytes, path);
+    String safeType = PSPipelineBinaryPath.requireSafeContentType(contentType);
+    String disposition = PSPipelineBinaryPath.requireSafeContentDisposition(
+        binary.getContentDisposition());
+    String filename = PSPipelineBinaryPath.requireSafeFilename(binary.getFilename());
+    if (filename == null && path != null) {
+      // Derive from the served bytes' path only; a SQL-BLOB payload (path == null) must
+      // not advertise a fixture basename that was never served (agy non-blocking #8406).
+      int slash = path.lastIndexOf('/');
+      String base = slash >= 0 ? path.substring(slash + 1) : path;
+      filename = base.isBlank() ? null : base;
+    }
+    return new PipelineBinaryPayload(safeType, bytes, path, disposition, filename);
   }
 
   static byte[] readBundledFixture() throws PSPipelineIrException {

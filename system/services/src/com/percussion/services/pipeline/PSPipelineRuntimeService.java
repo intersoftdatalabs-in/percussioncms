@@ -35,7 +35,9 @@ import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PipelineAclEntryIr;
 import com.percussion.services.pipeline.model.PipelineAppMeta;
+import com.percussion.services.pipeline.binary.PSPipelineBinaryPath;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
+import com.percussion.services.pipeline.model.PipelineBinaryResourceIr;
 import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.PipelineEncryptorIr;
 import com.percussion.services.pipeline.model.PagerStageIr;
@@ -285,7 +287,9 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     this.irService = Objects.requireNonNull(irService, "irService");
     this.sqlAdapter = Objects.requireNonNull(sqlAdapter, "sqlAdapter");
     this.httpAdapter = httpAdapter != null ? httpAdapter : new PSPipelineHttpAdapter();
-    this.binaryAdapter = new PSPipelineBinaryAdapter();
+    // App-owned binary fixtures resolve under the IR store root (peer xslSandboxRoot), so
+    // non-bundled paths do not fail with "Binary fixture not found" (parent #1690, BIN-02).
+    this.binaryAdapter = new PSPipelineBinaryAdapter(irService.getStoreBaseDir());
     this.preHooks = preHooks != null ? List.copyOf(preHooks) : List.of();
     this.postHooks = postHooks != null ? List.copyOf(postHooks) : List.of();
     this.webhookInvoker = new PSPipelineHttpWebhookInvoker();
@@ -337,7 +341,102 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     }
     PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     enforceApplicationSecurity(doc, resource, req);
+    return retrieveBinaryPayload(appName, resource, req);
+  }
+
+  /**
+   * Resolve binary bytes for a BINARY resource (parent #1690): a configured SQL BLOB binding
+   * (BIN-02) streams the bound column through the routed SQL adapter with a parameterized key;
+   * otherwise the fixture adapter serves bundled / app-owned sandbox bytes.
+   */
+  private PipelineBinaryPayload retrieveBinaryPayload(
+      String appName, PipelineResourceIr resource, PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    PipelineBinaryResourceIr binary = resource.getBinary();
+    // BIN-02 precedence: an explicitly configured SQL BLOB binding wins over any fixture
+    // path also present (the UI pre-fills the bundled token), so binding saves never
+    // silently serve fixture bytes instead of the bound column.
+    if (binary != null && binary.hasSqlBinding()) {
+      return retrieveSqlBlob(resource, binary, req);
+    }
     return binaryAdapter.retrieve(appName, resource);
+  }
+
+  /** BIN-02: {@code SELECT <blob> FROM <table> WHERE <key> = ?} with the key param bound. */
+  private PipelineBinaryPayload retrieveSqlBlob(
+      PipelineResourceIr resource, PipelineBinaryResourceIr binary, PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    String table = PSPipelineBinaryPath.requireSafeSqlIdentifier(binary.getSqlTable(), "table");
+    String blobColumn =
+        PSPipelineBinaryPath.requireSafeSqlIdentifier(binary.getSqlBlobColumn(), "blob column", false);
+    String keyColumn =
+        PSPipelineBinaryPath.requireSafeSqlIdentifier(binary.getSqlKeyColumn(), "key column", false);
+    String keyParam =
+        PSPipelineBinaryPath.requireSafeSqlIdentifier(binary.getSqlKeyParam(), "key param", false);
+    Object keyValue = req != null && req.getParams() != null ? req.getParams().get(keyParam) : null;
+    if (keyValue == null) {
+      throw new PSPipelineIrException("Binary SQL key parameter not found: " + keyParam);
+    }
+    String sql = "SELECT " + blobColumn + " FROM " + table + " WHERE " + keyColumn + " = ?";
+    PSPipelineSqlPlan plan =
+        new PSPipelineSqlPlan(
+            PSPipelineSqlPlan.Kind.QUERY, sql, List.of(keyValue), "binary-sql-blob");
+    List<Map<String, Object>> rows = adapterFor(resource).query(plan);
+    if (rows == null || rows.isEmpty()) {
+      throw new PSPipelineIrException("Binary fixture not found");
+    }
+    Object value = null;
+    for (Map.Entry<String, Object> entry : rows.get(0).entrySet()) {
+      if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(blobColumn)) {
+        value = entry.getValue();
+        break;
+      }
+    }
+    byte[] bytes = toBlobBytes(value, binaryAdapter.getMaxBodyBytes());
+    return binaryAdapter.toPayload(binary, binary.getContentType(), null, bytes);
+  }
+
+  /**
+   * Convert a JDBC BLOB-ish column value ({@code byte[]}, {@code Blob}, text) to bytes. Blob
+   * streams are read bounded at {@code maxBodyBytes + 1} so an oversized column fails closed
+   * before it can exhaust the heap (the payload cap check runs after this conversion).
+   */
+  private static byte[] toBlobBytes(Object value, int maxBodyBytes) throws PSPipelineIrException {
+    if (value == null) {
+      throw new PSPipelineIrException("Binary fixture not found");
+    }
+    if (value instanceof byte[] bytes) {
+      return bytes;
+    }
+    if (value instanceof java.sql.Blob blob) {
+      try {
+        try (java.io.InputStream in = blob.getBinaryStream()) {
+          if (in == null) {
+            return new byte[0];
+          }
+          byte[] bytes =
+              maxBodyBytes >= Integer.MAX_VALUE - 1
+                  ? in.readAllBytes()
+                  : in.readNBytes(maxBodyBytes + 1);
+          if (bytes.length > maxBodyBytes) {
+            throw new PSPipelineIrException("Binary fixture exceeds size limit");
+          }
+          return bytes;
+        }
+      } catch (java.sql.SQLException | IOException e) {
+        throw new PSPipelineIrException("Failed to read binary SQL blob", e);
+      } finally {
+        try {
+          blob.free();
+        } catch (java.sql.SQLException ignored) {
+          // Drivers may not support free(); the bytes (or failure) already decided the outcome.
+        }
+      }
+    }
+    if (value instanceof String text) {
+      return text.getBytes(StandardCharsets.UTF_8);
+    }
+    throw new PSPipelineIrException("Binary SQL column is not a blob column");
   }
 
   @Override
@@ -852,7 +951,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       return;
     }
     if (isBinaryResource(resource)) {
-      executeBinary(appName, resource, result);
+      executeBinary(appName, resource, req, result);
       return;
     }
     if (PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
@@ -998,15 +1097,24 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   }
 
   private void executeBinary(
-      String appName, PipelineResourceIr resource, PipelineExecuteResult result)
+      String appName,
+      PipelineResourceIr resource,
+      PipelineExecuteRequest req,
+      PipelineExecuteResult result)
       throws PSPipelineIrException {
-    PipelineBinaryPayload payload = binaryAdapter.retrieve(appName, resource);
+    PipelineBinaryPayload payload = retrieveBinaryPayload(appName, resource, req);
     result.setOperation("binary");
     result.setKind(PipelineResourceIr.KIND_BINARY);
     result.setRowCount(0);
     result.getMeta().put("contentType", payload.getContentType());
     result.getMeta().put("byteLength", payload.getByteLength());
     result.getMeta().put("path", payload.getPath());
+    if (payload.getContentDisposition() != null) {
+      result.getMeta().put("contentDisposition", payload.getContentDisposition());
+    }
+    if (payload.getFilename() != null) {
+      result.getMeta().put("filename", payload.getFilename());
+    }
     // Fixture bytes themselves are returned on GET …/binary (not invented JSON rows).
   }
 

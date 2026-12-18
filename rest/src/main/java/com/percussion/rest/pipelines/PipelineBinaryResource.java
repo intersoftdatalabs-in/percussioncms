@@ -45,6 +45,30 @@ public class PipelineBinaryResource {
   @Schema(description = "MIME type returned on retrieve", maxLength = MAX_CONTENT_TYPE_CHARS)
   private String contentType;
 
+  /** Optional SQL BLOB binding table (BIN-02); all four sql* fields must be set together. */
+  @Schema(description = "SQL table carrying the BLOB column (BIN-02)", maxLength = 128)
+  private String sqlTable;
+
+  /** Optional SQL BLOB column streamed on retrieve (BIN-02). */
+  @Schema(description = "BLOB column streamed on retrieve (BIN-02)", maxLength = 128)
+  private String sqlBlobColumn;
+
+  /** Optional SQL key column matched against the request parameter (BIN-02). */
+  @Schema(description = "Key column matched against the request parameter (BIN-02)", maxLength = 128)
+  private String sqlKeyColumn;
+
+  /** Optional execute-request parameter name carrying the SQL key value (BIN-02). */
+  @Schema(description = "Request parameter carrying the SQL key value (BIN-02)", maxLength = 128)
+  private String sqlKeyParam;
+
+  /** Optional Content-Disposition type on retrieve (BIN-03): attachment or inline. */
+  @Schema(description = "Content-Disposition type: attachment or inline (BIN-03)", maxLength = 32)
+  private String contentDisposition;
+
+  /** Optional download filename on retrieve (BIN-03); defaults to the fixture basename. */
+  @Schema(description = "Download filename (BIN-03)", maxLength = 255)
+  private String filename;
+
   public String getPath() {
     return path;
   }
@@ -61,19 +85,91 @@ public class PipelineBinaryResource {
     this.contentType = contentType;
   }
 
+  public String getSqlTable() {
+    return sqlTable;
+  }
+
+  public void setSqlTable(String sqlTable) {
+    this.sqlTable = sqlTable;
+  }
+
+  public String getSqlBlobColumn() {
+    return sqlBlobColumn;
+  }
+
+  public void setSqlBlobColumn(String sqlBlobColumn) {
+    this.sqlBlobColumn = sqlBlobColumn;
+  }
+
+  public String getSqlKeyColumn() {
+    return sqlKeyColumn;
+  }
+
+  public void setSqlKeyColumn(String sqlKeyColumn) {
+    this.sqlKeyColumn = sqlKeyColumn;
+  }
+
+  public String getSqlKeyParam() {
+    return sqlKeyParam;
+  }
+
+  public void setSqlKeyParam(String sqlKeyParam) {
+    this.sqlKeyParam = sqlKeyParam;
+  }
+
+  public String getContentDisposition() {
+    return contentDisposition;
+  }
+
+  public void setContentDisposition(String contentDisposition) {
+    this.contentDisposition = contentDisposition;
+  }
+
+  public String getFilename() {
+    return filename;
+  }
+
+  public void setFilename(String filename) {
+    this.filename = filename;
+  }
+
+  /** True when the complete SQL BLOB binding (BIN-02) is present. */
+  public boolean hasSqlBinding() {
+    return isNotBlank(sqlTable)
+        && isNotBlank(sqlBlobColumn)
+        && isNotBlank(sqlKeyColumn)
+        && isNotBlank(sqlKeyParam);
+  }
+
+  private static boolean isNotBlank(String value) {
+    return value != null && !value.isBlank();
+  }
+
   /**
    * Fail-fast REST-layer checks before the adaptor path guard. Does not replace
    * scheme/traversal validation.
    */
   public void requireWriteFields() {
-    if (path == null || path.isBlank()) {
+    boolean anySql = isNotBlank(sqlTable) || isNotBlank(sqlBlobColumn)
+        || isNotBlank(sqlKeyColumn) || isNotBlank(sqlKeyParam);
+    if (anySql && !hasSqlBinding()) {
+      throw new IllegalArgumentException(
+          "Binary SQL binding requires table, blob column, key column, and key param");
+    }
+    if ((path == null || path.isBlank()) && !hasSqlBinding()) {
       throw new IllegalArgumentException("Binary resource path is required");
     }
-    if (path.length() > MAX_PATH_CHARS) {
+    if (path != null && path.length() > MAX_PATH_CHARS) {
       throw new IllegalArgumentException("Binary resource path exceeds length limit");
     }
     if (contentType != null && contentType.length() > MAX_CONTENT_TYPE_CHARS) {
       throw new IllegalArgumentException("Binary resource content type exceeds length limit");
+    }
+    if (contentDisposition != null && contentDisposition.length() > 32) {
+      throw new IllegalArgumentException("Binary content disposition exceeds length limit");
+    }
+    if (filename != null && filename.length() > 255) {
+      throw new IllegalArgumentException("Binary filename exceeds length limit");
     }
   }
 }

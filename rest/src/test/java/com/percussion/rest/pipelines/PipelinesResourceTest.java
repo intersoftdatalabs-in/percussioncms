@@ -849,19 +849,112 @@ public class PipelinesResourceTest {
   @Test
   public void getBinaryReturnsFixtureBytesAndContentType() {
     byte[] bytes = "PIPE-BIN-FIXTURE\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-    when(adaptor.retrieveBinary(any(), eq("lookupApp"), eq("binRes")))
+    when(adaptor.retrieveBinary(any(), eq("lookupApp"), eq("binRes"), any()))
         .thenReturn(new PipelineBinaryPayload("text/plain", bytes, "pipeline-binary-fixture"));
 
     Response out = resource.getBinary("lookupApp", "binRes");
     assertEquals(200, out.getStatus());
     assertTrue(out.getMediaType().toString().startsWith("text/plain"));
     assertArrayEquals(bytes, (byte[]) out.getEntity());
-    verify(adaptor).retrieveBinary(any(), eq("lookupApp"), eq("binRes"));
+    verify(adaptor).retrieveBinary(any(), eq("lookupApp"), eq("binRes"), any());
+  }
+
+  @Test
+  public void getBinaryEmitsContentDispositionWhenConfigured() {
+    byte[] bytes = "%PDF-FAKE".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    when(adaptor.retrieveBinary(any(), eq("lookupApp"), eq("binRes"), any()))
+        .thenReturn(
+            new PipelineBinaryPayload(
+                "application/pdf", bytes, null, "attachment", "doc.pdf"));
+
+    Response out = resource.getBinary("lookupApp", "binRes");
+    assertEquals(200, out.getStatus());
+    Object header = out.getHeaders().getFirst("Content-Disposition");
+    assertTrue(header != null && header.toString().contains("attachment"), String.valueOf(header));
+    assertTrue(header.toString().contains("doc.pdf"), header.toString());
+  }
+
+  @Test
+  public void getBinaryForwardsQueryParamsToAdaptor() throws Exception {
+    byte[] bytes = "%PDF-FAKE".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    when(adaptor.retrieveBinary(any(), eq("lookupApp"), eq("binRes"), any()))
+        .thenReturn(new PipelineBinaryPayload("application/pdf", bytes, null));
+    UriInfo uriInfo = mock(UriInfo.class);
+    when(uriInfo.getBaseUri()).thenReturn(URI.create("http://localhost/services/"));
+    jakarta.ws.rs.core.MultivaluedMap<String, String> query =
+        new jakarta.ws.rs.core.MultivaluedHashMap<>();
+    query.putSingle("docId", "42");
+    when(uriInfo.getQueryParameters()).thenReturn(query);
+    Field f = PipelinesResource.class.getDeclaredField("uriInfo");
+    f.setAccessible(true);
+    f.set(resource, uriInfo);
+
+    Response out = resource.getBinary("lookupApp", "binRes");
+    assertEquals(200, out.getStatus());
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, Object>> cap = ArgumentCaptor.forClass(Map.class);
+    verify(adaptor).retrieveBinary(any(), eq("lookupApp"), eq("binRes"), cap.capture());
+    assertEquals("42", cap.getValue().get("docId"));
+  }
+
+  @Test
+  public void getBinaryOmitsContentDispositionWhenUnconfigured() {
+    byte[] bytes = "PIPE-BIN-FIXTURE\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    when(adaptor.retrieveBinary(any(), eq("lookupApp"), eq("binRes"), any()))
+        .thenReturn(new PipelineBinaryPayload("text/plain", bytes, "pipeline-binary-fixture"));
+
+    Response out = resource.getBinary("lookupApp", "binRes");
+    assertEquals(null, out.getHeaders().getFirst("Content-Disposition"));
+  }
+
+  @Test
+  public void updateApplicationMetadataDelegatesAndNullBodyFailsClosed() {
+    PipelineApplicationUpdateRequest body = new PipelineApplicationUpdateRequest();
+    body.setDescription("Edited");
+    body.setRequestRoot("newRoot");
+    ApplicationDetail detail = new ApplicationDetail();
+    detail.setName("sys_foo");
+    when(adaptor.updateApplicationMetadata(any(), eq("sys_foo"), eq(body))).thenReturn(detail);
+
+    ApplicationDetail out = resource.updateApplicationMetadata("sys_foo", body);
+    assertEquals("sys_foo", out.getName());
+    verify(adaptor).updateApplicationMetadata(any(), eq("sys_foo"), eq(body));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.updateApplicationMetadata("sys_foo", null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void promoteToNativeIrDelegatesAndMapsConflict() {
+    PipelineIrDocument ir = new PipelineIrDocument();
+    ir.getApp().setName("sys_foo");
+    when(adaptor.promoteToNativeIr(any(), eq("sys_foo"))).thenReturn(ir);
+    assertEquals("sys_foo", resource.promoteToNativeIr("sys_foo").getApp().getName());
+    verify(adaptor).promoteToNativeIr(any(), eq("sys_foo"));
+
+    when(adaptor.promoteToNativeIr(any(), eq("sys_bar")))
+        .thenThrow(new WebApplicationException("Native IR already exists", 409));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.promoteToNativeIr("sys_bar"));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importNativeIrDelegatesToAdaptor() {
+    ApplicationDetail detail = new ApplicationDetail();
+    detail.setName("nativeApp");
+    when(adaptor.importNativeIr(any(), eq("{\"irVersion\":\"1.0\"}"))).thenReturn(detail);
+
+    ApplicationDetail out = resource.importNativeIr("{\"irVersion\":\"1.0\"}");
+    assertEquals("nativeApp", out.getName());
+    verify(adaptor).importNativeIr(any(), eq("{\"irVersion\":\"1.0\"}"));
   }
 
   @Test
   public void getBinaryMapsMissingFixtureTo404() {
-    when(adaptor.retrieveBinary(any(), eq("app"), eq("res"))).thenReturn(null);
+    when(adaptor.retrieveBinary(any(), eq("app"), eq("res"), any())).thenReturn(null);
 
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.getBinary("app", "res"));

@@ -272,6 +272,19 @@ public interface IPipelinesAdaptor {
   PipelineBinaryPayload retrieveBinary(URI baseUri, String appName, String resourceName);
 
   /**
+   * Retrieve binary bytes forwarding query parameters (parent #1690, BIN-02): the SQL BLOB key
+   * param (e.g. {@code ?docId=42}) rides the query string. Default delegates to the 3-arg form
+   * for adaptors without SQL binding support.
+   *
+   * @param params query parameters by name (first value wins), never {@code null} from the resource
+   * @return payload, or {@code null} when the application/resource is not visible
+   */
+  default PipelineBinaryPayload retrieveBinary(
+      URI baseUri, String appName, String resourceName, Map<String, Object> params) {
+    return retrieveBinary(baseUri, appName, resourceName);
+  }
+
+  /**
    * Admin: persist a named allow-listed JDBC datasource backend on one native pipeline resource
    * (create or update). The connection test runs first and fails closed: a failed test is named
    * and nothing is persisted. Classic XML Applications are not mutated.
@@ -460,6 +473,35 @@ public interface IPipelinesAdaptor {
    * @return created application detail
    */
   ApplicationDetail createApplication(URI baseUri, PipelineCreateRequest request);
+
+  /**
+   * Admin: edit application metadata (APP-05, parent #1690) — {@code description} / {@code
+   * requestRoot}. A {@code null} field preserves the stored value; a blank description clears it.
+   * Native IR metadata (when present) is kept in lockstep. Classic design lock is never stolen.
+   *
+   * @return refreshed detail with the persisted metadata
+   */
+  ApplicationDetail updateApplicationMetadata(
+      URI baseUri, String idOrName, PipelineApplicationUpdateRequest request);
+
+  /**
+   * Admin: materialize a classic XML Application as Native IR (parent #1690, APP-05): imports the
+   * classic application and persists the resulting {@code pipeline-ir-v1} document. Fails closed
+   * with 409 when native IR already exists (no silent clobber). Classic XML is not mutated.
+   *
+   * @return persisted native IR document
+   */
+  PipelineIrDocument promoteToNativeIr(URI baseUri, String idOrName);
+
+  /**
+   * Admin: import a validated Native IR JSON document (parent #1690, APP-05). Create-only: the
+   * IR {@code app.name} must not already exist (409). A classic application shell is created from
+   * the IR metadata and the IR document persisted; either side failing rolls the other back.
+   *
+   * @param json native IR JSON (same document {@code GET /{idOrName}/ir} returns)
+   * @return created application detail
+   */
+  ApplicationDetail importNativeIr(URI baseUri, String json);
 
   /**
    * Admin: add a native IR resource (query, update, or binary) to a pipeline application (APP-03).
