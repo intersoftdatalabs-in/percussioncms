@@ -4568,10 +4568,11 @@ class PipelinesAdaptorTest {
         assertEquals(PipelineSchemaCatalogEntry.ORIGIN_SERVER, server.getOrigin());
         assertEquals("file:///DTD/sys_Lookup.dtd", server.getSchemaSource());
         assertFalse(byPath.containsKey("notes.txt"), "non-schema files stay out of the catalog");
-        org.junit.jupiter.api.Assumptions.assumeTrue(symlinkCreated, "symlink unsupported here");
-        assertFalse(
-            byPath.containsKey("schemas/link.dtd"),
-            "symlink escaping the app root stays out of the catalog: " + byPath.keySet());
+        if (symlinkCreated) {
+          assertFalse(
+              byPath.containsKey("schemas/link.dtd"),
+              "symlink escaping the app root stays out of the catalog: " + byPath.keySet());
+        }
 
         WebApplicationException missing =
             assertThrows(
@@ -4684,16 +4685,20 @@ class PipelinesAdaptorTest {
         assertEquals(400, nulEx.getResponse().getStatus());
 
         // Symlink inside the app tree pointing outside the app root is not cataloged.
-        org.junit.jupiter.api.Assumptions.assumeTrue(symlinkCreated, "symlink unsupported here");
-        PipelinePageDataTank linkSource = new PipelinePageDataTank();
-        linkSource.setSchemaSource("file:///schemas/link.dtd");
-        WebApplicationException linkEx =
-            assertThrows(
-                WebApplicationException.class,
-                () ->
-                    adaptor.putPageTank(
-                        URI.create("http://localhost/"), "sys_cmpDocuments", "items", linkSource));
-        assertEquals(400, linkEx.getResponse().getStatus());
+        if (symlinkCreated) {
+          PipelinePageDataTank linkSource = new PipelinePageDataTank();
+          linkSource.setSchemaSource("file:///schemas/link.dtd");
+          WebApplicationException linkEx =
+              assertThrows(
+                  WebApplicationException.class,
+                  () ->
+                      adaptor.putPageTank(
+                          URI.create("http://localhost/"),
+                          "sys_cmpDocuments",
+                          "items",
+                          linkSource));
+          assertEquals(400, linkEx.getResponse().getStatus());
+        }
       }
     } finally {
       PathUtils.unsetThreadOnlyRxDir(rxTmp.toFile());
