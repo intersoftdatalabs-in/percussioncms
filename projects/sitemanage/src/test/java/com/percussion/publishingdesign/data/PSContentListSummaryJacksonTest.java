@@ -38,11 +38,12 @@ class PSContentListSummaryJacksonTest {
   @Test
   void deserializesWrappedContentListWithExpanderTypeAndParams() {
     String json =
-        "{\"contentList\":{\"name\":\"NightCl\",\"generator\":\"sys_SearchGenerator\","
-            + "\"expander\":\"sys_SiteTemplateExpander\",\"type\":\"Incremental\","
-            + "\"editionType\":\"Publish\","
-            + "\"generatorParams\":{\"query\":\"select 1\"},"
-            + "\"expanderParams\":{\"template\":\"page\"},\"listType\":\"modern\"}}";
+        """
+        {"contentList":{"name":"NightCl","generator":"sys_SearchGenerator",\
+        "expander":"sys_SiteTemplateExpander","type":"Incremental",\
+        "editionType":"Publish","generatorParams":{"query":"select 1"},\
+        "expanderParams":{"template":"page"},"listType":"modern"}}\
+        """;
     PSContentListSummary body = mapper.readValue(json, PSContentListSummary.class);
     assertEquals("sys_SearchGenerator", body.getGenerator());
     assertEquals("sys_SiteTemplateExpander", body.getExpander());

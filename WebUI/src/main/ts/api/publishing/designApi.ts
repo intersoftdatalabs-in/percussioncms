@@ -638,32 +638,23 @@ export function unwrapContentList(data: unknown): ContentListSummary {
   if (!source) {
     return {};
   }
-  const name = source.name;
-  const description = source.description;
-  const listType = source.listType;
-  const generator = source.generator;
-  const expander = source.expander;
-  const type = source.type;
-  const editionType = source.editionType;
-  const url = source.url;
-  const itemFilterName = source.itemFilterName;
+  const text = (value: unknown): string | undefined =>
+    typeof value === "string" ? value : undefined;
+  const itemFilterName = text(source.itemFilterName);
   return {
     contentListId: contentListIdText(source.contentListId),
-    name: typeof name === "string" ? name : undefined,
-    description: typeof description === "string" ? description : undefined,
-    listType: typeof listType === "string" ? listType : undefined,
-    generator: typeof generator === "string" ? generator : undefined,
-    expander: typeof expander === "string" ? expander : undefined,
-    type: typeof type === "string" ? type : undefined,
-    editionType: typeof editionType === "string" ? editionType : undefined,
+    name: text(source.name),
+    description: text(source.description),
+    listType: text(source.listType),
+    generator: text(source.generator),
+    expander: text(source.expander),
+    type: text(source.type),
+    editionType: text(source.editionType),
     generatorParams: normalizeTaskParams(source.generatorParams),
     expanderParams: normalizeTaskParams(source.expanderParams),
-    url: typeof url === "string" ? url : undefined,
+    url: text(source.url),
     itemFilterId: contentListIdText(source.itemFilterId),
-    itemFilterName:
-      typeof itemFilterName === "string" && itemFilterName.trim()
-        ? itemFilterName
-        : undefined,
+    itemFilterName: itemFilterName?.trim() ? itemFilterName : undefined,
     deliveryContextId: contentListIdText(source.deliveryContextId),
     assemblyContextId: contentListIdText(source.assemblyContextId),
     sequence:
