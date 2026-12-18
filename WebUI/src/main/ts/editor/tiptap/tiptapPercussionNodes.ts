@@ -762,25 +762,53 @@ export const PercAnchor = Node.create({
       const dom = document.createElement("span");
       dom.className = "perc-anchor-edit";
       const anchor = document.createElement("a");
-      const name = node.attrs["name"];
-      const id = node.attrs["id"];
-      if (typeof name === "string" && name) {
-        anchor.setAttribute("name", name);
-      }
-      if (typeof id === "string" && id) {
-        anchor.setAttribute("id", id);
-      }
+      // Empty bookmarks serialize as <a name="…"></a> (zero width), so
+      // the edit surface shows an anchor badge beside the contentDOM.
+      // The badge lives outside contentDOM and never serializes.
+      const badge = document.createElement("span");
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = "⚓";
+      let current = node;
+      const sync = () => {
+        const name = current.attrs["name"];
+        const id = current.attrs["id"];
+        if (typeof name === "string" && name) {
+          anchor.setAttribute("name", name);
+        } else {
+          anchor.removeAttribute("name");
+        }
+        if (typeof id === "string" && id) {
+          anchor.setAttribute("id", id);
+        } else {
+          anchor.removeAttribute("id");
+        }
+        if (current.content.size === 0) {
+          if (badge.parentNode !== dom) {
+            dom.appendChild(badge);
+          }
+        } else {
+          badge.remove();
+        }
+      };
       dom.appendChild(anchor);
-      if (node.content.size === 0) {
-        // Empty bookmarks serialize as <a name="…"></a> (zero width), so
-        // the edit surface shows an anchor badge beside the contentDOM.
-        // The badge lives outside contentDOM and never serializes.
-        const badge = document.createElement("span");
-        badge.setAttribute("aria-hidden", "true");
-        badge.textContent = "⚓";
-        dom.appendChild(badge);
-      }
-      return { dom, contentDOM: anchor };
+      sync();
+      return {
+        dom,
+        contentDOM: anchor,
+        // Typing into an empty bookmark (or deleting its last character)
+        // reuses this node view: refresh the name/id attributes and the
+        // empty-only badge live instead of waiting for a re-render
+        // (#8458). Returning false for a different node type lets
+        // ProseMirror rebuild the view.
+        update(updated: PMNode) {
+          if (updated.type !== current.type) {
+            return false;
+          }
+          current = updated;
+          sync();
+          return true;
+        },
+      };
     };
   },
 

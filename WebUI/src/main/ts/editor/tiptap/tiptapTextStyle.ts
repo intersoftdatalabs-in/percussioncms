@@ -248,28 +248,38 @@ export function parseSafeSpanStyles(
     }
     const property = declaration.slice(0, colon).trim().toLowerCase();
     const value = declaration.slice(colon + 1).trim();
+    // CSS cascade: within one declaration block a later INVALID
+    // declaration is dropped at parse time and never clobbers an earlier
+    // valid value (e.g. "color: red; color: notacolor" keeps red,
+    // #8458) — so only a non-null sanitized value is assigned. A later
+    // valid value still wins over an earlier one.
+    const assign = (key: keyof SafeSpanStyles, sanitized: string | null) => {
+      if (sanitized !== null) {
+        out[key] = sanitized;
+      }
+    };
     switch (property) {
       case "color":
-        out.color = sanitizeCssColor(value);
+        assign("color", sanitizeCssColor(value));
         break;
       case "background-color":
-        out.backgroundColor = sanitizeCssColor(value);
+        assign("backgroundColor", sanitizeCssColor(value));
         break;
       case "font-family":
-        out.fontFamily = sanitizeFontFamily(value);
+        assign("fontFamily", sanitizeFontFamily(value));
         break;
       case "font-size":
-        out.fontSize = sanitizeFontSize(value);
+        assign("fontSize", sanitizeFontSize(value));
         break;
       case "font-style":
-        out.fontStyle = sanitizeFontStyle(value);
+        assign("fontStyle", sanitizeFontStyle(value));
         break;
       case "font-weight":
-        out.fontWeight = sanitizeFontWeight(value);
+        assign("fontWeight", sanitizeFontWeight(value));
         break;
       case "text-decoration":
       case "text-decoration-line":
-        out.textDecoration = sanitizeTextDecoration(value);
+        assign("textDecoration", sanitizeTextDecoration(value));
         break;
       default:
         break;

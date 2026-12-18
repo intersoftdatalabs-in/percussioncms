@@ -395,6 +395,26 @@ test.describe("React Content Editor TipTap span color + bookmark slice", () => {
         .fill("end-mark");
       await page.locator('[data-testid="tiptap-anchor-apply-text"]').click();
       await expect(editable.locator('a[name="end-mark"]')).toHaveCount(1);
+
+      // #8458: the empty-bookmark ⚓ badge tracks content live. Inserting
+      // the empty bookmark leaves the caret just past it, and arrow keys
+      // step over the zero-width anchor; clicking the ⚓ badge itself
+      // places the caret inside the (empty) contentDOM. Typing then
+      // hides the badge without a re-render, and deleting the typed
+      // text brings it back.
+      const endMarkBadge = editable.locator(
+        '.perc-anchor-edit:has(a[name="end-mark"]) span[aria-hidden="true"]',
+      );
+      await expect(endMarkBadge).toHaveCount(1);
+      await endMarkBadge.click();
+      await syncEditorSelection();
+      await page.keyboard.type("!");
+      await expect(endMarkBadge).toHaveCount(0);
+      await expect(
+        editable.locator('a[name="end-mark"]', { hasText: "!" }),
+      ).toBeVisible();
+      await page.keyboard.press("Backspace");
+      await expect(endMarkBadge).toHaveCount(1);
       await proofScreenshot(editable, "issue-8397-span-color-anchor.png");
 
       // Save: every construct persists through the fields PUT.
