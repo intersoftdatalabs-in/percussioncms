@@ -684,6 +684,19 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void putUpdaterPreservesTableQualifiedKeysForMultiTableTank() {
+    PipelineUpdater body = new PipelineUpdater();
+    body.setAllowUpdate(Boolean.TRUE);
+    body.setKeyColumns(List.of("L.NAME", "X.LOOKUP_NAME"));
+    when(adaptor.putUpdater(any(), eq("lookupApp"), eq("DatasetU"), eq(body))).thenReturn(body);
+
+    PipelineUpdater out = resource.putUpdater("lookupApp", "DatasetU", body);
+    assertEquals(List.of("L.NAME", "X.LOOKUP_NAME"), out.getKeyColumns());
+    assertEquals(Boolean.TRUE, out.getAllowUpdate());
+    verify(adaptor).putUpdater(any(), eq("lookupApp"), eq("DatasetU"), eq(body));
+  }
+
+  @Test
   public void putUpdaterMapsIllegalArgumentTo400() {
     when(adaptor.putUpdater(any(), eq("app"), eq("res"), any()))
         .thenThrow(new IllegalArgumentException("bad flags"));

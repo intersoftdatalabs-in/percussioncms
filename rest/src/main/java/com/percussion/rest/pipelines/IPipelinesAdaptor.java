@@ -231,7 +231,10 @@ public interface IPipelinesAdaptor {
    * ordered key columns) on one update-kind resource (UPD-01/UPD-02). All three flags {@code false}
    * persists a fully locked resource; execute then rejects every mutation per UPD-04. Key columns
    * are validated fail-closed against the resource's mapped backend columns (UPD-03): blank,
-   * duplicate, or unknown entries are 400. Classic XML Applications are not mutated.
+   * duplicate, or unknown entries are 400. Multi-table UPDATE tanks (TXN-02) additionally require
+   * table-qualified keys ({@code alias.column} or {@code table.column}) resolving to a mapped
+   * column on that table; missing or ambiguous qualifiers are 400. Classic XML Applications are
+   * not mutated.
    *
    * @return saved updater policy (effective flags + ordered keys), never {@code null}
    */
@@ -300,8 +303,11 @@ public interface IPipelinesAdaptor {
    * Admin: persist a validated SQL backend tank (tables and ANSI joins) on one native pipeline
    * resource (create or update, parent #1690 BDT slice). Table and column identifiers are
    * validated against the safe-SQL shape and join edges must reference persisted table aliases;
-   * an optional allow-listed {@code datasourceId} is validated against the catalog. Resources
-   * already backed by an HTTP tank are rejected. Classic XML Applications are not mutated.
+   * multi-table UPDATE tanks (TXN-02) require any existing updater keys to be table-qualified
+   * ({@code alias.column}) and resolve to mapped columns on that tank — bare or ambiguous keys
+   * fail closed with 400; an optional allow-listed {@code datasourceId} is validated against the
+   * catalog. Resources already backed by an HTTP tank are rejected. Classic XML Applications are
+   * not mutated.
    *
    * @return saved tank (tables, joins, effective adapter type and datasource id), never {@code
    *     null}

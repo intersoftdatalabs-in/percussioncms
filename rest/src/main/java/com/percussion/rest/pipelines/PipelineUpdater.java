@@ -51,9 +51,15 @@ public class PipelineUpdater {
   /**
    * Ordered key columns for row identity (UPD-02). Each entry must be a non-blank backend column
    * name known to the resource (mapper COLUMN backends or classic-imported keys); duplicates and
-   * unknown entries fail closed with 400 (UPD-03).
+   * unknown entries fail closed with 400 (UPD-03). Multi-table UPDATE tanks (TXN-02) require every
+   * entry to be table-qualified as {@code alias.column} (or physical {@code table.column}) and
+   * resolve to a mapped column on that table — missing or ambiguous qualifiers fail closed with
+   * 400.
    */
-  @Schema(description = "Ordered key columns for row identity; must match mapped backend columns")
+  @Schema(
+      description =
+          "Ordered key columns for row identity; must match mapped backend columns"
+              + " (multi-table tanks require table-qualified alias.column keys)")
   private List<String> keyColumns = new ArrayList<>();
 
   public Boolean getAllowInsert() {

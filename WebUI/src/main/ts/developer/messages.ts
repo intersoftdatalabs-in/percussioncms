@@ -1800,8 +1800,11 @@ export const DEV_MSG_KEYS = {
   PIPE_UPDATER_ALLOW_DELETE: "perc.ui.developer@Allow deletes",
   PIPE_UPDATER_KEY_COLUMNS: "perc.ui.developer@Key columns",
   PIPE_UPDATER_KEY_COLUMNS_HINT:
-    "perc.ui.developer@Comma-separated backend key columns for row identity (UPD-02). Each entry must match a mapped backend column; blank, duplicate, or unknown entries are rejected (UPD-03). Leave empty to persist no keys.",
+    "perc.ui.developer@Comma-separated backend key columns for row identity (UPD-02). Each entry must match a mapped backend column; multi-table tanks require table-qualified alias.column entries. Blank, duplicate, or unknown entries are rejected (UPD-03). Leave empty to persist no keys.",
   PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER: "perc.ui.developer@TYPE, NAME",
+  PIPE_UPDATER_KEY_COLUMNS_MULTI_HINT:
+    "perc.ui.developer@Multi-table tanks require table-qualified keys (alias.column) for every table written. The planner fans out one plan per table in join order and fails closed when a written table has no key.",
+  PIPE_UPDATER_KEY_COLUMNS_MULTI_PLACEHOLDER: "perc.ui.developer@L.ID, X.ID",
   PIPE_UPDATER_KEY_COLUMNS_BLANK:
     "perc.ui.developer@Key column entries must not be blank. Remove the extra comma, or clear the field to persist no keys.",
   PIPE_UPDATER_SAVE: "perc.ui.developer@Save update policy",
@@ -1812,7 +1815,9 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Enter a resource name before saving the update policy.",
   PIPE_TX_SCOPE: "perc.ui.developer@Transaction scope",
   PIPE_TX_SCOPE_HINT:
-    "perc.ui.developer@Atomicity for multi-plan update mutations on this native update resource: none commits each plan independently, row commits each plan in its own transaction, all shares one transaction so any failure rolls back every plan. Unknown modes are rejected; classic XML Applications are not rewritten.",
+    "perc.ui.developer@Atomicity for multi-plan update mutations on this native update resource: none commits each plan independently, row commits each plan in its own transaction, all shares one transaction so any failure rolls back every plan, including multi-table fan-out writes (TXN-02). Unknown modes are rejected; classic XML Applications are not rewritten.",
+  PIPE_TX_SCOPE_MULTI_HINT:
+    "perc.ui.developer@Multi-table writes fan out one plan per table in join order (DELETE runs in reverse). Use all to roll back every table when any plan fails.",
   PIPE_TX_SCOPE_MODE: "perc.ui.developer@Scope",
   PIPE_TX_SCOPE_MODE_NONE: "perc.ui.developer@none — each plan auto-commits",
   PIPE_TX_SCOPE_MODE_ROW: "perc.ui.developer@row — commit per plan",

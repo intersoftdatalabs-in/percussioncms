@@ -1637,6 +1637,8 @@ export function PipelineDetailPanel({
   );
   const catalogBareColumns = bareColumnOptions(sqlColumnRefs, pipelineCatalog.columnsByTable);
   const catalogBackendOptions = [...catalogQualifiedColumns, ...catalogBareColumns];
+  const multiTableTank =
+    sqlTables.filter((row) => (row.table || "").trim() !== "").length > 1;
   const catalogPrimaryKeys = primaryKeyColumns(sqlColumnRefs, pipelineCatalog.columnsByTable);
   const fromTableOptions = tablePickerOptions(fromTableTables.tables);
 
@@ -6335,7 +6337,7 @@ export function PipelineDetailPanel({
                     selectTestId="developer-pipe-updater-key-pick"
                     ariaLabel={DEV_MSG.PIPE_UPDATER_KEY_PICK}
                     value=""
-                    options={catalogBackendOptions}
+                    options={multiTableTank ? catalogQualifiedColumns : catalogBackendOptions}
                     onChange={(v) => setUpdaterKeyColumns((cur) => appendCommaToken(cur, v))}
                     disabled={fieldsLocked || updaterBusy}
                     placeholder={DEV_MSG.PIPE_UPDATER_KEY_PICK}
@@ -6347,13 +6349,25 @@ export function PipelineDetailPanel({
                     value={updaterKeyColumns}
                     onChange={(e) => setUpdaterKeyColumns(e.target.value)}
                     disabled={fieldsLocked || updaterBusy}
-                    placeholder={DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER}
+                    placeholder={
+                      multiTableTank
+                        ? DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_MULTI_PLACEHOLDER
+                        : DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_PLACEHOLDER
+                    }
                     style={{ width: "100%", maxWidth: "28rem" }}
                   />
                 </div>
                 <p style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "4px 0 0" }}>
                   {DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_HINT}
                 </p>
+                {multiTableTank ? (
+                  <p
+                    data-testid="developer-pipe-updater-key-multi-hint"
+                    style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "4px 0 0" }}
+                  >
+                    {DEV_MSG.PIPE_UPDATER_KEY_COLUMNS_MULTI_HINT}
+                  </p>
+                ) : null}
                 {catalogPrimaryKeys.length > 0 ? (
                   <p
                     data-testid="developer-pipe-updater-key-catalog-hint"
@@ -6400,6 +6414,14 @@ export function PipelineDetailPanel({
               <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                 {DEV_MSG.PIPE_TX_SCOPE_HINT}
               </p>
+              {multiTableTank ? (
+                <p
+                  data-testid="developer-pipe-tx-scope-multi-hint"
+                  style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+                >
+                  {DEV_MSG.PIPE_TX_SCOPE_MULTI_HINT}
+                </p>
+              ) : null}
               <div style={{ marginBottom: "12px" }}>
                 <label
                   htmlFor="developer-pipe-tx-scope-mode"

@@ -58,7 +58,12 @@ import java.util.regex.Pattern;
  *   <li>QUERY multi-table SELECT uses IR join edges ({@code backendTank.joins}) with ANSI JOIN
  *       ({@code INNER}/{@code LEFT}/{@code RIGHT}/{@code FULL OUTER}). Join edges with classic
  *       translators, disconnected graphs, or multi-table tanks without edges are rejected.
- *   <li>INSERT/UPDATE/DELETE remain single-table only.
+ *   <li>Single-table INSERT/UPDATE/DELETE keep the legacy bare-column shape. Multi-table
+ *       UPDATE resources fan out mapped {@code alias.column} writes across every backend tank
+ *       table in deterministic join order using table-qualified updater keys (TXN-02); DELETE
+ *       plans run in reverse join order. The runtime hands the whole ordered batch to {@link
+ *       IPSPipelineSqlAdapter#updateAll(List, String)} so {@code transactionMode=all} rolls back
+ *       every table on any failure.
  * </ul>
  */
 public final class PSPipelineSqlPlanner {
@@ -259,8 +264,23 @@ public final class PSPipelineSqlPlanner {
     List<Map<String, Object>> rows = mutationRows(request, "Insert");
 
     List<PSPipelineSqlPlan> plans = new ArrayList<>();
-    for (Map<String, Object> row : rows) {
-      plans.add(buildInsertPlan(inputs.table(), inputs.mappings(), row));
+    boolean[] emitted = new boolean[rows.size()];
+    for (TableTarget target : inputs.tables()) {
+      if (target.mappings.isEmpty()) {
+        continue;
+      }
+      for (int r = 0; r < rows.size(); r++) {
+        PSPipelineSqlPlan plan = buildInsertPlanOrNull(target.table, target.mappings, rows.get(r));
+        if (plan != null) {
+          plans.add(plan);
+          emitted[r] = true;
+        }
+      }
+    }
+    for (int r = 0; r < emitted.length; r++) {
+      if (!emitted[r]) {
+        throw new PSPipelineIrException("Insert row has no values matching mapped columns");
+      }
     }
     return plans;
   }
@@ -282,9 +302,8 @@ public final class PSPipelineSqlPlanner {
   }
 
   /** Build one INSERT plan: mapped columns present (non-null) on the row, in mapping order. */
-  private static PSPipelineSqlPlan buildInsertPlan(
-      String table, List<ColumnMapping> mappings, Map<String, Object> row)
-      throws PSPipelineIrException {
+  private static PSPipelineSqlPlan buildInsertPlanOrNull(
+      String table, List<ColumnMapping> mappings, Map<String, Object> row) {
     List<String> cols = new ArrayList<>();
     List<Object> values = new ArrayList<>();
     for (ColumnMapping m : mappings) {
@@ -295,7 +314,7 @@ public final class PSPipelineSqlPlanner {
       }
     }
     if (cols.isEmpty()) {
-      throw new PSPipelineIrException("Insert row has no values matching mapped columns");
+      return null;
     }
     StringBuilder sql = new StringBuilder("INSERT INTO ").append(quoteIdent(table)).append(" (");
     appendQuotedColumnList(sql, cols);
@@ -334,6 +353,10 @@ public final class PSPipelineSqlPlanner {
    * then — when neither supplies keys — from {@code request.params} keys that map to columns
    * (params supply shared WHERE values applied to every row). SET columns are mapped
    * columns present on the row that are not keys.
+   *
+   * <p>Multi-table UPDATE tanks (TXN-02) emit one plan per written table in deterministic join
+   * order, resolving keys per table from table-qualified key entries. A table with SET values but
+   * no key entries fails closed.
    */
   public static List<PSPipelineSqlPlan> planUpdates(
       PipelineResourceIr resource, PipelineExecuteRequest request) throws PSPipelineIrException {
@@ -349,14 +372,61 @@ public final class PSPipelineSqlPlanner {
     MutationInputs inputs = requireMutationInputs(resource, "update");
 
     KeySpec keys =
-        resolveKeySpec(inputs.mappings(), request, persistedUpdaterKeys(updater), "Update");
+        resolveKeySpec(inputs, request, persistedUpdaterKeys(updater), "Update");
     List<Map<String, Object>> rows = mutationRows(request, "Update");
 
     List<PSPipelineSqlPlan> plans = new ArrayList<>();
-    for (Map<String, Object> row : rows) {
-      plans.add(buildUpdatePlan(inputs, keys, row));
+    boolean[] emitted = new boolean[rows.size()];
+    for (TableTarget target : inputs.tables()) {
+      if (target.mappings.isEmpty()) {
+        continue;
+      }
+      List<Integer> tableKeyIndexes = keys.indexesForTable(inputs.multiTable(), target);
+      for (int r = 0; r < rows.size(); r++) {
+        Map<String, Object> row = rows.get(r);
+        List<String> setCols = new ArrayList<>();
+        List<Object> setValues = new ArrayList<>();
+        collectUpdateSetColumns(target, keys, inputs.multiTable(), row, setCols, setValues);
+        if (setCols.isEmpty()) {
+          continue;
+        }
+        if (tableKeyIndexes.isEmpty()) {
+          throw new PSPipelineIrException(
+              "Update table '" + target.table
+                  + "' has no key columns for WHERE: table-qualified keyColumns required");
+        }
+        WhereClause where = resolveExplicitKeyWhere(row, keys, tableKeyIndexes, "Update");
+        plans.add(buildUpdatePlan(target.table, setCols, setValues, where));
+        emitted[r] = true;
+      }
+    }
+    for (int r = 0; r < emitted.length; r++) {
+      if (!emitted[r]) {
+        throw new PSPipelineIrException(
+            "Update row has no SET values (non-key mapped columns required)");
+      }
     }
     return plans;
+  }
+
+  /** Collect non-key mapped SET columns present on a row for one target table. */
+  private static void collectUpdateSetColumns(
+      TableTarget target,
+      KeySpec keys,
+      boolean multiTable,
+      Map<String, Object> row,
+      List<String> setCols,
+      List<Object> setValues) {
+    for (ColumnMapping m : target.mappings) {
+      if (keys.isKeyColumn(multiTable, target, m)) {
+        continue;
+      }
+      Object v = findValue(row, m);
+      if (v != null) {
+        setCols.add(m.column);
+        setValues.add(v);
+      }
+    }
   }
 
   /**
@@ -364,7 +434,8 @@ public final class PSPipelineSqlPlanner {
    *
    * <p>WHERE is built from {@code request.keyColumns} first, then persisted
    * {@code updater.keyColumns}, then mapped columns present on each row / shared
-   * {@code params}. Unrestricted deletes (empty WHERE) are rejected.
+   * {@code params}. Unrestricted deletes (empty WHERE) are rejected. Multi-table DELETE fan-out
+   * emits plans in reverse join order (children before parents) with per-table keys.
    */
   public static List<PSPipelineSqlPlan> planDeletes(
       PipelineResourceIr resource, PipelineExecuteRequest request) throws PSPipelineIrException {
@@ -379,13 +450,33 @@ public final class PSPipelineSqlPlanner {
 
     MutationInputs inputs = requireMutationInputs(resource, "delete");
 
-    KeySpec keys = resolveDeleteKeys(inputs.mappings(), request, updater);
+    KeySpec keys = resolveDeleteKeys(inputs, request, updater);
     List<Map<String, Object>> rows = mutationRows(request, "Delete");
 
     List<PSPipelineSqlPlan> plans = new ArrayList<>();
-    for (Map<String, Object> row : rows) {
-      WhereClause where = resolveDeleteWhere(row, inputs.mappings(), keys, resource.getName());
-      plans.add(buildDeletePlan(inputs.table(), where));
+    boolean[] emitted = new boolean[rows.size()];
+    for (int t = inputs.tables().size() - 1; t >= 0; t--) {
+      TableTarget target = inputs.tables().get(t);
+      if (target.mappings.isEmpty()) {
+        continue;
+      }
+      List<Integer> tableKeyIndexes = keys.indexesForTable(inputs.multiTable(), target);
+      for (int r = 0; r < rows.size(); r++) {
+        WhereClause where =
+            resolveDeleteWhereForTable(rows.get(r), target, keys, tableKeyIndexes);
+        if (where == null) {
+          continue;
+        }
+        plans.add(buildDeletePlan(target.table, where));
+        emitted[r] = true;
+      }
+    }
+    for (int r = 0; r < emitted.length; r++) {
+      if (!emitted[r]) {
+        throw new PSPipelineIrException(
+            "Delete requires a non-empty WHERE (keyColumns, params, or row key values): "
+                + resource.getName());
+      }
     }
     return plans;
   }
@@ -410,31 +501,163 @@ public final class PSPipelineSqlPlanner {
     return updater;
   }
 
-  /** Shared single-table + COLUMN-mapping resolution for mutation planners. */
+  /**
+   * Shared backend-table + COLUMN-mapping resolution for mutation planners. Backend tanks with
+   * multiple connected join-linked tables are supported (TXN-02) and ordered deterministically by
+   * join attachment from the root table; each mapping is associated with its table target.
+   */
   private static MutationInputs requireMutationInputs(PipelineResourceIr resource, String opLabel)
       throws PSPipelineIrException {
-    String table = requireSingleTable(resource);
+    BackendTankStageIr tank = requireBackendTank(resource);
+    List<BackendTableRefIr> rawTables = tank.getTables();
+    if (rawTables == null || rawTables.isEmpty()) {
+      throw new PSPipelineIrException(
+          "Pipeline SQL planner mutations require at least one backend table. Resource: "
+              + resource.getName());
+    }
+    List<BackendJoinIr> joins = tank.getJoins() != null ? tank.getJoins() : List.of();
+    validateJoinShape(rawTables, joins, tank, resource.getName());
+    List<TableTarget> tables = orderedMutationTables(rawTables, joins, resource.getName());
     List<ColumnMapping> mappings = columnMappings(resource);
     if (mappings.isEmpty()) {
       throw new PSPipelineIrException(
           "UPDATE resource has no COLUMN mappings for " + opLabel + ": " + resource.getName());
     }
-    return new MutationInputs(table, mappings);
+    boolean multiTable = tables.size() > 1;
+    associateMutationMappings(tables, mappings, multiTable, resource.getName());
+    return new MutationInputs(tables, mappings, multiTable);
+  }
+
+  /** Resolve mutation table targets in deterministic join-attachment order (root table first). */
+  private static List<TableTarget> orderedMutationTables(
+      List<BackendTableRefIr> rawTables, List<BackendJoinIr> joins, String resourceName)
+      throws PSPipelineIrException {
+    List<BackendTableRefIr> nonNull = new ArrayList<>();
+    for (BackendTableRefIr t : rawTables) {
+      if (t != null) {
+        nonNull.add(t);
+      }
+    }
+    if (nonNull.isEmpty()) {
+      throw new PSPipelineIrException(
+          "Pipeline SQL planner mutations require at least one backend table. Resource: "
+              + resourceName);
+    }
+    List<TableTarget> out = new ArrayList<>();
+    if (nonNull.size() == 1) {
+      BackendTableRefIr only = nonNull.get(0);
+      out.add(new TableTarget(tableName(only), tableAlias(only)));
+      return out;
+    }
+    Map<String, BackendTableRefIr> byAlias = indexBackendTablesByAlias(rawTables, resourceName);
+    List<ResolvedJoin> resolved = resolveJoinEdges(joins, byAlias, resourceName);
+    BackendTableRefIr root = byAlias.values().iterator().next();
+    String rootAlias = tableAlias(root);
+    Map<String, BackendTableRefIr> ordered = new LinkedHashMap<>();
+    Set<String> included = new LinkedHashSet<>();
+    String rootKey = rootAlias.toUpperCase(Locale.ROOT);
+    included.add(rootKey);
+    ordered.put(rootKey, root);
+    List<ResolvedJoin> remaining = new ArrayList<>(resolved);
+    while (!remaining.isEmpty()) {
+      boolean progress = false;
+      Iterator<ResolvedJoin> it = remaining.iterator();
+      while (it.hasNext()) {
+        ResolvedJoin j = it.next();
+        String leftKey = j.leftAlias.toUpperCase(Locale.ROOT);
+        String rightKey = j.rightAlias.toUpperCase(Locale.ROOT);
+        boolean leftIn = included.contains(leftKey);
+        boolean rightIn = included.contains(rightKey);
+        if (leftIn && rightIn) {
+          it.remove();
+          progress = true;
+          continue;
+        }
+        if (leftIn) {
+          included.add(rightKey);
+          ordered.put(rightKey, byAlias.get(rightKey));
+          it.remove();
+          progress = true;
+        } else if (rightIn) {
+          included.add(leftKey);
+          ordered.put(leftKey, byAlias.get(leftKey));
+          it.remove();
+          progress = true;
+        }
+      }
+      if (!progress) {
+        throw new PSPipelineIrException(
+            "Disconnected join graph: cannot attach remaining join edges from root table '"
+                + rootAlias
+                + "' on resource: "
+                + resourceName);
+      }
+    }
+    if (included.size() != byAlias.size()) {
+      throw new PSPipelineIrException(
+          "Join graph does not include all backend tables on resource: " + resourceName);
+    }
+    for (BackendTableRefIr ref : ordered.values()) {
+      out.add(new TableTarget(tableName(ref), tableAlias(ref)));
+    }
+    return out;
   }
 
   /**
-   * Shared WHERE-key resolution for a mutation row: one ordered pass over the resolved key
-   * columns. Fail-closed on a missing key value exactly as before.
+   * Associate mapper COLUMN mappings with their backend table targets. Single-table resources keep
+   * legacy behavior (all mappings bind the sole table, qualifier ignored). Multi-table resources
+   * require each mapping backend to be qualified with a known table alias.
+   */
+  private static void associateMutationMappings(
+      List<TableTarget> tables,
+      List<ColumnMapping> mappings,
+      boolean multiTable,
+      String resourceName)
+      throws PSPipelineIrException {
+    if (!multiTable) {
+      tables.get(0).mappings.addAll(mappings);
+      return;
+    }
+    Map<String, TableTarget> byAlias = new LinkedHashMap<>();
+    for (TableTarget t : tables) {
+      byAlias.put(t.aliasUpper, t);
+    }
+    for (ColumnMapping m : mappings) {
+      if (m.tableAlias == null) {
+        throw new PSPipelineIrException(
+            "Multi-table UPDATE resource mappings must qualify backend columns as alias.column: "
+                + resourceName);
+      }
+      TableTarget target = byAlias.get(m.tableAlias.toUpperCase(Locale.ROOT));
+      if (target == null) {
+        throw new PSPipelineIrException(
+            "Mapping backend '"
+                + m.entry.getBackend()
+                + "' references unknown table alias '"
+                + m.tableAlias
+                + "' on resource: "
+                + resourceName);
+      }
+      target.mappings.add(m);
+    }
+  }
+
+  /**
+   * Shared WHERE-key resolution for a mutation row over a subset of resolved key entries: one
+   * ordered pass preserving key order. Fail-closed on a missing key value exactly as before.
    */
   private static WhereClause resolveExplicitKeyWhere(
-      Map<String, Object> row, KeySpec keys, String rowLabel) throws PSPipelineIrException {
+      Map<String, Object> row, KeySpec keys, List<Integer> keyIndexes, String rowLabel)
+      throws PSPipelineIrException {
     List<String> whereCols = new ArrayList<>();
     List<Object> whereValues = new ArrayList<>();
-    for (int i = 0; i < keys.orderedKeyColumns.size(); i++) {
+    for (int i : keyIndexes) {
       String keyCol = keys.orderedKeyColumns.get(i);
       ColumnMapping keyMapping = keys.orderedKeyMappings.get(i);
-      Object kv = resolveKeyValue(row, keyCol, keyMapping, keys.sharedParams);
-      if (kv == null && !hasKeyPresent(row, keyCol, keyMapping, keys.sharedParams)) {
+      String keyRef = keys.orderedKeyRefs.get(i);
+      Object kv = resolveKeyValue(row, keyCol, keyMapping, keys.sharedParams, keyRef);
+      if (kv == null
+          && !hasKeyPresent(row, keyCol, keyMapping, keys.sharedParams, keyRef)) {
         throw new PSPipelineIrException(
             rowLabel + " row missing key column value for WHERE: " + keyCol);
       }
@@ -449,29 +672,47 @@ public final class PSPipelineSqlPlanner {
    * key-spec core, otherwise an empty spec signals row-present WHERE resolution per row.
    */
   private static KeySpec resolveDeleteKeys(
-      List<ColumnMapping> mappings, PipelineExecuteRequest request, UpdaterStageIr updater)
+      MutationInputs inputs, PipelineExecuteRequest request, UpdaterStageIr updater)
       throws PSPipelineIrException {
     List<String> persistedKeys = persistedUpdaterKeys(updater);
     if (hasExplicitKeys(request, persistedKeys)) {
-      return resolveKeySpec(mappings, request, persistedKeys, "Delete");
+      return resolveKeySpec(inputs, request, persistedKeys, "Delete");
     }
-    return new KeySpec(List.of(), List.of(), Set.of(), Map.of());
+    return new KeySpec(
+        List.of(), List.of(), List.of(), List.of(), Set.of(), Map.of());
   }
 
-  /** DELETE WHERE for one row: explicit keys via the shared core, else row-present columns. */
-  private static WhereClause resolveDeleteWhere(
+  /**
+   * DELETE WHERE for one table + row: explicit table keys via the shared core, else row-present
+   * mapped columns for that table. Returns {@code null} when this row carries no WHERE basis for
+   * the table (caller decides whether the overall row is empty).
+   */
+  private static WhereClause resolveDeleteWhereForTable(
       Map<String, Object> row,
-      List<ColumnMapping> mappings,
+      TableTarget target,
       KeySpec keys,
-      String resourceName)
+      List<Integer> tableKeyIndexes)
       throws PSPipelineIrException {
     if (!keys.orderedKeyColumns.isEmpty()) {
-      return resolveExplicitKeyWhere(row, keys, "Delete");
+      if (!tableKeyIndexes.isEmpty()) {
+        return resolveExplicitKeyWhere(row, keys, tableKeyIndexes, "Delete");
+      }
+      if (hasAnyMappedColumn(target, row)) {
+        throw new PSPipelineIrException(
+            "Delete table '"
+                + target.table
+                + "' has no key columns for WHERE: table-qualified keyColumns required");
+      }
+      return null;
     }
-    // No keyColumns/params: WHERE from mapped columns present on this row only.
+    return rowPresentWhere(target, row);
+  }
+
+  /** WHERE from mapped columns present on this row for one table (legacy DELETE fallback). */
+  private static WhereClause rowPresentWhere(TableTarget target, Map<String, Object> row) {
     List<String> whereCols = new ArrayList<>();
     List<Object> whereValues = new ArrayList<>();
-    for (ColumnMapping m : mappings) {
+    for (ColumnMapping m : target.mappings) {
       if (!containsKeyForMapping(row, m)) {
         continue;
       }
@@ -479,38 +720,28 @@ public final class PSPipelineSqlPlanner {
       whereValues.add(findValue(row, m));
     }
     if (whereCols.isEmpty()) {
-      throw new PSPipelineIrException(
-          "Delete requires a non-empty WHERE (keyColumns, params, or row key values): "
-              + resourceName);
+      return null;
     }
     return new WhereClause(whereCols, whereValues);
   }
 
-  /** Build one UPDATE plan: SET from non-key mapped columns present on the row. */
+  /** True when the row carries any mapped column value for the given table target. */
+  private static boolean hasAnyMappedColumn(TableTarget target, Map<String, Object> row) {
+    for (ColumnMapping m : target.mappings) {
+      if (containsKeyForMapping(row, m)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Build one UPDATE plan from resolved SET columns/values and a WHERE clause. */
   private static PSPipelineSqlPlan buildUpdatePlan(
-      MutationInputs inputs, KeySpec keys, Map<String, Object> row)
-      throws PSPipelineIrException {
-    List<String> setCols = new ArrayList<>();
-    List<Object> setValues = new ArrayList<>();
-    for (ColumnMapping m : inputs.mappings()) {
-      if (keys.keyColumnNames.contains(m.column.toUpperCase(Locale.ROOT))) {
-        continue;
-      }
-      Object v = findValue(row, m);
-      if (v != null) {
-        setCols.add(m.column);
-        setValues.add(v);
-      }
-    }
-    if (setCols.isEmpty()) {
-      throw new PSPipelineIrException(
-          "Update row has no SET values (non-key mapped columns required)");
-    }
-
-    WhereClause where = resolveExplicitKeyWhere(row, keys, "Update");
-
-    StringBuilder sql =
-        new StringBuilder("UPDATE ").append(quoteIdent(inputs.table())).append(" SET ");
+      String table,
+      List<String> setCols,
+      List<Object> setValues,
+      WhereClause where) {
+    StringBuilder sql = new StringBuilder("UPDATE ").append(quoteIdent(table)).append(" SET ");
     appendEqualsList(sql, setCols, ", ");
     sql.append(" WHERE ");
     appendEqualsList(sql, where.columns(), " AND ");
@@ -519,7 +750,7 @@ public final class PSPipelineSqlPlanner {
     binds.addAll(setValues);
     binds.addAll(where.values());
     return new PSPipelineSqlPlan(
-        PSPipelineSqlPlan.Kind.UPDATE, sql.toString(), binds, "update:" + inputs.table());
+        PSPipelineSqlPlan.Kind.UPDATE, sql.toString(), binds, "update:" + table);
   }
 
   /** Build one DELETE plan from an already-resolved WHERE clause. */
@@ -541,22 +772,43 @@ public final class PSPipelineSqlPlanner {
     }
   }
 
-  /** Single-table + COLUMN-mapping context shared by the mutation planners. */
-  private static final class MutationInputs {
-    private final String table;
-    private final List<ColumnMapping> mappings;
+  /** One backend table target for mutation fan-out, with its associated COLUMN mappings. */
+  private static final class TableTarget {
+    final String table;
+    final String alias;
+    final String aliasUpper;
+    final List<ColumnMapping> mappings = new ArrayList<>();
 
-    MutationInputs(String table, List<ColumnMapping> mappings) {
+    TableTarget(String table, String alias) {
       this.table = table;
+      this.alias = alias;
+      this.aliasUpper = alias.toUpperCase(Locale.ROOT);
+    }
+  }
+
+  /** Backend tables + COLUMN-mapping context shared by the mutation planners. */
+  private static final class MutationInputs {
+    private final List<TableTarget> tables;
+    private final List<ColumnMapping> mappings;
+    private final boolean multiTable;
+
+    MutationInputs(
+        List<TableTarget> tables, List<ColumnMapping> mappings, boolean multiTable) {
+      this.tables = tables;
       this.mappings = mappings;
+      this.multiTable = multiTable;
     }
 
-    String table() {
-      return table;
+    List<TableTarget> tables() {
+      return tables;
     }
 
     List<ColumnMapping> mappings() {
       return mappings;
+    }
+
+    boolean multiTable() {
+      return multiTable;
     }
   }
 
@@ -619,30 +871,59 @@ public final class PSPipelineSqlPlanner {
    * unknown entries fail closed. When none resolve, the mutation is rejected (unrestricted
    * mutation guard).
    *
-   * <p>Each key source resolves through a single-source helper below so this composer stays flat;
-   * precedence and fail-closed behavior are unchanged.
+   * <p>Multi-table resources (TXN-02) require table-qualified explicit keys ({@code
+   * alias.column}) and resolve each key to its owning table; ambiguous bare keys/mapped params
+   * fail closed.
    */
   private static KeySpec resolveKeySpec(
-      List<ColumnMapping> mappings,
+      MutationInputs inputs,
       PipelineExecuteRequest request,
       List<String> persistedKeys,
       String label)
       throws PSPipelineIrException {
     List<String> ordered = new ArrayList<>();
-    Set<String> upper = new HashSet<>();
+    Set<String> keyIds = new HashSet<>();
     List<ColumnMapping> keyMappings = new ArrayList<>();
+    List<String> refs = new ArrayList<>();
+    List<String> tableKeys = new ArrayList<>();
     Map<String, Object> shared = sharedParamsOf(request);
 
     if (request.getKeyColumns() != null && !request.getKeyColumns().isEmpty()) {
-      resolveRequestKeys(mappings, request.getKeyColumns(), label, ordered, upper, keyMappings);
+      collectKeyColumns(
+          request.getKeyColumns(),
+          inputs,
+          label + " keyColumns",
+          ordered,
+          keyIds,
+          keyMappings,
+          refs,
+          tableKeys,
+          false);
     } else if (persistedKeys != null && !persistedKeys.isEmpty()) {
-      resolvePersistedKeys(mappings, persistedKeys, label, ordered, upper, keyMappings);
+      List<String> rawPersisted = persistedKeys;
+      if (!inputs.multiTable()) {
+        rawPersisted = new ArrayList<>(persistedKeys.size());
+        for (String key : persistedKeys) {
+          rawPersisted.add(bareKeyName(key));
+        }
+      }
+      collectKeyColumns(
+          rawPersisted,
+          inputs,
+          label + " persisted updater keyColumns",
+          ordered,
+          keyIds,
+          keyMappings,
+          refs,
+          tableKeys,
+          true);
     } else {
-      resolveSharedParamKeys(mappings, shared, ordered, upper, keyMappings);
+      resolveSharedParamKeys(
+          inputs, label, shared, ordered, keyIds, keyMappings, refs, tableKeys);
     }
 
     requireNonEmptyKeys(ordered, label);
-    return new KeySpec(ordered, keyMappings, upper, shared);
+    return new KeySpec(ordered, keyMappings, refs, tableKeys, keyIds, shared);
   }
 
   /** Shared params for key resolution and WHERE binds, never {@code null}. */
@@ -650,73 +931,133 @@ public final class PSPipelineSqlPlanner {
     return request.getParams() != null ? request.getParams() : Map.of();
   }
 
-  /** Request-supplied keys: each entry must match a mapped column (3-namespace match). */
-  private static void resolveRequestKeys(
-      List<ColumnMapping> mappings,
-      List<String> requestKeys,
-      String label,
-      List<String> ordered,
-      Set<String> upper,
-      List<ColumnMapping> keyMappings)
-      throws PSPipelineIrException {
-    collectKeyColumns(
-        requestKeys,
-        mappings,
-        label + " keyColumns",
-        ordered,
-        upper,
-        keyMappings,
-        false);
-  }
-
   /**
    * Persisted updater keys (UPD-02): the configured identity used when the request supplies no
-   * keys. Entries must match current mappings — fail closed on drift. Stored entries may be
-   * qualified (ALIAS.COLUMN, the classic-import shape); match on the bare column name, mirroring
-   * save-time requireValidKeyColumns. Persisted keys are backend identifiers, so they bind
-   * backend-column-only: a key colliding with another mapping's document/json alias must resolve
-   * to its own column, never the alias owner.
+   * keys. Entries must match current mappings — fail closed on drift. Single-table stored entries
+   * may be qualified (ALIAS.COLUMN, the classic-import shape) and match on the bare column name;
+   * multi-table entries keep their table qualifier. Persisted keys are backend identifiers, so
+   * they bind backend-column-only: a key colliding with another mapping's document/json alias
+   * must resolve to its own column, never the alias owner.
    */
-  private static void resolvePersistedKeys(
-      List<ColumnMapping> mappings,
-      List<String> persistedKeys,
-      String label,
-      List<String> ordered,
-      Set<String> upper,
-      List<ColumnMapping> keyMappings)
+  private static ResolvedKeyMatch resolveKeyMatch(
+      MutationInputs inputs,
+      String key,
+      String errorPrefix,
+      boolean backendColumnsOnly)
       throws PSPipelineIrException {
-    List<String> bare = new ArrayList<>(persistedKeys.size());
-    for (String key : persistedKeys) {
-      bare.add(bareKeyName(key));
+    if (!inputs.multiTable()) {
+      ColumnMapping match =
+          backendColumnsOnly
+              ? findMappingForBackendColumn(inputs.mappings(), key)
+              : findMappingForParam(inputs.mappings(), key);
+      if (match == null) {
+        throw new PSPipelineIrException(
+            errorPrefix + " entry does not match a mapped column: " + key);
+      }
+      return new ResolvedKeyMatch(match, null);
     }
-    collectKeyColumns(
-        bare,
-        mappings,
-        label + " persisted updater keyColumns",
-        ordered,
-        upper,
-        keyMappings,
-        true);
+    KeyParts parts = splitKeyParts(key);
+    if (parts.qualifier == null) {
+      throw new PSPipelineIrException(
+          errorPrefix
+              + " entry must be table-qualified as alias.column for multi-table resources: "
+              + key);
+    }
+    List<TableTarget> targets = findTargetsForQualifier(inputs.tables(), parts.qualifier);
+    if (targets.isEmpty()) {
+      throw new PSPipelineIrException(
+          errorPrefix + " entry does not match a mapped column: " + key);
+    }
+    if (targets.size() > 1) {
+      throw new PSPipelineIrException(
+          errorPrefix + " entry has an ambiguous table qualifier '" + parts.qualifier + "': "
+              + key);
+    }
+    TableTarget target = targets.get(0);
+    ColumnMapping match = findMappingInTarget(target, parts.column, backendColumnsOnly);
+    if (match == null) {
+      throw new PSPipelineIrException(
+          errorPrefix + " entry does not match a mapped column: " + key);
+    }
+    return new ResolvedKeyMatch(match, target.aliasUpper);
   }
 
-  /** Shared-params keys that map to columns become WHERE keys (deduped by column). */
+  /** Shared-params keys that map to columns become WHERE keys (deduped by table+column). */
   private static void resolveSharedParamKeys(
-      List<ColumnMapping> mappings,
+      MutationInputs inputs,
+      String label,
       Map<String, Object> shared,
       List<String> ordered,
-      Set<String> upper,
-      List<ColumnMapping> keyMappings) {
+      Set<String> keyIds,
+      List<ColumnMapping> keyMappings,
+      List<String> refs,
+      List<String> tableKeys)
+      throws PSPipelineIrException {
     for (Map.Entry<String, Object> e : shared.entrySet()) {
-      ColumnMapping match = findMappingForParam(mappings, e.getKey());
-      if (match == null) {
+      String paramKey = e.getKey();
+      if (paramKey == null || paramKey.isBlank()) {
         continue;
       }
-      String colKey = match.column.toUpperCase(Locale.ROOT);
-      if (upper.add(colKey)) {
-        ordered.add(match.column);
-        keyMappings.add(match);
+      ResolvedKeyMatch resolved = resolveParamKeyMatch(inputs, label, paramKey.trim());
+      if (resolved == null) {
+        continue;
+      }
+      String keyId =
+          inputs.multiTable()
+              ? resolved.tableKey + "." + resolved.mapping.column.toUpperCase(Locale.ROOT)
+              : resolved.mapping.column.toUpperCase(Locale.ROOT);
+      if (keyIds.add(keyId)) {
+        ordered.add(resolved.mapping.column);
+        keyMappings.add(resolved.mapping);
+        refs.add(paramKey.trim());
+        tableKeys.add(resolved.tableKey);
       }
     }
+  }
+
+  /** Match one shared-params key against mapped columns (multi-table ambiguity fails closed). */
+  private static ResolvedKeyMatch resolveParamKeyMatch(
+      MutationInputs inputs, String label, String paramKey) throws PSPipelineIrException {
+    if (!inputs.multiTable()) {
+      ColumnMapping match = findMappingForParam(inputs.mappings(), paramKey);
+      return match != null ? new ResolvedKeyMatch(match, null) : null;
+    }
+    KeyParts parts = splitKeyParts(paramKey);
+    if (parts.qualifier != null) {
+      List<TableTarget> targets = findTargetsForQualifier(inputs.tables(), parts.qualifier);
+      if (targets.size() > 1) {
+        throw new PSPipelineIrException(
+            label
+                + " mapped param key has an ambiguous table qualifier '"
+                + parts.qualifier
+                + "': "
+                + paramKey);
+      }
+      if (targets.isEmpty()) {
+        return null;
+      }
+      TableTarget target = targets.get(0);
+      ColumnMapping match = findMappingInTarget(target, parts.column, false);
+      return match != null ? new ResolvedKeyMatch(match, target.aliasUpper) : null;
+    }
+    List<ResolvedKeyMatch> matches = new ArrayList<>();
+    for (TableTarget target : inputs.tables()) {
+      ColumnMapping match = findMappingForParam(target.mappings, paramKey);
+      if (match != null) {
+        matches.add(new ResolvedKeyMatch(match, target.aliasUpper));
+      }
+    }
+    if (matches.isEmpty()) {
+      return null;
+    }
+    if (matches.size() > 1) {
+      throw new PSPipelineIrException(
+          label
+              + " mapped param key is ambiguous across tables '"
+              + paramKey
+              + "'; qualify as alias.column");
+    }
+    return matches.get(0);
   }
 
   /** Unrestricted-mutation guard: at least one key column must have resolved. */
@@ -741,11 +1082,13 @@ public final class PSPipelineSqlPlanner {
    */
   private static void collectKeyColumns(
       List<String> rawKeys,
-      List<ColumnMapping> mappings,
+      MutationInputs inputs,
       String errorPrefix,
       List<String> ordered,
-      Set<String> upper,
+      Set<String> keyIds,
       List<ColumnMapping> orderedMappings,
+      List<String> orderedRefs,
+      List<String> orderedTableKeys,
       boolean backendColumnsOnly)
       throws PSPipelineIrException {
     for (String raw : rawKeys) {
@@ -753,20 +1096,77 @@ public final class PSPipelineSqlPlanner {
         continue;
       }
       String key = raw.trim();
-      ColumnMapping match =
-          backendColumnsOnly
-              ? findMappingForBackendColumn(mappings, key)
-              : findMappingForParam(mappings, key);
-      if (match == null) {
-        throw new PSPipelineIrException(
-            errorPrefix + " entry does not match a mapped column: " + raw);
-      }
-      String colKey = match.column.toUpperCase(Locale.ROOT);
-      if (upper.add(colKey)) {
-        ordered.add(match.column);
-        orderedMappings.add(match);
+      ResolvedKeyMatch resolved =
+          resolveKeyMatch(inputs, key, errorPrefix, backendColumnsOnly);
+      String keyId =
+          inputs.multiTable()
+              ? resolved.tableKey + "." + resolved.mapping.column.toUpperCase(Locale.ROOT)
+              : resolved.mapping.column.toUpperCase(Locale.ROOT);
+      if (keyIds.add(keyId)) {
+        ordered.add(resolved.mapping.column);
+        orderedMappings.add(resolved.mapping);
+        orderedRefs.add(key);
+        orderedTableKeys.add(resolved.tableKey);
       }
     }
+  }
+
+  /** Split a table-qualified key reference into qualifier + column (last-segment rule). */
+  private static KeyParts splitKeyParts(String raw) {
+    String trimmed = raw != null ? raw.trim() : "";
+    int dot = trimmed.lastIndexOf('.');
+    if (dot <= 0 || dot == trimmed.length() - 1) {
+      return new KeyParts(null, trimmed);
+    }
+    String prefix = trimmed.substring(0, dot).trim();
+    int prev = prefix.lastIndexOf('.');
+    String qualifier = (prev >= 0 ? prefix.substring(prev + 1) : prefix).trim();
+    String column = trimmed.substring(dot + 1).trim();
+    return new KeyParts(qualifier.isEmpty() ? null : qualifier, column);
+  }
+
+  /** Resolve a key qualifier against table aliases first, then physical table names. */
+  private static List<TableTarget> findTargetsForQualifier(
+      List<TableTarget> tables, String qualifier) {
+    if (qualifier == null || qualifier.isBlank()) {
+      return List.of();
+    }
+    String q = qualifier.trim();
+    List<TableTarget> byAlias = new ArrayList<>();
+    for (TableTarget t : tables) {
+      if (t.alias.equalsIgnoreCase(q)) {
+        byAlias.add(t);
+      }
+    }
+    if (!byAlias.isEmpty()) {
+      return byAlias;
+    }
+    List<TableTarget> byTable = new ArrayList<>();
+    for (TableTarget t : tables) {
+      if (t.table.equalsIgnoreCase(q)) {
+        byTable.add(t);
+      }
+    }
+    return byTable;
+  }
+
+  /** Match a column reference inside one table target (request vs backend-only namespace). */
+  private static ColumnMapping findMappingInTarget(
+      TableTarget target, String columnRef, boolean backendColumnsOnly) {
+    if (columnRef == null) {
+      return null;
+    }
+    for (ColumnMapping m : target.mappings) {
+      if (columnRef.equalsIgnoreCase(m.column)) {
+        return m;
+      }
+      if (!backendColumnsOnly
+          && (columnRef.equalsIgnoreCase(m.jsonField)
+              || (m.documentField != null && columnRef.equalsIgnoreCase(m.documentField)))) {
+        return m;
+      }
+    }
+    return null;
   }
 
   /**
@@ -807,18 +1207,29 @@ public final class PSPipelineSqlPlanner {
    * that supplied the column at key-resolution time). Row lookup uses the owning mapping's
    * backend column / json alias only — never a fresh 3-namespace re-resolution of the key name,
    * which can select an unrelated mapping whose document/json alias collides with the key.
-   * Shared params fall back by backend column name, then the owning mapping's json alias.
+   * Qualified key references try the row under {@code alias.column} first, then the owning
+   * mapping's row forms, and only then shared params under the qualified ref — the row always
+   * wins over shared params (pre-PR precedence; a shared entry must never retarget a mutation
+   * to a different row). Shared params then fall back by backend column name, then the owning
+   * mapping's json alias.
    */
   private static Object resolveKeyValue(
       Map<String, Object> row,
       String keyCol,
       ColumnMapping keyMapping,
-      Map<String, Object> sharedParams) {
+      Map<String, Object> sharedParams,
+      String keyRef) {
+    if (hasQualifiedRef(keyRef) && containsKeyExactOrIgnoreCase(row, keyRef)) {
+      return valueForKeyExactOrIgnoreCase(row, keyRef);
+    }
     if (keyMapping != null) {
       Object fromRow = findValue(row, keyMapping);
       if (fromRow != null || containsKeyForMapping(row, keyMapping)) {
         return fromRow;
       }
+    }
+    if (hasQualifiedRef(keyRef) && containsKeyExactOrIgnoreCase(sharedParams, keyRef)) {
+      return valueForKeyExactOrIgnoreCase(sharedParams, keyRef);
     }
     // Shared params (case-insensitive)
     Object fromShared = findParamIgnoreCase(sharedParams, keyCol);
@@ -835,15 +1246,21 @@ public final class PSPipelineSqlPlanner {
   }
 
   /**
-   * Presence twin of {@link #resolveKeyValue(Map, String, ColumnMapping, Map)}: same owning
-   * mapping for the row check so a colliding alias owner's row key cannot satisfy presence for
-   * the wrong value.
+   * Presence twin of {@link #resolveKeyValue(Map, String, ColumnMapping, Map, String)}: same
+   * owning mapping for the row check so a colliding alias owner's row key cannot satisfy presence
+   * for the wrong value.
    */
   private static boolean hasKeyPresent(
       Map<String, Object> row,
       String keyCol,
       ColumnMapping keyMapping,
-      Map<String, Object> sharedParams) {
+      Map<String, Object> sharedParams,
+      String keyRef) {
+    if (hasQualifiedRef(keyRef)
+        && (containsKeyExactOrIgnoreCase(row, keyRef)
+            || containsKeyExactOrIgnoreCase(sharedParams, keyRef))) {
+      return true;
+    }
     if (keyMapping != null && containsKeyForMapping(row, keyMapping)) {
       return true;
     }
@@ -853,7 +1270,44 @@ public final class PSPipelineSqlPlanner {
     return keyMapping != null && containsKeyIgnoreCase(sharedParams, keyMapping.jsonField);
   }
 
+  /** True when a key reference carries a {@code qualifier.column} shape. */
+  private static boolean hasQualifiedRef(String keyRef) {
+    if (keyRef == null) {
+      return false;
+    }
+    int dot = keyRef.lastIndexOf('.');
+    return dot > 0 && dot < keyRef.length() - 1;
+  }
+
+  private static boolean containsKeyExactOrIgnoreCase(Map<String, Object> map, String name) {
+    if (map.containsKey(name)) {
+      return true;
+    }
+    for (String k : map.keySet()) {
+      if (k != null && k.equalsIgnoreCase(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static Object valueForKeyExactOrIgnoreCase(Map<String, Object> map, String name) {
+    if (map.containsKey(name)) {
+      return map.get(name);
+    }
+    for (Map.Entry<String, Object> e : map.entrySet()) {
+      if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) {
+        return e.getValue();
+      }
+    }
+    return null;
+  }
+
   private static boolean containsKeyForMapping(Map<String, Object> row, ColumnMapping m) {
+    String qualified = qualifiedMappingKey(m);
+    if (qualified != null && containsKeyExactOrIgnoreCase(row, qualified)) {
+      return true;
+    }
     if (row.containsKey(m.column) || row.containsKey(m.jsonField)) {
       return true;
     }
@@ -866,23 +1320,75 @@ public final class PSPipelineSqlPlanner {
     return false;
   }
 
+  private static final class KeyParts {
+    final String qualifier; // nullable
+    final String column;
+
+    KeyParts(String qualifier, String column) {
+      this.qualifier = qualifier;
+      this.column = column;
+    }
+  }
+
+  private static final class ResolvedKeyMatch {
+    final ColumnMapping mapping;
+    final String tableKey; // target alias upper-case for multi-table; null for single-table
+
+    ResolvedKeyMatch(ColumnMapping mapping, String tableKey) {
+      this.mapping = mapping;
+      this.tableKey = tableKey;
+    }
+  }
+
   private static final class KeySpec {
     final List<String> orderedKeyColumns;
     /** Owning mapping per ordered key column (parallel to {@link #orderedKeyColumns}). */
     final List<ColumnMapping> orderedKeyMappings;
-    final Set<String> keyColumnNames;
+    /** Raw key reference per ordered key (may be table-qualified). */
+    final List<String> orderedKeyRefs;
+    /** Target alias upper-case per ordered key (null for single-table). */
+    final List<String> orderedKeyTableKeys;
+    final Set<String> keyIds;
     final Map<String, Object> sharedParams;
 
     KeySpec(
         List<String> orderedKeyColumns,
         List<ColumnMapping> orderedKeyMappings,
-        Set<String> keyColumnNames,
+        List<String> orderedKeyRefs,
+        List<String> orderedKeyTableKeys,
+        Set<String> keyIds,
         Map<String, Object> sharedParams) {
       this.orderedKeyColumns = orderedKeyColumns;
       this.orderedKeyMappings =
           orderedKeyMappings != null ? orderedKeyMappings : List.of();
-      this.keyColumnNames = keyColumnNames;
+      this.orderedKeyRefs = orderedKeyRefs != null ? orderedKeyRefs : List.of();
+      this.orderedKeyTableKeys =
+          orderedKeyTableKeys != null ? orderedKeyTableKeys : List.of();
+      this.keyIds = keyIds != null ? keyIds : Set.of();
       this.sharedParams = sharedParams != null ? sharedParams : Map.of();
+    }
+
+    /** Ordered indexes of key entries that apply to one table target. */
+    List<Integer> indexesForTable(boolean multiTable, TableTarget target) {
+      List<Integer> out = new ArrayList<>();
+      for (int i = 0; i < orderedKeyColumns.size(); i++) {
+        if (!multiTable) {
+          out.add(i);
+          continue;
+        }
+        String tableKey = i < orderedKeyTableKeys.size() ? orderedKeyTableKeys.get(i) : null;
+        if (tableKey != null && tableKey.equals(target.aliasUpper)) {
+          out.add(i);
+        }
+      }
+      return out;
+    }
+
+    /** True when the mapping column is a resolved key column for the target table. */
+    boolean isKeyColumn(boolean multiTable, TableTarget target, ColumnMapping m) {
+      String col = m.column.toUpperCase(Locale.ROOT);
+      String keyId = multiTable ? target.aliasUpper + "." + col : col;
+      return keyIds.contains(keyId);
     }
   }
 
@@ -1799,29 +2305,6 @@ public final class PSPipelineSqlPlanner {
     return resource.getStages().getBackendTank();
   }
 
-  /**
-   * Mutations (INSERT/UPDATE/DELETE) require exactly one backend table and no join graph.
-   */
-  private static String requireSingleTable(PipelineResourceIr resource)
-      throws PSPipelineIrException {
-    BackendTankStageIr tank = requireBackendTank(resource);
-    List<BackendJoinIr> joins = tank.getJoins() != null ? tank.getJoins() : List.of();
-    if (tank.getJoinCount() > 0 || !joins.isEmpty()) {
-      throw new PSPipelineIrException(
-          "Pipeline SQL planner mutations require a single backend table without joins. Resource: "
-              + resource.getName());
-    }
-    List<BackendTableRefIr> tables = tank.getTables();
-    if (tables == null || tables.size() != 1) {
-      throw new PSPipelineIrException(
-          "Pipeline SQL planner requires exactly one backend table (got "
-              + (tables == null ? 0 : tables.size())
-              + "); multi-table tanks without joins are also unsupported. Resource: "
-              + resource.getName());
-    }
-    return tableName(tables.get(0));
-  }
-
   private static List<ColumnMapping> columnMappings(PipelineResourceIr resource)
       throws PSPipelineIrException {
     MapperStageIr mapper =
@@ -1928,6 +2411,10 @@ public final class PSPipelineSqlPlanner {
   }
 
   private static Object findValue(Map<String, Object> row, ColumnMapping m) {
+    String qualified = qualifiedMappingKey(m);
+    if (qualified != null && containsKeyExactOrIgnoreCase(row, qualified)) {
+      return valueForKeyExactOrIgnoreCase(row, qualified);
+    }
     if (row.containsKey(m.column)) {
       return row.get(m.column);
     }
@@ -1942,6 +2429,11 @@ public final class PSPipelineSqlPlanner {
       }
     }
     return null;
+  }
+
+  /** {@code alias.column} form for a qualified mapping, else {@code null}. */
+  private static String qualifiedMappingKey(ColumnMapping m) {
+    return m.tableAlias != null ? m.tableAlias + "." + m.column : null;
   }
 
   private static Object findParamIgnoreCase(Map<String, Object> params, String name) {

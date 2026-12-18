@@ -2827,6 +2827,93 @@ describe("PipelineDetailPanel", () => {
     });
   });
 
+  it("Admin multi-table UPDATE shows qualified key guidance and filters key picker (#8404)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "update",
+          transactionMode: "all",
+          stages: {
+            backendTank: {
+              present: true,
+              adapterType: "SQL",
+              datasourceId: "cms",
+              tables: [
+                { alias: "L", table: "MT_PARENT" },
+                { alias: "X", table: "MT_CHILD" },
+              ],
+              joins: [{ joinType: "INNER", left: "L.P_ID", right: "X.C_PID" }],
+              joinCount: 1,
+            },
+            mapper: {
+              present: true,
+              mappings: [
+                { documentField: "Properties/@PId", backend: "L.P_ID", backendKind: "COLUMN" },
+                { documentField: "Properties/@CId", backend: "X.C_ID", backendKind: "COLUMN" },
+              ],
+            },
+            updater: {
+              present: true,
+              allowUpdate: true,
+              keyColumns: ["L.P_ID", "X.C_ID"],
+            },
+          },
+        },
+      ],
+    });
+    listDatabaseExplorerDatasources.mockResolvedValue([
+      { id: "cms", displayName: "CMS repository", repository: true, available: true },
+    ]);
+    listDatabaseExplorerTables.mockResolvedValue([
+      { name: "MT_PARENT", type: "TABLE", schema: "PUBLIC" },
+      { name: "MT_CHILD", type: "TABLE", schema: "PUBLIC" },
+    ]);
+    listDatabaseExplorerColumns.mockImplementation((_ds: string, table: string) =>
+      Promise.resolve(
+        table === "MT_PARENT"
+          ? [
+              { name: "P_ID", typeName: "INTEGER", nullable: false, primaryKey: true },
+              { name: "P_NAME", typeName: "VARCHAR", nullable: true, primaryKey: false },
+            ]
+          : [
+              { name: "C_ID", typeName: "INTEGER", nullable: false, primaryKey: true },
+              { name: "C_NAME", typeName: "VARCHAR", nullable: true, primaryKey: false },
+            ],
+      ),
+    );
+
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-updater-key-multi-hint").textContent).toContain(
+        "alias.column",
+      );
+    });
+    expect(screen.getByTestId("developer-pipe-tx-scope-multi-hint").textContent).toContain(
+      "roll back every table",
+    );
+    expect(
+      screen.getByTestId("developer-pipe-updater-key-columns").getAttribute("placeholder"),
+    ).toBe("L.ID, X.ID");
+    const keyPick = screen.getByTestId(
+      "developer-pipe-updater-key-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      const values = Array.from(keyPick.options).map((o) => o.value);
+      expect(values).toContain("L.P_ID");
+      expect(values).toContain("X.C_ID");
+      expect(values).not.toContain("P_ID");
+      expect(values).not.toContain("C_ID");
+    });
+  });
+
   it("Admin saves binary resource and retrieves fixture bytes", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     renderDetail(true);
