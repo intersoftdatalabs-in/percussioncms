@@ -2233,6 +2233,7 @@ export function AssemblyHost({
               mode="select"
               allowItemSelect
               allowFolderSelect={false}
+              enableSearch
               title={message(ASSEMBLY_MSG.SLOT_BROWSER_TITLE)}
               onCancel={() => finishSlotDependentPick(null)}
               onConfirm={(selection: SelectionResult) => {

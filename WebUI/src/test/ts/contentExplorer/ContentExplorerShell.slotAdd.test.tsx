@@ -48,12 +48,16 @@ const SLOT_ADD_TEST_TIMEOUT = 30_000;
 
 vi.mock("../../../main/ts/contentBrowser/ContentBrowser", () => ({
   ContentBrowser: (props: {
+    enableSearch?: boolean;
     onConfirm?: (selection: {
       items: Array<{ id: string; name: string; path: string }>;
     }) => void;
     onCancel?: () => void;
   }) => (
-    <div data-testid="content-browser">
+    <div
+      data-testid="content-browser"
+      data-enable-search={props.enableSearch ? "true" : "false"}
+    >
       <button
         type="button"
         data-testid="content-browser-confirm"
@@ -180,6 +184,17 @@ describe("ContentExplorerShell slot add (#3495)", () => {
     },
       { timeout: SLOT_ADD_ROUND_TRIP_TIMEOUT },
     );
+    // #8290: the Explorer slot-add picker is the same SPA home as the
+    // Assembly one and must enable in-picker search too.
+    expect(screen.getByTestId("content-browser")).toHaveAttribute(
+      "data-enable-search",
+      "true",
+    );
+    // The fixed overlay must scroll so the search row cannot push
+    // Cancel/Confirm below the viewport (agy BLOCK on #8290).
+    expect(
+      screen.getByTestId("explorer-slot-add-dialog").style.overflowY,
+    ).toBe("auto");
     fireEvent.click(screen.getByTestId("content-browser-cancel"));
     await waitFor(() => {
       expect(screen.queryByTestId("explorer-slot-add-dialog")).toBeNull();

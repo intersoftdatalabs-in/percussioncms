@@ -560,10 +560,13 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
         setError(message(BROWSER_MSG.TYPE_MISMATCH));
         return;
       }
-      if (!allowFolderSelect && (sel.type === "folder" || sel.category === "folder")) {
+      // CMS search hits carry Folder / FSFolder / Site / rffNav* type names;
+      // isFolder(probe) matches toggleSelect (#8290 Erlang follow-up).
+      const folder = isFolder(probe);
+      if (folder && !allowFolderSelect) {
         return;
       }
-      if (!allowItemSelect && sel.type !== "folder" && sel.category !== "folder") {
+      if (!folder && !allowItemSelect) {
         return;
       }
       if (mode !== "select") {

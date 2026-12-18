@@ -6802,12 +6802,17 @@ function ContentExplorerShellInner({
             justifyContent: "center",
             zIndex: 40,
             padding: 24,
+            // #8290: ContentBrowser now mounts its search row here too;
+            // scroll the fixed overlay so Cancel/Confirm stay reachable
+            // (parity with AssemblyHost's .dialogPanel overflow).
+            overflowY: "auto",
           }}
         >
           <ContentBrowser
             mode="select"
             allowItemSelect
             allowFolderSelect={false}
+            enableSearch
             title={message(ASSEMBLY_MSG.SLOT_BROWSER_TITLE)}
             onCancel={() => finishSlotPicker(null)}
             onConfirm={(selection) => {
