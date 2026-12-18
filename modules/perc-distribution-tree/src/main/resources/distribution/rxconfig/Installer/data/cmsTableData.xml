@@ -12626,6 +12626,17 @@
             <column name="VERSION">0</column>
         </row>
         <row onTableCreateOnly="no" action="i">
+            <column name="LOCALEID">63</column>
+            <column name="LANGUAGESTRING">nb</column>
+            <column name="DISPLAYNAME">Norwegian Bokmål</column>
+            <column name="SORTORDER">105</column>
+            <column name="DESCRIPTION">Norwegian Bokmål language (generic base locale)</column>
+            <column name="STATUS">1</column>
+            <column name="ISBASE">1</column>
+            <column name="CONTENTUSABLE">0</column>
+            <column name="VERSION">0</column>
+        </row>
+        <row onTableCreateOnly="no" action="i">
             <column name="LOCALEID">25</column>
             <column name="LANGUAGESTRING">pt</column>
             <column name="DISPLAYNAME">Portuguese</column>
@@ -13573,6 +13584,23 @@
             <column name="FIRSTDAYOFWEEK">1</column>
             <column name="MEASUREMENTSYSTEM">metric</column>
             <column name="DEFAULTTZ">Europe/Brussels</column>
+            <column name="NUMBERINGSYSTEM">latn</column>
+            <column name="CALENDAR">gregory</column>
+            <column name="VERSION">0</column>
+        </row>
+        <row onTableCreateOnly="no" action="i">
+            <column name="LANGUAGESTRING">nb</column>
+            <column name="TEXTDIR">ltr</column>
+            <column name="DATEPATTERN">dd.MM.yyyy</column>
+            <column name="TIMEPATTERN">HH:mm</column>
+            <column name="DATETIMEPATTERN"></column>
+            <column name="DECIMALSEP">,</column>
+            <column name="GROUPINGSEP">&#160;</column>
+            <column name="CURRENCYCODE">NOK</column>
+            <column name="CURRENCYPATTERN"></column>
+            <column name="FIRSTDAYOFWEEK">1</column>
+            <column name="MEASUREMENTSYSTEM">metric</column>
+            <column name="DEFAULTTZ">Europe/Oslo</column>
             <column name="NUMBERINGSYSTEM">latn</column>
             <column name="CALENDAR">gregory</column>
             <column name="VERSION">0</column>

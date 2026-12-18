@@ -136,6 +136,9 @@ describe("login/localeLabels", () => {
       expect(localeLabel("he-il", "en-us", "Hebrew (Israel)")).toBe(
         "he-il - עברית (ישראל)",
       );
+      expect(localeLabel("nb", "en-us", "Norwegian Bokmål")).toBe(
+        "nb - norsk bokmål",
+      );
       // Server English fallback is ignored when a ship endonym exists.
       expect(localeLabel("de-de", "en-us", "German (Germany)")).toBe(
         "de-de - Deutsch (Deutschland)",
@@ -194,6 +197,7 @@ describe("login/localeLabels", () => {
       expect(localeRegionCode("ar")).toBe("SA");
       expect(localeRegionCode("he")).toBe("IL");
       expect(localeRegionCode("he-il")).toBe("IL");
+      expect(localeRegionCode("nb")).toBe("NO");
       expect(localeRegionCode("hi")).toBe("IN");
       expect(localeRegionCode("uk")).toBe("UA");
       expect(localeRegionCode("uk-ua")).toBe("UA");

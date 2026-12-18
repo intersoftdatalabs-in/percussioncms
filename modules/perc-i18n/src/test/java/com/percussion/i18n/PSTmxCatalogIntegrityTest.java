@@ -26,9 +26,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
@@ -202,6 +204,60 @@ public class PSTmxCatalogIntegrityTest {
           });
     }
     assertTrue(duplicates.isEmpty(), "TMX catalog has duplicate tuids: " + duplicates);
+  }
+
+  /**
+   * Regression guard for issues #8501 / #8506: every {@code xml:lang} language present in a
+   * canonical bundle's body must be declared as a {@code <prop type="supportedlanguage">}
+   * in that file's {@code <header>}. {@code PSTmxResourceBundle.addResourcesToCache} builds
+   * runtime language buckets from the header only and silently skips TUVs whose language has
+   * no bucket, so an undeclared body language makes its segments unreachable at runtime
+   * (e.g. the 3,701 Norwegian Bokmål TUVs before #8501).
+   */
+  @Test
+  public void catalogBodyLanguages_areDeclaredInHeader() throws Exception {
+    List<String> undeclared = new ArrayList<>();
+    for (String name : CATALOG_FILES) {
+      Path f = resolveCatalogTmx(name);
+      assertNotNull(f, name + " not found");
+      Document doc = parse(f);
+      Set<String> headerLangs = collectHeaderLanguages(doc);
+      Map<String, Integer> bodyCounts = new LinkedHashMap<>();
+      NodeList tuvs = doc.getElementsByTagName("tuv");
+      for (int i = 0; i < tuvs.getLength(); i++) {
+        String lang = normalizeLang(readXmlLang((Element) tuvs.item(i)));
+        if (!lang.isEmpty()) {
+          bodyCounts.merge(lang, 1, Integer::sum);
+        }
+      }
+      for (Map.Entry<String, Integer> entry : bodyCounts.entrySet()) {
+        if (!headerLangs.contains(entry.getKey())) {
+          undeclared.add(name + " :: " + entry.getKey() + " (" + entry.getValue() + " TUVs)");
+        }
+      }
+    }
+    assertTrue(
+        undeclared.isEmpty(),
+        "TMX body language(s) not declared in <header> supportedlanguage: " + undeclared);
+  }
+
+  private static Set<String> collectHeaderLanguages(Document doc) {
+    Set<String> langs = new LinkedHashSet<>();
+    NodeList headers = doc.getElementsByTagName("header");
+    if (headers.getLength() == 0 || !(headers.item(0) instanceof Element header)) {
+      return langs;
+    }
+    NodeList props = header.getElementsByTagName("prop");
+    for (int i = 0; i < props.getLength(); i++) {
+      Element prop = (Element) props.item(i);
+      if ("supportedlanguage".equals(prop.getAttribute("type"))) {
+        String lang = normalizeLang(prop.getTextContent());
+        if (!lang.isEmpty()) {
+          langs.add(lang);
+        }
+      }
+    }
+    return langs;
   }
 
   /**

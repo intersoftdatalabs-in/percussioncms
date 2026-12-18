@@ -72,6 +72,7 @@ languages in their `<header>` `<prop type="supportedlanguage">` lines:
 | Hindi            | `hi` (base), `hi-in`                                              |
 | Italian          | `it` (base), `it-it`, `it-ch`                                     |
 | Japanese         | `ja-jp`                                                           |
+| Norwegian Bokmål | `nb` (base)                                                       |
 | Polish           | `pl` (base)                                                       |
 | Portuguese       | `pt` (base), `pt-br`, `pt-pt`                                     |
 | Russian          | `ru` (base)                                                       |
@@ -83,7 +84,7 @@ languages in their `<header>` `<prop type="supportedlanguage">` lines:
 | Ukrainian        | `uk` (base), `uk-ua`                                              |
 
 **Base locales** (`RXLOCALE.ISBASE=1`): `ar`, `bn`, `de`, `es`, `fr`, `he`,
-`hi`, `it`, `nl`, `pl`, `pt`, `ru`, `sv`, `te`, `tr`, `uk`. Prefer storing shared
+`hi`, `it`, `nb`, `nl`, `pl`, `pt`, `ru`, `sv`, `te`, `tr`, `uk`. Prefer storing shared
 translations under the base tag; regionals hold dialect overrides only.
 Lookup chain: regional → base → `en-us`. Format profiles live in
 `RXLOCALEFORMAT` (mirrored by `PSLocaleFormatDefaults`).

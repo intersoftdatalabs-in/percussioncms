@@ -166,6 +166,7 @@ public class PSLocaleSpecificLuceneAnalyzer implements IPSLuceneAnalyzer {
         return new LatvianAnalyzer();
       case "nl":
         return new DutchAnalyzer();
+      case "nb":
       case "no":
         return new NorwegianAnalyzer();
       case "pt":
