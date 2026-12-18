@@ -39,7 +39,10 @@
  * below are ported from that pilot onto this live surface: search
  * submit with the no-400 gate ({@code @content-browser-search}) and
  * search Open of an Image/page hit enabling Confirm
- * ({@code @issue-3714}).</p>
+ * ({@code @issue-3714}). A third leg stubs the extended-results endpoint
+ * with CMS Folder/FSFolder/Site/rffNav* hits and asserts Open on each
+ * leaves Confirm disabled in this item-only picker (#8290 Erlang
+ * follow-up).</p>
  *
  * <p>Run from <code>modules/perc-qa-automation/frontend</code>:</p>
  * <pre>
@@ -467,5 +470,93 @@ test.describe("US2 host-asset-picker migration (SC-002)", () => {
       `search console errors: ${searchConsoleErrors.join(" | ")}`,
     ).toEqual([]);
     expect(pageErrors, `browser errors: ${pageErrors.join(" | ")}`).toEqual([]);
+  });
+
+  /**
+   * #8290 (Erlang follow-up): CMS search hits carry Folder / FSFolder /
+   * Site / rffNavon / rffNavTree type names. The slot-add hosts pass no
+   * allowedTypes, so the ContentBrowser folder guard alone must reject
+   * these on Open (allowFolderSelect=false) and leave Confirm disabled —
+   * matching the product-docs item-only contract. The extended-results
+   * endpoint is stubbed hermetically (same pattern as the assembly host
+   * stubs above) so the folder/nav hit set is deterministic instead of
+   * depending on seeded H2 content; a trailing page hit is the positive
+   * control proving the Open wiring itself works.
+   */
+  test("slot-add picker search Open rejects Folder/FSFolder/Site/rffNav hits @content-browser-search @host-asset-picker @issue-3714", async ({
+    page,
+  }) => {
+    const folderTypes = [
+      "Folder",
+      "FSFolder",
+      "Site",
+      "rffNavon",
+      "rffNavTree",
+    ];
+    const childrenInPage = folderTypes.map((type, i) => ({
+      id: `cmfolder-${i}`,
+      title: `Nav ${type}`,
+      name: `Nav ${type}`,
+      folderPath: "/Sites",
+      type,
+    }));
+    childrenInPage.push({
+      id: "cmpage-0",
+      title: "Home",
+      name: "Home",
+      folderPath: "/Sites",
+      type: "page",
+    });
+    await page.route(
+      "**/services/searchmanagement/search/get/extendedresults**",
+      async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            PagedItemPropertiesList: {
+              childrenInPage,
+              childrenCount: childrenInPage.length,
+              startIndex: 1,
+            },
+          }),
+        });
+      },
+    );
+
+    const dialog = await openSlotAddBrowser(page);
+    await expect(dialog).toHaveAttribute("data-enable-search", "true");
+
+    const input = page.locator('[data-testid="search-panel-input"]');
+    await expect(input).toBeVisible({ timeout: 10_000 });
+    await input.fill("Nav");
+    await page.locator('[data-testid="search-panel-submit"]').click();
+    await expect(
+      page.locator('[data-testid="search-panel-results"]'),
+    ).toBeVisible({ timeout: 20_000 });
+    const rows = page.locator('[data-testid="search-panel-result-row"]');
+    await expect(rows).toHaveCount(childrenInPage.length);
+
+    const confirm = page.locator('[data-testid="content-browser-confirm"]');
+    const summary = page.locator(
+      '[data-testid="content-browser-selection-summary"]',
+    );
+    for (let i = 0; i < folderTypes.length; i++) {
+      await rows
+        .nth(i)
+        .locator("button[data-testid^='search-panel-open-']")
+        .click();
+      await expect(
+        confirm,
+        `type ${folderTypes[i]} must not enable Confirm`,
+      ).toBeDisabled();
+      await expect(summary).toHaveText(/No items selected/i);
+      await expect(dialog).toBeVisible();
+    }
+
+    // Positive control: the page hit on the same result set still selects.
+    await page.locator('[data-testid="search-panel-open-cmpage-0"]').click();
+    await expect(confirm).toBeEnabled({ timeout: 10_000 });
+    await expect(summary).not.toHaveText(/No items selected/i);
   });
 });

@@ -501,6 +501,79 @@ describe("ContentBrowser", () => {
     expect(screen.queryByTestId("content-browser-error")).not.toBeInTheDocument();
   });
 
+  it("search Open rejects CMS folder/nav type hits in the slot-add seam (#8290)", async () => {
+    // Slot-add hosts (AssemblyHost / Explorer shell) pass
+    // allowFolderSelect={false} + allowItemSelect with NO allowedTypes, so
+    // passesFilters admits every type; the folder guard alone must reject
+    // CMS Folder/FSFolder/Site/rffNavon/rffNavTree hits (isFolder), not just
+    // exact lowercase "folder". A trailing page hit proves the Open wiring
+    // itself works (the test is not vacuous if every Open were inert).
+    const onConfirm = vi.fn();
+    const folderTypes = ["Folder", "FSFolder", "Site", "rffNavon", "rffNavTree"];
+    const children = folderTypes.map((type, i) => ({
+      id: `hit-cmstype-${i}`,
+      title: `Nav ${type}`,
+      name: `Nav ${type}`,
+      folderPath: "/Sites",
+      type,
+    }));
+    children.push({
+      id: "hit-page-after-folders",
+      title: "Home",
+      name: "Home",
+      folderPath: "/Sites",
+      type: "page",
+    });
+    const listSavedSearches = vi.fn().mockResolvedValue([]);
+    const search = vi.fn().mockResolvedValue({
+      children,
+      totalCount: children.length,
+      startIndex: 1,
+    });
+    render(
+      <ContentBrowser
+        mode="select"
+        enableSearch
+        allowFolderSelect={false}
+        allowItemSelect
+        listSavedSearches={listSavedSearches}
+        search={search}
+        onConfirm={onConfirm}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("search-panel-input"), {
+      target: { value: "Nav" },
+    });
+    fireEvent.click(screen.getByTestId("search-panel-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("search-panel-results")).toBeInTheDocument();
+    });
+    for (let i = 0; i < folderTypes.length; i++) {
+      fireEvent.click(screen.getByTestId(`search-panel-open-hit-cmstype-${i}`));
+      expect(
+        screen.getByTestId("content-browser-confirm"),
+        `type ${folderTypes[i]} must not enable Confirm`,
+      ).toBeDisabled();
+      expect(
+        screen.getByTestId("content-browser-selection-summary"),
+        `type ${folderTypes[i]} must not select`,
+      ).toHaveTextContent(/No items selected/i);
+      expect(onConfirm, `type ${folderTypes[i]}`).not.toHaveBeenCalled();
+    }
+    // Positive control: an item hit on the same result set still selects.
+    fireEvent.click(screen.getByTestId("search-panel-open-hit-page-after-folders"));
+    await waitFor(() => {
+      expect(screen.getByTestId("content-browser-confirm")).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId("content-browser-confirm"));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+    expect(onConfirm.mock.calls[0]?.[0]?.items?.[0]?.id).toBe(
+      "hit-page-after-folders",
+    );
+  });
+
   it("search Open ignores item hits when allowItemSelect is false", async () => {
     const listSavedSearches = vi.fn().mockResolvedValue([]);
     const search = vi.fn().mockResolvedValue({
