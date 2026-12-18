@@ -318,6 +318,8 @@ public class PSConfigService implements IPSConfigService {
         ms_logger.warn(validate.getValidationMsg());
       }
     }
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8477; same as #6730/#6759/#7521)
+    // — escaped quotes delimit a validation message, not a path separator; no File or Path use.
     if (hasError) throw new PSConfigException("Package \"" + pkgName + "\" validation failed.");
   }
 
@@ -560,6 +562,8 @@ public class PSConfigService implements IPSConfigService {
         var msg =
             "Failed to read the configuration file \""
                 + file.getAbsolutePath()
+                // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8477; same as #6730/#6759/#7521)
+                // — escaped quotes delimit a log message, not a path separator.
                 + "\" for package ({0})";
         ms_logger.warn(MessageFormat.format(msg, pkgName), e);
       }
