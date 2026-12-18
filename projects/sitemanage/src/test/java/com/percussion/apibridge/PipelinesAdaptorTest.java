@@ -89,6 +89,7 @@ import java.util.Optional;
 import com.percussion.services.pipeline.binary.PSPipelineBinaryPath;
 import com.percussion.services.pipeline.xsl.PSPipelineResultPagePath;
 import com.percussion.services.pipeline.http.PSPipelineHttpUrl;
+import com.percussion.services.pipeline.model.BackendJoinIr;
 import com.percussion.services.pipeline.model.BackendTableRefIr;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.MapperStageIr;
@@ -4674,6 +4675,199 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putUpdater_acceptsTableQualifiedKeysOnMultiTableTank() throws Exception {
+    PipelineIrDocument nativeDoc =
+        multiTableUpdaterDoc("orders", List.of("L.NAME", "X.LOOKUP_NAME"));
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowUpdate(Boolean.TRUE);
+      body.setKeyColumns(List.of(" L.NAME ", "X.LOOKUP_NAME"));
+      PipelineUpdater saved =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
+      assertEquals(List.of("L.NAME", "X.LOOKUP_NAME"), saved.getKeyColumns());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      UpdaterStageIr stage = cap.getValue().findResource("orders").getStages().getUpdater();
+      assertEquals(List.of("L.NAME", "X.LOOKUP_NAME"), stage.getKeyColumns());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsBareAndAmbiguousKeysOnMultiTableTank() throws Exception {
+    PipelineIrDocument nativeDoc = multiTableUpdaterDoc("orders", List.of());
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      for (String badKey : List.of("NAME", "X.NAME", "Q.LOOKUP_NAME", "X.UNKNOWN_COL")) {
+        PipelineUpdater body = new PipelineUpdater();
+        body.setKeyColumns(List.of(badKey));
+        WebApplicationException ex =
+            assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.putUpdater(
+                        URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+        assertEquals(400, ex.getResponse().getStatus(), "bad key: " + badKey);
+      }
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsDuplicateKeysAcrossAliasAndTableNameOnMultiTableTank()
+      throws Exception {
+    PipelineIrDocument nativeDoc =
+        multiTableUpdaterDoc("orders", List.of("L.NAME", "PSX_ADMINLOOKUP.NAME"));
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setKeyColumns(List.of("L.NAME", "PSX_ADMINLOOKUP.NAME"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("duplicated"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_rejectsMultiTableTankWithBareUpdaterKeys() throws Exception {
+    PipelineIrDocument nativeDoc = multiTableUpdaterDoc("orders", List.of("NAME"));
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank body =
+          sqlTank(
+              null,
+              List.of(sqlTable("PSX_ADMINLOOKUP", "L"), sqlTable("PSX_LOOKUP_EXTRA", "X")),
+              List.of(sqlJoin("INNER", "L.NAME", "X.LOOKUP_NAME")));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putSqlBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("qualified"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_allowsMultiTableUpdateTankWithQualifiedKeys() throws Exception {
+    PipelineIrDocument nativeDoc =
+        multiTableUpdaterDoc("orders", List.of("L.NAME", "X.LOOKUP_NAME"));
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank body =
+          sqlTank(
+              null,
+              List.of(sqlTable("PSX_ADMINLOOKUP", "L"), sqlTable("PSX_LOOKUP_EXTRA", "X")),
+              List.of(sqlJoin("INNER", "L.NAME", "X.LOOKUP_NAME")));
+      PipelineSqlBackendTank saved =
+          adaptor.putSqlBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
+      assertEquals(2, saved.getTables().size());
+      assertEquals(1, saved.getJoins().size());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      UpdaterStageIr stage = cap.getValue().findResource("orders").getStages().getUpdater();
+      assertEquals(List.of("L.NAME", "X.LOOKUP_NAME"), stage.getKeyColumns());
+    }
+  }
+
+  @Test
+  void putUpdater_rejectsAmbiguousPhysicalTableKeyOnSelfJoin() throws Exception {
+    PipelineIrDocument nativeDoc =
+        selfJoinUpdaterDoc(List.of("PSX_ADMINLOOKUP.NAME"));
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setKeyColumns(List.of("PSX_ADMINLOOKUP.NAME"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("ambiguous"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void nativeIrProblems_flagsAmbiguousPhysicalTableKeyOnSelfJoin() {
+    PipelineIrDocument doc = selfJoinUpdaterDoc(List.of("PSX_ADMINLOOKUP.NAME"));
+    List<ApplicationValidationProblem> problems = PipelinesAdaptor.nativeIrProblems(doc);
+    assertTrue(
+        problems.stream()
+            .anyMatch(
+                p ->
+                    "NATIVE_IR_UPDATER_KEY".equals(p.getCode())
+                        && p.getMessage() != null
+                        && p.getMessage().contains("ambiguous")),
+        problems.toString());
+  }
+
+  @Test
+  void putUpdater_rejectsPhysicalTableMapperBackendOnAliasedMultiTableTank() throws Exception {
+    PipelineIrDocument nativeDoc =
+        multiTableUpdaterDocWithBackends(
+            "orders",
+            List.of("L.NAME", "X.LOOKUP_NAME"),
+            "PSX_ADMINLOOKUP.NAME",
+            "L.TYPE",
+            "X.LOOKUP_NAME");
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = updaterAdaptor(ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setKeyColumns(List.of("L.NAME"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("L.NAME"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
   void putUpdater_rejectsDuplicateKeysAcrossQualification() throws Exception {
     PipelineIrDocument nativeDoc = updaterDocWithMapperColumns("RXUPDATE.TYPE", "RXUPDATE.NAME");
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
@@ -4945,6 +5139,75 @@ class PipelinesAdaptorTest {
     stages.setMapper(mapper);
     resource.setStages(stages);
     nativeDoc.getResources().add(resource);
+    return nativeDoc;
+  }
+
+  /** Two-table UPDATE resource: L = PSX_ADMINLOOKUP, X = PSX_LOOKUP_EXTRA, join L.NAME. */
+  private static PipelineIrDocument multiTableUpdaterDoc(String resourceName, List<String> keys) {
+    return multiTableUpdaterDocWithBackends(
+        resourceName,
+        keys,
+        "L.TYPE",
+        "L.NAME",
+        "L.LOOKUPVALUE",
+        "X.LOOKUP_NAME",
+        "X.NOTE");
+  }
+
+  private static PipelineIrDocument multiTableUpdaterDocWithBackends(
+      String resourceName, List<String> keys, String... backends) {
+    PipelineIrDocument nativeDoc = updaterDocWithMapperColumns(backends);
+    PipelineResourceIr resource = nativeDoc.findResource("orders");
+    resource.setName(resourceName);
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    BackendTableRefIr left = new BackendTableRefIr();
+    left.setTable("PSX_ADMINLOOKUP");
+    left.setAlias("L");
+    BackendTableRefIr right = new BackendTableRefIr();
+    right.setTable("PSX_LOOKUP_EXTRA");
+    right.setAlias("X");
+    tank.setTables(List.of(left, right));
+    BackendJoinIr join = new BackendJoinIr();
+    join.setJoinType(BackendJoinIr.TYPE_INNER);
+    join.setLeft("L.NAME");
+    join.setRight("X.LOOKUP_NAME");
+    tank.setJoins(List.of(join));
+    tank.setJoinCount(1);
+    resource.getStages().setBackendTank(tank);
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowUpdate(true);
+    updater.setKeyColumns(new ArrayList<>(keys));
+    resource.getStages().setUpdater(updater);
+    return nativeDoc;
+  }
+
+  /** Self-joined two-alias tank: L1/L2 both map PSX_ADMINLOOKUP, join L1.NAME = L2.NAME. */
+  private static PipelineIrDocument selfJoinUpdaterDoc(List<String> keys) {
+    PipelineIrDocument nativeDoc = updaterDocWithMapperColumns("L1.NAME", "L2.NAME");
+    PipelineResourceIr resource = nativeDoc.findResource("orders");
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    BackendTableRefIr left = new BackendTableRefIr();
+    left.setTable("PSX_ADMINLOOKUP");
+    left.setAlias("L1");
+    BackendTableRefIr right = new BackendTableRefIr();
+    right.setTable("PSX_ADMINLOOKUP");
+    right.setAlias("L2");
+    tank.setTables(List.of(left, right));
+    BackendJoinIr join = new BackendJoinIr();
+    join.setJoinType(BackendJoinIr.TYPE_INNER);
+    join.setLeft("L1.NAME");
+    join.setRight("L2.NAME");
+    tank.setJoins(List.of(join));
+    tank.setJoinCount(1);
+    resource.getStages().setBackendTank(tank);
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowUpdate(true);
+    updater.setKeyColumns(new ArrayList<>(keys));
+    resource.getStages().setUpdater(updater);
     return nativeDoc;
   }
 

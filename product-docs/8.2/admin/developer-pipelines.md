@@ -257,6 +257,24 @@ stays on `GET …/openapi`.
   alias. Unreadable metadata fails closed with **400** rather than a silent
   pass. Resources without a datasource-bound SQL tank keep the mapped-column
   validation only.
+- **Multi-table SQL mutations (TXN-02).** Native update-kind resources backed
+  by a multi-table SQL tank (tables + connected join graph) fan out mapped
+  `alias.column` writes across every table in deterministic join order.
+  INSERT and UPDATE plans run parent/root first; DELETE plans run in reverse
+  join order so child tables delete before parents. UPDATE resolves keys per
+  table from table-qualified key entries (`alias.column`, or physical
+  `table.column`) and fails closed when a table with SET values has no key for
+  its WHERE; bare or ambiguous multi-table updater keys are **400** on save
+  (the editor shows a multi-table hint and limits the catalog key picker to
+  qualified columns). The ordered per-table plan batch is passed to `updateAll`
+  with the resource's transaction scope, so **Transaction scope** `all` makes
+  the whole multi-table fan-out atomic — a failure in a later table write rolls
+  back earlier table writes (H2 proof: multi-table UPDATE with a failing second
+  table leaves the first table unchanged). `row` keeps TXN-01 per-plan commit
+  semantics: successful earlier table plans remain committed before a later
+  failure; `none` auto-commits each plan independently. Saving a multi-table
+  tank also revalidates existing updater keys so a switch from single to
+  multiple tables cannot leave stale bare keys behind.
 - **Guess auto-mapping (MAP-06).** In **Field mappings**, enter candidate
   document field names (comma-separated, for example `id, orderId`) in
   **Document fields for Guess** and choose **Guess mappings** to call
@@ -274,7 +292,8 @@ stays on `GET …/openapi`.
   `PUT /services/pipelines/{app}/resources/{resource}/transactionMode`
   (`{mode: "none" | "row" | "all"}`). `none` auto-commits each plan, `row`
   commits each plan in its own transaction, and `all` shares one
-  transaction so any failure rolls back every plan. Blank or unknown modes
+  transaction so any failure rolls back every plan — including multi-table
+  fan-out writes (TXN-02; DELETE runs in reverse join order). Blank or unknown modes
   are **400**; binary, content-editor, and HTTP-backed resources are **400**
   (scope on such a resource would be dead data — an HTTP mutation is a single
   outbound call with no SQL transaction),
@@ -972,8 +991,8 @@ The chrome calls:
 | Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params, condition, `onError` FAIL\|CONTINUE) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
 | Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform`, `transformArgs`; stage carries `allowEmptyDocReturn`) |
-| Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**; datasource-bound SQL tanks validate `keyColumns` against live primary-key/unique-index metadata) |
-| Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only) |
+| Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**; datasource-bound SQL tanks validate `keyColumns` against live primary-key/unique-index metadata; multi-table tanks require table-qualified `alias.column` keys) |
+| Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only; `all` makes multi-table fan-out atomic) |
 | Binary resource | `PUT /services/pipelines/{app}/resources/{resource}/binaryResource` (**Admin**) |
 | Retrieve binary | `GET /services/pipelines/{app}/resources/{resource}/binary` |
 | Result page | `PUT /services/pipelines/{app}/resources/{resource}/resultPage` (**Admin**) |

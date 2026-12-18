@@ -1958,6 +1958,14 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       BackendTankStageIr backend =
           attachSqlBackendTank(
               resourceIr, adapterType, datasourceId, clearDatasource, tables, joins);
+      // Multi-table UPDATE tanks require table-qualified updater keys (TXN-02): revalidate any
+      // persisted updater policy against the new tank shape so a switch to multi-table fails
+      // closed instead of persisting bare/ambiguous keys.
+      UpdaterStageIr existingUpdater =
+          resourceIr.getStages() != null ? resourceIr.getStages().getUpdater() : null;
+      if (existingUpdater != null && existingUpdater.isPresent()) {
+        requireValidKeyColumns(resourceIr, existingUpdater);
+      }
       ir.save(doc);
 
       return toSqlBackendTankResponse(backend);
@@ -3326,21 +3334,33 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
    * resolveKeySpec}). Blank entries, case-insensitive duplicates, keys unknown to the resource,
    * and keys supplied when the resource has no mapped backend columns are all 400. An empty key
    * list is valid (no row-identity constraint persisted). Order is preserved; stored entries are
-   * trimmed. Backend references may be qualified ({@code ALIAS.COLUMN}, the classic-import shape);
-   * comparison uses the bare column name, consistent with the SQL planner's {@code
-   * parseBackendColumn} last-segment rule.
+   * trimmed. Single-table resources may qualify keys ({@code ALIAS.COLUMN}, the classic-import
+   * shape) and compare on the bare column name; multi-table tanks (TXN-02) require every key to be
+   * table-qualified as {@code alias.column} (or physical table name), resolving to a mapped column
+   * on that table — missing or ambiguous qualifiers fail closed with 400.
    */
   static void requireValidKeyColumns(PipelineResourceIr resource, UpdaterStageIr stage) {
     List<String> raw = stage.getKeyColumns();
     List<String> ordered = new ArrayList<>();
     Set<String> seen = new HashSet<>();
+    List<BackendTableRefIr> multiTables = multiTableBackendRefs(resource);
     for (int i = 0; i < raw.size(); i++) {
       String entry = raw.get(i) != null ? raw.get(i).trim() : "";
       if (entry.isEmpty()) {
         throw new WebApplicationException(
             "Updater keyColumns entry " + (i + 1) + " is blank", 400);
       }
-      if (!seen.add(bareColumnName(entry).toUpperCase(Locale.ROOT))) {
+      String dedupeKey;
+      if (multiTables != null) {
+        BackendTableRefIr ref = resolveMultiTableKeyRef(multiTables, entry);
+        dedupeKey =
+            effectiveTableAlias(ref).toUpperCase(Locale.ROOT)
+                + "."
+                + bareColumnName(entry).toUpperCase(Locale.ROOT);
+      } else {
+        dedupeKey = bareColumnName(entry).toUpperCase(Locale.ROOT);
+      }
+      if (!seen.add(dedupeKey)) {
         throw new WebApplicationException(
             "Updater keyColumns entry is duplicated: " + entry, 400);
       }
@@ -3350,16 +3370,41 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       stage.setKeyColumns(ordered);
       return;
     }
-    Set<String> universe = mappedBackendColumns(resource);
-    if (universe.isEmpty()) {
-      throw new WebApplicationException(
-          "Updater keyColumns require mapped backend columns on this resource:"
-              + " persist mapper COLUMN mappings first",
-          400);
+    if (multiTables != null) {
+      requireValidMultiTableKeyColumns(resource, multiTables, ordered);
+    } else {
+      Set<String> universe = mappedBackendColumns(resource);
+      if (universe.isEmpty()) {
+        throw new WebApplicationException(
+            "Updater keyColumns require mapped backend columns on this resource:"
+                + " persist mapper COLUMN mappings first",
+            400);
+      }
+      List<String> unknown = new ArrayList<>();
+      for (String key : ordered) {
+        if (!universe.contains(bareColumnName(key).toUpperCase(Locale.ROOT))) {
+          unknown.add(key);
+        }
+      }
+      if (!unknown.isEmpty()) {
+        throw new WebApplicationException(
+            "Updater keyColumns do not match mapped backend columns: "
+                + String.join(", ", unknown),
+            400);
+      }
     }
+    stage.setKeyColumns(ordered);
+  }
+
+  /** Helper: reject mapped-column mismatches for multi-table qualified keys. */
+  private static void requireValidMultiTableKeyColumns(
+      PipelineResourceIr resource, List<BackendTableRefIr> tables, List<String> ordered) {
+    Map<String, Set<String>> columnsByTable = mappedBackendColumnsByTable(resource, tables);
     List<String> unknown = new ArrayList<>();
     for (String key : ordered) {
-      if (!universe.contains(bareColumnName(key).toUpperCase(Locale.ROOT))) {
+      BackendTableRefIr ref = resolveMultiTableKeyRef(tables, key);
+      Set<String> cols = columnsByTable.get(effectiveTableAlias(ref).toUpperCase(Locale.ROOT));
+      if (cols == null || !cols.contains(bareColumnName(key).toUpperCase(Locale.ROOT))) {
         unknown.add(key);
       }
     }
@@ -3369,7 +3414,126 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
               + String.join(", ", unknown),
           400);
     }
-    stage.setKeyColumns(ordered);
+  }
+
+  /** Non-empty backend tables when this resource carries a multi-table SQL tank, else null. */
+  private static List<BackendTableRefIr> multiTableBackendRefs(PipelineResourceIr resource) {
+    BackendTankStageIr tank = resourceTank(resource);
+    if (tank == null || tank.isHttpAdapter()) {
+      return null;
+    }
+    List<BackendTableRefIr> refs = new ArrayList<>();
+    for (BackendTableRefIr t : tankTables(tank)) {
+      if (t != null) {
+        refs.add(t);
+      }
+    }
+    return refs.size() > 1 ? refs : null;
+  }
+
+  /** Resolve a multi-table key qualifier strictly (alias first, then physical table name). */
+  private static BackendTableRefIr resolveMultiTableKeyRef(
+      List<BackendTableRefIr> tables, String entry) {
+    String qualifier = keyQualifierSegment(entry);
+    if (qualifier.isEmpty()) {
+      throw new WebApplicationException(
+          "Updater keyColumns must be qualified as alias.column for multi-table tanks: " + entry,
+          400);
+    }
+    List<BackendTableRefIr> byAlias = matchingTables(tables, qualifier, true);
+    if (byAlias.size() == 1) {
+      return byAlias.get(0);
+    }
+    if (byAlias.size() > 1) {
+      throw new WebApplicationException(
+          "Updater keyColumns qualifier is ambiguous for multi-table tanks: " + entry, 400);
+    }
+    List<BackendTableRefIr> byTable = matchingTables(tables, qualifier, false);
+    if (byTable.size() == 1) {
+      return byTable.get(0);
+    }
+    if (byTable.size() > 1) {
+      throw new WebApplicationException(
+          "Updater keyColumns qualifier is ambiguous for multi-table tanks: " + entry, 400);
+    }
+    throw new WebApplicationException(
+        "Updater keyColumns qualifier does not match a backend table: " + entry, 400);
+  }
+
+  /** Backend tables whose effective alias (or physical name) equals the qualifier. */
+  private static List<BackendTableRefIr> matchingTables(
+      List<BackendTableRefIr> tables, String qualifier, boolean aliasOnly) {
+    List<BackendTableRefIr> out = new ArrayList<>();
+    for (BackendTableRefIr ref : tables) {
+      if (ref == null) {
+        continue;
+      }
+      if (aliasOnly) {
+        if (qualifier.equalsIgnoreCase(effectiveTableAlias(ref))) {
+          out.add(ref);
+        }
+      } else if (ref.getTable() != null && qualifier.equalsIgnoreCase(ref.getTable().trim())) {
+        out.add(ref);
+      }
+    }
+    return out;
+  }
+
+  /** Qualifier segment of {@code alias.column} / {@code db.alias.column}; empty when bare. */
+  private static String keyQualifierSegment(String qualified) {
+    String trimmed = qualified != null ? qualified.trim() : "";
+    int dot = trimmed.lastIndexOf('.');
+    if (dot <= 0 || dot == trimmed.length() - 1) {
+      return "";
+    }
+    String prefix = trimmed.substring(0, dot).trim();
+    int prev = prefix.lastIndexOf('.');
+    return (prev >= 0 ? prefix.substring(prev + 1) : prefix).trim();
+  }
+
+  /**
+   * Mapped COLUMN backend columns attributed to each backend table alias for a multi-table tank.
+   * Mappings must qualify by the tank table alias (the SQL planner resolves mapping backends by
+   * alias); unqualified, unknown-alias, or ambiguous-qualifier mappings are omitted so key
+   * validation fails closed rather than attributing a column to the wrong table.
+   */
+  private static Map<String, Set<String>> mappedBackendColumnsByTable(
+      PipelineResourceIr resource, List<BackendTableRefIr> tables) {
+    Map<String, Set<String>> out = new LinkedHashMap<>();
+    for (BackendTableRefIr ref : tables) {
+      if (ref != null) {
+        out.put(effectiveTableAlias(ref).toUpperCase(Locale.ROOT), new HashSet<>());
+      }
+    }
+    if (resource == null || resource.getStages() == null) {
+      return out;
+    }
+    MapperStageIr mapper = resource.getStages().getMapper();
+    if (mapper == null || mapper.getMappings() == null) {
+      return out;
+    }
+    for (MappingEntryIr entry : mapper.getMappings()) {
+      if (entry == null
+          || !MappingEntryIr.BACKEND_KIND_COLUMN.equals(entry.getBackendKind())
+          || entry.getBackend() == null
+          || entry.getBackend().isBlank()) {
+        continue;
+      }
+      String backend = entry.getBackend().trim();
+      String qualifier = keyQualifierSegment(backend);
+      if (qualifier.isEmpty()) {
+        continue;
+      }
+      List<BackendTableRefIr> aliasMatches = matchingTables(tables, qualifier, true);
+      if (aliasMatches.size() != 1) {
+        continue;
+      }
+      out.computeIfAbsent(
+              effectiveTableAlias(aliasMatches.get(0)).toUpperCase(Locale.ROOT),
+              k -> new HashSet<>())
+          .add(bareColumnName(backend).toUpperCase(Locale.ROOT));
+    }
+    return out;
   }
 
   /**
@@ -4880,6 +5044,9 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     String path = "resources/" + resourceName + "/updater";
     Set<String> universe = mappedBackendColumns(resource);
+    List<BackendTableRefIr> multiTables = multiTableBackendRefs(resource);
+    Map<String, Set<String>> columnsByTable =
+        multiTables != null ? mappedBackendColumnsByTable(resource, multiTables) : null;
     Set<String> seen = new HashSet<>();
     for (String rawKey : updater.getKeyColumns()) {
       String key = rawKey != null ? rawKey.trim() : "";
@@ -4894,6 +5061,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         continue;
       }
       String bare = bareColumnName(key).toUpperCase(Locale.ROOT);
+      if (multiTables != null) {
+        validateMultiTableUpdaterKey(
+            multiTables, columnsByTable, seen, key, bare, path, resourceName, problems);
+        continue;
+      }
       if (!seen.add(bare)) {
         problems.add(
             nativeProblem(
@@ -4914,6 +5086,76 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
                 "Updater keyColumn '" + key
                     + "' does not match any mapped backend column on resource " + resourceName));
       }
+    }
+  }
+
+  /** Multi-table updater-key diagnostics: qualifier required, duplicate/unknown fail closed. */
+  private static void validateMultiTableUpdaterKey(
+      List<BackendTableRefIr> tables,
+      Map<String, Set<String>> columnsByTable,
+      Set<String> seen,
+      String key,
+      String bare,
+      String path,
+      String resourceName,
+      List<ApplicationValidationProblem> problems) {
+    String qualifier = keyQualifierSegment(key);
+    if (qualifier.isEmpty()) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_UPDATER_KEY",
+              path,
+              resourceName,
+              "Updater keyColumn '" + key
+                  + "' must be qualified as alias.column for multi-table tanks"));
+      return;
+    }
+    List<BackendTableRefIr> aliasMatches = matchingTables(tables, qualifier, true);
+    List<BackendTableRefIr> tableMatches =
+        aliasMatches.isEmpty() ? matchingTables(tables, qualifier, false) : List.of();
+    if (aliasMatches.size() + tableMatches.size() > 1) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_UPDATER_KEY",
+              path,
+              resourceName,
+              "Updater keyColumn '" + key + "' qualifier is ambiguous for multi-table tanks"));
+      return;
+    }
+    List<BackendTableRefIr> matches = aliasMatches.isEmpty() ? tableMatches : aliasMatches;
+    if (matches.isEmpty()) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_UPDATER_KEY",
+              path,
+              resourceName,
+              "Updater keyColumn '" + key + "' qualifier does not match a backend table"));
+      return;
+    }
+    String alias = effectiveTableAlias(matches.get(0)).toUpperCase(Locale.ROOT);
+    if (!seen.add(alias + "." + bare)) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_UPDATER_KEY",
+              path,
+              resourceName,
+              "Updater keyColumns entry is duplicated: " + key));
+      return;
+    }
+    Set<String> cols = columnsByTable.get(alias);
+    if (cols == null || !cols.contains(bare)) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_UPDATER_KEY",
+              path,
+              resourceName,
+              "Updater keyColumn '" + key
+                  + "' does not match any mapped backend column on resource " + resourceName));
     }
   }
 
