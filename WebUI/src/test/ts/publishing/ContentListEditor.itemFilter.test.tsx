@@ -30,6 +30,8 @@ vi.mock("@/api/publishing/designApi", () => ({
   reorderEditionTask: vi.fn(),
   listEditionPublishServers: vi.fn().mockResolvedValue([]),
   listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
+  listContentListGeneratorExtensionNames: vi.fn().mockResolvedValue([]),
+  listContentListExpanderExtensionNames: vi.fn().mockResolvedValue([]),
   createContentList: vi.fn(),
   updateContentList: (...args: unknown[]) => updateContentList(...args),
   deleteContentList: vi.fn(),
@@ -158,7 +160,7 @@ describe("ContentListEditor item filter", () => {
       />,
     );
     await screen.findByRole("option", { name: "preview" });
-    fireEvent.change(screen.getByLabelText(/Name/i), { target: { value: "  " } });
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), { target: { value: "  " } });
     fireEvent.change(screen.getByTestId("contentlist-item-filter"), {
       target: { value: "preview" },
     });

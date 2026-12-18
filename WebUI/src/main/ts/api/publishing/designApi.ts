@@ -68,6 +68,28 @@ export interface ContentListSummary {
   description?: string;
   listType?: string;
   generator?: string;
+  /**
+   * Registered template expander extension name. Omitted on update leaves the
+   * stored expander unchanged; blank clears it.
+   */
+  expander?: string;
+  /**
+   * Processing type on the wire ({@code Normal} | {@code Incremental}). Distinct
+   * from {@code listType} (modern | legacy). Omitted on update leaves it stored.
+   */
+  type?: string;
+  /**
+   * Edition type on the wire ({@code Publish} | {@code Unpublish Then Publish}).
+   * Omitted on update leaves the stored value unchanged.
+   */
+  editionType?: string;
+  /**
+   * Generator parameters. Omitted on update leaves the stored map unchanged; a
+   * sent map (even empty) replaces it.
+   */
+  generatorParams?: Record<string, string>;
+  /** Expander parameters, with the same semantics as {@code generatorParams}. */
+  expanderParams?: Record<string, string>;
   url?: string;
   /**
    * Item filter uuid (or name on write). Empty string clears the filter.
@@ -252,19 +274,42 @@ export async function listEditionPublishServers(
  * name when none declare one. Free text stays allowed in the editor, so a
  * name the catalog filters out can still be entered.
  */
-export async function listEditionTaskExtensionNames(): Promise<string[]> {
+async function extensionNamesForInterface(interfaceToken: string): Promise<string[]> {
   const extensions = await listExtensions();
   const names = (rows: typeof extensions) =>
     rows
       .map((ext) => ext.extensionName?.trim() ?? "")
       .filter((name) => name.length > 0);
-  const taskExtensions = extensions.filter((ext) =>
+  const matched = extensions.filter((ext) =>
     normalizeSupportedInterfaces(ext.supportedInterfaces).some((iface) =>
-      iface.includes("IPSEditionTask"),
+      iface.includes(interfaceToken),
     ),
   );
-  const picked = taskExtensions.length > 0 ? taskExtensions : extensions;
+  const picked = matched.length > 0 ? matched : extensions;
   return [...new Set(names(picked))];
+}
+
+export async function listEditionTaskExtensionNames(): Promise<string[]> {
+  return extensionNamesForInterface("IPSEditionTask");
+}
+
+/**
+ * Extension names offered by the content-list generator picker: extensions whose
+ * supported interfaces include {@code IPSContentListGenerator}, or every catalog
+ * name when none declare one. Free text stays allowed in the editor, so a stored
+ * name the catalog filters out can still be entered.
+ */
+export async function listContentListGeneratorExtensionNames(): Promise<string[]> {
+  return extensionNamesForInterface("IPSContentListGenerator");
+}
+
+/**
+ * Extension names offered by the content-list expander picker: extensions whose
+ * supported interfaces include {@code IPSTemplateExpander}, or every catalog
+ * name when none declare one. Free text stays allowed in the editor.
+ */
+export async function listContentListExpanderExtensionNames(): Promise<string[]> {
+  return extensionNamesForInterface("IPSTemplateExpander");
 }
 
 function unwrapEdition(data: unknown): EditionSummary {
@@ -332,7 +377,7 @@ export async function listEditionContentLists(
     await get<unknown>(
       `${designRoot()}/editions/${encodeURIComponent(String(editionId))}/contentlists`,
     ),
-  );
+  ).map((row) => unwrapContentList(row));
 }
 
 /** JAXB root wrap expected by sitemanage {@code PSEditionContentListAssoc}. */
@@ -552,15 +597,19 @@ export async function reorderEditionTask(
 // ---- Content lists ----
 
 export async function listContentLists(): Promise<ContentListSummary[]> {
-  return normalizeArray(await get<unknown>(`${designRoot()}/contentlists`));
+  return normalizeArray(await get<unknown>(`${designRoot()}/contentlists`)).map(
+    (row) => unwrapContentList(row),
+  );
 }
 
 export async function getContentList(
   contentListId: string | number,
 ): Promise<ContentListSummary> {
-  return (await get<unknown>(
-    `${designRoot()}/contentlists/${encodeURIComponent(String(contentListId))}`,
-  )) as ContentListSummary;
+  return unwrapContentList(
+    await get<unknown>(
+      `${designRoot()}/contentlists/${encodeURIComponent(String(contentListId))}`,
+    ),
+  );
 }
 
 function contentListIdText(value: unknown): string | undefined {
@@ -575,7 +624,8 @@ function contentListIdText(value: unknown): string | undefined {
   return undefined;
 }
 
-function unwrapContentList(data: unknown): ContentListSummary {
+/** Accept a wrapped {@code contentList} document or an already-flat summary. */
+export function unwrapContentList(data: unknown): ContentListSummary {
   const record =
     data && typeof data === "object"
       ? (data as Record<string, unknown>)
@@ -592,6 +642,9 @@ function unwrapContentList(data: unknown): ContentListSummary {
   const description = source.description;
   const listType = source.listType;
   const generator = source.generator;
+  const expander = source.expander;
+  const type = source.type;
+  const editionType = source.editionType;
   const url = source.url;
   const itemFilterName = source.itemFilterName;
   return {
@@ -600,6 +653,11 @@ function unwrapContentList(data: unknown): ContentListSummary {
     description: typeof description === "string" ? description : undefined,
     listType: typeof listType === "string" ? listType : undefined,
     generator: typeof generator === "string" ? generator : undefined,
+    expander: typeof expander === "string" ? expander : undefined,
+    type: typeof type === "string" ? type : undefined,
+    editionType: typeof editionType === "string" ? editionType : undefined,
+    generatorParams: normalizeTaskParams(source.generatorParams),
+    expanderParams: normalizeTaskParams(source.expanderParams),
     url: typeof url === "string" ? url : undefined,
     itemFilterId: contentListIdText(source.itemFilterId),
     itemFilterName:
@@ -615,11 +673,29 @@ function unwrapContentList(data: unknown): ContentListSummary {
   };
 }
 
-/** JAXB/Jackson root wrap expected by sitemanage {@code PSContentListSummary}. */
+/**
+ * JAXB/Jackson root wrap expected by sitemanage {@code PSContentListSummary}.
+ * Parameter maps travel in the JAXB map entry form ({@code {entry:[{key,value}]}}):
+ * the paired JAXB/Jackson introspector on this stack does not bind a plain JSON
+ * object into the {@code Map} on either side (verified live, #8399/#8400).
+ */
 function wrapContentList(body: ContentListSummary): {
-  contentList: ContentListSummary;
+  contentList: Record<string, unknown>;
 } {
-  return { contentList: body };
+  const wire: Record<string, unknown> = { ...body };
+  for (const key of ["generatorParams", "expanderParams"] as const) {
+    const params = body[key];
+    delete wire[key];
+    if (params != null) {
+      wire[key] = {
+        entry: Object.entries(params).map(([entryKey, value]) => ({
+          key: entryKey,
+          value,
+        })),
+      };
+    }
+  }
+  return { contentList: wire };
 }
 
 /** POST create. HTTP 403 non-Admin/Designer; 409 duplicate name. */
@@ -640,7 +716,10 @@ export async function createContentList(
  * stored. A generator change sends {@code generator} only so name, description,
  * type, legacy URL, and item filter stay stored. HTTP 400 when the description
  * is longer than 255 characters, or when the generator is blank, longer than
- * 256 characters, or sent for a legacy list; 403 non-Admin/Designer; 409
+ * 256 characters, or sent for a legacy list; when the expander is longer than
+ * 256 characters or sent for a legacy list; when a parameter name is blank or
+ * non-empty parameter maps are sent for a legacy list; or when {@code type} /
+ * {@code editionType} is unknown. 403 non-Admin/Designer; 409
  * duplicate name when a name is also sent.
  */
 export async function updateContentList(

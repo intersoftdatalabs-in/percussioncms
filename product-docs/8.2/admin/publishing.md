@@ -1331,7 +1331,9 @@ edition, copying an edition, and stopping a running job are separate actions.
 
 From **Publish** (`spa.jsp?entry=publish&section=design`), open **Design** then **Content lists**.
 **Add content list** (or open an existing list). Enter a **name** (required), optional description,
-and, on create, a type (modern vs legacy), plus a generator or legacy URL, then **Save**.
+and, on create, a type (modern vs legacy), plus a generator or legacy URL, an expander with
+generator and expander parameters (modern lists), a processing type, and an edition type, then
+**Save**.
 On an existing list the **name** stays editable; **type** cannot be changed. Unsaved field edits
 mark the form dirty; leaving the editor prompts to discard. When the editor closes (**Back**,
 **Escape**, or a successful save), focus returns to **Add content list** (create) or to that
@@ -1462,6 +1464,32 @@ Saving a content list (which can also change the name, description, legacy URL, 
 renaming a content list, setting the item filter, setting only the description, and setting only
 the legacy URL are separate actions. The content list type stays disabled after create; this
 action does not switch a saved list between modern and legacy.
+
+### Set a content list expander, parameters, type, and edition type (Design)
+
+From **Publish** (`spa.jsp?entry=publish&section=design`), open **Design** then **Content lists**.
+Open one content list (or **Add content list**). On a **modern** list, **Generator** and
+**Expander** offer the registered content-list generator
+(`IPSContentListGenerator`) and template expander (`IPSTemplateExpander`) extensions already on
+the system; you can also type another extension name. Set **Generator parameters** and
+**Expander parameters** as name/value rows (**Add parameter** adds a row, **Remove parameter**
+deletes one); a row with a blank parameter name is not sent, and a blank parameter value clears
+that entry when the list is saved. **Processing type** is **Normal** (pass every item the
+generator returns) or **Incremental** (only items changed since the last publish). **Edition
+type** is **Publish** or **Unpublish Then Publish**. Processing type and edition type are shown on
+legacy lists too; a legacy list has no expander or parameter editors.
+
+**Save** sends `PUT …/sitemanage/publishingdesign/contentlists/{contentListId}` with the
+`expander`, `type`, `editionType`, `generatorParams`, and `expanderParams` fields (create sends
+`POST …/sitemanage/publishingdesign/contentlists`). Saving replaces the stored parameter maps
+with the rows shown (removing every row clears the map) and stores the selected processing and
+edition types, so reopening the list shows the same values. An expander longer than 256
+characters, a non-empty parameter map sent for a legacy list, or an unknown processing or
+edition type is HTTP **400** and writes nothing; **403** (not Admin or Designer) and **409**
+(content list name already exists) behave as on the other content-list saves. Setting only the
+generator (above), only the description, only the legacy URL, or the item filter does not change
+the expander, parameter maps, processing type, or edition type. Copying a content list copies
+these definitions to the new list.
 
 ### Set a legacy content list URL (Design)
 

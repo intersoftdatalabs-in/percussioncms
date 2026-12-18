@@ -1015,6 +1015,191 @@ class PSPublishingDesignRestServiceTest {
   }
 
   @Test
+  void updateContentList_expanderParamsTypeAndEditionType_roundTrip() throws Exception {
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSContentList loaded = contentListForSummary("NightCl");
+    when(publisherService.loadContentListModifiable(contentListGuid)).thenReturn(loaded);
+    when(loaded.getExpander()).thenReturn("sys_SiteTemplateExpander");
+    when(loaded.getContentListType()).thenReturn(IPSContentList.Type.INCREMENTAL);
+    when(loaded.getEditionType()).thenReturn(PSEditionType.NORMAL);
+    when(loaded.getGeneratorParams()).thenReturn(Map.of("query", "select 1"));
+    when(loaded.getExpanderParams()).thenReturn(Map.of("template", "page"));
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setExpander("  sys_SiteTemplateExpander  ");
+    body.setType("Incremental");
+    body.setEditionType("Unpublish");
+    body.setGeneratorParams(Map.of("query", "select 1", "blank", "  "));
+    body.setExpanderParams(Map.of("template", "page"));
+
+    PSContentListSummary saved = service.updateContentList("5", body);
+    verify(loaded).setExpander("sys_SiteTemplateExpander");
+    verify(loaded).setContentListType(IPSContentList.Type.INCREMENTAL);
+    verify(loaded).setEditionType(PSEditionType.NORMAL);
+    verify(loaded).setGeneratorParams(Map.of("query", "select 1"));
+    verify(loaded).setExpanderParams(Map.of("template", "page"));
+    verify(publisherService).saveContentList(loaded);
+    assertEquals("sys_SiteTemplateExpander", saved.getExpander());
+    assertEquals("Incremental", saved.getType());
+    assertEquals("Unpublish Then Publish", saved.getEditionType());
+    assertEquals(Map.of("query", "select 1"), saved.getGeneratorParams());
+    assertEquals(Map.of("template", "page"), saved.getExpanderParams());
+  }
+
+  @Test
+  void updateContentList_blankExpanderClearsAndOmitsLeaveStoredFields() throws Exception {
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSContentList loaded = contentListForSummary("NightCl");
+    when(publisherService.loadContentListModifiable(contentListGuid)).thenReturn(loaded);
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setExpander("   ");
+    body.setGeneratorParams(Map.of());
+
+    service.updateContentList("5", body);
+    verify(loaded).setExpander(isNull());
+    verify(loaded).setGeneratorParams(Map.of());
+    verify(loaded, never()).setExpanderParams(any());
+    verify(loaded, never()).setContentListType(any());
+    verify(loaded, never()).setEditionType(any());
+    verify(publisherService).saveContentList(loaded);
+  }
+
+  @Test
+  void updateContentList_expanderOnLegacy_400_doesNotChangeFields() throws Exception {
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSContentList loaded = mock(IPSContentList.class);
+    when(publisherService.loadContentListModifiable(contentListGuid)).thenReturn(loaded);
+    when(loaded.isLegacy()).thenReturn(true);
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setExpander("sys_SiteTemplateExpander");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.updateContentList("5", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(PSPublishingDesignRestService.CONTENT_LIST_EXPANDER_LEGACY, ex.getMessage());
+    verify(loaded, never()).setExpander(any());
+    verify(publisherService, never()).saveContentList(any());
+  }
+
+  @Test
+  void updateContentList_expanderTooLong_400() throws Exception {
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSContentList loaded = mock(IPSContentList.class);
+    when(publisherService.loadContentListModifiable(contentListGuid)).thenReturn(loaded);
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setExpander(
+        "e".repeat(PSPublishingDesignRestService.MAX_CONTENT_LIST_EXPANDER_LENGTH + 1));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.updateContentList("5", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(PSPublishingDesignRestService.CONTENT_LIST_EXPANDER_TOO_LONG, ex.getMessage());
+    verify(loaded, never()).setExpander(any());
+    verify(publisherService, never()).saveContentList(any());
+  }
+
+  @Test
+  void updateContentList_blankParamName_400_doesNotChangeFields() throws Exception {
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSContentList loaded = mock(IPSContentList.class);
+    when(publisherService.loadContentListModifiable(contentListGuid)).thenReturn(loaded);
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setDescription("Night notes");
+    body.setGeneratorParams(Map.of("  ", "value"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.updateContentList("5", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(
+        PSPublishingDesignRestService.CONTENT_LIST_GENERATOR_PARAM_NAME_REQUIRED, ex.getMessage());
+    verify(loaded, never()).setDescription(any());
+    verify(loaded, never()).setGeneratorParams(any());
+    verify(publisherService, never()).saveContentList(any());
+  }
+
+  @Test
+  void updateContentList_generatorParamsOnLegacy_400() throws Exception {
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSContentList loaded = mock(IPSContentList.class);
+    when(publisherService.loadContentListModifiable(contentListGuid)).thenReturn(loaded);
+    when(loaded.isLegacy()).thenReturn(true);
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setGeneratorParams(Map.of("query", "select 1"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.updateContentList("5", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(PSPublishingDesignRestService.CONTENT_LIST_GENERATOR_PARAMS_LEGACY, ex.getMessage());
+    verify(loaded, never()).setGeneratorParams(any());
+    verify(publisherService, never()).saveContentList(any());
+  }
+
+  @Test
+  void updateContentList_unknownTypeAndEditionType_400() throws Exception {
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSContentList loaded = mock(IPSContentList.class);
+    when(publisherService.loadContentListModifiable(contentListGuid)).thenReturn(loaded);
+
+    PSContentListSummary badType = new PSContentListSummary();
+    badType.setType("Weekly");
+    WebApplicationException typeEx =
+        assertThrows(WebApplicationException.class, () -> service.updateContentList("5", badType));
+    assertEquals(400, typeEx.getResponse().getStatus());
+    assertEquals(PSPublishingDesignRestService.CONTENT_LIST_TYPE_INVALID, typeEx.getMessage());
+
+    PSContentListSummary badEditionType = new PSContentListSummary();
+    badEditionType.setEditionType("Whenever");
+    WebApplicationException editionEx =
+        assertThrows(
+            WebApplicationException.class, () -> service.updateContentList("5", badEditionType));
+    assertEquals(400, editionEx.getResponse().getStatus());
+    assertEquals(PSPublishingDesignRestService.EDITION_TYPE_INVALID, editionEx.getMessage());
+
+    verify(loaded, never()).setContentListType(any());
+    verify(loaded, never()).setEditionType(any());
+    verify(publisherService, never()).saveContentList(any());
+  }
+
+  @Test
+  void createContentList_expanderParamsTypeAndEditionType_applied() throws Exception {
+    IPSContentList created = mock(IPSContentList.class);
+    when(publisherService.createContentList("NightCl")).thenReturn(created);
+    when(created.getGUID()).thenReturn(contentListGuid);
+    when(contentListGuid.getUUID()).thenReturn(9);
+    when(created.getName()).thenReturn("NightCl");
+    when(created.getExpander()).thenReturn("sys_SiteTemplateExpander");
+    when(created.getContentListType()).thenReturn(IPSContentList.Type.NORMAL);
+    when(created.getEditionType()).thenReturn(PSEditionType.AUTOMATIC);
+    when(created.getGeneratorParams()).thenReturn(Map.of("query", "select 1"));
+    when(created.getExpanderParams()).thenReturn(Map.of("template", "page"));
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setName("NightCl");
+    body.setGenerator("sys_SearchGenerator");
+    body.setExpander("sys_SiteTemplateExpander");
+    body.setType("Normal");
+    body.setEditionType("Publish");
+    body.setGeneratorParams(Map.of("query", "select 1"));
+    body.setExpanderParams(Map.of("template", "page"));
+
+    PSContentListSummary saved = service.createContentList(body);
+    verify(created).setExpander("sys_SiteTemplateExpander");
+    verify(created).setContentListType(IPSContentList.Type.NORMAL);
+    verify(created).setEditionType(PSEditionType.AUTOMATIC);
+    verify(created).setGeneratorParams(Map.of("query", "select 1"));
+    verify(created).setExpanderParams(Map.of("template", "page"));
+    verify(publisherService).saveContentList(created);
+    assertEquals("9", saved.getContentListId());
+    assertEquals("Normal", saved.getType());
+    assertEquals("Publish", saved.getEditionType());
+  }
+
+  @Test
   void updateContentList_duplicateNameWithGenerator_409_doesNotChangeGenerator() throws Exception {
     when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
     IPSContentList loaded = mock(IPSContentList.class);

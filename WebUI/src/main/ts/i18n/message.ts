@@ -1576,6 +1576,23 @@ GADGET_DESC_DASHBOARD_CONFIG:
         TYPE_MODERN: "perc.ui.publish.design.contentLists@Modern",
         TYPE_LEGACY: "perc.ui.publish.design.contentLists@Legacy",
         GENERATOR: "perc.ui.publish.design.contentLists@Generator",
+        EXPANDER: "perc.ui.publish.design.contentLists@Expander",
+        PROCESSING_TYPE: "perc.ui.publish.design.contentLists@Processing type",
+        PROCESSING_TYPE_NORMAL: "perc.ui.publish.design.contentLists@Normal",
+        PROCESSING_TYPE_INCREMENTAL:
+          "perc.ui.publish.design.contentLists@Incremental",
+        EDITION_TYPE: "perc.ui.publish.design.contentLists@Edition type",
+        EDITION_TYPE_PUBLISH: "perc.ui.publish.design.contentLists@Publish",
+        EDITION_TYPE_UNPUBLISH:
+          "perc.ui.publish.design.contentLists@Unpublish Then Publish",
+        GENERATOR_PARAMS:
+          "perc.ui.publish.design.contentLists@Generator parameters",
+        EXPANDER_PARAMS:
+          "perc.ui.publish.design.contentLists@Expander parameters",
+        PARAM_NAME: "perc.ui.publish.design.contentLists@Parameter name",
+        PARAM_VALUE: "perc.ui.publish.design.contentLists@Parameter value",
+        ADD_PARAM: "perc.ui.publish.design.contentLists@Add parameter",
+        REMOVE_PARAM: "perc.ui.publish.design.contentLists@Remove parameter",
       },
       CONTEXTS: {
         DESCRIPTION: "perc.ui.publish.design.contexts@Description",

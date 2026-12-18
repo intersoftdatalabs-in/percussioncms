@@ -33295,5 +33295,31 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="en-us"><seg>Extension name is required</seg></tuv></tu>
     <tu tuid="perc.ui.publish.design.editions@Could not save the edition task">
       <tuv xml:lang="en-us"><seg>Could not save the edition task</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Expander">
+      <tuv xml:lang="en-us"><seg>Expander</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Processing type">
+      <tuv xml:lang="en-us"><seg>Processing type</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Normal">
+      <tuv xml:lang="en-us"><seg>Normal</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Incremental">
+      <tuv xml:lang="en-us"><seg>Incremental</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Edition type">
+      <tuv xml:lang="en-us"><seg>Edition type</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Publish">
+      <tuv xml:lang="en-us"><seg>Publish</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Unpublish Then Publish">
+      <tuv xml:lang="en-us"><seg>Unpublish Then Publish</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Generator parameters">
+      <tuv xml:lang="en-us"><seg>Generator parameters</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Expander parameters">
+      <tuv xml:lang="en-us"><seg>Expander parameters</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Parameter name">
+      <tuv xml:lang="en-us"><seg>Parameter name</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Parameter value">
+      <tuv xml:lang="en-us"><seg>Parameter value</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Add parameter">
+      <tuv xml:lang="en-us"><seg>Add parameter</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contentLists@Remove parameter">
+      <tuv xml:lang="en-us"><seg>Remove parameter</seg></tuv></tu>
   </body>
 </tmx>

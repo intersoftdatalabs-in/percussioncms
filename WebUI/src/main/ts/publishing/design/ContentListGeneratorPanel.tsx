@@ -15,8 +15,9 @@
  * limitations under the License.
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
+  listContentListGeneratorExtensionNames,
   updateContentList,
   type ContentListSummary,
 } from "../../api/publishing/designApi";
@@ -53,8 +54,29 @@ export function ContentListGeneratorPanel({
   onCancel,
 }: ContentListGeneratorPanelProps): React.ReactElement {
   const [generator, setGenerator] = useState(contentList.generator ?? "");
+  const [generatorNames, setGeneratorNames] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Registered generator suggestions; a failed load leaves free text usable.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const names = await listContentListGeneratorExtensionNames();
+        if (!cancelled) {
+          setGeneratorNames(names);
+        }
+      } catch {
+        if (!cancelled) {
+          setGeneratorNames([]);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleSave(): Promise<void> {
     if (!contentList.contentListId || saving) {
@@ -124,9 +146,15 @@ export function ContentListGeneratorPanel({
           data-testid="contentlist-generator-input"
           value={generator}
           autoFocus
+          list="contentlist-generator-suggestions"
           onChange={(e) => setGenerator(e.target.value)}
           onKeyDown={handleKeyDown}
         />
+        <datalist id="contentlist-generator-suggestions">
+          {generatorNames.map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
       </div>
       {error && (
         <p style={errorStyle} role="alert">

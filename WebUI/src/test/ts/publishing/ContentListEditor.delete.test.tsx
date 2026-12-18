@@ -29,6 +29,8 @@ vi.mock("@/api/publishing/designApi", () => ({
   reorderEditionTask: vi.fn(),
   listEditionPublishServers: vi.fn().mockResolvedValue([]),
   listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
+  listContentListGeneratorExtensionNames: vi.fn().mockResolvedValue([]),
+  listContentListExpanderExtensionNames: vi.fn().mockResolvedValue([]),
   createContentList: vi.fn(),
   updateContentList: vi.fn(),
   deleteContentList: (...args: unknown[]) => deleteContentList(...args),
