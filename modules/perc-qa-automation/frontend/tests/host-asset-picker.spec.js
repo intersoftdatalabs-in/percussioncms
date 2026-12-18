@@ -500,8 +500,11 @@ test.describe("US2 host-asset-picker migration (SC-002)", () => {
       folderPath: "/Sites",
       type,
     }));
+    // Numeric fixture id (42) so the inline preview resolution stays on
+    // the stubbed assembly routes above instead of logging a server-side
+    // guid-parse ERROR for a synthetic id.
     childrenInPage.push({
-      id: "cmpage-0",
+      id: "42",
       title: "Home",
       name: "Home",
       folderPath: "/Sites",
@@ -554,9 +557,20 @@ test.describe("US2 host-asset-picker migration (SC-002)", () => {
       await expect(dialog).toBeVisible();
     }
 
+    // C5 Live Proof (#8290): all five folder/nav Opens left Confirm
+    // disabled with nothing selected.
+    await page.screenshot({
+      path: "test-results/live-proof-8290-slot-add-folder-rejected.png",
+    });
+
     // Positive control: the page hit on the same result set still selects.
-    await page.locator('[data-testid="search-panel-open-cmpage-0"]').click();
+    await page.locator('[data-testid="search-panel-open-42"]').click();
     await expect(confirm).toBeEnabled({ timeout: 10_000 });
     await expect(summary).not.toHaveText(/No items selected/i);
+    // C5 Live Proof (#8290): folder/nav hits rejected above, page hit
+    // selected here — committed copy under docs/ai-generated/proofs/.
+    await page.screenshot({
+      path: "test-results/live-proof-8290-slot-add-folder-reject.png",
+    });
   });
 });
