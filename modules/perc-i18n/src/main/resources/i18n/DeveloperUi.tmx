@@ -5241,5 +5241,19 @@
       <tuv xml:lang="en-us"><seg>Could not save transaction scope.</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Enter a resource name before saving the transaction scope.">
       <tuv xml:lang="en-us"><seg>Enter a resource name before saving the transaction scope.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@JSON Schema contract (inline)">
+      <tuv xml:lang="en-us"><seg>JSON Schema contract (inline)</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@JSON Schema file reference">
+      <tuv xml:lang="en-us"><seg>JSON Schema file reference</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@schemas/item.json">
+      <tuv xml:lang="en-us"><seg>schemas/item.json</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Validate payloads against the JSON Schema contract">
+      <tuv xml:lang="en-us"><seg>Validate payloads against the JSON Schema contract</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Optional: validate request and result rows against this JSON Schema. Inline JSON wins over the file reference; the reference is relative to the pipeline store.">
+      <tuv xml:lang="en-us"><seg>Optional: validate request and result rows against this JSON Schema. Inline JSON wins over the file reference; the reference is relative to the pipeline store.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Document field tree">
+      <tuv xml:lang="en-us"><seg>Document field tree</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@{&quot;type&quot;:&quot;object&quot;,&quot;required&quot;:[&quot;address&quot;]}">
+      <tuv xml:lang="en-us"><seg>{&quot;type&quot;:&quot;object&quot;,&quot;required&quot;:[&quot;address&quot;]}</seg></tuv></tu>
   </body>
 </tmx>

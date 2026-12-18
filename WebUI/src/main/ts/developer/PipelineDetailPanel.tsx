@@ -1109,6 +1109,108 @@ function yesNo(value: boolean | null | undefined): string {
   return value ? DEV_MSG.YES : DEV_MSG.NO;
 }
 
+/** One node of the structured document field tree viewer (#8405). */
+export interface PipelineDocumentFieldNode {
+  name: string;
+  /** Dot-joined path from the document root (e.g. {@code address.city}). */
+  path: string;
+  children: PipelineDocumentFieldNode[];
+}
+
+const DOCUMENT_FIELD_SEGMENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const DOCUMENT_FIELD_INDEX = /^[0-9]+$/;
+
+/**
+ * Parse a mapper document field into nested path segments (#8405, mirroring the server-side
+ * {@code PSPipelineNestedJson} rules): {@code a/b/c}, {@code $.a.b.c}, and {@code a.b.c} are
+ * equivalent; {@code @} attribute markers are stripped per segment. Returns an empty list when
+ * any segment is not a safe identifier / array index (the field then stays a flat label).
+ */
+export function parseDocumentFieldPath(field: string): string[] {
+  const trimmed = field.trim();
+  if (!trimmed) return [];
+  const body = trimmed.startsWith("$.") ? trimmed.slice(2) : trimmed;
+  if (body === "$") return [];
+  const out: string[] = [];
+  for (const raw of body.split(/[/.]/)) {
+    let segment = raw.trim();
+    if (segment.startsWith("@")) segment = segment.slice(1).trim();
+    if (!segment) continue;
+    if (!DOCUMENT_FIELD_SEGMENT.test(segment) && !DOCUMENT_FIELD_INDEX.test(segment)) {
+      return [];
+    }
+    out.push(segment);
+  }
+  return out;
+}
+
+/** True when a document field carries an {@code @} segment (classic XML spelling). */
+function documentFieldHasAttributeSegment(field: string): boolean {
+  return field.split(/[/.]/).some((part) => part.trim().startsWith("@"));
+}
+
+/**
+ * Build the document field tree for the IR inspect viewer (#8405): nested-JSON paths ({@code
+ * a/b/c}, {@code $.a.b.c}) nest under their parents, while flat fields and classic {@code @}
+ * paths stay top-level leaf nodes labeled by their final segment.
+ */
+export function buildDocumentFieldTree(fields: string[]): PipelineDocumentFieldNode[] {
+  const roots: PipelineDocumentFieldNode[] = [];
+  const byPath = new Map<string, PipelineDocumentFieldNode>();
+  const ensureNode = (
+    siblings: PipelineDocumentFieldNode[],
+    name: string,
+    path: string,
+  ): PipelineDocumentFieldNode => {
+    const existing = byPath.get(path);
+    if (existing) return existing;
+    const node: PipelineDocumentFieldNode = { name, path, children: [] };
+    byPath.set(path, node);
+    siblings.push(node);
+    return node;
+  };
+  for (const rawField of fields) {
+    const field = (rawField || "").trim();
+    if (!field) continue;
+    const parsed = parseDocumentFieldPath(field);
+    const nested = parsed.length >= 2 && !documentFieldHasAttributeSegment(field);
+    if (!nested) {
+      const leaf = parsed.length > 0 ? parsed[parsed.length - 1] : field;
+      ensureNode(roots, leaf, leaf);
+      continue;
+    }
+    let siblings = roots;
+    let prefix = "";
+    for (const segment of parsed) {
+      prefix = prefix ? `${prefix}.${segment}` : segment;
+      siblings = ensureNode(siblings, segment, prefix).children;
+    }
+  }
+  return roots;
+}
+
+/** Render the document field tree as nested lists (inspect viewer, #8405). */
+function DocumentFieldTreeList({
+  nodes,
+  testIdPrefix,
+}: {
+  nodes: PipelineDocumentFieldNode[];
+  testIdPrefix: string;
+}): React.ReactElement {
+  return (
+    <ul style={{ margin: "4px 0 4px 18px", padding: 0 }}>
+      {nodes.map((node) => (
+        <li key={node.path} data-testid={`${testIdPrefix}-${node.path}`}>
+          <span style={{ fontFamily: "monospace" }}>{node.name}</span>
+          {node.children.length > 0 ? (
+            <DocumentFieldTreeList nodes={node.children} testIdPrefix={testIdPrefix} />
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Classic import + native inspect pages (stylesheet URI required). */
 export function inspectResultPages(resource: PipelineIrResource | undefined): PipelineResultPage[] {
   if (!resource) return [];
@@ -1181,6 +1283,10 @@ function IrResourceCard({
             <dt>{DEV_MSG.PIPE_IR_PAGE_TANK}</dt>
             <dd style={{ margin: 0, ...monoCell }}>
               {DEV_MSG.PIPE_IR_SCHEMA}: {pageTank.schemaSource || "—"}
+              {pageTank.jsonSchemaEnabled
+                ? ` · ${DEV_MSG.PIPE_PAGE_TANK_JSON_SCHEMA_ENABLED}`
+                : ""}
+              {pageTank.jsonSchemaRef ? ` · ${pageTank.jsonSchemaRef}` : ""}
             </dd>
           </>
         ) : null}
@@ -1355,6 +1461,18 @@ function IrResourceCard({
               </tbody>
             </table>
           </div>
+          <h6
+            style={{ margin: "10px 0 4px", fontSize: "0.9rem" }}
+            data-testid={`developer-pipe-doc-tree-title-${index}`}
+          >
+            {DEV_MSG.PIPE_DOC_TREE_TITLE}
+          </h6>
+          <div data-testid={`developer-pipe-doc-tree-${index}`}>
+            <DocumentFieldTreeList
+              nodes={buildDocumentFieldTree(mappings.map((m) => m.documentField || ""))}
+              testIdPrefix={`developer-pipe-doc-field-${index}`}
+            />
+          </div>
         </section>
       ) : null}
     </article>
@@ -1384,6 +1502,9 @@ interface PipelineDraftSnapshot {
   selectorUnique: boolean;
   pageTankSchema: string;
   pageTankActionField: string;
+  pageTankJsonSchema: string;
+  pageTankJsonSchemaRef: string;
+  pageTankJsonSchemaEnabled: boolean;
   webhookPreUrl: string;
   webhookPostUrl: string;
   hooksPre: PipelineHookDraft[];
@@ -1482,6 +1603,9 @@ export function PipelineDetailPanel({
   const [selectorNotice, setSelectorNotice] = useState<string | null>(null);
   const [pageTankSchema, setPageTankSchema] = useState("");
   const [pageTankActionField, setPageTankActionField] = useState("");
+  const [pageTankJsonSchema, setPageTankJsonSchema] = useState("");
+  const [pageTankJsonSchemaRef, setPageTankJsonSchemaRef] = useState("");
+  const [pageTankJsonSchemaEnabled, setPageTankJsonSchemaEnabled] = useState(false);
   const [pageTankBusy, setPageTankBusy] = useState(false);
   const [pageTankError, setPageTankError] = useState<string | null>(null);
   const [pageTankNotice, setPageTankNotice] = useState<string | null>(null);
@@ -2040,6 +2164,16 @@ export function PipelineDetailPanel({
     setPageTankSchema((current) => (current === schema ? current : schema));
     const actionField = pageTank?.actionTypeXmlField?.trim() || "";
     setPageTankActionField((current) => (current === actionField ? current : actionField));
+    const jsonSchema = pageTank?.jsonSchema?.trim() || "";
+    setPageTankJsonSchema((current) => (current === jsonSchema ? current : jsonSchema));
+    const jsonSchemaRef = pageTank?.jsonSchemaRef?.trim() || "";
+    setPageTankJsonSchemaRef((current) =>
+      current === jsonSchemaRef ? current : jsonSchemaRef,
+    );
+    const jsonSchemaEnabled = pageTank?.jsonSchemaEnabled === true;
+    setPageTankJsonSchemaEnabled((current) =>
+      current === jsonSchemaEnabled ? current : jsonSchemaEnabled,
+    );
     if (!match) {
       setSelectorError((current) => (current === null ? current : null));
       setSelectorNotice((current) => (current === null ? current : null));
@@ -2120,6 +2254,9 @@ export function PipelineDetailPanel({
         selectorUnique: false,
         pageTankSchema: "",
         pageTankActionField: "",
+        pageTankJsonSchema: "",
+        pageTankJsonSchemaRef: "",
+        pageTankJsonSchemaEnabled: false,
         updaterInsert: false,
         updaterUpdate: false,
         updaterDelete: false,
@@ -2142,6 +2279,9 @@ export function PipelineDetailPanel({
       selectorUnique: match.stages?.selector?.unique === true,
       pageTankSchema: match.stages?.pageTank?.schemaSource?.trim() || "",
       pageTankActionField: match.stages?.pageTank?.actionTypeXmlField?.trim() || "",
+      pageTankJsonSchema: match.stages?.pageTank?.jsonSchema?.trim() || "",
+      pageTankJsonSchemaRef: match.stages?.pageTank?.jsonSchemaRef?.trim() || "",
+      pageTankJsonSchemaEnabled: match.stages?.pageTank?.jsonSchemaEnabled === true,
       mapperRows: savedMapperRows(match.stages?.mapper).map((r) => ({ ...r })),
       mapperAllowEmpty: match.stages?.mapper?.allowEmptyDocReturn === true,
       updaterInsert: storedUpdater?.allowInsert === true,
@@ -3271,12 +3411,23 @@ export function PipelineDetailPanel({
       const snap = draftSnapshotRef.current;
       const schema = pageTankSchema.trim();
       const actionField = pageTankActionField.trim();
+      const jsonSchema = pageTankJsonSchema.trim();
+      const jsonSchemaRef = pageTankJsonSchemaRef.trim();
       const body: PipelinePageDataTank = {};
       if (snap == null || schema !== snap.pageTankSchema) {
         body.schemaSource = schema;
       }
       if (snap == null || actionField !== snap.pageTankActionField) {
         body.actionTypeXmlField = actionField;
+      }
+      if (snap == null || jsonSchema !== snap.pageTankJsonSchema) {
+        body.jsonSchema = jsonSchema;
+      }
+      if (snap == null || jsonSchemaRef !== snap.pageTankJsonSchemaRef) {
+        body.jsonSchemaRef = jsonSchemaRef;
+      }
+      if (snap == null || pageTankJsonSchemaEnabled !== snap.pageTankJsonSchemaEnabled) {
+        body.jsonSchemaEnabled = pageTankJsonSchemaEnabled;
       }
       if (Object.keys(body).length === 0) {
         return true;
@@ -3285,12 +3436,18 @@ export function PipelineDetailPanel({
       if (!mountedRef.current) return false;
       setPageTankSchema(saved.schemaSource?.trim() || "");
       setPageTankActionField(saved.actionTypeXmlField?.trim() || "");
+      setPageTankJsonSchema(saved.jsonSchema?.trim() || "");
+      setPageTankJsonSchemaRef(saved.jsonSchemaRef?.trim() || "");
+      setPageTankJsonSchemaEnabled(saved.jsonSchemaEnabled === true);
       setPageTankNotice(DEV_MSG.PIPE_PAGE_TANK_SAVED);
       if (draftSnapshotRef.current) {
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
           pageTankSchema: saved.schemaSource?.trim() || "",
           pageTankActionField: saved.actionTypeXmlField?.trim() || "",
+          pageTankJsonSchema: saved.jsonSchema?.trim() || "",
+          pageTankJsonSchemaRef: saved.jsonSchemaRef?.trim() || "",
+          pageTankJsonSchemaEnabled: saved.jsonSchemaEnabled === true,
         };
       }
       if (!options?.skipIrRefresh) {
@@ -4315,6 +4472,9 @@ export function PipelineDetailPanel({
       selectorUnique,
       pageTankSchema,
       pageTankActionField,
+      pageTankJsonSchema,
+      pageTankJsonSchemaRef,
+      pageTankJsonSchemaEnabled,
       webhookPreUrl,
       webhookPostUrl,
       hooksPre: hooksCopy.pre,
@@ -4362,7 +4522,11 @@ export function PipelineDetailPanel({
     (selectorNative !== snap.selectorNative || selectorUnique !== snap.selectorUnique);
   const pageTankDirty =
     snap != null &&
-    (pageTankSchema !== snap.pageTankSchema || pageTankActionField !== snap.pageTankActionField);
+    (pageTankSchema !== snap.pageTankSchema ||
+      pageTankActionField !== snap.pageTankActionField ||
+      pageTankJsonSchema !== snap.pageTankJsonSchema ||
+      pageTankJsonSchemaRef !== snap.pageTankJsonSchemaRef ||
+      pageTankJsonSchemaEnabled !== snap.pageTankJsonSchemaEnabled);
   const webhookDirty =
     snap != null &&
     (webhookPreUrl !== snap.webhookPreUrl || webhookPostUrl !== snap.webhookPostUrl);
@@ -4456,6 +4620,9 @@ export function PipelineDetailPanel({
       setSelectorUnique(savedSnap.selectorUnique);
       setPageTankSchema(savedSnap.pageTankSchema);
       setPageTankActionField(savedSnap.pageTankActionField);
+      setPageTankJsonSchema(savedSnap.pageTankJsonSchema);
+      setPageTankJsonSchemaRef(savedSnap.pageTankJsonSchemaRef);
+      setPageTankJsonSchemaEnabled(savedSnap.pageTankJsonSchemaEnabled);
       setWebhookPreUrl(savedSnap.webhookPreUrl);
       setWebhookPostUrl(savedSnap.webhookPostUrl);
       const restoredHooks = cloneHooksDraft({
@@ -5594,6 +5761,59 @@ export function PipelineDetailPanel({
                   style={textInput}
                   autoComplete="off"
                 />
+              </div>
+              <p
+                style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+                data-testid="developer-pipe-page-tank-json-schema-hint"
+              >
+                {DEV_MSG.PIPE_PAGE_TANK_JSON_SCHEMA_HINT}
+              </p>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-page-tank-json-schema" style={fieldLabel}>
+                  {DEV_MSG.PIPE_PAGE_TANK_JSON_SCHEMA}
+                </label>
+                <textarea
+                  id="developer-pipe-page-tank-json-schema"
+                  data-testid="developer-pipe-page-tank-json-schema"
+                  value={pageTankJsonSchema}
+                  onChange={(e) => setPageTankJsonSchema(e.target.value)}
+                  disabled={fieldsLocked || pageTankBusy}
+                  style={{ ...textInput, width: "100%", minHeight: "96px" }}
+                  placeholder={DEV_MSG.PIPE_PAGE_TANK_JSON_SCHEMA_PLACEHOLDER}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label htmlFor="developer-pipe-page-tank-json-schema-ref" style={fieldLabel}>
+                  {DEV_MSG.PIPE_PAGE_TANK_JSON_SCHEMA_REF}
+                </label>
+                <input
+                  id="developer-pipe-page-tank-json-schema-ref"
+                  data-testid="developer-pipe-page-tank-json-schema-ref"
+                  value={pageTankJsonSchemaRef}
+                  onChange={(e) => setPageTankJsonSchemaRef(e.target.value)}
+                  disabled={fieldsLocked || pageTankBusy}
+                  style={textInput}
+                  placeholder={DEV_MSG.PIPE_PAGE_TANK_JSON_SCHEMA_REF_PLACEHOLDER}
+                  autoComplete="off"
+                />
+              </div>
+              <div style={{ marginBottom: "12px" }}>
+                <label
+                  htmlFor="developer-pipe-page-tank-json-schema-enabled"
+                  style={{ display: "flex", alignItems: "center", gap: "8px" }}
+                >
+                  <input
+                    id="developer-pipe-page-tank-json-schema-enabled"
+                    data-testid="developer-pipe-page-tank-json-schema-enabled"
+                    type="checkbox"
+                    checked={pageTankJsonSchemaEnabled}
+                    onChange={(e) => setPageTankJsonSchemaEnabled(e.target.checked)}
+                    disabled={fieldsLocked || pageTankBusy}
+                  />
+                  {DEV_MSG.PIPE_PAGE_TANK_JSON_SCHEMA_ENABLED}
+                </label>
               </div>
               <button
                 type="button"

@@ -17,7 +17,9 @@
 
 package com.percussion.rest.pipelines;
 
+import com.percussion.services.pipeline.PSPipelineNestedJson;
 import com.percussion.services.pipeline.model.MappingEntryIr;
+import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
@@ -26,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Builds an OpenAPI 3 document from a pipeline IR (native or classic import). Does not publish to
@@ -115,6 +118,20 @@ public final class PipelineOpenApiGenerator {
     Map<String, Object> schemas = new LinkedHashMap<>();
     schemas.put("PipelineExecuteRequest", executeRequestSchema());
     schemas.put("PipelineExecuteResult", executeResultSchema());
+    // #8405 (PDT-02/03, MAP-02/03): per-resource row components carry the nested document
+    // shape derived from mapper document fields (a/b/c and $.a.b.c nest; flat and classic
+    // @ fields stay leaf properties) plus the opt-in JSON Schema contract when configured.
+    if (resources != null) {
+      for (PipelineResourceIr resource : resources) {
+        if (resource == null || !isSafePathSegment(resource.getName())) {
+          continue;
+        }
+        Map<String, Object> rowSchema = resourceRowSchema(resource);
+        if (rowSchema != null) {
+          schemas.put(rowComponentName(appName, resource.getName()), rowSchema);
+        }
+      }
+    }
     components.put("schemas", schemas);
     spec.put("components", components);
 
@@ -256,6 +273,136 @@ public final class PipelineOpenApiGenerator {
         mapOf("type", "array", "items", mapOf("type", "object", "additionalProperties", true)));
     schema.put("properties", props);
     return schema;
+  }
+
+  /** Component name for a resource row schema: {@code <app>_<resource>_Row} (path-safe). */
+  static String rowComponentName(String appName, String resourceName) {
+    return sanitizeComponentPart(appName) + "_" + sanitizeComponentPart(resourceName) + "_Row";
+  }
+
+  private static String sanitizeComponentPart(String value) {
+    String raw = value != null ? value.trim() : "";
+    StringBuilder b = new StringBuilder();
+    for (int i = 0; i < raw.length(); i++) {
+      char c = raw.charAt(i);
+      boolean word =
+          (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+      b.append(word ? c : '_');
+    }
+    return b.length() == 0 ? "pipeline" : b.toString();
+  }
+
+  /**
+   * Per-resource row schema (#8405): nested {@code properties} tree built from mapper document
+   * fields, enriched with the page tank JSON Schema contract extensions when configured.
+   *
+   * @return the schema map, or {@code null} when the resource has neither mappings nor a contract
+   */
+  static Map<String, Object> resourceRowSchema(PipelineResourceIr resource) {
+    List<String> fields = documentFields(resource);
+    PageTankStageIr pageTank =
+        resource.getStages() != null ? resource.getStages().getPageTank() : null;
+    boolean hasContract =
+        pageTank != null
+            && (pageTank.isJsonSchemaEnabled()
+                || (pageTank.getJsonSchema() != null && !pageTank.getJsonSchema().isBlank())
+                || (pageTank.getJsonSchemaRef() != null && !pageTank.getJsonSchemaRef().isBlank()));
+    if (fields.isEmpty() && !hasContract) {
+      return null;
+    }
+    Map<String, Object> schema = new LinkedHashMap<>();
+    schema.put("type", "object");
+    schema.put(
+        "description",
+        "Document row for resource "
+            + (resource.getName() != null ? resource.getName().trim() : "")
+            + " (nested document fields nest; flat/classic fields stay top-level).");
+    Map<String, Object> properties = new LinkedHashMap<>();
+    for (String field : fields) {
+      addDocumentFieldProperty(properties, field);
+    }
+    schema.put("properties", properties);
+    if (hasContract && pageTank != null) {
+      schema.put("x-percussion-json-schema-enabled", pageTank.isJsonSchemaEnabled());
+      if (pageTank.getJsonSchemaRef() != null && !pageTank.getJsonSchemaRef().isBlank()) {
+        schema.put("x-percussion-json-schema-ref", pageTank.getJsonSchemaRef().trim());
+      }
+      if (pageTank.getJsonSchema() != null && !pageTank.getJsonSchema().isBlank()) {
+        schema.put(
+            "x-percussion-json-schema", parseSchemaExtension(pageTank.getJsonSchema().trim()));
+      }
+    }
+    return schema;
+  }
+
+  /** Add one mapper document field to a properties tree, nesting when the field is a JSON path. */
+  private static void addDocumentFieldProperty(Map<String, Object> properties, String field) {
+    List<String> path =
+        PSPipelineNestedJson.isNestedJsonPath(field)
+            ? PSPipelineNestedJson.parsePath(field)
+            : List.of(leafPropertyName(field));
+    if (path.isEmpty() || path.get(0) == null) {
+      return;
+    }
+    Map<String, Object> built = schemaForSegments(path, 0);
+    if ("object".equals(built.get("type")) && built.get("properties") instanceof Map<?, ?> builtProps) {
+      @SuppressWarnings("unchecked")
+      Map<String, Object> typedProps = (Map<String, Object>) builtProps;
+      mergeSchema(properties, typedProps);
+    } else {
+      properties.putIfAbsent(path.get(0), built);
+    }
+  }
+
+  /**
+   * Schema for the value at {@code path[index..]}: numeric segments become array {@code items},
+   * named segments become object {@code properties}; the leaf is unconstrained ({@code {}}).
+   */
+  private static Map<String, Object> schemaForSegments(List<String> path, int index) {
+    if (index >= path.size()) {
+      return new LinkedHashMap<>();
+    }
+    String segment = path.get(index);
+    Map<String, Object> schema = new LinkedHashMap<>();
+    if (segment != null && !segment.isEmpty() && segment.chars().allMatch(Character::isDigit)) {
+      schema.put("type", "array");
+      schema.put("items", schemaForSegments(path, index + 1));
+      return schema;
+    }
+    schema.put("type", "object");
+    Map<String, Object> props = new LinkedHashMap<>();
+    props.put(segment, schemaForSegments(path, index + 1));
+    schema.put("properties", props);
+    return schema;
+  }
+
+  /** Deep-merge {@code source} into {@code target} (existing keys win except nested maps merge). */
+  @SuppressWarnings("unchecked")
+  private static void mergeSchema(Map<String, Object> target, Map<String, Object> source) {
+    for (Map.Entry<String, Object> e : source.entrySet()) {
+      Object existing = target.get(e.getKey());
+      Object incoming = e.getValue();
+      if (existing instanceof Map<?, ?> existingMap && incoming instanceof Map<?, ?> incomingMap) {
+        mergeSchema((Map<String, Object>) existingMap, (Map<String, Object>) incomingMap);
+      } else {
+        target.putIfAbsent(e.getKey(), incoming);
+      }
+    }
+  }
+
+  /** Leaf property name for a flat/classic field ({@code link/@url} → {@code url}). */
+  private static String leafPropertyName(String field) {
+    String leaf = PSPipelineNestedJson.leafSegment(field);
+    return leaf != null ? leaf : field.trim();
+  }
+
+  /** Parse an inline JSON Schema for the {@code x-percussion-json-schema} extension (raw on failure). */
+  private static Object parseSchemaExtension(String schemaText) {
+    try {
+      return new ObjectMapper().readValue(schemaText, Object.class);
+    } catch (Exception e) {
+      return schemaText;
+    }
   }
 
   private static Map<String, Object> response(String description, String ref) {

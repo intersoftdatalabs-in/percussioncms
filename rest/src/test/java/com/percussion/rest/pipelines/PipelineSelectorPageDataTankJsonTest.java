@@ -71,6 +71,29 @@ class PipelineSelectorPageDataTankJsonTest {
   }
 
   @Test
+  void pageTankJsonSchemaContractRoundTrips() {
+    String json =
+        "{\"PipelinePageDataTank\":{\"jsonSchema\":\"{\\\"type\\\":\\\"object\\\"}\","
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8405) — JSON wire
+            // fixture store-relative schema ref value, not an OS path join; runtime resolves
+            // it via java.nio.file.Path under the IR store base.
+            + "\"jsonSchemaRef\":\"schemas/item.json\",\"jsonSchemaEnabled\":true}}";
+    PipelinePageDataTank body = mapper.readValue(json, PipelinePageDataTank.class);
+    assertEquals("{\"type\":\"object\"}", body.getJsonSchema());
+    assertEquals("schemas/item.json", body.getJsonSchemaRef());
+    assertEquals(Boolean.TRUE, body.getJsonSchemaEnabled());
+
+    PipelinePageDataTank out = new PipelinePageDataTank();
+    out.setJsonSchema("{\"type\":\"object\"}");
+    out.setJsonSchemaRef("schemas/item.json");
+    out.setJsonSchemaEnabled(Boolean.TRUE);
+    String serialized = mapper.writeValueAsString(out);
+    assertTrue(serialized.contains("\"jsonSchema\""), serialized);
+    assertTrue(serialized.contains("\"jsonSchemaRef\""), serialized);
+    assertTrue(serialized.contains("\"jsonSchemaEnabled\":true"), serialized);
+  }
+
+  @Test
   void pageTankSerializesUnderPageDataTankRoot() {
     PipelinePageDataTank out = new PipelinePageDataTank();
     out.setSchemaSource("file:///opt/perc/schema/content.dtd");

@@ -619,6 +619,12 @@ export interface PipelineIrStagePresence {
 export interface PipelineIrPageTank extends PipelineIrStagePresence {
   schemaSource?: string;
   actionTypeXmlField?: string;
+  /** Inline JSON Schema contract text (#8405); inert unless jsonSchemaEnabled. */
+  jsonSchema?: string;
+  /** App-file JSON Schema reference (pipeline-store relative) (#8405). */
+  jsonSchemaRef?: string;
+  /** Opt-in request/response JSON Schema validation (#8405). */
+  jsonSchemaEnabled?: boolean;
 }
 
 export interface PipelineIrBackendTank extends PipelineIrStagePresence {
@@ -767,6 +773,12 @@ export interface PipelinePageDataTank {
   schemaSource?: string | null;
   /** XML field carrying the per-object action type (max 255 chars); null preserves, blank clears. */
   actionTypeXmlField?: string | null;
+  /** Inline JSON Schema contract (max 65536 chars); null preserves, blank clears. */
+  jsonSchema?: string | null;
+  /** Store-relative JSON Schema file reference (max 255 chars); null preserves, blank clears. */
+  jsonSchemaRef?: string | null;
+  /** Opt-in contract validation; null preserves the stored flag. */
+  jsonSchemaEnabled?: boolean | null;
 }
 
 /** Body/result for PUT /services/pipelines/{app}/resources/{resource}/binaryResource. */

@@ -19,12 +19,23 @@ package com.percussion.services.pipeline.model;
 
 import java.util.Objects;
 
-/** Page / document tank stage (classic {@code PSPageDataTank}). */
+/**
+ * Page / document tank stage (classic {@code PSPageDataTank}).
+ *
+ * <p>Issue #8405 (PDT-03/MAP-03) adds the optional JSON Schema contract: {@code jsonSchema} holds
+ * inline schema JSON, {@code jsonSchemaRef} names an app-file-referenced schema (relative to the
+ * pipeline IR store), and {@code jsonSchemaEnabled} opts request/response rows into validation by
+ * {@code PSPipelineJsonSchemaValidator}. All three are inert while {@code jsonSchemaEnabled} is
+ * {@code false}, preserving pre-#8405 documents.
+ */
 public class PageTankStageIr {
 
   private boolean present;
   private String schemaSource;
   private String actionTypeXmlField;
+  private String jsonSchema;
+  private String jsonSchemaRef;
+  private boolean jsonSchemaEnabled;
 
   public boolean isPresent() {
     return present;
@@ -50,6 +61,33 @@ public class PageTankStageIr {
     this.actionTypeXmlField = actionTypeXmlField;
   }
 
+  /** Inline JSON Schema contract text; {@code null} when unset. */
+  public String getJsonSchema() {
+    return jsonSchema;
+  }
+
+  public void setJsonSchema(String jsonSchema) {
+    this.jsonSchema = jsonSchema;
+  }
+
+  /** App-file-referenced JSON Schema path (relative to the pipeline IR store); null when unset. */
+  public String getJsonSchemaRef() {
+    return jsonSchemaRef;
+  }
+
+  public void setJsonSchemaRef(String jsonSchemaRef) {
+    this.jsonSchemaRef = jsonSchemaRef;
+  }
+
+  /** True when request/response JSON Schema validation is opted in for this resource. */
+  public boolean isJsonSchemaEnabled() {
+    return jsonSchemaEnabled;
+  }
+
+  public void setJsonSchemaEnabled(boolean jsonSchemaEnabled) {
+    this.jsonSchemaEnabled = jsonSchemaEnabled;
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -60,11 +98,15 @@ public class PageTankStageIr {
     }
     return present == that.present
         && Objects.equals(schemaSource, that.schemaSource)
-        && Objects.equals(actionTypeXmlField, that.actionTypeXmlField);
+        && Objects.equals(actionTypeXmlField, that.actionTypeXmlField)
+        && Objects.equals(jsonSchema, that.jsonSchema)
+        && Objects.equals(jsonSchemaRef, that.jsonSchemaRef)
+        && jsonSchemaEnabled == that.jsonSchemaEnabled;
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(present, schemaSource, actionTypeXmlField);
+    return Objects.hash(
+        present, schemaSource, actionTypeXmlField, jsonSchema, jsonSchemaRef, jsonSchemaEnabled);
   }
 }

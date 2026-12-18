@@ -2492,6 +2492,86 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putPageTank_persistsJsonSchemaContractAndRejectsInvalidOnes() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelinePageDataTank body = new PipelinePageDataTank();
+      body.setJsonSchema("{\"type\":\"object\",\"required\":[\"address\"]}");
+      body.setJsonSchemaRef("schemas/item.json");
+      body.setJsonSchemaEnabled(Boolean.TRUE);
+      PipelinePageDataTank saved =
+          adaptor.putPageTank(URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+      assertEquals("{\"type\":\"object\",\"required\":[\"address\"]}", saved.getJsonSchema());
+      assertEquals("schemas/item.json", saved.getJsonSchemaRef());
+      assertEquals(Boolean.TRUE, saved.getJsonSchemaEnabled());
+      PageTankStageIr stage = nativeDoc.findResource("items").getStages().getPageTank();
+      assertTrue(stage.isJsonSchemaEnabled());
+      assertEquals("schemas/item.json", stage.getJsonSchemaRef());
+
+      // Null preserves the stored flag/schema; blank clears the ref.
+      PipelinePageDataTank partial = new PipelinePageDataTank();
+      partial.setJsonSchemaRef(" ");
+      PipelinePageDataTank savedPartial =
+          adaptor.putPageTank(URI.create("http://localhost/"), "sys_cmpDocuments", "items", partial);
+      assertEquals(Boolean.TRUE, savedPartial.getJsonSchemaEnabled());
+      assertNull(savedPartial.getJsonSchemaRef());
+      assertEquals(
+          "{\"type\":\"object\",\"required\":[\"address\"]}", savedPartial.getJsonSchema());
+
+      // Malformed schema JSON and external $ref targets fail closed at save time.
+      PipelinePageDataTank malformed = new PipelinePageDataTank();
+      malformed.setJsonSchema("{not json");
+      WebApplicationException schemaEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putPageTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", malformed));
+      assertEquals(400, schemaEx.getResponse().getStatus());
+
+      PipelinePageDataTank externalRef = new PipelinePageDataTank();
+      externalRef.setJsonSchema("{\"$ref\":\"https://example.invalid/schema.json\"}");
+      WebApplicationException refEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putPageTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", externalRef));
+      assertEquals(400, refEx.getResponse().getStatus());
+
+      PipelinePageDataTank traversal = new PipelinePageDataTank();
+      traversal.setJsonSchemaRef("../escape.json");
+      WebApplicationException traversalEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putPageTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", traversal));
+      assertEquals(400, traversalEx.getResponse().getStatus());
+      assertTrue(traversalEx.getMessage().contains("jsonSchemaRef"), traversalEx.getMessage());
+
+      // Drive-relative Windows spelling (C:rel) is refused at save time too (#8405 agy N1).
+      PipelinePageDataTank driveRelative = new PipelinePageDataTank();
+      driveRelative.setJsonSchemaRef("C:schemas/item.json");
+      WebApplicationException driveEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putPageTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "items", driveRelative));
+      assertEquals(400, driveEx.getResponse().getStatus());
+    }
+  }
+
+  @Test
   void putPageTank_rejectsInvalidSchemaAndLongActionField() {
     PipelinesAdaptor adaptor = selectorAdaptor(null, mock(IPSPipelineIrService.class));
 
