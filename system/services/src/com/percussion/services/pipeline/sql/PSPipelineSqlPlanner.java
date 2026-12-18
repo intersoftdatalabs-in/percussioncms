@@ -72,6 +72,44 @@ public final class PSPipelineSqlPlanner {
 
   private static final Set<String> UNARY_OPS = Set.of("IS NULL", "IS NOT NULL");
 
+  /** Classic / canonical join-type spellings (upper-case) mapped to canonical TYPE_* values. */
+  private static final Map<String, String> JOIN_TYPE_ALIASES =
+      Map.ofEntries(
+          Map.entry("INNER", BackendJoinIr.TYPE_INNER),
+          Map.entry("INNERJOIN", BackendJoinIr.TYPE_INNER),
+          Map.entry("LEFT", BackendJoinIr.TYPE_LEFT),
+          Map.entry("LEFTOUTER", BackendJoinIr.TYPE_LEFT),
+          Map.entry("LEFT_OUTER", BackendJoinIr.TYPE_LEFT),
+          Map.entry("LEFT OUTER", BackendJoinIr.TYPE_LEFT),
+          Map.entry("RIGHT", BackendJoinIr.TYPE_RIGHT),
+          Map.entry("RIGHTOUTER", BackendJoinIr.TYPE_RIGHT),
+          Map.entry("RIGHT_OUTER", BackendJoinIr.TYPE_RIGHT),
+          Map.entry("RIGHT OUTER", BackendJoinIr.TYPE_RIGHT),
+          Map.entry("FULL", BackendJoinIr.TYPE_FULL),
+          Map.entry("FULLOUTER", BackendJoinIr.TYPE_FULL),
+          Map.entry("FULL_OUTER", BackendJoinIr.TYPE_FULL),
+          Map.entry("FULL OUTER", BackendJoinIr.TYPE_FULL));
+
+  /**
+   * Mutation/DDL keywords rejected in native SELECT outside string literals. INTO is included
+   * because SELECT ... INTO creates a table (T-SQL/Postgres) or writes a server file (MySQL
+   * OUTFILE/DUMPFILE) even though the statement starts with SELECT, which breaks the read-only
+   * single-SELECT contract.
+   */
+  private static final List<String> UNSAFE_NATIVE_KEYWORDS =
+      List.of(
+          "INSERT",
+          "UPDATE",
+          "DELETE",
+          "DROP",
+          "ALTER",
+          "TRUNCATE",
+          "MERGE",
+          "EXEC",
+          "EXECUTE",
+          "CALL",
+          "INTO");
+
   /**
    * Rejection message when join inventory is present without executable join edges (legacy IR) or
    * multi-table tank has no graph. Keep stable for tests and API clients.
@@ -136,16 +174,7 @@ public final class PSPipelineSqlPlanner {
       PipelineResourceIr resource, PipelineExecuteRequest request) throws PSPipelineIrException {
     Objects.requireNonNull(resource, "resource");
     Objects.requireNonNull(request, "request");
-    if (!PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
-      throw new PSPipelineIrException(
-          "Resource kind is not UPDATE: " + resource.getKind() + " (" + resource.getName() + ")");
-    }
-    UpdaterStageIr updater =
-        resource.getStages() != null ? resource.getStages().getUpdater() : null;
-    if (updater == null || !updater.isPresent()) {
-      throw new PSPipelineIrException(
-          "UPDATE resource has no updater stage: " + resource.getName());
-    }
+    UpdaterStageIr updater = requirePresentUpdater(resource);
     boolean ins = updater.isAllowInsert();
     boolean upd = updater.isAllowUpdate();
     boolean del = updater.isAllowDelete();
@@ -156,44 +185,56 @@ public final class PSPipelineSqlPlanner {
 
     String op = request.getOperation();
     if (op != null && !op.isBlank()) {
-      String normalized = op.trim().toLowerCase(Locale.ROOT);
-      switch (normalized) {
-        case PipelineExecuteRequest.OP_INSERT:
-          if (!ins) {
-            throw new PSPipelineIrException(
-                "UPDATE resource does not allow insert (updater.allowInsert=false): "
-                    + resource.getName());
-          }
-          return PipelineExecuteRequest.OP_INSERT;
-        case PipelineExecuteRequest.OP_UPDATE:
-          if (!upd) {
-            throw new PSPipelineIrException(
-                "UPDATE resource does not allow update (updater.allowUpdate=false): "
-                    + resource.getName());
-          }
-          return PipelineExecuteRequest.OP_UPDATE;
-        case PipelineExecuteRequest.OP_DELETE:
-          if (!del) {
-            throw new PSPipelineIrException(
-                "UPDATE resource does not allow delete (updater.allowDelete=false): "
-                    + resource.getName());
-          }
-          return PipelineExecuteRequest.OP_DELETE;
-        default:
-          throw new PSPipelineIrException(
-              "Unknown mutation operation '"
-                  + op
-                  + "' (expected insert, update, or delete): "
-                  + resource.getName());
-      }
+      return resolveRequestedOperation(op, ins, upd, del, resource.getName());
     }
+    return resolveSoleAllowedOperation(ins, upd, del, resource.getName());
+  }
 
+  /** Resolve an explicit request operation against the updater allow-flags (exact messages). */
+  private static String resolveRequestedOperation(
+      String op, boolean ins, boolean upd, boolean del, String resourceName)
+      throws PSPipelineIrException {
+    String normalized = op.trim().toLowerCase(Locale.ROOT);
+    switch (normalized) {
+      case PipelineExecuteRequest.OP_INSERT:
+        if (!ins) {
+          throw new PSPipelineIrException(
+              "UPDATE resource does not allow insert (updater.allowInsert=false): "
+                  + resourceName);
+        }
+        return PipelineExecuteRequest.OP_INSERT;
+      case PipelineExecuteRequest.OP_UPDATE:
+        if (!upd) {
+          throw new PSPipelineIrException(
+              "UPDATE resource does not allow update (updater.allowUpdate=false): "
+                  + resourceName);
+        }
+        return PipelineExecuteRequest.OP_UPDATE;
+      case PipelineExecuteRequest.OP_DELETE:
+        if (!del) {
+          throw new PSPipelineIrException(
+              "UPDATE resource does not allow delete (updater.allowDelete=false): "
+                  + resourceName);
+        }
+        return PipelineExecuteRequest.OP_DELETE;
+      default:
+        throw new PSPipelineIrException(
+            "Unknown mutation operation '"
+                + op
+                + "' (expected insert, update, or delete): "
+                + resourceName);
+    }
+  }
+
+  /** Resolve the operation when the request omits it: exactly one allow-flag must be set. */
+  private static String resolveSoleAllowedOperation(
+      boolean ins, boolean upd, boolean del, String resourceName) throws PSPipelineIrException {
     int allowed = (ins ? 1 : 0) + (upd ? 1 : 0) + (del ? 1 : 0);
     if (allowed > 1) {
       throw new PSPipelineIrException(
           "UPDATE resource allows multiple mutations; request.operation is required"
               + " (insert/update/delete): "
-              + resource.getName());
+              + resourceName);
     }
     if (ins) {
       return PipelineExecuteRequest.OP_INSERT;
@@ -212,6 +253,21 @@ public final class PSPipelineSqlPlanner {
       PipelineResourceIr resource, PipelineExecuteRequest request) throws PSPipelineIrException {
     Objects.requireNonNull(resource, "resource");
     Objects.requireNonNull(request, "request");
+    requireInsertUpdater(resource);
+
+    MutationInputs inputs = requireMutationInputs(resource, "insert");
+    List<Map<String, Object>> rows = mutationRows(request, "Insert");
+
+    List<PSPipelineSqlPlan> plans = new ArrayList<>();
+    for (Map<String, Object> row : rows) {
+      plans.add(buildInsertPlan(inputs.table(), inputs.mappings(), row));
+    }
+    return plans;
+  }
+
+  /** INSERT guard: UPDATE kind plus a present updater that allows insert (exact messages). */
+  private static void requireInsertUpdater(PipelineResourceIr resource)
+      throws PSPipelineIrException {
     if (!PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())) {
       throw new PSPipelineIrException(
           "Resource kind is not UPDATE: " + resource.getKind() + " (" + resource.getName() + ")");
@@ -223,50 +279,51 @@ public final class PSPipelineSqlPlanner {
           "UPDATE resource does not allow insert (updater.allowInsert=false): "
               + resource.getName());
     }
+  }
 
-    String table = requireSingleTable(resource);
-    List<ColumnMapping> mappings = columnMappings(resource);
-    if (mappings.isEmpty()) {
-      throw new PSPipelineIrException(
-          "UPDATE resource has no COLUMN mappings for insert: " + resource.getName());
+  /** Build one INSERT plan: mapped columns present (non-null) on the row, in mapping order. */
+  private static PSPipelineSqlPlan buildInsertPlan(
+      String table, List<ColumnMapping> mappings, Map<String, Object> row)
+      throws PSPipelineIrException {
+    List<String> cols = new ArrayList<>();
+    List<Object> values = new ArrayList<>();
+    for (ColumnMapping m : mappings) {
+      Object v = findValue(row, m);
+      if (v != null) {
+        cols.add(m.column);
+        values.add(v);
+      }
     }
-
-    List<Map<String, Object>> rows = mutationRows(request, "Insert");
-
-    List<PSPipelineSqlPlan> plans = new ArrayList<>();
-    for (Map<String, Object> row : rows) {
-      List<String> cols = new ArrayList<>();
-      List<Object> values = new ArrayList<>();
-      for (ColumnMapping m : mappings) {
-        Object v = findValue(row, m);
-        if (v != null) {
-          cols.add(m.column);
-          values.add(v);
-        }
-      }
-      if (cols.isEmpty()) {
-        throw new PSPipelineIrException("Insert row has no values matching mapped columns");
-      }
-      StringBuilder sql = new StringBuilder("INSERT INTO ").append(quoteIdent(table)).append(" (");
-      for (int i = 0; i < cols.size(); i++) {
-        if (i > 0) {
-          sql.append(", ");
-        }
-        sql.append(quoteIdent(cols.get(i)));
-      }
-      sql.append(") VALUES (");
-      for (int i = 0; i < cols.size(); i++) {
-        if (i > 0) {
-          sql.append(", ");
-        }
-        sql.append('?');
-      }
-      sql.append(')');
-      plans.add(
-          new PSPipelineSqlPlan(
-              PSPipelineSqlPlan.Kind.UPDATE, sql.toString(), values, "insert:" + table));
+    if (cols.isEmpty()) {
+      throw new PSPipelineIrException("Insert row has no values matching mapped columns");
     }
-    return plans;
+    StringBuilder sql = new StringBuilder("INSERT INTO ").append(quoteIdent(table)).append(" (");
+    appendQuotedColumnList(sql, cols);
+    sql.append(") VALUES (");
+    appendBindPlaceholders(sql, cols.size());
+    sql.append(')');
+    return new PSPipelineSqlPlan(
+        PSPipelineSqlPlan.Kind.UPDATE, sql.toString(), values, "insert:" + table);
+  }
+
+  /** Append quoted column names joined by {@code ", "}. */
+  private static void appendQuotedColumnList(StringBuilder sql, List<String> cols) {
+    for (int i = 0; i < cols.size(); i++) {
+      if (i > 0) {
+        sql.append(", ");
+      }
+      sql.append(quoteIdent(cols.get(i)));
+    }
+  }
+
+  /** Append {@code count} JDBC bind placeholders joined by {@code ", "}. */
+  private static void appendBindPlaceholders(StringBuilder sql, int count) {
+    for (int i = 0; i < count; i++) {
+      if (i > 0) {
+        sql.append(", ");
+      }
+      sql.append('?');
+    }
   }
 
   /**
@@ -860,24 +917,21 @@ public final class PSPipelineSqlPlanner {
     }
     // Reject obvious mutation/DDL keywords as whole words outside string literals
     // (e.g. WHERE name = 'EXEC sp' must not false-positive on EXEC inside quotes).
-    // INTO is included because SELECT ... INTO creates a table (T-SQL/Postgres) or
-    // writes a server file (MySQL OUTFILE/DUMPFILE) even though the statement starts
-    // with SELECT, which breaks the read-only single-SELECT contract.
     String upperOutsideLiterals = stripSqlStringLiterals(trimmed).toUpperCase(Locale.ROOT);
-    if (containsWord(upperOutsideLiterals, "INSERT")
-        || containsWord(upperOutsideLiterals, "UPDATE")
-        || containsWord(upperOutsideLiterals, "DELETE")
-        || containsWord(upperOutsideLiterals, "DROP")
-        || containsWord(upperOutsideLiterals, "ALTER")
-        || containsWord(upperOutsideLiterals, "TRUNCATE")
-        || containsWord(upperOutsideLiterals, "MERGE")
-        || containsWord(upperOutsideLiterals, "EXEC")
-        || containsWord(upperOutsideLiterals, "EXECUTE")
-        || containsWord(upperOutsideLiterals, "CALL")
-        || containsWord(upperOutsideLiterals, "INTO")) {
+    if (containsUnsafeNativeKeyword(upperOutsideLiterals)) {
       throw new PSPipelineIrException("Native SQL escape hatch rejected unsafe keyword in statement");
     }
     return trimmed;
+  }
+
+  /** True when any unsafe native keyword appears as a whole word outside string literals. */
+  private static boolean containsUnsafeNativeKeyword(String upperOutsideLiterals) {
+    for (String word : UNSAFE_NATIVE_KEYWORDS) {
+      if (containsWord(upperOutsideLiterals, word)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static PSPipelineSqlPlan planNativeSelect(String nativeSql, PipelineExecuteRequest request)
@@ -1059,6 +1113,34 @@ public final class PSPipelineSqlPlanner {
       List<BackendJoinIr> joins,
       String resourceName)
       throws PSPipelineIrException {
+    Map<String, BackendTableRefIr> byAlias = indexBackendTablesByAlias(tables, resourceName);
+    List<ResolvedJoin> resolved = resolveJoinEdges(joins, byAlias, resourceName);
+
+    // Root = first table in tank order.
+    BackendTableRefIr root = byAlias.values().iterator().next();
+    String rootAlias = tableAlias(root);
+    sql.append(" FROM ");
+    appendTableRef(sql, root);
+
+    Set<String> included = new LinkedHashSet<>();
+    included.add(rootAlias.toUpperCase(Locale.ROOT));
+
+    List<ResolvedJoin> remaining = new ArrayList<>(resolved);
+    List<ResolvedJoin> deferred = new ArrayList<>();
+    attachRemainingJoins(sql, byAlias, rootAlias, resourceName, included, remaining, deferred);
+
+    if (included.size() != byAlias.size()) {
+      throw new PSPipelineIrException(
+          "Join graph does not include all backend tables on resource: " + resourceName);
+    }
+
+    // Cycle edges (both tables already in FROM): fold into WHERE as equality pairs.
+    return deferredJoinPairs(deferred);
+  }
+
+  /** Index backend tables by upper-case alias, rejecting duplicates (exact messages). */
+  private static Map<String, BackendTableRefIr> indexBackendTablesByAlias(
+      List<BackendTableRefIr> tables, String resourceName) throws PSPipelineIrException {
     Map<String, BackendTableRefIr> byAlias = new LinkedHashMap<>();
     for (BackendTableRefIr t : tables) {
       if (t == null) {
@@ -1076,7 +1158,13 @@ public final class PSPipelineSqlPlanner {
       throw new PSPipelineIrException(
           "Pipeline SQL planner requires at least one backend table. Resource: " + resourceName);
     }
+    return byAlias;
+  }
 
+  /** Resolve every non-null join edge, rejecting translator edges (exact messages). */
+  private static List<ResolvedJoin> resolveJoinEdges(
+      List<BackendJoinIr> joins, Map<String, BackendTableRefIr> byAlias, String resourceName)
+      throws PSPipelineIrException {
     List<ResolvedJoin> resolved = new ArrayList<>();
     for (BackendJoinIr edge : joins) {
       if (edge == null) {
@@ -1092,47 +1180,21 @@ public final class PSPipelineSqlPlanner {
       throw new PSPipelineIrException(
           JOIN_PRODUCT_LIMIT_MESSAGE + " Resource: " + resourceName);
     }
+    return resolved;
+  }
 
-    // Root = first table in tank order.
-    BackendTableRefIr root = byAlias.values().iterator().next();
-    String rootAlias = tableAlias(root);
-    sql.append(" FROM ");
-    appendTableRef(sql, root);
-
-    Set<String> included = new LinkedHashSet<>();
-    included.add(rootAlias.toUpperCase(Locale.ROOT));
-
-    List<ResolvedJoin> remaining = new ArrayList<>(resolved);
-    List<ResolvedJoin> deferred = new ArrayList<>();
-
+  /** Attach edges pass by pass until none remain; fail when a pass makes no progress. */
+  private static void attachRemainingJoins(
+      StringBuilder sql,
+      Map<String, BackendTableRefIr> byAlias,
+      String rootAlias,
+      String resourceName,
+      Set<String> included,
+      List<ResolvedJoin> remaining,
+      List<ResolvedJoin> deferred)
+      throws PSPipelineIrException {
     while (!remaining.isEmpty()) {
-      boolean progress = false;
-      Iterator<ResolvedJoin> it = remaining.iterator();
-      while (it.hasNext()) {
-        ResolvedJoin j = it.next();
-        boolean leftIn = included.contains(j.leftAlias.toUpperCase(Locale.ROOT));
-        boolean rightIn = included.contains(j.rightAlias.toUpperCase(Locale.ROOT));
-        if (leftIn && rightIn) {
-          deferred.add(j);
-          it.remove();
-          progress = true;
-        } else if (leftIn && !rightIn) {
-          appendAnsiJoin(sql, j.joinType, byAlias.get(j.rightAlias.toUpperCase(Locale.ROOT)), j);
-          included.add(j.rightAlias.toUpperCase(Locale.ROOT));
-          it.remove();
-          progress = true;
-        } else if (rightIn && !leftIn) {
-          // Introduce left table; flip outer-join direction to preserve semantics.
-          String flipped = flipJoinType(j.joinType);
-          ResolvedJoin flippedJoin =
-              new ResolvedJoin(
-                  flipped, j.rightAlias, j.rightColumn, j.leftAlias, j.leftColumn);
-          appendAnsiJoin(sql, flipped, byAlias.get(j.leftAlias.toUpperCase(Locale.ROOT)), flippedJoin);
-          included.add(j.leftAlias.toUpperCase(Locale.ROOT));
-          it.remove();
-          progress = true;
-        }
-      }
+      boolean progress = attachOneJoinPass(sql, byAlias, included, remaining, deferred);
       if (!progress) {
         throw new PSPipelineIrException(
             "Disconnected join graph: cannot attach remaining join edges from root table '"
@@ -1141,13 +1203,69 @@ public final class PSPipelineSqlPlanner {
                 + resourceName);
       }
     }
+  }
 
-    if (included.size() != byAlias.size()) {
-      throw new PSPipelineIrException(
-          "Join graph does not include all backend tables on resource: " + resourceName);
+  /**
+   * One pass over the remaining edges in order. Edges handled this pass are removed from {@code
+   * remaining}; tables introduced take effect immediately for later edges in the same pass.
+   */
+  private static boolean attachOneJoinPass(
+      StringBuilder sql,
+      Map<String, BackendTableRefIr> byAlias,
+      Set<String> included,
+      List<ResolvedJoin> remaining,
+      List<ResolvedJoin> deferred)
+      throws PSPipelineIrException {
+    boolean progress = false;
+    Iterator<ResolvedJoin> it = remaining.iterator();
+    while (it.hasNext()) {
+      ResolvedJoin j = it.next();
+      if (tryAttachJoinEdge(sql, j, byAlias, included, deferred)) {
+        it.remove();
+        progress = true;
+      }
     }
+    return progress;
+  }
 
-    // Cycle edges (both tables already in FROM): fold into WHERE as equality pairs.
+  /**
+   * Attach one edge when exactly one endpoint is new (ANSI JOIN), or defer it when both endpoints
+   * are already included (cycle edge). Returns false when neither endpoint is included yet.
+   */
+  private static boolean tryAttachJoinEdge(
+      StringBuilder sql,
+      ResolvedJoin j,
+      Map<String, BackendTableRefIr> byAlias,
+      Set<String> included,
+      List<ResolvedJoin> deferred)
+      throws PSPipelineIrException {
+    String leftKey = j.leftAlias.toUpperCase(Locale.ROOT);
+    String rightKey = j.rightAlias.toUpperCase(Locale.ROOT);
+    boolean leftIn = included.contains(leftKey);
+    boolean rightIn = included.contains(rightKey);
+    if (leftIn && rightIn) {
+      deferred.add(j);
+      return true;
+    }
+    if (leftIn) {
+      appendAnsiJoin(sql, j.joinType, byAlias.get(rightKey), j);
+      included.add(rightKey);
+      return true;
+    }
+    if (rightIn) {
+      // Introduce left table; flip outer-join direction to preserve semantics.
+      String flipped = flipJoinType(j.joinType);
+      ResolvedJoin flippedJoin =
+          new ResolvedJoin(flipped, j.rightAlias, j.rightColumn, j.leftAlias, j.leftColumn);
+      appendAnsiJoin(sql, flipped, byAlias.get(leftKey), flippedJoin);
+      included.add(leftKey);
+      return true;
+    }
+    return false;
+  }
+
+  /** Flatten deferred cycle edges into ordered left/right qualified-column pairs. */
+  private static List<QualifiedColumn> deferredJoinPairs(List<ResolvedJoin> deferred) {
     List<QualifiedColumn> deferredMarker = new ArrayList<>();
     for (ResolvedJoin d : deferred) {
       deferredMarker.add(new QualifiedColumn(d.leftAlias, d.leftColumn));
@@ -1211,27 +1329,12 @@ public final class PSPipelineSqlPlanner {
     if (raw == null || raw.isBlank()) {
       return BackendJoinIr.TYPE_INNER;
     }
-    String t = raw.trim().toUpperCase(Locale.ROOT);
-    // Accept classic-style names too.
-    if ("INNER".equals(t) || "INNERJOIN".equals(t)) {
-      return BackendJoinIr.TYPE_INNER;
+    // Accept classic-style names too (see JOIN_TYPE_ALIASES).
+    String canonical = JOIN_TYPE_ALIASES.get(raw.trim().toUpperCase(Locale.ROOT));
+    if (canonical == null) {
+      throw new PSPipelineIrException("Unsupported join type: " + raw);
     }
-    if ("LEFT".equals(t) || "LEFTOUTER".equals(t) || "LEFT_OUTER".equals(t) || "LEFT OUTER".equals(t)) {
-      return BackendJoinIr.TYPE_LEFT;
-    }
-    if ("RIGHT".equals(t)
-        || "RIGHTOUTER".equals(t)
-        || "RIGHT_OUTER".equals(t)
-        || "RIGHT OUTER".equals(t)) {
-      return BackendJoinIr.TYPE_RIGHT;
-    }
-    if ("FULL".equals(t)
-        || "FULLOUTER".equals(t)
-        || "FULL_OUTER".equals(t)
-        || "FULL OUTER".equals(t)) {
-      return BackendJoinIr.TYPE_FULL;
-    }
-    throw new PSPipelineIrException("Unsupported join type: " + raw);
+    return canonical;
   }
 
   private static String flipJoinType(String type) {
@@ -1905,16 +2008,12 @@ public final class PSPipelineSqlPlanner {
     for (int i = 0; i < sql.length(); i++) {
       char c = sql.charAt(i);
       if (c == '\'') {
-        if (inString) {
-          // doubled quote inside a literal is an escaped apostrophe
-          if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-            i++;
-            continue;
-          }
-          inString = false;
-        } else {
-          inString = true;
+        if (isEscapedApostrophe(sql, i, inString)) {
+          // doubled quote inside a literal is an escaped apostrophe: consume it, stay inside
+          i++;
+          continue;
         }
+        inString = !inString;
         continue;
       }
       if (!inString) {
@@ -1922,6 +2021,11 @@ public final class PSPipelineSqlPlanner {
       }
     }
     return out.toString();
+  }
+
+  /** True when position {@code i} is the first of a doubled quote inside a string literal. */
+  private static boolean isEscapedApostrophe(String sql, int i, boolean inString) {
+    return inString && i + 1 < sql.length() && sql.charAt(i + 1) == '\'';
   }
 
   private static String firstToken(String sql) {
