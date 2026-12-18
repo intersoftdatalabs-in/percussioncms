@@ -344,3 +344,136 @@ on resource switch) recorded as residuals. Full sanitized round-2 text:
 - **Runtime / Security / Contracts:** BIN-02 SQL BLOB query-param forwarding (`GET …/binary` -> `PipelinesAdaptor` -> `PSPipelineRuntimeService`), parameterized key binding, identifier validation (`PSPipelineBinaryPath.requireSafeSqlIdentifier` disallowing dotted column/param names), SQL-binding precedence over fixture path, bounded `Blob` stream reads (`maxBodyBytes + 1` with `blob.free()` in `finally`), and missing-key-param 400 mapping are all sound. BIN-03 `Content-Disposition` (`attachment`/`inline`, RFC 6266 + RFC 5987, no leaked fixture basename on SQL BLOB payloads) and APP-05 lifecycle (`updateApplicationMetadata` lock/conflict handling + IR sync, `promoteToNativeIr` no-clobber 409, `importNativeIr` create-only validation + rollback) match the documented contracts.
 - **Cross-Platform & Headers:** All new files carry `Copyright (c) 2026 Intersoft Data Labs, Inc.` + Apache 2.0 headers; file I/O and tests use portable `Path` APIs; the RFC 6266 wire-literal suppression in [PipelinesResource.java:2292-2294](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/rest/src/main/java/com/percussion/rest/pipelines/PipelinesResource.java#L2292-L2294) is justified and recorded in [issue-8406-erlang.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/docs/ai-generated/code-reviews/issue-8406-erlang.md).
 - **Change-Class Completeness:** Wire DTO (`PipelineApplicationUpdateRequest`), `IPipelinesAdaptor`, Spring test stub (`TestPipelinesAdaptor`), apibridge impl (`PipelinesAdaptor`), unit tests (`PSPipelineBinaryAdapterTest`, `PipelinesResourceTest`, `PipelinesAdaptorTest`), WebUI + Vitest tests, i18n (`DeveloperUi.tmx` + `PSDeveloperPipelineNativeIrKeysTmxTest`), Playwright spec (`developer-pipelines-native-ir-lifecycle.spec.js`), and `product-docs/8.2/admin/developer-pipelines.md` are all present and consistent. No agent rule files were modified.
+
+### C5 live-proof rounds + summary-refresh fix (lane A cell)
+
+Playwright runs 1-2 on the isolated H2 cell (`perc-matrix-cms-h2-lanea8406`,
+`qa-rebuild-chain --then-qa-up`, qa-health healthy) exposed a preexisting
+product bug blocking this slice's acceptance: after Enable, binary retrieve
+and Start kept answering "Application is disabled" for minutes, although
+object-store XML + native IR both said enabled=true and detail reported
+enabled+active. Root cause: `PSServerXmlObjectStore.saveApplication` only
+refreshed the cached `PSApplicationSummary` on rename/new; non-rename saves
+left `summary.enabled` stale for every gate reading
+`getApplicationSummaryObjects`. Fixed in `fc9d26a492` (+ behavioral test)
+with the agy round-3 guard nit in the following commit. Spec polling now
+also polls the gated binary endpoint itself until 200 (see spec comments);
+final UI retrieve assertions unchanged.
+
+Fresh gates on the fixed tip: mkd-code-review machine-only — 0 blocking,
+approve (sanitized below). agy round 3 — no [BLOCK] findings, 2
+[NON-BLOCKING] nits fixed same-turn. Full reactor post-fix: system 3710 /
+rest 2282 / sitemanage 5502 / perc-i18n 320, Failures: 0.
+
+## Summary
+
+Machine analysis found **10** finding(s) (3 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
+
+## Scope
+
+- Base: origin/main
+- Head: HEAD
+- Files: 27 analyzed
+- In-diff: 5 finding(s); preexisting: 5
+- Persona: erlang 0.1.1
+- Persona source: ~/.local/share/mkd/agents/erlang
+
+## Recommendation
+
+approve
+
+## Gate
+
+- Blocking bugs: 0
+- May commit/push: yes
+
+## Issues
+
+### Issue 1 -- Severity: bug
+
+- File: system/src/test/java/com/percussion/services/pipeline/PSPipelineBinaryAdapterTest.java:79 (preexisting)
+- Rule: `paths.hardcoded_sep`
+- Tool: `paths.hardcoded_sep`
+- Pattern-id: paths.hardcoded-sep
+- Description: Possible non-portable path construction (line 79)
+- Suggestion: Use Path/PathBuf, path.join, File.separator, or pathSeparator — not literal / or \ joins.
+- Status: open
+
+### Issue 2 -- Severity: bug
+
+- File: system/src/test/java/com/percussion/services/pipeline/PSPipelineBinaryAdapterTest.java:81 (preexisting)
+- Rule: `paths.hardcoded_sep`
+- Tool: `paths.hardcoded_sep`
+- Pattern-id: paths.hardcoded-sep
+- Description: Possible non-portable path construction (line 81)
+- Suggestion: Use Path/PathBuf, path.join, File.separator, or pathSeparator — not literal / or \ joins.
+- Status: open
+
+### Issue 3 -- Severity: suggestion
+
+- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:4014 (in-diff)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `onSaveBinaryResource` cognitive=30 (max 15), cyclomatic=30 (max 15)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+### Issue 4 -- Severity: suggestion
+
+- File: projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java:5766 (in-diff)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `updateApplicationMetadata` cognitive=17 (max 15), cyclomatic=17 (max 15)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+### Issue 5 -- Severity: suggestion
+
+- File: projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java:5906 (in-diff)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `importNativeIr` cognitive=23 (max 15), cyclomatic=23 (max 15)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+### Issue 6 -- Severity: suggestion
+
+- File: rest/src/main/java/com/percussion/rest/pipelines/PipelineBinaryResource.java:152 (in-diff)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `requireWriteFields` cognitive=14 (max 15), cyclomatic=17 (max 15)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+### Issue 7 -- Severity: suggestion
+
+- File: system/src/main/java/com/percussion/design/objectstore/server/PSServerXmlObjectStore.java:1268 (preexisting)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `saveApplication` cognitive=16 (max 15), cyclomatic=14 (max 15)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+> Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+
+### Suppressed Findings (3)
+
+<details>
+<summary>Click to view suppressed findings (not blocking gate)</summary>
+
+- `paths.hardcoded_sep` on `projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java:1528` -- *Justification*: : adjudicated intentional (issue #7495, (via in_source_mkd)
+- `paths.hardcoded_sep` on `rest/src/main/java/com/percussion/rest/pipelines/PipelinesResource.java:2294` -- *Justification*: : adjudicated intentional (BIN-03, same (via in_source_mkd)
+- `paths.hardcoded_sep` on `rest/src/main/java/com/percussion/rest/pipelines/PipelinesResource.java:2308` -- *Justification*: : adjudicated intentional (issue #6759, (via in_source_mkd)
+
+</details>
+
+### LLM review (agy / gemini-pro-orchestrator-neon) — round 3 (fixed tip)
+
+No actionable regressions (`[BLOCK]` findings: **0**).
+
+All in-diff changes across `system/`, `rest/`, `projects/sitemanage/`, `WebUI/`, `modules/perc-i18n/`, `modules/perc-qa-automation/`, and `product-docs/` are sound: SQL BLOB identifiers are strictly validated and key values are parameterized with bounded `Blob` reads, `Content-Disposition` / filename handling sanitizes header values, Native IR promote/import/metadata-edit enforce admin + lock + rollback/conflict invariants, `PSServerXmlObjectStore.saveApplication` refreshes cached summaries on non-rename saves, new files carry the 2026 Intersoft Data Labs Apache header, and behavioral unit/TMX/Playwright tests + product docs accompany the changes.
+
+### Minor observations
+
+- **[NON-BLOCKING]** [PipelinesResource.java:2269-2279](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/rest/src/main/java/com/percussion/rest/pipelines/PipelinesResource.java#L2269-L2279) — `binaryContentDisposition` was inserted between `contentDispositionAttachment` and its Javadoc, leaving two consecutive `/** ... */` blocks above `binaryContentDisposition` and none directly above `contentDispositionAttachment`.
+- **[NON-BLOCKING]** [PSServerXmlObjectStore.java:1360-1368](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/system/src/main/java/com/percussion/design/objectstore/server/PSServerXmlObjectStore.java#L1360-L1368) — When `renameApp` is `true`, `applyApplicationRename` already calls `appSums.addSummary(app, false)`, so `if (!isNewApp && !renameApp)` would avoid a redundant (though idempotent) summary rebuild.
