@@ -33,7 +33,19 @@ Slice A part 1 delivers **IR model + load/save + classic import**. Execution, SQ
     "enabled": true,
     "hidden": false,
     "appType": null,
-    "version": "2.0"
+    "version": "2.0",
+    "acl": [
+      { "name": "Default", "type": "USER", "accessLevel": 1 },
+      { "name": "Admin", "type": "ROLE", "accessLevel": 255 }
+    ],
+    "aclMultiMembership": "mergeMaximumAccess",
+    "encryptor": { "sslRequired": false, "keyStrength": 40 },
+    "notifier": {
+      "providerType": 1,
+      "server": "smtp.example.test",
+      "from": "pipe@example.test",
+      "recipients": [{ "name": "ops@example.test", "sendEnabled": true }]
+    }
   },
   "resources": [
     {
@@ -136,6 +148,9 @@ From classic `PSApplication` / `PSDataSet` / pipes:
 | Classic | IR |
 |---------|-----|
 | App name/id/enabled/hidden/requestRoot/version | `app.*` |
+| `PSAcl` / `PSAclEntry` + multi-membership mode | `app.acl[]`, `app.aclMultiMembership` |
+| `PSDataEncryptor` | `app.encryptor` (`sslRequired`, `keyStrength`) |
+| `PSNotifier` / `PSRecipient` | `app.notifier` (`providerType`, `server`, `from`, `recipients[]`) |
 | `PSQueryPipe` | resource `kind=QUERY` + selector |
 | `PSUpdatePipe` | resource `kind=UPDATE` + updater |
 | `PSContentEditor` | resource `kind=CONTENT_EDITOR` (no deep CE pipe expand) |
@@ -148,7 +163,7 @@ From classic `PSApplication` / `PSDataSet` / pipes:
 | `PSDataSynchronizer` | `stages.updater` |
 | `PSResultPage` / `PSResultPageSet` | `resultPages[]` (inspect) + first HTML-eligible `resultPage` |
 
-Not imported in v1 (deferred): join **translators** (edges still import with `translatorPresent=true`; generated planner rejects those edges), ACLs, CE field maps. Classic result-page import is path-safe: relative `file:pages/result.xsl` maps; `..`, absolute `file:/` customer paths, and `http(s)` stylesheet URLs are skipped. Unsupported where right-hand kinds stay as `OTHER` (planner requires native SQL for those). Native IR may persist one HTML **result-page** binding (`resultPage.stylesheetUri` + `.html`) and apply XSL on execute when the request asks for HTML — unless `presentation=none` or the request is JSON (`.json` / `Accept: application/json`) or XML (`.xml`). Classic XML Applications are not rewritten.
+Not imported in v1 (deferred): join **translators** (edges still import with `translatorPresent=true`; generated planner rejects those edges), CE field maps. ACLs/encryptor/notifier import and runtime enforcement (APP-06/APP-09) are covered by `#8403` (`GET/PUT /services/pipelines/{idOrName}/security`; fail-closed 503 activation and 403 ACL/transport gates on execute). Classic result-page import is path-safe: relative `file:pages/result.xsl` maps; `..`, absolute `file:/` customer paths, and `http(s)` stylesheet URLs are skipped. Unsupported where right-hand kinds stay as `OTHER` (planner requires native SQL for those). Native IR may persist one HTML **result-page** binding (`resultPage.stylesheetUri` + `.html`) and apply XSL on execute when the request asks for HTML — unless `presentation=none` or the request is JSON (`.json` / `Accept: application/json`) or XML (`.xml`). Classic XML Applications are not rewritten.
 
 ## Service API
 

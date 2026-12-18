@@ -76,6 +76,10 @@ import {
   unwrapPipelinePager,
   getPager,
   putTracing,
+  getSecurity,
+  putSecurity,
+  wrapPipelineSecuritySettingsForWire,
+  unwrapPipelineSecuritySettings,
   getLastTrace,
   deletePipelineApplication,
   setApplicationEnabled,
@@ -1124,6 +1128,69 @@ describe("pipelinesApi Slice D result page", () => {
       "https://cdn.example/result.xsl",
     );
     expect(normalizeStylesheetUriInput(null)).toBe("");
+  });
+});
+
+describe("pipelinesApi application security (APP-09)", () => {
+  it("wraps and unwraps PipelineSecuritySettings with list promotion", () => {
+    expect(wrapPipelineSecuritySettingsForWire({ encryptorRequired: true })).toEqual({
+      PipelineSecuritySettings: { encryptorRequired: true },
+    });
+    const unwrapped = unwrapPipelineSecuritySettings({
+      PipelineSecuritySettings: {
+        acl: { name: "Admin", type: "ROLE", accessLevel: 255 },
+        notifierRecipients: { name: "ops@example.test", sendEnabled: true },
+        notifierServer: "smtp.example.test",
+      },
+    });
+    expect(unwrapped.acl).toEqual([{ name: "Admin", type: "ROLE", accessLevel: 255 }]);
+    expect(unwrapped.notifierRecipients).toEqual([
+      { name: "ops@example.test", sendEnabled: true },
+    ]);
+    expect(unwrapped.notifierServer).toBe("smtp.example.test");
+    expect(unwrapPipelineSecuritySettings({ acl: [] }).acl).toEqual([]);
+  });
+
+  it("putSecurity PUTs encoded path with WRAP_ROOT body", async () => {
+    const spy = vi.spyOn(client, "put").mockResolvedValue({
+      PipelineSecuritySettings: {
+        acl: [{ name: "Admin", type: "ROLE", accessLevel: 255 }],
+        encryptorRequired: true,
+        encryptorKeyStrength: 128,
+        notifierRecipients: [],
+      },
+    });
+    const out = await putSecurity("app with spaces", {
+      acl: [{ name: "Admin", type: "ROLE", accessLevel: 255 }],
+      encryptorRequired: true,
+      encryptorKeyStrength: 128,
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/security`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineSecuritySettings: {
+        acl: [{ name: "Admin", type: "ROLE", accessLevel: 255 }],
+        encryptorRequired: true,
+        encryptorKeyStrength: 128,
+      },
+    });
+    expect(out.encryptorRequired).toBe(true);
+  });
+
+  it("getSecurity GETs encoded security path", async () => {
+    const spy = vi.spyOn(client, "get").mockResolvedValue({
+      PipelineSecuritySettings: {
+        acl: [],
+        notifierServer: "smtp.example.test",
+        notifierRecipients: [],
+      },
+    });
+    const out = await getSecurity("app with spaces");
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/security`,
+    );
+    expect(out.notifierServer).toBe("smtp.example.test");
   });
 });
 

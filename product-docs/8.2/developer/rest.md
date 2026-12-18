@@ -2469,6 +2469,8 @@ copied onto the trace.
 | `POST` | `/services/pipelines/{app}/resources/{resource}/execute` | Execute a native pipeline IR resource (SQL or HTTP adapter; honors nested filter groups, webhook hooks, and HTML result-page XSL when requested) |
 | `PUT` | `/services/pipelines/{idOrName}/tracing` | **Admin.** Enable or disable request tracing on native IR (`app.tracingEnabled`). Disabled tracing clears last-trace |
 | `GET` | `/services/pipelines/{idOrName}/tracing` | **Admin.** Current tracing on/off (`false` when unset) |
+| `PUT` | `/services/pipelines/{idOrName}/security` | **Admin.** Persist application security (ACL entries, data encryptor policy, notifier config) on native IR; validated fail-closed (**400**); classic XML is not rewritten |
+| `GET` | `/services/pipelines/{idOrName}/security` | **Admin.** Current security settings (native IR wins; classic import fallback) |
 | `GET` | `/services/pipelines/{idOrName}/lastTrace` | **Admin.** Last fail-closed request trace (stages + timings). **404** when none |
 | `GET` | `/services/pipelines/{idOrName}/validation` | **Admin.** Validation / problems summary (when deployed) |
 
@@ -2726,6 +2728,54 @@ Last-trace is in-memory (last execute only). **404** when tracing never ran or
 was disabled. Bearer/Basic values and `Authorization` header-shaped strings are
 redacted even when the key is not a known secret name. Result rows are **never**
 copied onto the trace.
+
+### Application security (ACL, encryptor, notifier) and activation gate
+
+`GET` / `PUT /services/pipelines/{idOrName}/security` require **Admin**
+(**403** otherwise). The body is `PipelineSecuritySettings`:
+
+| Field | Role |
+|-------|------|
+| `acl[]` | ACL entries `{name, type: "USER" \| "GROUP" \| "ROLE", accessLevel}` where `accessLevel` is the classic application bitmask: data query `0x1`, create `0x2`, update `0x4`, delete `0x8`, design read `0x10`, update `0x20`, delete `0x40`, modify ACL `0x80`. Non-empty ACLs require at least one entry with all design manager bits (`0xF0`); unique names, 1–255 chars. Empty means unrestricted. |
+| `aclMultiMembership` | Optional classic multi-membership token: `useMaximumAccess`, `useMinimumAccess`, `mergeMaximumAccess`, `mergeMinimumAccess` |
+| `encryptorRequired` | `true` requires a secure (TLS) transport on execute (**403** otherwise). `null`/omitted clears the policy |
+| `encryptorKeyStrength` | Minimum TLS key size in bits (1–4096, default 40) when `encryptorRequired` is true |
+| `notifierProviderType` | SMTP provider type (`1`) |
+| `notifierServer` | Mail server host (1–255 chars; required when a notifier is configured) |
+| `notifierFrom` | Originator name/address (≤255 chars) |
+| `notifierRecipients[]` | `{name, sendEnabled}`; unique non-empty names |
+
+`PUT` validates fail-closed (**400** on invalid ACL/encryptor/notifier shapes)
+and writes **native IR** (`app.acl`, `app.aclMultiMembership`, `app.encryptor`,
+`app.notifier`) under `ObjectStore/pipeline-ir/`; classic XML Applications are
+not rewritten. `GET` returns native IR when present, otherwise a classic import
+fallback snapshot. Classic import maps `PSAcl`/`PSAclEntry`,
+`PSDataEncryptor`, and `PSNotifier`/`PSRecipient` into the same IR shape.
+
+**Runtime enforcement (fail closed).** Execute and Test invoke run the
+application security gate before any hook/adapter/cache work:
+
+- **503** when the application is disabled (`app.enabled=false` or classic
+  enabled flag false) or stopped/not active (`active=false` for catalog apps).
+- **403** when the trusted caller (from the authenticated session — never the
+  wire body) lacks the per-operation ACL permission for the resource: `QUERY`
+  or binary retrieve requires data query; an `UPDATE` resource requires data
+  create / update / delete according to the operation (`insert`/`update`/
+  `delete`, HTTP method, or single allowed updater flag). Classic
+  `PSAclHandler` semantics apply: a direct `USER` entry for the caller wins
+  outright; otherwise matching `GROUP`/`ROLE` entries combine per
+  `aclMultiMembership` (default `mergeMaximumAccess` union); otherwise
+  `Default` (authenticated) / `Anonymous` fallbacks apply. No matching entry or
+  missing bit is denied.
+- **403** when the encryptor policy requires TLS and the live servlet request is
+  not secure, or its TLS key size is unknown/below `encryptorKeyStrength`.
+  Transport state is always derived from the server request (client-supplied
+  fields are discarded).
+
+**Developer → Pipelines** detail exposes Admin **Application security** in
+**Runtime & Diagnostics** (ACL rows with permission checkboxes and merge mode,
+encryptor required/key strength, notifier server/from/recipients) and a
+**Save security settings** action.
 
 **Developer → Pipelines** detail exposes Admin **Request tracing** on/off and a
 **Last trace** panel after Test invoke (see

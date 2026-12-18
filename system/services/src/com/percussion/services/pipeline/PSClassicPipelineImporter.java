@@ -18,8 +18,13 @@
 package com.percussion.services.pipeline;
 
 import com.percussion.design.objectstore.IPSReplacementValue;
+import com.percussion.design.objectstore.PSAcl;
+import com.percussion.design.objectstore.PSAclEntry;
 import com.percussion.design.objectstore.PSApplication;
 import com.percussion.design.objectstore.PSBackEndColumn;
+import com.percussion.design.objectstore.PSDataEncryptor;
+import com.percussion.design.objectstore.PSNotifier;
+import com.percussion.design.objectstore.PSRecipient;
 import com.percussion.design.objectstore.PSCgiVariable;
 import com.percussion.design.objectstore.PSContentItemStatus;
 import com.percussion.design.objectstore.PSCookie;
@@ -65,11 +70,15 @@ import com.percussion.services.pipeline.model.MappingEntryIr;
 import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PagerStageIr;
+import com.percussion.services.pipeline.model.PipelineAclEntryIr;
 import com.percussion.services.pipeline.model.PipelineAppMeta;
+import com.percussion.services.pipeline.model.PipelineEncryptorIr;
 import com.percussion.services.pipeline.model.PipelineHookIr;
 import com.percussion.services.pipeline.model.PipelineHookParamIr;
 import com.percussion.services.pipeline.model.PipelineHooksIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
+import com.percussion.services.pipeline.model.PipelineNotifierIr;
+import com.percussion.services.pipeline.model.PipelineRecipientIr;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
@@ -156,7 +165,98 @@ public final class PSClassicPipelineImporter {
       meta.setAppType(app.getApplicationType().name());
     }
     meta.setVersion(app.getVersion());
+    mapAppAcl(app, meta);
+    mapAppEncryptor(app, meta);
+    mapAppNotifier(app, meta);
     return meta;
+  }
+
+  /**
+   * Classic application ACL → IR ACL entries plus multi-membership token (APP-09 / §5.11, parent
+   * #1690). Absent ACL leaves the IR ACL empty (unrestricted).
+   */
+  private static void mapAppAcl(PSApplication app, PipelineAppMeta meta) {
+    PSAcl acl = app.getAcl();
+    if (acl == null) {
+      return;
+    }
+    List<PipelineAclEntryIr> entries = new ArrayList<>();
+    PSCollection aclEntries = acl.getEntries();
+    if (aclEntries != null) {
+      for (Object o : aclEntries) {
+        if (!(o instanceof PSAclEntry entry)) {
+          continue;
+        }
+        PipelineAclEntryIr ir = new PipelineAclEntryIr();
+        ir.setName(entry.getName());
+        if (entry.isRole()) {
+          ir.setType(PipelineAclEntryIr.TYPE_ROLE);
+        } else if (entry.isGroup()) {
+          ir.setType(PipelineAclEntryIr.TYPE_GROUP);
+        } else {
+          ir.setType(PipelineAclEntryIr.TYPE_USER);
+        }
+        ir.setAccessLevel(entry.getAccessLevel());
+        entries.add(ir);
+      }
+    }
+    meta.setAcl(entries);
+    meta.setAclMultiMembership(aclMultiMembership(acl));
+  }
+
+  private static String aclMultiMembership(PSAcl acl) {
+    if (acl.isAccessForMultiMembershipMergedMaximum()) {
+      return PipelineAppMeta.MERGE_MERGE_MAX;
+    }
+    if (acl.isAccessForMultiMembershipMergedMinimum()) {
+      return PipelineAppMeta.MERGE_MERGE_MIN;
+    }
+    if (acl.isAccessForMultiMembershipMaximum()) {
+      return PipelineAppMeta.MERGE_USE_MAX;
+    }
+    if (acl.isAccessForMultiMembershipMinimum()) {
+      return PipelineAppMeta.MERGE_USE_MIN;
+    }
+    return null;
+  }
+
+  /** Classic {@code PSDataEncryptor} → IR encryptor policy (null when absent). */
+  private static void mapAppEncryptor(PSApplication app, PipelineAppMeta meta) {
+    PSDataEncryptor encryptor = app.getDataEncryptor();
+    if (encryptor == null) {
+      return;
+    }
+    PipelineEncryptorIr ir = new PipelineEncryptorIr();
+    ir.setSslRequired(encryptor.isSSLRequired());
+    ir.setKeyStrength(encryptor.getKeyStrength());
+    meta.setEncryptor(ir);
+  }
+
+  /** Classic {@code PSNotifier} → IR notifier config (null when absent). */
+  private static void mapAppNotifier(PSApplication app, PipelineAppMeta meta) {
+    PSNotifier notifier = app.getNotifier();
+    if (notifier == null) {
+      return;
+    }
+    PipelineNotifierIr ir = new PipelineNotifierIr();
+    ir.setProviderType(notifier.getProviderType());
+    ir.setServer(notifier.getServer());
+    ir.setFrom(notifier.getFrom());
+    List<PipelineRecipientIr> recipients = new ArrayList<>();
+    PSCollection classicRecipients = notifier.getRecipients();
+    if (classicRecipients != null) {
+      for (Object o : classicRecipients) {
+        if (!(o instanceof PSRecipient recipient)) {
+          continue;
+        }
+        PipelineRecipientIr r = new PipelineRecipientIr();
+        r.setName(recipient.getName());
+        r.setSendEnabled(recipient.isSendEnabled());
+        recipients.add(r);
+      }
+    }
+    ir.setRecipients(recipients);
+    meta.setNotifier(ir);
   }
 
   private static PipelineResourceIr mapDataSet(PSDataSet ds) {

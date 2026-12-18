@@ -182,6 +182,7 @@ test.describe("Developer Pipelines HTTP UPDATE resources (#8126 / parent #1690)"
             PipelineCreateRequest: {
               name: appName,
               description: "HTTP UPDATE E2E (#8126)",
+              enabled: true,
             },
           },
         },

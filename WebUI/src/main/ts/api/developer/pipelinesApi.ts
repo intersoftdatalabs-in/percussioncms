@@ -38,12 +38,15 @@ import type {
   PipelineIrDocument,
   PipelineMapper,
   PipelineMapperGuessRequest,
+  PipelineAclEntry,
+  PipelineNotifierRecipient,
   PipelinePageDataTank,
   PipelinePager,
   PipelineRequestTrace,
   PipelineResourceFromTableRequest,
   PipelineResourceRequest,
   PipelineIrResource,
+  PipelineSecuritySettings,
   PipelineSelector,
   PipelineSqlBackendJoin,
   PipelineSqlBackendTable,
@@ -1042,6 +1045,59 @@ export async function getTracing(idOrName: string): Promise<PipelineTracingSetti
   const key = encodeURIComponent(idOrName);
   const payload = await get<unknown>(`${PATHS.PIPELINES}/${key}/tracing`);
   return unwrapPipelineTracingSettings(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineSecuritySettings}. */
+export const PIPELINE_SECURITY_SETTINGS_ROOT = "PipelineSecuritySettings";
+
+export function wrapPipelineSecuritySettingsForWire(
+  body: PipelineSecuritySettings,
+): { PipelineSecuritySettings: PipelineSecuritySettings } {
+  return { [PIPELINE_SECURITY_SETTINGS_ROOT]: body ?? {} };
+}
+
+export function unwrapPipelineSecuritySettings(payload: unknown): PipelineSecuritySettings {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Security settings not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineSecuritySettings ?? root.pipelineSecuritySettings;
+  const source = (
+    nested != null && typeof nested === "object" && !Array.isArray(nested)
+      ? nested
+      : root
+  ) as Record<string, unknown>;
+  return {
+    ...source,
+    acl: jacksonSingularAsList<PipelineAclEntry>(source.acl),
+    notifierRecipients: jacksonSingularAsList<PipelineNotifierRecipient>(
+      source.notifierRecipients,
+    ),
+  } as PipelineSecuritySettings;
+}
+
+/**
+ * PUT /services/pipelines/{idOrName}/security — Admin persist ACL, encryptor, notifier.
+ */
+export async function putSecurity(
+  idOrName: string,
+  body: PipelineSecuritySettings,
+): Promise<PipelineSecuritySettings> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await put<unknown>(
+    `${PATHS.PIPELINES}/${key}/security`,
+    wrapPipelineSecuritySettingsForWire(body),
+  );
+  return unwrapPipelineSecuritySettings(payload);
+}
+
+/**
+ * GET /services/pipelines/{idOrName}/security — Admin ACL, encryptor, notifier settings.
+ */
+export async function getSecurity(idOrName: string): Promise<PipelineSecuritySettings> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await get<unknown>(`${PATHS.PIPELINES}/${key}/security`);
+  return unwrapPipelineSecuritySettings(payload);
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineRequestTrace}. */

@@ -89,6 +89,8 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   putResultPage: vi.fn(),
   putTracing: vi.fn(),
   getTracing: vi.fn(),
+  getSecurity: vi.fn(),
+  putSecurity: vi.fn(),
   getPager: vi.fn(),
   putPager: vi.fn(),
   getCacheConfig: vi.fn().mockResolvedValue({ present: false, enabled: false, additionalKeys: [], dependencies: [] }),
@@ -150,6 +152,8 @@ const retrieveBinaryResource = pipelinesApi.retrieveBinaryResource as ReturnType
 >;
 const putResultPage = pipelinesApi.putResultPage as ReturnType<typeof vi.fn>;
 const putTracing = pipelinesApi.putTracing as ReturnType<typeof vi.fn>;
+const getSecurity = pipelinesApi.getSecurity as ReturnType<typeof vi.fn>;
+const putSecurity = pipelinesApi.putSecurity as ReturnType<typeof vi.fn>;
 const getPager = pipelinesApi.getPager as ReturnType<typeof vi.fn>;
 const getLastTrace = pipelinesApi.getLastTrace as ReturnType<typeof vi.fn>;
 const deletePipelineApplication = pipelinesApi.deletePipelineApplication as ReturnType<
@@ -263,6 +267,10 @@ describe("PipelineDetailPanel", () => {
     retrieveBinaryResource.mockReset();
     putResultPage.mockReset();
     putTracing.mockReset();
+    getSecurity.mockReset();
+    getSecurity.mockResolvedValue({ acl: [], notifierRecipients: [] });
+    putSecurity.mockReset();
+    putSecurity.mockResolvedValue({ acl: [], notifierRecipients: [] });
     getPager.mockReset();
     getLastTrace.mockReset();
     deletePipelineApplication.mockReset();
@@ -3108,6 +3116,146 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-result-page-error").textContent).toMatch(
         /cloud/i,
+      );
+    });
+  });
+
+  it("Admin loads, edits, and saves application security settings", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getSecurity.mockResolvedValue({
+      acl: [{ name: "Default", type: "USER", accessLevel: 1 }],
+      aclMultiMembership: "mergeMaximumAccess",
+      encryptorRequired: true,
+      encryptorKeyStrength: 128,
+      notifierProviderType: 1,
+      notifierServer: "smtp.example.test",
+      notifierFrom: "pipe@example.test",
+      notifierRecipients: [{ name: "ops@example.test", sendEnabled: true }],
+    });
+    putSecurity.mockImplementation(async (_app: string, body: unknown) => body);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-security-acl-name-0") as HTMLInputElement).value,
+      ).toBe("Default");
+    });
+    expect(
+      (screen.getByTestId("developer-pipe-security-encryptor-required") as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-pipe-security-notifier-server") as HTMLInputElement).value,
+    ).toBe("smtp.example.test");
+
+    fireEvent.click(screen.getByTestId("developer-pipe-security-acl-add"));
+    fireEvent.change(screen.getByTestId("developer-pipe-security-acl-type-1"), {
+      target: { value: "ROLE" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-security-acl-name-1"), {
+      target: { value: "Admin" },
+    });
+    for (const key of [
+      "create",
+      "update",
+      "delete",
+      "design-read",
+      "design-update",
+      "design-delete",
+      "modify-acl",
+    ]) {
+      fireEvent.click(screen.getByTestId(`developer-pipe-security-acl-${key}-1`));
+    }
+    fireEvent.change(screen.getByTestId("developer-pipe-security-notifier-server"), {
+      target: { value: "smtp2.example.test" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-security-recipient-add"));
+    fireEvent.change(screen.getByTestId("developer-pipe-security-recipient-name-1"), {
+      target: { value: "alerts@example.test" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-security-save"));
+    await waitFor(() => {
+      expect(putSecurity).toHaveBeenCalledTimes(1);
+    });
+    const [appArg, bodyArg] = putSecurity.mock.calls[0];
+    expect(appArg).toBe("sys_cmpDocuments");
+    expect(bodyArg.aclMultiMembership).toBe("mergeMaximumAccess");
+    expect(bodyArg.encryptorRequired).toBe(true);
+    expect(bodyArg.encryptorKeyStrength).toBe(128);
+    expect(bodyArg.notifierProviderType).toBe(1);
+    expect(bodyArg.notifierServer).toBe("smtp2.example.test");
+    expect(bodyArg.notifierFrom).toBe("pipe@example.test");
+    expect(bodyArg.acl).toEqual([
+      { name: "Default", type: "USER", accessLevel: 1 },
+      { name: "Admin", type: "ROLE", accessLevel: 255 },
+    ]);
+    expect(bodyArg.notifierRecipients).toEqual([
+      { name: "ops@example.test", sendEnabled: true },
+      { name: "alerts@example.test", sendEnabled: true },
+    ]);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security-notice").textContent).toBe(
+        DEV_MSG.PIPE_SECURITY_SAVED,
+      );
+    });
+  });
+
+  it("rejects blank ACL entry names before saving security", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-security-acl-add"));
+    fireEvent.click(screen.getByTestId("developer-pipe-security-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security-save-error").textContent).toBe(
+        DEV_MSG.PIPE_SECURITY_NAME_REQUIRED,
+      );
+    });
+    expect(putSecurity).not.toHaveBeenCalled();
+  });
+
+  it("renders numeric validation problem codes without crashing", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getApplicationValidation.mockResolvedValue({
+      valid: true,
+      problems: [
+        {
+          severity: "WARNING",
+          code: 2360 as unknown as string,
+          message: "The data sets for the application are null or missing.",
+          resource: "sys_cmpDocuments",
+          path: "PSApplication#1",
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-problem-row-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-pipe-problem-row-0").textContent).toContain("2360");
+  });
+
+  it("shows disabled-application error on 503 invoke", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    executeResource.mockRejectedValue({
+      status: 503,
+      statusText: "Service Unavailable",
+      body: { message: "Pipeline application is disabled" },
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-run"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-error").textContent).toBe(
+        "Pipeline application is disabled",
       );
     });
   });

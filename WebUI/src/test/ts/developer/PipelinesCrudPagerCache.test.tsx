@@ -32,6 +32,8 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   getPipelineOpenApi: vi.fn().mockResolvedValue('openapi: "3.0.3"\npaths: {}\n'),
   getApplicationValidation: vi.fn().mockResolvedValue({ valid: true, problems: [] }),
   getTracing: vi.fn().mockResolvedValue({ enabled: false }),
+  getSecurity: vi.fn().mockResolvedValue({ acl: [], notifierRecipients: [] }),
+  putSecurity: vi.fn(),
   getPager: vi.fn(),
   putPager: vi.fn(),
   getCacheConfig: vi.fn(),

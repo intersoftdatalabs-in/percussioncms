@@ -17,6 +17,7 @@
 
 package com.percussion.services.pipeline;
 
+import com.percussion.design.objectstore.PSAclEntry;
 import com.percussion.services.pipeline.binary.PSPipelineBinaryAdapter;
 import com.percussion.services.pipeline.hooks.IPSPipelineHookInvoker;
 import com.percussion.services.pipeline.hooks.IPSPipelinePostExecuteHook;
@@ -32,7 +33,10 @@ import com.percussion.services.pipeline.model.FilterGroupIr;
 import com.percussion.services.pipeline.model.HttpMutationResult;
 import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.PagerSortIr;
+import com.percussion.services.pipeline.model.PipelineAclEntryIr;
+import com.percussion.services.pipeline.model.PipelineAppMeta;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
+import com.percussion.services.pipeline.model.PipelineEncryptorIr;
 import com.percussion.services.pipeline.model.PagerStageIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
@@ -68,6 +72,20 @@ import java.util.function.Function;
  * hooks → JSON result.
  */
 public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
+
+  /** Fail-closed application activation gate messages (APP-06, HTTP 503). */
+  public static final String ERR_APP_DISABLED = "Pipeline application is disabled";
+
+  public static final String ERR_APP_NOT_ACTIVE = "Pipeline application is not active";
+
+  /** Fail-closed authorization / transport gate messages (APP-09, HTTP 403). */
+  public static final String ERR_ACL_DENIED = "Pipeline permission denied";
+
+  public static final String ERR_SECURE_TRANSPORT_REQUIRED =
+      "Pipeline secure transport required";
+
+  public static final String ERR_TLS_KEY_STRENGTH =
+      "Pipeline transport encryption key strength is insufficient";
 
   private final IPSPipelineIrService irService;
   private final IPSPipelineSqlAdapter sqlAdapter;
@@ -327,6 +345,9 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     Objects.requireNonNull(resource, "resource");
     validateResourceMembership(document, resource);
     PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
+    // APP-06 / APP-09: fail closed on disabled applications, unauthorized callers, or
+    // non-compliant transport before hooks, webhooks, or adapters run.
+    enforceApplicationSecurity(document, resource, req);
     // PAG-03: fail closed on invalid paging before hooks, webhooks, or adapters run so a
     // rejected page/pageSize executes nothing (Codex P2, #7937).
     validatePagingRequest(req);
@@ -397,6 +418,278 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       }
       throw e;
     }
+  }
+
+  /**
+   * Application-level security gates (APP-06 activation, APP-09 ACL + encryptor). Runs before any
+   * hook/adapter/cache work so rejected requests have no side effects.
+   */
+  private static void enforceApplicationSecurity(
+      PipelineIrDocument document, PipelineResourceIr resource, PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    PipelineAppMeta app = document.getApp();
+    if (app == null) {
+      return;
+    }
+    if (!app.isEnabled()) {
+      throw new PSPipelineIrException(ERR_APP_DISABLED);
+    }
+    enforceEncryptorPolicy(app.getEncryptor(), req);
+    enforceAcl(app.getAcl(), app.getAclMultiMembership(), resource, req);
+  }
+
+  private static void enforceEncryptorPolicy(
+      PipelineEncryptorIr encryptor, PipelineExecuteRequest req) throws PSPipelineIrException {
+    if (encryptor == null || !encryptor.isSslRequired()) {
+      return;
+    }
+    if (!Boolean.TRUE.equals(req.getSecureTransport())) {
+      throw new PSPipelineIrException(ERR_SECURE_TRANSPORT_REQUIRED);
+    }
+    int requiredBits = encryptor.getKeyStrength();
+    if (requiredBits > 0) {
+      Integer actualBits = req.getTlsKeyBits();
+      if (actualBits == null || actualBits < requiredBits) {
+        throw new PSPipelineIrException(ERR_TLS_KEY_STRENGTH);
+      }
+    }
+  }
+
+  /**
+   * Classic {@code PSAclHandler} semantics: a direct USER entry for the authenticated caller wins
+   * outright; otherwise matching GROUP/ROLE entries combine per the ACL multi-membership mode
+   * (default merge-maximum OR); otherwise Default (authenticated) / Anonymous fallbacks apply.
+   */
+  private static void enforceAcl(
+      List<PipelineAclEntryIr> acl,
+      String multiMembership,
+      PipelineResourceIr resource,
+      PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    if (acl == null || acl.isEmpty()) {
+      return;
+    }
+    int requiredBit = requiredDataAccessBit(resource, req);
+    Map<String, Object> ctx = req.getUserContext() != null ? req.getUserContext() : Map.of();
+    String userName = scalarString(ctx.get("name"));
+    boolean authenticated =
+        userName != null && !userName.isBlank() && !"Anonymous".equalsIgnoreCase(userName);
+    AclMatch match =
+        collectAclMatches(
+            acl,
+            authenticated,
+            userName,
+            scalarStringList(ctx.get("roles")),
+            scalarStringList(ctx.get("groups")));
+    Integer granted = resolveGrantedAccess(match, authenticated, multiMembership);
+    if (granted == null || (granted & requiredBit) != requiredBit) {
+      throw new PSPipelineIrException(ERR_ACL_DENIED);
+    }
+  }
+
+  /** Matching ACL entries collected for one caller identity. */
+  private static final class AclMatch {
+    Integer directUserLevel;
+    Integer defaultLevel;
+    Integer anonymousLevel;
+    final List<Integer> groupRoleLevels = new ArrayList<>();
+  }
+
+  private static AclMatch collectAclMatches(
+      List<PipelineAclEntryIr> acl,
+      boolean authenticated,
+      String userName,
+      List<String> roles,
+      List<String> groups) {
+    AclMatch match = new AclMatch();
+    for (PipelineAclEntryIr entry : acl) {
+      if (entry != null && entry.getName() != null) {
+        collectAclEntry(match, entry, authenticated, userName, roles, groups);
+      }
+    }
+    return match;
+  }
+
+  private static void collectAclEntry(
+      AclMatch match,
+      PipelineAclEntryIr entry,
+      boolean authenticated,
+      String userName,
+      List<String> roles,
+      List<String> groups) {
+    String name = entry.getName();
+    String type = entry.getType() != null ? entry.getType().toUpperCase(Locale.ROOT) : "";
+    int level = entry.getAccessLevel();
+    if (PipelineAclEntryIr.TYPE_USER.equals(type)) {
+      collectUserEntry(match, name, level, authenticated, userName);
+    } else if (PipelineAclEntryIr.TYPE_ROLE.equals(type)) {
+      if (containsIgnoreCase(roles, name)) {
+        match.groupRoleLevels.add(level);
+      }
+    } else if (PipelineAclEntryIr.TYPE_GROUP.equals(type)) {
+      if (containsIgnoreCase(groups, name)) {
+        match.groupRoleLevels.add(level);
+      }
+    }
+  }
+
+  private static void collectUserEntry(
+      AclMatch match, String name, int level, boolean authenticated, String userName) {
+    if ("Default".equalsIgnoreCase(name)) {
+      if (authenticated) {
+        match.defaultLevel = level;
+      }
+    } else if ("Anonymous".equalsIgnoreCase(name)) {
+      match.anonymousLevel = level;
+    } else if (authenticated && name.equalsIgnoreCase(userName)) {
+      match.directUserLevel = level;
+    }
+  }
+
+  private static Integer resolveGrantedAccess(
+      AclMatch match, boolean authenticated, String multiMembership) {
+    if (match.directUserLevel != null) {
+      return match.directUserLevel;
+    }
+    if (!match.groupRoleLevels.isEmpty()) {
+      return combineGroupRoleLevels(match.groupRoleLevels, multiMembership);
+    }
+    if (authenticated && match.defaultLevel != null) {
+      return match.defaultLevel;
+    }
+    return match.anonymousLevel;
+  }
+
+  private static int combineGroupRoleLevels(List<Integer> levels, String multiMembership) {
+    int combined = levels.get(0);
+    String mode = multiMembership != null ? multiMembership : PipelineAppMeta.MERGE_MERGE_MAX;
+    switch (mode) {
+      case PipelineAppMeta.MERGE_USE_MIN:
+        for (int level : levels) {
+          combined = Math.min(combined, level);
+        }
+        return combined;
+      case PipelineAppMeta.MERGE_USE_MAX:
+        for (int level : levels) {
+          combined = Math.max(combined, level);
+        }
+        return combined;
+      case PipelineAppMeta.MERGE_MERGE_MIN:
+        for (int i = 1; i < levels.size(); i++) {
+          combined &= levels.get(i);
+        }
+        return combined;
+      default:
+        for (int i = 1; i < levels.size(); i++) {
+          combined |= levels.get(i);
+        }
+        return combined;
+    }
+  }
+
+  /**
+   * Required classic application data permission for this execute: QUERY for read/binary
+   * resources, and CREATE/UPDATE/DELETE for update resources by operation (request, HTTP method,
+   * or a single allowed updater flag).
+   */
+  private static int requiredDataAccessBit(
+      PipelineResourceIr resource, PipelineExecuteRequest req) throws PSPipelineIrException {
+    String kind = resource.getKind();
+    if (PipelineResourceIr.KIND_QUERY.equals(kind) || isBinaryResource(resource)) {
+      return PSAclEntry.AACE_DATA_QUERY;
+    }
+    if (!PipelineResourceIr.KIND_UPDATE.equals(kind)) {
+      return PSAclEntry.AACE_DATA_QUERY;
+    }
+    String op = req.getOperation() != null ? req.getOperation().trim().toLowerCase(Locale.ROOT) : "";
+    if (op.isEmpty()) {
+      op = operationFromHttpMethod(resource);
+    }
+    if (op.isEmpty()) {
+      op = operationFromUpdaterFlags(resource);
+    }
+    return switch (op) {
+      case "insert", "create", "http-insert", "post" -> PSAclEntry.AACE_DATA_CREATE;
+      case "update", "http-update", "put", "patch" -> PSAclEntry.AACE_DATA_UPDATE;
+      case "delete", "http-delete", "remove" -> PSAclEntry.AACE_DATA_DELETE;
+      default -> throw new PSPipelineIrException(ERR_ACL_DENIED);
+    };
+  }
+
+  private static String operationFromHttpMethod(PipelineResourceIr resource) {
+    BackendTankStageIr tank =
+        resource.getStages() != null ? resource.getStages().getBackendTank() : null;
+    if (tank == null || !tank.isHttpAdapter() || tank.getHttpMethod() == null) {
+      return "";
+    }
+    String method = tank.getHttpMethod().trim().toUpperCase(Locale.ROOT);
+    return switch (method) {
+      case "POST" -> "insert";
+      case "PUT", "PATCH" -> "update";
+      case "DELETE" -> "delete";
+      default -> "";
+    };
+  }
+
+  private static String operationFromUpdaterFlags(PipelineResourceIr resource) {
+    if (resource.getStages() == null || resource.getStages().getUpdater() == null) {
+      return "";
+    }
+    var updater = resource.getStages().getUpdater();
+    int allowed =
+        (updater.isAllowInsert() ? 1 : 0)
+            + (updater.isAllowUpdate() ? 1 : 0)
+            + (updater.isAllowDelete() ? 1 : 0);
+    if (allowed != 1) {
+      return "";
+    }
+    if (updater.isAllowInsert()) {
+      return "insert";
+    }
+    if (updater.isAllowUpdate()) {
+      return "update";
+    }
+    return "delete";
+  }
+
+  private static boolean containsIgnoreCase(List<String> values, String target) {
+    if (values == null || target == null) {
+      return false;
+    }
+    for (String v : values) {
+      if (v != null && v.equalsIgnoreCase(target)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String scalarString(Object value) {
+    return value != null ? String.valueOf(value) : null;
+  }
+
+  private static List<String> scalarStringList(Object value) {
+    List<String> out = new ArrayList<>();
+    if (value instanceof Iterable<?> iterable) {
+      for (Object item : iterable) {
+        if (item != null) {
+          out.add(String.valueOf(item));
+        }
+      }
+    } else if (value instanceof String[] array) {
+      for (String item : array) {
+        if (item != null) {
+          out.add(item);
+        }
+      }
+    } else if (value instanceof String s && !s.isBlank()) {
+      for (String part : s.split(",")) {
+        if (!part.isBlank()) {
+          out.add(part.trim());
+        }
+      }
+    }
+    return out;
   }
 
   /**

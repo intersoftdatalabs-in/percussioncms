@@ -1,7 +1,7 @@
 ---
 id: admin-developer-pipelines
 title: Developer Pipelines
-description: Browse classic XML Applications, Admin start/stop, Admin enable/disable, Admin delete, pipe IR, OpenAPI from resources, HTTP datasource (QUERY and HTTP UPDATE mutations), JDBC datasource backend, nested filter groups, field mappings, lifecycle hooks / Java exits, webhook hooks, results paging, binary resource retrieve, HTML result pages or raw JSON/XML, request tracing, Test invoke, and Problems from Developer Pipelines chrome
+description: Browse classic XML Applications, Admin start/stop, Admin enable/disable, Admin delete, pipe IR, OpenAPI from resources, application security (ACL, data encryptor, notifier) and runtime activation gating, HTTP datasource (QUERY and HTTP UPDATE mutations), JDBC datasource backend, nested filter groups, field mappings, lifecycle hooks / Java exits, webhook hooks, results paging, binary resource retrieve, HTML result pages or raw JSON/XML, request tracing, Test invoke, and Problems from Developer Pipelines chrome
 version: "8.2"
 order: 51
 tags: [admin, developer, pipelines]
@@ -29,8 +29,9 @@ last-save timestamp) alongside the Admin lifecycle toolbar (**Start**, **Stop**,
   Java exits**, **binary resource**, and **result page (HTML)**.
 - **Processing & Data** — **Nested filter groups**, **field mappings**,
   **updater**, **transaction scope**, and **results paging**.
-- **Runtime & Diagnostics** — **Request tracing** (and last trace), **Test
-  invoke**, and **Problems** validation table.
+- **Runtime & Diagnostics** — **Request tracing** (and last trace),
+  **Application security** (ACL, data encryptor, notifier), **Test invoke**, and
+  **Problems** validation table.
 
 **Admins** also author ordered **lifecycle hooks / Java exits** on the
 selected resource (below), **Create** a blank pipeline application from scratch
@@ -701,6 +702,39 @@ Notes for operators and integrators:
    durations and a JSON snapshot. Secret values appear as `[REDACTED]`, never
    the original password/token/Authorization strings.
 
+## Product path — application security (ACL, encryptor, notifier) and activation gate
+
+1. As **Admin**, open an application detail page and choose **Edit** so the
+   design lock is held.
+2. Open **Runtime & Diagnostics** and scroll to **Application security**.
+   The section loads existing settings from `GET /services/pipelines/{idOrName}/security`
+   (native IR when present; a read-only classic XML import preview otherwise).
+3. **Access control list (ACL)** — add or remove entries with a type
+   (**User**, **Group**, or **Role**), a name, and classic permission
+   checkboxes: **Data query**, **Data create**, **Data update**,
+   **Data delete**, **Design read**, **Design update**, **Design delete**, and
+   **Modify ACL**. Choose the **Multi-membership mode** (`useMaximumAccess`,
+   `useMinimumAccess`, `mergeMaximumAccess`, `mergeMinimumAccess`). A non-empty
+   ACL requires at least one manager entry holding all four design permissions
+   (classic validation parity); blank names, duplicate names, unknown types, or
+   unknown access bits fail closed with **400**.
+4. **Data encryptor** — check **Require secure transport (TLS)** and set
+   **Minimum key strength (bits)** (1–4096, default 40). When required, execute
+   fails closed with **403** on a non-TLS request or a TLS key weaker than the
+   minimum.
+5. **Notifier** — set **Mail server** and **From** (SMTP), then add
+   **Recipients** with **Send enabled**. A recipient list or originator without
+   a mail server fails closed with **400**; provider type is SMTP (1).
+6. Choose **Save security settings**. Success shows **Application security
+   saved.** and reloads the detail; reopen the application to confirm ACL
+   entries, encryptor policy, and notifier settings round-trip.
+7. **Activation gate** — disabled or stopped applications fail closed with
+   **503** on execute and Test invoke (`Pipeline application is disabled` /
+   `Pipeline application is not active`). Per-operation ACL denial (query /
+   insert / update / delete) fails closed with **403**, as does a non-compliant
+   encryptor transport. Classic XML Applications are never rewritten — settings
+   persist in native IR under `ObjectStore/pipeline-ir/`.
+
 ## Product path — binary resource retrieve
 
 1. As **Admin**, open an application detail page.
@@ -909,6 +943,10 @@ Notes for operators and integrators:
 - Surface-filtered Playwright for application delete (import copy, cancel keeps
   row, confirm drops row + GET 404) lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-delete.spec.js`.
+- Surface-filtered Playwright for application security (ACL/encryptor/notifier
+  save + reload round-trip, 403 encryptor rejection, 503 disabled-app rejection)
+  lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-security.spec.js`.
 
 ## REST
 
@@ -940,6 +978,7 @@ The chrome calls:
 | Retrieve binary | `GET /services/pipelines/{app}/resources/{resource}/binary` |
 | Result page | `PUT /services/pipelines/{app}/resources/{resource}/resultPage` (**Admin**) |
 | Request tracing | `PUT` / `GET /services/pipelines/{idOrName}/tracing` (**Admin**) |
+| Application security | `GET` / `PUT /services/pipelines/{idOrName}/security` (**Admin**; ACL entries, data encryptor policy, notifier config) |
 | Last trace | `GET /services/pipelines/{idOrName}/lastTrace` (**Admin**) |
 | Test invoke | `POST /services/pipelines/{app}/resources/{resource}/execute` |
 | Test invoke (read-only) | `POST /services/pipelines/{app}/resources/{resource}/testInvoke` (confirm required for update resources, webhooks, or lifecycle hooks) |
