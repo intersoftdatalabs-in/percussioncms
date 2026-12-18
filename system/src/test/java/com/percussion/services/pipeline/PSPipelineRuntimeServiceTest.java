@@ -37,6 +37,7 @@ import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
+import com.percussion.services.pipeline.model.PageTankStageIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.xsl.PSPipelineResultPagePath;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
@@ -1840,6 +1841,73 @@ class PSPipelineRuntimeServiceTest {
     PipelineExecuteResult afterUpd =
         runtime.execute(doc, qRes, PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow")));
     assertEquals("call-2", afterUpd.getRows().get(0).get("NAME"));
+  }
+
+  @Test
+  @DisplayName(
+      "execute: mutation invalidates query cache even when response validation fails (#8512)")
+  void execute_mutationInvalidatesCacheBeforeResponseValidationFails() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("qMutFail", "Q");
+    PipelineResourceIr qRes = doc.findResource("Q");
+    qRes.getStages().getCache().setPresent(true);
+    qRes.getStages().getCache().setEnabled(true);
+    qRes.getStages().getCache().setDependencies(List.of("qMutFail/Upd"));
+
+    PipelineIrDocument updDoc = nativeUpdateDocFlags("qMutFail", "Upd", true, false, false);
+    PipelineResourceIr updRes = updDoc.findResource("Upd");
+    doc.getResources().add(updRes);
+
+    // The mutation contract starts valid so request validation passes; the recording adapter
+    // breaks it mid-request (a jsonSchemaRef file edited or deleted between request and
+    // response validation has the same effect, #8512) so response validation fails AFTER the
+    // adapter mutation has already succeeded.
+    PageTankStageIr updTank = new PageTankStageIr();
+    updTank.setPresent(true);
+    updTank.setJsonSchemaEnabled(true);
+    updTank.setJsonSchema("{\"type\":\"object\"}");
+    updRes.getStages().setPageTank(updTank);
+
+    com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter countingAdapter =
+        new com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter() {
+          int calls = 0;
+
+          @Override
+          public List<Map<String, Object>> query(PSPipelineSqlPlan plan) {
+            calls++;
+            return List.of(Map.of("NAME", "call-" + calls));
+          }
+
+          @Override
+          public int update(PSPipelineSqlPlan plan) {
+            return 1;
+          }
+
+          @Override
+          public int updateAll(List<PSPipelineSqlPlan> plans, String txMode) {
+            updTank.setJsonSchema("{\"type\":[]}");
+            return plans != null ? plans.size() : 0;
+          }
+        };
+
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, countingAdapter);
+    PipelineExecuteRequest qReq = PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    PipelineExecuteResult first = runtime.execute(doc, qRes, qReq);
+    PipelineExecuteResult second = runtime.execute(doc, qRes, qReq);
+    assertEquals("call-1", first.getRows().get(0).get("NAME"));
+    assertEquals("call-1", second.getRows().get(0).get("NAME"), "second call must hit cache");
+
+    PipelineExecuteRequest updReq = new PipelineExecuteRequest();
+    updReq.setRows(List.of(Map.of("TYPE", "workflow", "NAME", "wf3", "LOOKUPVALUE", "99")));
+    PSPipelineIrException ex =
+        assertThrows(PSPipelineIrException.class, () -> runtime.execute(doc, updRes, updReq));
+    assertTrue(ex.getMessage().contains("non-empty"), ex.getMessage());
+
+    PipelineExecuteResult afterUpd = runtime.execute(doc, qRes, qReq);
+    assertEquals(
+        "call-2",
+        afterUpd.getRows().get(0).get("NAME"),
+        "mutation succeeded in the adapter, so its cache invalidation must stand even though"
+            + " response validation then failed (#8512)");
   }
 
   @Test

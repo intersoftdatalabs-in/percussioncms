@@ -195,6 +195,35 @@ class PSPipelineJsonSchemaValidatorTest {
   }
 
   @Test
+  void emptyAndNonStringTypeArraysFailClosed() {
+    // #8512: JSON Schema type arrays must be non-empty and string-valued. An empty array
+    // previously matched every instance (fail open) in both assertValidSchema and validateRows.
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineJsonSchemaValidator.assertValidSchema("{\"type\":[]}"));
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineJsonSchemaValidator.assertValidSchema("{\"type\":[1,2]}"));
+    assertThrows(
+        PSPipelineIrException.class,
+        () ->
+            PSPipelineJsonSchemaValidator.assertValidSchema(
+                "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":[]}}}"));
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () ->
+                PSPipelineJsonSchemaValidator.validateRows(
+                    enabledStage(), "{\"type\":[]}", List.of(Map.of("a", 1)), "response"));
+    assertTrue(ex.getMessage().contains("non-empty"), ex.getMessage());
+    assertThrows(
+        PSPipelineIrException.class,
+        () ->
+            PSPipelineJsonSchemaValidator.validateRows(
+                enabledStage(), "{\"type\":[1]}", List.of("anything"), "request"));
+  }
+
+  @Test
   void invalidPatternPropertiesKeyFailsClosed() {
     // patternProperties keys are regexes: a malformed one must not silently never match.
     assertThrows(

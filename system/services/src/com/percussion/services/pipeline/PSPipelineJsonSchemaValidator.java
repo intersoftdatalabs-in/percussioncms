@@ -146,6 +146,11 @@ public final class PSPipelineJsonSchemaValidator {
           "JSON Schema type '" + typeName + "' is not supported at " + path);
     }
     if (type instanceof List<?> typeList) {
+      if (typeList.isEmpty()) {
+        // JSON Schema requires type arrays to be non-empty (#8512): fail closed instead of
+        // letting an empty type list match every instance.
+        throw new PSPipelineIrException("JSON Schema type must be a non-empty array at " + path);
+      }
       for (Object t : typeList) {
         if (!(t instanceof String typeName) || !SUPPORTED_TYPES.contains(typeName)) {
           throw new PSPipelineIrException(
@@ -530,7 +535,10 @@ public final class PSPipelineJsonSchemaValidator {
         return true;
       }
     }
-    return types.isEmpty();
+    // Fail closed (#8512): an empty or non-string-only type array (or a type of any other
+    // shape) matches nothing instead of every instance. checkSchema rejects these malformed
+    // shapes up front; this guard keeps validate() fail-closed if one ever slips through.
+    return false;
   }
 
   private static boolean matchesSingleType(Object instance, String type) {

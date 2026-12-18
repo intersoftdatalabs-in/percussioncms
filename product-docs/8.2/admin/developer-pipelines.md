@@ -667,7 +667,10 @@ Supported schema keywords are the common core: `type`, `enum`, `const`,
 `required`, `properties` / `patternProperties` / `additionalProperties`,
 `items`, length/item/property bounds, `minimum`/`maximum` (and exclusive
 forms), `multipleOf`, `pattern`, `allOf` / `anyOf` / `oneOf` / `not`, and
-local `$ref` pointers (`#/$defs/…`). `format` is annotation-only.
+local `$ref` pointers (`#/$defs/…`). `format` is annotation-only. As in JSON
+Schema proper, a `type` array must be non-empty and contain only type-name
+strings; `"type": []` is malformed and is rejected at save time instead of
+matching every payload.
 
 ## Product path — results paging (read)
 

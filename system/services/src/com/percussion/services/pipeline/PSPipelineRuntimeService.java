@@ -382,6 +382,14 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
         executeAdapter(resource, req, appName, result);
         recordAdapterStage(clock, result.getOperation());
       }
+      // #8512: invalidate dependent query caches immediately after a successful adapter
+      // mutation, BEFORE response-contract validation. The mutation has already committed in
+      // the adapter, so a later validation failure must not leave stale cached rows behind.
+      // (#8519 extracted the isQueryResource local into queryCacheKey(), so test the kind
+      // directly here; cache storage stays post-validation in updateQueryCache below.)
+      if (cached == null && !PipelineResourceIr.KIND_QUERY.equalsIgnoreCase(resource.getKind())) {
+        invalidateCacheForMutation(appName, resource.getName());
+      }
       // PDT-03/MAP-03 (#8405): validate projected result rows (nested shape included) before
       // pager slicing, so the contract describes the full document the caller receives.
       // Cache storage happens only AFTER validation (#8405 agy round-3): a schema-violating
@@ -444,6 +452,9 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     }
   }
 
+  // Post-validation cache storage only (#8405 anti-poisoning): mutation invalidation moved
+  // to execute() BEFORE validateJsonSchemaResponse (#8512), so a committed mutation followed
+  // by a response-validation failure still drops stale dependent query rows.
   private void updateQueryCache(
       String appName,
       PipelineResourceIr resource,
@@ -459,8 +470,6 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
         queryCache.put(cacheKey, entry);
         registerCacheDependencies(appName, resource, cacheKey);
       }
-    } else if (!PipelineResourceIr.KIND_QUERY.equalsIgnoreCase(resource.getKind())) {
-      invalidateCacheForMutation(appName, resource.getName());
     }
   }
 
