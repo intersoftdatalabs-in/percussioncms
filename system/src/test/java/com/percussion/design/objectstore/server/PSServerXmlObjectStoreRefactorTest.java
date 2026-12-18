@@ -258,6 +258,40 @@ class PSServerXmlObjectStoreRefactorTest {
   }
 
   @Test
+  void saveApplication_refreshesSummaryEnabledOnNonRenameSave() throws Exception {
+    // #8406: an enable flip saved without rename must refresh the cached
+    // summary, or activation gates keep answering "disabled" for the app.
+    StoreFixture fx = fixture();
+    PSApplication app = mock(PSApplication.class);
+    when(app.getName()).thenReturn("TestApp");
+    when(app.getId()).thenReturn(1);
+    when(app.getRequestRoot()).thenReturn("apps/TestApp");
+    when(app.getAcl()).thenReturn(new PSAcl());
+    when(app.isEnabled()).thenReturn(false);
+    Document doc = PSXmlDocumentBuilder.createXmlDocument();
+    doc.appendChild(doc.createElement("application"));
+    when(app.toXml()).thenReturn(doc);
+    fx.sums.addSummary(app, false);
+    assertFalse(fx.sums.getSummary("TestApp").isEnabled());
+
+    File appFile = tmp.resolve("apps").resolve("TestApp").resolve("TestApp.xml").toFile();
+    when(fx.handler.getApplicationFile("TestApp")).thenReturn(appFile);
+    stubStreams(fx.handler);
+
+    PSServerXmlObjectStore store = spy(fx.store);
+    doNothing().when(store).checkCanSaveApplication(any(), any());
+    doReturn(true).when(store).isApplicationLocked(any(), anyString());
+    doNothing().when(store).getApplicationLock(any(), anyString(), anyInt());
+    IPSLockerId lockId = mock(IPSLockerId.class);
+    PSSecurityToken tok = mock(PSSecurityToken.class);
+
+    when(app.isEnabled()).thenReturn(true);
+    store.saveApplication(app, lockId, tok, false);
+
+    assertTrue(fx.sums.getSummary("TestApp").isEnabled());
+  }
+
+  @Test
   void saveApplication_renamesApplicationRootAndOldFile() throws Exception {
     StoreFixture fx = fixture();
     Path appsDir = tmp.resolve("apps");
