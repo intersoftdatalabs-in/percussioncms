@@ -58,6 +58,20 @@ public class PSExplorerMessagesTmxParityTest {
       Pattern.compile("'(perc\\.ui\\.explorer@[^']+)'");
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^}]+\\}");
 
+  /** Segments parsed from {@code CmsUi.tmx} for {@code perc.ui.explorer@} keys (issue #8505). */
+  private record ExplorerTmxSegs(
+      Map<String, List<String>> enSegsByTuid,
+      Map<String, String> louSegByTuid,
+      Map<String, Map<String, String>> nonEnSegsByTuid) {}
+
+  /** Parity violations collected for {@code perc.ui.explorer@} keys (issue #8505). */
+  private static final class ParityViolations {
+    private final List<String> missing = new ArrayList<>();
+    private final List<String> mismatchedOrDuplicate = new ArrayList<>();
+    private final List<String> missingLou = new ArrayList<>();
+    private final List<String> placeholderMismatches = new ArrayList<>();
+  }
+
   @Test
   public void allContentExplorerKeys_areCatalogedInCmsUiTmx() throws Exception {
     Path messagesTs = resolveExplorerMessagesTs();
@@ -69,11 +83,30 @@ public class PSExplorerMessagesTmxParityTest {
     Set<String> tsKeys = extractExplorerKeys(Files.readString(messagesTs, StandardCharsets.UTF_8));
     assertFalse(tsKeys.isEmpty(), "Expected perc.ui.explorer@ keys in messages.ts");
 
+    ParityViolations violations = checkExplorerKeys(tsKeys, parseExplorerSegs(cmsUi));
+
+    assertTrue(
+        violations.missing.isEmpty(),
+        "Uncataloged perc.ui.explorer@ keys in messages.ts missing from CmsUi.tmx: "
+            + violations.missing);
+    assertTrue(
+        violations.mismatchedOrDuplicate.isEmpty(),
+        "Duplicate or mismatched en-us <seg> for perc.ui.explorer@ keys: "
+            + violations.mismatchedOrDuplicate);
+    assertTrue(
+        violations.missingLou.isEmpty(),
+        "perc.ui.explorer@ keys missing lou draft <seg> in CmsUi.tmx: " + violations.missingLou);
+    assertTrue(
+        violations.placeholderMismatches.isEmpty(),
+        "Translated perc.ui.explorer@ segments altered interpolation placeholders: "
+            + violations.placeholderMismatches);
+  }
+
+  private static ExplorerTmxSegs parseExplorerSegs(Path cmsUi) throws Exception {
     Map<String, List<String>> enSegsByTuid = new LinkedHashMap<>();
     Map<String, String> louSegByTuid = new LinkedHashMap<>();
     Map<String, Map<String, String>> nonEnSegsByTuid = new LinkedHashMap<>();
-    Document doc = parse(cmsUi);
-    NodeList tus = doc.getElementsByTagName("tu");
+    NodeList tus = parse(cmsUi).getElementsByTagName("tu");
     for (int i = 0; i < tus.getLength(); i++) {
       Element tu = (Element) tus.item(i);
       String tuid = tu.getAttribute("tuid");
@@ -83,78 +116,100 @@ public class PSExplorerMessagesTmxParityTest {
       List<String> enSegs = enSegsByTuid.computeIfAbsent(tuid, k -> new ArrayList<>());
       Map<String, String> nonEnSegs =
           nonEnSegsByTuid.computeIfAbsent(tuid, k -> new LinkedHashMap<>());
-      NodeList tuvs = tu.getElementsByTagName("tuv");
-      for (int j = 0; j < tuvs.getLength(); j++) {
-        Element tuv = (Element) tuvs.item(j);
-        String lang = tuv.getAttribute("xml:lang").toLowerCase(Locale.ROOT);
-        NodeList segs = tuv.getElementsByTagName("seg");
-        if (segs.getLength() == 0) {
-          continue;
-        }
-        String text = segs.item(0).getTextContent();
-        if ("en-us".equals(lang)) {
-          enSegs.add(text);
-        } else {
-          nonEnSegs.put(lang, text);
-          if ("lou".equals(lang)) {
-            louSegByTuid.put(tuid, text);
-          }
-        }
-      }
+      collectTuSegs(tu, tuid, enSegs, nonEnSegs, louSegByTuid);
     }
+    return new ExplorerTmxSegs(enSegsByTuid, louSegByTuid, nonEnSegsByTuid);
+  }
 
-    List<String> missing = new ArrayList<>();
-    List<String> mismatchedOrDuplicate = new ArrayList<>();
-    List<String> missingLou = new ArrayList<>();
-    List<String> placeholderMismatches = new ArrayList<>();
-
-    for (String tuid : tsKeys) {
-      String expectedEn = tuid.substring(PREFIX.length());
-      List<String> enSegs = enSegsByTuid.get(tuid);
-      if (enSegs == null || enSegs.isEmpty()) {
-        missing.add(tuid);
+  private static void collectTuSegs(
+      Element tu,
+      String tuid,
+      List<String> enSegs,
+      Map<String, String> nonEnSegs,
+      Map<String, String> louSegByTuid) {
+    NodeList tuvs = tu.getElementsByTagName("tuv");
+    for (int j = 0; j < tuvs.getLength(); j++) {
+      Element tuv = (Element) tuvs.item(j);
+      String lang = tuv.getAttribute("xml:lang").toLowerCase(Locale.ROOT);
+      NodeList segs = tuv.getElementsByTagName("seg");
+      if (segs.getLength() == 0) {
         continue;
       }
-      if (enSegs.size() != 1 || !expectedEn.equals(enSegs.get(0))) {
-        mismatchedOrDuplicate.add(tuid + " -> " + enSegs);
-      }
-      String lou = louSegByTuid.get(tuid);
-      if (lou == null || lou.isBlank()) {
-        missingLou.add(tuid);
-      }
-      List<String> expectedPlaceholders = extractPlaceholders(expectedEn);
-      if (!expectedPlaceholders.isEmpty()) {
-        for (Map.Entry<String, String> entry :
-            nonEnSegsByTuid.getOrDefault(tuid, Map.of()).entrySet()) {
-          List<String> actualPlaceholders = extractPlaceholders(entry.getValue());
-          if (!expectedPlaceholders.equals(actualPlaceholders)) {
-            placeholderMismatches.add(
-                tuid
-                    + " ["
-                    + entry.getKey()
-                    + "] expected="
-                    + expectedPlaceholders
-                    + " actual="
-                    + actualPlaceholders);
-          }
-        }
+      String text = segs.item(0).getTextContent();
+      if ("en-us".equals(lang)) {
+        enSegs.add(text);
+      } else {
+        collectNonEnSeg(lang, text, tuid, nonEnSegs, louSegByTuid);
       }
     }
+  }
 
-    assertTrue(
-        missing.isEmpty(),
-        "Uncataloged perc.ui.explorer@ keys in messages.ts missing from CmsUi.tmx: " + missing);
-    assertTrue(
-        mismatchedOrDuplicate.isEmpty(),
-        "Duplicate or mismatched en-us <seg> for perc.ui.explorer@ keys: "
-            + mismatchedOrDuplicate);
-    assertTrue(
-        missingLou.isEmpty(),
-        "perc.ui.explorer@ keys missing lou draft <seg> in CmsUi.tmx: " + missingLou);
-    assertTrue(
-        placeholderMismatches.isEmpty(),
-        "Translated perc.ui.explorer@ segments altered interpolation placeholders: "
-            + placeholderMismatches);
+  private static void collectNonEnSeg(
+      String lang,
+      String text,
+      String tuid,
+      Map<String, String> nonEnSegs,
+      Map<String, String> louSegByTuid) {
+    nonEnSegs.put(lang, text);
+    if ("lou".equals(lang)) {
+      louSegByTuid.put(tuid, text);
+    }
+  }
+
+  private static ParityViolations checkExplorerKeys(Set<String> tsKeys, ExplorerTmxSegs segs) {
+    ParityViolations violations = new ParityViolations();
+    for (String tuid : tsKeys) {
+      checkSingleExplorerKey(tuid, segs, violations);
+    }
+    return violations;
+  }
+
+  private static void checkSingleExplorerKey(
+      String tuid, ExplorerTmxSegs segs, ParityViolations violations) {
+    String expectedEn = tuid.substring(PREFIX.length());
+    List<String> enSegs = segs.enSegsByTuid().get(tuid);
+    if (enSegs == null || enSegs.isEmpty()) {
+      violations.missing.add(tuid);
+      return;
+    }
+    if (enSegs.size() != 1 || !expectedEn.equals(enSegs.get(0))) {
+      violations.mismatchedOrDuplicate.add(tuid + " -> " + enSegs);
+    }
+    String lou = segs.louSegByTuid().get(tuid);
+    if (lou == null || lou.isBlank()) {
+      violations.missingLou.add(tuid);
+    }
+    collectPlaceholderMismatches(tuid, expectedEn, segs, violations);
+  }
+
+  private static void collectPlaceholderMismatches(
+      String tuid, String expectedEn, ExplorerTmxSegs segs, ParityViolations violations) {
+    List<String> expectedPlaceholders = extractPlaceholders(expectedEn);
+    if (expectedPlaceholders.isEmpty()) {
+      return;
+    }
+    for (Map.Entry<String, String> entry :
+        segs.nonEnSegsByTuid().getOrDefault(tuid, Map.of()).entrySet()) {
+      collectPlaceholderMismatch(tuid, expectedPlaceholders, entry, violations);
+    }
+  }
+
+  private static void collectPlaceholderMismatch(
+      String tuid,
+      List<String> expectedPlaceholders,
+      Map.Entry<String, String> entry,
+      ParityViolations violations) {
+    List<String> actualPlaceholders = extractPlaceholders(entry.getValue());
+    if (!expectedPlaceholders.equals(actualPlaceholders)) {
+      violations.placeholderMismatches.add(
+          tuid
+              + " ["
+              + entry.getKey()
+              + "] expected="
+              + expectedPlaceholders
+              + " actual="
+              + actualPlaceholders);
+    }
   }
 
   /**
