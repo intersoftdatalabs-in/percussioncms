@@ -14675,7 +14675,7 @@
   "3fd373ad533c728f1c86b65d865f5b368f6157344ec31978506279958da2ab64": "Блог",
   "3fd4caa048d123bc678184b97295e6d74ec16ac1d27c1721f52f51f4e4bd329e": "الاسم الرئيسي",
   "3fd927b927c1b56295b7de9f7aeaa73ecae348b74864d9c502467156f13063e3": "Рядок запиту містив одну або кілька проблем синтаксичного аналізу. Пошук \n\t\t\t\tпідсистема ''{0}'' повернула певну помилку аналізу ''{1}''.",
-  "3fd9dc28253eb898e55a21adc85d82ab46ca469f972998f191583c3c6dc55a26": "Die geklonte Kopie von {name} konnte nicht in {newName} umbenannt werden. the copy remains at {copy}. Versuchen Sie die Umbenennung erneut oder öffnen Sie den Zielordner, um ihn zu finden.",
+  "3fd9dc28253eb898e55a21adc85d82ab46ca469f972998f191583c3c6dc55a26": "Die geklonte Kopie von {name} konnte nicht in {newName} umbenannt werden. Die Kopie verbleibt unter {copy}. Versuchen Sie die Umbenennung erneut oder öffnen Sie den Zielordner, um ihn zu finden.",
   "3fd9fe9460b3d71fd6612fb71928b9c758f5996f970a53e7cf3910a6f66919d8": "Steckplatz gespeichert.",
   "3fda382a0dd628630f69f06bad2d5c43a662eab62b7a94bc46d1b474d6e0beab": "Wijs sites en mappen toe aan de geselecteerde workflow",
   "3fda6ddfeaaf047a3e5a0fa04474bea9f8e89af74eaac88e14393a2dc9eeee6c": "Copier les sous-dossiers et le contenu du site",
