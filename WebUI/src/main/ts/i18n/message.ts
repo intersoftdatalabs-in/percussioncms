@@ -1534,6 +1534,41 @@ GADGET_DESC_DASHBOARD_CONFIG:
           "perc.ui.publish.design.editions@Unscheduled",
         EMPTY_SEARCH_FILTER:
           "perc.ui.publish.design.editions@No editions match this search or filter. Clear the search or filter to see the full list.",
+        EDITION_TYPE: "perc.ui.publish.design.editions@Edition type",
+        EDITION_TYPE_NORMAL: "perc.ui.publish.design.editions@Normal",
+        EDITION_TYPE_AUTOMATIC: "perc.ui.publish.design.editions@Automatic",
+        PUBLISH_SERVER: "perc.ui.publish.design.editions@Publish server",
+        PUBLISH_SERVER_NONE:
+          "perc.ui.publish.design.editions@Site default server",
+        PUBLISH_SERVER_ARIA:
+          "perc.ui.publish.design.editions@Edition publish server",
+        ASSEMBLY_CONTEXT: "perc.ui.publish.design.editions@Assembly context",
+        SELECT_ASSEMBLY_CONTEXT:
+          "perc.ui.publish.design.editions@Select assembly context (optional)",
+        PRE_TASKS: "perc.ui.publish.design.editions@Pre-edition tasks",
+        POST_TASKS: "perc.ui.publish.design.editions@Post-edition tasks",
+        TASKS_NONE: "perc.ui.publish.design.editions@None",
+        TASK_PHASE: "perc.ui.publish.design.editions@Phase",
+        TASK_PHASE_PRE: "perc.ui.publish.design.editions@Before edition",
+        TASK_PHASE_POST: "perc.ui.publish.design.editions@After edition",
+        TASK_EXTENSION: "perc.ui.publish.design.editions@Extension",
+        TASK_EXTENSION_PLACEHOLDER:
+          "perc.ui.publish.design.editions@Extension name",
+        TASK_CONTINUE_ON_FAILURE:
+          "perc.ui.publish.design.editions@Continue on failure",
+        TASK_PARAMS: "perc.ui.publish.design.editions@Parameters",
+        TASK_PARAM_NAME: "perc.ui.publish.design.editions@Parameter name",
+        TASK_PARAM_VALUE: "perc.ui.publish.design.editions@Parameter value",
+        ADD_TASK: "perc.ui.publish.design.editions@Add task",
+        SAVE_TASK: "perc.ui.publish.design.editions@Save task",
+        EDIT_TASK: "perc.ui.publish.design.editions@Edit task",
+        ADD_PARAM: "perc.ui.publish.design.editions@Add parameter",
+        REMOVE_PARAM: "perc.ui.publish.design.editions@Remove parameter",
+        CONFIRM_REMOVE_TASK:
+          "perc.ui.publish.design.editions@Remove this edition task? The edition itself is not deleted.",
+        TASK_EXTENSION_REQUIRED:
+          "perc.ui.publish.design.editions@Extension name is required",
+        TASK_FAILED: "perc.ui.publish.design.editions@Could not save the edition task",
       },
       CONTENT_LISTS: {
         DESCRIPTION: "perc.ui.publish.design.contentLists@Description",

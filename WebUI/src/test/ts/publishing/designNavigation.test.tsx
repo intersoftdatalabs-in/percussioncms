@@ -24,6 +24,13 @@ vi.mock("@/api/home/homeApi", () => ({
 }));
 
 vi.mock("@/api/publishing/designApi", () => ({
+  listEditionTasks: vi.fn().mockResolvedValue([]),
+  createEditionTask: vi.fn(),
+  updateEditionTask: vi.fn(),
+  deleteEditionTask: vi.fn(),
+  reorderEditionTask: vi.fn(),
+  listEditionPublishServers: vi.fn().mockResolvedValue([]),
+  listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
   listEditionsBySite: vi.fn().mockResolvedValue([{ editionId: "9", name: "Ed1" }]),
   listContentLists: vi.fn().mockResolvedValue([]),
   listContexts: vi.fn().mockResolvedValue([]),

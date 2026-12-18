@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EditionEditor } from "@/publishing/design/EditionEditor";
 
@@ -25,6 +25,13 @@ const listContentLists = vi.fn();
 const listContexts = vi.fn();
 
 vi.mock("@/api/publishing/designApi", () => ({
+  listEditionTasks: vi.fn().mockResolvedValue([]),
+  createEditionTask: vi.fn(),
+  updateEditionTask: vi.fn(),
+  deleteEditionTask: vi.fn(),
+  reorderEditionTask: vi.fn(),
+  listEditionPublishServers: vi.fn().mockResolvedValue([]),
+  listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
   createEdition: vi.fn(),
   updateEdition: vi.fn(),
   deleteEdition: vi.fn(),
@@ -49,8 +56,12 @@ function renderOpen() {
 }
 
 async function chooseListAndContext(): Promise<void> {
-  await screen.findByRole("option", { name: "Home Pages" });
-  await screen.findByRole("option", { name: "Publish" });
+  await within(screen.getByTestId("edition-assoc-content-list")).findByRole("option", {
+    name: "Home Pages",
+  });
+  await within(screen.getByTestId("edition-assoc-context")).findByRole("option", {
+    name: "Publish",
+  });
   fireEvent.change(screen.getByTestId("edition-assoc-content-list"), {
     target: { value: "5" },
   });
@@ -85,7 +96,9 @@ describe("EditionEditor associate content list", () => {
 
   it("does not call the server when the content list is missing", async () => {
     renderOpen();
-    await screen.findByRole("option", { name: "Publish" });
+    await within(screen.getByTestId("edition-assoc-context")).findByRole("option", {
+      name: "Publish",
+    });
     fireEvent.change(screen.getByTestId("edition-assoc-context"), {
       target: { value: "9" },
     });
@@ -99,7 +112,9 @@ describe("EditionEditor associate content list", () => {
 
   it("does not call the server when the delivery context is missing", async () => {
     renderOpen();
-    await screen.findByRole("option", { name: "Home Pages" });
+    await within(screen.getByTestId("edition-assoc-content-list")).findByRole("option", {
+      name: "Home Pages",
+    });
     fireEvent.change(screen.getByTestId("edition-assoc-content-list"), {
       target: { value: "5" },
     });

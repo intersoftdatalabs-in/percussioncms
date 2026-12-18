@@ -24,6 +24,7 @@ import com.percussion.publishingdesign.data.PSDeliveryTypeSummary;
 import com.percussion.publishingdesign.data.PSDemandPublishRequest;
 import com.percussion.publishingdesign.data.PSEditionContentListAssoc;
 import com.percussion.publishingdesign.data.PSEditionSummary;
+import com.percussion.publishingdesign.data.PSEditionTaskSummary;
 import com.percussion.publishingdesign.data.PSLocationSchemeSummary;
 import com.percussion.publishingdesign.data.PSRuntimeEditionStatus;
 import com.percussion.publishingdesign.data.PSRuntimeJobResponse;
@@ -44,9 +45,11 @@ import com.percussion.services.publisher.IPSContentList;
 import com.percussion.services.publisher.IPSDeliveryType;
 import com.percussion.services.publisher.IPSEdition;
 import com.percussion.services.publisher.IPSEditionContentList;
+import com.percussion.services.publisher.IPSEditionTaskDef;
 import com.percussion.services.publisher.IPSPublisherService;
 import com.percussion.services.publisher.PSPublisherServiceLocator;
 import com.percussion.services.publisher.data.PSEditionContentList;
+import com.percussion.services.publisher.data.PSEditionType;
 import com.percussion.services.publisher.data.PSEditionContentListPK;
 import com.percussion.services.sitemgr.IPSLocationScheme;
 import com.percussion.services.sitemgr.IPSPublishingContext;
@@ -81,6 +84,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -131,6 +135,14 @@ public class PSPublishingDesignRestService {
 
   static final String EDITION_SCHEDULE_END_BEFORE_START =
       "Edition expiry must be after the embargo date";
+
+  static final String EDITION_TYPE_INVALID = "Unknown edition type";
+  static final String EDITION_TASK_EXTENSION_REQUIRED = "Extension name is required";
+  static final String EDITION_TASK_PHASE_INVALID = "Task phase must be pre or post";
+  static final String EDITION_TASK_PARAM_NAME_REQUIRED = "Task parameter name is required";
+  /** Move request was not the previous or next position within the task phase. */
+  static final String EDITION_TASK_SEQUENCE_NOT_ADJACENT =
+      "sequence must be the adjacent position within the task phase";
   static final String CONTENT_LIST_NAME_CONFLICT = "Content list name already exists";
   /** Matches {@code RXCONTENTLIST.NAME} VARCHAR(100). */
   static final int MAX_CONTENT_LIST_NAME_LENGTH = 100;
@@ -585,6 +597,8 @@ public class PSPublishingDesignRestService {
     }
     copy.setStartDate(source.getStartDate());
     copy.setEndDate(source.getEndDate());
+    // pubServerId is intentionally not copied: it names a server of the source
+    // site, and the target site may not have that server.
     copy.setSiteId(toSiteGuid(targetSiteId));
     // setName writes the visible display title. Apply it last so the source title cannot replace it.
     copy.setName(newName);
@@ -1439,7 +1453,9 @@ public class PSPublishingDesignRestService {
         pcl.setSequence(nextAssociationSequence(existingLinks));
       }
       publisherService.saveEditionContentList(pcl);
-      return toContentListSummary(cl);
+      PSContentListSummary summary = toContentListSummary(cl);
+      applyAssociationFields(summary, pcl);
+      return summary;
     } catch (PSNotFoundException e) {
       throw notFound("Edition or content list not found");
     } catch (WebApplicationException e) {
@@ -1536,6 +1552,397 @@ public class PSPublishingDesignRestService {
     } catch (Exception e) {
       throw internalError(e);
     }
+  }
+
+  // ---- Edition pre/post tasks ----
+  //
+  // Runtime phase is the sign of the stored sequence (see PSPublishingJob
+  // isTaskInPhase): negative runs before the edition, zero or positive after
+  // it, ascending within each phase. Writes that append, move, or reorder a
+  // task renumber its phase canonically (pre: -n..-1 in run order, post:
+  // 0..n-1) so run order is exactly the order the editor shows.
+
+  @GET
+  @Path("/editions/{editionId}/tasks")
+  @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  public List<PSEditionTaskSummary> listEditionTasks(@PathParam("editionId") String editionId) {
+    requireNonBlank(editionId, "editionId");
+    try {
+      IPSGuid edGuid = toEditionGuid(editionId);
+      List<PSEditionTaskSummary> out = new ArrayList<>();
+      for (IPSEditionTaskDef task : orderedEditionTasks(edGuid)) {
+        out.add(toEditionTaskSummary(task, edGuid));
+      }
+      return out;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw internalError(e);
+    }
+  }
+
+  @POST
+  @Path("/editions/{editionId}/tasks")
+  @Consumes({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  public PSEditionTaskSummary createEditionTask(
+      @PathParam("editionId") String editionId, PSEditionTaskSummary body) {
+    requireDesignWrite();
+    requireNonBlank(editionId, "editionId");
+    if (body == null || isBlank(body.getExtensionName())) {
+      throw badRequest(EDITION_TASK_EXTENSION_REQUIRED);
+    }
+    Map<String, String> params = validatedTaskParams(body.getParams());
+    Boolean requestedPre = requestedTaskPhase(body);
+    if (body.getSequence() != null
+        && requestedPre != null
+        && requestedPre.booleanValue() != (body.getSequence() < 0)) {
+      throw badRequest(EDITION_TASK_PHASE_INVALID);
+    }
+    try {
+      IPSGuid edGuid = toEditionGuid(editionId);
+      publisherService.loadEdition(edGuid); // existence
+      IPSEditionTaskDef task = publisherService.createEditionTask();
+      task.setEditionId(edGuid);
+      task.setExtensionName(body.getExtensionName().trim());
+      task.setContinueOnFailure(Boolean.TRUE.equals(body.getContinueOnFailure()));
+      applyTaskParams(task, params);
+      boolean pre = requestedPre != null ? requestedPre : body.getSequence() == null ? false : body.getSequence() < 0;
+      if (body.getSequence() != null) {
+        task.setSequence(body.getSequence());
+        publisherService.saveEditionTask(task);
+      } else {
+        List<IPSEditionTaskDef> phaseTasks = tasksInPhase(orderedEditionTasks(edGuid), pre);
+        phaseTasks.add(task);
+        task.setSequence(
+            canonicalSequence(pre, phaseTasks.size() - 1, phaseTasks.size()));
+        publisherService.saveEditionTask(task);
+        renumberTaskPhase(phaseTasks, pre);
+      }
+      return toEditionTaskSummary(task, edGuid);
+    } catch (PSNotFoundException e) {
+      throw notFound("Edition not found");
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw internalError(e);
+    }
+  }
+
+  @PUT
+  @Path("/editions/{editionId}/tasks/{taskId}")
+  @Consumes({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  public PSEditionTaskSummary updateEditionTask(
+      @PathParam("editionId") String editionId,
+      @PathParam("taskId") String taskId,
+      PSEditionTaskSummary body) {
+    requireDesignWrite();
+    requireNonBlank(editionId, "editionId");
+    requireNonBlank(taskId, "taskId");
+    if (body == null) {
+      throw badRequest("body is required");
+    }
+    if (body.getExtensionName() != null && isBlank(body.getExtensionName())) {
+      throw badRequest(EDITION_TASK_EXTENSION_REQUIRED);
+    }
+    Map<String, String> params =
+        body.getParams() == null ? null : validatedTaskParams(body.getParams());
+    Boolean requestedPre = requestedTaskPhase(body);
+    try {
+      IPSGuid edGuid = toEditionGuid(editionId);
+      IPSEditionTaskDef found = requireEditionTask(edGuid, taskId);
+      boolean currentPre = found.getSequence() < 0;
+      requireConsistentTaskPhase(body, requestedPre);
+      // Mutate the instance from the ordered load, not the separately found one: the two are
+      // distinct detached copies, and PSEditionTaskDef.equals compares mutable scalars, so
+      // list removal/index checks on the found instance can miss after edits.
+      List<IPSEditionTaskDef> ordered = orderedEditionTasks(edGuid);
+      IPSEditionTaskDef task = loadedTask(ordered, found);
+      applyEditionTaskScalars(task, body, params);
+      if (requestedPre != null && requestedPre.booleanValue() != currentPre) {
+        moveEditionTaskToPhase(ordered, task, currentPre, requestedPre);
+      } else {
+        if (body.getSequence() != null) {
+          task.setSequence(body.getSequence());
+        }
+        publisherService.saveEditionTask(task);
+      }
+      return toEditionTaskSummary(task, edGuid);
+    } catch (PSNotFoundException e) {
+      throw notFound("Edition task not found");
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw internalError(e);
+    }
+  }
+
+  @DELETE
+  @Path("/editions/{editionId}/tasks/{taskId}")
+  public void deleteEditionTask(
+      @PathParam("editionId") String editionId, @PathParam("taskId") String taskId) {
+    requireDesignWrite();
+    requireNonBlank(editionId, "editionId");
+    requireNonBlank(taskId, "taskId");
+    try {
+      IPSGuid edGuid = toEditionGuid(editionId);
+      // Same in-use rule as disassociate/reorder: a running job keeps its tasks.
+      rejectEditionInUse(edGuid);
+      IPSEditionTaskDef task = requireEditionTask(edGuid, taskId);
+      publisherService.deleteEditionTask(task);
+    } catch (PSNotFoundException e) {
+      throw notFound("Edition task not found");
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw internalError(e);
+    }
+  }
+
+  /**
+   * Move one task to an adjacent 0-based position within its phase. Stored sequences are
+   * rewritten canonically for that phase. HTTP 400 when the position is missing or not adjacent;
+   * 403 when the caller cannot write design; 409 while a publish job is running for the edition.
+   */
+  @PUT
+  @Path("/editions/{editionId}/tasks/{taskId}/sequence")
+  @Consumes({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  public void reorderEditionTask(
+      @PathParam("editionId") String editionId,
+      @PathParam("taskId") String taskId,
+      PSEditionTaskSummary body) {
+    requireDesignWrite();
+    requireNonBlank(editionId, "editionId");
+    requireNonBlank(taskId, "taskId");
+    if (body == null || body.getSequence() == null) {
+      throw badRequest("sequence is required");
+    }
+    try {
+      IPSGuid edGuid = toEditionGuid(editionId);
+      rejectEditionInUse(edGuid);
+      IPSEditionTaskDef task = requireEditionTask(edGuid, taskId);
+      boolean pre = task.getSequence() < 0;
+      List<IPSEditionTaskDef> phaseTasks = tasksInPhase(orderedEditionTasks(edGuid), pre);
+      // Match by task id and renumber the list instance: the found instance is a separate
+      // detached copy, and equals() compares mutable scalars across sessions unreliably.
+      int from = indexOfTaskById(phaseTasks, task);
+      if (from < 0) {
+        throw notFound("Edition task not found");
+      }
+      IPSEditionTaskDef moving = phaseTasks.get(from);
+      int to = body.getSequence();
+      if (to < 0 || to >= phaseTasks.size() || Math.abs(to - from) != 1) {
+        throw badRequest(EDITION_TASK_SEQUENCE_NOT_ADJACENT);
+      }
+      phaseTasks.remove(from);
+      phaseTasks.add(to, moving);
+      renumberTaskPhase(phaseTasks, pre);
+    } catch (PSNotFoundException e) {
+      throw notFound("Edition task not found");
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw internalError(e);
+    }
+  }
+
+  /** An explicit sequence must agree in sign with an explicit phase, when both are sent. */
+  private static void requireConsistentTaskPhase(PSEditionTaskSummary body, Boolean requestedPre) {
+    if (body.getSequence() != null
+        && requestedPre != null
+        && requestedPre.booleanValue() != (body.getSequence() < 0)) {
+      throw badRequest(EDITION_TASK_PHASE_INVALID);
+    }
+  }
+
+  /** Apply the scalar task fields present on an update body; params replace when non-null. */
+  private static void applyEditionTaskScalars(
+      IPSEditionTaskDef task, PSEditionTaskSummary body, Map<String, String> params) {
+    if (body.getExtensionName() != null) {
+      task.setExtensionName(body.getExtensionName().trim());
+    }
+    if (body.getContinueOnFailure() != null) {
+      task.setContinueOnFailure(body.getContinueOnFailure());
+    }
+    if (params != null) {
+      applyTaskParams(task, params);
+    }
+  }
+
+  /** The instance for {@code task} from an ordered load, matched by task id. */
+  private static IPSEditionTaskDef loadedTask(
+      List<IPSEditionTaskDef> ordered, IPSEditionTaskDef task) {
+    if (task.getTaskId() != null) {
+      for (IPSEditionTaskDef candidate : ordered) {
+        if (candidate.getTaskId() != null
+            && candidate.getTaskId().longValue() == task.getTaskId().longValue()) {
+          return candidate;
+        }
+      }
+    }
+    return task;
+  }
+
+  /** Index of the task with the same task id in a phase list, or -1. */
+  private static int indexOfTaskById(List<IPSEditionTaskDef> phaseTasks, IPSEditionTaskDef task) {
+    if (task.getTaskId() == null) {
+      return -1;
+    }
+    for (int i = 0; i < phaseTasks.size(); i++) {
+      IPSGuid candidateId = phaseTasks.get(i).getTaskId();
+      if (candidateId != null && candidateId.longValue() == task.getTaskId().longValue()) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Move a task to the end of another phase. The target-phase renumber persists the moved task
+   * once (its sequence always changes sign), with the scalar edits already applied to it; saving
+   * it beforehand would merge the same detached instance twice and trip the optimistic-lock
+   * version on the second save.
+   */
+  private void moveEditionTaskToPhase(
+      List<IPSEditionTaskDef> ordered,
+      IPSEditionTaskDef task,
+      boolean currentPre,
+      boolean targetPre) {
+    List<IPSEditionTaskDef> sourcePhase = tasksInPhase(ordered, currentPre);
+    sourcePhase.remove(task);
+    renumberTaskPhase(sourcePhase, currentPre);
+    List<IPSEditionTaskDef> targetPhase = tasksInPhase(ordered, targetPre);
+    targetPhase.add(task);
+    renumberTaskPhase(targetPhase, targetPre);
+  }
+
+  private IPSEditionTaskDef requireEditionTask(IPSGuid editionGuid, String taskId) {
+    IPSGuid taskGuid = guidManager.makeGuid(taskId, PSTypeEnum.EDITION_TASK_DEF);
+    IPSEditionTaskDef task;
+    try {
+      task = publisherService.findEditionTaskById(taskGuid);
+    } catch (PSNotFoundException e) {
+      throw notFound("Edition task not found");
+    }
+    if (task == null
+        || task.getEditionId() == null
+        || task.getEditionId().longValue() != editionGuid.longValue()) {
+      throw notFound("Edition task not found");
+    }
+    return task;
+  }
+
+  /** Tasks of one edition in stored-sequence (run) order. */
+  private List<IPSEditionTaskDef> orderedEditionTasks(IPSGuid editionGuid) {
+    List<IPSEditionTaskDef> tasks = publisherService.loadEditionTasks(editionGuid);
+    List<IPSEditionTaskDef> ordered = new ArrayList<>();
+    if (tasks == null) {
+      return ordered;
+    }
+    for (IPSEditionTaskDef task : tasks) {
+      if (task != null) {
+        ordered.add(task);
+      }
+    }
+    ordered.sort((left, right) -> Integer.compare(left.getSequence(), right.getSequence()));
+    return ordered;
+  }
+
+  private static List<IPSEditionTaskDef> tasksInPhase(List<IPSEditionTaskDef> ordered, boolean pre) {
+    List<IPSEditionTaskDef> out = new ArrayList<>();
+    for (IPSEditionTaskDef task : ordered) {
+      if ((task.getSequence() < 0) == pre) {
+        out.add(task);
+      }
+    }
+    return out;
+  }
+
+  /** Canonical sequence for position {@code index} in a phase of {@code phaseSize} tasks. */
+  private static int canonicalSequence(boolean pre, int index, int phaseSize) {
+    return pre ? index - phaseSize : index;
+  }
+
+  /**
+   * Rewrite one phase to canonical sequences in list order, saving only tasks that change. The
+   * phase is explicit because a task just moved across phases still carries its old sequence sign
+   * until it is renumbered here.
+   */
+  private void renumberTaskPhase(List<IPSEditionTaskDef> phaseTasks, boolean pre) {
+    for (int i = 0; i < phaseTasks.size(); i++) {
+      IPSEditionTaskDef task = phaseTasks.get(i);
+      int want = canonicalSequence(pre, i, phaseTasks.size());
+      if (task.getSequence() != want) {
+        task.setSequence(want);
+        publisherService.saveEditionTask(task);
+      }
+    }
+  }
+
+  /** Validate task params before any write. Blank values are dropped, blank names rejected. */
+  private static Map<String, String> validatedTaskParams(Map<String, String> params) {
+    Map<String, String> out = new LinkedHashMap<>();
+    if (params == null) {
+      return out;
+    }
+    for (Map.Entry<String, String> entry : params.entrySet()) {
+      if (entry.getKey() == null || entry.getKey().isBlank()) {
+        throw badRequest(EDITION_TASK_PARAM_NAME_REQUIRED);
+      }
+      if (entry.getValue() != null && !entry.getValue().isBlank()) {
+        out.put(entry.getKey().trim(), entry.getValue());
+      }
+    }
+    return out;
+  }
+
+  /** Replace a task's params with exactly {@code params} (validated, blank values dropped). */
+  private static void applyTaskParams(IPSEditionTaskDef task, Map<String, String> params) {
+    Map<String, String> existing = task.getParams();
+    if (existing != null && !existing.isEmpty()) {
+      for (String name : new ArrayList<>(existing.keySet())) {
+        task.removeParam(name);
+      }
+    }
+    for (Map.Entry<String, String> entry : params.entrySet()) {
+      task.setParam(entry.getKey(), entry.getValue());
+    }
+  }
+
+  private static Boolean requestedTaskPhase(PSEditionTaskSummary body) {
+    if (body.getPhase() == null || body.getPhase().isBlank()) {
+      return null;
+    }
+    String phase = body.getPhase().trim().toLowerCase(Locale.ROOT);
+    if ("pre".equals(phase)) {
+      return Boolean.TRUE;
+    }
+    if ("post".equals(phase)) {
+      return Boolean.FALSE;
+    }
+    throw badRequest(EDITION_TASK_PHASE_INVALID);
+  }
+
+  private static PSEditionTaskSummary toEditionTaskSummary(IPSEditionTaskDef task, IPSGuid editionGuid) {
+    PSEditionTaskSummary s = new PSEditionTaskSummary();
+    // Full longValue (see toEditionSummary): taskId must round-trip through
+    // makeGuid(String, EDITION_TASK_DEF) on multi-host installs.
+    if (task.getTaskId() != null) {
+      s.setTaskId(String.valueOf(task.getTaskId().longValue()));
+    }
+    if (task.getEditionId() != null) {
+      s.setEditionId(String.valueOf(task.getEditionId().longValue()));
+    } else if (editionGuid != null) {
+      s.setEditionId(String.valueOf(editionGuid.longValue()));
+    }
+    s.setExtensionName(task.getExtensionName());
+    s.setContinueOnFailure(task.getContinueOnFailure());
+    s.setSequence(task.getSequence());
+    s.setPhase(task.getSequence() < 0 ? "pre" : "post");
+    Map<String, String> params = task.getParams();
+    s.setParams(params == null ? new LinkedHashMap<>() : new LinkedHashMap<>(params));
+    return s;
   }
 
   // ---- Contexts / schemes ----
@@ -2012,6 +2419,22 @@ public class PSPublishingDesignRestService {
     if (nextStart != null && nextEnd != null && !nextEnd.after(nextStart)) {
       throw badRequest(EDITION_SCHEDULE_END_BEFORE_START);
     }
+    // Resolve type and publish server before any field is written, so a 400
+    // leaves the stored row unchanged. Omitted editionType leaves the stored
+    // type; an omitted pubServerId leaves the stored server, while a blank
+    // one clears it (site default).
+    PSEditionType nextEditionType = parseEditionType(body.getEditionType());
+    boolean applyPubServer = body.getPubServerId() != null;
+    IPSGuid nextPubServerId =
+        !applyPubServer || body.getPubServerId().isBlank()
+            ? null
+            : guidManager.makeGuid(body.getPubServerId().trim(), PSTypeEnum.PUBLISHING_SERVER);
+    if (nextEditionType != null) {
+      edition.setEditionType(nextEditionType);
+    }
+    if (applyPubServer) {
+      edition.setPubServerId(nextPubServerId);
+    }
     if (body.getComment() != null) {
       edition.setComment(body.getComment());
     }
@@ -2226,6 +2649,15 @@ public class PSPublishingDesignRestService {
     }
     s.setStartDate(formatEditionScheduleDate(edition.getStartDate()));
     s.setEndDate(formatEditionScheduleDate(edition.getEndDate()));
+    if (edition.getEditionType() != null) {
+      s.setEditionType(edition.getEditionType().name());
+    }
+    if (edition.getPubServerId() != null) {
+      // Full longValue, not getUUID(): on multi-host installs the guid carries a hostId that
+      // the 32-bit UUID drops, and the value must round-trip through makeGuid(String, ...)
+      // (which parses a bare numeric string as the full long). Identical when hostId is 0.
+      s.setPubServerId(String.valueOf(edition.getPubServerId().longValue()));
+    }
     return s;
   }
 
@@ -2933,12 +3365,26 @@ public class PSPublishingDesignRestService {
       }
       try {
         IPSContentList cl = publisherService.loadContentList(link.getContentListId());
-        out.add(toContentListSummary(cl));
+        PSContentListSummary summary = toContentListSummary(cl);
+        applyAssociationFields(summary, link);
+        out.add(summary);
       } catch (PSNotFoundException ignored) {
         // skip orphan associations
       }
     }
     return out;
+  }
+
+  /** Copy the edition-association context/sequence onto a content-list summary. */
+  private static void applyAssociationFields(
+      PSContentListSummary summary, IPSEditionContentList link) {
+    if (link.getDeliveryContextId() != null) {
+      summary.setDeliveryContextId(String.valueOf(link.getDeliveryContextId().getUUID()));
+    }
+    if (link.getAssemblyContextId() != null) {
+      summary.setAssemblyContextId(String.valueOf(link.getAssemblyContextId().getUUID()));
+    }
+    summary.setSequence(link.getSequence());
   }
 
   /** Next 1-based sequence, or 1 when no association has a sequence yet. */
@@ -3406,6 +3852,21 @@ public class PSPublishingDesignRestService {
       throw conflict(DELIVERY_TYPE_NAME_CONFLICT);
     } catch (PSNotFoundException e) {
       // name is free
+    }
+  }
+
+  /**
+   * Parse an edition type wire value. Null (omitted) or blank leaves the stored type unchanged;
+   * any other value must name a {@link PSEditionType} (case-insensitive) or the update is a 400.
+   */
+  private static PSEditionType parseEditionType(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    try {
+      return PSEditionType.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      throw badRequest(EDITION_TYPE_INVALID);
     }
   }
 

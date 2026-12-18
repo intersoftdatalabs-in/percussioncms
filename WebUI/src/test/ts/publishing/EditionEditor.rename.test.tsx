@@ -25,6 +25,13 @@ const associateContentList = vi.fn();
 const disassociateContentList = vi.fn();
 
 vi.mock("@/api/publishing/designApi", () => ({
+  listEditionTasks: vi.fn().mockResolvedValue([]),
+  createEditionTask: vi.fn(),
+  updateEditionTask: vi.fn(),
+  deleteEditionTask: vi.fn(),
+  reorderEditionTask: vi.fn(),
+  listEditionPublishServers: vi.fn().mockResolvedValue([]),
+  listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
   createEdition: vi.fn(),
   updateEdition: (...args: unknown[]) => updateEdition(...args),
   deleteEdition: vi.fn(),
@@ -114,6 +121,8 @@ describe("EditionEditor rename", () => {
         priority: 4,
         siteId: "1",
         editionId: "12",
+        editionType: "AUTOMATIC",
+        pubServerId: "",
       }),
     );
   });

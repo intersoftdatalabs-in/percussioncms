@@ -17,6 +17,9 @@
 
 import { del, get, post, put } from "../client";
 import { SERVICES_ROOT } from "../paths";
+import { listExtensions, normalizeSupportedInterfaces } from "../developer/extensionsApi";
+import { listServers } from "./serversApi";
+import type { PublishServer } from "./types";
 
 export interface EditionSummary {
   editionId?: string;
@@ -34,6 +37,29 @@ export interface EditionSummary {
    * {@code MM/dd/yyyy hh:mm a} wall time. Null/empty when unscheduled.
    */
   endDate?: string | null;
+  /**
+   * Edition type enum name on the wire ({@code NORMAL}, {@code AUTOMATIC}, …).
+   * Omitted on update leaves the stored type unchanged.
+   */
+  editionType?: string;
+  /**
+   * Publish server id. Omitted on update leaves the stored server unchanged;
+   * blank clears it (site default server).
+   */
+  pubServerId?: string;
+}
+
+/** One edition pre/post task ({@code IPSEditionTaskDef}) on the wire. */
+export interface EditionTaskSummary {
+  taskId?: string;
+  editionId?: string;
+  extensionName?: string;
+  continueOnFailure?: boolean;
+  /** Stored sequence: negative = pre-edition, zero/positive = post-edition. */
+  sequence?: number;
+  /** {@code pre} | {@code post}. On write without {@code sequence}, appends to that phase. */
+  phase?: string;
+  params?: Record<string, string>;
 }
 
 export interface ContentListSummary {
@@ -50,6 +76,13 @@ export interface ContentListSummary {
   itemFilterId?: string;
   /** Display name from the last successful load. Not sent as the source of truth. */
   itemFilterName?: string;
+  /**
+   * Edition-association fields. Present only when the summary describes a
+   * content list as associated with an edition; ignored on content-list writes.
+   */
+  deliveryContextId?: string;
+  assemblyContextId?: string;
+  sequence?: number;
 }
 
 export interface DeliveryTypeSummary {
@@ -199,9 +232,39 @@ export async function listEditionsBySite(
 export async function getEdition(
   editionId: string | number,
 ): Promise<EditionSummary> {
-  return (await get<unknown>(
-    `${designRoot()}/editions/${encodeURIComponent(String(editionId))}`,
-  )) as EditionSummary;
+  return unwrapEdition(
+    await get<unknown>(
+      `${designRoot()}/editions/${encodeURIComponent(String(editionId))}`,
+    ),
+  );
+}
+
+/** Publish servers for the edition editor's pub-server selector. */
+export async function listEditionPublishServers(
+  siteId: string | number,
+): Promise<PublishServer[]> {
+  return listServers(siteId);
+}
+
+/**
+ * Extension names offered by the edition-task picker: extensions whose
+ * supported interfaces include an edition-task interface, or every catalog
+ * name when none declare one. Free text stays allowed in the editor, so a
+ * name the catalog filters out can still be entered.
+ */
+export async function listEditionTaskExtensionNames(): Promise<string[]> {
+  const extensions = await listExtensions();
+  const names = (rows: typeof extensions) =>
+    rows
+      .map((ext) => ext.extensionName?.trim() ?? "")
+      .filter((name) => name.length > 0);
+  const taskExtensions = extensions.filter((ext) =>
+    normalizeSupportedInterfaces(ext.supportedInterfaces).some((iface) =>
+      iface.includes("IPSEditionTask"),
+    ),
+  );
+  const picked = taskExtensions.length > 0 ? taskExtensions : extensions;
+  return [...new Set(names(picked))];
 }
 
 function unwrapEdition(data: unknown): EditionSummary {
@@ -323,6 +386,169 @@ export async function reorderEditionContentList(
   );
 }
 
+// ---- Edition pre/post tasks ----
+
+/**
+ * JAXB root wrap expected by sitemanage {@code PSEditionTaskSummary}. Params
+ * travel in the JAXB map entry form ({@code {entry:[{key,value}]}}): the
+ * paired JAXB/Jackson introspector on this stack does not bind a plain JSON
+ * object into the {@code Map} on either side (verified live, #8399).
+ */
+function wrapEditionTask(body: EditionTaskSummary): {
+  editionTask: Record<string, unknown>;
+} {
+  const wire: Record<string, unknown> = { ...body };
+  delete wire.params;
+  if (body.params != null) {
+    wire.params = {
+      entry: Object.entries(body.params).map(([key, value]) => ({
+        key,
+        value,
+      })),
+    };
+  }
+  return { editionTask: wire };
+}
+
+/** JAXB entry-form rows of a params map wire value, or undefined for a plain-object map. */
+function taskParamEntryRows(record: Record<string, unknown>): unknown[] | undefined {
+  if (Array.isArray(record.entry)) {
+    return record.entry;
+  }
+  return record.entry && typeof record.entry === "object"
+    ? [record.entry]
+    : undefined;
+}
+
+function taskParamsFromEntryRows(rows: unknown[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const row of rows) {
+    if (row && typeof row === "object") {
+      const entry = row as Record<string, unknown>;
+      if (entry.key != null) {
+        out[String(entry.key)] = entry.value == null ? "" : String(entry.value);
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeTaskParams(raw: unknown): Record<string, string> | undefined {
+  if (raw == null || typeof raw !== "object") {
+    return undefined;
+  }
+  const record = raw as Record<string, unknown>;
+  const entryRows = taskParamEntryRows(record);
+  if (entryRows) {
+    return taskParamsFromEntryRows(entryRows);
+  }
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (value != null && typeof value !== "object") {
+      out[key] = String(value);
+    }
+  }
+  return out;
+}
+
+/** Accept a wrapped {@code editionTask} document or an already-flat task summary. */
+export function unwrapEditionTask(data: unknown): EditionTaskSummary {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return {};
+  }
+  const record = data as Record<string, unknown>;
+  const nested = record.editionTask;
+  const source =
+    nested && typeof nested === "object" && !Array.isArray(nested)
+      ? (nested as Record<string, unknown>)
+      : record;
+  return {
+    taskId: contentListIdText(source.taskId),
+    editionId: contentListIdText(source.editionId),
+    extensionName: textField(source.extensionName),
+    continueOnFailure:
+      typeof source.continueOnFailure === "boolean"
+        ? source.continueOnFailure
+        : undefined,
+    sequence: longField(source.sequence),
+    phase: textField(source.phase),
+    params: normalizeTaskParams(source.params),
+  };
+}
+
+export async function listEditionTasks(
+  editionId: string | number,
+): Promise<EditionTaskSummary[]> {
+  return normalizeArray(
+    await get<unknown>(
+      `${designRoot()}/editions/${encodeURIComponent(String(editionId))}/tasks`,
+    ),
+  ).map((row) => unwrapEditionTask(row));
+}
+
+/**
+ * POST create a pre/post task. Send {@code phase} without {@code sequence} to
+ * append to that phase. HTTP 400 blank extension or bad phase/param name;
+ * 403 non-Admin/Designer; 404 missing edition.
+ */
+export async function createEditionTask(
+  editionId: string | number,
+  body: EditionTaskSummary,
+): Promise<EditionTaskSummary> {
+  return unwrapEditionTask(
+    await post<unknown>(
+      `${designRoot()}/editions/${encodeURIComponent(String(editionId))}/tasks`,
+      wrapEditionTask(body),
+    ),
+  );
+}
+
+/**
+ * PUT update a task. {@code params}, when sent, replaces the stored map.
+ * {@code phase} different from the stored phase moves the task to the end of
+ * that phase. HTTP 400 blank extension or bad phase/param name; 403
+ * non-Admin/Designer; 404 missing edition or task.
+ */
+export async function updateEditionTask(
+  editionId: string | number,
+  taskId: string | number,
+  body: EditionTaskSummary,
+): Promise<EditionTaskSummary> {
+  return unwrapEditionTask(
+    await put<unknown>(
+      `${designRoot()}/editions/${encodeURIComponent(String(editionId))}/tasks/${encodeURIComponent(String(taskId))}`,
+      wrapEditionTask(body),
+    ),
+  );
+}
+
+export async function deleteEditionTask(
+  editionId: string | number,
+  taskId: string | number,
+): Promise<void> {
+  await del(
+    `${designRoot()}/editions/${encodeURIComponent(String(editionId))}/tasks/${encodeURIComponent(String(taskId))}`,
+  );
+}
+
+/**
+ * PUT reorder within the task's phase. {@code sequence} is the 0-based target
+ * position and must be adjacent. HTTP 400 when it is not; 409 edition in use.
+ */
+export async function reorderEditionTask(
+  editionId: string | number,
+  taskId: string | number,
+  sequence: number,
+): Promise<void> {
+  await put<unknown>(
+    `${designRoot()}/editions/${encodeURIComponent(String(editionId))}/tasks/${encodeURIComponent(String(taskId))}/sequence`,
+    wrapEditionTask({
+      taskId: String(taskId),
+      sequence,
+    }),
+  );
+}
+
 // ---- Content lists ----
 
 export async function listContentLists(): Promise<ContentListSummary[]> {
@@ -379,6 +605,12 @@ function unwrapContentList(data: unknown): ContentListSummary {
     itemFilterName:
       typeof itemFilterName === "string" && itemFilterName.trim()
         ? itemFilterName
+        : undefined,
+    deliveryContextId: contentListIdText(source.deliveryContextId),
+    assemblyContextId: contentListIdText(source.assemblyContextId),
+    sequence:
+      typeof source.sequence === "number" && Number.isFinite(source.sequence)
+        ? source.sequence
         : undefined,
   };
 }

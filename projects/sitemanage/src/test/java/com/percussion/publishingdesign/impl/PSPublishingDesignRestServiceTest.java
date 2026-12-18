@@ -41,6 +41,7 @@ import com.percussion.publishingdesign.data.PSContentListSummary;
 import com.percussion.publishingdesign.data.PSCopyContentListRequest;
 import com.percussion.publishingdesign.data.PSDeliveryTypeSummary;
 import com.percussion.publishingdesign.data.PSEditionSummary;
+import com.percussion.publishingdesign.data.PSEditionTaskSummary;
 import com.percussion.publishingdesign.data.PSContextSummary;
 import com.percussion.publishingdesign.data.PSLocationSchemeSummary;
 import com.percussion.publishingdesign.data.PSSitePropertyDto;
@@ -60,7 +61,9 @@ import com.percussion.services.publisher.IPSContentList;
 import com.percussion.services.publisher.IPSDeliveryType;
 import com.percussion.services.publisher.IPSEdition;
 import com.percussion.services.publisher.IPSEditionContentList;
+import com.percussion.services.publisher.IPSEditionTaskDef;
 import com.percussion.services.publisher.IPSPublisherService;
+import com.percussion.services.publisher.data.PSEditionTaskDef;
 import com.percussion.services.publisher.data.PSEditionType;
 import com.percussion.services.sitemgr.IPSLocationScheme;
 import com.percussion.services.sitemgr.IPSPublishingContext;
@@ -77,6 +80,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -6101,4 +6105,328 @@ class PSPublishingDesignRestServiceTest {
     prop.setContextId(context);
     return prop;
   }
+
+  // ---- Edition type / publish server (#8399) ----
+
+  @Test
+  void createEdition_withEditionTypeAndPubServer_setsAndReturnsThem() {
+    when(guidManager.makeGuid(eq("42"), eq(PSTypeEnum.SITE))).thenReturn(siteGuid);
+    IPSGuid pubServerGuid = mock(IPSGuid.class);
+    when(guidManager.makeGuid(eq("77"), eq(PSTypeEnum.PUBLISHING_SERVER)))
+        .thenReturn(pubServerGuid);
+    IPSEdition edition = mock(IPSEdition.class);
+    when(publisherService.createEdition()).thenReturn(edition);
+    when(edition.getGUID()).thenReturn(editionGuid);
+    when(editionGuid.getUUID()).thenReturn(11);
+    when(edition.getName()).thenReturn("TypedEd");
+    when(edition.getPriority()).thenReturn(IPSEdition.Priority.MEDIUM);
+    when(edition.getEditionType()).thenReturn(PSEditionType.NORMAL);
+    when(edition.getPubServerId()).thenReturn(pubServerGuid);
+    // Non-zero hostId: wire value must be the full longValue, not the stripped 32-bit UUID.
+    lenient().when(pubServerGuid.longValue()).thenReturn((1L << 40) | 77L);
+
+    PSEditionSummary body = new PSEditionSummary();
+    body.setName("TypedEd");
+    body.setSiteId("42");
+    body.setEditionType("normal");
+    body.setPubServerId("77");
+
+    PSEditionSummary created = service.createEdition(body);
+    assertEquals("NORMAL", created.getEditionType());
+    assertEquals(String.valueOf((1L << 40) | 77L), created.getPubServerId());
+    verify(edition).setEditionType(PSEditionType.NORMAL);
+    verify(edition).setPubServerId(pubServerGuid);
+    verify(publisherService).saveEdition(edition);
+  }
+
+  @Test
+  void updateEdition_unknownEditionType_400WithoutSave() throws Exception {
+    IPSEdition edition = mock(IPSEdition.class);
+    when(guidManager.makeGuid(eq("11"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    when(publisherService.loadEditionModifiable(editionGuid)).thenReturn(edition);
+
+    PSEditionSummary body = new PSEditionSummary();
+    body.setEditionType("Publish Now");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.updateEdition("11", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(publisherService, never()).saveEdition(any(IPSEdition.class));
+    verify(edition, never()).setEditionType(any(PSEditionType.class));
+  }
+
+  @Test
+  void updateEdition_blankPubServerClearsAndOmittedTypeLeavesStored() throws Exception {
+    IPSEdition edition = mock(IPSEdition.class);
+    when(guidManager.makeGuid(eq("11"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    when(publisherService.loadEditionModifiable(editionGuid)).thenReturn(edition);
+    when(edition.getGUID()).thenReturn(editionGuid);
+    when(editionGuid.getUUID()).thenReturn(11);
+    when(edition.getName()).thenReturn("NightEd");
+    when(edition.getPriority()).thenReturn(IPSEdition.Priority.MEDIUM);
+    when(edition.getEditionType()).thenReturn(PSEditionType.AUTOMATIC);
+
+    PSEditionSummary body = new PSEditionSummary();
+    body.setPubServerId("   ");
+
+    PSEditionSummary saved = service.updateEdition("11", body);
+    assertEquals("AUTOMATIC", saved.getEditionType());
+    assertNull(saved.getPubServerId());
+    verify(edition).setPubServerId(null);
+    verify(edition, never()).setEditionType(any(PSEditionType.class));
+    verify(publisherService).saveEdition(edition);
+  }
+
+  // ---- Edition pre/post tasks (#8399) ----
+
+  /**
+   * Real task def (no DB) so sequence/param mutations are observable state, not mock calls. Only
+   * the guid getters are overridden: the production getters resolve guids through the Spring
+   * application context, which a unit test does not have.
+   */
+  private static class TestEditionTaskDef extends PSEditionTaskDef {
+    private final IPSGuid taskGuid;
+    private IPSGuid editionGuid;
+
+    TestEditionTaskDef(IPSGuid taskGuid, IPSGuid editionGuid) {
+      super(taskGuid, editionGuid);
+      this.taskGuid = taskGuid;
+      this.editionGuid = editionGuid;
+    }
+
+    @Override
+    public IPSGuid getTaskId() {
+      return taskGuid;
+    }
+
+    @Override
+    public IPSGuid getEditionId() {
+      return editionGuid;
+    }
+
+    @Override
+    public void setEditionId(IPSGuid editionGuid) {
+      this.editionGuid = editionGuid;
+      super.setEditionId(editionGuid);
+    }
+  }
+
+  private PSEditionTaskDef editionTask(int sequence, long taskUuid) {
+    IPSGuid taskGuid = mock(IPSGuid.class);
+    lenient().when(taskGuid.longValue()).thenReturn((1L << 40) | taskUuid);
+    lenient().when(taskGuid.getUUID()).thenReturn((int) taskUuid);
+    lenient().when(editionGuid.longValue()).thenReturn(11L);
+    lenient().when(editionGuid.getUUID()).thenReturn(11);
+    PSEditionTaskDef task = new TestEditionTaskDef(taskGuid, editionGuid);
+    task.setSequence(sequence);
+    task.setExtensionName("Java/global/percussion/task/nightTask");
+    return task;
+  }
+
+  private void stubTaskLookup(IPSEditionTaskDef task, long taskUuid) {
+    IPSGuid taskGuid = mock(IPSGuid.class);
+    when(guidManager.makeGuid(eq(String.valueOf(taskUuid)), eq(PSTypeEnum.EDITION_TASK_DEF)))
+        .thenReturn(taskGuid);
+    when(publisherService.findEditionTaskById(taskGuid)).thenReturn(task);
+  }
+
+  @Test
+  void listEditionTasks_ordersBySequenceAndReportsPhase() throws Exception {
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    lenient().when(editionGuid.longValue()).thenReturn(11L);
+    IPSEditionTaskDef post = editionTask(0, 502L);
+    IPSEditionTaskDef pre = editionTask(-1, 501L);
+    when(publisherService.loadEditionTasks(editionGuid)).thenReturn(List.of(post, pre));
+
+    List<PSEditionTaskSummary> tasks = service.listEditionTasks("1");
+    assertEquals(2, tasks.size());
+    assertEquals("pre", tasks.get(0).getPhase());
+    assertEquals("post", tasks.get(1).getPhase());
+    assertEquals("11", tasks.get(0).getEditionId());
+  }
+
+  @Test
+  void createEditionTask_preAppend_renumbersPhaseCanonically() throws Exception {
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    lenient().when(editionGuid.longValue()).thenReturn(11L);
+    when(publisherService.loadEdition(editionGuid)).thenReturn(mock(IPSEdition.class));
+    IPSEditionTaskDef first = editionTask(-2, 501L);
+    IPSEditionTaskDef second = editionTask(-1, 502L);
+    IPSEditionTaskDef created = editionTask(0, 503L);
+    when(publisherService.loadEditionTasks(editionGuid)).thenReturn(List.of(first, second));
+    when(publisherService.createEditionTask()).thenReturn(created);
+
+    PSEditionTaskSummary body = new PSEditionTaskSummary();
+    body.setExtensionName("Java/global/percussion/task/perc_AntEditionTask");
+    body.setPhase("pre");
+    body.setContinueOnFailure(Boolean.TRUE);
+    Map<String, String> params = new LinkedHashMap<>();
+    params.put("ant_file", "copy-resources.xml");
+    params.put("unused", "   ");
+    body.setParams(params);
+
+    PSEditionTaskSummary result = service.createEditionTask("1", body);
+    assertEquals(String.valueOf((1L << 40) | 503L), result.getTaskId());
+    assertEquals("pre", result.getPhase());
+    assertEquals(-1, result.getSequence().intValue());
+    assertEquals(Map.of("ant_file", "copy-resources.xml"), created.getParams());
+    assertTrue(created.getContinueOnFailure());
+    assertEquals(-3, first.getSequence());
+    assertEquals(-2, second.getSequence());
+    assertEquals(-1, created.getSequence());
+  }
+
+  @Test
+  void createEditionTask_blankExtension_400() {
+    PSEditionTaskSummary body = new PSEditionTaskSummary();
+    body.setExtensionName("   ");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.createEditionTask("1", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(publisherService, never()).createEditionTask();
+  }
+
+  @Test
+  void createEditionTask_invalidPhase_400() {
+    PSEditionTaskSummary body = new PSEditionTaskSummary();
+    body.setExtensionName("someExtension");
+    body.setPhase("during");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.createEditionTask("1", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(publisherService, never()).createEditionTask();
+  }
+
+  @Test
+  void createEditionTask_blankParamName_400() {
+    PSEditionTaskSummary body = new PSEditionTaskSummary();
+    body.setExtensionName("someExtension");
+    Map<String, String> params = new LinkedHashMap<>();
+    params.put("  ", "value");
+    body.setParams(params);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.createEditionTask("1", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(publisherService, never()).createEditionTask();
+  }
+
+  @Test
+  void updateEditionTask_replacesParamsAndMovesTaskToPostPhase() throws Exception {
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    lenient().when(editionGuid.longValue()).thenReturn(11L);
+    // Distinct detached copies for the same task id (#8399 agy BLOCK): the found instance and
+    // the ordered-load instance must not be conflated, or equals-based list ops misfire.
+    IPSEditionTaskDef found = editionTask(-5, 501L);
+    IPSEditionTaskDef loadedMoved = editionTask(-5, 501L);
+    loadedMoved.setParam("old", "x");
+    IPSEditionTaskDef otherPre = editionTask(-3, 502L);
+    IPSEditionTaskDef postTask = editionTask(0, 503L);
+    stubTaskLookup(found, 501L);
+    when(publisherService.loadEditionTasks(editionGuid))
+        .thenReturn(List.of(loadedMoved, otherPre, postTask));
+
+    PSEditionTaskSummary body = new PSEditionTaskSummary();
+    body.setExtensionName("nightExtension");
+    body.setPhase("post");
+    body.setParams(Map.of("state", "Pending"));
+
+    PSEditionTaskSummary result = service.updateEditionTask("1", "501", body);
+    assertEquals("post", result.getPhase());
+    // Scalars land on the loaded instance and persist exactly once (no stale-version double merge).
+    assertEquals(Map.of("state", "Pending"), loadedMoved.getParams());
+    assertEquals("nightExtension", loadedMoved.getExtensionName());
+    assertEquals(1, loadedMoved.getSequence());
+    assertEquals("Java/global/percussion/task/nightTask", found.getExtensionName());
+    verify(publisherService, times(1)).saveEditionTask(loadedMoved);
+    verify(publisherService, never()).saveEditionTask(found);
+    // Source phase renumbered without the moved task; post sibling already canonical.
+    assertEquals(-1, otherPre.getSequence());
+    verify(publisherService, times(1)).saveEditionTask(otherPre);
+    assertEquals(0, postTask.getSequence());
+    verify(publisherService, never()).saveEditionTask(postTask);
+  }
+
+  @Test
+  void updateEditionTask_taskOfAnotherEdition_404() throws Exception {
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    lenient().when(editionGuid.longValue()).thenReturn(11L);
+    IPSEditionTaskDef task = editionTask(-1, 501L);
+    IPSGuid otherEdition = mock(IPSGuid.class);
+    lenient().when(otherEdition.longValue()).thenReturn(99L);
+    task.setEditionId(otherEdition);
+    stubTaskLookup(task, 501L);
+
+    PSEditionTaskSummary body = new PSEditionTaskSummary();
+    body.setContinueOnFailure(Boolean.TRUE);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> service.updateEditionTask("1", "501", body));
+    assertEquals(404, ex.getResponse().getStatus());
+    verify(publisherService, never()).saveEditionTask(any(IPSEditionTaskDef.class));
+  }
+
+  @Test
+  void deleteEditionTask_happyPathDeletesOnlyThatTask() throws Exception {
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    lenient().when(editionGuid.longValue()).thenReturn(11L);
+    IPSEditionTaskDef task = editionTask(0, 501L);
+    stubTaskLookup(task, 501L);
+
+    service.deleteEditionTask("1", "501");
+    verify(publisherService).deleteEditionTask(task);
+  }
+
+  @Test
+  void deleteEditionTask_runningEdition_409() throws Exception {
+    service.setEditionRunningJobId(guid -> 55L);
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    lenient().when(editionGuid.longValue()).thenReturn(11L);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.deleteEditionTask("1", "501"));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(publisherService, never()).deleteEditionTask(any(IPSEditionTaskDef.class));
+  }
+
+  @Test
+  void reorderEditionTask_adjacentSwap_renumbersPhase() throws Exception {
+    service.setEditionRunningJobId(guid -> 0L);
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    lenient().when(editionGuid.longValue()).thenReturn(11L);
+    IPSEditionTaskDef found = editionTask(0, 501L);
+    IPSEditionTaskDef first = editionTask(0, 501L);
+    IPSEditionTaskDef second = editionTask(1, 502L);
+    stubTaskLookup(found, 501L);
+    when(publisherService.loadEditionTasks(editionGuid)).thenReturn(List.of(first, second));
+
+    PSEditionTaskSummary body = new PSEditionTaskSummary();
+    body.setSequence(1);
+    service.reorderEditionTask("1", "501", body);
+
+    assertEquals(1, first.getSequence());
+    assertEquals(0, second.getSequence());
+    assertEquals(0, found.getSequence());
+  }
+
+  @Test
+  void reorderEditionTask_notAdjacent_400WithoutSave() throws Exception {
+    service.setEditionRunningJobId(guid -> 0L);
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    lenient().when(editionGuid.longValue()).thenReturn(11L);
+    IPSEditionTaskDef first = editionTask(0, 501L);
+    IPSEditionTaskDef second = editionTask(1, 502L);
+    stubTaskLookup(first, 501L);
+    when(publisherService.loadEditionTasks(editionGuid)).thenReturn(List.of(first, second));
+
+    PSEditionTaskSummary body = new PSEditionTaskSummary();
+    body.setSequence(5);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> service.reorderEditionTask("1", "501", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(publisherService, never()).saveEditionTask(any(IPSEditionTaskDef.class));
+    assertEquals(0, first.getSequence());
+    assertEquals(1, second.getSequence());
+  }
+
 }

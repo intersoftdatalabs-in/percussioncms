@@ -169,6 +169,27 @@ export function mapEditionContentListDisassociateError(err: unknown): string {
 }
 
 /**
+ * Map edition pre/post task failures to operator-visible text.
+ * HTTP 400 → blank extension, bad phase, or bad parameter name; HTTP 403 →
+ * forbidden; HTTP 409 → edition in use. Plain {@link ApiError} objects are not
+ * {@code Error} instances — do not use {@code e.message}.
+ */
+export function mapEditionTaskError(err: unknown): string {
+  if (isApiError(err)) {
+    if (err.status === 403) {
+      return formatApiError(err, message(MSG.PUBLISH_FORBIDDEN));
+    }
+    if (err.status === 409) {
+      return formatApiError(err, "Edition is in use");
+    }
+    if (err.status === 400) {
+      return formatApiError(err, message(MSG.PUBLISH.DESIGN.EDITIONS.TASK_FAILED));
+    }
+  }
+  return formatApiError(err, message(MSG.PUBLISH.DESIGN.EDITIONS.TASK_FAILED));
+}
+
+/**
  * Map edition content-list reorder failures to operator-visible text.
  * HTTP 400 → not an adjacent position; HTTP 403 → forbidden; HTTP 409 → edition in use.
  * Plain {@link ApiError} objects are not {@code Error} instances — do not use

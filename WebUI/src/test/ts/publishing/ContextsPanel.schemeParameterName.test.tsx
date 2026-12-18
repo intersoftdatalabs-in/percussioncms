@@ -34,6 +34,13 @@ const listSchemesForContext = vi.fn();
 const createScheme = vi.fn();
 
 vi.mock("@/api/publishing/designApi", () => ({
+  listEditionTasks: vi.fn().mockResolvedValue([]),
+  createEditionTask: vi.fn(),
+  updateEditionTask: vi.fn(),
+  deleteEditionTask: vi.fn(),
+  reorderEditionTask: vi.fn(),
+  listEditionPublishServers: vi.fn().mockResolvedValue([]),
+  listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
   listContexts: (...args: unknown[]) => listContexts(...args),
   listSchemesForContext: (...args: unknown[]) => listSchemesForContext(...args),
   createContext: vi.fn(),
