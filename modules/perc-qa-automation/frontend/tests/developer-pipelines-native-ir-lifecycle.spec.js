@@ -204,6 +204,25 @@ test.describe("Developer Pipelines Native IR lifecycle (#8406)", () => {
         timeout: 15_000,
       });
 
+      // Catalog-summary gate refresh race (observed live): enable flips the
+      // object-store + IR enabled flags synchronously and the detail poll
+      // above passes (PSServer reports the freshly created app initialized),
+      // but the summary behind enforceActiveGate refreshes async — an
+      // immediate GET still 503s "Pipeline application is disabled" (+82ms
+      // after save in the captured trace). Poll the gated endpoint itself
+      // until it opens, then exercise the UI retrieve below.
+      await expect
+        .poll(
+          async () => {
+            const r = await page.request.get(
+              `${BASE_URL}/Rhythmyx/services/pipelines/${appName}/resources/${BINARY_RESOURCE}/binary`,
+            );
+            return r.status();
+          },
+          { timeout: 60_000 },
+        )
+        .toBe(200);
+
       const retrieveWait = page.waitForResponse(
         (r) =>
           /\/services\/pipelines\/[^/?#]+\/resources\/[^/?#]+\/binary(?:\?|$)/i.test(r.url()) &&
