@@ -148,10 +148,16 @@ export function canCreateChildUnder(node: NavTreeNode | null): boolean {
 /**
  * Rename in Navigation applies to regular sections only. Blogs edit their
  * title through the Blog section properties dialog (#8396); section links and
- * external links use their link editors.
+ * external links use their link editors. Legacy blogs whose navon still
+ * carries the {@code section} type are blocked too when their id is in the
+ * site blog list ({@code blogIds}) — same identity rule as {@link isBlogNode}
+ * (#8443).
  */
-export function canRenameNavNode(node: NavTreeNode | null): boolean {
-  if (!node) return false;
+export function canRenameNavNode(
+  node: NavTreeNode | null,
+  blogIds?: ReadonlySet<string> | null,
+): boolean {
+  if (!node || isBlogNode(node, blogIds)) return false;
   return String(node.sectionType || "section").toLowerCase() === "section";
 }
 
@@ -759,13 +765,17 @@ export function applySectionPropertiesForm(
 /**
  * Regular non-root navon may be converted to a plain folder.
  * Root, blogs, section links, and external links are blocked (matches docs).
+ * Legacy blogs (navon type still {@code section} but id in the site blog
+ * list) are blocked too (#8443).
  */
 export function canConvertSectionToFolder(
   root: NavTreeNode | null | undefined,
   node: NavTreeNode | null,
+  blogIds?: ReadonlySet<string> | null,
 ): boolean {
   if (!root || !node) return false;
   if (isRootNavNode(root, node.id)) return false;
+  if (isBlogNode(node, blogIds)) return false;
   const t = String(node.sectionType || "section").toLowerCase();
   return t === "section";
 }

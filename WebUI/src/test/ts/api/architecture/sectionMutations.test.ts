@@ -182,6 +182,20 @@ describe("sectionMutations (#3096)", () => {
     const legacyBlog = node("legacy", "Legacy blog");
     expect(isBlogNode(legacyBlog, new Set(["legacy"]))).toBe(true);
     expect(isBlogNode(legacyBlog, new Set(["other"]))).toBe(false);
+    // Legacy blogs (#8443): navon still reads "section" but the site blog
+    // list carries the id, so regular-only gates must stay closed.
+    expect(legacyBlog.sectionType).toBe("section");
+    expect(canRenameNavNode(legacyBlog, new Set(["legacy"]))).toBe(false);
+    expect(canRenameNavNode(legacyBlog, new Set(["other"]))).toBe(true);
+    expect(canRenameNavNode(legacyBlog)).toBe(true);
+    const legacyTree: NavTreeNode = node("root", "Home", [legacyBlog]);
+    expect(
+      canConvertSectionToFolder(legacyTree, legacyBlog, new Set(["legacy"])),
+    ).toBe(false);
+    expect(
+      canConvertSectionToFolder(legacyTree, legacyBlog, new Set(["other"])),
+    ).toBe(true);
+    expect(canConvertSectionToFolder(legacyTree, legacyBlog)).toBe(true);
     expect(canCreateChildUnder(blog ?? null)).toBe(true);
     expect(canRenameNavNode(blog ?? null)).toBe(false);
     expect(canRenameNavNode(findNavNodeById(withBlog, "root"))).toBe(true);

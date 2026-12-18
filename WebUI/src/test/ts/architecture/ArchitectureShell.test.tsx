@@ -2024,4 +2024,210 @@ describe("ArchitectureShell (#3095/#3096)", () => {
       path: "/Sites/Demo/NewsBlog/launch.html",
     });
   });
+
+  it("gates legacy blogs (section navon in the site blog list) like blog-typed navons (#8443)", async () => {
+    const treeWithLegacyBlog = {
+      ...treeFixture,
+      children: [
+        ...treeFixture.children,
+        {
+          id: "legacy-1",
+          title: "Legacy blog",
+          folderPath: "//Sites/Demo/LegacyBlog",
+          sectionType: "section" as const,
+          requiresLogin: false,
+          children: [],
+        },
+      ],
+    };
+    vi.spyOn(homeApi, "fetchSites").mockResolvedValue([{ name: "Demo" }]);
+    vi.spyOn(sectionApi, "loadSectionTree").mockResolvedValue(
+      treeWithLegacyBlog,
+    );
+    vi.spyOn(blogApi, "loadSiteBlogs").mockResolvedValue([
+      {
+        id: "legacy-1",
+        title: "Legacy blog",
+        description: "",
+        blogPostTemplateId: "tpl-post",
+        path: "/Sites/Demo/LegacyBlog/index.html",
+        folderPath: "/Sites/Demo/LegacyBlog",
+      },
+    ]);
+
+    render(<ArchitectureShell embedded initialSite="Demo" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("nav-tree-item-legacy-1")).toBeTruthy();
+    });
+    // A regular section of the same tree keeps the regular-only actions.
+    fireEvent.click(screen.getByTestId("nav-tree-item-c1"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("architecture-action-rename") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    expect(
+      (
+        screen.getByTestId(
+          "architecture-action-convert-to-folder",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    expect(
+      (
+        screen.getByTestId(
+          "architecture-action-folder-acl",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+
+    // The legacy blog navon (sectionType "section", id in /section/blogs)
+    // gets the blog restrictions: no Rename / Convert / Folder ACL, while
+    // Blog properties and Blog posts open.
+    fireEvent.click(screen.getByTestId("nav-tree-item-legacy-1"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("architecture-action-rename") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
+    expect(
+      (
+        screen.getByTestId(
+          "architecture-action-convert-to-folder",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (
+        screen.getByTestId(
+          "architecture-action-folder-acl",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (
+        screen.getByTestId(
+          "architecture-action-properties",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    expect(
+      (
+        screen.getByTestId(
+          "architecture-action-blog-posts",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  });
+
+  it("closes the Create blog dialog when the site changes (#8443)", async () => {
+    vi.spyOn(homeApi, "fetchSites").mockResolvedValue([
+      { name: "Demo" },
+      { name: "Other" },
+    ]);
+    vi.spyOn(sectionApi, "loadSectionTree").mockResolvedValue(treeFixture);
+    vi.spyOn(homeApi, "fetchBlogListTemplates").mockResolvedValue([
+      { id: "tpl-index", name: "Blog Index" },
+    ]);
+    vi.spyOn(homeApi, "fetchBlogPostTemplates").mockResolvedValue([
+      { id: "tpl-post", name: "Blog Post" },
+    ]);
+
+    const view = render(<ArchitectureShell embedded initialSite="Demo" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("nav-tree-item-root")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("nav-tree-item-root"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "architecture-action-create-blog",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("architecture-action-create-blog"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("architecture-create-blog-dialog"),
+      ).toBeTruthy();
+    });
+
+    view.rerender(<ArchitectureShell embedded initialSite="Other" />);
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("architecture-create-blog-dialog"),
+      ).toBeNull();
+    });
+  });
+
+  it("closes the Blog properties dialog when the site changes (#8443)", async () => {
+    const treeWithBlog = {
+      ...treeFixture,
+      children: [
+        ...treeFixture.children,
+        {
+          id: "blog-1",
+          title: "News blog",
+          folderPath: "//Sites/Demo/NewsBlog",
+          sectionType: "blog" as const,
+          requiresLogin: false,
+          children: [],
+        },
+      ],
+    };
+    vi.spyOn(homeApi, "fetchSites").mockResolvedValue([
+      { name: "Demo" },
+      { name: "Other" },
+    ]);
+    vi.spyOn(sectionApi, "loadSectionTree").mockResolvedValue(treeWithBlog);
+    vi.spyOn(blogApi, "loadSiteBlogs").mockImplementation(async (site) =>
+      site === "Demo"
+        ? [
+            {
+              id: "blog-1",
+              title: "News blog",
+              description: "News",
+              blogPostTemplateId: "tpl-post",
+              path: "/Sites/Demo/NewsBlog/index.html",
+              folderPath: "/Sites/Demo/NewsBlog",
+            },
+          ]
+        : [],
+    );
+    vi.spyOn(homeApi, "fetchBlogPostTemplates").mockResolvedValue([
+      { id: "tpl-post", name: "Blog Post" },
+    ]);
+
+    const view = render(<ArchitectureShell embedded initialSite="Demo" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("nav-tree-item-blog-1")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("nav-tree-item-blog-1"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "architecture-action-properties",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("architecture-action-properties"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("architecture-blog-properties-dialog"),
+      ).toBeTruthy();
+    });
+
+    view.rerender(<ArchitectureShell embedded initialSite="Other" />);
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("architecture-blog-properties-dialog"),
+      ).toBeNull();
+    });
+  });
 });

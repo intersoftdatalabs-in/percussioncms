@@ -29,6 +29,9 @@
  *  4. Blog posts dialog lists posts and quick-creates a post with the bound
  *     blog post template → POST /pagemanagement/page HTTP 200, the post rows
  *     reload, and the editor handoff does not raise page errors.
+ *  5. (#8443) Regular-only actions (Rename / Convert to folder / Folder ACL)
+ *     stay disabled for a blog, and the Create blog / Blog properties dialogs
+ *     close when the selected site changes in the Site picker.
  *
  * Surface-filtered only:
  *   npm run test:surface -- --path tests/architecture-blog-section-authoring.spec.js
@@ -42,6 +45,7 @@ const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const {
   architectureSpaUrl,
   siteListUrl,
+  sectionTreeUrl,
   siteNamesFromPayload,
   firstSampleDemoSite,
   isKnownArchitectureConsoleNoise,
@@ -287,6 +291,16 @@ test.describe("Architecture blog section authoring (#8396)", () => {
     await expect(
       page.getByTestId("architecture-action-blog-posts"),
     ).toBeEnabled({ timeout: 15_000 });
+    // Regular-only actions stay gated for a blog (#8443; legacy blogs whose
+    // navon still reads "section" are covered by Vitest against the site
+    // blog list — a live legacy navon cannot be minted via product APIs).
+    await expect(page.getByTestId("architecture-action-rename")).toBeDisabled();
+    await expect(
+      page.getByTestId("architecture-action-convert-to-folder"),
+    ).toBeDisabled();
+    await expect(
+      page.getByTestId("architecture-action-folder-acl"),
+    ).toBeDisabled();
 
     // 4. Edit blog section properties (title, description, post template).
     await page.getByTestId("architecture-action-properties").click();
@@ -389,6 +403,52 @@ test.describe("Architecture blog section authoring (#8396)", () => {
 
     await page.getByTestId("architecture-blog-posts-close").click();
     await expect(postsDialog).toHaveCount(0);
+
+    // 6. (#8443) Blog dialogs close when the selected site changes.
+    await editedItem.click();
+    await expect(page.getByTestId("architecture-action-rename")).toBeDisabled();
+    await expect(
+      page.getByTestId("architecture-action-convert-to-folder"),
+    ).toBeDisabled();
+    await expect(
+      page.getByTestId("architecture-action-folder-acl"),
+    ).toBeDisabled();
+    await page.screenshot({
+      path: "test-results/live-proof-8443-legacy-blog-gating.png",
+    });
+
+    // Pick another listed site whose tree loads, so the site switches below
+    // exercise only the dialog reset (not a broken sample tree).
+    let otherSite = "";
+    for (const candidate of names.filter((n) => n !== site)) {
+      const treeResp = await page.request.get(
+        sectionTreeUrl(BASE_URL, candidate),
+      );
+      if (treeResp.ok()) {
+        otherSite = candidate;
+        break;
+      }
+    }
+    expect(
+      otherSite,
+      "QA cell must list a second site with a loadable tree",
+    ).toBeTruthy();
+
+    await page.getByTestId("architecture-action-create-blog").click();
+    await expect(createDialog).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("architecture-site-select").selectOption(otherSite);
+    await expect(createDialog).toHaveCount(0, { timeout: 15_000 });
+
+    await page.getByTestId("architecture-site-select").selectOption(site);
+    const editedItemAgain = page.getByRole("treeitem", {
+      name: new RegExp(editedTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"),
+    });
+    await expect(editedItemAgain).toBeVisible({ timeout: 30_000 });
+    await editedItemAgain.click();
+    await page.getByTestId("architecture-action-properties").click();
+    await expect(propsDialog).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("architecture-site-select").selectOption(otherSite);
+    await expect(propsDialog).toHaveCount(0, { timeout: 15_000 });
 
     expect(
       consoleErrors.filter((e) => !isKnownArchitectureConsoleNoise(e)),

@@ -284,6 +284,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   const [siteBlogs, setSiteBlogs] = useState<BlogPropertiesWire[]>([]);
   const [blogsError, setBlogsError] = useState<string | null>(null);
   const blogPostsLoadGen = useRef(0);
+  const blogPropsLoadGen = useRef(0);
   const [folderAclOpen, setFolderAclOpen] = useState(false);
   const [folderAclResolving, setFolderAclResolving] = useState(false);
   const [folderAclFolderId, setFolderAclFolderId] = useState<string | null>(
@@ -456,6 +457,9 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   }, [applySiteNames, loadSiteNames]);
 
   // Drop selection when the site changes (not on every tree refresh).
+  // Blog dialogs reset with it (#8443): a programmatic site change while a
+  // blog dialog is open must not leave stale create/properties state (or an
+  // in-flight blog-properties load) bound to the previous site.
   useEffect(() => {
     setSelectedNodeId(null);
     setLandingStatus(null);
@@ -463,6 +467,12 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     previousTreeRootRef.current = null;
     blogPostsLoadGen.current += 1;
     setBlogPostsOpen(false);
+    setCreateBlogOpen(false);
+    blogPropsLoadGen.current += 1;
+    setBlogPropertiesOpen(false);
+    setBlogPropertiesLoading(false);
+    setBlogPropertiesLoadError(null);
+    setBlogPropertiesInitial(null);
   }, [selectedSite]);
 
   // Load tree when site or refresh changes
@@ -641,20 +651,23 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   const canCreateBlog = canCreate;
   const canCreateFromFolder = canCreate;
   const canConvertToFolder =
-    canConvertSectionToFolder(treeRoot, selectedNode) && !mutationBusy;
+    canConvertSectionToFolder(treeRoot, selectedNode, blogIds) &&
+    !mutationBusy;
   const canCreateSectionLink = canCreate;
   const canCreateExternalLink = canCreate;
   const canLanding =
     !!selectedNode && canReplaceLandingPage(selectedNode) && !mutationBusy;
   const canEditLink =
     !!selectedNode && canEditLinkNode(selectedNode) && !mutationBusy;
-  const canRename = canRenameNavNode(selectedNode) && !mutationBusy;
+  const canRename =
+    canRenameNavNode(selectedNode, blogIds) && !mutationBusy;
   const canProperties =
     canEditSectionProperties(selectedNode) && !mutationBusy;
   const canBlogPosts =
     !!selectedNode && selectedIsBlog && !mutationBusy;
   const folderAclPathOptions = {
     siteName: selectedSite,
+    blogIds,
     isRoot: !!(
       treeRoot &&
       selectedNode &&
@@ -774,7 +787,6 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   );
 
   const propertiesLoadGen = useRef(0);
-  const blogPropsLoadGen = useRef(0);
 
   const openProperties = useCallback(() => {
     if (!selectedNode || !canEditSectionProperties(selectedNode)) {
@@ -942,6 +954,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   const openFolderAcl = useCallback(() => {
     const pathOptions = {
       siteName: selectedSite,
+      blogIds,
       isRoot: !!(
         treeRoot &&
         selectedNode &&
@@ -979,7 +992,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
         setFolderAclLoadError(null);
       }
     })();
-  }, [selectedNode, selectedSite, treeRoot, resolveFolderId]);
+  }, [selectedNode, selectedSite, treeRoot, resolveFolderId, blogIds]);
 
   const loadFolderAcl = useCallback(
     async (folderId: string): Promise<PSFolderProperties> => {
@@ -1087,7 +1100,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
 
   const onConvertToFolder = useCallback(() => {
     if (!selectedNode || !treeRoot) return;
-    if (!canConvertSectionToFolder(treeRoot, selectedNode)) {
+    if (!canConvertSectionToFolder(treeRoot, selectedNode, blogIds)) {
       setMutationError(
         selectedNode.id === treeRoot.id
           ? ARCH_MSG.CONVERT_ROOT_BLOCKED
@@ -1104,7 +1117,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
       await convertSectionToFolder(nodeId);
       setSelectedNodeId(null);
     });
-  }, [selectedNode, treeRoot, confirmAction, runMutation]);
+  }, [selectedNode, treeRoot, confirmAction, runMutation, blogIds]);
 
   const onCreateFromFolderSubmit = useCallback(
     (input: { sourceFolderPath: string; pageName: string }) => {
