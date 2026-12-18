@@ -333,4 +333,120 @@ public class PSExplorerMessagesTmxParityTest {
       return factory.newDocumentBuilder().parse(new InputSource(in));
     }
   }
+
+  /**
+   * Batch-B slice for issue #8487: the first 60 {@code perc.ui.explorer@} keys in {@code
+   * CmsUi.tmx} document order missing {@code ar} at slice start, back-filled in {@code ar},
+   * {@code bn}, {@code he}, {@code hi}, {@code ja-jp}, {@code ru}, {@code te}, {@code uk}, {@code
+   * zh-cn}, {@code zh-tw} via {@code i18n_translate_direct.py} (zh-tw converted with
+   * OpenCC {@code s2tw}). Later #8487 slices continue in document order after {@code
+   * Purged {count} item(s)} and extend this list.
+   */
+  private static final List<String> BATCH_B_8487_ENGLISH =
+      List.of(
+          "Take down (unpublish)",
+          "Take down",
+          "Take down (unpublish) {name} from its site?",
+          "Linked pages stay published.",
+          "Publish date",
+          "Removal date",
+          "Clear dates",
+          "These dates apply to every selected item. Folders are skipped.",
+          "Publish and removal dates cannot be the same",
+          "Enter a valid date range. Removal must be after publish.",
+          "That schedule comment contains a character that cannot be saved.",
+          "Schedule failed",
+          "Clear scheduled dates",
+          "Clear publish and removal dates for this item?",
+          "Current dates",
+          "This item has no scheduled dates.",
+          "Could not clear scheduled dates.",
+          "Save schedule publish dates for this item?",
+          "Save the same schedule publish dates for every selected item? Folders are skipped.",
+          "Clear start and end publish dates on {count} selected items? Folders in the"
+              + " selection are not cleared.",
+          "Stage selected items",
+          "Remove selected items from staging",
+          "Items to stage:",
+          "Items to remove from staging:",
+          "Stage {count} items",
+          "Remove {count} items from staging",
+          "Staging {count} items…",
+          "Removing {count} items from staging…",
+          "Staging results",
+          "Remove from staging results",
+          "{ok} staged, {skipped} skipped, {failed} failed.",
+          "{ok} removed from staging, {skipped} skipped, {failed} failed.",
+          "Staged",
+          "Removed from staging",
+          "Failed",
+          "Skipped — folder",
+          "No items were processed.",
+          "Request failed",
+          "item",
+          "Not staged",
+          "Not removed from staging",
+          "Stage failed",
+          "Remove from staging failed",
+          "Stage {count} selected items to the staging server? Folders in the selection are not"
+              + " staged.",
+          "Remove {count} selected items from staging? Folders in the selection are not removed.",
+          "Nothing in the selection can be staged. Folders are not staged.",
+          "Nothing in the selection can be removed from staging. Folders are not removed.",
+          "Folders are not staged: {names}",
+          "Folders are not removed from staging: {names}",
+          "Recycle selected",
+          "Recycle the checked items? Folders in the selection are skipped.",
+          "Recycled {count} item(s)",
+          "Recycled {count} item(s); some recycles failed and were not rolled back",
+          "No items were recycled",
+          "Skipped folders: {names}",
+          "Recycle failed for: {details}",
+          "Recycle cancelled — nothing was recycled.",
+          "Purge selected",
+          "Permanently purge the selected recycled items? This cannot be undone.",
+          "Purged {count} item(s)");
+
+  /** Batch-B locales back-filled for issue #8487 (base/regional tags as shipped). */
+  private static final List<String> BATCH_B_8487_LOCALES =
+      List.of(
+          "ar", "bn", "he", "hi", "ja-jp", "ru", "te", "uk", "zh-cn", "zh-tw");
+
+  @Test
+  public void batchBLocales_haveNonBlankCoverageForBatch8487Keys() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuidAndLang = new LinkedHashMap<>();
+    Document doc = parse(cmsUi);
+    NodeList tus = doc.getElementsByTagName("tu");
+    for (int i = 0; i < tus.getLength(); i++) {
+      Element tu = (Element) tus.item(i);
+      Map<String, String> byLang =
+          segsByTuidAndLang.computeIfAbsent(tu.getAttribute("tuid"), k -> new LinkedHashMap<>());
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        String lang = tuv.getAttribute("xml:lang").toLowerCase(Locale.ROOT);
+        NodeList segs = tuv.getElementsByTagName("seg");
+        if (segs.getLength() > 0) {
+          byLang.put(lang, segs.item(0).getTextContent());
+        }
+      }
+    }
+    List<String> gaps = new ArrayList<>();
+    for (String en : BATCH_B_8487_ENGLISH) {
+      String tuid = PREFIX + en;
+      Map<String, String> byLang = segsByTuidAndLang.getOrDefault(tuid, Map.of());
+      for (String loc : BATCH_B_8487_LOCALES) {
+        String seg = byLang.get(loc);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + loc + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(),
+        "CmsUi.tmx perc.ui.explorer@ batch-B (#8487) keys missing non-blank batch-B TUVs: "
+            + gaps);
+  }
 }
