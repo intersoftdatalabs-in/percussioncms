@@ -5586,7 +5586,8 @@ class PipelinesAdaptorTest {
   void retrieveBinary_returnsFixtureBytes() throws Exception {
     byte[] bytes = "PIPE-BIN-FIXTURE\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
     IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
-    when(runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture"))
+    when(runtime.retrieveBinary(
+            eq("sys_cmpDocuments"), eq("binaryFixture"), any(PipelineExecuteRequest.class)))
         .thenReturn(
             new PipelineBinaryPayload("text/plain", bytes, PSPipelineBinaryPath.BUNDLED_TOKEN));
     PipelinesAdaptor adaptor =
@@ -5610,7 +5611,8 @@ class PipelinesAdaptorTest {
   @Test
   void retrieveBinary_missingFixtureIs404() throws Exception {
     IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
-    when(runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture"))
+    when(runtime.retrieveBinary(
+            eq("sys_cmpDocuments"), eq("binaryFixture"), any(PipelineExecuteRequest.class)))
         .thenThrow(new PSPipelineIrException("Binary fixture not found"));
     PipelinesAdaptor adaptor =
         new PipelinesAdaptor(
@@ -5700,6 +5702,173 @@ class PipelinesAdaptorTest {
       assertFalse(savedOff.isEnabled());
       verify(runtime).clearLastTrace("sys_cmpDocuments");
     }
+  }
+
+  @Test
+  void retrieveBinary_stoppedClassicAppFailsClosed503AndDeniedMaps403() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelinesAdaptor deniedAdaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException stopped =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  deniedAdaptor.retrieveBinary(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "binaryFixture"));
+      assertEquals(503, stopped.getResponse().getStatus());
+      assertEquals(PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, stopped.getMessage());
+      verify(runtime, never())
+          .retrieveBinary(anyString(), anyString(), any(PipelineExecuteRequest.class));
+    }
+
+    when(runtime.retrieveBinary(
+            eq("sys_cmpDocuments"), eq("binaryFixture"), any(PipelineExecuteRequest.class)))
+        .thenThrow(new PSPipelineIrException(PSPipelineRuntimeService.ERR_ACL_DENIED));
+    PipelinesAdaptor activeAdaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            activeLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException denied =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  activeAdaptor.retrieveBinary(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "binaryFixture"));
+      assertEquals(403, denied.getResponse().getStatus());
+      assertEquals(PSPipelineRuntimeService.ERR_ACL_DENIED, denied.getMessage());
+    }
+  }
+
+  @Test
+  void execute_nonAdminWithoutDesignReadStillFailsClosedOnStoppedApp() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.execute(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "DatasetQ",
+                      PipelineExecuteRequest.empty()));
+      assertEquals(503, ex.getResponse().getStatus());
+      assertEquals(PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, ex.getMessage());
+      verify(runtime, never()).execute(anyString(), anyString(), any());
+    }
+  }
+
+  @Test
+  void execute_runtimeLookupFailureFailsClosed503() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> {
+              throw new IllegalStateException("object store unavailable");
+            },
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.execute(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "DatasetQ",
+                      PipelineExecuteRequest.empty()));
+      assertEquals(503, ex.getResponse().getStatus());
+      verify(runtime, never()).execute(anyString(), anyString(), any());
+    }
+  }
+
+  @Test
+  void setApplicationEnabled_syncsNativeIrEnabledFlag() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PSApplication app = mock(PSApplication.class);
+    when(app.isEnabled()).thenReturn(true);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("sys_cmpDocuments");
+    doc.getApp().setEnabled(true);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor.ApplicationPersistOps persistOps =
+        mock(PipelinesAdaptor.ApplicationPersistOps.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null,
+            persistOps);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      adaptor.setApplicationEnabled(URI.create("http://localhost/"), "sys_cmpDocuments", false);
+      verify(persistOps).saveEnabledFlag(eq("sys_cmpDocuments"), eq(false), any());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      assertFalse(cap.getValue().getApp().isEnabled());
+    }
+  }
+
+  private static PipelinesAdaptor.ApplicationLifecycleOps activeLifecycle() {
+    return new PipelinesAdaptor.ApplicationLifecycleOps() {
+      @Override
+      public boolean isActive(String appName) {
+        return true;
+      }
+
+      @Override
+      public void start(String appName) {}
+
+      @Override
+      public boolean stop(String appName) {
+        return true;
+      }
+    };
   }
 
   @Test
@@ -5987,7 +6156,15 @@ class PipelinesAdaptorTest {
     when(runtime.execute(anyString(), anyString(), any(PipelineExecuteRequest.class)))
         .thenReturn(new PipelineExecuteResult());
     PipelinesAdaptor adaptor =
-        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime);
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            activeLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
 
     PSRequest psReq = mock(PSRequest.class);
     PSSecurityToken tok = mock(PSSecurityToken.class);

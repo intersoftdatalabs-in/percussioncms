@@ -312,6 +312,13 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   @Override
   public PipelineBinaryPayload retrieveBinary(String appName, String resourceName)
       throws PSPipelineIrException {
+    return retrieveBinary(appName, resourceName, PipelineExecuteRequest.empty());
+  }
+
+  @Override
+  public PipelineBinaryPayload retrieveBinary(
+      String appName, String resourceName, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
     Objects.requireNonNull(appName, "appName");
     Objects.requireNonNull(resourceName, "resourceName");
     Optional<PipelineIrDocument> loaded = irService.load(appName);
@@ -324,6 +331,8 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       throw new PSPipelineIrException(
           "Resource not found in IR " + appName + ": " + resourceName);
     }
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
+    enforceApplicationSecurity(doc, resource, req);
     return binaryAdapter.retrieve(appName, resource);
   }
 

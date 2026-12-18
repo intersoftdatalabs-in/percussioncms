@@ -65,6 +65,22 @@ public interface IPSPipelineRuntimeService {
       throws PSPipelineIrException;
 
   /**
+   * Retrieve fixture bytes for a native BINARY resource, enforcing the application activation,
+   * ACL, and encryptor gates with the supplied trusted request context (APP-06 / APP-09).
+   *
+   * <p>Defaults to the 2-arg method for adapters that do not override the security gate.
+   *
+   * @param appName native IR application name
+   * @param resourceName resource within the document
+   * @param request trusted execute request context; {@code null} treated as empty
+   */
+  default PipelineBinaryPayload retrieveBinary(
+      String appName, String resourceName, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
+    return retrieveBinary(appName, resourceName);
+  }
+
+  /**
    * Last fail-closed request trace for a native application after execute with tracing enabled.
    *
    * @param appName native IR application name

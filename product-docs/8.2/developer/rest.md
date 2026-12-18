@@ -2752,8 +2752,8 @@ not rewritten. `GET` returns native IR when present, otherwise a classic import
 fallback snapshot. Classic import maps `PSAcl`/`PSAclEntry`,
 `PSDataEncryptor`, and `PSNotifier`/`PSRecipient` into the same IR shape.
 
-**Runtime enforcement (fail closed).** Execute and Test invoke run the
-application security gate before any hook/adapter/cache work:
+**Runtime enforcement (fail closed).** Execute, Test invoke, and binary retrieve
+run the application security gate before any hook/adapter/cache work:
 
 - **503** when the application is disabled (`app.enabled=false` or classic
   enabled flag false) or stopped/not active (`active=false` for catalog apps).

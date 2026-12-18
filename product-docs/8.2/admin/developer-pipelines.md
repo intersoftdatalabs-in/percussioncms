@@ -729,10 +729,10 @@ Notes for operators and integrators:
    saved.** and reloads the detail; reopen the application to confirm ACL
    entries, encryptor policy, and notifier settings round-trip.
 7. **Activation gate** — disabled or stopped applications fail closed with
-   **503** on execute and Test invoke (`Pipeline application is disabled` /
-   `Pipeline application is not active`). Per-operation ACL denial (query /
-   insert / update / delete) fails closed with **403**, as does a non-compliant
-   encryptor transport. Classic XML Applications are never rewritten — settings
+   **503** on execute, Test invoke, and binary retrieve (`Pipeline application
+   is disabled` / `Pipeline application is not active`). Per-operation ACL
+   denial (query / insert / update / delete) fails closed with **403**, as does
+   a non-compliant encryptor transport. Classic XML Applications are never rewritten — settings
    persist in native IR under `ObjectStore/pipeline-ir/`.
 
 ## Product path — binary resource retrieve

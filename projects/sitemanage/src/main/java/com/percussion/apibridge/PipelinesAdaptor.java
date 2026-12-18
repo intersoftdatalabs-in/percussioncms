@@ -1092,7 +1092,8 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     try {
       psReq = PSSecurityFilter.getCurrentRequest();
     } catch (RuntimeException e) {
-      return;
+      throw new WebApplicationException(
+          PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
     }
     if (psReq == null) {
       return;
@@ -1101,14 +1102,21 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       PSSecurityToken tok = psReq.getSecurityToken();
       PSApplicationSummary[] sums = summaryLoader.apply(tok);
       PSApplicationSummary summary = findSummaryByName(safeApp, sums);
-      if (summary == null) {
+      if (summary != null) {
+        if (!summary.isEnabled()) {
+          throw new WebApplicationException(
+              PSPipelineRuntimeService.ERR_APP_DISABLED, Response.Status.SERVICE_UNAVAILABLE);
+        }
+        if (!lifecycleOps.isActive(summary.getName())) {
+          throw new WebApplicationException(
+              PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
+        }
         return;
       }
-      if (!summary.isEnabled()) {
-        throw new WebApplicationException(
-            PSPipelineRuntimeService.ERR_APP_DISABLED, Response.Status.SERVICE_UNAVAILABLE);
-      }
-      if (!lifecycleOps.isActive(summary.getName())) {
+      // Non-admin callers (or hidden apps) are omitted from the design catalog. Fail closed on
+      // stopped applications without relying on design-read visibility; the runtime IR enabled
+      // flag still gates disabled applications.
+      if (!lifecycleOps.isActive(safeApp)) {
         throw new WebApplicationException(
             PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
       }
@@ -1119,6 +1127,8 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
           "Unable to resolve application activation gate for {}: {}",
           safeApp,
           e.getMessage());
+      throw new WebApplicationException(
+          PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
     }
   }
 
@@ -3902,7 +3912,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         }
       }
       doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
-      if (doc.getApp() == null || StringUtils.isBlank(doc.getApp().getName())) {
+      if (doc.getApp() == null) {
+        doc.setApp(new PipelineAppMeta());
+      }
+      if (StringUtils.isBlank(doc.getApp().getName())) {
         doc.getApp().setName(name);
       }
       applySecuritySettings(doc.getApp(), body);
@@ -4052,10 +4065,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new IllegalArgumentException(
           "ACL entry name is required and must be 1-255 characters");
     }
-    if (!aclNames.add(name.toLowerCase(Locale.ROOT))) {
-      throw new IllegalArgumentException("ACL entry names must be unique");
-    }
     String type = normalizeAclType(entry.getType());
+    // Classic PSAclHandler namespaces USER/GROUP/ROLE entries in separate maps.
+    if (!aclNames.add(type + "\0" + name.toLowerCase(Locale.ROOT))) {
+      throw new IllegalArgumentException("ACL entry names must be unique per type");
+    }
     Integer rawLevel = entry.getAccessLevel();
     int level = rawLevel != null ? rawLevel : 0;
     if (level < 0 || (level & ~APPLICATION_ACL_VALID_MASK) != 0) {
@@ -4357,14 +4371,13 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     String safeApp = appName.trim();
     String safeResource = resourceName.trim();
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    populateTrustedContext(req);
+    enforceActiveGate(safeApp);
     try {
-      return runtimeSupplier.get().retrieveBinary(safeApp, safeResource);
+      return runtimeSupplier.get().retrieveBinary(safeApp, safeResource, req);
     } catch (PSPipelineIrException e) {
-      String msg = e.getMessage() != null ? e.getMessage() : "Binary retrieve failed";
-      if (isNotFoundMessage(msg)) {
-        throw new WebApplicationException("Binary fixture not found", 404);
-      }
-      throw new WebApplicationException(msg, 400);
+      throw toExecuteFailure(e, "Binary retrieve failed");
     }
   }
 
@@ -4548,6 +4561,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       if (app.isEnabled() != enabled) {
         persistOps.saveEnabledFlag(resolved.name, enabled, resolved.token);
       }
+      syncNativeIrEnabled(resolved.name, enabled);
     } catch (WebApplicationException | IllegalStateException e) {
       throw e;
     } catch (PSNotFoundException e) {
@@ -4571,6 +4585,35 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new IllegalStateException("Failed to set enabled flag on pipeline application", e);
     }
     return detailAfterLifecycle(resolved);
+  }
+
+  /**
+   * Keep native IR {@code app.enabled} in lockstep with the classic enabled flag so execute/test
+   * invoke gates never go stale across disable → enable cycles (APP-06). No-op when no native IR
+   * exists yet. A sync failure fails closed (the endpoint surfaces 500 rather than returning 200
+   * with a stale gate).
+   */
+  private void syncNativeIrEnabled(String name, boolean enabled) {
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      if (ir == null) {
+        return;
+      }
+      PipelineIrDocument doc = ir.load(name).orElse(null);
+      if (doc == null) {
+        return;
+      }
+      if (doc.getApp() == null) {
+        doc.setApp(new PipelineAppMeta());
+      }
+      if (doc.getApp().isEnabled() != enabled) {
+        doc.getApp().setEnabled(enabled);
+        ir.save(doc);
+      }
+    } catch (PSPipelineIrException e) {
+      log.error("Failed to sync native IR enabled flag for {}", name, e);
+      throw new IllegalStateException("Failed to sync native IR enabled flag", e);
+    }
   }
 
   @Override

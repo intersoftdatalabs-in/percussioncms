@@ -23,9 +23,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.design.objectstore.PSAclEntry;
 import com.percussion.services.pipeline.binary.PSPipelineBinaryAdapter;
 import com.percussion.services.pipeline.binary.PSPipelineBinaryPath;
+import com.percussion.services.pipeline.model.PipelineAclEntryIr;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
+import com.percussion.services.pipeline.model.PipelineEncryptorIr;
+import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineBinaryResourceIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
@@ -199,6 +203,70 @@ class PSPipelineBinaryAdapterTest {
     assertEquals(
         PSPipelineBinaryAdapter.BUNDLED_FIXTURE_UTF8,
         new String(payload.getBytes(), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  @DisplayName("runtime retrieveBinary enforces activation, ACL and encryptor gates (APP-06/APP-09)")
+  void runtime_retrieveBinary_enforcesSecurityGates() throws Exception {
+    Path storeDir = tempDir.resolve("ir-sec");
+    Files.createDirectories(storeDir);
+    PSPipelineIrService ir = new PSPipelineIrService(storeDir);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    doc.getApp().setEnabled(false);
+    PipelineResourceIr resource = binaryResource(PSPipelineBinaryPath.BUNDLED_TOKEN, "text/plain");
+    resource.setName("binaryFixture");
+    doc.getResources().add(resource);
+    ir.save(doc);
+    PSPipelineRuntimeService runtime = new PSPipelineRuntimeService(ir, throwingSql());
+    PipelineExecuteRequest plain = PipelineExecuteRequest.empty();
+
+    PSPipelineIrException disabled =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture", plain));
+    assertEquals(PSPipelineRuntimeService.ERR_APP_DISABLED, disabled.getMessage());
+
+    doc.getApp().setEnabled(true);
+    PipelineAclEntryIr readers = new PipelineAclEntryIr();
+    readers.setName("Readers");
+    readers.setType(PipelineAclEntryIr.TYPE_ROLE);
+    readers.setAccessLevel(PSAclEntry.AACE_DATA_QUERY);
+    doc.getApp().setAcl(List.of(readers));
+    ir.save(doc);
+
+    PipelineExecuteRequest denied = PipelineExecuteRequest.empty();
+    denied.setUserContext(Map.of("name", "bob", "roles", List.of("Other")));
+    PSPipelineIrException deniedEx =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture", denied));
+    assertEquals(PSPipelineRuntimeService.ERR_ACL_DENIED, deniedEx.getMessage());
+
+    PipelineExecuteRequest allowed = PipelineExecuteRequest.empty();
+    allowed.setUserContext(Map.of("name", "bob", "roles", List.of("Readers")));
+    assertEquals(
+        PSPipelineBinaryAdapter.BUNDLED_FIXTURE_UTF8,
+        new String(
+            runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture", allowed).getBytes(),
+            StandardCharsets.UTF_8));
+
+    PipelineEncryptorIr encryptor = new PipelineEncryptorIr();
+    encryptor.setSslRequired(true);
+    encryptor.setKeyStrength(128);
+    doc.getApp().setEncryptor(encryptor);
+    ir.save(doc);
+    PSPipelineIrException tlsRequired =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture", allowed));
+    assertEquals(PSPipelineRuntimeService.ERR_SECURE_TRANSPORT_REQUIRED, tlsRequired.getMessage());
+
+    allowed.setSecureTransport(true);
+    allowed.setTlsKeyBits(256);
+    assertTrue(
+        runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture", allowed).getByteLength() > 0);
   }
 
   private static IPSPipelineSqlAdapter throwingSql() {
