@@ -4526,6 +4526,18 @@ class PipelinesAdaptorTest {
     Files.writeString(appDir.resolve("schemas/orders.json"), "{}");
     Files.writeString(appDir.resolve("content.dtd"), "<!ELEMENT root ANY>");
     Files.writeString(appDir.resolve("notes.txt"), "not a schema");
+    // Escaping-symlink fixture: target outside the app root must stay out of the catalog
+    // (PUT pageTank rejects the same URL fail-closed; catalog-to-save contract parity).
+    Path outsideDir = rxTmp.resolve("outside");
+    Files.createDirectories(outsideDir);
+    Path outsideSchema = outsideDir.resolve("evil.dtd");
+    Files.writeString(outsideSchema, "<!ELEMENT evil ANY>");
+    boolean symlinkCreated = true;
+    try {
+      Files.createSymbolicLink(appDir.resolve("schemas/link.dtd"), outsideSchema);
+    } catch (Exception e) {
+      symlinkCreated = false;
+    }
     Path dtdDir = rxTmp.resolve("DTD");
     Files.createDirectories(dtdDir);
     Files.writeString(dtdDir.resolve("sys_Lookup.dtd"), "<!ELEMENT lookup ANY>");
@@ -4556,6 +4568,10 @@ class PipelinesAdaptorTest {
         assertEquals(PipelineSchemaCatalogEntry.ORIGIN_SERVER, server.getOrigin());
         assertEquals("file:///DTD/sys_Lookup.dtd", server.getSchemaSource());
         assertFalse(byPath.containsKey("notes.txt"), "non-schema files stay out of the catalog");
+        org.junit.jupiter.api.Assumptions.assumeTrue(symlinkCreated, "symlink unsupported here");
+        assertFalse(
+            byPath.containsKey("schemas/link.dtd"),
+            "symlink escaping the app root stays out of the catalog: " + byPath.keySet());
 
         WebApplicationException missing =
             assertThrows(

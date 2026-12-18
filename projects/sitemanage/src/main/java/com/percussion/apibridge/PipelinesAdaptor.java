@@ -2152,8 +2152,8 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (name == null) {
       throw new WebApplicationException("Application not found", 404);
     }
-    // PDT-05: a file schema source must name a cataloged schema (app schema file, server DTD, or
-    // another file under the server root). http(s) sources stay shape-validated only, matching
+    // PDT-05: a file schema source must name a cataloged schema (app schema file under the app
+    // root, or a server DTD definition). http(s) sources stay shape-validated only, matching
     // classic PSPageDataTank loading of externally hosted DTDs.
     if (schemaSource != null && !clearSchema) {
       requireCatalogSchemaFileIfFileUrl(schemaSource, summaries, name);
@@ -2257,6 +2257,13 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (root == null || !Files.isDirectory(root) || bySource.size() >= MAX_SCHEMA_CATALOG_ENTRIES) {
       return;
     }
+    Path realRoot;
+    try {
+      realRoot = root.toRealPath();
+    } catch (Exception e) {
+      log.warn("Schema catalog root unavailable for {}: {}", root, e.toString());
+      return;
+    }
     try (var walk = Files.walk(root, 8)) {
       Iterator<Path> it = walk.iterator();
       while (it.hasNext()) {
@@ -2264,7 +2271,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         if (bySource.size() >= MAX_SCHEMA_CATALOG_ENTRIES) {
           break;
         }
-        if (p == null || !Files.isRegularFile(p)) {
+        if (p == null || !Files.isRegularFile(p) || !isContainedInRoot(p, realRoot)) {
           continue;
         }
         String fileName = p.getFileName() != null ? p.getFileName().toString() : "";
@@ -2284,6 +2291,19 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
     } catch (Exception e) {
       log.warn("Schema catalog walk failed for {}: {}", root, e.toString());
+    }
+  }
+
+  /**
+   * Real-path containment for catalog walks: symlinked entries whose target escapes the walk
+   * root are omitted, keeping the catalog consistent with the PUT-side catalog gate (which
+   * rejects escaping links with 400).
+   */
+  private static boolean isContainedInRoot(Path p, Path realRoot) {
+    try {
+      return p.toRealPath().startsWith(realRoot);
+    } catch (Exception e) {
+      return false;
     }
   }
 
@@ -2471,13 +2491,17 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         for (int i = 1; i < segments.size(); i++) {
           candidate = candidate.resolve(segments.get(i));
         }
-      } else {
-        if (!"DTD".equalsIgnoreCase(segments.get(0))) {
-          return false;
-        }
+      } else if ("DTD".equalsIgnoreCase(segments.get(0))) {
         candidate = dtdDir;
         for (int i = 1; i < segments.size(); i++) {
           candidate = candidate.resolve(segments.get(i));
+        }
+      } else {
+        // Unix/macOS absolute form (file:///opt/.../RxDir/DTD/x.dtd): root-anchored join;
+        // the real-path containment below still confines it to the DTD directory.
+        candidate = Path.of(java.io.File.separator);
+        for (String segment : segments) {
+          candidate = candidate.resolve(segment);
         }
       }
       return Files.isRegularFile(candidate)

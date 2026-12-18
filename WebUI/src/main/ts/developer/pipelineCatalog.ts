@@ -320,7 +320,7 @@ function useCatalogSchemaFiles(
       } catch {
         options = [];
       }
-      if (options.length === 0) {
+      if (!cancelled && options.length === 0) {
         try {
           options = schemaFilePickerOptions(await listApplicationFiles(appKey));
         } catch {
