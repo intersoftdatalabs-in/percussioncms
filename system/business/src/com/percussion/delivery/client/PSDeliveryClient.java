@@ -507,6 +507,19 @@ public class PSDeliveryClient implements IPSDeliveryClient
         this.requestUrl = processUrl(actionOptions);
 
         // Authentication information
+        applyAuthentication(actionOptions);
+
+        ensureProxyConfig(protocol);
+
+    }
+
+    /**
+     * Copies the delivery credentials onto this client, warning when a
+     * username is configured without a password (#8471; extracted from
+     * {@link #prepare} unchanged).
+     */
+    private void applyAuthentication(PSDeliveryActionOptions actionOptions)
+    {
         String userName = actionOptions.getDeliveryInfo().getUsername().orElse(null);
         String password = actionOptions.getDeliveryInfo().getPassword().orElse(null);
         this.userName = userName;
@@ -514,7 +527,14 @@ public class PSDeliveryClient implements IPSDeliveryClient
 
         if (isNotBlank(userName) && isBlank(password))
             log.warn("Executing HTTP request with username but blank password.  This is probably not what you intended.");
+    }
 
+    /**
+     * Loads the proxy configuration for {@code protocol} on first use (#8471;
+     * extracted from {@link #prepare} unchanged).
+     */
+    private void ensureProxyConfig(String protocol)
+    {
         if (proxyConfig == null)
         {
            if (this.proxyConfigService == null)
@@ -525,7 +545,6 @@ public class PSDeliveryClient implements IPSDeliveryClient
            else
               this.proxyConfig = new PSProxyConfig();
         }
-
     }
     public java.net.http.HttpHeaders getCsrfToken(PSDeliveryActionOptions actionOptions) throws IOException {
         prepare(actionOptions, null);

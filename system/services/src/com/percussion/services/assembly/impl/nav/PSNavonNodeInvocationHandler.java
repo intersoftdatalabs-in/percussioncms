@@ -195,48 +195,68 @@ public class PSNavonNodeInvocationHandler implements InvocationHandler
    public Object invoke(Object proxy, Method method, Object[] args)
          throws Throwable
    {
-      String mname = method.getName();
       try {
-         if (mname.equals("getProperty"))
-         {
-            return getProperty((Node) proxy, method, args);
-         }
-         else if (mname.startsWith("getNode"))
-         {
-            return getNodes(method, args);
-         }
-         else if (mname.startsWith("getAncestors"))
-         {
-            return getAncestors();
-         }
-         else if (mname.startsWith("getProperties"))
-         {
-            PSPropertyIterator iter =
-               (PSPropertyIterator) method.invoke(m_containedNode, args);
-
-            // Add nav properties. Copy from Map<?,?> (PSItemIterator.getMap) into a
-            // typed HashMap — diamond + wildcard source does not infer K=String.
-            Map<String, Property> map = copyPropertyMap(iter.getMap());
-            for(String prop : NAV_PROPERTIES)
-            {
-               Property p = getNavProperty((Node) proxy, prop);
-               map.put(prop, p);
-            }
-            iter.setMap(map);
-
-            return iter;
-         }
-         else if (mname.equals("getRoot"))
-         {
-            return m_helper.getRoot(m_proxyNode);
-         }
-         else
-         {
-            return method.invoke(m_containedNode, args);
-         }
+         return dispatchInvoke(proxy, method, args);
       } catch (InvocationTargetException e) {
          throw e.getCause();
       }
+   }
+
+   /**
+    * Routes a proxied node call to its interceptor or to the contained node,
+    * in the original {@link #invoke} priority order (#8471; guard-clause
+    * extraction — same matches, same order, same fall-through delegate).
+    */
+   private Object dispatchInvoke(Object proxy, Method method, Object[] args)
+         throws Throwable
+   {
+      String mname = method.getName();
+      if (mname.equals("getProperty"))
+      {
+         return getProperty((Node) proxy, method, args);
+      }
+      if (mname.startsWith("getNode"))
+      {
+         return getNodes(method, args);
+      }
+      if (mname.startsWith("getAncestors"))
+      {
+         return getAncestors();
+      }
+      if (mname.startsWith("getProperties"))
+      {
+         return getPropertiesWithNavProperties((Node) proxy, method, args);
+      }
+      if (mname.equals("getRoot"))
+      {
+         return m_helper.getRoot(m_proxyNode);
+      }
+      return method.invoke(m_containedNode, args);
+   }
+
+   /**
+    * Delegates {@code getProperties*} to the contained node and adds every
+    * nav property to the returned iterator (#8471; extracted from
+    * {@link #invoke} unchanged).
+    */
+   private Object getPropertiesWithNavProperties(Node proxy, Method method, Object[] args)
+         throws IllegalAccessException, InvocationTargetException, RepositoryException,
+         PSCmsException, PSAssemblyException, PSFilterException
+   {
+      PSPropertyIterator iter =
+         (PSPropertyIterator) method.invoke(m_containedNode, args);
+
+      // Add nav properties. Copy from Map<?,?> (PSItemIterator.getMap) into a
+      // typed HashMap — diamond + wildcard source does not infer K=String.
+      Map<String, Property> map = copyPropertyMap(iter.getMap());
+      for(String prop : NAV_PROPERTIES)
+      {
+         Property p = getNavProperty(proxy, prop);
+         map.put(prop, p);
+      }
+      iter.setMap(map);
+
+      return iter;
    }
 
    /**
@@ -327,57 +347,90 @@ public class PSNavonNodeInvocationHandler implements InvocationHandler
          throws RepositoryException, PSCmsException, PSAssemblyException,
          PSFilterException
    {
-      Property rval = null;
+      switch (property)
+      {
+         case NAV_AXIS:
+            return getAxisProperty();
+         case NAV_LANDING_PAGE:
+            return getLandingPageProperty();
+         case NAV_URL:
+            return getLandingPageUrlProperty();
+         case NAV_LEAF:
+            return getLeafProperty();
+         case NAV_SELECTED_IMAGE:
+            return getSelectedImageProperty(proxy);
+         case NAV_PROXIED_NODE:
+            return getProxiedNodeProperty();
+         default:
+            return null;
+      }
+   }
 
-      if (property.equals(NAV_AXIS))
+   /** Lazily creates and caches the {@code nav:axis} property (#8471). */
+   private Property getAxisProperty() throws RepositoryException
+   {
+      if (m_axisProp == null)
       {
-         if (m_axisProp == null)
-         {
-            m_axisProp = new PSProperty(NAV_AXIS, m_containedNode, m_axis
-                  .name());
-         }
-         rval = m_axisProp;
+         m_axisProp = new PSProperty(NAV_AXIS, m_containedNode, m_axis
+               .name());
       }
-      else if (property.equals(NAV_LANDING_PAGE))
-      {
-         if (m_landingPage == null)
-         {
-            m_landingPage = loadLandingPage();
-         }
-         rval = m_landingPage;
-      }
-      else if (property.equals(NAV_URL))
-      {
-         if (m_landingPageUrl == null)
-         {
-            m_landingPageUrl = loadLandingPageUrl();
-         }
-         rval = m_landingPageUrl;
-      }
-      else if (property.equals(NAV_LEAF))
-      {
-         if (m_isLeaf == null)
-         {
-            loadNavChildren();
-            m_isLeaf = new PSProperty(NAV_LEAF, m_containedNode, m_children
-                  .size() == 0 ? Boolean.TRUE : Boolean.FALSE);
-         }
-         rval = m_isLeaf;
-      }
-      else if (property.equals(NAV_SELECTED_IMAGE))
-      {
-            loadNavChildren();
-            m_selectedNavImage = new PSProperty(NAV_SELECTED_IMAGE,
-                  m_containedNode, m_helper.findSelectedImage(proxy));
+      return m_axisProp;
+   }
 
-         rval = m_selectedNavImage;
-      }
-      else if (property.equals(NAV_PROXIED_NODE))
+   /** Lazily loads and caches the {@code nav:landingPage} property (#8471). */
+   private Property getLandingPageProperty() throws PSCmsException,
+         RepositoryException
+   {
+      if (m_landingPage == null)
       {
-         return new PSProperty(NAV_PROXIED_NODE, m_containedNode,
-               m_containedNode);
+         m_landingPage = loadLandingPage();
       }
-      return rval;
+      return m_landingPage;
+   }
+
+   /** Lazily loads and caches the {@code nav:url} property (#8471). */
+   private Property getLandingPageUrlProperty() throws RepositoryException,
+         PSCmsException, PSAssemblyException
+   {
+      if (m_landingPageUrl == null)
+      {
+         m_landingPageUrl = loadLandingPageUrl();
+      }
+      return m_landingPageUrl;
+   }
+
+   /** Lazily creates and caches the {@code nav:leaf} property (#8471). */
+   private Property getLeafProperty() throws PSCmsException,
+         RepositoryException, PSFilterException
+   {
+      if (m_isLeaf == null)
+      {
+         loadNavChildren();
+         m_isLeaf = new PSProperty(NAV_LEAF, m_containedNode, m_children
+               .size() == 0 ? Boolean.TRUE : Boolean.FALSE);
+      }
+      return m_isLeaf;
+   }
+
+   /**
+    * Creates the {@code nav:selectedImage} property (#8471). As before, this
+    * is recomputed on every access (no {@code null} cache guard).
+    */
+   private Property getSelectedImageProperty(Node proxy)
+         throws PSCmsException, RepositoryException, PSFilterException
+   {
+      loadNavChildren();
+      m_selectedNavImage = new PSProperty(NAV_SELECTED_IMAGE,
+            m_containedNode, m_helper.findSelectedImage(proxy));
+
+      return m_selectedNavImage;
+   }
+
+   /** Returns a fresh {@code nav:proxiedNode} property wrapping the contained node (#8471). */
+   private Property getProxiedNodeProperty() throws RepositoryException
+   {
+      return new PSProperty(NAV_PROXIED_NODE, m_containedNode,
+            m_containedNode);
    }
 
    /**
