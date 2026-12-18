@@ -4673,6 +4673,8 @@ class PipelinesAdaptorTest {
     pageTank.setJsonSchemaEnabled(true);
     pageTank.setJsonSchema(
         "{\"type\":\"object\",\"properties\":{\"name\":{},\"sku\":{},"
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8484) — JSON
+            // Schema payload text, not an OS filesystem join.
             + "\"address\":{\"type\":\"object\",\"properties\":{\"city\":{}}}}}");
     stages.setPageTank(pageTank);
     nativeDoc.getResources().add(itemsResource(stages));

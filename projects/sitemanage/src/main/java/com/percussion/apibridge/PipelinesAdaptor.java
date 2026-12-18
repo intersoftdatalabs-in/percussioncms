@@ -2376,70 +2376,90 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
    */
   private static void requireCatalogSchemaFileIfFileUrl(
       String source, PSApplicationSummary[] summaries, String trustedName) {
+    URI uri = parseFileUri(source);
+    if (uri == null) {
+      return; // Shape validation already handled non-file and malformed sources.
+    }
+    List<String> segments = catalogPathSegments(uri.getPath());
+    if (segments == null) {
+      throw catalogSchemaRejection(trustedName);
+    }
+    // (a) Application-relative: file:///schemas/orders.json under the app root.
+    if (isAppCatalogFile(summaries, trustedName, segments)) {
+      return;
+    }
+    // (b) Server-root relative or absolute-under-server-root file.
+    java.io.File rxDir = PSServer.getRxDir();
+    if (rxDir != null && isRxCatalogFile(rxDir.toPath().normalize(), segments)) {
+      return;
+    }
+    throw catalogSchemaRejection(trustedName);
+  }
+
+  /** Parse {@code source} as a file URI, or {@code null}/pathless when not applicable. */
+  private static URI parseFileUri(String source) {
     URI uri;
     try {
       uri = new URI(source);
     } catch (URISyntaxException e) {
-      return; // Shape validation already rejected malformed sources fail-closed.
+      return null; // Shape validation already rejected malformed sources fail-closed.
     }
-    if (!"file".equalsIgnoreCase(uri.getScheme() != null ? uri.getScheme() : "")) {
-      return;
+    String scheme = uri.getScheme() != null ? uri.getScheme() : "";
+    if (!"file".equalsIgnoreCase(scheme)) {
+      return null;
     }
-    String uriPath = uri.getPath();
-    if (uriPath == null || uriPath.isBlank()) {
-      return; // requireLocalFileUrl already rejected pathless file URLs.
-    }
+    String path = uri.getPath();
+    return path == null || path.isBlank() ? null : uri;
+  }
+
+  /**
+   * Split a file URI path into portable segments, or {@code null} when empty or traversing. Any
+   * leading drive segment ({@code C:}) is kept so absolute Windows forms stay recognizable.
+   */
+  private static List<String> catalogPathSegments(String uriPath) {
     List<String> segments = new ArrayList<>();
     for (String segment : uriPath.replace('\\', '/').split("/")) {
-      if (!segment.isEmpty() && !".".equals(segment)) {
-        segments.add(segment);
+      if (segment.isEmpty() || ".".equals(segment)) {
+        continue;
       }
+      if ("..".equals(segment)) {
+        return null;
+      }
+      segments.add(segment);
     }
-    if (segments.isEmpty() || segments.contains("..")) {
-      throw catalogSchemaRejection(trustedName);
-    }
-    // (a) Application-relative: file:///schemas/orders.json under the app root.
+    return segments.isEmpty() ? null : segments;
+  }
+
+  /** True when the segments name a regular file under the trusted application's app root. */
+  private static boolean isAppCatalogFile(
+      PSApplicationSummary[] summaries, String trustedName, List<String> segments) {
     String appRoot = appRootOf(summaries, trustedName);
-    if (appRoot != null) {
-      try {
-        java.io.File appFile =
-            ApplicationFileAdaptor.resolveUnderAppRoot(
-                appRoot, new java.io.File(String.join("/", segments)));
-        if (appFile != null && Files.isRegularFile(appFile.toPath())) {
-          return;
-        }
-      } catch (RuntimeException e) {
-        // Traversal/escape attempts fall through to the remaining roots, then reject.
-      }
+    if (appRoot == null) {
+      return false;
     }
-    java.io.File rxDir = PSServer.getRxDir();
-    if (rxDir != null) {
-      Path rxPath = rxDir.toPath().normalize();
-      boolean driveRooted =
-          segments.size() > 0 && segments.get(0).matches("[A-Za-z]:");
-      if (!driveRooted) {
-        // (b) Server-root relative: file:///DTD/sys_Lookup.dtd or file:///RxAppServerFiles/...
-        Path rel = Path.of(segments.get(0));
-        for (int i = 1; i < segments.size(); i++) {
-          rel = rel.resolve(segments.get(i));
-        }
-        Path candidate = rxPath.resolve(rel).normalize();
-        if (candidate.startsWith(rxPath) && Files.isRegularFile(candidate)) {
-          return;
-        }
-      } else {
-        // (c) Absolute server path (Windows drive form): file:///C:/.../RxDir/...
-        Path abs = Path.of(segments.get(0));
-        for (int i = 1; i < segments.size(); i++) {
-          abs = abs.resolve(segments.get(i));
-        }
-        abs = abs.normalize();
-        if (abs.startsWith(rxPath) && Files.isRegularFile(abs)) {
-          return;
-        }
-      }
+    try {
+      java.io.File appFile =
+          ApplicationFileAdaptor.resolveUnderAppRoot(
+              appRoot, new java.io.File(String.join("/", segments)));
+      return appFile != null && Files.isRegularFile(appFile.toPath());
+    } catch (RuntimeException e) {
+      return false; // Traversal/escape attempts simply miss this root.
     }
-    throw catalogSchemaRejection(trustedName);
+  }
+
+  /**
+   * True when the segments name a regular file at or under the server root: relative forms
+   * ({@code DTD/sys_Lookup.dtd}, {@code RxAppServerFiles/...}) resolve under the root, and
+   * drive-rooted absolute forms must still land under it.
+   */
+  private static boolean isRxCatalogFile(Path rxPath, List<String> segments) {
+    Path joined = Path.of(segments.get(0));
+    for (int i = 1; i < segments.size(); i++) {
+      joined = joined.resolve(segments.get(i));
+    }
+    boolean driveRooted = segments.get(0).matches("[A-Za-z]:");
+    Path candidate = (driveRooted ? joined : rxPath.resolve(joined)).normalize();
+    return candidate.startsWith(rxPath) && Files.isRegularFile(candidate);
   }
 
   /** Fail-closed 400 for a file schema source outside the catalog (PDT-05). */
@@ -3595,31 +3615,35 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return; // No property universe to validate against (free-form schema).
     }
     for (int i = 0; i < rows.size(); i++) {
-      PipelineMapperEntry row = rows.get(i);
-      if (row == null) {
-        continue;
-      }
-      String field = row.getDocumentField() != null ? row.getDocumentField().trim() : "";
-      if (field.isEmpty()) {
-        continue;
-      }
-      List<String> segments = normalizedDocSegments(field);
-      if (segments.isEmpty()) {
-        continue;
-      }
-      String joined = String.join(".", segments);
-      boolean accepted =
-          universe.paths.contains(joined)
-              || (segments.size() == 1 && universe.leaves.contains(segments.get(0)));
-      if (!accepted) {
-        throw new WebApplicationException(
-            "Mapping row "
-                + (i + 1)
-                + ": documentField '"
-                + field
-                + "' is not in the page tank JSON Schema",
-            400);
-      }
+      requireRowDocumentFieldInUniverse(i + 1, rows.get(i), universe);
+    }
+  }
+
+  /** MAP-08 per-row schema check: full nested path, or flat leaf name for single segments. */
+  private static void requireRowDocumentFieldInUniverse(
+      int rowNumber, PipelineMapperEntry row, JsonSchemaUniverse universe) {
+    if (row == null) {
+      return;
+    }
+    String field = row.getDocumentField() != null ? row.getDocumentField().trim() : "";
+    if (field.isEmpty()) {
+      return;
+    }
+    List<String> segments = normalizedDocSegments(field);
+    if (segments.isEmpty()) {
+      return;
+    }
+    boolean accepted =
+        universe.paths.contains(String.join(".", segments))
+            || (segments.size() == 1 && universe.leaves.contains(segments.get(0)));
+    if (!accepted) {
+      throw new WebApplicationException(
+          "Mapping row "
+              + rowNumber
+              + ": documentField '"
+              + field
+              + "' is not in the page tank JSON Schema",
+          400);
     }
   }
 
@@ -3736,36 +3760,50 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new WebApplicationException(
           "Mapping row " + rowNumber + ": backend '" + backend + "' has no column", 400);
     }
-    List<BackendTableRefIr> targets = new ArrayList<>();
-    if (!qualifier.isEmpty()) {
-      BackendTableRefIr resolved = null;
-      for (BackendTableRefIr ref : tables) {
-        if (qualifier.equalsIgnoreCase(effectiveTableAlias(ref))
-            || qualifier.equalsIgnoreCase(ref.getTable().trim())) {
-          if (resolved != null) {
-            throw new WebApplicationException(
-                "Mapping row " + rowNumber + ": backend qualifier '" + qualifier + "' is ambiguous",
-                400);
-          }
-          resolved = ref;
-        }
-      }
-      if (resolved == null) {
-        throw new WebApplicationException(
-            "Mapping row "
-                + rowNumber
-                + ": backend qualifier '"
-                + qualifier
-                + "' does not match a backend tank table",
-            400);
-      }
-      targets.add(resolved);
-    } else {
-      targets.addAll(tables);
-    }
+    List<BackendTableRefIr> targets =
+        qualifier.isEmpty() ? tables : List.of(resolveTankTable(rowNumber, qualifier, tables));
     if (!live) {
       return;
     }
+    requireLiveColumnExists(rowNumber, qualifier, bare, targets, datasourceId, metaByTable);
+  }
+
+  /** Resolve a COLUMN backend qualifier to its unique tank table (alias or physical name). */
+  private static BackendTableRefIr resolveTankTable(
+      int rowNumber, String qualifier, List<BackendTableRefIr> tables) {
+    BackendTableRefIr resolved = null;
+    for (BackendTableRefIr ref : tables) {
+      if (!qualifier.equalsIgnoreCase(effectiveTableAlias(ref))
+          && !qualifier.equalsIgnoreCase(ref.getTable().trim())) {
+        continue;
+      }
+      if (resolved != null) {
+        throw new WebApplicationException(
+            "Mapping row " + rowNumber + ": backend qualifier '" + qualifier + "' is ambiguous",
+            400);
+      }
+      resolved = ref;
+    }
+    if (resolved == null) {
+      throw new WebApplicationException(
+          "Mapping row "
+              + rowNumber
+              + ": backend qualifier '"
+              + qualifier
+              + "' does not match a backend tank table",
+          400);
+    }
+    return resolved;
+  }
+
+  /** MAP-08 live check: the bare column must exist in the resolved table(s) metadata. */
+  private void requireLiveColumnExists(
+      int rowNumber,
+      String qualifier,
+      String bare,
+      List<BackendTableRefIr> targets,
+      String datasourceId,
+      Map<String, TableMetadata> metaByTable) {
     for (BackendTableRefIr ref : targets) {
       String table = ref.getTable().trim();
       TableMetadata meta =
