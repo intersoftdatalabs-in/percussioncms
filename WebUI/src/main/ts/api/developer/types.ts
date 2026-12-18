@@ -767,6 +767,20 @@ export interface PipelineSelector {
   unique?: boolean | null;
 }
 
+/** One available schema definition from GET /services/pipelines/{app}/schemas (PDT-05). */
+export interface PipelineSchemaCatalogEntry {
+  /** Catalog path in slash-separated logical form, e.g. `schemas/orders.json`. */
+  path?: string;
+  /** Schema file name (last path segment). */
+  name?: string;
+  /** Schema kind: DTD, XSD, JSON, or XML. */
+  kind?: string;
+  /** Catalog origin: APP (application file tree) or SERVER (server DTD directory). */
+  origin?: string;
+  /** Ready-to-save file URL for the Page Data Tank schemaSource. */
+  schemaSource?: string;
+}
+
 /** Body/result for PUT /services/pipelines/{app}/resources/{resource}/pageTank. */
 export interface PipelinePageDataTank {
   /** DTD/XML schema URL (absolute http(s)/file); null preserves, blank clears. */

@@ -14,6 +14,8 @@ import {
   wrapPipelinePageDataTankForWire,
   unwrapPipelinePageDataTank,
   putPageTank,
+  listPipelineSchemas,
+  unwrapPipelineSchemaCatalog,
   executeResource,
   getApplicationDetail,
   getApplicationValidation,
@@ -710,6 +712,26 @@ describe("pipelinesApi datasource backend", () => {
     });
     expect(() => unwrapPipelinePageDataTank(null)).toThrow();
     expect(() => unwrapPipelinePageDataTank("nope")).toThrow();
+  });
+
+  it("listPipelineSchemas GETs encoded app path and unwraps bare/wrapped catalogs", async () => {
+    const spy = vi.spyOn(client, "get").mockResolvedValue([
+      { path: "schemas/orders.json", kind: "JSON", origin: "APP", schemaSource: "file:///schemas/orders.json" },
+    ]);
+    const out = await listPipelineSchemas("app with spaces");
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app with spaces")}/schemas`,
+    );
+    expect(out).toEqual([
+      { path: "schemas/orders.json", kind: "JSON", origin: "APP", schemaSource: "file:///schemas/orders.json" },
+    ]);
+    expect(
+      unwrapPipelineSchemaCatalog({
+        PipelineSchemaCatalogEntry: [{ path: "DTD/sys_Lookup.dtd", schemaSource: "file:///DTD/sys_Lookup.dtd" }],
+      }),
+    ).toEqual([{ path: "DTD/sys_Lookup.dtd", schemaSource: "file:///DTD/sys_Lookup.dtd" }]);
+    expect(unwrapPipelineSchemaCatalog(null)).toEqual([]);
+    expect(() => unwrapPipelineSchemaCatalog("nope")).toThrow();
   });
 
   it("testDatasourceBackendConnection POSTs encoded test path", async () => {

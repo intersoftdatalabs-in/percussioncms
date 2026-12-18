@@ -1786,6 +1786,7 @@ export const DEV_MSG_KEYS = {
   PIPE_MAPPER_KIND: "perc.ui.developer@Kind",
   PIPE_MAPPER_ALLOW_EMPTY: "perc.ui.developer@Return empty document when no rows match",
   PIPE_MAPPER_ADD_ROW: "perc.ui.developer@Add mapping row",
+  PIPE_MAPPER_CLEAR: "perc.ui.developer@Clear all mappings",
   PIPE_MAPPER_REMOVE_ROW: "perc.ui.developer@Remove mapping row",
   PIPE_MAPPER_MOVE_UP: "perc.ui.developer@Move row up",
   PIPE_MAPPER_MOVE_DOWN: "perc.ui.developer@Move row down",

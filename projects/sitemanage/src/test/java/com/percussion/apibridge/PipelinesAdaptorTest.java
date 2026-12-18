@@ -58,6 +58,8 @@ import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelinePageDataTank;
+import com.percussion.rest.pipelines.PipelineSchemaCatalogEntry;
+import com.percussion.utils.io.PathUtils;
 import com.percussion.rest.pipelines.PipelinePagerSort;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
@@ -136,6 +138,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -4489,6 +4492,284 @@ class PipelinesAdaptorTest {
                       URI.create("http://localhost/"), "sys_cmpDocuments", "items", badCondition));
       assertEquals(400, conditionEx.getResponse().getStatus());
       verify(ir, never()).save(any());
+    }
+  }
+
+  // ---- #8484: schema catalog (PDT-05) + mapping validation (MAP-08) ----
+
+  private static PipelineMapperEntry mapperRow(String doc, String backend, String kind) {
+    PipelineMapperEntry row = new PipelineMapperEntry();
+    row.setDocumentField(doc);
+    row.setBackend(backend);
+    row.setBackendKind(kind);
+    return row;
+  }
+
+  private static PipelineMapper mapperBody(PipelineMapperEntry... rows) {
+    PipelineMapper body = new PipelineMapper();
+    body.setMappings(List.of(rows));
+    return body;
+  }
+
+  private static PipelineResourceIr itemsResource(PipelineStagesIr stages) {
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName("items");
+    resource.setKind(PipelineResourceIr.KIND_QUERY);
+    resource.setStages(stages);
+    return resource;
+  }
+
+  @Test
+  void listSchemaCatalog_collectsAppAndServerSchemas(@TempDir Path rxTmp) throws Exception {
+    Path appDir = rxTmp.resolve("sys_cmpDocuments");
+    Files.createDirectories(appDir.resolve("schemas"));
+    Files.writeString(appDir.resolve("schemas/orders.json"), "{}");
+    Files.writeString(appDir.resolve("content.dtd"), "<!ELEMENT root ANY>");
+    Files.writeString(appDir.resolve("notes.txt"), "not a schema");
+    Path dtdDir = rxTmp.resolve("DTD");
+    Files.createDirectories(dtdDir);
+    Files.writeString(dtdDir.resolve("sys_Lookup.dtd"), "<!ELEMENT lookup ANY>");
+
+    PSApplicationSummary sum =
+        summary(7, "sys_cmpDocuments", "docs", true, "sys_cmpDocuments", false, false);
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, mock(IPSPipelineIrService.class));
+    PathUtils.setThreadOnlyRxDir(rxTmp.toFile());
+    try {
+      try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+        stubCurrentRequest(security);
+        List<PipelineSchemaCatalogEntry> entries =
+            adaptor.listSchemaCatalog(URI.create("http://localhost/"), "sys_cmpDocuments");
+        Map<String, PipelineSchemaCatalogEntry> byPath = new HashMap<>();
+        for (PipelineSchemaCatalogEntry entry : entries) {
+          byPath.put(entry.getPath(), entry);
+        }
+        PipelineSchemaCatalogEntry orders = byPath.get("schemas/orders.json");
+        assertNotNull(orders, "app JSON schema cataloged: " + byPath.keySet());
+        assertEquals(PipelineSchemaCatalogEntry.ORIGIN_APP, orders.getOrigin());
+        assertEquals(PipelineSchemaCatalogEntry.KIND_JSON, orders.getKind());
+        assertEquals("file:///schemas/orders.json", orders.getSchemaSource());
+        PipelineSchemaCatalogEntry dtd = byPath.get("content.dtd");
+        assertNotNull(dtd, "app DTD cataloged: " + byPath.keySet());
+        assertEquals(PipelineSchemaCatalogEntry.KIND_DTD, dtd.getKind());
+        PipelineSchemaCatalogEntry server = byPath.get("DTD/sys_Lookup.dtd");
+        assertNotNull(server, "server DTD cataloged: " + byPath.keySet());
+        assertEquals(PipelineSchemaCatalogEntry.ORIGIN_SERVER, server.getOrigin());
+        assertEquals("file:///DTD/sys_Lookup.dtd", server.getSchemaSource());
+        assertFalse(byPath.containsKey("notes.txt"), "non-schema files stay out of the catalog");
+
+        WebApplicationException missing =
+            assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.listSchemaCatalog(
+                        URI.create("http://localhost/"), "no_such_app"));
+        assertEquals(404, missing.getResponse().getStatus());
+      }
+    } finally {
+      PathUtils.unsetThreadOnlyRxDir(rxTmp.toFile());
+    }
+  }
+
+  @Test
+  void putPageTank_fileUrlMustBeInSchemaCatalog(@TempDir Path rxTmp) throws Exception {
+    Path appDir = rxTmp.resolve("sys_cmpDocuments");
+    Files.createDirectories(appDir.resolve("schemas"));
+    Files.writeString(appDir.resolve("schemas/orders.json"), "{}");
+    Path dtdDir = rxTmp.resolve("DTD");
+    Files.createDirectories(dtdDir);
+    Files.writeString(dtdDir.resolve("sys_Lookup.dtd"), "<!ELEMENT lookup ANY>");
+
+    PSApplicationSummary sum =
+        summary(7, "sys_cmpDocuments", "docs", true, "sys_cmpDocuments", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    PathUtils.setThreadOnlyRxDir(rxTmp.toFile());
+    try {
+      try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+        stubCurrentRequest(security);
+        PipelinePageDataTank appSchema = new PipelinePageDataTank();
+        appSchema.setSchemaSource("file:///schemas/orders.json");
+        assertEquals(
+            "file:///schemas/orders.json",
+            adaptor
+                .putPageTank(URI.create("http://localhost/"), "sys_cmpDocuments", "items", appSchema)
+                .getSchemaSource());
+
+        PipelinePageDataTank serverSchema = new PipelinePageDataTank();
+        serverSchema.setSchemaSource("file:///DTD/sys_Lookup.dtd");
+        assertEquals(
+            "file:///DTD/sys_Lookup.dtd",
+            adaptor
+                .putPageTank(
+                    URI.create("http://localhost/"), "sys_cmpDocuments", "items", serverSchema)
+                .getSchemaSource());
+
+        PipelinePageDataTank httpSchema = new PipelinePageDataTank();
+        httpSchema.setSchemaSource("http://localhost/schema/content.dtd");
+        assertEquals(
+            "http://localhost/schema/content.dtd",
+            adaptor
+                .putPageTank(URI.create("http://localhost/"), "sys_cmpDocuments", "items", httpSchema)
+                .getSchemaSource());
+
+        PipelinePageDataTank missing = new PipelinePageDataTank();
+        missing.setSchemaSource("file:///schemas/missing.json");
+        WebApplicationException ex =
+            assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.putPageTank(
+                        URI.create("http://localhost/"), "sys_cmpDocuments", "items", missing));
+        assertEquals(400, ex.getResponse().getStatus());
+        assertTrue(ex.getMessage().contains("schema catalog"), ex.getMessage());
+      }
+    } finally {
+      PathUtils.unsetThreadOnlyRxDir(rxTmp.toFile());
+    }
+  }
+
+  @Test
+  void putMapper_rejectsDuplicateDocumentField() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putMapper(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      mapperBody(
+                          mapperRow("itemSku", "sku", "COLUMN"),
+                          mapperRow("itemSku", "name", "COLUMN"))));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("Mapping row 2"), ex.getMessage());
+      assertTrue(ex.getMessage().contains("duplicates row 1"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putMapper_validatesDocumentFieldsAgainstEnabledJsonSchema() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineStagesIr stages = new PipelineStagesIr();
+    PageTankStageIr pageTank = new PageTankStageIr();
+    pageTank.setPresent(true);
+    pageTank.setJsonSchemaEnabled(true);
+    pageTank.setJsonSchema(
+        "{\"type\":\"object\",\"properties\":{\"name\":{},\"sku\":{},"
+            + "\"address\":{\"type\":\"object\",\"properties\":{\"city\":{}}}}}");
+    stages.setPageTank(pageTank);
+    nativeDoc.getResources().add(itemsResource(stages));
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putMapper(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      mapperBody(mapperRow("bogus", "name", "OTHER"))));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(
+          ex.getMessage().contains("not in the page tank JSON Schema"), ex.getMessage());
+      verify(ir, never()).save(any());
+
+      // Nested path and flat leaf spellings both resolve against the schema.
+      PipelineMapper saved =
+          adaptor.putMapper(
+              URI.create("http://localhost/"),
+              "sys_cmpDocuments",
+              "items",
+              mapperBody(
+                  mapperRow("address/city", "CITY", "OTHER"),
+                  mapperRow("name", "name", "OTHER"),
+                  mapperRow("city", "CITY2", "OTHER")));
+      assertEquals(3, saved.getMappings().size());
+    }
+  }
+
+  @Test
+  void putMapper_validatesColumnBackendsAgainstTankAndLiveMetadata() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineStagesIr stages = new PipelineStagesIr();
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    tank.setAdapterType(BackendTankStageIr.ADAPTER_JDBC);
+    tank.setDatasourceId("cms");
+    BackendTableRefIr orders = new BackendTableRefIr();
+    orders.setAlias("o");
+    orders.setTable("ORDERS");
+    tank.setTables(List.of(orders));
+    stages.setBackendTank(tank);
+    nativeDoc.getResources().add(itemsResource(stages));
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(nativeDoc));
+
+    PipelinesAdaptor.TableMetadataReader reader =
+        (datasourceId, table, schema) ->
+            new PipelinesAdaptor.TableMetadata(List.of("ID", "NAME"), List.of(List.of("ID")));
+    PipelinesAdaptor adaptor = metadataAdaptor(ir, reader, cmsCatalog());
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException qualifierEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putMapper(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      mapperBody(mapperRow("name", "x.NAME", "COLUMN"))));
+      assertEquals(400, qualifierEx.getResponse().getStatus());
+      assertTrue(qualifierEx.getMessage().contains("does not match a backend tank table"), qualifierEx.getMessage());
+
+      WebApplicationException columnEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putMapper(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      mapperBody(mapperRow("name", "o.MISSING", "COLUMN"))));
+      assertEquals(400, columnEx.getResponse().getStatus());
+      assertTrue(columnEx.getMessage().contains("does not exist in table 'ORDERS'"), columnEx.getMessage());
+      verify(ir, never()).save(any());
+
+      // Qualified + unqualified live columns and non-column kinds save.
+      PipelineMapper saved =
+          adaptor.putMapper(
+              URI.create("http://localhost/"),
+              "sys_cmpDocuments",
+              "items",
+              mapperBody(
+                  mapperRow("name", "o.NAME", "COLUMN"),
+                  mapperRow("id", "ID", "COLUMN"),
+                  mapperRow("ext", "anythingGoes", "EXTENSION")));
+      assertEquals(3, saved.getMappings().size());
     }
   }
 

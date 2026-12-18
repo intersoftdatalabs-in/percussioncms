@@ -26,6 +26,8 @@ import {
   parseGuessDocumentFields,
   primaryKeyColumns,
   qualifiedColumnOptions,
+  isSchemaCatalogPath,
+  schemaCatalogPickerOptions,
   schemaFilePickerOptions,
   schemaSourceFromAppFile,
   tablePickerOptions,
@@ -86,6 +88,30 @@ describe("pipelineCatalog helpers (#8352)", () => {
         { path: "schemas/orders.json", directory: false },
         { path: "schemas", directory: true },
         { path: "../escape.json", directory: false },
+      ]),
+    ).toEqual([{ value: "file:///schemas/orders.json", label: "schemas/orders.json" }]);
+  });
+
+  it("builds schema picker options from the server schema catalog and filters fallbacks", () => {
+    expect(isSchemaCatalogPath("schemas/orders.JSON")).toBe(true);
+    expect(isSchemaCatalogPath("content.dtd")).toBe(true);
+    expect(isSchemaCatalogPath("notes.txt")).toBe(false);
+    expect(
+      schemaCatalogPickerOptions([
+        { path: "schemas/orders.json", kind: "JSON", origin: "APP", schemaSource: "file:///schemas/orders.json" },
+        { path: "DTD/sys_Lookup.dtd", kind: "DTD", origin: "SERVER", schemaSource: "file:///DTD/sys_Lookup.dtd" },
+        { path: "schemas/orders.json", kind: "JSON", origin: "APP", schemaSource: "file:///schemas/orders.json" },
+        { path: "missing-source.json", kind: "JSON", origin: "APP" },
+      ]),
+    ).toEqual([
+      { value: "file:///schemas/orders.json", label: "schemas/orders.json" },
+      { value: "file:///DTD/sys_Lookup.dtd", label: "DTD/sys_Lookup.dtd" },
+    ]);
+    // App-files fallback keeps only schema definitions.
+    expect(
+      schemaFilePickerOptions([
+        { path: "schemas/orders.json", directory: false },
+        { path: "notes.txt", directory: false },
       ]),
     ).toEqual([{ value: "file:///schemas/orders.json", label: "schemas/orders.json" }]);
   });

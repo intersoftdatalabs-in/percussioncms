@@ -16,6 +16,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { listApplicationFiles } from "../api/developer/applicationFilesApi";
+import { listPipelineSchemas } from "../api/developer/pipelinesApi";
+import type { PipelineSchemaCatalogEntry } from "../api/developer/types";
 import {
   isSafeDatabaseExplorerId,
   isSafeDatabaseExplorerIdent,
@@ -114,7 +116,16 @@ export function primaryKeyColumns(
   return out;
 }
 
-/** Schema file candidates from the application-files catalog (non-directory files). */
+/** File extensions treated as schema definitions in picker fallbacks (PDT-05 parity). */
+const SCHEMA_FILE_EXTENSIONS = [".dtd", ".xsd", ".json", ".xml"];
+
+/** True when a catalog path names a schema definition file (DTD/XSD/JSON/XML). */
+export function isSchemaCatalogPath(path: string): boolean {
+  const lower = (path || "").trim().toLowerCase();
+  return SCHEMA_FILE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+/** Schema file candidates from the application-files catalog (non-directory schema files). */
 export function schemaFilePickerOptions(
   files: ApplicationFileSummary[],
 ): CatalogPickerOption[] {
@@ -123,7 +134,24 @@ export function schemaFilePickerOptions(
     if (!file || file.directory) continue;
     const path = (file.path || "").trim();
     if (!path || path.includes("..") || path.startsWith("/")) continue;
+    if (!isSchemaCatalogPath(path)) continue;
     out.push({ value: schemaSourceFromAppFile(path), label: path });
+  }
+  return out;
+}
+
+/** Schema picker options from the server schema catalog (PDT-05): save-ready file URLs. */
+export function schemaCatalogPickerOptions(
+  entries: PipelineSchemaCatalogEntry[],
+): CatalogPickerOption[] {
+  const out: CatalogPickerOption[] = [];
+  const seen = new Set<string>();
+  for (const entry of entries || []) {
+    const source = (entry?.schemaSource || "").trim();
+    const path = (entry?.path || "").trim();
+    if (!source || !path || seen.has(source)) continue;
+    seen.add(source);
+    out.push({ value: source, label: path });
   }
   return out;
 }
@@ -281,12 +309,30 @@ function useCatalogSchemaFiles(
       return;
     }
     let cancelled = false;
-    listApplicationFiles(appKey)
-      .then((files) => {
-        if (!cancelled) setSchemaFiles(schemaFilePickerOptions(files));
+    // PDT-05: prefer the server schema catalog (app schema files + server DTDs, save-ready
+    // file URLs). Fall back to the application-files listing (schema-filtered) when the
+    // catalog endpoint is unavailable or empty, so older servers still offer picker choices.
+    listPipelineSchemas(appKey)
+      .then((entries) => {
+        if (cancelled) return;
+        const options = schemaCatalogPickerOptions(entries);
+        if (options.length > 0) {
+          setSchemaFiles(options);
+          return;
+        }
+        return listApplicationFiles(appKey).then((files) => {
+          if (!cancelled) setSchemaFiles(schemaFilePickerOptions(files));
+        });
       })
       .catch(() => {
-        if (!cancelled) setSchemaFiles([]);
+        if (cancelled) return;
+        listApplicationFiles(appKey)
+          .then((files) => {
+            if (!cancelled) setSchemaFiles(schemaFilePickerOptions(files));
+          })
+          .catch(() => {
+            if (!cancelled) setSchemaFiles([]);
+          });
       });
     return () => {
       cancelled = true;
