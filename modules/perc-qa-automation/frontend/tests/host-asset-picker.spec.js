@@ -44,6 +44,11 @@
  * leaves Confirm disabled in this item-only picker (#8290 Erlang
  * follow-up).</p>
  *
+ * <p>#8472: every search submit pairs its click with the endpoint response
+ * and the loading-disappeared transition (no stale prior-results race),
+ * and the live-proof captures go through the shared {@code proof-shot}
+ * helper under unique {@code issue-8472-*} names.</p>
+ *
  * <p>Run from <code>modules/perc-qa-automation/frontend</code>:</p>
  * <pre>
  *   npm test -- tests/host-asset-picker.spec.js
@@ -53,6 +58,50 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { proofScreenshot } = require("./helpers/proof-shot");
+
+/** Free-text search execute endpoint (SearchPanel default transport). */
+const SEARCH_EXTENDED_RESPONSE =
+  /\/services\/searchmanagement\/search\/get\/extendedresults/;
+/** Saved-search execute endpoint (SearchPanel saved-search Run). */
+const SEARCH_SAVED_EXECUTE_RESPONSE = /\/services\/searches\/[^/]+\/execute/;
+
+/**
+ * Click a search control and wait for its POST response plus the
+ * loading -> settled DOM transition. Pairing the click with
+ * `page.waitForResponse` removes the stale-DOM race where a previous
+ * search's results/empty/error panel is still mounted when Playwright
+ * evaluates visibility (#8472).
+ */
+async function clickAndAwaitSearchSettle(
+  page,
+  clickAction,
+  responseMatcher,
+  settledLocator,
+) {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (res) =>
+        responseMatcher.test(res.url()) && res.request().method() === "POST",
+      { timeout: 20_000 },
+    ),
+    clickAction(),
+  ]);
+  await expect(
+    page.locator('[data-testid="search-panel-loading"]'),
+  ).toHaveCount(0, { timeout: 20_000 });
+  await expect(settledLocator).toBeVisible({ timeout: 20_000 });
+  return response;
+}
+
+/** Results / empty / error — whichever terminal search panel state renders. */
+function settledSearchLocator(page) {
+  return page
+    .locator(
+      '[data-testid="search-panel-results"], [data-testid="search-panel-empty"], [data-testid="search-panel-error"]',
+    )
+    .first();
+}
 
 function assemblySpaUrl(baseUrl, query = "") {
   const root = String(baseUrl || "").replace(/\/$/, "");
@@ -303,14 +352,12 @@ test.describe("US2 host-asset-picker migration (SC-002)", () => {
     ).toBeVisible({ timeout: 20_000 });
 
     await page.locator('[data-testid="search-panel-input"]').fill("a");
-    await page.locator('[data-testid="search-panel-submit"]').click();
-    await expect(
-      page
-        .locator(
-          '[data-testid="search-panel-results"], [data-testid="search-panel-empty"], [data-testid="search-panel-error"]',
-        )
-        .first(),
-    ).toBeVisible({ timeout: 20_000 });
+    await clickAndAwaitSearchSettle(
+      page,
+      () => page.locator('[data-testid="search-panel-submit"]').click(),
+      SEARCH_EXTENDED_RESPONSE,
+      settledSearchLocator(page),
+    );
 
     const bad = searchHits.filter((h) => h.status === 400);
     expect(bad, `search 400s: ${JSON.stringify(bad)}`).toEqual([]);
@@ -331,14 +378,12 @@ test.describe("US2 host-asset-picker migration (SC-002)", () => {
         await savedSelect.selectOption(values[0]);
         const run = page.locator('[data-testid="search-panel-saved-run"]');
         if (await run.isEnabled()) {
-          await run.click();
-          await expect(
-            page
-              .locator(
-                '[data-testid="search-panel-results"], [data-testid="search-panel-empty"], [data-testid="search-panel-error"]',
-              )
-              .first(),
-          ).toBeVisible({ timeout: 20_000 });
+          await clickAndAwaitSearchSettle(
+            page,
+            () => run.click(),
+            SEARCH_SAVED_EXECUTE_RESPONSE,
+            settledSearchLocator(page),
+          );
           const badSaved = searchHits.filter((h) => h.status === 400);
           expect(
             badSaved,
@@ -384,15 +429,15 @@ test.describe("US2 host-asset-picker migration (SC-002)", () => {
 
     const queries = ["jpg", "Image", "Home"];
     let hasResults = false;
+    const settled = settledSearchLocator(page);
     for (const q of queries) {
       await input.fill(q);
-      await submit.click();
-      const settled = page
-        .locator(
-          '[data-testid="search-panel-results"], [data-testid="search-panel-empty"], [data-testid="search-panel-error"]',
-        )
-        .first();
-      await expect(settled).toBeVisible({ timeout: 20_000 });
+      await clickAndAwaitSearchSettle(
+        page,
+        () => submit.click(),
+        SEARCH_EXTENDED_RESPONSE,
+        settled,
+      );
       if (await page.locator('[data-testid="search-panel-results"]').isVisible()) {
         hasResults = true;
         break;
@@ -533,10 +578,12 @@ test.describe("US2 host-asset-picker migration (SC-002)", () => {
     const input = page.locator('[data-testid="search-panel-input"]');
     await expect(input).toBeVisible({ timeout: 10_000 });
     await input.fill("Nav");
-    await page.locator('[data-testid="search-panel-submit"]').click();
-    await expect(
+    await clickAndAwaitSearchSettle(
+      page,
+      () => page.locator('[data-testid="search-panel-submit"]').click(),
+      SEARCH_EXTENDED_RESPONSE,
       page.locator('[data-testid="search-panel-results"]'),
-    ).toBeVisible({ timeout: 20_000 });
+    );
     const rows = page.locator('[data-testid="search-panel-result-row"]');
     await expect(rows).toHaveCount(childrenInPage.length);
 
@@ -557,20 +604,17 @@ test.describe("US2 host-asset-picker migration (SC-002)", () => {
       await expect(dialog).toBeVisible();
     }
 
-    // C5 Live Proof (#8290): all five folder/nav Opens left Confirm
-    // disabled with nothing selected.
-    await page.screenshot({
-      path: "test-results/live-proof-8290-slot-add-folder-rejected.png",
-    });
+    // C5 Live Proof (#8290, proof namespaced under #8472): all five
+    // folder/nav Opens left Confirm disabled with nothing selected.
+    await proofScreenshot(page, "issue-8472-slot-add-folder-rejected.png");
 
     // Positive control: the page hit on the same result set still selects.
     await page.locator('[data-testid="search-panel-open-42"]').click();
     await expect(confirm).toBeEnabled({ timeout: 10_000 });
     await expect(summary).not.toHaveText(/No items selected/i);
-    // C5 Live Proof (#8290): folder/nav hits rejected above, page hit
-    // selected here — committed copy under docs/ai-generated/proofs/.
-    await page.screenshot({
-      path: "test-results/live-proof-8290-slot-add-folder-reject.png",
-    });
+    // C5 Live Proof (#8290, proof namespaced under #8472): folder/nav hits
+    // rejected above, page hit selected here — committed copy under
+    // docs/ai-generated/proofs/.
+    await proofScreenshot(page, "issue-8472-slot-add-page-selected.png");
   });
 });
