@@ -457,7 +457,12 @@ test.describe("React Content Editor TipTap span color + bookmark slice", () => {
 
       // Delete direction: double-click selects the bookmarked word with
       // the selection inside the anchor; deleting it empties the anchor
-      // in place, so the badge must appear without a re-render.
+      // in place, so the badge must appear without a re-render. Pause
+      // past ProseMirror's history newGroupDelay (500ms) first so the
+      // delete is its own undo event; otherwise the wrap/rename dialog
+      // transactions are grouped with it and the undo below rolls the
+      // bookmark wrap back instead of restoring the deleted text.
+      await page.waitForTimeout(700);
       await editable.locator('a[name="top-mark-live"]').dblclick();
       await expect
         .poll(() =>
