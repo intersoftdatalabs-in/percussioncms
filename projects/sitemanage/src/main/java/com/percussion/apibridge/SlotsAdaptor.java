@@ -893,7 +893,8 @@ public class SlotsAdaptor implements ISlotsAdaptor {
   }
 
   /**
-   * Association summaries for a slot. Catalogs are only consulted when associations exist; null
+   * Association summaries for a slot. Catalogs are only consulted when {@code
+   * getSlotAssociations()} is non-null (an empty collection still consults them, as before); null
    * pairs are skipped.
    */
   List<SlotAssociationSummary> toAssociationSummaries(IPSTemplateSlot slot) {
