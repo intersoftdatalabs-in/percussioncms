@@ -946,7 +946,10 @@ signed-in user's locale before the bundle, so German, French, and other
 shipped locales see translated toolbar names, dialog labels, option lists,
 and hints. The more-link badge text and its screen-reader name ship
 translated in every shipped locale (#7949 back-fill of the #7694 residual
-chrome); the address/path placeholders stay English in every locale by
+chrome); the styled-span color/bookmark chrome (Color group, text and
+highlight pickers, clear-styling, bookmark dialog) also ships translated in
+every shipped locale (#8457 back-fill of the #8397 keys); the address/path
+placeholders stay English in every locale by
 design because they are locale-invariant identifiers (a URL-scheme example
 and literal CMS path roots), not prose. Other keys with no translation in
 that locale fall back to English — the editor never shows a raw catalog key
