@@ -491,7 +491,7 @@ test.describe("React Content Editor TipTap span color + bookmark slice", () => {
       // transaction, and the badge must hide without a re-render.
       // Typing at an inside selection is covered by the Vitest
       // regression in tiptapTextStyle.test.tsx (#8458).
-      await page.keyboard.press("Control+z");
+      await page.keyboard.press("ControlOrMeta+z");
       await expect(topMarkLiveBadge).toHaveCount(0);
       await expect(
         editable.locator('a[name="top-mark-live"]', { hasText: "Top" }),
