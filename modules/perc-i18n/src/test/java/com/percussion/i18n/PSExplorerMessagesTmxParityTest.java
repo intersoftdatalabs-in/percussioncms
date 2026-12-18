@@ -157,6 +157,120 @@ public class PSExplorerMessagesTmxParityTest {
             + placeholderMismatches);
   }
 
+  /**
+   * Batch-A slice for issue #8486: the first 60 {@code perc.ui.explorer@} keys in {@code
+   * CmsUi.tmx} document order that were still missing {@code de} after the #8079 de-120 slice
+   * (PR #8089), back-filled in {@code de} plus the other nine batch-A locales ({@code es}, {@code
+   * fr}, {@code it}, {@code nl}, {@code pt}, {@code sv}, {@code nb}, {@code pl}, {@code tr}) via
+   * {@code i18n_translate_direct.py}. Later #8486 slices continue in document order after {@code
+   * No pages or assets were moved} and extend this list.
+   */
+  private static final List<String> BATCH_A_8486_ENGLISH =
+      List.of(
+          "Selected column order",
+          "Resize column",
+          "Reset column width",
+          "Filter items by name",
+          "Filter by type",
+          "Filter by category",
+          "All",
+          "Clear filter",
+          "No items match the current filter",
+          "That folder name contains a character that cannot be stored",
+          "Create Page",
+          "Page name",
+          "Content type",
+          "Enter a page name",
+          "Choose a page content type",
+          "No page content type is available",
+          "Enter a page name without path separators",
+          "Could not create the page (name in use or folder is not writable)",
+          "This page type has no template",
+          "Create Asset",
+          "Enter an asset name",
+          "Choose an asset type",
+          "No asset type is available",
+          "Enter an asset name without path separators",
+          "Could not create the asset (name in use or folder is not writable)",
+          "Could not rename the item (name in use, locked, or not an item)",
+          "That name is not valid",
+          "That item name contains a character that cannot be stored",
+          "Rename folder",
+          "A folder with that name is already in this folder",
+          "Use Rename Site to rename a site. Folder Rename does not rename sites.",
+          "Move to folder",
+          "Destination folder path",
+          "That destination path contains a character that cannot be stored",
+          "Enter a destination folder path",
+          "The selected item or destination folder was not found",
+          "Could not move the item to that folder (destination conflict)",
+          "Copy",
+          "Copy to folder",
+          "Clone",
+          "Clone to folder",
+          "New item name",
+          "Enter a new item name",
+          "That name contains a character that cannot be stored",
+          "That name is not valid (single segment, no slashes)",
+          "An item named {name} already exists in that folder",
+          "Could not list the destination folder {path}",
+          "Retry rename",
+          "Could not clone {name} to that folder (destination conflict)",
+          "Could not rename the cloned copy of {name} to {newName}; the copy remains at"
+              + " {copy}. Retry the rename or open the destination folder to find it.",
+          "Copy selected to folder",
+          "Copied {count} item(s) to {path}",
+          "Copied {count} item(s) to {path}; some copies failed and were not rolled back",
+          "No checked items were copied",
+          "Copy failed for: {details}",
+          "Copied: {names}",
+          "Move selected to folder",
+          "Moved {count} item(s) to {path}",
+          "Moved {count} item(s) to {path}; some moves failed and were not rolled back",
+          "No pages or assets were moved");
+
+  /** Batch-A locales back-filled for issue #8486 (base tags; regionals inherit via lookup chain). */
+  private static final List<String> BATCH_A_8486_LOCALES =
+      List.of("de", "es", "fr", "it", "nl", "pt", "sv", "nb", "pl", "tr");
+
+  @Test
+  public void batchALocales_haveNonBlankCoverageForBatch8486Keys() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuidAndLang = new LinkedHashMap<>();
+    Document doc = parse(cmsUi);
+    NodeList tus = doc.getElementsByTagName("tu");
+    for (int i = 0; i < tus.getLength(); i++) {
+      Element tu = (Element) tus.item(i);
+      Map<String, String> byLang =
+          segsByTuidAndLang.computeIfAbsent(tu.getAttribute("tuid"), k -> new LinkedHashMap<>());
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        String lang = tuv.getAttribute("xml:lang").toLowerCase(Locale.ROOT);
+        NodeList segs = tuv.getElementsByTagName("seg");
+        if (segs.getLength() > 0) {
+          byLang.put(lang, segs.item(0).getTextContent());
+        }
+      }
+    }
+    List<String> gaps = new ArrayList<>();
+    for (String en : BATCH_A_8486_ENGLISH) {
+      String tuid = PREFIX + en;
+      Map<String, String> byLang = segsByTuidAndLang.getOrDefault(tuid, Map.of());
+      for (String loc : BATCH_A_8486_LOCALES) {
+        String seg = byLang.get(loc);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + loc + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(),
+        "CmsUi.tmx perc.ui.explorer@ batch-A (#8486) keys missing non-blank batch-A TUVs: "
+            + gaps);
+  }
+
   private static List<String> extractPlaceholders(String text) {
     List<String> tokens = new ArrayList<>();
     Matcher m = PLACEHOLDER.matcher(text);
