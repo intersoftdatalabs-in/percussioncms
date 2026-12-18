@@ -23,6 +23,8 @@ import com.percussion.extension.PSExtensionProcessingException;
 import com.percussion.search.lucene.PSSearchUtils;
 import java.io.File;
 import java.util.Locale;
+import java.util.Map;
+import java.util.function.Supplier;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.ar.ArabicAnalyzer;
 import org.apache.lucene.analysis.bg.BulgarianAnalyzer;
@@ -95,6 +97,53 @@ public class PSLocaleSpecificLuceneAnalyzer implements IPSLuceneAnalyzer {
   }
 
   /**
+   * Language-code ({@link Locale#getLanguage()}) to analyzer factory dispatch table. Replaces the
+   * former 38-case {@code switch} in {@link #getAnalyzer} (cyclomatic complexity 38, issue #8522)
+   * with a single map lookup; unmapped languages fall back to {@link EnglishAnalyzer}, exactly as
+   * the former {@code default} branch did. Several codes intentionally share one analyzer class
+   * (CJK for zh/ko/ja, Norwegian for nb/no).
+   */
+  private static final Map<String, Supplier<Analyzer>> ANALYZER_FACTORIES =
+      Map.ofEntries(
+          Map.entry("ar", ArabicAnalyzer::new),
+          Map.entry("bg", BulgarianAnalyzer::new),
+          Map.entry("bn", BengaliAnalyzer::new),
+          Map.entry("br", BrazilianAnalyzer::new),
+          Map.entry("ca", CatalanAnalyzer::new),
+          Map.entry("zh", CJKAnalyzer::new),
+          Map.entry("ko", CJKAnalyzer::new),
+          Map.entry("ja", CJKAnalyzer::new),
+          Map.entry("ku", SoraniAnalyzer::new),
+          Map.entry("cz", CzechAnalyzer::new),
+          Map.entry("da", DanishAnalyzer::new),
+          Map.entry("de", GermanAnalyzer::new),
+          Map.entry("el", GreekAnalyzer::new),
+          Map.entry("en", EnglishAnalyzer::new),
+          Map.entry("es", SpanishAnalyzer::new),
+          Map.entry("eu", BasqueAnalyzer::new),
+          Map.entry("fa", PersianAnalyzer::new),
+          Map.entry("fi", FinnishAnalyzer::new),
+          Map.entry("fr", FrenchAnalyzer::new),
+          Map.entry("ga", IrishAnalyzer::new),
+          Map.entry("gl", GalicianAnalyzer::new),
+          Map.entry("hi", HindiAnalyzer::new),
+          Map.entry("hu", HungarianAnalyzer::new),
+          Map.entry("hy", ArmenianAnalyzer::new),
+          Map.entry("id", IndonesianAnalyzer::new),
+          Map.entry("it", ItalianAnalyzer::new),
+          Map.entry("lt", LithuanianAnalyzer::new),
+          Map.entry("lv", LatvianAnalyzer::new),
+          Map.entry("nl", DutchAnalyzer::new),
+          Map.entry("nb", NorwegianAnalyzer::new),
+          Map.entry("no", NorwegianAnalyzer::new),
+          Map.entry("pt", PortugueseAnalyzer::new),
+          Map.entry("ro", RomanianAnalyzer::new),
+          Map.entry("ru", RussianAnalyzer::new),
+          Map.entry("sv", SwedishAnalyzer::new),
+          Map.entry("th", ThaiAnalyzer::new),
+          Map.entry("tr", TurkishAnalyzer::new));
+
+  /**
    * Should create an instance of class that implements org.apache.lucene.analysis.Analyzer and
    * return based on the supplied locale.
    *
@@ -111,78 +160,8 @@ public class PSLocaleSpecificLuceneAnalyzer implements IPSLuceneAnalyzer {
 
     Locale loc = PSSearchUtils.getJavaLocale(language);
 
-    switch (loc.getLanguage()) {
-      case "ar":
-        return new ArabicAnalyzer();
-      case "bg":
-        return new BulgarianAnalyzer();
-      case "bn":
-        return new BengaliAnalyzer();
-      case "br":
-        return new BrazilianAnalyzer();
-      case "ca":
-        return new CatalanAnalyzer();
-      case "zh":
-      case "ko":
-      case "ja":
-        return new CJKAnalyzer();
-      case "ku":
-        return new SoraniAnalyzer();
-      case "cz":
-        return new CzechAnalyzer();
-      case "da":
-        return new DanishAnalyzer();
-      case "de":
-        return new GermanAnalyzer();
-      case "el":
-        return new GreekAnalyzer();
-      case "es":
-        return new SpanishAnalyzer();
-      case "eu":
-        return new BasqueAnalyzer();
-      case "fa":
-        return new PersianAnalyzer();
-      case "fi":
-        return new FinnishAnalyzer();
-      case "fr":
-        return new FrenchAnalyzer();
-      case "ga":
-        return new IrishAnalyzer();
-      case "gl":
-        return new GalicianAnalyzer();
-      case "hi":
-        return new HindiAnalyzer();
-      case "hu":
-        return new HungarianAnalyzer();
-      case "hy":
-        return new ArmenianAnalyzer();
-      case "id":
-        return new IndonesianAnalyzer();
-      case "it":
-        return new ItalianAnalyzer();
-      case "lt":
-        return new LithuanianAnalyzer();
-      case "lv":
-        return new LatvianAnalyzer();
-      case "nl":
-        return new DutchAnalyzer();
-      case "nb":
-      case "no":
-        return new NorwegianAnalyzer();
-      case "pt":
-        return new PortugueseAnalyzer();
-      case "ro":
-        return new RomanianAnalyzer();
-      case "ru":
-        return new RussianAnalyzer();
-      case "sv":
-        return new SwedishAnalyzer();
-      case "th":
-        return new ThaiAnalyzer();
-      case "tr":
-        return new TurkishAnalyzer();
-      default:
-        return new EnglishAnalyzer();
-    }
+    Supplier<Analyzer> factory = ANALYZER_FACTORIES.get(loc.getLanguage());
+    if (factory == null) factory = EnglishAnalyzer::new;
+    return factory.get();
   }
 }
