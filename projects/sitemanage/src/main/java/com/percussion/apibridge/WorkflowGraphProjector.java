@@ -72,7 +72,12 @@ public final class WorkflowGraphProjector {
       String name = state.getName().trim();
       namesById.put(state.getStateId(), name);
       if (seenNames.add(name.toLowerCase(Locale.ROOT))) {
-        nodes.add(new WorkflowGraph.Node(name));
+        nodes.add(
+                new WorkflowGraph.Node(
+                    name,
+                    state.getDescription(),
+                    state.getContentValidValue(),
+                    state.getSortOrder()));
       }
     }
 

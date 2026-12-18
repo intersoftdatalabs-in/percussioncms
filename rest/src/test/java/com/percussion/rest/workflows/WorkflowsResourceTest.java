@@ -674,6 +674,81 @@ public class WorkflowsResourceTest {
   }
 
   @Test
+  public void createWorkflowStepInvalidContentValidValueIs400() {
+    WorkflowStepWrite body = stepBody("Review");
+    body.setContentValidValue("z");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.createWorkflowStep("Nightly QA", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).createWorkflowStep(any(), any(), any());
+  }
+
+  @Test
+  public void createWorkflowStepBlankContentValidValueIs400() {
+    WorkflowStepWrite body = stepBody("Review");
+    body.setContentValidValue("  ");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.createWorkflowStep("Nightly QA", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).createWorkflowStep(any(), any(), any());
+  }
+
+  @Test
+  public void createWorkflowStepNegativeSortOrderIs400() {
+    WorkflowStepWrite body = stepBody("Review");
+    body.setSortOrder(-1);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.createWorkflowStep("Nightly QA", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).createWorkflowStep(any(), any(), any());
+  }
+
+  @Test
+  public void createWorkflowStepValidEligibilityFieldsDelegate() {
+    when(adaptor.createWorkflowStep(any(), eq("Nightly QA"), any()))
+        .thenReturn(createdSummary("Nightly QA"));
+    WorkflowStepWrite body = stepBody("Review");
+    body.setContentValidValue("Y");
+    body.setDescription("Legal review");
+    body.setSortOrder(40);
+    WorkflowSummary out = resource.createWorkflowStep("Nightly QA", body);
+    assertEquals("Nightly QA", out.getWorkflowName());
+    verify(adaptor).createWorkflowStep(any(), eq("Nightly QA"), any());
+  }
+
+  @Test
+  public void updateWorkflowStepInvalidContentValidValueIs400() {
+    WorkflowStepWrite body = stepBody("Review 2");
+    body.setContentValidValue("public");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.updateWorkflowStep("Nightly QA", "Review", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).updateWorkflowStep(any(), any(), any(), any());
+  }
+
+  @Test
+  public void updateWorkflowStepValidEligibilityFieldsDelegate() {
+    when(adaptor.updateWorkflowStep(any(), eq("Nightly QA"), eq("Review"), any()))
+        .thenReturn(createdSummary("Nightly QA"));
+    WorkflowStepWrite body = stepBody("Review 2");
+    body.setContentValidValue("x");
+    body.setDescription("");
+    body.setSortOrder(0);
+    WorkflowSummary out =
+        resource.updateWorkflowStep("Nightly QA", "Review", body);
+    assertEquals("Nightly QA", out.getWorkflowName());
+    verify(adaptor).updateWorkflowStep(any(), eq("Nightly QA"), eq("Review"), any());
+  }
+
+  @Test
   public void getWorkflowGraphSuccess() {
     WorkflowGraph graph = new WorkflowGraph();
     graph.setWorkflowName("Simple Workflow");

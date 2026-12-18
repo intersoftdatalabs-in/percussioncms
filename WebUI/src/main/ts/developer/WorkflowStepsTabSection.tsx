@@ -21,7 +21,9 @@ import {
   createWorkflowStep,
   getWorkflowDetail,
   isValidWorkflowStepName,
+  parseWorkflowStepSortOrder,
   updateWorkflowStep,
+  WORKFLOW_STEP_CONTENT_VALID_VALUES,
 } from "../api/developer/workflowsApi";
 import {
   catalogColors,
@@ -51,6 +53,32 @@ function formatStepRoles(step: WorkflowStepSummary): string {
     .join(", ");
 }
 
+function contentValidLabel(code: string | undefined): string {
+  switch ((code ?? "").trim().toLowerCase()) {
+    case "y":
+      return DEV_MSG.WF_STEP_CV_PUBLIC;
+    case "n":
+      return DEV_MSG.WF_STEP_CV_DRAFT;
+    case "i":
+      return DEV_MSG.WF_STEP_CV_IGNORE;
+    case "u":
+      return DEV_MSG.WF_STEP_CV_UNPUBLISH;
+    case "x":
+      return DEV_MSG.WF_STEP_CV_ARCHIVE;
+    default:
+      return "";
+  }
+}
+
+function formatStepEligibility(step: WorkflowStepSummary): string {
+  const label = contentValidLabel(step.contentValidValue);
+  const code = (step.contentValidValue ?? "").trim();
+  if (!label) {
+    return code;
+  }
+  return code ? `${label} (${code})` : label;
+}
+
 function formatStepPerms(step: WorkflowStepSummary): string {
   return Array.isArray(step.permissionNames) ? step.permissionNames.join(", ") : "";
 }
@@ -75,6 +103,24 @@ function WorkflowStepRow({
         data-testid={`developer-wf-step-name-${index}`}
       >
         {step.stepName || "—"}
+      </td>
+      <td
+        style={{ padding: "8px" }}
+        data-testid={`developer-wf-step-desc-${index}`}
+      >
+        {step.description || "—"}
+      </td>
+      <td
+        style={{ padding: "8px" }}
+        data-testid={`developer-wf-step-cv-${index}`}
+      >
+        {formatStepEligibility(step) || "—"}
+      </td>
+      <td
+        style={{ padding: "8px" }}
+        data-testid={`developer-wf-step-sort-${index}`}
+      >
+        {step.sortOrder != null ? String(step.sortOrder) : "—"}
       </td>
       <td style={{ padding: "8px" }}>{perms || "—"}</td>
       <td style={{ padding: "8px" }}>{roles || "—"}</td>
@@ -119,6 +165,9 @@ function WorkflowStepsTable({
         <thead>
           <tr style={tableHeaderRow}>
             <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP}</th>
+            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP_DESC}</th>
+            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP_ELIGIBILITY}</th>
+            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP_SORT}</th>
             <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_PERMS}</th>
             <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_ROLES}</th>
             <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_TRANSITIONS}</th>
@@ -152,6 +201,9 @@ function WorkflowStepEditorForm({
   stepNameDraft,
   stepAfter,
   stepRolesDraft,
+  stepDescriptionDraft,
+  stepContentValidDraft,
+  stepSortDraft,
   editingStep,
   fieldsLocked,
   stepBusy,
@@ -160,12 +212,18 @@ function WorkflowStepEditorForm({
   onStepNameChange,
   onStepAfterChange,
   onStepRolesChange,
+  onStepDescriptionChange,
+  onStepContentValidChange,
+  onStepSortChange,
   onSave,
 }: {
   steps: WorkflowStepSummary[];
   stepNameDraft: string;
   stepAfter: string;
   stepRolesDraft: string;
+  stepDescriptionDraft: string;
+  stepContentValidDraft: string;
+  stepSortDraft: string;
   editingStep: string | null;
   fieldsLocked: boolean;
   stepBusy: boolean;
@@ -174,6 +232,9 @@ function WorkflowStepEditorForm({
   onStepNameChange: (next: string) => void;
   onStepAfterChange: (next: string) => void;
   onStepRolesChange: (next: string) => void;
+  onStepDescriptionChange: (next: string) => void;
+  onStepContentValidChange: (next: string) => void;
+  onStepSortChange: (next: string) => void;
   onSave: () => void;
 }): React.ReactElement {
   const saveDisabled = fieldsLocked || stepBusy || !stepNameDraft.trim();
@@ -250,6 +311,55 @@ function WorkflowStepEditorForm({
         onChange={(e) => onStepRolesChange(e.target.value)}
         aria-label={DEV_MSG.WF_STEP_ROLES_LABEL}
       />
+      <label
+        htmlFor="wf-step-content-valid"
+        style={{ display: "block", margin: "8px 0 4px" }}
+      >
+        {DEV_MSG.WF_STEP_CV_LABEL}
+      </label>
+      <select
+        id="wf-step-content-valid"
+        data-testid="developer-wf-step-content-valid"
+        style={detailInputStyle}
+        value={stepContentValidDraft}
+        disabled={fieldsLocked || stepBusy}
+        onChange={(e) => onStepContentValidChange(e.target.value)}
+        aria-label={DEV_MSG.WF_STEP_CV_LABEL}
+      >
+        {WORKFLOW_STEP_CONTENT_VALID_VALUES.map((code) => (
+          <option key={code} value={code}>
+            {contentValidLabel(code)}
+          </option>
+        ))}
+      </select>
+      <label htmlFor="wf-step-description" style={{ display: "block", margin: "8px 0 4px" }}>
+        {DEV_MSG.WF_STEP_DESC_LABEL}
+      </label>
+      <input
+        id="wf-step-description"
+        data-testid="developer-wf-step-description"
+        style={detailInputStyle}
+        value={stepDescriptionDraft}
+        disabled={fieldsLocked || stepBusy}
+        onChange={(e) => onStepDescriptionChange(e.target.value)}
+        aria-label={DEV_MSG.WF_STEP_DESC_LABEL}
+      />
+      <label htmlFor="wf-step-sort" style={{ display: "block", margin: "8px 0 4px" }}>
+        {DEV_MSG.WF_STEP_SORT_LABEL}
+      </label>
+      <input
+        id="wf-step-sort"
+        data-testid="developer-wf-step-sort-order"
+        type="number"
+        min="0"
+        max="2147483647"
+        step="1"
+        style={detailInputStyle}
+        value={stepSortDraft}
+        disabled={fieldsLocked || stepBusy}
+        onChange={(e) => onStepSortChange(e.target.value)}
+        aria-label={DEV_MSG.WF_STEP_SORT_LABEL}
+      />
       <div style={{ marginTop: "8px" }}>
         <button
           type="button"
@@ -291,6 +401,9 @@ export function WorkflowStepsTabSection({
   const [stepNameDraft, setStepNameDraft] = useState("");
   const [stepAfter, setStepAfter] = useState("");
   const [stepRolesDraft, setStepRolesDraft] = useState("Admin");
+  const [stepDescriptionDraft, setStepDescriptionDraft] = useState("");
+  const [stepContentValidDraft, setStepContentValidDraft] = useState("n");
+  const [stepSortDraft, setStepSortDraft] = useState("");
   const [editingStep, setEditingStep] = useState<string | null>(null);
   const [stepBusy, setStepBusy] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -301,6 +414,9 @@ export function WorkflowStepsTabSection({
     setStepNameDraft("");
     setStepAfter(firstStep);
     setStepRolesDraft("Admin");
+    setStepDescriptionDraft("");
+    setStepContentValidDraft("n");
+    setStepSortDraft("");
     setEditingStep(null);
     setStepError(null);
     setStepNotice(null);
@@ -317,6 +433,16 @@ export function WorkflowStepsTabSection({
   function beginEditStep(stepName: string): void {
     setEditingStep(stepName);
     setStepNameDraft(stepName);
+    const current = steps.find((s) => s.stepName === stepName);
+    setStepDescriptionDraft(
+      typeof current?.description === "string" ? current.description : "",
+    );
+    setStepContentValidDraft(
+      typeof current?.contentValidValue === "string" && current.contentValidValue.trim()
+        ? current.contentValidValue.trim().toLowerCase()
+        : "n",
+    );
+    setStepSortDraft(current?.sortOrder != null ? String(current.sortOrder) : "");
     setStepError(null);
     setStepNotice(null);
   }
@@ -330,25 +456,43 @@ export function WorkflowStepsTabSection({
       setStepError(DEV_MSG.WF_STEP_INVALID);
       return;
     }
+    const sortOrder = parseWorkflowStepSortOrder(stepSortDraft);
+    if (sortOrder === null) {
+      setStepError(DEV_MSG.WF_STEP_SORT_INVALID);
+      return;
+    }
     inflight.current = true;
     setStepBusy(true);
     setStepError(null);
     setStepNotice(null);
     const roles = parseRoleNames(stepRolesDraft);
+    const stepFields = {
+      description: stepDescriptionDraft,
+      contentValidValue: stepContentValidDraft,
+      ...(sortOrder !== undefined ? { sortOrder } : {}),
+    };
     try {
       if (editingStep) {
-        await updateWorkflowStep(name, editingStep, { name: trimmed, roleNames: roles });
+        await updateWorkflowStep(name, editingStep, {
+          name: trimmed,
+          roleNames: roles,
+          ...stepFields,
+        });
       } else {
         await createWorkflowStep(name, {
           name: trimmed,
           afterStep: stepAfter.trim() || undefined,
           roleNames: roles,
+          ...stepFields,
         });
       }
       const reloaded = await getWorkflowDetail(name);
       onDetailReloaded(reloaded);
       setStepNotice(DEV_MSG.WF_STEP_SAVED);
       setStepNameDraft("");
+      setStepDescriptionDraft("");
+      setStepContentValidDraft("n");
+      setStepSortDraft("");
       setEditingStep(null);
     } catch (err: unknown) {
       setStepError(panelErrMsg(err, stepSaveErrorFallback(err)));
@@ -368,6 +512,9 @@ export function WorkflowStepsTabSection({
           stepNameDraft={stepNameDraft}
           stepAfter={stepAfter}
           stepRolesDraft={stepRolesDraft}
+          stepDescriptionDraft={stepDescriptionDraft}
+          stepContentValidDraft={stepContentValidDraft}
+          stepSortDraft={stepSortDraft}
           editingStep={editingStep}
           fieldsLocked={fieldsLocked}
           stepBusy={stepBusy}
@@ -381,6 +528,24 @@ export function WorkflowStepsTabSection({
           }}
           onStepAfterChange={setStepAfter}
           onStepRolesChange={setStepRolesDraft}
+          onStepDescriptionChange={(next) => {
+            setStepDescriptionDraft(next);
+            if (stepError) {
+              setStepError(null);
+            }
+          }}
+          onStepContentValidChange={(next) => {
+            setStepContentValidDraft(next);
+            if (stepError) {
+              setStepError(null);
+            }
+          }}
+          onStepSortChange={(next) => {
+            setStepSortDraft(next);
+            if (stepError) {
+              setStepError(null);
+            }
+          }}
           onSave={() => void handleStepSave()}
         />
       </section>

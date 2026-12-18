@@ -49,6 +49,20 @@ vi.mock("../../../main/ts/api/developer/workflowsApi", () => ({
     !(opts.name || "").includes("*"),
   normalizeWorkflowName: (name: string | null | undefined) => (name == null ? "" : name.trim()),
   isValidWorkflowStepName: () => true,
+  WORKFLOW_STEP_CONTENT_VALID_VALUES: ["y", "n", "i", "u", "x"],
+  parseWorkflowStepSortOrder: (raw: string | number | undefined | null) => {
+    if (raw == null) {
+      return undefined;
+    }
+    if (typeof raw === "number") {
+      return Number.isSafeInteger(raw) && raw >= 0 && raw <= 2147483647 ? raw : null;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    return /^(0|[1-9]\d*)$/.test(trimmed) ? Number(trimmed) : null;
+  },
   WORKFLOW_DESIGN_GAPS: [
     "Full workflow graph design is not exposed in the Developer catalog",
   ],

@@ -197,6 +197,30 @@ class WorkflowGraphProjectorTest {
     assertNull(repEdge.getTransitionAction());
   }
 
+  @Test
+  void nodesCarryDescriptionEligibilityAndSortOrder() {
+    PSState draft = state(1, "Draft");
+    draft.setDescription("Authoring in progress");
+    draft.setContentValidValue("n");
+    draft.setSortOrder(10);
+    PSState live = state(2, "Live");
+    live.setDescription("Published");
+    live.setContentValidValue("y");
+    live.setSortOrder(50);
+
+    WorkflowGraph graph = WorkflowGraphProjector.project("WF", false, false, List.of(draft, live));
+
+    assertEquals(2, graph.getNodes().size());
+    WorkflowGraph.Node draftNode = graph.getNodes().get(0);
+    assertEquals("Authoring in progress", draftNode.getDescription());
+    assertEquals("n", draftNode.getContentValidValue());
+    assertEquals(Integer.valueOf(10), draftNode.getSortOrder());
+    WorkflowGraph.Node liveNode = graph.getNodes().get(1);
+    assertEquals("Published", liveNode.getDescription());
+    assertEquals("y", liveNode.getContentValidValue());
+    assertEquals(Integer.valueOf(50), liveNode.getSortOrder());
+  }
+
   private static List<String> nodeNames(WorkflowGraph graph) {
     return graph.getNodes().stream().map(WorkflowGraph.Node::getName).toList();
   }

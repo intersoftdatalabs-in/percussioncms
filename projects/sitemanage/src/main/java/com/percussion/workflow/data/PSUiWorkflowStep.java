@@ -30,11 +30,14 @@ import java.util.List;
  * on!"
  */
 @XmlRootElement(name = "WorkflowSteps")
-@XmlType(propOrder = {"stepName", "permissionNames", "stepRoles"})
+@XmlType(propOrder = {"stepName", "description", "contentValidValue", "sortOrder", "permissionNames", "stepRoles"})
 public class PSUiWorkflowStep extends PSAbstractDataObject {
   private static final long serialVersionUID = 1L;
 
   private String stepName;
+  private String description;
+  private String contentValidValue;
+  private Integer sortOrder;
   private ArrayList<PSUiWorkflowStepRole> stepRoles = new ArrayList<>();
   private ArrayList<String> permissionNames = new ArrayList<>();
 
@@ -48,6 +51,37 @@ public class PSUiWorkflowStep extends PSAbstractDataObject {
 
   public void setStepName(String stepName) {
     this.stepName = stepName;
+  }
+
+  /** Step description mirrored from {@code PSState.description}; {@code null} when not supplied. */
+  public String getDescription() {
+    return description;
+  }
+
+  public void setDescription(String description) {
+    this.description = description;
+  }
+
+  /**
+   * Publishing eligibility code mirrored from {@code PSState.contentValidValue} ({@code y} Public,
+   * {@code n} Draft, {@code i} Ignore, {@code u} Unpublish, {@code x} Archive); {@code null} when not
+   * supplied.
+   */
+  public String getContentValidValue() {
+    return contentValidValue;
+  }
+
+  public void setContentValidValue(String contentValidValue) {
+    this.contentValidValue = contentValidValue;
+  }
+
+  /** Step sort order mirrored from {@code PSState.sortOrder}; {@code null} when not supplied. */
+  public Integer getSortOrder() {
+    return sortOrder;
+  }
+
+  public void setSortOrder(Integer sortOrder) {
+    this.sortOrder = sortOrder;
   }
 
   /** Gets the step roles. May be empty but never {@code null}. */

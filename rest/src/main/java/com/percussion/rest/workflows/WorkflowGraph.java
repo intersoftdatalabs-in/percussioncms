@@ -127,11 +127,30 @@ public class WorkflowGraph {
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public static class Node {
     private String name;
+    /** Step description stored on the state ({@code PSState.description}), or {@code null}. */
+    private String description;
+
+    /**
+     * Publishing eligibility stored on the state ({@code PSState.contentValidValue}): {@code y}
+     * Public, {@code n} Draft, {@code i} Ignore, {@code u} Unpublish, {@code x} Archive.
+     */
+    private String contentValidValue;
+
+    /** Step sort order stored on the state ({@code PSState.sortOrder}), or {@code null}. */
+    private Integer sortOrder;
 
     public Node() {}
 
     public Node(String name) {
       this.name = name;
+    }
+
+    public Node(
+        String name, String description, String contentValidValue, Integer sortOrder) {
+      this.name = name;
+      this.description = description;
+      this.contentValidValue = contentValidValue;
+      this.sortOrder = sortOrder;
     }
 
     public String getName() {
@@ -140,6 +159,42 @@ public class WorkflowGraph {
 
     public void setName(String name) {
       this.name = name;
+    }
+
+    /** Stored step description, or {@code null} when none is stored. */
+    @Schema(description = "Step description (PSState.description)")
+    public String getDescription() {
+      return description;
+    }
+
+    /** @param description stored step description; {@code null} omits the field */
+    public void setDescription(String description) {
+      this.description = description;
+    }
+
+    /** Stored publishing eligibility code ({@code y}/{@code n}/{@code i}/{@code u}/{@code x}). */
+    @Schema(
+        description =
+            "Publishing eligibility: y Public, n Draft, i Ignore, u Unpublish, x Archive"
+                + " (PSState.contentValidValue)")
+    public String getContentValidValue() {
+      return contentValidValue;
+    }
+
+    /** @param contentValidValue stored eligibility code; {@code null} omits the field */
+    public void setContentValidValue(String contentValidValue) {
+      this.contentValidValue = contentValidValue;
+    }
+
+    /** Stored step sort order. */
+    @Schema(description = "Step sort order (PSState.sortOrder)")
+    public Integer getSortOrder() {
+      return sortOrder;
+    }
+
+    /** @param sortOrder stored sort order; {@code null} omits the field */
+    public void setSortOrder(Integer sortOrder) {
+      this.sortOrder = sortOrder;
     }
   }
 

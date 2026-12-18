@@ -467,6 +467,7 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     requireAdmin();
     requireSessionUserForWrite();
     String stepName = validateStepName(body);
+    validateStepFields(body);
     PSWorkflow workflow = resolveWorkflow(idOrName);
     if (workflow == null) {
       throw new WebApplicationException("Workflow not found: " + idOrName, 404);
@@ -491,6 +492,7 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     requireAdmin();
     requireSessionUserForWrite();
     String newName = validateStepName(body);
+    validateStepFields(body);
     if (stepName == null || stepName.trim().isEmpty()) {
       throw new IllegalArgumentException("Step name is required");
     }
@@ -1756,6 +1758,33 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     return name;
   }
 
+  /**
+   * Validates the optional step fields that are stored on {@code PSState}: a present {@code
+   * contentValidValue} must be {@code y}/{@code n}/{@code i}/{@code u}/{@code x} (case-insensitive)
+   * and a present {@code sortOrder} must be non-negative. The resource layer rejects the same values
+   * with 400; this adaptor guard keeps direct callers honest (surfaced as 400 by the resource).
+   */
+  private static void validateStepFields(WorkflowStepWrite body) {
+    String contentValidValue = body.getContentValidValue();
+    if (contentValidValue != null) {
+      String normalized = contentValidValue.trim().toLowerCase(Locale.ROOT);
+      if (!normalized.equals("y")
+          && !normalized.equals("n")
+          && !normalized.equals("i")
+          && !normalized.equals("u")
+          && !normalized.equals("x")) {
+        throw new IllegalArgumentException(
+            "Invalid contentValidValue '"
+                + contentValidValue
+                + "': expected one of y (Public), n (Draft), i (Ignore), u (Unpublish), x (Archive)");
+      }
+    }
+    if (body.getSortOrder() != null && body.getSortOrder() < 0) {
+      throw new IllegalArgumentException(
+          "Invalid sortOrder " + body.getSortOrder() + ": must be a whole number >= 0");
+    }
+  }
+
   private static String resolveAfterStep(WorkflowStepWrite body, PSUiWorkflow existing) {
     String requested = body.getAfterStep() != null ? body.getAfterStep().trim() : "";
     if (!requested.isEmpty()) {
@@ -1778,6 +1807,13 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     ui.setPreviousStepName(previousStepName);
     PSUiWorkflowStep step = new PSUiWorkflowStep();
     step.setStepName(stepName);
+    step.setDescription(body.getDescription());
+    String contentValidValue = body.getContentValidValue();
+    step.setContentValidValue(
+        contentValidValue == null
+            ? null
+            : contentValidValue.trim().toLowerCase(Locale.ROOT));
+    step.setSortOrder(body.getSortOrder());
     List<String> roles = body.getRoleNames();
     if (roles == null || roles.isEmpty()) {
       step.getStepRoles().add(roleWithSubmit("Admin"));
