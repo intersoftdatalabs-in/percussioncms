@@ -230,8 +230,14 @@ public class PSSiteSectionRestService {
   @Consumes({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
   public PSSiteBlogProperties updateBlog(PSSiteBlogProperties req)
       throws PSValidationException, PSDataServiceException {
+    if (req == null) {
+      throw new WebApplicationException("blog properties are required", 400);
+    }
     try {
       return siteSectionService.updateBlog(req);
+    } catch (IllegalArgumentException e) {
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new WebApplicationException(e.getMessage(), 400);
     } catch (PSDataServiceException e) {
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       throw e;

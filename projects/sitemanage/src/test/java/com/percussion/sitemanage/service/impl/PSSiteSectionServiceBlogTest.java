@@ -297,6 +297,12 @@ class PSSiteSectionServiceBlogTest {
   }
 
   @Test
+  void updateBlog_rejectsNullRequest() {
+    assertThrows(IllegalArgumentException.class, () -> service.updateBlog(null));
+    verify(navService, never()).setNavonProperties(any(), any());
+  }
+
+  @Test
   void updateBlog_rejectsBlankTitle() {
     PSSiteBlogProperties req = new PSSiteBlogProperties();
     req.setId("9001-1");

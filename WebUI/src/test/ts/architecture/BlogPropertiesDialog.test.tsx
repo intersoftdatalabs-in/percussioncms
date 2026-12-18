@@ -186,6 +186,91 @@ describe("BlogPropertiesDialog (#8396)", () => {
     ).toBe(true);
   });
 
+  it("reseeds the form when a late-loaded description arrives", async () => {
+    const onSubmit = vi.fn();
+    const { rerender } = render(
+      <BlogPropertiesDialog
+        open
+        busy={false}
+        loading={false}
+        loadError={null}
+        siteName="Demo"
+        initial={{ ...blog, description: "" }}
+        onCancel={() => undefined}
+        onSubmit={onSubmit}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByTestId(
+            "architecture-blog-properties-description",
+          ) as HTMLInputElement
+        ).value,
+      ).toBe(""),
+    );
+    rerender(
+      <BlogPropertiesDialog
+        open
+        busy={false}
+        loading={false}
+        loadError={null}
+        siteName="Demo"
+        initial={{ ...blog, description: "Late company news" }}
+        onCancel={() => undefined}
+        onSubmit={onSubmit}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByTestId(
+            "architecture-blog-properties-description",
+          ) as HTMLInputElement
+        ).value,
+      ).toBe("Late company news"),
+    );
+  });
+
+  it("keeps in-progress edits when initial seed fields are unchanged", async () => {
+    const onSubmit = vi.fn();
+    const { rerender } = render(
+      <BlogPropertiesDialog
+        open
+        busy={false}
+        loading={false}
+        loadError={null}
+        siteName="Demo"
+        initial={blog}
+        onCancel={() => undefined}
+        onSubmit={onSubmit}
+      />,
+    );
+    await waitFor(() => screen.getByTestId("architecture-blog-properties-title"));
+    fireEvent.change(
+      screen.getByTestId("architecture-blog-properties-title"),
+      { target: { value: "Draft title" } },
+    );
+    rerender(
+      <BlogPropertiesDialog
+        open
+        busy={false}
+        loading={false}
+        loadError={null}
+        siteName="Demo"
+        initial={{ ...blog }}
+        onCancel={() => undefined}
+        onSubmit={onSubmit}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("architecture-blog-properties-title") as HTMLInputElement)
+          .value,
+      ).toBe("Draft title"),
+    );
+  });
+
   it("cancel does not submit", async () => {
     const onCancel = vi.fn();
     const onSubmit = vi.fn();
