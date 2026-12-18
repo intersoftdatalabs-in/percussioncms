@@ -117,6 +117,8 @@ describe("workflow step eligibility helpers (#8401)", () => {
     expect(parseWorkflowStepSortOrder("0")).toBe(0);
     expect(parseWorkflowStepSortOrder("40")).toBe(40);
     expect(parseWorkflowStepSortOrder(40)).toBe(40);
+    expect(parseWorkflowStepSortOrder("2147483647")).toBe(2147483647);
+    expect(parseWorkflowStepSortOrder("2147483648")).toBeNull();
     expect(parseWorkflowStepSortOrder("-1")).toBeNull();
     expect(parseWorkflowStepSortOrder("1.5")).toBeNull();
     expect(parseWorkflowStepSortOrder("abc")).toBeNull();

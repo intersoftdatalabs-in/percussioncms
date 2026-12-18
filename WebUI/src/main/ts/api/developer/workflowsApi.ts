@@ -1253,7 +1253,7 @@ export function parseWorkflowStepSortOrder(
     return undefined;
   }
   if (typeof raw === "number") {
-    return Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+    return Number.isSafeInteger(raw) && raw >= 0 && raw <= 2147483647 ? raw : null;
   }
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -1263,7 +1263,7 @@ export function parseWorkflowStepSortOrder(
     return null;
   }
   const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) ? parsed : null;
+  return Number.isSafeInteger(parsed) && parsed <= 2147483647 ? parsed : null;
 }
 
 export const WORKFLOW_STEP_WRITE_ROOT = "WorkflowStepWrite";

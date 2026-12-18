@@ -55,7 +55,7 @@ vi.mock("../../../main/ts/api/developer/workflowsApi", () => ({
       return undefined;
     }
     if (typeof raw === "number") {
-      return Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+      return Number.isSafeInteger(raw) && raw >= 0 && raw <= 2147483647 ? raw : null;
     }
     const trimmed = raw.trim();
     if (!trimmed) {
