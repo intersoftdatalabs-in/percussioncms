@@ -3822,6 +3822,39 @@ describe("PipelineDetailPanel", () => {
     });
   });
 
+  it("switching a predicate to IS NULL resets hidden operand state and saves (#8485 agy BLOCK)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putFilterGroup.mockImplementation(
+      async (_app: string, _resource: string, body: unknown) => body,
+    );
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-filter")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    // IN auto-converts the row to a COLLECTION operand, then IS NULL hides the controls:
+    // the save must still succeed with a reset LITERAL operand (no trapped hidden state).
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-pred-0-op"), {
+      target: { value: "IN" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-pred-0-op"), {
+      target: { value: "IS NULL" },
+    });
+    expect(screen.queryByTestId("developer-pipe-filter-pred-0-right")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalled();
+    });
+    const body = (putFilterGroup.mock.calls[0] as unknown[])[2] as {
+      children?: Array<Record<string, unknown>>;
+    };
+    expect(body.children?.[0]).toMatchObject({
+      operator: "IS NULL",
+      rightKind: "LITERAL",
+    });
+    expect(body.children?.[0]?.rightValues).toBeUndefined();
+  });
+
   it("second filter-group save in the same session persists (#8424)", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     putFilterGroup.mockImplementation(

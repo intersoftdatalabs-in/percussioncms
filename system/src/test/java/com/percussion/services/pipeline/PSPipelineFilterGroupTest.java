@@ -372,6 +372,19 @@ class PSPipelineFilterGroupTest {
         group(FilterGroupIr.OP_AND, predicate("sku", " not  like ", "SKU%")));
   }
 
+  @Test
+  void validate_unaryOperatorIgnoresStaleRightOperand_SEL02() throws Exception {
+    // #8485 agy BLOCK: switching a predicate to IS NULL hides the right-operand controls in
+    // the UI; stale COLLECTION / CMS_ITEM_STATUS operand state must not trap the save.
+    FilterGroupIr collectionOperand =
+        predicate("sku", "IS NULL", null, WhereClauseIr.KIND_COLLECTION, List.of("SKU-1"));
+    PSPipelineFilterGroup.validate(group(FilterGroupIr.OP_AND, collectionOperand));
+
+    FilterGroupIr cmsOperand =
+        predicate("sku", "IS NOT NULL", "BOGUS.COLUMN", WhereClauseIr.KIND_CMS_ITEM_STATUS, null);
+    PSPipelineFilterGroup.validate(group(FilterGroupIr.OP_AND, cmsOperand));
+  }
+
   private static List<Map<String, Object>> fixtureRows() {
     return List.of(
         Map.of("sku", "SKU-1", "name", "Loopback Widget", "qty", 3),

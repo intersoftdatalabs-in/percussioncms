@@ -144,7 +144,7 @@ public final class PSPipelineFilterGroup {
     boolean unary = "IS NULL".equals(op) || "IS NOT NULL".equals(op);
     boolean collectionOp =
         WhereClauseIr.OP_IN.equals(op) || WhereClauseIr.OP_NOT_IN.equals(op);
-    if (WhereClauseIr.KIND_COLLECTION.equals(rightKind)) {
+    if (!unary && WhereClauseIr.KIND_COLLECTION.equals(rightKind)) {
       if (!collectionOp) {
         throw new PSPipelineIrException(
             "Filter predicate COLLECTION rightKind requires operator IN or NOT IN");
@@ -160,7 +160,8 @@ public final class PSPipelineFilterGroup {
       throw new PSPipelineIrException(
           "Filter predicate IN/NOT IN cannot use a COLUMN right operand");
     }
-    if (WhereClauseIr.KIND_CMS_ITEM_STATUS.equals(rightKind)
+    if (!unary
+        && WhereClauseIr.KIND_CMS_ITEM_STATUS.equals(rightKind)
         && !PSPipelineValueCoercion.isSupportedCmsItemStatus(node.getRight())) {
       throw new PSPipelineIrException(
           "Filter predicate CMS_ITEM_STATUS value must be TABLE.COLUMN over CONTENTSTATUS,"

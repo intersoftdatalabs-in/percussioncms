@@ -166,6 +166,12 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
   if (!(FILTER_OPERATORS as readonly string[]).includes(operator)) {
     return "Filter predicate operator is not supported";
   }
+  // Unary predicates ignore the right operand entirely (planner + in-memory evaluator agree),
+  // so stale hidden operand state must never block a save (#8485 agy BLOCK).
+  const unary = operator === "IS NULL" || operator === "IS NOT NULL";
+  if (unary) {
+    return null;
+  }
   const rightKind = String(node.rightKind ?? "LITERAL").trim().toUpperCase();
   if (!(FILTER_VALUE_KINDS as readonly string[]).includes(rightKind)) {
     return "Filter predicate value type is not supported";
@@ -191,7 +197,6 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
       return "Filter predicate CMS item status must be TABLE.COLUMN (CONTENTSTATUS, WORKFLOWAPPS, or STATES)";
     }
   }
-  const unary = operator === "IS NULL" || operator === "IS NOT NULL";
   if (!unary && rightKind !== "COLLECTION" && !String(node.right ?? "").trim() && !node.omitWhenNull) {
     return "Filter predicate value is required";
   }

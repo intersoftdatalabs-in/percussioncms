@@ -297,6 +297,15 @@ function FilterPredicateRow(props: {
 
   function onOperatorChange(nextOp: string) {
     const patch: Partial<PipelineFilterGroup> = { operator: nextOp };
+    if (isFilterUnaryOperator(nextOp)) {
+      // Unary ops hide every right-operand control; reset stale operand state so a row
+      // switched from IN/COLLECTION (or a typed CMS operand) stays saveable (#8485 agy BLOCK).
+      patch.rightKind = "LITERAL";
+      patch.right = undefined;
+      patch.rightValues = undefined;
+      patch.valueType = undefined;
+      patch.omitWhenNull = false;
+    }
     if ((nextOp === "IN" || nextOp === "NOT IN") && rightKind === "LITERAL") {
       patch.rightKind = "COLLECTION";
       patch.rightValues = node.right ? [node.right] : [];

@@ -128,6 +128,30 @@ describe("pipelineFilterGroup", () => {
     expect(clientFilterGroupError(g)).toBeNull();
   });
 
+  it("unary operator ignores stale right-operand state (SEL-02, #8485 agy BLOCK)", () => {
+    const g = defaultNestedFilterGroup();
+    const pred = g.children?.[0];
+    if (pred) {
+      pred.operator = "IS NULL";
+      pred.rightKind = "COLLECTION";
+      pred.rightValues = ["SKU-1"];
+      pred.right = undefined;
+    }
+    expect(clientFilterGroupError(g)).toBeNull();
+    if (pred) {
+      pred.rightKind = "CMS_ITEM_STATUS";
+      pred.right = "BOGUS.COLUMN";
+      pred.rightValues = undefined;
+    }
+    expect(clientFilterGroupError(g)).toBeNull();
+    if (pred) {
+      pred.rightKind = "LITERAL";
+      pred.right = "abc";
+      pred.valueType = "NUMBER";
+    }
+    expect(clientFilterGroupError(g)).toBeNull();
+  });
+
   it("accepts a blank value only when omitWhenNull is set (SEL-04, #8485)", () => {
     const g = defaultNestedFilterGroup();
     const pred = g.children?.[0];
