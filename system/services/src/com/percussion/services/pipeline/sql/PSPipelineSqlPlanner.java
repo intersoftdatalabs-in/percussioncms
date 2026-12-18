@@ -72,6 +72,9 @@ public final class PSPipelineSqlPlanner {
   private static final Pattern SAFE_IDENT = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
   private static final Pattern NAMED_PARAM = Pattern.compile(":([A-Za-z_][A-Za-z0-9_]*)");
 
+  /** Sentinel distinguishing "not resolved" from a resolved {@code null} key value. */
+  private static final Object NOT_RESOLVED = new Object();
+
   /** Relational operators allowed in generated WHERE (case-insensitive match after normalize). */
   private static final Set<String> BINARY_OPS =
       Set.of("=", "<>", "!=", "<", "<=", ">", ">=", "LIKE", "NOT LIKE");
@@ -1221,38 +1224,70 @@ public final class PSPipelineSqlPlanner {
       ColumnMapping keyMapping,
       Map<String, Object> sharedParams,
       String keyRef) {
-    if (hasQualifiedRef(keyRef) && containsKeyExactOrIgnoreCase(row, keyRef)) {
-      return valueForKeyExactOrIgnoreCase(row, keyRef);
+    Object resolved = resolveQualifiedRef(row, keyRef);
+    if (resolved != NOT_RESOLVED) {
+      return resolved;
     }
-    if (keyMapping != null) {
-      Object fromRow = findValue(row, keyMapping);
-      if (fromRow != null || containsKeyForMapping(row, keyMapping)) {
-        return fromRow;
-      }
+    resolved = resolveMappingRowValue(row, keyMapping);
+    if (resolved != NOT_RESOLVED) {
+      return resolved;
     }
-    if (hasQualifiedRef(keyRef) && containsKeyExactOrIgnoreCase(sharedParams, keyRef)) {
-      return valueForKeyExactOrIgnoreCase(sharedParams, keyRef);
+    resolved = resolveQualifiedRef(sharedParams, keyRef);
+    if (resolved != NOT_RESOLVED) {
+      return resolved;
     }
     // Shared params (case-insensitive)
-    Object fromShared = findParamIgnoreCase(sharedParams, keyCol);
-    if (fromShared != null || containsKeyIgnoreCase(sharedParams, keyCol)) {
-      return fromShared;
+    resolved = findPresentParamIgnoreCase(sharedParams, keyCol);
+    if (resolved != NOT_RESOLVED) {
+      return resolved;
     }
-    if (keyMapping != null) {
-      Object byJson = findParamIgnoreCase(sharedParams, keyMapping.jsonField);
-      if (byJson != null || containsKeyIgnoreCase(sharedParams, keyMapping.jsonField)) {
-        return byJson;
-      }
-      // Nested params (#8405): a shared params body may carry the key as a nested
-      // document ({address:{city:…}}) rather than a flat leaf key.
-      if (keyMapping.documentPath.size() >= 2) {
-        Object nested = PSPipelineNestedJson.findNested(sharedParams, keyMapping.documentPath);
-        if (nested != PSPipelineNestedJson.ABSENT) {
-          return nested;
-        }
+    resolved = resolveMappingSharedParam(sharedParams, keyMapping);
+    return resolved != NOT_RESOLVED ? resolved : null;
+  }
+
+  /** Qualified {@code alias.column} value from {@code map}, or {@link #NOT_RESOLVED}. */
+  private static Object resolveQualifiedRef(Map<String, Object> map, String keyRef) {
+    if (!hasQualifiedRef(keyRef) || !containsKeyExactOrIgnoreCase(map, keyRef)) {
+      return NOT_RESOLVED;
+    }
+    return valueForKeyExactOrIgnoreCase(map, keyRef);
+  }
+
+  /** Row value resolved through the owning mapping, or {@link #NOT_RESOLVED}. */
+  private static Object resolveMappingRowValue(
+      Map<String, Object> row, ColumnMapping keyMapping) {
+    if (keyMapping == null) {
+      return NOT_RESOLVED;
+    }
+    Object fromRow = findValue(row, keyMapping);
+    return fromRow != null || containsKeyForMapping(row, keyMapping) ? fromRow : NOT_RESOLVED;
+  }
+
+  /** Case-insensitive shared-param value (including present-null), or {@link #NOT_RESOLVED}. */
+  private static Object findPresentParamIgnoreCase(Map<String, Object> sharedParams, String key) {
+    Object value = findParamIgnoreCase(sharedParams, key);
+    return value != null || containsKeyIgnoreCase(sharedParams, key) ? value : NOT_RESOLVED;
+  }
+
+  /** Shared-param fallback through the owning mapping's json/nested alias, or NOT_RESOLVED. */
+  private static Object resolveMappingSharedParam(
+      Map<String, Object> sharedParams, ColumnMapping keyMapping) {
+    if (keyMapping == null) {
+      return NOT_RESOLVED;
+    }
+    Object byJson = findPresentParamIgnoreCase(sharedParams, keyMapping.jsonField);
+    if (byJson != NOT_RESOLVED) {
+      return byJson;
+    }
+    // Nested params (#8405): a shared params body may carry the key as a nested
+    // document ({address:{city:…}}) rather than a flat leaf key.
+    if (keyMapping.documentPath.size() >= 2) {
+      Object nested = PSPipelineNestedJson.findNested(sharedParams, keyMapping.documentPath);
+      if (nested != PSPipelineNestedJson.ABSENT) {
+        return nested;
       }
     }
-    return null;
+    return NOT_RESOLVED;
   }
 
   /**
@@ -2338,56 +2373,87 @@ public final class PSPipelineSqlPlanner {
 
   private static List<ColumnMapping> columnMappings(PipelineResourceIr resource)
       throws PSPipelineIrException {
-    MapperStageIr mapper =
-        resource.getStages() != null ? resource.getStages().getMapper() : null;
-    if (mapper == null || !mapper.isPresent() || mapper.getMappings() == null) {
+    List<MappingEntryIr> mappings = mapperMappings(resource);
+    if (mappings == null) {
       return List.of();
     }
     // Collect eligible mappings first, then assign SQL aliases in two passes (#8405):
     // non-nested fields reserve their leaf aliases first, so a nested mapping declared earlier
     // (author/id before id) disambiguates around the flat field instead of renaming it to
     // id_2 in the projected document. Declaration order is preserved in the result.
-    record Pending(MappingEntryIr entry, QualifiedColumn qc, String baseAlias, boolean nested) {}
-    List<Pending> pending = new ArrayList<>();
-    for (MappingEntryIr entry : mapper.getMappings()) {
-      if (entry == null) {
+    List<PendingColumn> pending = collectPendingColumns(mappings);
+    String[] assigned = assignUniqueAliases(pending);
+    return buildColumnMappings(pending, assigned);
+  }
+
+  private static List<MappingEntryIr> mapperMappings(PipelineResourceIr resource) {
+    MapperStageIr mapper =
+        resource.getStages() != null ? resource.getStages().getMapper() : null;
+    if (mapper == null || !mapper.isPresent()) {
+      return null;
+    }
+    return mapper.getMappings();
+  }
+
+  private static List<PendingColumn> collectPendingColumns(List<MappingEntryIr> mappings)
+      throws PSPipelineIrException {
+    List<PendingColumn> pending = new ArrayList<>();
+    for (MappingEntryIr entry : mappings) {
+      if (!isEligibleColumnMapping(entry)) {
         continue;
       }
-      if (!MappingEntryIr.BACKEND_KIND_COLUMN.equals(entry.getBackendKind())
-          && entry.getBackendKind() != null
-          && !entry.getBackendKind().isBlank()
-          && !MappingEntryIr.BACKEND_KIND_COLUMN.equalsIgnoreCase(entry.getBackendKind())) {
-        continue;
-      }
-      String backend = entry.getBackend();
-      if (backend == null || backend.isBlank()) {
-        continue;
-      }
-      QualifiedColumn qc = parseBackendColumn(backend);
+      QualifiedColumn qc = parseBackendColumn(entry.getBackend());
       String baseAlias = jsonFieldFromDocument(entry.getDocumentField(), qc.column);
       pending.add(
-          new Pending(
+          new PendingColumn(
               entry,
               qc,
               baseAlias,
               PSPipelineNestedJson.isNestedJsonPath(entry.getDocumentField())));
     }
+    return pending;
+  }
+
+  private static boolean isEligibleColumnMapping(MappingEntryIr entry) {
+    if (entry == null) {
+      return false;
+    }
+    String kind = entry.getBackendKind();
+    if (kind != null
+        && !kind.isBlank()
+        && !MappingEntryIr.BACKEND_KIND_COLUMN.equalsIgnoreCase(kind)) {
+      return false;
+    }
+    String backend = entry.getBackend();
+    return backend != null && !backend.isBlank();
+  }
+
+  private static String[] assignUniqueAliases(List<PendingColumn> pending) {
     String[] assigned = new String[pending.size()];
     Set<String> taken = new HashSet<>();
     for (int pass = 0; pass < 2; pass++) {
-      boolean nestedPass = pass == 1;
-      for (int i = 0; i < pending.size(); i++) {
-        Pending p = pending.get(i);
-        if (p.nested() != nestedPass) {
-          continue;
-        }
-        assigned[i] = uniqueJsonAlias(p.baseAlias(), taken);
-        taken.add(assigned[i].toLowerCase(java.util.Locale.ROOT));
-      }
+      assignAliasesForPass(pending, assigned, taken, pass == 1);
     }
+    return assigned;
+  }
+
+  private static void assignAliasesForPass(
+      List<PendingColumn> pending, String[] assigned, Set<String> taken, boolean nestedPass) {
+    for (int i = 0; i < pending.size(); i++) {
+      PendingColumn p = pending.get(i);
+      if (p.nested() != nestedPass) {
+        continue;
+      }
+      assigned[i] = uniqueJsonAlias(p.baseAlias(), taken);
+      taken.add(assigned[i].toLowerCase(Locale.ROOT));
+    }
+  }
+
+  private static List<ColumnMapping> buildColumnMappings(
+      List<PendingColumn> pending, String[] assigned) {
     List<ColumnMapping> out = new ArrayList<>(pending.size());
     for (int i = 0; i < pending.size(); i++) {
-      Pending p = pending.get(i);
+      PendingColumn p = pending.get(i);
       out.add(
           new ColumnMapping(
               p.qc().tableAlias, p.qc().column, assigned[i], p.entry().getDocumentField(), p.entry()));
@@ -2962,6 +3028,9 @@ public final class PSPipelineSqlPlanner {
     }
     return context;
   }
+
+  private record PendingColumn(
+      MappingEntryIr entry, QualifiedColumn qc, String baseAlias, boolean nested) {}
 
   private static final class ColumnMapping {
     final String tableAlias; // nullable
