@@ -5761,14 +5761,34 @@ class PipelinesAdaptorTest {
   @Test
   void execute_nonAdminWithoutDesignReadStillFailsClosedOnStoppedApp() throws Exception {
     IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(new PipelineIrDocument()));
     PipelinesAdaptor adaptor =
         new PipelinesAdaptor(
             tok -> new PSApplicationSummary[0],
             () -> runtime,
-            () -> mock(IPSPipelineIrService.class),
+            () -> ir,
             (name, tok) -> mock(PSApplication.class),
             () -> true,
-            noopLifecycle(),
+            new PipelinesAdaptor.ApplicationLifecycleOps() {
+              @Override
+              public boolean isActive(String appName) {
+                return false;
+              }
+
+              @Override
+              public boolean isDefined(String appName) {
+                return true;
+              }
+
+              @Override
+              public void start(String appName) {}
+
+              @Override
+              public boolean stop(String appName) {
+                return false;
+              }
+            },
             (name, tok) -> detailNamed(name, false),
             null);
     try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
@@ -5785,6 +5805,71 @@ class PipelinesAdaptorTest {
       assertEquals(503, ex.getResponse().getStatus());
       assertEquals(PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, ex.getMessage());
       verify(runtime, never()).execute(anyString(), anyString(), any());
+    }
+  }
+
+  @Test
+  void execute_unknownAppWithLiveRequestReachesRuntime404Not503() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    when(runtime.execute(eq("missing"), eq("DatasetQ"), any(PipelineExecuteRequest.class)))
+        .thenThrow(new PSPipelineIrException("Pipeline IR not found: missing"));
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("missing")).thenReturn(Optional.empty());
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> runtime,
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.execute(
+                      URI.create("http://localhost/"),
+                      "missing",
+                      "DatasetQ",
+                      PipelineExecuteRequest.empty()));
+      assertEquals(404, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void execute_nativeOnlyIrAppWithLiveRequestSkipsClassicActiveGate() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("query");
+    when(runtime.execute(eq("nativeOnly"), eq("DatasetQ"), any(PipelineExecuteRequest.class)))
+        .thenReturn(expected);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("nativeOnly");
+    when(ir.load("nativeOnly")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> runtime,
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineExecuteResult out =
+          adaptor.execute(
+              URI.create("http://localhost/"),
+              "nativeOnly",
+              "DatasetQ",
+              PipelineExecuteRequest.empty());
+      assertEquals("query", out.getOperation());
     }
   }
 
@@ -6794,6 +6879,11 @@ class PipelinesAdaptorTest {
     return new PipelinesAdaptor.ApplicationLifecycleOps() {
       @Override
       public boolean isActive(String appName) {
+        return false;
+      }
+
+      @Override
+      public boolean isDefined(String appName) {
         return false;
       }
 

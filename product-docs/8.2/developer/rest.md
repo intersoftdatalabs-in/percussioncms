@@ -2736,7 +2736,7 @@ copied onto the trace.
 
 | Field | Role |
 |-------|------|
-| `acl[]` | ACL entries `{name, type: "USER" \| "GROUP" \| "ROLE", accessLevel}` where `accessLevel` is the classic application bitmask: data query `0x1`, create `0x2`, update `0x4`, delete `0x8`, design read `0x10`, update `0x20`, delete `0x40`, modify ACL `0x80`. Non-empty ACLs require at least one entry with all design manager bits (`0xF0`); unique names, 1–255 chars. Empty means unrestricted. |
+| `acl[]` | ACL entries `{name, type: "USER" \| "GROUP" \| "ROLE", accessLevel}` where `accessLevel` is the classic application bitmask: data query `0x1`, create `0x2`, update `0x4`, delete `0x8`, design read `0x10`, update `0x20`, delete `0x40`, modify ACL `0x80`. Non-empty ACLs require at least one entry with all design manager bits (`0xF0`); names unique per type, 1–255 chars. Empty means unrestricted. |
 | `aclMultiMembership` | Optional classic multi-membership token: `useMaximumAccess`, `useMinimumAccess`, `mergeMaximumAccess`, `mergeMinimumAccess` |
 | `encryptorRequired` | `true` requires a secure (TLS) transport on execute (**403** otherwise). `null`/omitted clears the policy |
 | `encryptorKeyStrength` | Minimum TLS key size in bits (1–4096, default 40) when `encryptorRequired` is true |

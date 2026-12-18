@@ -1113,10 +1113,17 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         }
         return;
       }
-      // Non-admin callers (or hidden apps) are omitted from the design catalog. Fail closed on
-      // stopped applications without relying on design-read visibility; the runtime IR enabled
-      // flag still gates disabled applications.
-      if (!lifecycleOps.isActive(safeApp)) {
+      // Non-admin callers (or hidden apps) are omitted from the design catalog. Resolve the gate
+      // without design-read visibility: active apps pass; stopped classic apps fail closed; unknown
+      // apps fall through to the runtime 404 and native-only IR apps rely on the runtime IR
+      // enabled gate.
+      if (lifecycleOps.isActive(safeApp)) {
+        return;
+      }
+      if (!hasNativeIr(safeApp)) {
+        return;
+      }
+      if (lifecycleOps.isDefined(safeApp)) {
         throw new WebApplicationException(
             PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
       }
@@ -1129,6 +1136,19 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
           e.getMessage());
       throw new WebApplicationException(
           PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
+    }
+  }
+
+  private boolean hasNativeIr(String safeApp) {
+    IPSPipelineIrService ir = irSupplier.get();
+    if (ir == null) {
+      return false;
+    }
+    try {
+      return ir.load(safeApp).isPresent();
+    } catch (PSPipelineIrException e) {
+      log.warn("Unable to check native IR existence for {}: {}", safeApp, e.getMessage());
+      return false;
     }
   }
 
@@ -6936,6 +6956,15 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   /** Start/stop/active peers of {@link PSServer} — injectable for unit tests. */
   interface ApplicationLifecycleOps {
     boolean isActive(String appName);
+
+    /**
+     * True when the object store catalog defines this classic application (including hidden apps
+     * and apps the caller cannot design-read). Used by the fail-closed activation gate for callers
+     * omitted from the design catalog.
+     */
+    default boolean isDefined(String appName) {
+      return PSServerXmlObjectStore.getInstance().isApplicationDefined(appName);
+    }
 
     void start(String appName) throws Exception;
 
