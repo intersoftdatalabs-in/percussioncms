@@ -55,6 +55,43 @@ export const FILTER_CMS_ITEM_STATUS_REFS = [
 /** Typed-literal coercion types (VAL-02). */
 export const FILTER_VALUE_TYPES = ["STRING", "NUMBER", "BOOLEAN", "DATE"] as const;
 
+/**
+ * Product SQL operator set (SEL-02, #8485). Mirrors the server whitelist in
+ * `PSPipelineFilterGroup.SUPPORTED_OPERATORS` / the SQL planner binary+unary ops so an
+ * unsupported operator fails client validation at authoring time instead of at execute.
+ */
+export const FILTER_OPERATORS = [
+  "=",
+  "<>",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "LIKE",
+  "NOT LIKE",
+  "IN",
+  "NOT IN",
+  "IS NULL",
+  "IS NOT NULL",
+] as const;
+
+/** Unary operators that take no right operand (SEL-02). */
+export const FILTER_UNARY_OPERATORS = ["IS NULL", "IS NOT NULL"] as const;
+
+export function normalizeFilterOperator(operator: unknown): string {
+  return String(operator ?? "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toUpperCase();
+}
+
+export function isFilterUnaryOperator(operator: unknown): boolean {
+  return (FILTER_UNARY_OPERATORS as readonly string[]).includes(
+    normalizeFilterOperator(operator),
+  );
+}
+
 export function predicateNode(
   left: string,
   operator: string,
@@ -126,6 +163,9 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
     return "Filter predicate operator is required";
   }
   const operator = String(node.operator).trim().replace(/\s+/g, " ").toUpperCase();
+  if (!(FILTER_OPERATORS as readonly string[]).includes(operator)) {
+    return "Filter predicate operator is not supported";
+  }
   const rightKind = String(node.rightKind ?? "LITERAL").trim().toUpperCase();
   if (!(FILTER_VALUE_KINDS as readonly string[]).includes(rightKind)) {
     return "Filter predicate value type is not supported";
@@ -185,4 +225,152 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Dynamic clause-builder helpers (SEL-01/SEL-04, #8485). The editor shape is a root GROUP of
+ * root predicates plus one nested GROUP of predicates; any additional GROUP children authored
+ * outside this editor (via API) are preserved verbatim after the nested group so a UI save
+ * never silently truncates them. The previous fixed 1+2 rebuild dropped every clause beyond
+ * the third.
+ */
+export function rootFilterPredicates(group: PipelineFilterGroup): PipelineFilterGroup[] {
+  return (group.children || []).filter(
+    (child) => String(child?.type ?? "").toUpperCase() === "PREDICATE",
+  );
+}
+
+export function nestedFilterGroup(group: PipelineFilterGroup): PipelineFilterGroup {
+  const found = (group.children || []).find(
+    (child) => child && String(child.type ?? "GROUP").toUpperCase() === "GROUP",
+  );
+  if (found) {
+    return found;
+  }
+  return {
+    type: "GROUP",
+    op: "OR",
+    children: [predicateNode("qty", "=", "3"), predicateNode("qty", "=", "99")],
+  };
+}
+
+function otherFilterGroups(group: PipelineFilterGroup): PipelineFilterGroup[] {
+  let nestedSeen = false;
+  return (group.children || []).filter((child) => {
+    if (!child || String(child.type ?? "GROUP").toUpperCase() !== "GROUP") {
+      return false;
+    }
+    if (!nestedSeen) {
+      nestedSeen = true;
+      return false;
+    }
+    return true;
+  });
+}
+
+function assembleFilterGroup(
+  group: PipelineFilterGroup,
+  rootPredicates: PipelineFilterGroup[],
+  nested: PipelineFilterGroup,
+  rootOp?: string,
+): PipelineFilterGroup {
+  const predicates = rootPredicates.length
+    ? rootPredicates
+    : [predicateNode("sku", "=", "SKU-1")];
+  const nestedChildren = (nested.children || []).length
+    ? nested.children
+    : [predicateNode("qty", "=", "3")];
+  return {
+    type: "GROUP",
+    op: rootOp ?? group.op ?? "AND",
+    children: [
+      ...predicates,
+      { ...nested, type: "GROUP", children: nestedChildren },
+      ...otherFilterGroups(group),
+    ],
+  };
+}
+
+export function setRootFilterOp(group: PipelineFilterGroup, op: string): PipelineFilterGroup {
+  return assembleFilterGroup(group, rootFilterPredicates(group), nestedFilterGroup(group), op);
+}
+
+export function setNestedFilterOp(
+  group: PipelineFilterGroup,
+  op: string,
+): PipelineFilterGroup {
+  return assembleFilterGroup(
+    group,
+    rootFilterPredicates(group),
+    { ...nestedFilterGroup(group), op },
+  );
+}
+
+export function patchRootFilterPredicate(
+  group: PipelineFilterGroup,
+  index: number,
+  patch: Partial<PipelineFilterGroup>,
+): PipelineFilterGroup {
+  const predicates = rootFilterPredicates(group).map((pred, i) =>
+    i === index ? { ...pred, ...patch } : pred,
+  );
+  return assembleFilterGroup(group, predicates, nestedFilterGroup(group));
+}
+
+export function addRootFilterPredicate(group: PipelineFilterGroup): PipelineFilterGroup {
+  return assembleFilterGroup(
+    group,
+    [...rootFilterPredicates(group), predicateNode("", "=", "")],
+    nestedFilterGroup(group),
+  );
+}
+
+export function removeRootFilterPredicate(
+  group: PipelineFilterGroup,
+  index: number,
+): PipelineFilterGroup {
+  const predicates = rootFilterPredicates(group);
+  if (predicates.length <= 1) {
+    return group;
+  }
+  return assembleFilterGroup(
+    group,
+    predicates.filter((_, i) => i !== index),
+    nestedFilterGroup(group),
+  );
+}
+
+export function patchNestedFilterPredicate(
+  group: PipelineFilterGroup,
+  index: number,
+  patch: Partial<PipelineFilterGroup>,
+): PipelineFilterGroup {
+  const nested = nestedFilterGroup(group);
+  const children = (nested.children || []).map((pred, i) =>
+    i === index ? { ...pred, ...patch } : pred,
+  );
+  return assembleFilterGroup(group, rootFilterPredicates(group), { ...nested, children });
+}
+
+export function addNestedFilterPredicate(group: PipelineFilterGroup): PipelineFilterGroup {
+  const nested = nestedFilterGroup(group);
+  return assembleFilterGroup(group, rootFilterPredicates(group), {
+    ...nested,
+    children: [...(nested.children || []), predicateNode("", "=", "")],
+  });
+}
+
+export function removeNestedFilterPredicate(
+  group: PipelineFilterGroup,
+  index: number,
+): PipelineFilterGroup {
+  const nested = nestedFilterGroup(group);
+  const children = nested.children || [];
+  if (children.length <= 1) {
+    return group;
+  }
+  return assembleFilterGroup(group, rootFilterPredicates(group), {
+    ...nested,
+    children: children.filter((_, i) => i !== index),
+  });
 }

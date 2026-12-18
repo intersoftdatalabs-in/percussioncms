@@ -4,8 +4,19 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  addNestedFilterPredicate,
+  addRootFilterPredicate,
   clientFilterGroupError,
   defaultNestedFilterGroup,
+  isFilterUnaryOperator,
+  nestedFilterGroup,
+  patchNestedFilterPredicate,
+  patchRootFilterPredicate,
+  removeNestedFilterPredicate,
+  removeRootFilterPredicate,
+  rootFilterPredicates,
+  setNestedFilterOp,
+  setRootFilterOp,
 } from "../../../main/ts/developer/pipelineFilterGroup";
 
 describe("pipelineFilterGroup", () => {
@@ -87,6 +98,76 @@ describe("pipelineFilterGroup", () => {
       pred.right = "BOGUS.COLUMN";
     }
     expect(clientFilterGroupError(g)).toMatch(/CMS item status/i);
+  });
+
+  it("rejects unsupported operators at authoring time (SEL-02, #8485)", () => {
+    for (const bad of ["REGEXP", "===", "CONTAINS", "NOTLIKE"]) {
+      const g = defaultNestedFilterGroup();
+      const pred = g.children?.[0];
+      if (pred) pred.operator = bad;
+      expect(clientFilterGroupError(g), bad).toMatch(/operator/i);
+    }
+  });
+
+  it("accepts the full product operator set (SEL-02, #8485)", () => {
+    for (const op of ["=", "<>", "!=", "<", "<=", ">", ">=", "LIKE", "NOT LIKE"]) {
+      const g = defaultNestedFilterGroup();
+      const pred = g.children?.[0];
+      if (pred) pred.operator = op;
+      expect(clientFilterGroupError(g), op).toBeNull();
+    }
+    expect(isFilterUnaryOperator("IS NULL")).toBe(true);
+    expect(isFilterUnaryOperator(" is  not null ")).toBe(true);
+    expect(isFilterUnaryOperator("=")).toBe(false);
+    const g = defaultNestedFilterGroup();
+    const pred = g.children?.[0];
+    if (pred) {
+      pred.operator = "IS NULL";
+      pred.right = undefined;
+    }
+    expect(clientFilterGroupError(g)).toBeNull();
+  });
+
+  it("accepts a blank value only when omitWhenNull is set (SEL-04, #8485)", () => {
+    const g = defaultNestedFilterGroup();
+    const pred = g.children?.[0];
+    if (pred) {
+      pred.right = "";
+      pred.omitWhenNull = true;
+    }
+    expect(clientFilterGroupError(g)).toBeNull();
+    if (pred) pred.omitWhenNull = false;
+    expect(clientFilterGroupError(g)).toMatch(/required/i);
+  });
+
+  it("add/patch/remove root predicates preserves every clause (SEL-01, #8485)", () => {
+    let g = addRootFilterPredicate(defaultNestedFilterGroup());
+    expect(rootFilterPredicates(g)).toHaveLength(2);
+    g = patchRootFilterPredicate(g, 1, { left: "qty", operator: ">=", right: "10" });
+    g = addRootFilterPredicate(g);
+    g = patchRootFilterPredicate(g, 2, { left: "name", operator: "LIKE", right: "Wid%" });
+    expect(rootFilterPredicates(g).map((p) => p.left)).toEqual(["sku", "qty", "name"]);
+    expect(clientFilterGroupError(g)).toBeNull();
+    g = removeRootFilterPredicate(g, 1);
+    expect(rootFilterPredicates(g).map((p) => p.left)).toEqual(["sku", "name"]);
+    // Removing the last root predicate is a no-op (group must keep >= 1 child).
+    const single = removeRootFilterPredicate(g, 0);
+    expect(rootFilterPredicates(removeRootFilterPredicate(single, 0))).toHaveLength(1);
+    // Group ops switch without dropping children.
+    expect(setRootFilterOp(g, "OR").op).toBe("OR");
+    expect(rootFilterPredicates(setRootFilterOp(g, "OR"))).toHaveLength(2);
+  });
+
+  it("add/patch/remove nested predicates preserves siblings (SEL-01, #8485)", () => {
+    let g = addNestedFilterPredicate(defaultNestedFilterGroup());
+    expect(nestedFilterGroup(g).children).toHaveLength(3);
+    g = patchNestedFilterPredicate(g, 2, { left: "qty", operator: "<", right: "50" });
+    expect(nestedFilterGroup(g).children?.[2].operator).toBe("<");
+    expect(clientFilterGroupError(g)).toBeNull();
+    g = removeNestedFilterPredicate(g, 0);
+    expect(nestedFilterGroup(g).children?.map((p) => p.right)).toEqual(["99", "50"]);
+    expect(setNestedFilterOp(g, "AND").children?.length).toBe(2);
+    expect(nestedFilterGroup(setNestedFilterOp(g, "AND")).op).toBe("AND");
   });
 
   it("rejects non-numeric NUMBER literal (#8351)", () => {

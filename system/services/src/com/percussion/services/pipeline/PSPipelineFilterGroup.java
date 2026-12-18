@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -36,6 +37,12 @@ import java.util.regex.Pattern;
  * predicate.
  */
 public final class PSPipelineFilterGroup {
+
+  /** Product SQL operator set for filter predicates (SEL-02), shared by save and execute. */
+  public static final Set<String> SUPPORTED_OPERATORS =
+      Set.of(
+          "=", "<>", "!=", "<", "<=", ">", ">=", "LIKE", "NOT LIKE", "IN", "NOT IN", "IS NULL",
+          "IS NOT NULL");
 
   private PSPipelineFilterGroup() {}
 
@@ -124,6 +131,16 @@ public final class PSPipelineFilterGroup {
           "Filter predicate valueType must be STRING, NUMBER, BOOLEAN, or DATE");
     }
     String op = node.getOperator().trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+    // SEL-02 (parent #1690): enforce the product SQL operator set at save time, not only at
+    // execute time in the planner/in-memory evaluator. An unsupported operator previously
+    // persisted cleanly and failed later with no authoring feedback.
+    if (!SUPPORTED_OPERATORS.contains(op)) {
+      throw new PSPipelineIrException(
+          "Filter predicate operator not supported: "
+              + node.getOperator()
+              + " (supported: =, <>, !=, <, <=, >, >=, LIKE, NOT LIKE, IN, NOT IN, IS NULL,"
+              + " IS NOT NULL)");
+    }
     boolean unary = "IS NULL".equals(op) || "IS NOT NULL".equals(op);
     boolean collectionOp =
         WhereClauseIr.OP_IN.equals(op) || WhereClauseIr.OP_NOT_IN.equals(op);

@@ -109,12 +109,23 @@ import type {
 import { PIPELINE_TRANSACTION_MODES } from "../api/developer/types";
 import {
   FILTER_CMS_ITEM_STATUS_REFS,
+  FILTER_OPERATORS,
   FILTER_USER_CONTEXT_KEYS,
   FILTER_VALUE_KINDS,
   FILTER_VALUE_TYPES,
+  addNestedFilterPredicate,
+  addRootFilterPredicate,
   clientFilterGroupError,
   defaultNestedFilterGroup,
-  predicateNode,
+  isFilterUnaryOperator,
+  nestedFilterGroup,
+  patchNestedFilterPredicate,
+  patchRootFilterPredicate,
+  removeNestedFilterPredicate,
+  removeRootFilterPredicate,
+  rootFilterPredicates,
+  setNestedFilterOp,
+  setRootFilterOp,
 } from "./pipelineFilterGroup";
 import { PipelineHooksEditor } from "./PipelineHooksEditor";
 import { CatalogPickSelect } from "./PipelineCatalogPicker";
@@ -217,64 +228,6 @@ function securityErrMsg(err: unknown, fallback: string): string {
   return panelErrMsg(err, fallback);
 }
 
-function rootPredicate(group: PipelineFilterGroup): PipelineFilterGroup {
-  const first = (group.children || [])[0];
-  if (first && (first.type || "").toUpperCase() === "PREDICATE") {
-    return first;
-  }
-  return predicateNode("sku", "=", "SKU-1");
-}
-
-function nestedGroup(group: PipelineFilterGroup): PipelineFilterGroup {
-  const second = (group.children || [])[1];
-  if (second && (second.type || "GROUP").toUpperCase() === "GROUP") {
-    return second;
-  }
-  return {
-    type: "GROUP",
-    op: "OR",
-    children: [predicateNode("qty", "=", "3"), predicateNode("qty", "=", "99")],
-  };
-}
-
-function nestedPredicate(group: PipelineFilterGroup, index: number): PipelineFilterGroup {
-  const child = (nestedGroup(group).children || [])[index];
-  if (child && (child.type || "").toUpperCase() === "PREDICATE") {
-    return child;
-  }
-  return predicateNode("qty", "=", index === 0 ? "3" : "99");
-}
-
-function rebuildFilterGroup(
-  group: PipelineFilterGroup,
-  patch: {
-    rootOp?: string;
-    pred?: Partial<PipelineFilterGroup>;
-    nestedOp?: string;
-    nestedIndex?: number;
-    nestedPred?: Partial<PipelineFilterGroup>;
-  },
-): PipelineFilterGroup {
-  const pred = { ...rootPredicate(group), ...patch.pred };
-  const inner = nestedGroup(group);
-  const innerChildren = [nestedPredicate(group, 0), nestedPredicate(group, 1)];
-  if (patch.nestedIndex != null && patch.nestedPred) {
-    innerChildren[patch.nestedIndex] = { ...innerChildren[patch.nestedIndex], ...patch.nestedPred };
-  }
-  return {
-    type: "GROUP",
-    op: patch.rootOp ?? group.op ?? "AND",
-    children: [
-      pred,
-      {
-        type: "GROUP",
-        op: patch.nestedOp ?? inner.op ?? "OR",
-        children: innerChildren,
-      },
-    ],
-  };
-}
-
 /**
  * Filter-group predicate row with the #8351 Value Selector: right-operand kind
  * (LITERAL/PARAM/COLUMN/USER_CONTEXT/HEADER/COOKIE/CMS_ITEM_STATUS/COLLECTION), typed-literal
@@ -293,7 +246,11 @@ function FilterPredicateRow(props: {
   const operator = node.operator || "=";
   const rightKind = (node.rightKind || "LITERAL").toUpperCase();
   const collectionOp = operator === "IN" || operator === "NOT IN";
-  const showsValueType = rightKind === "LITERAL" || rightKind === "COLLECTION";
+  // SEL-02/SEL-04 (#8485): unary operators take no right operand; every other predicate can
+  // opt into omit-when-null so a missing/null bound value elides the clause at execute.
+  const unaryOperator = isFilterUnaryOperator(operator);
+  const showsValueType =
+    !unaryOperator && (rightKind === "LITERAL" || rightKind === "COLLECTION");
   // Raw collection draft (#8351 agy BLOCK 4): parsing on every keystroke stripped trailing
   // delimiters, so a second value could not be typed. The draft keeps raw text while editing;
   // parsed values are emitted on change and an external change (reload/kind switch) resyncs it.
@@ -375,12 +332,14 @@ function FilterPredicateRow(props: {
         disabled={disabled}
         style={{ ...textInput, maxWidth: "120px" }}
       >
-        <option value="=">=</option>
-        <option value="<>">≠</option>
-        <option value="LIKE">LIKE</option>
-        <option value="IN">IN</option>
-        <option value="NOT IN">NOT IN</option>
+        {FILTER_OPERATORS.map((op) => (
+          <option key={op} value={op}>
+            {op === "<>" ? "≠" : op}
+          </option>
+        ))}
       </select>
+      {!unaryOperator ? (
+        <>
       <select
         data-testid={`${testPrefix}-right-kind`}
         aria-label={`${DEV_MSG.PIPE_FILTER_VALUE_KIND}${ariaLabelSuffix || ""}`}
@@ -467,6 +426,23 @@ function FilterPredicateRow(props: {
             </option>
           ))}
         </select>
+      ) : null}
+          <label
+            htmlFor={`${testPrefix}-omit-when-null`}
+            style={{ display: "flex", alignItems: "center", gap: "6px" }}
+          >
+            <input
+              id={`${testPrefix}-omit-when-null`}
+              type="checkbox"
+              data-testid={`${testPrefix}-omit-when-null`}
+              aria-label={`${DEV_MSG.PIPE_FILTER_OMIT_WHEN_NULL}${ariaLabelSuffix || ""}`}
+              checked={!!node.omitWhenNull}
+              onChange={(e) => onChange({ omitWhenNull: e.target.checked })}
+              disabled={disabled}
+            />
+            {DEV_MSG.PIPE_FILTER_OMIT_WHEN_NULL}
+          </label>
+        </>
       ) : null}
     </div>
   );
@@ -5945,6 +5921,12 @@ export function PipelineDetailPanel({
                   placeholder={DEV_MSG.PIPE_SELECTOR_NATIVE_PLACEHOLDER}
                   spellCheck={false}
                 />
+                <p
+                  data-testid="developer-pipe-selector-native-hint"
+                  style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+                >
+                  {DEV_MSG.PIPE_SELECTOR_NATIVE_TOKENS}
+                </p>
               </div>
               <div style={{ marginBottom: "12px" }}>
                 <label
@@ -6521,7 +6503,7 @@ export function PipelineDetailPanel({
                   data-testid="developer-pipe-filter-root-op"
                   value={filterGroup.op || "AND"}
                   onChange={(e) =>
-                    setFilterGroup((g) => rebuildFilterGroup(g, { rootOp: e.target.value }))
+                    setFilterGroup((g) => setRootFilterOp(g, e.target.value))
                   }
                   disabled={fieldsLocked || filterBusy}
                   style={{ ...textInput, maxWidth: "160px" }}
@@ -6530,17 +6512,48 @@ export function PipelineDetailPanel({
                   <option value="OR">OR</option>
                 </select>
               </div>
+              {rootFilterPredicates(filterGroup).map((pred, i) => (
+                <div key={i} style={{ marginBottom: "12px" }}>
+                  <span style={fieldLabel}>{DEV_MSG.PIPE_FILTER_PRED}</span>
+                  <FilterPredicateRow
+                    testPrefix={`developer-pipe-filter-pred-${i}`}
+                    ariaLabelSuffix={i === 0 ? undefined : ` ${i + 1}`}
+                    node={pred}
+                    disabled={fieldsLocked || filterBusy}
+                    leftOptions={catalogQualifiedColumns}
+                    onChange={(patch) =>
+                      setFilterGroup((g) => patchRootFilterPredicate(g, i, patch))
+                    }
+                  />
+                  <button
+                    type="button"
+                    data-testid={`developer-pipe-filter-pred-${i}-remove`}
+                    aria-label={`${DEV_MSG.PIPE_FILTER_REMOVE_PREDICATE} ${i + 1}`}
+                    disabled={
+                      fieldsLocked ||
+                      filterBusy ||
+                      rootFilterPredicates(filterGroup).length <= 1
+                    }
+                    onClick={() =>
+                      setFilterGroup((g) => removeRootFilterPredicate(g, i))
+                    }
+                    style={secondaryButton}
+                  >
+                    {DEV_MSG.PIPE_FILTER_REMOVE_PREDICATE}
+                  </button>
+                </div>
+              ))}
               <div style={{ marginBottom: "12px" }}>
-                <span style={fieldLabel}>{DEV_MSG.PIPE_FILTER_PRED}</span>
-                <FilterPredicateRow
-                  testPrefix="developer-pipe-filter-pred-0"
-                  node={rootPredicate(filterGroup)}
+                <button
+                  type="button"
+                  data-testid="developer-pipe-filter-add-predicate"
+                  aria-label={DEV_MSG.PIPE_FILTER_ADD_PREDICATE}
                   disabled={fieldsLocked || filterBusy}
-                  leftOptions={catalogQualifiedColumns}
-                  onChange={(patch) =>
-                    setFilterGroup((g) => rebuildFilterGroup(g, { pred: patch }))
-                  }
-                />
+                  onClick={() => setFilterGroup((g) => addRootFilterPredicate(g))}
+                  style={secondaryButton}
+                >
+                  {DEV_MSG.PIPE_FILTER_ADD_PREDICATE}
+                </button>
               </div>
               <div style={{ marginBottom: "12px" }}>
                 <label htmlFor="developer-pipe-filter-nested-op" style={fieldLabel}>
@@ -6549,9 +6562,9 @@ export function PipelineDetailPanel({
                 <select
                   id="developer-pipe-filter-nested-op"
                   data-testid="developer-pipe-filter-nested-op"
-                  value={nestedGroup(filterGroup).op || "OR"}
+                  value={nestedFilterGroup(filterGroup).op || "OR"}
                   onChange={(e) =>
-                    setFilterGroup((g) => rebuildFilterGroup(g, { nestedOp: e.target.value }))
+                    setFilterGroup((g) => setNestedFilterOp(g, e.target.value))
                   }
                   disabled={fieldsLocked || filterBusy}
                   style={{ ...textInput, maxWidth: "160px" }}
@@ -6560,22 +6573,48 @@ export function PipelineDetailPanel({
                   <option value="OR">OR</option>
                 </select>
               </div>
-              {[0, 1].map((i) => (
+              {(nestedFilterGroup(filterGroup).children || []).map((pred, i) => (
                 <div key={i} style={{ marginBottom: "12px" }}>
                   <FilterPredicateRow
                     testPrefix={`developer-pipe-filter-nested-${i}`}
                     ariaLabelSuffix={` ${i + 1}`}
-                    node={nestedPredicate(filterGroup, i)}
+                    node={pred}
                     disabled={fieldsLocked || filterBusy}
                     leftOptions={catalogQualifiedColumns}
                     onChange={(patch) =>
-                      setFilterGroup((g) =>
-                        rebuildFilterGroup(g, { nestedIndex: i, nestedPred: patch }),
-                      )
+                      setFilterGroup((g) => patchNestedFilterPredicate(g, i, patch))
                     }
                   />
+                  <button
+                    type="button"
+                    data-testid={`developer-pipe-filter-nested-${i}-remove`}
+                    aria-label={`${DEV_MSG.PIPE_FILTER_REMOVE_NESTED_PREDICATE} ${i + 1}`}
+                    disabled={
+                      fieldsLocked ||
+                      filterBusy ||
+                      (nestedFilterGroup(filterGroup).children || []).length <= 1
+                    }
+                    onClick={() =>
+                      setFilterGroup((g) => removeNestedFilterPredicate(g, i))
+                    }
+                    style={secondaryButton}
+                  >
+                    {DEV_MSG.PIPE_FILTER_REMOVE_NESTED_PREDICATE}
+                  </button>
                 </div>
               ))}
+              <div style={{ marginBottom: "12px" }}>
+                <button
+                  type="button"
+                  data-testid="developer-pipe-filter-add-nested-predicate"
+                  aria-label={DEV_MSG.PIPE_FILTER_ADD_NESTED_PREDICATE}
+                  disabled={fieldsLocked || filterBusy}
+                  onClick={() => setFilterGroup((g) => addNestedFilterPredicate(g))}
+                  style={secondaryButton}
+                >
+                  {DEV_MSG.PIPE_FILTER_ADD_NESTED_PREDICATE}
+                </button>
+              </div>
               <button
                 type="button"
                 data-testid="developer-pipe-filter-save"

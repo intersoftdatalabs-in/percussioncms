@@ -343,6 +343,35 @@ class PSPipelineFilterGroupTest {
     assertEquals("SKU-1", localOut.get(0).get("sku"));
   }
 
+  @Test
+  void validate_rejectsUnsupportedOperatorsAtSaveTime_SEL02() {
+    // SEL-02 (#8485): the product SQL operator set is enforced by validate() itself, so an
+    // authoring save fails closed instead of persisting a predicate that only fails at execute.
+    for (String bad : List.of("REGEXP", "===", "CONTAINS", "IS", "~", "NOTLIKE")) {
+      FilterGroupIr root = group(FilterGroupIr.OP_AND, predicate("sku", bad, "SKU-1"));
+      PSPipelineIrException ex =
+          assertThrows(
+              PSPipelineIrException.class, () -> PSPipelineFilterGroup.validate(root), bad);
+      assertTrue(ex.getMessage().contains("not supported"), ex.getMessage());
+    }
+  }
+
+  @Test
+  void validate_acceptsFullProductOperatorSet_SEL02() throws Exception {
+    for (String op :
+        List.of("=", "<>", "!=", "<", "<=", ">", ">=", "LIKE", "NOT LIKE")) {
+      PSPipelineFilterGroup.validate(group(FilterGroupIr.OP_AND, predicate("qty", op, "3")));
+    }
+    // Unary operators need no right operand (SEL-02/SEL-04).
+    PSPipelineFilterGroup.validate(
+        group(FilterGroupIr.OP_AND, predicate("sku", "IS NULL", null)));
+    PSPipelineFilterGroup.validate(
+        group(FilterGroupIr.OP_AND, predicate("sku", "IS NOT NULL", null)));
+    // Case/whitespace variants normalize to the same product set.
+    PSPipelineFilterGroup.validate(
+        group(FilterGroupIr.OP_AND, predicate("sku", " not  like ", "SKU%")));
+  }
+
   private static List<Map<String, Object>> fixtureRows() {
     return List.of(
         Map.of("sku", "SKU-1", "name", "Loopback Widget", "qty", 3),

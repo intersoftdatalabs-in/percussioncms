@@ -70,7 +70,10 @@ import java.util.regex.Pattern;
 public final class PSPipelineSqlPlanner {
 
   private static final Pattern SAFE_IDENT = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
-  private static final Pattern NAMED_PARAM = Pattern.compile(":([A-Za-z_][A-Za-z0-9_]*)");
+  // SEL-06: named tokens only. The lookbehind keeps the second colon of a ::cast from being
+  // mistaken for a :param token (":int" part of "::int") at plan time.
+  private static final Pattern NAMED_PARAM =
+      Pattern.compile("(?<![A-Za-z0-9_:]):([A-Za-z_][A-Za-z0-9_]*)");
 
   /** Sentinel distinguishing "not resolved" from a resolved {@code null} key value. */
   private static final Object NOT_RESOLVED = new Object();
@@ -1493,6 +1496,21 @@ public final class PSPipelineSqlPlanner {
     if (containsUnsafeNativeKeyword(upperOutsideLiterals)) {
       throw new PSPipelineIrException("Native SQL escape hatch rejected unsafe keyword in statement");
     }
+    // SEL-06 token guard (parent #1690): values enter only as named :param binds converted to
+    // JDBC parameters at plan time. Classic PSXPARAM tokens, ${...} interpolation, and positional
+    // ? placeholders would bypass that binding path (or stay unbound), so reject them at save.
+    if (upperOutsideLiterals.contains("PSXPARAM")) {
+      throw new PSPipelineIrException(
+          "Native SQL escape hatch rejects PSXPARAM tokens; use named :param tokens");
+    }
+    if (upperOutsideLiterals.contains("${")) {
+      throw new PSPipelineIrException(
+          "Native SQL escape hatch rejects ${} interpolation; use named :param tokens");
+    }
+    if (upperOutsideLiterals.indexOf('?') >= 0) {
+      throw new PSPipelineIrException(
+          "Native SQL escape hatch rejects positional ? placeholders; use named :param tokens");
+    }
     return trimmed;
   }
 
@@ -1511,10 +1529,38 @@ public final class PSPipelineSqlPlanner {
     String trimmed = validateNativeSelectStatement(nativeSql);
 
     List<Object> binds = new ArrayList<>();
-    Matcher m = NAMED_PARAM.matcher(trimmed);
-    StringBuffer jdbc = new StringBuffer();
     Map<String, Object> params =
         request.getParams() != null ? request.getParams() : Map.of();
+    // SEL-06: bind :param tokens only outside single-quoted literals. A colon token inside a
+    // literal (e.g. title = ':sku') is text, not a placeholder, and must not consume a bind.
+    boolean[] inLiteral = sqlLiteralMask(trimmed);
+    StringBuilder jdbc = new StringBuilder(trimmed.length());
+    int i = 0;
+    while (i < trimmed.length()) {
+      if (inLiteral[i]) {
+        jdbc.append(trimmed.charAt(i));
+        i++;
+        continue;
+      }
+      int segmentEnd = i;
+      while (segmentEnd < trimmed.length() && !inLiteral[segmentEnd]) {
+        segmentEnd++;
+      }
+      jdbc.append(
+          replaceNamedParams(trimmed.substring(i, segmentEnd), params, binds));
+      i = segmentEnd;
+    }
+
+    return new PSPipelineSqlPlan(
+        PSPipelineSqlPlan.Kind.QUERY, jdbc.toString(), binds, "nativeSelect");
+  }
+
+  /** Replace named tokens in one outside-literal segment, appending binds in textual order. */
+  private static String replaceNamedParams(
+      String segment, Map<String, Object> params, List<Object> binds)
+      throws PSPipelineIrException {
+    Matcher m = NAMED_PARAM.matcher(segment);
+    StringBuffer jdbc = new StringBuffer();
     while (m.find()) {
       String name = m.group(1);
       Object value = findParamIgnoreCase(params, name);
@@ -1528,9 +1574,31 @@ public final class PSPipelineSqlPlanner {
       m.appendReplacement(jdbc, "?");
     }
     m.appendTail(jdbc);
+    return jdbc.toString();
+  }
 
-    return new PSPipelineSqlPlan(
-        PSPipelineSqlPlan.Kind.QUERY, jdbc.toString(), binds, "nativeSelect");
+  /**
+   * Per-character mask of single-quoted SQL literals (including the quote characters and {@code
+   * ''} escapes), mirroring {@link #stripSqlStringLiterals} semantics.
+   */
+  private static boolean[] sqlLiteralMask(String sql) {
+    boolean[] mask = new boolean[sql.length()];
+    boolean inString = false;
+    for (int i = 0; i < sql.length(); i++) {
+      char c = sql.charAt(i);
+      if (c == '\'') {
+        mask[i] = true;
+        if (isEscapedApostrophe(sql, i, inString)) {
+          mask[i + 1] = true;
+          i++;
+          continue;
+        }
+        inString = !inString;
+        continue;
+      }
+      mask[i] = inString;
+    }
+    return mask;
   }
 
   private static PSPipelineSqlPlan planGeneratedSelect(
