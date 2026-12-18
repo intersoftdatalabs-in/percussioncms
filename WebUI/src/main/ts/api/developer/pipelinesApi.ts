@@ -46,6 +46,7 @@ import type {
   PipelineRequestTrace,
   PipelineResourceFromTableRequest,
   PipelineResourceRequest,
+  PipelineSchemaCatalogEntry,
   PipelineIrResource,
   PipelineSecuritySettings,
   PipelineSelector,
@@ -740,6 +741,38 @@ export async function putPageTank(
     wrapPipelinePageDataTankForWire(body),
   );
   return unwrapPipelinePageDataTank(payload);
+}
+
+/**
+ * Unwrap a schema catalog list payload: bare array, or wrapped under the entry root /
+ * `entries` keys (CXF root-name variance, same tolerance as other list parsers).
+ */
+export function unwrapPipelineSchemaCatalog(payload: unknown): PipelineSchemaCatalogEntry[] {
+  if (payload == null) return [];
+  if (Array.isArray(payload)) return payload as PipelineSchemaCatalogEntry[];
+  if (typeof payload === "object") {
+    const obj = payload as Record<string, unknown>;
+    for (const key of ["PipelineSchemaCatalogEntry", "entries", "schemas"] as const) {
+      const raw = obj[key];
+      if (Array.isArray(raw)) return raw as PipelineSchemaCatalogEntry[];
+      if (raw != null && typeof raw === "object") return [raw as PipelineSchemaCatalogEntry];
+    }
+    return [];
+  }
+  throw new Error("Unexpected schema catalog payload type");
+}
+
+/**
+ * GET /services/pipelines/{app}/schemas — Admin server schema catalog (PDT-05): DTD/XSD/JSON/XML
+ * schema definitions from the application file tree and the server DTD directory, each with its
+ * ready-to-save schemaSource file URL. Unknown application is HTTP 404.
+ */
+export async function listPipelineSchemas(
+  app: string,
+): Promise<PipelineSchemaCatalogEntry[]> {
+  const appKey = encodeURIComponent(app);
+  const payload = await get<unknown>(`${PATHS.PIPELINES}/${appKey}/schemas`);
+  return unwrapPipelineSchemaCatalog(payload);
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineMapper}. */

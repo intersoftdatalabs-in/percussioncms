@@ -6748,7 +6748,7 @@ export function PipelineDetailPanel({
                   </button>
                 </div>
               ))}
-              <div style={{ marginBottom: "12px" }}>
+              <div style={{ marginBottom: "12px", display: "flex", flexWrap: "wrap", gap: "8px" }}>
                 <button
                   type="button"
                   data-testid="developer-pipe-mapper-add"
@@ -6758,6 +6758,18 @@ export function PipelineDetailPanel({
                   style={mapperBusy ? disabledSecondary : secondaryButton}
                 >
                   {DEV_MSG.PIPE_MAPPER_ADD_ROW}
+                </button>
+                <button
+                  type="button"
+                  data-testid="developer-pipe-mapper-clear"
+                  aria-label={DEV_MSG.PIPE_MAPPER_CLEAR}
+                  disabled={fieldsLocked || mapperBusy || mapperRows.length === 0}
+                  onClick={() => setMapperRows([])}
+                  style={
+                    mapperBusy || mapperRows.length === 0 ? disabledSecondary : secondaryButton
+                  }
+                >
+                  {DEV_MSG.PIPE_MAPPER_CLEAR}
                 </button>
               </div>
               <div style={{ marginBottom: "12px" }}>

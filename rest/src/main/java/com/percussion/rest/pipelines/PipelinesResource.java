@@ -1077,7 +1077,8 @@ public class PipelinesResource {
   @Operation(
       summary = "Persist Page Data Tank schema source and action-type field on a resource",
       description =
-          "Admin only. Saves the page tank schemaSource (absolute http(s)/file URL),"
+          "Admin only. Saves the page tank schemaSource (absolute http(s)/file URL; a file URL"
+              + " must name a schema in the server schema catalog, see GET /{app}/schemas),"
               + " actionTypeXmlField (max 255 chars), and the opt-in JSON Schema contract"
               + " (jsonSchema inline text validated at save, or store-relative jsonSchemaRef,"
               + " gated by jsonSchemaEnabled) on native IR. Null fields preserve stored"
@@ -1108,6 +1109,46 @@ public class PipelinesResource {
   }
 
   /**
+   * List the server schema catalog for one application (PDT-05): DTD/XSD/JSON/XML schema files
+   * from the application file tree and the server DTD directory, each with the ready-to-save
+   * {@code file} URL for the Page Data Tank {@code schemaSource}.
+   */
+  @GET
+  @Path("/{app}/schemas")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List available schema definitions for an application",
+      description =
+          "Admin only. Catalogs schema files (DTD/XSD/JSON/XML) inside the application's file"
+              + " tree and server-wide schema definitions under the server DTD directory. Each"
+              + " entry carries the ready-to-save schemaSource file URL to associate or replace"
+              + " on a resource Page Data Tank (PUT .../pageTank). Unknown applications are 404.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array =
+                        @ArraySchema(
+                            schema = @Schema(implementation = PipelineSchemaCatalogEntry.class)))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public List<PipelineSchemaCatalogEntry> listSchemas(@PathParam("app") String app) {
+    try {
+      List<PipelineSchemaCatalogEntry> out =
+          requireAdaptor().listSchemaCatalog(uriInfo.getBaseUri(), app);
+      return out != null ? out : List.of();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Persist native IR mapper mappings (ordered document to backend rows) on a resource. An
    * empty list clears the stage (explicit clear). Does not rewrite classic XML Applications.
    * Persisted rows feed HTTP execute projection.
@@ -1122,6 +1163,9 @@ public class PipelinesResource {
           "Admin only. Saves the ordered document-to-backend mapping rows on native IR."
               + " Empty list clears the stage. Each row needs documentField + backend;"
               + " backendKind is COLUMN, EXTENSION, or OTHER (blank normalizes to OTHER)."
+              + " Rows are validated fail-closed against the resource's current backend tank and"
+              + " enabled JSON Schema contract (MAP-08): duplicates, unknown document fields,"
+              + " unknown tank qualifiers/columns are 400 with the offending row named."
               + " Classic XML Applications stay read-only.",
       responses = {
         @ApiResponse(

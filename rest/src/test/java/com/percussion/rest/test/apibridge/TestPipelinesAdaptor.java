@@ -34,6 +34,7 @@ import com.percussion.rest.pipelines.PipelineSelector;
 import com.percussion.rest.pipelines.PipelineSqlBackendTank;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResultPage;
+import com.percussion.rest.pipelines.PipelineSchemaCatalogEntry;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
 import com.percussion.rest.pipelines.PipelineHook;
 import com.percussion.rest.pipelines.PipelineHooks;
@@ -230,6 +231,11 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
   public PipelinePageDataTank putPageTank(
       URI baseUri, String appName, String resourceName, PipelinePageDataTank tank) {
     return tank != null ? tank : new PipelinePageDataTank();
+  }
+
+  @Override
+  public List<PipelineSchemaCatalogEntry> listSchemaCatalog(URI baseUri, String appName) {
+    return List.of();
   }
 
   @Override

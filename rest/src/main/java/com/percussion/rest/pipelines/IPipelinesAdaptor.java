@@ -197,14 +197,25 @@ public interface IPipelinesAdaptor {
   /**
    * Admin: persist Page Data Tank authoring on a native pipeline resource (parent #1690,
    * PDT-01..PDT-04). {@code schemaSource} must be an absolute http(s)/file URL and {@code
-   * actionTypeXmlField} at most 255 characters (classic {@code PSPageDataTank} parity). A {@code
-   * null} field preserves the stored value and a blank value clears it. Classic XML Applications
-   * are not mutated.
+   * actionTypeXmlField} at most 255 characters (classic {@code PSPageDataTank} parity); a {@code
+   * file} URL must additionally name a schema in the server schema catalog (PDT-05, see {@link
+   * #listSchemaCatalog}). A {@code null} field preserves the stored value and a blank value clears
+   * it. Classic XML Applications are not mutated.
    *
    * @return saved tank (schema source + action-type field), never {@code null}
    */
   PipelinePageDataTank putPageTank(
       URI baseUri, String appName, String resourceName, PipelinePageDataTank tank);
+
+  /**
+   * Admin: list the server schema catalog for one application (parent #1690, PDT-05): schema files
+   * (DTD/XSD/JSON/XML) inside the application's file tree plus server-wide schema definitions,
+   * each with its ready-to-save {@code file} URL for the Page Data Tank {@code schemaSource}. The
+   * application is resolved against the design catalog, so unknown names fail closed with 404.
+   *
+   * @return catalog entries sorted by path, never {@code null}
+   */
+  List<PipelineSchemaCatalogEntry> listSchemaCatalog(URI baseUri, String appName);
 
   /**
    * Admin: persist native IR binary resource (content type + portable-safe local fixture path).
@@ -218,8 +229,12 @@ public interface IPipelinesAdaptor {
 
   /**
    * Admin: persist the native IR mapper stage (ordered document to backend mappings) on one
-   * resource (MAP-01 / MAP-02 / MAP-09). An empty mappings list clears the stage. Classic XML
-   * Applications are not mutated. Persisted rows feed HTTP execute projection.
+   * resource (MAP-01 / MAP-02 / MAP-09). An empty mappings list clears the stage. Rows are
+   * validated fail-closed against the resource's current backend tank and enabled JSON Schema
+   * contract (MAP-08): duplicate document fields, document fields absent from the schema, tank
+   * qualifiers that do not resolve, and (for datasource-bound tanks) columns missing from live
+   * metadata are 400 naming the offending row. Classic XML Applications are not mutated.
+   * Persisted rows feed HTTP execute projection.
    *
    * @return saved mapper stage (normalized rows + effective empty-document flag), never {@code
    *     null}

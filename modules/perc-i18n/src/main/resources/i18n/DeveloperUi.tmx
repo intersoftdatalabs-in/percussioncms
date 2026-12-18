@@ -5000,6 +5000,16 @@
       <tuv xml:lang="en-us"><seg>Pick column</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Pick schema file">
       <tuv xml:lang="en-us"><seg>Pick schema file</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Add mapping row">
+      <tuv xml:lang="en-us"><seg>Add mapping row</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Clear all mappings">
+      <tuv xml:lang="en-us"><seg>Clear all mappings</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Remove mapping row">
+      <tuv xml:lang="en-us"><seg>Remove mapping row</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Move row up">
+      <tuv xml:lang="en-us"><seg>Move row up</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Move row down">
+      <tuv xml:lang="en-us"><seg>Move row down</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Pick backend column">
       <tuv xml:lang="en-us"><seg>Pick backend column</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Document fields for Guess (comma-separated)">

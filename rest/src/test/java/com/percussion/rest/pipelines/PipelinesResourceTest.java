@@ -529,6 +529,33 @@ public class PipelinesResourceTest {
   }
 
   @Test
+  public void listSchemasDelegatesToAdaptor() {
+    com.percussion.rest.pipelines.PipelineSchemaCatalogEntry entry =
+        new com.percussion.rest.pipelines.PipelineSchemaCatalogEntry();
+    entry.setPath("schemas/orders.json");
+    entry.setKind("JSON");
+    entry.setOrigin("APP");
+    entry.setSchemaSource("file:///schemas/orders.json");
+    when(adaptor.listSchemaCatalog(any(), eq("lookupApp"))).thenReturn(List.of(entry));
+
+    List<com.percussion.rest.pipelines.PipelineSchemaCatalogEntry> out =
+        resource.listSchemas("lookupApp");
+    assertEquals(1, out.size());
+    assertEquals("file:///schemas/orders.json", out.get(0).getSchemaSource());
+    verify(adaptor).listSchemaCatalog(any(), eq("lookupApp"));
+  }
+
+  @Test
+  public void listSchemasPropagates404ForUnknownApp() {
+    when(adaptor.listSchemaCatalog(any(), eq("no_such_app")))
+        .thenThrow(new WebApplicationException("Application not found", 404));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.listSchemas("no_such_app"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void deleteDatasourceBackendDelegatesToAdaptor() {
     PipelineDatasourceBackend removed = new PipelineDatasourceBackend();
     removed.setAdapterType("JDBC");

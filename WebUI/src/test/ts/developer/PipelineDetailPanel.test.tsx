@@ -67,6 +67,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   testInvokeResource: vi.fn(),
   getApplicationValidation: vi.fn(),
   getPipelineIr: vi.fn(),
+  listPipelineSchemas: vi.fn().mockResolvedValue([]),
   getPipelineOpenApi: vi.fn(),
   publishPipelineOpenApi: vi.fn(),
   openApiDownloadFilename: (app: string, format = "yaml") =>
@@ -117,6 +118,7 @@ const getApplicationValidation = pipelinesApi.getApplicationValidation as Return
   typeof vi.fn
 >;
 const getPipelineIr = pipelinesApi.getPipelineIr as ReturnType<typeof vi.fn>;
+const listPipelineSchemas = pipelinesApi.listPipelineSchemas as ReturnType<typeof vi.fn>;
 const getPipelineOpenApi = pipelinesApi.getPipelineOpenApi as ReturnType<typeof vi.fn>;
 const publishPipelineOpenApi = pipelinesApi.publishPipelineOpenApi as ReturnType<
   typeof vi.fn
@@ -270,6 +272,8 @@ describe("PipelineDetailPanel", () => {
     listDatabaseExplorerColumns.mockResolvedValue([]);
     listApplicationFiles.mockReset();
     listApplicationFiles.mockResolvedValue([]);
+    listPipelineSchemas.mockReset();
+    listPipelineSchemas.mockResolvedValue([]);
     putUpdater.mockReset();
     putTransactionMode.mockReset();
     putBinaryResource.mockReset();
@@ -2351,6 +2355,49 @@ describe("PipelineDetailPanel", () => {
           { documentField: "itemName", backend: "name", backendKind: "OTHER" },
           { documentField: "itemSku", backend: "sku", backendKind: "COLUMN" },
         ],
+        allowEmptyDocReturn: true,
+      });
+    });
+  });
+
+  it("Admin clears all mapper rows and empty save clears the stage", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "contenteditor",
+          kind: "query",
+          stages: {
+            mapper: {
+              present: true,
+              allowEmptyDocReturn: true,
+              mappings: [
+                { documentField: "itemSku", backend: "sku", backendKind: "COLUMN" },
+                { documentField: "itemName", backend: "name", backendKind: "OTHER" },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-pipe-mapper-doc-0") as HTMLInputElement).value,
+      ).toBe("itemSku");
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    const clear = screen.getByTestId("developer-pipe-mapper-clear") as HTMLButtonElement;
+    expect(clear.disabled).toBe(false);
+    fireEvent.click(clear);
+    expect(screen.queryByTestId("developer-pipe-mapper-doc-0")).toBeNull();
+    expect(clear.disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("developer-pipe-mapper-save"));
+    await waitFor(() => {
+      expect(putMapper).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        mappings: [],
         allowEmptyDocReturn: true,
       });
     });

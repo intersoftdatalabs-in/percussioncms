@@ -59,6 +59,7 @@ import com.percussion.rest.pipelines.PipelinePageDataTank;
 import com.percussion.rest.pipelines.PipelineResourceFromTableRequest;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
+import com.percussion.rest.pipelines.PipelineSchemaCatalogEntry;
 import com.percussion.rest.pipelines.PipelineSelector;
 import com.percussion.rest.pipelines.PipelineSqlBackendJoin;
 import com.percussion.rest.pipelines.PipelineSqlBackendTable;
@@ -238,6 +239,13 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
 
   /** App-file JSON Schema reference cap (#8405). */
   static final int MAX_PAGE_TANK_JSON_SCHEMA_REF_LEN = 255;
+
+  /** Schema catalog entry cap (PDT-05): bounds the app/server file walk on large installs. */
+  static final int MAX_SCHEMA_CATALOG_ENTRIES = 500;
+
+  /** File extensions cataloged as available schema definitions (PDT-05). */
+  private static final java.util.Set<String> SCHEMA_CATALOG_EXTENSIONS =
+      java.util.Set.of(".dtd", ".xsd", ".json", ".xml");
 
   static final String ADMIN_REQUIRED =
       "Admin role required to start, stop, enable, disable, validate, import or export applications, persist HTTP backend tanks, persist selector or Page Data Tank authoring, persist filter groups, persist binary resources, persist result pages, or manage request tracing";
@@ -2139,9 +2147,16 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new IllegalStateException("No current request for pipeline page tank persist");
     }
     PSSecurityToken tok = req.getSecurityToken();
-    String name = resolveApplicationName(app, summaryLoader.apply(tok));
+    PSApplicationSummary[] summaries = summaryLoader.apply(tok);
+    String name = resolveApplicationName(app, summaries);
     if (name == null) {
       throw new WebApplicationException("Application not found", 404);
+    }
+    // PDT-05: a file schema source must name a cataloged schema (app schema file under the app
+    // root, or a server DTD definition). http(s) sources stay shape-validated only, matching
+    // classic PSPageDataTank loading of externally hosted DTDs.
+    if (schemaSource != null && !clearSchema) {
+      requireCatalogSchemaFileIfFileUrl(schemaSource, summaries, name);
     }
     try {
       IPSPipelineIrService ir = irSupplier.get();
@@ -2168,6 +2183,341 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
       throw new WebApplicationException(msg, 400);
     }
+  }
+
+  /**
+   * Admin: list the server schema catalog for one application (parent #1690, PDT-05): schema
+   * files (DTD/XSD/JSON/XML) inside the application's file tree plus server-wide schema
+   * definitions under the server {@code DTD} directory. Each entry carries its ready-to-save
+   * {@code file} URL for the Page Data Tank {@code schemaSource}.
+   */
+  @Override
+  public List<PipelineSchemaCatalogEntry> listSchemaCatalog(URI baseUri, String appName) {
+    requireAdmin();
+    String app = requireValidApplicationName(appName);
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline schema catalog");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    PSApplicationSummary[] summaries = summaryLoader.apply(tok);
+    String name = resolveApplicationName(app, summaries);
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    Map<String, PipelineSchemaCatalogEntry> bySource = new LinkedHashMap<>();
+    String appRoot = appRootOf(summaries, name);
+    if (appRoot != null) {
+      try {
+        java.io.File appDir = ApplicationFileAdaptor.resolveAppRootDir(appRoot);
+        if (appDir != null) {
+          collectSchemaCatalogEntries(appDir.toPath(), "", PipelineSchemaCatalogEntry.ORIGIN_APP, bySource);
+        }
+      } catch (RuntimeException e) {
+        log.warn("Schema catalog app walk unavailable for {}: {}", name, e.toString());
+      }
+    }
+    java.io.File rxDir = PSServer.getRxDir();
+    if (rxDir != null) {
+      Path serverDtdDir = rxDir.toPath().resolve("DTD");
+      if (Files.isDirectory(serverDtdDir)) {
+        collectSchemaCatalogEntries(
+            serverDtdDir, "DTD/", PipelineSchemaCatalogEntry.ORIGIN_SERVER, bySource);
+      }
+    }
+    List<PipelineSchemaCatalogEntry> out = new ArrayList<>(bySource.values());
+    out.sort(
+        Comparator.comparing(
+            PipelineSchemaCatalogEntry::getPath, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
+    return out;
+  }
+
+  /** Catalog app-root directory name for a trusted application name, or {@code null}. */
+  private static String appRootOf(PSApplicationSummary[] summaries, String trustedName) {
+    if (summaries == null || trustedName == null) {
+      return null;
+    }
+    for (PSApplicationSummary sum : summaries) {
+      if (sum != null && trustedName.equals(sum.getName())) {
+        return sum.getAppRoot();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Walk one catalog root (bounded) collecting schema files. Fail-soft: an unreadable root yields
+   * the entries collected so far instead of failing the whole catalog.
+   */
+  private static void collectSchemaCatalogEntries(
+      Path root,
+      String pathPrefix,
+      String origin,
+      Map<String, PipelineSchemaCatalogEntry> bySource) {
+    if (root == null || !Files.isDirectory(root) || bySource.size() >= MAX_SCHEMA_CATALOG_ENTRIES) {
+      return;
+    }
+    Path realRoot;
+    try {
+      realRoot = root.toRealPath();
+    } catch (Exception e) {
+      log.warn("Schema catalog root unavailable for {}: {}", root, e.toString());
+      return;
+    }
+    try (var walk = Files.walk(root, 8)) {
+      Iterator<Path> it = walk.iterator();
+      while (it.hasNext()) {
+        Path p = it.next();
+        if (bySource.size() >= MAX_SCHEMA_CATALOG_ENTRIES) {
+          break;
+        }
+        if (p == null || !Files.isRegularFile(p) || !isContainedInRoot(p, realRoot)) {
+          continue;
+        }
+        String fileName = p.getFileName() != null ? p.getFileName().toString() : "";
+        String kind = schemaKindOf(fileName);
+        if (kind == null) {
+          continue;
+        }
+        String logicalPath = pathPrefix + logicalRelativePath(root, p);
+        String source = schemaSourceUrlForCatalogPath(logicalPath);
+        PipelineSchemaCatalogEntry entry = new PipelineSchemaCatalogEntry();
+        entry.setPath(logicalPath);
+        entry.setName(fileName);
+        entry.setKind(kind);
+        entry.setOrigin(origin);
+        entry.setSchemaSource(source);
+        bySource.putIfAbsent(source, entry);
+      }
+    } catch (Exception e) {
+      log.warn("Schema catalog walk failed for {}: {}", root, e.toString());
+    }
+  }
+
+  /**
+   * Real-path containment for catalog walks: symlinked entries whose target escapes the walk
+   * root are omitted, keeping the catalog consistent with the PUT-side catalog gate (which
+   * rejects escaping links with 400).
+   */
+  private static boolean isContainedInRoot(Path p, Path realRoot) {
+    try {
+      return p.toRealPath().startsWith(realRoot);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /** Slash-separated logical relative path (portable on every platform). */
+  private static String logicalRelativePath(Path root, Path p) {
+    Path rel = root.relativize(p);
+    StringBuilder sb = new StringBuilder();
+    for (Path segment : rel) {
+      if (sb.length() > 0) {
+        sb.append('/');
+      }
+      sb.append(segment);
+    }
+    return sb.toString();
+  }
+
+  /** Ready-to-save {@code file} URL for a catalog path: per-segment percent-encoded URL form. */
+  static String schemaSourceUrlForCatalogPath(String logicalPath) {
+    if (logicalPath == null || logicalPath.isBlank()) {
+      return "";
+    }
+    String clean = logicalPath.trim().replace('\\', '/');
+    StringBuilder sb = new StringBuilder("file:///");
+    boolean first = true;
+    for (String segment : clean.split("/")) {
+      if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+        continue;
+      }
+      if (!first) {
+        sb.append('/');
+      }
+      sb.append(encodeCatalogSegment(segment));
+      first = false;
+    }
+    return sb.toString();
+  }
+
+  /** Percent-encode one URL path segment (RFC 3986 unreserved characters pass through). */
+  private static String encodeCatalogSegment(String segment) {
+    StringBuilder sb = new StringBuilder();
+    for (byte b : segment.getBytes(StandardCharsets.UTF_8)) {
+      int c = b & 0xFF;
+      boolean unreserved =
+          (c >= 'A' && c <= 'Z')
+              || (c >= 'a' && c <= 'z')
+              || (c >= '0' && c <= '9')
+              || c == '-'
+              || c == '.'
+              || c == '_'
+              || c == '~';
+      if (unreserved) {
+        sb.append((char) c);
+      } else {
+        sb.append('%');
+        sb.append(Character.toUpperCase(Character.forDigit((c >> 4) & 0xF, 16)));
+        sb.append(Character.toUpperCase(Character.forDigit(c & 0xF, 16)));
+      }
+    }
+    return sb.toString();
+  }
+
+  /** Schema kind token for a file name by extension, or {@code null} when not a schema file. */
+  private static String schemaKindOf(String fileName) {
+    if (fileName == null) {
+      return null;
+    }
+    String lower = fileName.toLowerCase(Locale.ROOT);
+    int dot = lower.lastIndexOf('.');
+    if (dot < 0) {
+      return null;
+    }
+    String ext = lower.substring(dot);
+    if (!SCHEMA_CATALOG_EXTENSIONS.contains(ext)) {
+      return null;
+    }
+    return switch (ext) {
+      case ".dtd" -> PipelineSchemaCatalogEntry.KIND_DTD;
+      case ".xsd" -> PipelineSchemaCatalogEntry.KIND_XSD;
+      case ".json" -> PipelineSchemaCatalogEntry.KIND_JSON;
+      default -> PipelineSchemaCatalogEntry.KIND_XML;
+    };
+  }
+
+  /**
+   * PDT-05 association validation: a {@code file} schema source must resolve to a cataloged
+   * schema — a schema file (DTD/XSD/JSON/XML) inside the application file tree under the app
+   * root, or a server {@code DTD} definition under the server {@code DTD} directory (real-path
+   * contained). http(s) sources are unaffected (shape-validated only). Resolution is by portable
+   * {@link Path} segment joins under guarded roots, never by string prefixing an OS separator.
+   */
+  private static void requireCatalogSchemaFileIfFileUrl(
+      String source, PSApplicationSummary[] summaries, String trustedName) {
+    URI uri = parseFileUri(source);
+    if (uri == null) {
+      return; // Shape validation already handled non-file and malformed sources.
+    }
+    List<String> segments = catalogPathSegments(uri.getPath());
+    if (segments == null || schemaKindOf(segments.get(segments.size() - 1)) == null) {
+      throw catalogSchemaRejection(trustedName);
+    }
+    // (a) Application-relative: file:///schemas/orders.json under the app root.
+    if (isAppCatalogFile(summaries, trustedName, segments)) {
+      return;
+    }
+    // (b) Server-root relative or absolute-under-server-root file.
+    java.io.File rxDir = PSServer.getRxDir();
+    if (rxDir != null && isRxCatalogFile(rxDir.toPath().normalize(), segments)) {
+      return;
+    }
+    throw catalogSchemaRejection(trustedName);
+  }
+
+  /** Parse {@code source} as a file URI, or {@code null}/pathless when not applicable. */
+  private static URI parseFileUri(String source) {
+    URI uri;
+    try {
+      uri = new URI(source);
+    } catch (URISyntaxException e) {
+      return null; // Shape validation already rejected malformed sources fail-closed.
+    }
+    String scheme = uri.getScheme() != null ? uri.getScheme() : "";
+    if (!"file".equalsIgnoreCase(scheme)) {
+      return null;
+    }
+    String path = uri.getPath();
+    return path == null || path.isBlank() ? null : uri;
+  }
+
+  /**
+   * Split a file URI path into portable segments, or {@code null} when empty or traversing. Any
+   * leading drive segment ({@code C:}) is kept so absolute Windows forms stay recognizable.
+   */
+  private static List<String> catalogPathSegments(String uriPath) {
+    List<String> segments = new ArrayList<>();
+    for (String segment : uriPath.replace('\\', '/').split("/")) {
+      if (segment.isEmpty() || ".".equals(segment)) {
+        continue;
+      }
+      if ("..".equals(segment)) {
+        return null;
+      }
+      segments.add(segment);
+    }
+    return segments.isEmpty() ? null : segments;
+  }
+
+  /** True when the segments name a regular file under the trusted application's app root. */
+  private static boolean isAppCatalogFile(
+      PSApplicationSummary[] summaries, String trustedName, List<String> segments) {
+    String appRoot = appRootOf(summaries, trustedName);
+    if (appRoot == null) {
+      return false;
+    }
+    try {
+      java.io.File appFile =
+          ApplicationFileAdaptor.resolveUnderAppRoot(
+              appRoot, new java.io.File(String.join("/", segments)));
+      java.io.File appDir = ApplicationFileAdaptor.resolveAppRootDir(appRoot);
+      if (appFile == null || appDir == null || !Files.isRegularFile(appFile.toPath())) {
+        return false;
+      }
+      // Real-path containment: a symlink inside the app tree must not escape the catalog root.
+      return appFile.toPath().toRealPath().startsWith(appDir.toPath().toRealPath());
+    } catch (RuntimeException | java.io.IOException e) {
+      return false; // Traversal/escape/malformed segments simply miss this root.
+    }
+  }
+
+  /**
+   * True when the segments name a server {@code DTD} schema file: relative forms ({@code
+   * DTD/sys_Lookup.dtd}) resolve under the server {@code DTD} directory, and drive-rooted
+   * absolute forms must land under that same directory (real-path containment, so symlinks
+   * cannot escape the catalog). Malformed segments (e.g. percent-encoded NUL) miss → 400.
+   */
+  private static boolean isRxCatalogFile(Path rxPath, List<String> segments) {
+    Path dtdDir = rxPath.resolve("DTD");
+    if (!Files.isDirectory(dtdDir)) {
+      return false;
+    }
+    try {
+      Path candidate;
+      if (segments.get(0).matches("[A-Za-z]:")) {
+        // Drive-anchored absolute form (file:///C:/.../RxDir/DTD/x.dtd).
+        candidate = Path.of(segments.get(0) + java.io.File.separator);
+        for (int i = 1; i < segments.size(); i++) {
+          candidate = candidate.resolve(segments.get(i));
+        }
+      } else if ("DTD".equalsIgnoreCase(segments.get(0))) {
+        candidate = dtdDir;
+        for (int i = 1; i < segments.size(); i++) {
+          candidate = candidate.resolve(segments.get(i));
+        }
+      } else {
+        // Unix/macOS absolute form (file:///opt/.../RxDir/DTD/x.dtd): root-anchored join;
+        // the real-path containment below still confines it to the DTD directory.
+        candidate = Path.of(java.io.File.separator);
+        for (String segment : segments) {
+          candidate = candidate.resolve(segment);
+        }
+      }
+      return Files.isRegularFile(candidate)
+          && candidate.toRealPath().startsWith(dtdDir.toRealPath());
+    } catch (RuntimeException | java.io.IOException e) {
+      return false;
+    }
+  }
+
+  /** Fail-closed 400 for a file schema source outside the catalog (PDT-05). */
+  private static WebApplicationException catalogSchemaRejection(String trustedName) {
+    return new WebApplicationException(
+        "schemaSource file URL is not in the schema catalog for application '"
+            + trustedName
+            + "' (choose a catalog schema or use an http(s) URL)",
+        400);
   }
 
   /** Apply a Page Data Tank write to the resource (null preserves, blank clears each field). */
@@ -3147,6 +3497,9 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       IPSPipelineIrService ir = irSupplier.get();
       PipelineIrDocument doc = loadOrImportMapperDocument(ir, name, tok);
       PipelineResourceIr resource = findOrCreateQueryResource(doc, safeResource);
+      // MAP-08: validate against the resource's current backend tank and enabled JSON Schema
+      // contract before anything is persisted (fail-closed 400 naming the offending row).
+      requireValidMappingsAgainstTankAndSchema(resource, rows);
       attachMapperStage(resource, stage);
       ir.save(doc);
       return fromMapperStageIr(stage);
@@ -3232,6 +3585,327 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     stage.setMappings(entries);
     return stage;
+  }
+
+  /**
+   * MAP-08 save-time validation: every mapping row must agree with the resource's current backend
+   * tank and (when opted in) Page Tank JSON Schema contract. Fail-closed {@code 400} messages name
+   * the 1-based row. Rules, in order: duplicate document fields; document fields absent from the
+   * enabled inline JSON Schema (property paths, nested or flat-leaf spellings; classic {@code @}
+   * attribute segments match their bare leaf); {@code COLUMN} backends whose qualifier does not
+   * resolve to a backend tank table, and — for datasource-bound tanks, mirroring UPD-03 — columns
+   * missing from live JDBC metadata. Resources without a SQL tank tables list or without an
+   * enabled JSON Schema keep shape-only validation, so classic-imported resources authored
+   * before either contract existed still save.
+   */
+  private void requireValidMappingsAgainstTankAndSchema(
+      PipelineResourceIr resource, List<PipelineMapperEntry> rows) {
+    if (rows == null || rows.isEmpty()) {
+      return;
+    }
+    requireNoDuplicateDocumentFields(rows);
+    requireDocumentFieldsInJsonSchema(resource, rows);
+    requireBackendsInTank(resource, rows);
+  }
+
+  /** MAP-08: a document field may be mapped once per resource (exact match after trimming). */
+  private static void requireNoDuplicateDocumentFields(List<PipelineMapperEntry> rows) {
+    Map<String, Integer> firstRowByField = new LinkedHashMap<>();
+    for (int i = 0; i < rows.size(); i++) {
+      PipelineMapperEntry row = rows.get(i);
+      if (row == null) {
+        continue;
+      }
+      String field = row.getDocumentField() != null ? row.getDocumentField().trim() : "";
+      if (field.isEmpty()) {
+        continue; // Blank-shape rejection is owned by the REST DTO checks.
+      }
+      Integer first = firstRowByField.putIfAbsent(field, i + 1);
+      if (first != null) {
+        throw new WebApplicationException(
+            "Mapping row " + (i + 1) + ": documentField '" + field + "' duplicates row " + first,
+            400);
+      }
+    }
+  }
+
+  /** Document-field universe extracted from an inline JSON Schema contract. */
+  private static final class JsonSchemaUniverse {
+    final Set<String> paths = new HashSet<>();
+    final Set<String> leaves = new HashSet<>();
+  }
+
+  /**
+   * MAP-08: when the resource Page Tank carries an enabled inline JSON Schema, every mapping
+   * document field must name a schema property — as a full nested path ({@code a.b}, {@code a/b},
+   * {@code $.a.b}) or, for flat fields, as a leaf property name anywhere in the schema.
+   */
+  private static void requireDocumentFieldsInJsonSchema(
+      PipelineResourceIr resource, List<PipelineMapperEntry> rows) {
+    PageTankStageIr pageTank =
+        resource != null && resource.getStages() != null
+            ? resource.getStages().getPageTank()
+            : null;
+    if (pageTank == null
+        || !pageTank.isPresent()
+        || !pageTank.isJsonSchemaEnabled()
+        || pageTank.getJsonSchema() == null
+        || pageTank.getJsonSchema().isBlank()) {
+      return;
+    }
+    JsonSchemaUniverse universe;
+    try {
+      universe = jsonSchemaUniverse(PSPipelineJsonSchemaValidator.parseSchema(pageTank.getJsonSchema()));
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          "Page tank JSON Schema is invalid: " + e.getMessage(), 400);
+    }
+    if (universe.paths.isEmpty()) {
+      return; // No property universe to validate against (free-form schema).
+    }
+    for (int i = 0; i < rows.size(); i++) {
+      requireRowDocumentFieldInUniverse(i + 1, rows.get(i), universe);
+    }
+  }
+
+  /** MAP-08 per-row schema check: full nested path, or flat leaf name for single segments. */
+  private static void requireRowDocumentFieldInUniverse(
+      int rowNumber, PipelineMapperEntry row, JsonSchemaUniverse universe) {
+    if (row == null) {
+      return;
+    }
+    String field = row.getDocumentField() != null ? row.getDocumentField().trim() : "";
+    if (field.isEmpty()) {
+      return;
+    }
+    List<String> segments = normalizedDocSegments(field);
+    // Separator/marker-only fields ("/", "$.", "@") name no schema property: fail closed.
+    boolean accepted =
+        !segments.isEmpty()
+            && (universe.paths.contains(String.join(".", segments))
+                || (segments.size() == 1 && universe.leaves.contains(segments.get(0))));
+    if (!accepted) {
+      throw new WebApplicationException(
+          "Mapping row "
+              + rowNumber
+              + ": documentField '"
+              + field
+              + "' is not in the page tank JSON Schema",
+          400);
+    }
+  }
+
+  /** Collect property paths/leaves from a parsed JSON Schema (properties, items, combinators). */
+  private static JsonSchemaUniverse jsonSchemaUniverse(Map<String, Object> root) {
+    JsonSchemaUniverse universe = new JsonSchemaUniverse();
+    collectSchemaProperties(root, List.of(), universe, 0);
+    return universe;
+  }
+
+  private static void collectSchemaProperties(
+      Object node, List<String> prefix, JsonSchemaUniverse universe, int depth) {
+    if (!(node instanceof Map<?, ?> map) || depth > 32) {
+      return;
+    }
+    Object properties = map.get("properties");
+    if (properties instanceof Map<?, ?> props) {
+      for (Map.Entry<?, ?> entry : props.entrySet()) {
+        String key = String.valueOf(entry.getKey());
+        List<String> child = new ArrayList<>(prefix);
+        child.add(key);
+        universe.paths.add(String.join(".", child));
+        universe.leaves.add(key);
+        collectSchemaProperties(entry.getValue(), child, universe, depth + 1);
+      }
+    }
+    collectSchemaProperties(map.get("items"), prefix, universe, depth + 1);
+    for (String combinator : List.of("allOf", "anyOf", "oneOf")) {
+      if (map.get(combinator) instanceof List<?> subschemas) {
+        for (Object sub : subschemas) {
+          collectSchemaProperties(sub, prefix, universe, depth + 1);
+        }
+      }
+    }
+  }
+
+  /**
+   * Normalize a mapping document field to comparable segments: leading {@code $}/{@code /}
+   * markers dropped, {@code /} and {@code .} separators split (the spellings the runtime
+   * projection accepts), and classic {@code @} attribute markers stripped per segment.
+   */
+  private static List<String> normalizedDocSegments(String field) {
+    String value = field.trim();
+    if (value.startsWith("$.")) {
+      value = value.substring(2);
+    } else if (value.startsWith("$")) {
+      value = value.substring(1);
+    }
+    List<String> segments = new ArrayList<>();
+    for (String raw : value.split("[/.]")) {
+      String segment = raw.trim();
+      if (segment.startsWith("@")) {
+        segment = segment.substring(1);
+      }
+      if (!segment.isEmpty()) {
+        segments.add(segment);
+      }
+    }
+    return segments;
+  }
+
+  /**
+   * MAP-08 backend-tank validation: {@code COLUMN} backends must resolve against the resource SQL
+   * backend tank — qualified backends ({@code alias.column}) must name a tank table, and when the
+   * tank is datasource-bound the column must exist in live JDBC metadata (the UPD-03 precedent).
+   * Unqualified backends on multi-table tanks must exist in at least one tank table. EXTENSION and
+   * OTHER rows are not column-checked.
+   */
+  private void requireBackendsInTank(PipelineResourceIr resource, List<PipelineMapperEntry> rows) {
+    BackendTankStageIr tank = resourceTank(resource);
+    if (tank == null || tank.isHttpAdapter()) {
+      return;
+    }
+    List<BackendTableRefIr> tables = new ArrayList<>();
+    for (BackendTableRefIr ref : tankTables(tank)) {
+      if (ref != null && StringUtils.isNotBlank(ref.getTable())) {
+        tables.add(ref);
+      }
+    }
+    if (tables.isEmpty()) {
+      return;
+    }
+    boolean live = hasLiveSqlBinding(tank);
+    String datasourceId = live ? tank.getDatasourceId().trim() : null;
+    // Allow-list the datasource only when a COLUMN row will actually read live metadata, so
+    // EXTENSION/OTHER-only saves are not rejected for an unbound tank datasource.
+    if (live && hasColumnRow(rows)) {
+      requireAllowListedDatasource(datasourceId);
+    }
+    Map<String, TableMetadata> metaByTable = new HashMap<>();
+    for (int i = 0; i < rows.size(); i++) {
+      PipelineMapperEntry row = rows.get(i);
+      if (row == null || !MappingEntryIr.BACKEND_KIND_COLUMN.equals(normalizeBackendKind(row.getBackendKind()))) {
+        continue;
+      }
+      String backend = row.getBackend() != null ? row.getBackend().trim() : "";
+      if (backend.isEmpty()) {
+        continue; // Blank-shape rejection is owned by the REST DTO checks.
+      }
+      requireBackendRowInTank(i + 1, backend, tables, live, datasourceId, metaByTable);
+    }
+  }
+
+  /** True when any row carries a COLUMN backend (the only kind MAP-08 reads live metadata for). */
+  private static boolean hasColumnRow(List<PipelineMapperEntry> rows) {
+    for (PipelineMapperEntry row : rows) {
+      if (row != null
+          && MappingEntryIr.BACKEND_KIND_COLUMN.equals(normalizeBackendKind(row.getBackendKind()))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Validate one COLUMN backend against the tank tables (and live metadata when bound). */
+  private void requireBackendRowInTank(
+      int rowNumber,
+      String backend,
+      List<BackendTableRefIr> tables,
+      boolean live,
+      String datasourceId,
+      Map<String, TableMetadata> metaByTable) {
+    int dot = backend.indexOf('.');
+    String qualifier = dot > 0 ? backend.substring(0, dot).trim() : "";
+    String bare = dot > 0 ? backend.substring(dot + 1).trim() : backend;
+    if (bare.isEmpty()) {
+      throw new WebApplicationException(
+          "Mapping row " + rowNumber + ": backend '" + backend + "' has no column", 400);
+    }
+    List<BackendTableRefIr> targets =
+        qualifier.isEmpty() ? tables : List.of(resolveTankTable(rowNumber, qualifier, tables));
+    if (!live) {
+      return;
+    }
+    requireLiveColumnExists(rowNumber, qualifier, bare, targets, datasourceId, metaByTable);
+  }
+
+  /** Resolve a COLUMN backend qualifier to its unique tank table (alias or physical name). */
+  private static BackendTableRefIr resolveTankTable(
+      int rowNumber, String qualifier, List<BackendTableRefIr> tables) {
+    BackendTableRefIr resolved = null;
+    for (BackendTableRefIr ref : tables) {
+      if (!qualifier.equalsIgnoreCase(effectiveTableAlias(ref))
+          && !qualifier.equalsIgnoreCase(ref.getTable().trim())) {
+        continue;
+      }
+      if (resolved != null) {
+        throw new WebApplicationException(
+            "Mapping row " + rowNumber + ": backend qualifier '" + qualifier + "' is ambiguous",
+            400);
+      }
+      resolved = ref;
+    }
+    if (resolved == null) {
+      throw new WebApplicationException(
+          "Mapping row "
+              + rowNumber
+              + ": backend qualifier '"
+              + qualifier
+              + "' does not match a backend tank table",
+          400);
+    }
+    return resolved;
+  }
+
+  /** MAP-08 live check: the bare column must exist in the resolved table(s) metadata. */
+  private void requireLiveColumnExists(
+      int rowNumber,
+      String qualifier,
+      String bare,
+      List<BackendTableRefIr> targets,
+      String datasourceId,
+      Map<String, TableMetadata> metaByTable) {
+    for (BackendTableRefIr ref : targets) {
+      String table = ref.getTable().trim();
+      TableMetadata meta =
+          metaByTable.computeIfAbsent(
+              table.toUpperCase(Locale.ROOT),
+              t -> readKeyTableMetadataOrFail(datasourceId, ref.getTable().trim()));
+      if (containsIgnoreCase(meta.columns(), bare)) {
+        return;
+      }
+    }
+    if (!qualifier.isEmpty()) {
+      throw new WebApplicationException(
+          "Mapping row "
+              + rowNumber
+              + ": backend column '"
+              + bare
+              + "' does not exist in table '"
+              + targets.get(0).getTable().trim()
+              + "'",
+          400);
+    }
+    throw new WebApplicationException(
+        "Mapping row "
+            + rowNumber
+            + ": backend column '"
+            + bare
+            + "' does not exist in any backend tank table",
+        400);
+  }
+
+  /** Case-insensitive membership for live column lists. */
+  private static boolean containsIgnoreCase(List<String> values, String wanted) {
+    if (values == null) {
+      return false;
+    }
+    for (String value : values) {
+      if (value != null && value.trim().equalsIgnoreCase(wanted)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Normalize a backend kind token; blank becomes {@code OTHER}. */

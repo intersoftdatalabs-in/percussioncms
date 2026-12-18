@@ -481,9 +481,13 @@ remains available when a catalog is empty or unavailable.
    referenced tables (`GET /services/databaseexplorer/{id}/tables/{table}/columns`)
    as `alias.COLUMN` plus bare column options; primary-key columns are marked
    `(PK)` and the updater section shows the catalog primary-key hint.
-4. **Schema source** in **Page Data Tank** offers non-directory files from the
-   application-files catalog (`GET /services/applicationfiles/{app}`) as local
-   `file:///` URLs while keeping manual URL entry.
+4. **Schema source** in **Page Data Tank** offers the server schema catalog
+   (`GET /services/pipelines/{app}/schemas`, **Admin**): DTD/XSD/JSON/XML schema
+   files from the application's file tree and server-wide definitions from the
+   server `DTD` directory, each as a ready-to-save local `file:///` URL, while
+   keeping manual URL entry. When the catalog endpoint is unavailable the
+   picker falls back to schema files from the application-files catalog
+   (`GET /services/applicationfiles/{app}`).
 5. **Create from DB table** in **Overview → resource CRUD** lets **Admins**
    choose a datasource and table, name the resource, and create it via
    `POST /services/pipelines/{app}/resources/fromTable`. The server
@@ -561,14 +565,17 @@ remains available when a catalog is empty or unavailable.
    native statement and DISTINCT flag reload into the editor. Executing the
    resource binds `:param` placeholders from request parameters and applies
    `DISTINCT` to generated selects.
-4. In **Page Data Tank**, enter the **Schema source URL** (absolute
-   `http(s)` or `file` URL to the DTD/XML schema describing the page document)
-   and the **Action type XML field** (the document field carrying the
+4. In **Page Data Tank**, pick a schema from the server schema catalog next to
+   **Schema source URL**, or enter the URL yourself (absolute `http(s)` or
+   `file` URL to the DTD/XML schema describing the page document), and enter
+   the **Action type XML field** (the document field carrying the
    per-object action type, at most 255 characters). An `http(s)` URL needs a
    host; a `file` URL must be local (`file:///path` or `file://localhost/path`)
-   — a remote/UNC authority such as `file://server/share/x.dtd` is **400**. A
-   relative URL or an over-long field is **400**; blank values clear the
-   binding.
+   — a remote/UNC authority such as `file://server/share/x.dtd` is **400** —
+   and must name a schema in the server schema catalog (**400** otherwise).
+   A relative URL or an over-long field is **400**; blank values clear the
+   binding. Saving again with a different catalog schema **replaces** the
+   association.
 5. Choose **Save Page Data Tank**. Success shows a saved notice and both
    values reload into the editor. Classic XML Applications are not rewritten.
 
@@ -627,12 +634,18 @@ Notes for operators and integrators:
 2. In **Field mappings**, set each row's **Document field** (the projected
    response property) and **Backend field** (the source column), with **Kind**
    `COLUMN`, `EXTENSION`, or `OTHER`. Use **Add mapping row** for more rows;
-   the arrow buttons reorder rows and ✕ removes one. Removing every row and
-   saving **clears** the stage.
+   the arrow buttons reorder rows, ✕ removes one row, and **Clear all
+   mappings** removes every row. Removing every row and saving **clears** the
+   stage.
 3. Choose **Save field mappings**. Success shows a saved notice and the Pipe IR
    inspect table lists the saved rows. A row with a blank document or backend
    field fails closed in the chrome (or **400** from REST); an unknown kind is
-   **400**. Classic XML Applications are not rewritten.
+   **400**. Saving also validates rows against the resource's current backend
+   tank and enabled inline JSON Schema contract (**400** naming the offending row):
+   duplicate document fields, document fields absent from the schema, tank
+   qualifiers that do not resolve, and — for datasource-bound SQL tanks —
+   columns missing from the live table are rejected before anything is
+   stored. Classic XML Applications are not rewritten.
 4. Save an **HTTP datasource** tank (bundled fixture) if needed, then
    **Invoke**. The execute result JSON shows rows projected through the saved
    mappings (for example `itemSku` / `itemName` keys) instead of the raw
@@ -1069,11 +1082,12 @@ The chrome calls:
 | Create resource from table | `POST /services/pipelines/{app}/resources/fromTable` (**Admin**; live JDBC introspection → SQL backend tank + starter `COLUMN` mappings; duplicate **409**) |
 | Guess mappings | `POST /services/pipelines/{app}/resources/{resource}/mapper/guess` (**Admin**; read-only name-similarity preview `{documentFields?, backendColumns?}`; defaults backend columns to live JDBC metadata for a datasource-bound SQL tank) |
 | Selector | `PUT /services/pipelines/{app}/resources/{resource}/selector` (**Admin**; `nativeStatement` single-SELECT validated + `unique` DISTINCT) |
-| Page Data Tank | `PUT /services/pipelines/{app}/resources/{resource}/pageTank` (**Admin**; `schemaSource` absolute URL + `actionTypeXmlField` + opt-in `jsonSchema` / `jsonSchemaRef` / `jsonSchemaEnabled` contract) |
+| Page Data Tank | `PUT /services/pipelines/{app}/resources/{resource}/pageTank` (**Admin**; `schemaSource` absolute URL — a `file` URL must name a catalog schema — + `actionTypeXmlField` + opt-in `jsonSchema` / `jsonSchemaRef` / `jsonSchemaEnabled` contract) |
+| Schema catalog | `GET /services/pipelines/{app}/schemas` (**Admin**; DTD/XSD/JSON/XML schema definitions from the application file tree + server `DTD` directory, each with its ready-to-save `file` URL) |
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
 | Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params, condition, `onError` FAIL\|CONTINUE) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
-| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform`, `transformArgs`; stage carries `allowEmptyDocReturn`) |
+| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform`, `transformArgs`; stage carries `allowEmptyDocReturn`; rows validated against the current backend tank + enabled JSON Schema, **400** per offending row) |
 | Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**; datasource-bound SQL tanks validate `keyColumns` against live primary-key/unique-index metadata; multi-table tanks require table-qualified `alias.column` keys) |
 | Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only; `all` makes multi-table fan-out atomic) |
 | Edit metadata | `PUT /services/pipelines/{idOrName}` (**Admin**; `{description?, requestRoot?}`; null preserves, blank description clears; locked design **409**) |
