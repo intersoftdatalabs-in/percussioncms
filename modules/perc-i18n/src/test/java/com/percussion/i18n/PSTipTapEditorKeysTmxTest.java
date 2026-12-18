@@ -16,15 +16,19 @@
  */
 package com.percussion.i18n;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -222,6 +226,124 @@ public class PSTipTapEditorKeysTmxTest {
   }
 
   /**
+   * Review-driven copy-edit targets for issue #8491 (follow-up to #8457): the
+   * machine-translation pipeline rendered "Clear text styling" with the adjective
+   * sense of "clear" and "Highlight color" as an imperative verb phrase in several
+   * locales, and left bookmark terminology inconsistent within a locale (fr
+   * {@code Marque-page} / {@code signet} / {@code favoris}; pt {@code favorito} /
+   * {@code marcador}; pl {@code Zakładka w książce}). Keyed by tuid suffix, then
+   * locale, to the corrected segment shipped in {@code CmsUi.tmx}.
+   */
+  private static final Map<String, Map<String, String>> COPY_EDIT_8491 =
+      Map.of(
+          "Clear text styling",
+          Map.ofEntries(
+              Map.entry("de", "Textformatierung löschen"),
+              Map.entry("fr", "Effacer le style du texte"),
+              Map.entry("nl", "Tekstopmaak wissen"),
+              Map.entry("pt", "Limpar estilo do texto"),
+              Map.entry("it", "Cancella stile del testo"),
+              Map.entry("nb", "Fjern tekststil"),
+              Map.entry("sv", "Rensa textformatering"),
+              Map.entry("pl", "Wyczyść stylizację tekstu"),
+              Map.entry("uk", "Очистити стиль тексту"),
+              Map.entry("hi", "पाठ शैली साफ़ करें"),
+              Map.entry("he", "נקה עיצוב טקסט"),
+              Map.entry("ja-jp", "テキストの書式をクリア"),
+              Map.entry("zh-cn", "清除文字样式"),
+              Map.entry("zh-tw", "清除文字樣式")),
+          "Highlight color",
+          Map.ofEntries(
+              Map.entry("de", "Hervorhebungsfarbe"),
+              Map.entry("nl", "Markeerkleur"),
+              Map.entry("hi", "हाइलाइट रंग"),
+              Map.entry("tr", "Vurgu rengi"),
+              Map.entry("ar", "لون التمييز"),
+              Map.entry("he", "צבע הדגשה"),
+              Map.entry("it", "Colore evidenziazione"),
+              Map.entry("nb", "Uthevingsfarge"),
+              Map.entry("pl", "Kolor wyróżnienia"),
+              Map.entry("sv", "Markeringsfärg")),
+          "Bookmark",
+          Map.ofEntries(
+              Map.entry("pl", "Zakładka"),
+              Map.entry("fr", "Signet")),
+          "Bookmark name",
+          Map.of("pt", "Nome do marcador"),
+          "Apply bookmark",
+          Map.of("pt", "Aplicar marcador"),
+          "Close bookmark editor",
+          Map.ofEntries(
+              Map.entry("pt", "Fechar editor de marcadores"),
+              Map.entry("fr", "Fermer l'éditeur de signets")));
+
+  @Test
+  public void colorBookmarkKeys_useCopyEditedWording() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid = loadSegsByTuid(parse(cmsUi));
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> keyEntry : COPY_EDIT_8491.entrySet()) {
+      String tuid = "perc.ui.editor@" + keyEntry.getKey();
+      Map<String, String> actual = segsByTuid.getOrDefault(tuid, Map.of());
+      for (Map.Entry<String, String> langEntry : keyEntry.getValue().entrySet()) {
+        String actualSeg = actual.get(langEntry.getKey());
+        if (!langEntry.getValue().equals(actualSeg)) {
+          offenders.add(
+              tuid
+                  + " ["
+                  + langEntry.getKey()
+                  + "] expected="
+                  + langEntry.getValue()
+                  + " actual="
+                  + actualSeg);
+        }
+      }
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "CmsUi.tmx #8397 copy-edit wording regressed (#8491): " + offenders);
+  }
+
+  /**
+   * Guards the #7116 invariant for the #8491 copy-edit: the shared cache at
+   * {@code scripts/cache/i18n_translate.json} is keyed by
+   * {@code sha256(target + "\0" + source)}; each corrected segment's cache entry
+   * must match the shipped TMX, otherwise a pipeline re-run would write the old
+   * wrong-sense rendering back over the copy-edit.
+   */
+  @Test
+  public void colorBookmarkCopyEditCache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> keyEntry : COPY_EDIT_8491.entrySet()) {
+      String source = keyEntry.getKey();
+      for (Map.Entry<String, String> langEntry : keyEntry.getValue().entrySet()) {
+        String lang = langEntry.getKey();
+        String cachedValue = cached.get(translateCacheKey(source, lang));
+        if (!langEntry.getValue().equals(cachedValue)) {
+          offenders.add(
+              "perc.ui.editor@"
+                  + source
+                  + " ["
+                  + lang
+                  + "] cache="
+                  + cachedValue
+                  + " expected="
+                  + langEntry.getValue());
+        }
+      }
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8397 copy-edit (#8491): " + offenders);
+  }
+
+  /**
    * Above-floor locale back-fill for issue #5735: every TipTap toolbar/dialog key has a
    * non-blank TUV in each of the 12 above-floor ship locales, so those sessions render
    * translated strings instead of silent English fallback.
@@ -338,6 +460,29 @@ public class PSTipTapEditorKeysTmxTest {
     assertTrue(
         offenders.isEmpty(),
         "CmsUi.tmx TipTap segments contain ASCII uXXXX escape artifacts: " + offenders);
+  }
+
+  private static Map<String, Map<String, String>> loadSegsByTuid(Document doc) {
+    Map<String, Map<String, String>> segsByTuid = new LinkedHashMap<>();
+    NodeList tus = doc.getElementsByTagName("tu");
+    for (int i = 0; i < tus.getLength(); i++) {
+      Element tu = (Element) tus.item(i);
+      String tuid = tu.getAttribute("tuid");
+      if (!tuid.startsWith("perc.ui.editor@")) {
+        continue;
+      }
+      Map<String, String> segs = segsByTuid.computeIfAbsent(tuid, k -> new LinkedHashMap<>());
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        String lang = normalizeLang(readXmlLang(tuv));
+        NodeList segNodes = tuv.getElementsByTagName("seg");
+        if (!lang.isEmpty() && segNodes.getLength() > 0) {
+          segs.putIfAbsent(lang, segNodes.item(0).getTextContent());
+        }
+      }
+    }
+    return segsByTuid;
   }
 
   private static Map<String, Set<String>> loadLangsByTuid(Document doc) {
@@ -476,5 +621,149 @@ public class PSTipTapEditorKeysTmxTest {
     var is = new InputSource(f.toUri().toASCIIString());
     is.setEncoding("UTF-8");
     return factory.newDocumentBuilder().parse(is);
+  }
+
+  /** Mirror of {@code i18n_translate.cache_key}: {@code sha256(target + "\0" + text)}. */
+  private static String translateCacheKey(String text, String target) {
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      digest.update(target.getBytes(StandardCharsets.UTF_8));
+      digest.update((byte) 0);
+      digest.update(text.getBytes(StandardCharsets.UTF_8));
+      return HexFormat.of().formatHex(digest.digest());
+    } catch (Exception e) {
+      throw new IllegalStateException("SHA-256 unavailable", e);
+    }
+  }
+
+  /**
+   * Resolve {@code scripts/cache/i18n_translate.json} portably: prefer the module-relative path
+   * (Maven surefire runs with the module dir as CWD), then fall back to repo-root-relative.
+   */
+  private static Path resolveTranslateCache() {
+    Path[] candidates =
+        new Path[] {
+          Paths.get("scripts", "cache", "i18n_translate.json"),
+          Paths.get("modules", "perc-i18n", "scripts", "cache", "i18n_translate.json"),
+        };
+    for (Path c : candidates) {
+      Path abs = c.toAbsolutePath().normalize();
+      if (Files.isRegularFile(abs)) {
+        return abs;
+      }
+    }
+    return null;
+  }
+
+  /** Parse a flat JSON {@code {"key": "value", ...}} object of string keys/values. */
+  private static Map<String, String> parseFlatJsonStringMap(Path json) throws Exception {
+    String raw = Files.readString(json, StandardCharsets.UTF_8).trim();
+    Map<String, String> map = new LinkedHashMap<>();
+    int[] pos = {0};
+    skipWs(raw, pos);
+    expect(raw, pos, '{');
+    skipWs(raw, pos);
+    if (peek(raw, pos) == '}') {
+      return map;
+    }
+    while (true) {
+      skipWs(raw, pos);
+      String key = readJsonString(raw, pos);
+      skipWs(raw, pos);
+      expect(raw, pos, ':');
+      skipWs(raw, pos);
+      String value = readJsonString(raw, pos);
+      map.put(key, value);
+      skipWs(raw, pos);
+      char c = peek(raw, pos);
+      if (c == ',') {
+        pos[0]++;
+        continue;
+      }
+      if (c == '}') {
+        break;
+      }
+      throw new IllegalArgumentException("Unexpected char '" + c + "' in cache JSON");
+    }
+    return map;
+  }
+
+  private static void skipWs(String raw, int[] pos) {
+    while (pos[0] < raw.length()
+        && (raw.charAt(pos[0]) == ' '
+            || raw.charAt(pos[0]) == '\n'
+            || raw.charAt(pos[0]) == '\r'
+            || raw.charAt(pos[0]) == '\t')) {
+      pos[0]++;
+    }
+  }
+
+  private static char peek(String raw, int[] pos) {
+    if (pos[0] >= raw.length()) {
+      throw new IllegalArgumentException("Truncated cache JSON");
+    }
+    return raw.charAt(pos[0]);
+  }
+
+  private static void expect(String raw, int[] pos, char want) {
+    if (peek(raw, pos) != want) {
+      throw new IllegalArgumentException("Expected '" + want + "' in cache JSON");
+    }
+    pos[0]++;
+  }
+
+  private static String readJsonString(String raw, int[] pos) {
+    expect(raw, pos, '"');
+    StringBuilder sb = new StringBuilder();
+    while (true) {
+      char c = peek(raw, pos);
+      if (c == '"') {
+        pos[0]++;
+        return sb.toString();
+      }
+      if (c != '\\') {
+        sb.append(c);
+        pos[0]++;
+        continue;
+      }
+      pos[0]++;
+      char e = peek(raw, pos);
+      pos[0]++;
+      switch (e) {
+        case '"':
+          sb.append('"');
+          break;
+        case '\\':
+          sb.append('\\');
+          break;
+        case '/':
+          sb.append('/');
+          break;
+        case 'b':
+          sb.append('\b');
+          break;
+        case 'f':
+          sb.append('\f');
+          break;
+        case 'n':
+          sb.append('\n');
+          break;
+        case 'r':
+          sb.append('\r');
+          break;
+        case 't':
+          sb.append('\t');
+          break;
+        case 'u':
+          if (pos[0] + 4 > raw.length()) {
+            throw new IllegalArgumentException("Truncated unicode escape in cache JSON");
+          }
+          sb.append((char) Integer.parseInt(raw.substring(pos[0], pos[0] + 4), 16));
+          pos[0] += 4;
+          break;
+        default:
+          throw new IllegalArgumentException("Bad escape char '" + e + "' in cache JSON");
+      }
+    }
   }
 }
