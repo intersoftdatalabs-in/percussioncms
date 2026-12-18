@@ -527,9 +527,24 @@ export function WorkflowStepsTabSection({
           }}
           onStepAfterChange={setStepAfter}
           onStepRolesChange={setStepRolesDraft}
-          onStepDescriptionChange={setStepDescriptionDraft}
-          onStepContentValidChange={setStepContentValidDraft}
-          onStepSortChange={setStepSortDraft}
+          onStepDescriptionChange={(next) => {
+            setStepDescriptionDraft(next);
+            if (stepError) {
+              setStepError(null);
+            }
+          }}
+          onStepContentValidChange={(next) => {
+            setStepContentValidDraft(next);
+            if (stepError) {
+              setStepError(null);
+            }
+          }}
+          onStepSortChange={(next) => {
+            setStepSortDraft(next);
+            if (stepError) {
+              setStepError(null);
+            }
+          }}
           onSave={() => void handleStepSave()}
         />
       </section>

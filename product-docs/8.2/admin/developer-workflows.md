@@ -126,8 +126,12 @@ is treated at publish time and how the step is labelled and ordered:
 6. Omitting a field leaves the stored value unchanged on update. On create, an
    omitted eligibility defaults to `n` (Draft), an omitted description defaults
    to the step name, and an omitted sort order uses the editor's insertion
-   order. An empty description on update clears the stored description. These
-   writes do not rename the step, replace roles, or move transitions.
+   order. An empty description on update clears the stored description. The
+   eligibility, description, and sort order writes themselves do not move
+   transitions. Note this is the same step PUT used for renaming: when the
+   body's `name` differs from the path step the step is renamed, and assigned
+   roles are replaced from `roleNames` (an omitted or empty `roleNames` defaults
+   to the Admin role).
 
 The public calls are `POST /services/workflows/{idOrName}/steps` and
 `PUT /services/workflows/{idOrName}/steps/{stepName}` with a `WorkflowStepWrite`

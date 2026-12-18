@@ -36,6 +36,9 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL, adminBasicAuthHeaders } = require("./helpers/auth");
 const { proofScreenshot } = require("./helpers/proof-shot");
+const {
+  catalogOpenByExactName,
+} = require("./helpers/developer-catalog-selectors");
 
 function developerWorkflowsUrl() {
   const q = new URLSearchParams({
@@ -123,7 +126,15 @@ test.describe("Developer workflow step eligibility (#8401)", () => {
     await proofScreenshot(page, "issue-8401-workflow-step-eligibility.png");
 
     // Reload from the server: the stored values must come back, not just local state.
+    // The catalog keeps the open workflow in React state only, so a reload lands on
+    // the catalog list; re-open this workflow by exact catalog name.
     await page.reload({ waitUntil: "networkidle" });
+    await expect(page.locator('[data-testid="tab-developer-workflows"]')).toBeVisible({
+      timeout: 30_000,
+    });
+    await page
+      .locator(catalogOpenByExactName("developer-wf-open", "data-wf-name", wfName))
+      .click();
     await expect(page.locator('[data-testid="developer-wf-detail"]')).toBeVisible({
       timeout: 30_000,
     });
