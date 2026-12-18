@@ -612,8 +612,22 @@ public class PSSteppedWorkflowService
       IPSGuid guid = workflow.getGUID();
       PSState newState = workflowService.createState(guid);
       newState.setName(workflowUiStep.getStepName());
-      newState.setDescription(workflowUiStep.getStepName());
-      newState.setSortOrder(previousState.getSortOrder() + 10);
+      // Step description: explicit non-blank value wins; omitted/blank keeps the legacy
+      // default of the step name (#8401).
+      String requestedDescription = workflowUiStep.getDescription();
+      newState.setDescription(
+          requestedDescription != null && !requestedDescription.isBlank()
+              ? requestedDescription
+              : workflowUiStep.getStepName());
+      // Publishing eligibility: explicit code wins; omitted keeps the createState default ("n").
+      if (workflowUiStep.getContentValidValue() != null) {
+        newState.setContentValidValue(workflowUiStep.getContentValidValue());
+      }
+      // Sort order: explicit value wins; omitted keeps the stepped insertion order.
+      newState.setSortOrder(
+          workflowUiStep.getSortOrder() != null
+              ? workflowUiStep.getSortOrder()
+              : previousState.getSortOrder() + 10);
 
       // Update the sort order for other states
       for (PSState stateUpdate : states) {
@@ -713,6 +727,20 @@ public class PSSteppedWorkflowService
       if (currentState == null) {
         throw new PSWorkflowEditorServiceException(
             MessageFormat.format(PSSteppedWorkflowService.STATE_NOT_FOUND, stepByPreviousName));
+      }
+
+      // Update step description / publishing eligibility / sort order when supplied (#8401).
+      // Null means "leave unchanged" so legacy editor payloads that never carried these
+      // fields keep the stored values; an empty description clears it.
+      PSUiWorkflowStep editedStep = uiWorkflow.getWorkflowSteps().get(0);
+      if (editedStep.getDescription() != null) {
+        currentState.setDescription(editedStep.getDescription());
+      }
+      if (editedStep.getContentValidValue() != null) {
+        currentState.setContentValidValue(editedStep.getContentValidValue());
+      }
+      if (editedStep.getSortOrder() != null) {
+        currentState.setSortOrder(editedStep.getSortOrder());
       }
 
       // Update the step roles
@@ -1273,6 +1301,9 @@ public class PSSteppedWorkflowService
       if (!excludedStates.contains(state.getName())) {
         PSUiWorkflowStep uiWorkflowStep = new PSUiWorkflowStep();
         uiWorkflowStep.setStepName(state.getName());
+        uiWorkflowStep.setDescription(state.getDescription());
+        uiWorkflowStep.setContentValidValue(state.getContentValidValue());
+        uiWorkflowStep.setSortOrder(state.getSortOrder());
 
         // Set the list of permission names for the current step
         List<String> permissionNamesForStep = new ArrayList<>();
@@ -1365,6 +1396,9 @@ public class PSSteppedWorkflowService
     // Consolidate Approved state
     PSUiWorkflowStep workflowApprovedStep = new PSUiWorkflowStep();
     workflowApprovedStep.setStepName("Approved");
+    workflowApprovedStep.setDescription(state.getDescription());
+    workflowApprovedStep.setContentValidValue(state.getContentValidValue());
+    workflowApprovedStep.setSortOrder(state.getSortOrder());
 
     List<PSUiWorkflowStepRole> workflowApprovedStepRoles = new ArrayList<>();
 

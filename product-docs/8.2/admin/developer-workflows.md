@@ -94,6 +94,48 @@ detail form for custom workflows. Adding or updating one transition between
 existing steps, deleting one existing transition, or deleting a step that no
 longer has transitions, is on the graph (see below).
 
+## Product path — step publishing eligibility, description & sort order (#8401)
+
+Each workflow step carries three stored properties that decide how its content
+is treated at publish time and how the step is labelled and ordered:
+
+| Property | Code | Meaning |
+|----------|------|---------|
+| Publishing eligibility (`contentValidValue`) | `y` | **Public** — content in this step is publishable |
+| | `n` | **Draft** — content stays draft (not publishable) |
+| | `i` | **Ignore** — publishing ignores content in this step |
+| | `u` | **Unpublish** — content in this step is unpublished |
+| | `x` | **Archive** — content in this step is archived |
+| Step description | — | Free-text description shown in the Steps table |
+| Sort order | — | Whole number (`>= 0`) controlling step order |
+
+1. Sign in as **Admin**.
+2. Open **Developer → Workflows** and open a **custom** workflow (not Default
+   Workflow, Simple Workflow, or Local Content, and not the system default).
+3. Under **Steps**, the table shows each step's **Description**, **Publishing
+   eligibility**, and **Sort order** alongside permissions, roles, and
+   transitions.
+4. Click **Edit** on a step (or fill the editor to add a step), set
+   **Publishing eligibility**, **Step description**, and **Sort order**, and
+   click **Save step**. The row shows the new values only after the server
+   accepts the save; reopening the workflow shows the same values.
+5. An eligibility code outside `y`/`n`/`i`/`u`/`x` (including a blank code) and
+   a negative or fractional sort order are rejected with `400` and are not
+   saved. Packaged workflows do not show editable step fields (`403` on the
+   API). A missing workflow or step is `404`.
+6. Omitting a field leaves the stored value unchanged on update. On create, an
+   omitted eligibility defaults to `n` (Draft), an omitted description defaults
+   to the step name, and an omitted sort order uses the editor's insertion
+   order. An empty description on update clears the stored description. These
+   writes do not rename the step, replace roles, or move transitions.
+
+The public calls are `POST /services/workflows/{idOrName}/steps` and
+`PUT /services/workflows/{idOrName}/steps/{stepName}` with a `WorkflowStepWrite`
+body (`name`, optional `afterStep` and `roleNames`, and optional
+`contentValidValue`, `description`, and `sortOrder`). `GET
+/services/workflows/{idOrName}/graph` returns the same three properties on each
+graph node (`description`, `contentValidValue`, `sortOrder`).
+
 ## Product path — browse the graph
 
 1. Sign in as **Admin**.
@@ -1060,8 +1102,8 @@ add, edit, delete, attach, or detach controls), and writes return `403`.
 | Update description | `PUT /services/workflows/{idOrName}` (`WorkflowUpdate` wrap; Admin; name must match the path or the call is `400`; missing workflow `404`. This call does not rename) |
 | Rename workflow | `POST /services/workflows/{idOrName}/rename` (`WorkflowRename` wrap: required new `name`; Admin; custom workflows only; description, steps, transitions, and roles unchanged; packaged or system default `403`; duplicate `409`; invalid name `400`; missing workflow `404`) |
 | Delete workflow | `DELETE /services/workflows/{idOrName}` (Admin; system workflows and item owners return `409`) |
-| Create step | `POST /services/workflows/{idOrName}/steps` (`WorkflowStepWrite` wrap; Admin; packaged workflows `403`) |
-| Update step | `PUT /services/workflows/{idOrName}/steps/{stepName}` (`WorkflowStepWrite` wrap; Admin; packaged workflows `403`) |
+| Create step | `POST /services/workflows/{idOrName}/steps` (`WorkflowStepWrite` wrap: required `name`; optional `afterStep`, `roleNames`, `contentValidValue` of `y`/`n`/`i`/`u`/`x`, `description`, and non-negative `sortOrder`; Admin; packaged workflows `403`; invalid eligibility or sort order `400`) |
+| Update step | `PUT /services/workflows/{idOrName}/steps/{stepName}` (`WorkflowStepWrite` wrap: `name` plus the same optional `contentValidValue`/`description`/`sortOrder`; omitted fields are unchanged, empty description clears; Admin; packaged workflows `403`; invalid eligibility or sort order `400`) |
 | List assignment types | `GET /services/workflows/{idOrName}/role-assignments` (Admin; every assigned role, including Reader, plus stored `notify`, `inbox`, and `adhocType`; missing workflow `404`) |
 | Set assignment type | `PUT /services/workflows/{idOrName}/steps/{stepName}/role-assignment` (`WorkflowStepRoleAssignmentWrite` wrap: `roleName` and `assignmentType` of `READER` or `ASSIGNEE`; Admin; one role already on that step; does not rename the step or replace the role list; packaged or system default `403`; Admin or None current type `409`; unchanged or invalid type `400`; missing workflow, step, or role `404`) |
 | Set notify | `PUT /services/workflows/{idOrName}/steps/{stepName}/role-notify` (`WorkflowStepRoleNotifyWrite` wrap: `roleName` and `notify`; Admin; one role already on that step; updates `ISNOTIFYON` only; does not change assignment type or inbox; packaged or system default `403`; unchanged flag, blank role, or missing notify `400`; missing workflow, step, or role `404`) |
@@ -1069,7 +1111,7 @@ add, edit, delete, attach, or detach controls), and writes return `403`.
 | Set ad-hoc type | `PUT /services/workflows/{idOrName}/steps/{stepName}/role-adhoc` (`WorkflowStepRoleAdhocWrite` wrap: `roleName` and `adhocType` of `disabled`, `enabled`, or `anonymous`; Admin; one Reader or Assignee already on that step; updates the adhoc type only; does not change assignment type, notify, or inbox; packaged or system default `403`; Admin or None `409`; unchanged type, blank role, or any other value `400`; missing workflow, step, or role `404`; a role that is not on the step is not added) |
 | Add one role | `POST /services/workflows/{idOrName}/steps/{stepName}/roles` (`WorkflowStepRoleAdd` wrap: `roleName` and `assignmentType` of `READER` or `ASSIGNEE`; Admin; role must already exist on the workflow and must not already be on that step; notify and inbox stay at entity defaults; does not rename the step; packaged or system default `403`; role already on the step `409`; blank role or other type `400`; missing workflow, step, or role `404`) |
 | Remove one role | `DELETE /services/workflows/{idOrName}/steps/{stepName}/roles/{roleName}` (Admin; one Reader or Assignee already on that step; other steps keep the role; does not rename the step or edit notify and inbox; packaged or system default `403`; Admin or None `409`; blank step or role `400`; missing workflow, step, or role `404`) |
-| Read graph | `GET /services/workflows/{idOrName}/graph` (Admin; states and transitions; `packaged` true for stock or default workflows) |
+| Read graph | `GET /services/workflows/{idOrName}/graph` (Admin; states and transitions, with each node's `description`, `contentValidValue`, and `sortOrder`; `packaged` true for stock or default workflows) |
 | Create one transition | `POST /services/workflows/{idOrName}/transitions` (`WorkflowTransitionWrite` wrap: required `from`, `to`, `label`; optional `transitionAction` matching a registered `IPSWorkflowAction` extension FQN or blank/none; both steps must exist; duplicate edge `409`; packaged workflows `403`; missing step `404`; invalid name or unknown action `400`) |
 | Update one transition | `PUT /services/workflows/{idOrName}/transitions?from={step}&label={label}&to={step}` (`WorkflowTransitionWrite` wrap: new `label` and `to`; optional `transitionAction` matching a registered `IPSWorkflowAction` extension FQN (blank clears, omitted leaves unchanged); does not move the source step; ambiguous label `400`; missing transition `404`; colliding edge `409`; packaged workflows `403`) |
 | Delete one transition | `DELETE /services/workflows/{idOrName}/transitions?from={step}&label={label}&to={step}` (Admin; does not delete steps; packaged workflows `403`; missing workflow/step/transition `404`; blank or ambiguous label `400`) |

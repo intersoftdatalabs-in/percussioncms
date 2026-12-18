@@ -73,8 +73,76 @@ import {
   wrapWorkflowCreateForWire,
   wrapWorkflowRenameForWire,
   wrapWorkflowUpdateForWire,
+  wrapWorkflowStepWriteForWire,
+  isWorkflowStepContentValidValue,
+  parseWorkflowStepSortOrder,
 } from "../../../../main/ts/api/developer/workflowsApi";
 import { PATHS } from "../../../../main/ts/api/paths";
+
+describe("workflow step eligibility helpers (#8401)", () => {
+  it("wraps step write fields including eligibility, description, and sort order", () => {
+    expect(
+      wrapWorkflowStepWriteForWire({
+        name: "Legal Review",
+        contentValidValue: "y",
+        description: "Legal sign-off",
+        sortOrder: 40,
+      }),
+    ).toEqual({
+      WorkflowStepWrite: {
+        name: "Legal Review",
+        contentValidValue: "y",
+        description: "Legal sign-off",
+        sortOrder: 40,
+      },
+    });
+  });
+
+  it("accepts only y/n/i/u/x eligibility codes (case-insensitive)", () => {
+    for (const code of ["y", "n", "i", "u", "x", "Y", " X "]) {
+      expect(isWorkflowStepContentValidValue(code)).toBe(true);
+    }
+    for (const code of ["", " ", "z", "public", "yy"]) {
+      expect(isWorkflowStepContentValidValue(code)).toBe(false);
+    }
+    expect(isWorkflowStepContentValidValue(undefined)).toBe(false);
+    expect(isWorkflowStepContentValidValue(null)).toBe(false);
+  });
+
+  it("parses sort order drafts: blank is omitted, invalid is null", () => {
+    expect(parseWorkflowStepSortOrder("")).toBeUndefined();
+    expect(parseWorkflowStepSortOrder("  ")).toBeUndefined();
+    expect(parseWorkflowStepSortOrder(undefined)).toBeUndefined();
+    expect(parseWorkflowStepSortOrder(null)).toBeUndefined();
+    expect(parseWorkflowStepSortOrder("0")).toBe(0);
+    expect(parseWorkflowStepSortOrder("40")).toBe(40);
+    expect(parseWorkflowStepSortOrder(40)).toBe(40);
+    expect(parseWorkflowStepSortOrder("-1")).toBeNull();
+    expect(parseWorkflowStepSortOrder("1.5")).toBeNull();
+    expect(parseWorkflowStepSortOrder("abc")).toBeNull();
+    expect(parseWorkflowStepSortOrder(-1)).toBeNull();
+  });
+
+  it("keeps step eligibility fields from the detail payload", () => {
+    const detail = parseWorkflowDetail({
+      workflowName: "Nightly QA",
+      workflowSteps: [
+        {
+          stepName: "Legal Review",
+          description: "Legal sign-off",
+          contentValidValue: "y",
+          sortOrder: 40,
+        },
+      ],
+    });
+    expect(detail.workflowSteps?.[0]).toMatchObject({
+      stepName: "Legal Review",
+      description: "Legal sign-off",
+      contentValidValue: "y",
+      sortOrder: 40,
+    });
+  });
+});
 
 describe("parseWorkflowList", () => {
   it("returns bare arrays", () => {

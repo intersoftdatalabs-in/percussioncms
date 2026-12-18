@@ -1679,6 +1679,12 @@ export interface WorkflowStepRoleAssignment {
 
 export interface WorkflowStepSummary {
   stepName?: string;
+  /** PSState.description mirrored on PSUiWorkflowStep (#8401). */
+  description?: string;
+  /** PSState.contentValidValue: y Public, n Draft, i Ignore, u Unpublish, x Archive. */
+  contentValidValue?: string;
+  /** PSState.sortOrder. */
+  sortOrder?: number;
   permissionNames?: string[];
   stepRoles?: WorkflowStepRoleSummary[];
 }
@@ -1736,6 +1742,17 @@ export interface WorkflowGraphEdge {
   transitionAction?: string;
 }
 
+/** One workflow state node from the graph payload. */
+export interface WorkflowGraphNode {
+  name?: string;
+  /** PSState.description for this step (#8401). */
+  description?: string;
+  /** PSState.contentValidValue: y Public, n Draft, i Ignore, u Unpublish, x Archive. */
+  contentValidValue?: string;
+  /** PSState.sortOrder for this step. */
+  sortOrder?: number;
+}
+
 export interface WorkflowGraph {
   workflowName?: string;
   packaged?: boolean;
@@ -1746,7 +1763,7 @@ export interface WorkflowGraph {
   roles?: string[];
   /** Registered IPSWorkflowAction extension FQNs an admin can assign to a transition. */
   transitionActions?: string[];
-  nodes?: { name?: string }[];
+  nodes?: WorkflowGraphNode[];
   edges?: WorkflowGraphEdge[];
 }
 

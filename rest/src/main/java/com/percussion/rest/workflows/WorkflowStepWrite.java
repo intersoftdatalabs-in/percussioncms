@@ -52,6 +52,39 @@ public class WorkflowStepWrite {
   @Schema(description = "Role names assigned to the step. Empty uses Admin.")
   private List<String> roleNames;
 
+  /**
+   * Publishing eligibility stored as {@code PSState.contentValidValue}: {@code y} Public, {@code n}
+   * Draft, {@code i} Ignore, {@code u} Unpublish, {@code x} Archive. Case-insensitive on input;
+   * stored lowercase. Omitted leaves the stored value unchanged on update and defaults to {@code n}
+   * on create. Any other value (including blank) is rejected with 400.
+   */
+  @Schema(
+      description =
+          "Publishing eligibility code: y (Public), n (Draft), i (Ignore), u (Unpublish), x"
+              + " (Archive). Omitted = unchanged on update, n on create. Invalid codes are 400.")
+  private String contentValidValue;
+
+  /**
+   * Step description stored as {@code PSState.description}. Omitted leaves the stored value unchanged
+   * on update and defaults to the step name on create. Empty string clears the description on update.
+   */
+  @Schema(
+      description =
+          "Step description. Omitted = unchanged on update, step name on create. Empty string clears"
+              + " it on update.")
+  private String description;
+
+  /**
+   * Step sort order stored as {@code PSState.sortOrder}. Omitted leaves the stored value unchanged on
+   * update and defaults to the stepped-editor insertion order on create. Negative values are rejected
+   * with 400.
+   */
+  @Schema(
+      description =
+          "Step sort order (whole number, >= 0). Omitted = unchanged on update, insertion default on"
+              + " create. Negative values are 400.")
+  private Integer sortOrder;
+
   public WorkflowStepWrite() {}
 
   public String getName() {
@@ -76,5 +109,35 @@ public class WorkflowStepWrite {
 
   public void setRoleNames(List<String> roleNames) {
     this.roleNames = roleNames == null ? null : new ArrayList<>(roleNames);
+  }
+
+  /** Publishing eligibility code ({@code y}/{@code n}/{@code i}/{@code u}/{@code x}), or {@code null}. */
+  public String getContentValidValue() {
+    return contentValidValue;
+  }
+
+  /** @param contentValidValue eligibility code; {@code null} omits the field */
+  public void setContentValidValue(String contentValidValue) {
+    this.contentValidValue = contentValidValue;
+  }
+
+  /** Step description, or {@code null} when omitted. */
+  public String getDescription() {
+    return description;
+  }
+
+  /** @param description step description; {@code null} omits the field, empty string clears on update */
+  public void setDescription(String description) {
+    this.description = description;
+  }
+
+  /** Step sort order, or {@code null} when omitted. */
+  public Integer getSortOrder() {
+    return sortOrder;
+  }
+
+  /** @param sortOrder non-negative sort order; {@code null} omits the field */
+  public void setSortOrder(Integer sortOrder) {
+    this.sortOrder = sortOrder;
   }
 }

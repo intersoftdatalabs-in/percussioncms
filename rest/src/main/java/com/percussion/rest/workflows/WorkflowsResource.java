@@ -41,6 +41,7 @@ import jakarta.ws.rs.core.UriInfo;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -93,6 +94,35 @@ public class WorkflowsResource {
     return items instanceof NamedObjectRefList list
         ? list
         : new NamedObjectRefList(items != null ? items : List.of());
+  }
+
+  /** Publishing eligibility codes accepted on step writes ({@code PSState.contentValidValue}). */
+  static final Set<String> STEP_CONTENT_VALID_VALUES = Set.of("y", "n", "i", "u", "x");
+
+  /**
+   * Rejects step-write fields that can never be stored: a present {@code contentValidValue} must be
+   * one of {@code y}/{@code n}/{@code i}/{@code u}/{@code x} (case-insensitive; blank is invalid) and
+   * a present {@code sortOrder} must be non-negative. Omitted fields stay omitted (unchanged on
+   * update, documented defaults on create).
+   */
+  static void validateWorkflowStepWrite(WorkflowStepWrite body) {
+    if (body == null) {
+      throw new WebApplicationException("Workflow step body is required", 400);
+    }
+    String contentValidValue = body.getContentValidValue();
+    if (contentValidValue != null
+        && !STEP_CONTENT_VALID_VALUES.contains(
+            contentValidValue.trim().toLowerCase(Locale.ROOT))) {
+      throw new WebApplicationException(
+          "Invalid contentValidValue '"
+              + contentValidValue
+              + "': expected one of y (Public), n (Draft), i (Ignore), u (Unpublish), x (Archive)",
+          400);
+    }
+    if (body.getSortOrder() != null && body.getSortOrder() < 0) {
+      throw new WebApplicationException(
+          "Invalid sortOrder " + body.getSortOrder() + ": must be a whole number >= 0", 400);
+    }
   }
 
   private static WebApplicationException mapMutationFailure(RuntimeException e) {
@@ -515,8 +545,9 @@ public class WorkflowsResource {
           "Slice 30 Admin. Inserts a step after `afterStep` (or the first existing step) via"
               + " IPSSteppedWorkflowService.createStep. Packaged default workflows (Default"
               + " Workflow, Simple Workflow, Local Content) are forbidden (403). Invalid names"
-              + " are 400. Jackson root wrap is WorkflowStepWrite. Transition graph design stays"
-              + " outside this surface.",
+              + " are 400. Optional contentValidValue (y/n/i/u/x), description, and sortOrder are"
+              + " stored on the new step. Jackson root wrap is WorkflowStepWrite. Transition graph"
+              + " design stays outside this surface.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -533,9 +564,7 @@ public class WorkflowsResource {
       })
   public WorkflowSummary createWorkflowStep(
       @PathParam("idOrName") String idOrName, WorkflowStepWrite body) {
-    if (body == null) {
-      throw new WebApplicationException("Workflow step body is required", 400);
-    }
+    validateWorkflowStepWrite(body);
     try {
       return requireAdaptor().createWorkflowStep(uriInfo.getBaseUri(), idOrName, body);
     } catch (WebApplicationException e) {
@@ -561,7 +590,9 @@ public class WorkflowsResource {
       description =
           "Slice 30 Admin. Renames a step and/or replaces assigned roles via"
               + " IPSSteppedWorkflowService.updateStep. Path stepName is the current name. Body"
-              + " `name` is the new name (may match). Packaged default workflows are 403.",
+              + " `name` is the new name (may match). Optional contentValidValue (y/n/i/u/x),"
+              + " description, and sortOrder replace the stored step values; omitted fields are"
+              + " unchanged. Packaged default workflows are 403.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -580,9 +611,7 @@ public class WorkflowsResource {
       @PathParam("idOrName") String idOrName,
       @PathParam("stepName") String stepName,
       WorkflowStepWrite body) {
-    if (body == null) {
-      throw new WebApplicationException("Workflow step body is required", 400);
-    }
+    validateWorkflowStepWrite(body);
     try {
       return requireAdaptor()
           .updateWorkflowStep(uriInfo.getBaseUri(), idOrName, stepName, body);

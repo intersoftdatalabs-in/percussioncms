@@ -1211,7 +1211,60 @@ export type WorkflowStepWriteBody = {
   name: string;
   afterStep?: string;
   roleNames?: string[];
+  /**
+   * Publishing eligibility code (#8401): y Public, n Draft, i Ignore, u Unpublish, x Archive.
+   * Omitted leaves the stored value unchanged on update; invalid codes are rejected with 400.
+   */
+  contentValidValue?: string;
+  /**
+   * Step description. Omitted leaves the stored value unchanged on update and defaults to the
+   * step name on create; empty string clears it on update.
+   */
+  description?: string;
+  /**
+   * Step sort order (whole number >= 0). Omitted leaves the stored value unchanged on update.
+   */
+  sortOrder?: number;
 };
+
+/** Publishing eligibility codes accepted by the step endpoints (#8401). */
+export const WORKFLOW_STEP_CONTENT_VALID_VALUES = ["y", "n", "i", "u", "x"] as const;
+
+export type WorkflowStepContentValidValue =
+  (typeof WORKFLOW_STEP_CONTENT_VALID_VALUES)[number];
+
+/** True when the value is a valid publishing eligibility code (case-insensitive). */
+export function isWorkflowStepContentValidValue(
+  value: string | undefined | null,
+): value is WorkflowStepContentValidValue {
+  if (value == null) {
+    return false;
+  }
+  return (WORKFLOW_STEP_CONTENT_VALID_VALUES as readonly string[]).includes(
+    value.trim().toLowerCase(),
+  );
+}
+
+/** Whole-number sort order >= 0, or blank which means "leave unchanged". */
+export function parseWorkflowStepSortOrder(
+  raw: string | number | undefined | null,
+): number | undefined | null {
+  if (raw == null) {
+    return undefined;
+  }
+  if (typeof raw === "number") {
+    return Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (!/^(0|[1-9]\d*)$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
 
 export const WORKFLOW_STEP_WRITE_ROOT = "WorkflowStepWrite";
 

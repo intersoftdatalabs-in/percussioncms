@@ -54,6 +54,20 @@ vi.mock("../../../main/ts/api/developer/workflowsApi", () => ({
   ],
   isValidWorkflowStepName: (name: string) =>
     !!name && name.trim().length > 0 && name.trim().length <= 50 && /^[\s\w-]+$/.test(name.trim()),
+  WORKFLOW_STEP_CONTENT_VALID_VALUES: ["y", "n", "i", "u", "x"],
+  parseWorkflowStepSortOrder: (raw: string | number | undefined | null) => {
+    if (raw == null) {
+      return undefined;
+    }
+    if (typeof raw === "number") {
+      return Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    return /^(0|[1-9]\d*)$/.test(trimmed) ? Number(trimmed) : null;
+  },
   wrapWorkflowContentTypesForWire: vi.fn((body) => ({ WorkflowContentTypes: body })),
   WORKFLOW_CONTENT_TYPES_ROOT: "WorkflowContentTypes",
   WORKFLOW_DESIGN_GAPS: [
@@ -591,6 +605,8 @@ describe("WorkflowDetailPanel", () => {
       name: "Review",
       afterStep: "Draft",
       roleNames: ["Admin"],
+      description: "",
+      contentValidValue: "n",
     });
     await waitFor(() => {
       expect(screen.getByTestId("developer-wf-step-notice").textContent).toContain(
@@ -641,7 +657,115 @@ describe("WorkflowDetailPanel", () => {
     expect(updateWorkflowStepMock).toHaveBeenCalledWith("Nightly QA", "Draft", {
       name: "Draft 2",
       roleNames: ["Admin"],
+      description: "",
+      contentValidValue: "n",
     });
+  });
+
+  it("sends publishing eligibility, description, and sort order on step create", async () => {
+    getWorkflowDetail.mockResolvedValue(sampleDetail);
+    render(<WorkflowDetailPanel name="Nightly QA" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-step-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-wf-step-name"), {
+      target: { value: "Legal Review" },
+    });
+    fireEvent.change(screen.getByTestId("developer-wf-step-content-valid"), {
+      target: { value: "y" },
+    });
+    fireEvent.change(screen.getByTestId("developer-wf-step-description"), {
+      target: { value: "Legal sign-off before publish" },
+    });
+    fireEvent.change(screen.getByTestId("developer-wf-step-sort-order"), {
+      target: { value: "40" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-step-save"));
+    await waitFor(() => {
+      expect(createWorkflowStepMock).toHaveBeenCalled();
+    });
+    expect(createWorkflowStepMock).toHaveBeenCalledWith("Nightly QA", {
+      name: "Legal Review",
+      afterStep: "Draft",
+      roleNames: ["Admin"],
+      description: "Legal sign-off before publish",
+      contentValidValue: "y",
+      sortOrder: 40,
+    });
+  });
+
+  it("populates eligibility fields when editing a step and saves the change", async () => {
+    getWorkflowDetail.mockResolvedValue({
+      ...sampleDetail,
+      workflowName: "Nightly QA",
+      defaultWorkflow: false,
+      workflowSteps: [
+        {
+          stepName: "Review",
+          description: "Editorial review",
+          contentValidValue: "i",
+          sortOrder: 30,
+          stepRoles: [{ roleName: "Admin" }],
+        },
+      ],
+    });
+    render(<WorkflowDetailPanel name="Nightly QA" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-step-edit-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-wf-step-desc-0").textContent).toContain(
+      "Editorial review",
+    );
+    expect(screen.getByTestId("developer-wf-step-cv-0").textContent).toContain("Ignore");
+    expect(screen.getByTestId("developer-wf-step-sort-0").textContent).toContain("30");
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-wf-step-edit-0"));
+    expect(
+      (screen.getByTestId("developer-wf-step-description") as HTMLInputElement).value,
+    ).toBe("Editorial review");
+    expect(
+      (screen.getByTestId("developer-wf-step-content-valid") as HTMLSelectElement).value,
+    ).toBe("i");
+    expect((screen.getByTestId("developer-wf-step-sort-order") as HTMLInputElement).value).toBe(
+      "30",
+    );
+    fireEvent.change(screen.getByTestId("developer-wf-step-content-valid"), {
+      target: { value: "y" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-step-save"));
+    await waitFor(() => {
+      expect(updateWorkflowStepMock).toHaveBeenCalled();
+    });
+    expect(updateWorkflowStepMock).toHaveBeenCalledWith("Nightly QA", "Review", {
+      name: "Review",
+      roleNames: ["Admin"],
+      description: "Editorial review",
+      contentValidValue: "y",
+      sortOrder: 30,
+    });
+  });
+
+  it("rejects an invalid sort order without calling the step endpoint", async () => {
+    getWorkflowDetail.mockResolvedValue(sampleDetail);
+    render(<WorkflowDetailPanel name="Nightly QA" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-step-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-wf-step-name"), {
+      target: { value: "Review" },
+    });
+    fireEvent.change(screen.getByTestId("developer-wf-step-sort-order"), {
+      target: { value: "-1" },
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-step-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-step-error").textContent).toContain(
+        DEV_MSG.WF_STEP_SORT_INVALID,
+      );
+    });
+    expect(createWorkflowStepMock).not.toHaveBeenCalled();
   });
 
   const customDetail = {

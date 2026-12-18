@@ -185,6 +185,78 @@ class WorkflowsAdaptorStepWriteTest {
   }
 
   @Test
+  void createStep_carriesEligibilityFieldsToSteppedPayload() throws Exception {
+    stubCustomWorkflow("Nightly QA");
+    WorkflowStepWrite body = body("Legal Review", "Draft");
+    body.setContentValidValue(" Y ");
+    body.setDescription("Legal sign-off before publish");
+    body.setSortOrder(40);
+    PSUiWorkflow saved = new PSUiWorkflow();
+    saved.setWorkflowName("Nightly QA");
+    when(stepped.createStep(eq("Nightly QA"), eq("Legal Review"), any())).thenReturn(saved);
+
+    adaptor.createWorkflowStep(null, "Nightly QA", body);
+
+    ArgumentCaptor<PSUiWorkflow> captor = ArgumentCaptor.forClass(PSUiWorkflow.class);
+    verify(stepped).createStep(eq("Nightly QA"), eq("Legal Review"), captor.capture());
+    PSUiWorkflowStep step = captor.getValue().getWorkflowSteps().get(0);
+    assertEquals("y", step.getContentValidValue());
+    assertEquals("Legal sign-off before publish", step.getDescription());
+    assertEquals(Integer.valueOf(40), step.getSortOrder());
+  }
+
+  @Test
+  void createStep_invalidContentValidValueIs400() {
+    stubCustomWorkflow("Nightly QA");
+    WorkflowStepWrite body = body("Review", "Draft");
+    body.setContentValidValue("z");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.createWorkflowStep(null, "Nightly QA", body));
+  }
+
+  @Test
+  void createStep_negativeSortOrderIs400() {
+    stubCustomWorkflow("Nightly QA");
+    WorkflowStepWrite body = body("Review", "Draft");
+    body.setSortOrder(-5);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.createWorkflowStep(null, "Nightly QA", body));
+  }
+
+  @Test
+  void updateStep_carriesEligibilityFieldsToSteppedPayload() throws Exception {
+    stubCustomWorkflow("Nightly QA");
+    WorkflowStepWrite body = body("Review 2", null);
+    body.setContentValidValue("i");
+    body.setDescription("");
+    body.setSortOrder(0);
+    PSUiWorkflow saved = new PSUiWorkflow();
+    saved.setWorkflowName("Nightly QA");
+    when(stepped.updateStep(eq("Nightly QA"), eq("Review"), any())).thenReturn(saved);
+
+    adaptor.updateWorkflowStep(null, "Nightly QA", "Review", body);
+
+    ArgumentCaptor<PSUiWorkflow> captor = ArgumentCaptor.forClass(PSUiWorkflow.class);
+    verify(stepped).updateStep(eq("Nightly QA"), eq("Review"), captor.capture());
+    PSUiWorkflowStep step = captor.getValue().getWorkflowSteps().get(0);
+    assertEquals("i", step.getContentValidValue());
+    assertEquals("", step.getDescription());
+    assertEquals(Integer.valueOf(0), step.getSortOrder());
+  }
+
+  @Test
+  void updateStep_invalidContentValidValueIs400() {
+    stubCustomWorkflow("Nightly QA");
+    WorkflowStepWrite body = body("Review 2", null);
+    body.setContentValidValue("Q");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateWorkflowStep(null, "Nightly QA", "Review", body));
+  }
+
+  @Test
   void updateStep_missingWorkflowIs404() {
     when(workflowService.findWorkflowsByName("missing")).thenReturn(List.of());
     WebApplicationException ex =
