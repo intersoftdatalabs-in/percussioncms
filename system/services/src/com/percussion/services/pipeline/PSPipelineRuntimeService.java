@@ -364,9 +364,8 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     // PAG-03: fail closed on invalid paging before hooks, webhooks, or adapters run so a
     // rejected page/pageSize executes nothing (Codex P2, #7937).
     validatePagingRequest(req);
-    boolean tracing = document.getApp() != null && document.getApp().isTracingEnabled();
-    StageClock clock = tracing ? new StageClock() : null;
-    String appName = document.getApp() != null ? document.getApp().getName() : null;
+    StageClock clock = newStageClock(document);
+    String appName = appNameOf(document);
     try {
       PipelineHookContext ctx = new PipelineHookContext(document, resource, req);
       runPreExecute(ctx, clock);
@@ -375,26 +374,13 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       validateJsonSchemaRequest(resource, req);
 
       PipelineExecuteResult result = newInitialResult(appName, resource);
-      boolean isQueryResource = PipelineResourceIr.KIND_QUERY.equalsIgnoreCase(resource.getKind());
-      QueryCacheKey cacheKey =
-          isQueryResource && isQueryCachingEnabled(resource)
-              ? buildQueryCacheKey(appName, resource, req)
-              : null;
+      QueryCacheKey cacheKey = queryCacheKey(appName, resource, req);
       CachedQueryEntry cached = cacheKey != null ? queryCache.get(cacheKey) : null;
       if (cached != null) {
-        result.setOperation(cached.operation());
-        result.setRows(copyRows(cached.rows()));
-        if (cached.meta() != null && !cached.meta().isEmpty()) {
-          result.getMeta().putAll(cached.meta());
-        }
-        if (clock != null) {
-          clock.stage("adapter", "ok", "cache-hit");
-        }
+        applyCachedResult(result, cached, clock);
       } else {
         executeAdapter(resource, req, appName, result);
-        if (clock != null) {
-          clock.stage("adapter", "ok", result.getOperation());
-        }
+        recordAdapterStage(clock, result.getOperation());
       }
       // PDT-03/MAP-03 (#8405): validate projected result rows (nested shape included) before
       // pager slicing, so the contract describes the full document the caller receives.
@@ -402,27 +388,10 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       // result must never poison the query cache for later calls.
       validateJsonSchemaResponse(resource, result);
       if (cached == null) {
-        if (cacheKey != null
-            && ("query".equals(result.getOperation()) || "http-query".equals(result.getOperation()))
-            && result.getRows() != null) {
-          CachedQueryEntry entry =
-              new CachedQueryEntry(
-                  result.getOperation(),
-                  copyRows(result.getRows()),
-                  result.getMeta() != null ? new LinkedHashMap<>(result.getMeta()) : Map.of());
-          synchronized (queryCache) {
-            queryCache.put(cacheKey, entry);
-            registerCacheDependencies(appName, resource, cacheKey);
-          }
-        } else if (!isQueryResource) {
-          invalidateCacheForMutation(appName, resource.getName());
-        }
+        updateQueryCache(appName, resource, cacheKey, result);
       }
       // PAG-02/03: sort before paging so page boundaries match configured sort order.
-      if ("query".equals(result.getOperation()) || "http-query".equals(result.getOperation())) {
-        applyPagerSort(result, resource);
-        applyPaging(result, resource, req);
-      }
+      applySortAndPagingIfQuery(resource, req, result);
       applyResultPageHtml(resource, req, result, clock);
 
       runPostExecute(ctx, result, clock);
@@ -430,16 +399,106 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       // Post hooks may append to context trace; publish full ordered trace on the result.
       result.setHookTrace(new ArrayList<>(ctx.getHookTrace()));
 
-      if (clock != null) {
-        publishTrace(appName, resource.getName(), result.getOperation(), req, clock, null);
-      }
+      recordExecuteTrace(appName, resource, result, req, clock);
       return result;
     } catch (PSPipelineIrException | RuntimeException e) {
-      if (clock != null) {
-        clock.stage("error", "error", e.getClass().getSimpleName());
-        publishTrace(appName, resource.getName(), null, req, clock, e.getMessage());
-      }
+      recordExecuteError(appName, resource, req, clock, e);
       throw e;
+    }
+  }
+
+  private static StageClock newStageClock(PipelineIrDocument document) {
+    boolean tracing = document.getApp() != null && document.getApp().isTracingEnabled();
+    return tracing ? new StageClock() : null;
+  }
+
+  private static String appNameOf(PipelineIrDocument document) {
+    return document.getApp() != null ? document.getApp().getName() : null;
+  }
+
+  private static QueryCacheKey queryCacheKey(
+      String appName, PipelineResourceIr resource, PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    boolean queryResource = PipelineResourceIr.KIND_QUERY.equalsIgnoreCase(resource.getKind());
+    if (!queryResource || !isQueryCachingEnabled(resource)) {
+      return null;
+    }
+    return buildQueryCacheKey(appName, resource, req);
+  }
+
+  private static void applyCachedResult(
+      PipelineExecuteResult result, CachedQueryEntry cached, StageClock clock) {
+    result.setOperation(cached.operation());
+    result.setRows(copyRows(cached.rows()));
+    if (cached.meta() != null && !cached.meta().isEmpty()) {
+      result.getMeta().putAll(cached.meta());
+    }
+    if (clock != null) {
+      clock.stage("adapter", "ok", "cache-hit");
+    }
+  }
+
+  private static void recordAdapterStage(StageClock clock, String operation) {
+    if (clock != null) {
+      clock.stage("adapter", "ok", operation);
+    }
+  }
+
+  private void updateQueryCache(
+      String appName,
+      PipelineResourceIr resource,
+      QueryCacheKey cacheKey,
+      PipelineExecuteResult result) {
+    if (shouldCacheResult(cacheKey, result)) {
+      CachedQueryEntry entry =
+          new CachedQueryEntry(
+              result.getOperation(),
+              copyRows(result.getRows()),
+              result.getMeta() != null ? new LinkedHashMap<>(result.getMeta()) : Map.of());
+      synchronized (queryCache) {
+        queryCache.put(cacheKey, entry);
+        registerCacheDependencies(appName, resource, cacheKey);
+      }
+    } else if (!PipelineResourceIr.KIND_QUERY.equalsIgnoreCase(resource.getKind())) {
+      invalidateCacheForMutation(appName, resource.getName());
+    }
+  }
+
+  private static boolean shouldCacheResult(QueryCacheKey cacheKey, PipelineExecuteResult result) {
+    return cacheKey != null
+        && ("query".equals(result.getOperation()) || "http-query".equals(result.getOperation()))
+        && result.getRows() != null;
+  }
+
+  private static void applySortAndPagingIfQuery(
+      PipelineResourceIr resource, PipelineExecuteRequest req, PipelineExecuteResult result)
+      throws PSPipelineIrException {
+    if ("query".equals(result.getOperation()) || "http-query".equals(result.getOperation())) {
+      applyPagerSort(result, resource);
+      applyPaging(result, resource, req);
+    }
+  }
+
+  private void recordExecuteTrace(
+      String appName,
+      PipelineResourceIr resource,
+      PipelineExecuteResult result,
+      PipelineExecuteRequest req,
+      StageClock clock) {
+    if (clock != null) {
+      publishTrace(appName, resource.getName(), result.getOperation(), req, clock, null);
+    }
+  }
+
+  private void recordExecuteError(
+      String appName,
+      PipelineResourceIr resource,
+      PipelineExecuteRequest req,
+      StageClock clock,
+      Exception e) {
+    if (clock != null) {
+      clock.stage("error", "error", e.getClass().getSimpleName());
+      publishTrace(appName, resource.getName(), null, req, clock, e.getMessage());
     }
   }
 

@@ -594,6 +594,17 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
   private static Map<String, Object> conditionContext(
       Map<String, Object> src, List<MappingEntryIr> mappings) {
     Map<String, Object> context = new LinkedHashMap<>(src);
+    putSourceKeyVariants(context, src);
+    for (MappingEntryIr m : mappings) {
+      if (m != null) {
+        putMappingAliases(context, src, m);
+      }
+    }
+    return context;
+  }
+
+  private static void putSourceKeyVariants(
+      Map<String, Object> context, Map<String, Object> src) {
     for (Map.Entry<String, Object> e : src.entrySet()) {
       if (e.getKey() == null) {
         continue;
@@ -601,39 +612,46 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
       context.putIfAbsent(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
       context.putIfAbsent(e.getKey().toUpperCase(Locale.ROOT), e.getValue());
     }
-    for (MappingEntryIr m : mappings) {
-      if (m == null) {
-        continue;
-      }
-      Object value = lookupBackend(src, m.getBackend());
-      List<String> aliases = new ArrayList<>();
-      String backend = m.getBackend() != null ? m.getBackend().trim() : "";
-      if (!backend.isBlank()) {
-        aliases.add(backend);
-        int dot = backend.lastIndexOf('.');
-        if (dot >= 0 && dot < backend.length() - 1) {
-          aliases.add(backend.substring(dot + 1));
-        }
-      }
-      if (m.getDocumentField() != null && !m.getDocumentField().isBlank()) {
-        aliases.add(m.getDocumentField().trim());
-      }
-      // Nested-path spellings (#8405): conditions may name a.b.c for a/b/c fields and vice versa.
-      String backendDot = PSPipelineNestedJson.dotJoinedPath(backend);
-      if (backendDot != null) {
-        aliases.add(backendDot);
-      }
-      String documentDot = PSPipelineNestedJson.dotJoinedPath(m.getDocumentField());
-      if (documentDot != null) {
-        aliases.add(documentDot);
-      }
-      for (String alias : aliases) {
-        context.putIfAbsent(alias, value);
-        context.putIfAbsent(alias.toLowerCase(Locale.ROOT), value);
-        context.putIfAbsent(alias.toUpperCase(Locale.ROOT), value);
-      }
+  }
+
+  private static void putMappingAliases(
+      Map<String, Object> context, Map<String, Object> src, MappingEntryIr mapping) {
+    Object value = lookupBackend(src, mapping.getBackend());
+    for (String alias : mappingAliases(mapping)) {
+      context.putIfAbsent(alias, value);
+      context.putIfAbsent(alias.toLowerCase(Locale.ROOT), value);
+      context.putIfAbsent(alias.toUpperCase(Locale.ROOT), value);
     }
-    return context;
+  }
+
+  private static List<String> mappingAliases(MappingEntryIr mapping) {
+    List<String> aliases = new ArrayList<>();
+    String backend = mapping.getBackend() != null ? mapping.getBackend().trim() : "";
+    addBackendAliases(aliases, backend);
+    if (mapping.getDocumentField() != null && !mapping.getDocumentField().isBlank()) {
+      aliases.add(mapping.getDocumentField().trim());
+    }
+    // Nested-path spellings (#8405): conditions may name a.b.c for a/b/c fields and vice versa.
+    String backendDot = PSPipelineNestedJson.dotJoinedPath(backend);
+    if (backendDot != null) {
+      aliases.add(backendDot);
+    }
+    String documentDot = PSPipelineNestedJson.dotJoinedPath(mapping.getDocumentField());
+    if (documentDot != null) {
+      aliases.add(documentDot);
+    }
+    return aliases;
+  }
+
+  private static void addBackendAliases(List<String> aliases, String backend) {
+    if (backend.isBlank()) {
+      return;
+    }
+    aliases.add(backend);
+    int dot = backend.lastIndexOf('.');
+    if (dot >= 0 && dot < backend.length() - 1) {
+      aliases.add(backend.substring(dot + 1));
+    }
   }
 
   /**
