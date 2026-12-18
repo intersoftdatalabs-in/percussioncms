@@ -1636,6 +1636,8 @@ export const DEV_MSG_KEYS = {
   PIPE_SELECTOR_NATIVE: "perc.ui.developer@Native statement",
   PIPE_SELECTOR_NATIVE_PLACEHOLDER:
     "perc.ui.developer@SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id",
+  PIPE_SELECTOR_NATIVE_TOKENS:
+    "perc.ui.developer@Use named :param tokens only (for example :sku). One SELECT/WITH statement; PSXPARAM tokens, ${...} interpolation, positional ? placeholders, and DML/DDL are rejected.",
   PIPE_SELECTOR_DISTINCT: "perc.ui.developer@DISTINCT",
   PIPE_SELECTOR_SAVE: "perc.ui.developer@Save selector",
   PIPE_SELECTOR_SAVING: "perc.ui.developer@Saving…",
@@ -1750,6 +1752,11 @@ export const DEV_MSG_KEYS = {
   PIPE_FILTER_VALUE_TYPE: "perc.ui.developer@Literal type",
   PIPE_FILTER_COLLECTION_VALUES:
     "perc.ui.developer@Collection values (comma separated)",
+  PIPE_FILTER_OMIT_WHEN_NULL: "perc.ui.developer@Omit when null",
+  PIPE_FILTER_ADD_PREDICATE: "perc.ui.developer@Add predicate",
+  PIPE_FILTER_REMOVE_PREDICATE: "perc.ui.developer@Remove predicate",
+  PIPE_FILTER_ADD_NESTED_PREDICATE: "perc.ui.developer@Add nested predicate",
+  PIPE_FILTER_REMOVE_NESTED_PREDICATE: "perc.ui.developer@Remove nested predicate",
   PIPE_CATALOG_REFRESH: "perc.ui.developer@Refresh catalog",
   PIPE_CATALOG_ERROR:
     "perc.ui.developer@Could not load the live catalog; manual entry still works.",

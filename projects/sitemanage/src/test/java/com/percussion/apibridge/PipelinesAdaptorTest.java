@@ -5254,6 +5254,84 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putSqlBackendTank_rejectsTankSwitchWhenExistingUpdaterKeysAreNotUnique_BDT06()
+      throws Exception {
+    // BDT-06 (#8485): putUpdater validates unique-index coverage, but switching the tank via
+    // putSqlBackendTank previously bypassed it. The existing updater key NAME is mapped yet not
+    // covered by a primary key / unique index (ID is the PK, ORDER_ID+NAME is unique), so the
+    // tank switch must fail closed and persist nothing.
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineResourceIr resource =
+        sqlTankResource(
+            "orders", PipelineResourceIr.KIND_UPDATE, "cms", List.of("ID", "NAME", "ORDER_ID"));
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowUpdate(true);
+    updater.setKeyColumns(new ArrayList<>(List.of("NAME")));
+    resource.getStages().setUpdater(updater);
+    PipelineIrDocument doc = docWithResource(resource);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) ->
+                new PipelinesAdaptor.TableMetadata(
+                    List.of("ID", "NAME", "ORDER_ID"),
+                    List.of(List.of("ID"), List.of("ORDER_ID", "NAME"))),
+            cmsCatalog());
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank body =
+          sqlTank("cms", List.of(sqlTable("ORDERS", "o")), List.of());
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putSqlBackendTank(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("unique index"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putSqlBackendTank_allowsTankSwitchWhenExistingUpdaterKeysCoverUniqueIndex_BDT06()
+      throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineResourceIr resource =
+        sqlTankResource(
+            "orders", PipelineResourceIr.KIND_UPDATE, "cms", List.of("ID", "NAME", "ORDER_ID"));
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowUpdate(true);
+    updater.setKeyColumns(new ArrayList<>(List.of("ID")));
+    resource.getStages().setUpdater(updater);
+    PipelineIrDocument doc = docWithResource(resource);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) ->
+                new PipelinesAdaptor.TableMetadata(
+                    List.of("ID", "NAME", "ORDER_ID"),
+                    List.of(List.of("ID"), List.of("ORDER_ID", "NAME"))),
+            cmsCatalog());
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSqlBackendTank body =
+          sqlTank("cms", List.of(sqlTable("ORDERS", "o")), List.of());
+      PipelineSqlBackendTank saved =
+          adaptor.putSqlBackendTank(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body);
+      assertEquals("cms", saved.getDatasourceId());
+      verify(ir).save(any());
+    }
+  }
+
+  @Test
   void putUpdater_rejectsAmbiguousPhysicalTableKeyOnSelfJoin() throws Exception {
     PipelineIrDocument nativeDoc =
         selfJoinUpdaterDoc(List.of("PSX_ADMINLOOKUP.NAME"));

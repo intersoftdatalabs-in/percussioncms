@@ -1977,10 +1977,15 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       // Multi-table UPDATE tanks require table-qualified updater keys (TXN-02): revalidate any
       // persisted updater policy against the new tank shape so a switch to multi-table fails
       // closed instead of persisting bare/ambiguous keys.
+      // BDT-06 (parent #1690): also revalidate uniqueness against live JDBC metadata for the
+      // NEW tank. putUpdater already does this, but a tank switch previously bypassed it, so a
+      // datasource-bound tank could be persisted under updater keys that are missing or not
+      // covered by a primary key / unique index on the new table.
       UpdaterStageIr existingUpdater =
           resourceIr.getStages() != null ? resourceIr.getStages().getUpdater() : null;
       if (existingUpdater != null && existingUpdater.isPresent()) {
         requireValidKeyColumns(resourceIr, existingUpdater);
+        requireUniqueIndexKeyColumns(resourceIr, existingUpdater);
       }
       ir.save(doc);
 

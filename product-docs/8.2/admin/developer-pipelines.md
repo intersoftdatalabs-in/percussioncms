@@ -191,7 +191,13 @@ stays on `GET …/openapi`.
   Request-context values are populated by the server from the authenticated
   session and the live request — client-supplied context in a request body is
   overwritten and cannot spoof a binding — and every value reaches SQL as a bound
-  parameter. Empty columns and other malformed groups fail closed (**400**). If
+  parameter. The operator picker offers the product SQL set — `=`, `<>`, `!=`,
+  `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `IS NULL`, `IS NOT
+  NULL` — and any other operator is rejected at save (**400**), not at execute.
+  **Add predicate** / **Remove predicate** (and their nested counterparts) grow
+  or shrink the clause lists beyond the default tree, and **Omit when null** on
+  a predicate elides that clause at execute when its bound value is missing or
+  null. Empty columns and other malformed groups fail closed (**400**). If
   the resource already has a non-local HTTP backend or leftover credentials in
   the URL, save is **400**. Classic XML Applications are not rewritten.
 - **Field mappings** save ordered **document field → backend field** rows on the
@@ -259,7 +265,10 @@ stays on `GET …/openapi`.
   JDBC metadata: every key must exist in the table's columns and the key set
   must cover a primary key or unique index on its table (a superset of a
   unique index is still unique; a non-key column fails closed with **400**
-  naming the table and its unique keys). Multi-table tanks require
+  naming the table and its unique keys). Switching the backend by saving a new
+  SQL tank re-runs the same live unique-index validation against the persisted
+  updater keys, so a tank switch that would leave missing, ambiguous, or
+  non-unique keys fails closed (**400**) and stores nothing. Multi-table tanks require
   `alias.column` keys; single-table tanks accept bare names or the table
   alias. Unreadable metadata fails closed with **400** rather than a silent
   pass. Resources without a datasource-bound SQL tank keep the mapped-column
@@ -558,7 +567,11 @@ remains available when a catalog is empty or unavailable.
    DML/DDL keywords (including `SELECT ... INTO`, which creates a table or
    writes a server file on some databases), multi-statement (semicolon) SQL, and
    non-query statements
-   fail closed with a clear **400** error before anything is stored. A blank
+   fail closed with a clear **400** error before anything is stored. Values
+   enter only as named `:param` tokens (bound as JDBC parameters at execute);
+   classic `PSXPARAM` tokens, `${...}` interpolation, and positional `?`
+   placeholders are rejected the same way, while a `:name` inside a quoted
+   literal is ordinary text and binds nothing. A blank
    statement clears native execution and falls back to the WHERE-based
    selector; leaving a field unchanged preserves the stored value.
 3. Choose **Save selector**. Success shows a saved notice and the stored
@@ -583,9 +596,15 @@ remains available when a catalog is empty or unavailable.
 
 1. As **Admin**, open an application detail page and enter a **resource** name
    in **Test invoke**.
-2. In **Nested filter groups**, set the **root** AND/OR operator, a leaf
-   predicate (column / operator / value), and a nested group of two predicates.
-   The default tree is `(sku = SKU-1) AND (qty = 3 OR qty = 99)`.
+2. In **Nested filter groups**, set the **root** AND/OR operator, author leaf
+   predicates (column / operator / value), and set the nested group operator
+   with its own predicates. Use **Add predicate** / **Remove predicate** (and
+   **Add nested predicate** / **Remove nested predicate**) to build as many
+   clauses as the filter needs; the operator picker covers the full product
+   set (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE`, `IN`,
+   `NOT IN`, `IS NULL`, `IS NOT NULL`), and **Omit when null** skips a clause
+   whose bound value is missing at execute. The default tree is
+   `(sku = SKU-1) AND (qty = 3 OR qty = 99)`.
 3. Choose **Save filter groups**. Success shows a saved notice. A blank column
    or other malformed group fails closed in the chrome (or **400** from REST).
    A leftover credentialed URL or cloud HTTP backend on the same resource is
@@ -1018,6 +1037,10 @@ matching every payload.
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-selector-page-tank.spec.js`.
 - Surface-filtered Playwright for nested filter groups save + Test invoke lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-nested-filter-groups.spec.js`.
+- Surface-filtered Playwright for the filter-builder completion (added root
+  predicate with `>=` + omit-when-null save, and manual-query token-guard
+  rejection) lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-filter-builder-sel.spec.js`.
 - Surface-filtered Playwright for expanded value bindings (`COLLECTION` `IN`,
   `HEADER` operand, `NUMBER` typed literal) save + reload persistence + Test
   invoke lives under
