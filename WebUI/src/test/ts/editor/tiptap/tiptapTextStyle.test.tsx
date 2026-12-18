@@ -80,6 +80,28 @@ describe("span style sanitizers (#8397)", () => {
     expect(styles.fontSize).toBe("14px");
   });
 
+  it("keeps the earlier valid value when a later duplicate is invalid (#8458)", () => {
+    // CSS cascade: an invalid later declaration is dropped, not applied
+    // over the earlier valid one.
+    expect(parseSafeSpanStyles("color: red; color: notacolor").color).toBe(
+      "red",
+    );
+    expect(
+      parseSafeSpanStyles("font-weight: 700; font-weight: bogus").fontWeight,
+    ).toBe("700");
+    // A later VALID duplicate still wins, over an invalid or valid earlier.
+    expect(parseSafeSpanStyles("color: notacolor; color: blue").color).toBe(
+      "blue",
+    );
+    expect(parseSafeSpanStyles("color: red; color: blue").color).toBe("blue");
+    // HTML level: the stored span keeps the valid color through a round-trip.
+    const html = roundTripHtmlFragment(
+      '<p><span style="color: red; color: notacolor;">Dup</span></p>',
+    );
+    expect(html).toContain("color: red;");
+    expect(html).not.toContain("notacolor");
+  });
+
   it("accepts percentage rgb() and rejects malformed rgb() (#8397 review)", () => {
     expect(sanitizeCssColor("rgb(100%, 0%, 0%)")).toBe("rgb(100%, 0%, 0%)");
     expect(sanitizeCssColor("rgb(100% 0% 0%)")).toBe("rgb(100% 0% 0%)");
@@ -257,6 +279,45 @@ describe("textStyle + percAnchor commands (#8397)", () => {
       );
     } finally {
       wrapping.destroy();
+    }
+  });
+
+  it("shows/hides the empty-bookmark badge live as content changes (#8458)", () => {
+    const editor = makeEditor('<p>A<a name="s1" id="s1"></a>B</p>');
+    try {
+      const anchorEdit = () =>
+        editor.view.dom.querySelector(".perc-anchor-edit");
+      const badgeVisible = () => anchorEdit()?.textContent.includes("⚓");
+      // Empty bookmark: the ⚓ badge renders beside the contentDOM.
+      expect(badgeVisible()).toBe(true);
+      // The badge is non-editable chrome: Chromium otherwise lets the
+      // caret land in it at the empty anchor's boundary and typed text
+      // leaks into the badge span instead of the anchor content (#8458
+      // live proof, Playwright spec editor-host-tiptap-span-color-anchor).
+      expect(
+        anchorEdit()?.querySelector('span[aria-hidden="true"]')
+          ?.getAttribute("contenteditable"),
+      ).toBe("false");
+      // Caret inside the empty anchor (paragraph content starts at 1,
+      // "A" is one unit, the anchor node opens at 2, its content at 3).
+      editor.commands.setTextSelection(3);
+      editor.commands.insertContent("hi");
+      expect(editor.getHTML()).toContain('<a name="s1" id="s1">hi</a>');
+      // No re-render happened: the node view update() hid the badge live.
+      expect(badgeVisible()).toBe(false);
+      // Rename under the caret syncs the edit-surface anchor attrs live.
+      expect(editor.commands.insertPercAnchor("renamed")).toBe(true);
+      expect(anchorEdit()?.querySelector("a")?.getAttribute("name")).toBe(
+        "renamed",
+      );
+      expect(badgeVisible()).toBe(false);
+      // Deleting the anchor's text brings the badge back live.
+      editor.commands.setTextSelection({ from: 3, to: 5 });
+      editor.commands.deleteSelection();
+      expect(editor.getHTML()).toContain('<a name="renamed" id="renamed"></a>');
+      expect(badgeVisible()).toBe(true);
+    } finally {
+      editor.destroy();
     }
   });
 
