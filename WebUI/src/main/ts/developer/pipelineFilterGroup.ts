@@ -197,7 +197,7 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
       return "Filter predicate CMS item status must be TABLE.COLUMN (CONTENTSTATUS, WORKFLOWAPPS, or STATES)";
     }
   }
-  if (!unary && rightKind !== "COLLECTION" && !String(node.right ?? "").trim() && !node.omitWhenNull) {
+  if (rightKind !== "COLLECTION" && !String(node.right ?? "").trim() && !node.omitWhenNull) {
     return "Filter predicate value is required";
   }
   if (
