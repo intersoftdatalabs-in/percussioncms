@@ -287,6 +287,59 @@ class SlotsAdaptorFinderWriteTest {
     verify(systemDesign).releaseLocks(eq(List.of(guid)), eq("test-session"), eq("Admin"));
   }
 
+  @Test
+  void put_slotTypeInline_writesUnderHeldLock() throws Exception {
+    IPSTemplateSlot slot = stubSlot("rffList");
+    stubReloadByName("rffList", slot);
+    stubHeldLock();
+    when(designWs.loadSlots(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(slot));
+    when(slot.getSlottypeEnum())
+        .thenReturn(com.percussion.services.assembly.IPSTemplateSlot.SlotType.INLINE);
+
+    SlotDetail body = new SlotDetail();
+    body.setSlotType("INLINE");
+
+    SlotDetail updated = adaptor.updateSlot(null, "rffList", body);
+
+    verify(slot)
+        .setSlottype(com.percussion.services.assembly.IPSTemplateSlot.SlotType.INLINE);
+    assertEquals("INLINE", updated.getSlotType());
+    verify(designWs).saveSlots(anyList(), eq(false), eq("test-session"), eq("Admin"));
+  }
+
+  @Test
+  void put_slotTypeInvalid_is400() throws Exception {
+    IPSTemplateSlot slot = stubSlot("rffList");
+    stubReloadByName("rffList", slot);
+    stubHeldLock();
+    when(designWs.loadSlots(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(slot));
+
+    SlotDetail body = new SlotDetail();
+    body.setSlotType("SIDEBAR");
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.updateSlot(null, "rffList", body));
+    assertTrue(ex.getMessage().contains("slotType must be REGULAR or INLINE"), ex.getMessage());
+    verify(designWs, never()).saveSlots(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void put_slotTypeUnlocked_is409() throws Exception {
+    IPSTemplateSlot slot = stubSlot("rffList");
+    stubReloadByName("rffList", slot);
+    when(systemDesign.isLocked(anyList(), eq("Admin"))).thenReturn(Collections.singletonList(null));
+
+    SlotDetail body = new SlotDetail();
+    body.setSlotType("INLINE");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.updateSlot(null, "rffList", body));
+    assertEquals(409, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().toLowerCase().contains("lock"), ex.getMessage());
+    verify(designWs, never()).saveSlots(anyList(), anyBoolean(), any(), any());
+  }
+
   private IPSTemplateSlot stubSlot(String name) {
     IPSTemplateSlot slot = mock(IPSTemplateSlot.class);
     when(slot.getName()).thenReturn(name);

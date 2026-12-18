@@ -990,6 +990,20 @@ export const DEV_MSG_KEYS = {
   SLOT_ASSOC_CT_PLACEHOLDER: "perc.ui.developer@Content type name or GUID",
   SLOT_ASSOC_TPL_PLACEHOLDER: "perc.ui.developer@Template name or GUID",
   SLOT_ASSOC_UNKNOWN: "perc.ui.developer@Unknown content type or template.",
+  SLOT_COPY: "perc.ui.developer@Copy slot",
+  SLOT_COPY_HINT:
+    "perc.ui.developer@Copy this slot to a new unique name. Slot type, finder, relationship, finder arguments, and associations are copied. Save or cancel the current edit first.",
+  SLOT_COPY_NAME: "perc.ui.developer@New slot name",
+  SLOT_COPY_SAVE: "perc.ui.developer@Copy slot",
+  SLOT_COPIED: "perc.ui.developer@Slot copied.",
+  SLOT_COPY_ERROR: "perc.ui.developer@Could not copy slot.",
+  SLOT_RENAME: "perc.ui.developer@Rename slot",
+  SLOT_RENAME_HINT:
+    "perc.ui.developer@Rename this slot to a new unique name. System slots cannot be renamed. Save or cancel the current edit first.",
+  SLOT_RENAMED: "perc.ui.developer@Slot renamed.",
+  SLOT_RENAME_ERROR: "perc.ui.developer@Could not rename slot.",
+  SLOT_PICKER_HINT:
+    "perc.ui.developer@Pick a registered finder or relationship type from the suggestions, or type a custom value.",
   SLOT_GAPS: "perc.ui.developer@Known limitations of this endpoint",
   SLOT_TABS_LABEL: "perc.ui.developer@Slot editor sections",
   SLOT_TAB_GENERAL: "perc.ui.developer@General",
@@ -2220,7 +2234,7 @@ export const DEV_MSG_KEYS = {
   IF_FORM_AUTHTYPE: "perc.ui.developer@Legacy authtype",
   IF_NAME_HINT:
     "perc.ui.developer@Required. Unique, no spaces, wildcards, or path characters.",
-  IF_NAME_READONLY: "perc.ui.developer@Name cannot be changed after the filter is created.",
+  IF_NAME_READONLY: "perc.ui.developer@Use Rename item filter below to change the name.",
   IF_SAVE_ERROR: "perc.ui.developer@Could not save item filter.",
   IF_DELETE_ERROR: "perc.ui.developer@Could not delete item filter.",
   IF_DELETE_CONFIRM: "perc.ui.developer@Delete this item filter?",
@@ -2258,6 +2272,20 @@ export const DEV_MSG_KEYS = {
   IF_PARAM_REMOVE: "perc.ui.developer@Remove",
   IF_PARAM_NAME: "perc.ui.developer@Param name",
   IF_PARAM_VALUE: "perc.ui.developer@Param value",
+  IF_COPY: "perc.ui.developer@Copy item filter",
+  IF_COPY_HINT:
+    "perc.ui.developer@Copy this item filter to a new unique name. Description, rules, parent, and legacy authtype are copied.",
+  IF_COPY_NAME: "perc.ui.developer@New item filter name",
+  IF_COPY_SAVE: "perc.ui.developer@Copy item filter",
+  IF_COPIED: "perc.ui.developer@Item filter copied.",
+  IF_COPY_ERROR: "perc.ui.developer@Could not copy item filter.",
+  IF_RENAME: "perc.ui.developer@Rename item filter",
+  IF_RENAME_HINT:
+    "perc.ui.developer@Rename this item filter to a new unique name. Description, rules, parent, and legacy authtype are unchanged.",
+  IF_RENAMED: "perc.ui.developer@Item filter renamed.",
+  IF_RENAME_ERROR: "perc.ui.developer@Could not rename item filter.",
+  IF_RULE_PICKER_HINT:
+    "perc.ui.developer@Pick a registered item filter rule extension from the suggestions, or type a custom extension name.",
   IF_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
   IF_GAP_RULE_EDIT: "perc.ui.developer@Rule and parameter editing not supported via this chrome",
   DF_LOADING: "perc.ui.developer@Loading display formats...",

@@ -58,4 +58,14 @@ public class TestItemFilterAdaptor implements IItemFilterAdaptor {
   public ItemFilter findItemFilter(String idOrName) {
     return null;
   }
+
+  @Override
+  public ItemFilter copyItemFilter(String idOrName, String newName) {
+    return null;
+  }
+
+  @Override
+  public ItemFilter renameItemFilter(String idOrName, String newName) {
+    return null;
+  }
 }

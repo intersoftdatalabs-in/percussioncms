@@ -207,8 +207,9 @@ public class SlotsAdaptor implements ISlotsAdaptor {
     }
     boolean finderWrite = wantsFinderWrite(body);
     boolean assocWrite = body.getAssociations() != null;
-    boolean designWrite = finderWrite || assocWrite;
-    String lockPrefix = designLockPrefix(finderWrite, assocWrite);
+    boolean slotTypeWrite = wantsSlotTypeWrite(body);
+    boolean designWrite = finderWrite || assocWrite || slotTypeWrite;
+    String lockPrefix = designLockPrefix(finderWrite, assocWrite, slotTypeWrite);
     if (designWrite) {
       requireAdmin();
       requireSessionUserForDesignWrite();
@@ -388,6 +389,115 @@ public class SlotsAdaptor implements ISlotsAdaptor {
       log.error("Failed to create slot {}: {}", name, e.getMessage(), e);
       throw new IllegalStateException("Failed to create slot", e);
     }
+  }
+
+  @Override
+  public SlotDetail copySlot(URI baseUri, String idOrName, String newName) {
+    requireAdmin();
+    if (StringUtils.isBlank(idOrName)) {
+      throw new IllegalArgumentException("idOrName is required");
+    }
+    if (idOrName.trim().contains("*")) {
+      throw new IllegalArgumentException("idOrName must not contain wildcards");
+    }
+    String name = requireValidNewSlotName(newName);
+    requireSessionUserForDesignWrite();
+    String session = currentSession();
+    String user = currentUser();
+    // Resolve the source first: a missing source is 404 even when the target name
+    // is taken (matches ItemFilterAdaptor.copyItemFilter ordering, #8402 review).
+    IPSTemplateSlot source;
+    try {
+      source = resolveSlot(idOrName.trim(), false);
+    } catch (PSErrorResultsException e) {
+      log.debug("Slot not found for copy {}: {}", idOrName, e.getMessage());
+      return null;
+    }
+    if (source == null) {
+      return null;
+    }
+    assertNameUnique(name);
+    try {
+      List<IPSTemplateSlot> created = designWs.createSlots(List.of(name), session, user);
+      if (created == null || created.isEmpty() || created.get(0) == null) {
+        throw new IllegalStateException("Design WS createSlots returned empty");
+      }
+      IPSTemplateSlot copy = created.get(0);
+      copySlotFields(source, copy, name);
+      designWs.saveSlots(Collections.singletonList(copy), true, session, user);
+      // The copy is already persisted here; a reload failure must not turn the
+      // outcome into a 404. Fall back to the in-hand copy detail.
+      try {
+        IPSTemplateSlot reloaded = resolveSlot(name, false);
+        return reloaded != null ? toDetail(reloaded) : toDetail(copy);
+      } catch (Exception reloadFailure) {
+        log.warn(
+            "Copied slot {} but reload failed; returning in-hand detail: {}",
+            name,
+            reloadFailure.getMessage());
+        return toDetail(copy);
+      }
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw mapCreateNameCollision(name, e);
+    } catch (PSErrorsException e) {
+      throw mapCreatePersistFailure(name, e, "Failed to copy slot");
+    } catch (Exception e) {
+      if (isAlreadyExistsFailure(e)) {
+        throw new WebApplicationException("Slot already exists: " + name, 409);
+      }
+      log.error("Failed to copy slot {} to {}: {}", idOrName, name, e.getMessage(), e);
+      throw new IllegalStateException("Failed to copy slot", e);
+    }
+  }
+
+  /** Validate a copy/rename target slot name; same rules as rename (no whitespace/wildcards). */
+  private static String requireValidNewSlotName(String raw) {
+    if (StringUtils.isBlank(raw)) {
+      throw new IllegalArgumentException("name is required");
+    }
+    String name = raw.trim();
+    if (containsWhitespace(name)) {
+      throw new IllegalArgumentException("name cannot contain whitespace");
+    }
+    if (name.contains("*") || name.contains("%")) {
+      throw new IllegalArgumentException("name must not contain wildcards");
+    }
+    return name;
+  }
+
+  /** Copy every writable design/properties field from the source slot onto the new slot. */
+  private static void copySlotFields(IPSTemplateSlot source, IPSTemplateSlot copy, String newName) {
+    String sourceLabel = StringUtils.defaultString(source.getLabel());
+    String sourceName = StringUtils.defaultString(source.getName());
+    if (StringUtils.isBlank(sourceLabel) || sourceLabel.equalsIgnoreCase(sourceName)) {
+      copy.setLabel(newName);
+    } else {
+      copy.setLabel(sourceLabel);
+    }
+    copy.setDescription(source.getDescription());
+    if (source.getSlottypeEnum() != null) {
+      copy.setSlottype(source.getSlottypeEnum());
+    }
+    if (source.getFinderName() != null) {
+      copy.setFinderName(source.getFinderName());
+    }
+    if (source.getRelationshipName() != null) {
+      copy.setRelationshipName(source.getRelationshipName());
+    }
+    Map<String, String> args = source.getFinderArguments();
+    copy.setFinderArguments(args == null || args.isEmpty() ? null : new HashMap<>(args));
+    if (source.getSlotLayout() != null && !source.getSlotLayout().isEmpty()) {
+      copy.setSlotLayout(new HashMap<>(source.getSlotLayout()));
+    }
+    if (source.getSlotStyles() != null && !source.getSlotStyles().isEmpty()) {
+      copy.setSlotStyles(new HashMap<>(source.getSlotStyles()));
+    }
+    if (source.getSlotAssociations() != null && !source.getSlotAssociations().isEmpty()) {
+      copy.setSlotAssociations(new ArrayList<>(source.getSlotAssociations()));
+    }
+    copy.setSystemSlot(false);
   }
 
   @Override
@@ -789,13 +899,33 @@ public class SlotsAdaptor implements ISlotsAdaptor {
   }
 
   static String designLockPrefix(boolean finderWrite, boolean assocWrite) {
+    return designLockPrefix(finderWrite, assocWrite, false);
+  }
+
+  static String designLockPrefix(
+      boolean finderWrite, boolean assocWrite, boolean slotTypeWrite) {
     if (finderWrite && assocWrite) {
       return "Could not save slot finder/relationship or associations";
     }
+    if (finderWrite) {
+      return slotTypeWrite
+          ? "Could not save slot finder/relationship or slot type"
+          : "Could not save slot finder/relationship";
+    }
     if (assocWrite) {
-      return "Could not save slot associations";
+      return slotTypeWrite
+          ? "Could not save slot associations or slot type"
+          : "Could not save slot associations";
+    }
+    if (slotTypeWrite) {
+      return "Could not save slot type";
     }
     return "Could not save slot finder/relationship";
+  }
+
+  /** Non-blank {@code slotType} on PUT is an editable design write (#8402). */
+  static boolean wantsSlotTypeWrite(SlotDetail body) {
+    return body != null && StringUtils.isNotBlank(body.getSlotType());
   }
 
   static boolean wantsFinderWrite(SlotDetail body) {
@@ -844,6 +974,9 @@ public class SlotsAdaptor implements ISlotsAdaptor {
     if (body.getDescription() != null) {
       slot.setDescription(body.getDescription());
     }
+    if (wantsSlotTypeWrite(body)) {
+      slot.setSlottype(parseSlotType(body.getSlotType()));
+    }
     // Non-null layout/styles replace definition maps (empty/schema-only clears to defaults).
     if (body.getSlotLayout() != null) {
       slot.setSlotLayout(body.getSlotLayout());
@@ -867,6 +1000,10 @@ public class SlotsAdaptor implements ISlotsAdaptor {
   }
 
   private void applyFinderRelationshipUpdates(SlotDetail body) {
+    if (wantsSlotTypeWrite(body)) {
+      // Validates REGULAR/INLINE (400) before any save.
+      parseSlotType(body.getSlotType());
+    }
     if (body.getFinderName() != null) {
       requireValidFinder(body.getFinderName());
     }

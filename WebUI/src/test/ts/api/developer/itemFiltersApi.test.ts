@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  copyItemFilter,
   createItemFilter,
   deleteItemFilter,
   getItemFilterDetail,
@@ -11,9 +12,12 @@ import {
   isValidFilterName,
   listItemFilters,
   normalizeFilterName,
+  renameItemFilter,
   unwrapItemFilter,
   updateItemFilter,
+  wrapItemFilterCopyForWire,
   wrapItemFilterForWire,
+  wrapItemFilterRenameForWire,
 } from "../../../../main/ts/api/developer/itemFiltersApi";
 import { PATHS } from "../../../../main/ts/api/paths";
 
@@ -43,6 +47,39 @@ describe("item filter name validation", () => {
     expect(isItemFilterWriteReady({ isNew: true, name: "preview" })).toBe(true);
     expect(isItemFilterWriteReady({ isNew: false, name: "preview" })).toBe(true);
     expect(isItemFilterWriteReady({ isNew: false, name: "" })).toBe(false);
+  });
+});
+
+describe("item filter copy/rename wire wrap (#8402)", () => {
+  it("wraps copy and rename under their roots", () => {
+    expect(wrapItemFilterCopyForWire({ name: "  previewCopy  " })).toEqual({
+      ItemFilterCopy: { name: "previewCopy" },
+    });
+    expect(wrapItemFilterRenameForWire({ name: "renamedPreview" })).toEqual({
+      ItemFilterRename: { name: "renamedPreview" },
+    });
+  });
+
+  it("POSTs copy and rename to the sub-resource paths", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ ItemFilter: { name: "doneItems", rules: [] } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const copied = await copyItemFilter("preview", "previewCopy");
+      expect(copied.name).toBe("doneItems");
+      const copyUrl = String(fetchMock.mock.calls[0][0]);
+      expect(copyUrl).toContain(`${PATHS.ITEM_FILTERS}/preview/copy`);
+      const renamed = await renameItemFilter("preview", "renamedPreview");
+      expect(renamed.name).toBe("doneItems");
+      const renameUrl = String(fetchMock.mock.calls[1][0]);
+      expect(renameUrl).toContain(`${PATHS.ITEM_FILTERS}/preview/rename`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

@@ -171,6 +171,52 @@ export async function updateItemFilter(
   return unwrapItemFilter(payload);
 }
 
+/** Jackson root for ItemFilterCopyRequest (POST /services/itemfilters/{idOrName}/copy, #8402). */
+export const ITEM_FILTER_COPY_ROOT = "ItemFilterCopy";
+
+/** Wire JSON for item filter copy — a flat body fails server UNWRAP_ROOT_VALUE. */
+export function wrapItemFilterCopyForWire(
+  body: { name: string },
+): Record<string, { name: string }> {
+  return { [ITEM_FILTER_COPY_ROOT]: { name: normalizeFilterName(body.name) } };
+}
+
+/**
+ * POST /services/itemfilters/{idOrName}/copy — Admin. Copies description, rules (with
+ * parameters), parent filter, and legacyAuthtype to the new name. Duplicate is 409. Invalid
+ * name is 400. Missing source is 404.
+ */
+export async function copyItemFilter(idOrName: string, newName: string): Promise<ItemFilter> {
+  const payload = await post<unknown>(
+    `${PATHS.ITEM_FILTERS}/${encodeURIComponent(idOrName)}/copy`,
+    wrapItemFilterCopyForWire({ name: newName }),
+  );
+  return unwrapItemFilter(payload);
+}
+
+/** Jackson root for ItemFilterRenameRequest (POST /services/itemfilters/{idOrName}/rename, #8402). */
+export const ITEM_FILTER_RENAME_ROOT = "ItemFilterRename";
+
+/** Wire JSON for item filter rename — a flat body fails server UNWRAP_ROOT_VALUE. */
+export function wrapItemFilterRenameForWire(
+  body: { name: string },
+): Record<string, { name: string }> {
+  return { [ITEM_FILTER_RENAME_ROOT]: { name: normalizeFilterName(body.name) } };
+}
+
+/**
+ * POST /services/itemfilters/{idOrName}/rename — Admin. Renames to the new name (case-only
+ * renames allowed); description, rules, parent, and authtype are unchanged. Duplicate is 409.
+ * Invalid name is 400. Missing is 404.
+ */
+export async function renameItemFilter(idOrName: string, newName: string): Promise<ItemFilter> {
+  const payload = await post<unknown>(
+    `${PATHS.ITEM_FILTERS}/${encodeURIComponent(idOrName)}/rename`,
+    wrapItemFilterRenameForWire({ name: newName }),
+  );
+  return unwrapItemFilter(payload);
+}
+
 /** DELETE /services/itemfilters/{idOrName} — Admin. 204 on success; missing is 404. */
 export async function deleteItemFilter(idOrName: string): Promise<void> {
   await del(`${PATHS.ITEM_FILTERS}/${encodeURIComponent(idOrName)}`);

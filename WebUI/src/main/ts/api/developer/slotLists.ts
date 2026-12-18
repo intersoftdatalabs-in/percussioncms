@@ -160,6 +160,7 @@ export type SlotUpdateBody = Partial<
     | "slotLayout"
     | "slotStyles"
     | "name"
+    | "slotType"
     | "finderName"
     | "relationshipName"
     | "finderArguments"
@@ -254,6 +255,8 @@ export function buildSlotUpdateBody(opts: {
   description: string;
   /** When set and different from the loaded name, the PUT renames the slot. */
   name?: string;
+  /** When set and different from the loaded type, the PUT changes slotType (#8402). */
+  slotType?: string;
   associations: SlotAssociationSummary[];
   finderName: string;
   relationshipName: string;
@@ -269,6 +272,13 @@ export function buildSlotUpdateBody(opts: {
     const initialName = (opts.initial.name || "").trim();
     if (nextName !== initialName) {
       body.name = nextName;
+    }
+  }
+  if (opts.slotType != null) {
+    const nextType = opts.slotType.trim().toUpperCase();
+    const initialType = (opts.initial.slotType || "").trim().toUpperCase();
+    if (nextType && nextType !== initialType) {
+      body.slotType = nextType;
     }
   }
   const initialAssocs = normalizeSlotAssociations(opts.initial.associations);

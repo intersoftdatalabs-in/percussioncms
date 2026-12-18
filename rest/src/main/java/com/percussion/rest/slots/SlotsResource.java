@@ -144,7 +144,9 @@ public class SlotsResource {
   @Operation(
       summary = "Update slot design fields",
       description =
-          "Updates mutable slot fields: label, description, slotLayout, and/or slotStyles. When"
+          "Updates mutable slot fields: label, description, slotLayout, and/or slotStyles. A"
+              + " non-blank slotType (REGULAR or INLINE) changes the slot type as an Admin design"
+              + " write under a held lock (#8402). When"
               + " associations is present (including empty), replaces the full content-type/template"
               + " association set (Admin, held lock). Each pair accepts content-type and template"
               + " name or guid. Non-null slotLayout/slotStyles replace definition maps (empty or"
@@ -190,6 +192,60 @@ public class SlotsResource {
     } catch (Exception e) {
       log.error(
           "Failed to update slot {} ({}): {}", idOrName, e.getClass().getName(), e.getMessage(), e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Copies an assembly slot to a new unique name (#8402).
+   *
+   * @param idOrName source slot uuid or unique name
+   * @param body copy body; {@code name} is the new slot name
+   * @return created SlotDetail copy
+   */
+  @POST
+  @Path("/{idOrName}/copy")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Copy assembly slot",
+      description =
+          "Admin. Copies label, description, slotType, finder, relationship, finder arguments,"
+              + " layout/styles, and associations to the new name in the body (unique,"
+              + " case-insensitive). The copy is never a system slot. Duplicate name is 409."
+              + " Invalid name is 400. Missing source slot is 404.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Created copy",
+            content = @Content(schema = @Schema(implementation = SlotDetail.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Invalid new name (blank, whitespace, or wildcard)"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin role required, or request has no session/user"),
+        @ApiResponse(responseCode = "404", description = "Source slot not found"),
+        @ApiResponse(responseCode = "409", description = "A slot with that name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SlotDetail copySlot(@PathParam("idOrName") String idOrName, SlotCopyRequest body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      SlotDetail detail = requireAdaptor().copySlot(uriInfo.getBaseUri(), idOrName, body.getName());
+      if (detail == null) {
+        throw new WebApplicationException("Slot not found: " + idOrName, 404);
+      }
+      return detail;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      log.error(
+          "Failed to copy slot {} ({}): {}", idOrName, e.getClass().getName(), e.getMessage(), e);
       throw new WebApplicationException(e, 500);
     }
   }

@@ -172,7 +172,8 @@ public class ItemFilterResource {
       description =
           "Admin. Updates description, rules, parent filter, and/or legacyAuthtype by name or"
               + " GUID. Name is the catalog key (Workbench label aliases name) and is not renamed"
-              + " on PUT. Loads with a design lock and releases on save. Unknown id is 404."
+              + " on PUT; use POST /{idOrName}/rename (#8402). Loads with a design lock and"
+              + " releases on save. Unknown id is 404."
               + " Lock/dependency conflict is 409.",
       responses = {
         @ApiResponse(
@@ -207,6 +208,100 @@ public class ItemFilterResource {
     } catch (Exception e) {
       log.error(
           "Failed to update item filter {} ({}): {}",
+          idOrName,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @POST
+  @Path("/{idOrName}/copy")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Copy item filter",
+      description =
+          "Admin. Copies description, rules (with parameters), parent filter, and legacyAuthtype"
+              + " to the new name in the body (unique, case-insensitive). Duplicate name is 409."
+              + " Invalid name is 400. Missing source filter is 404.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Created copy",
+            content = @Content(schema = @Schema(implementation = ItemFilter.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid input"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin role required, or request has no session/user"),
+        @ApiResponse(responseCode = "404", description = "Source filter not found"),
+        @ApiResponse(responseCode = "409", description = "A filter with that name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ItemFilter copyItemFilter(@PathParam("idOrName") String idOrName, ItemFilterCopyRequest body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      ItemFilter copied = requireAdaptor().copyItemFilter(idOrName, body.getName());
+      if (copied == null) {
+        throw new WebApplicationException("Item filter not found", 404);
+      }
+      return copied;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to copy item filter {} ({}): {}",
+          idOrName,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @POST
+  @Path("/{idOrName}/rename")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Rename item filter",
+      description =
+          "Admin. Renames the filter to the new name in the body (unique, case-insensitive;"
+              + " case-only renames are allowed). Description, rules, parent filter, and"
+              + " legacyAuthtype are unchanged. Duplicate name is 409. Invalid name is 400."
+              + " Missing filter is 404.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Renamed",
+            content = @Content(schema = @Schema(implementation = ItemFilter.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid input"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin role required, or request has no session/user"),
+        @ApiResponse(responseCode = "404", description = "Filter not found"),
+        @ApiResponse(responseCode = "409", description = "A filter with that name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ItemFilter renameItemFilter(
+      @PathParam("idOrName") String idOrName, ItemFilterRenameRequest body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      ItemFilter renamed = requireAdaptor().renameItemFilter(idOrName, body.getName());
+      if (renamed == null) {
+        throw new WebApplicationException("Item filter not found", 404);
+      }
+      return renamed;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to rename item filter {} ({}): {}",
           idOrName,
           e.getClass().getName(),
           e.getMessage(),
