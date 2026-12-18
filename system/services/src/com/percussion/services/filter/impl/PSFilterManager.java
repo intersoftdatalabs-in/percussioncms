@@ -262,47 +262,8 @@ public class PSFilterManager
          }
          else
          {
-            PSItemFilter current = null;
-            try
-            {
-               current = (PSItemFilter) findFilterByName(f.getName());
-            }
-            catch (PSFilterException e)
-            {
-               // Only FILTER_MISSING means "insert this row". Any other filter-service
-               // error must not be treated as missing — that masks DB failures and
-               // produces confusing unique-constraint / UnexpectedRollbackException later.
-               if (e.getErrorCode() != FilterServiceErrorCodes.FILTER_MISSING.numericCode())
-               {
-                  log.error("Exception finding item filter {}. Error: {}",
-                          f.getName(),
-                          PSExceptionUtils.getMessageForLog(e));
-                  throw new RuntimeException(
-                        "Failed to look up filter by name: " + f.getName(), e);
-               }
-            }
-            if (current == null)
-            {
-               // Rename (#8402): a renamed filter misses the name lookup (the new
-               // name is not stored yet) but its row still exists under the same
-               // GUID. Resolve the managed row by id so the merge below renames it
-               // in place instead of persisting a detached copy (Hibernate rejects
-               // that with "detached entity passed to persist").
-               current = findExistingById(session, f);
-            }
-            if (current != null)
-            {
-               // Domain-merge package/edited fields onto the managed row when f is a
-               // different instance. If f already is the managed row (same reference),
-               // skip — caller already applied changes.
-               if (current != f)
-               {
-                  current.merge(filter);
-               }
-               // Ensure persistence context tracks the managed entity (no-op if already managed)
-               session.merge(current);
-            } else
-               session.persist(f);
+            PSItemFilter current = findCurrentFilter(session, f);
+            mergeManagedOrPersist(session, current, f, filter);
          }
          if (flush)
          {
@@ -325,6 +286,78 @@ public class PSFilterManager
          throw new RuntimeException(e);
       }
    }
+
+   /**
+     * Resolve the already-stored row for an update save: by name first, then
+     * (rename, #8402) by primary key when the name lookup misses. Returns
+     * {@code null} when no stored row exists, so the caller takes the insert path.
+     * Only a FILTER_MISSING lookup failure means "no such row yet"; any other
+     * filter-service error is propagated instead of being masked as a miss - that
+     * would mask DB failures and produce confusing unique-constraint /
+     * UnexpectedRollbackException later.
+     */
+    PSItemFilter findCurrentFilter(Session session, PSItemFilter f)
+    {
+       PSItemFilter current = null;
+       try
+       {
+          current = (PSItemFilter) findFilterByName(f.getName());
+       }
+       catch (PSFilterException e)
+       {
+          if (!isFilterMissing(e))
+          {
+             log.error("Exception finding item filter {}. Error: {}",
+                     f.getName(),
+                     PSExceptionUtils.getMessageForLog(e));
+             throw new RuntimeException(
+                   "Failed to look up filter by name: " + f.getName(), e);
+          }
+       }
+       if (current == null)
+       {
+          // Rename (#8402): a renamed filter misses the name lookup (the new
+          // name is not stored yet) but its row still exists under the same
+          // GUID. Resolve the managed row by id so the merge below renames it
+          // in place instead of persisting a detached copy (Hibernate rejects
+          // that with "detached entity passed to persist").
+          current = findExistingById(session, f);
+       }
+       return current;
+    }
+
+    static boolean isFilterMissing(PSFilterException e)
+    {
+       return e != null
+             && e.getErrorCode() == FilterServiceErrorCodes.FILTER_MISSING.numericCode();
+    }
+
+    /**
+     * Merge onto the managed row when one was resolved; otherwise persist the
+     * detached filter as a new row. When the resolved row already is {@code f}
+     * (same reference), the caller already applied its changes, so the domain
+     * merge is skipped.
+     */
+    static void mergeManagedOrPersist(Session session, PSItemFilter current,
+          PSItemFilter f, IPSItemFilter filter) throws PSFilterException
+    {
+       if (current != null)
+       {
+          // Domain-merge package/edited fields onto the managed row when f is a
+          // different instance. If f already is the managed row (same reference),
+          // skip - caller already applied changes.
+          if (current != f)
+          {
+             current.merge(filter);
+          }
+          // Ensure persistence context tracks the managed entity (no-op if already managed)
+          session.merge(current);
+       }
+       else
+       {
+          session.persist(f);
+       }
+    }
 
    /**
     * Resolve the already-stored row for a save whose name lookup missed, by primary
