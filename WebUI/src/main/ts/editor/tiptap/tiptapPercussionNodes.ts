@@ -584,6 +584,89 @@ function rangeHasNestedAnchorTarget(
   return found;
 }
 
+/**
+ * Insertion guards for {@code insertPercAnchor} (#8456 extraction of the
+ * former {@code PercAnchor.addCommands} body, behavior unchanged): the
+ * range must sit in one parent (the inline anchor cannot wrap markup
+ * spanning blocks), must not touch an existing link/bookmark, and the
+ * parent's content expression must accept the anchor node — parents
+ * that disallow inline nodes (codeBlock content is text*) would
+ * silently fit/drop the anchor, deleting selected code, instead of
+ * refusing.
+ */
+function canInsertPercAnchor(
+  state: EditorState,
+  anchorName: string,
+): boolean {
+  const { from, to, empty, $from, $to } = state.selection;
+  if (!empty && !$from.sameParent($to)) {
+    return false;
+  }
+  if (rangeHasNestedAnchorTarget(state, from, to, empty, anchorName)) {
+    return false;
+  }
+  const anchorType = state.schema.nodes[anchorName];
+  return Boolean(
+    anchorType &&
+      $from.parent.canReplaceWith($from.index(), $to.index(), anchorType),
+  );
+}
+
+/**
+ * {@code insertPercAnchor} command body (#8397, extracted #8456):
+ * sanitize the name, rename the bookmark under the caret in place when
+ * one is active, otherwise insert an empty bookmark at the caret or
+ * wrap the selected inline range.
+ */
+function insertPercAnchor(
+  name: string,
+  props: CommandProps,
+  anchorName: string,
+): boolean {
+  const { state, tr, dispatch, commands } = props;
+  const valid = sanitizeAnchorName(name);
+  if (!valid) {
+    return false;
+  }
+  if (findAnchorAtSelection(state)) {
+    // Caret already inside a bookmark: rename it in place.
+    return commands.updateAttributes(anchorName, {
+      name: valid,
+      id: valid,
+    });
+  }
+  if (!canInsertPercAnchor(state, anchorName)) {
+    return false;
+  }
+  const { from, to, empty } = state.selection;
+  if (empty) {
+    return commands.insertContent({
+      type: anchorName,
+      attrs: { name: valid, id: valid },
+      content: [],
+    });
+  }
+  return tryWrapRangeInAnchor(state, tr, dispatch, from, to, valid, anchorName);
+}
+
+/** {@code removePercAnchor} command body (#8397, extracted #8456). */
+function removePercAnchor(props: CommandProps): boolean {
+  const { state, tr, dispatch } = props;
+  const existing = findAnchorAtSelection(state);
+  if (!existing) {
+    return false;
+  }
+  tr.replaceWith(
+    existing.pos,
+    existing.pos + existing.node.nodeSize,
+    existing.node.content,
+  );
+  if (dispatch) {
+    dispatch(tr);
+  }
+  return true;
+}
+
 /** Wrap the selected inline range in a bookmark node; false when the slice cannot wrap. */
 function tryWrapRangeInAnchor(
   state: EditorState,
@@ -705,74 +788,9 @@ export const PercAnchor = Node.create({
     return {
       insertPercAnchor:
         (name: string) =>
-        ({ state, tr, dispatch, commands }) => {
-          const valid = sanitizeAnchorName(name);
-          if (!valid) {
-            return false;
-          }
-          const existing = findAnchorAtSelection(state);
-          if (existing) {
-            // Caret already inside a bookmark: rename it in place.
-            return commands.updateAttributes(this.name, {
-              name: valid,
-              id: valid,
-            });
-          }
-          const { from, to, empty, $from, $to } = state.selection;
-          if (!empty && !$from.sameParent($to)) {
-            // The anchor is inline: a range spanning blocks (e.g. select
-            // all) cannot wrap without nesting the anchor around block
-            // markup. Refuse loudly; the dialog keeps its error visible.
-            return false;
-          }
-          if (rangeHasNestedAnchorTarget(state, from, to, empty, this.name)) {
-            return false;
-          }
-          // Parents that disallow inline nodes (codeBlock content is
-          // text*) would silently fit/drop the anchor — deleting the
-          // selected code — instead of refusing. Check the content
-          // expression before inserting or wrapping (#8397 review).
-          const anchorType = state.schema.nodes[this.name];
-          if (
-            !anchorType ||
-            !$from.parent.canReplaceWith($from.index(), $to.index(), anchorType)
-          ) {
-            return false;
-          }
-          if (empty) {
-            return commands.insertContent({
-              type: this.name,
-              attrs: { name: valid, id: valid },
-              content: [],
-            });
-          }
-          return tryWrapRangeInAnchor(
-            state,
-            tr,
-            dispatch,
-            from,
-            to,
-            valid,
-            this.name,
-          );
-        },
-      removePercAnchor:
-        () =>
-        ({ state, tr, dispatch }) => {
-          const existing = findAnchorAtSelection(state);
-          if (!existing) {
-            return false;
-          }
-          tr.replaceWith(
-            existing.pos,
-            existing.pos + existing.node.nodeSize,
-            existing.node.content,
-          );
-          if (dispatch) {
-            dispatch(tr);
-          }
-          return true;
-        },
+        (props: CommandProps) =>
+          insertPercAnchor(name, props, this.name),
+      removePercAnchor: () => (props: CommandProps) => removePercAnchor(props),
     };
   },
 });
