@@ -116,6 +116,11 @@
             <version>${jakarta.ws.rs.version}</version>
             <scope>provided</scope>
         </dependency>
+        <!-- Multipart Attachment/ContentDisposition support for pkgmgt upload (#8398). -->
+        <dependency>
+            <groupId>org.apache.cxf</groupId>
+            <artifactId>cxf-rt-frontend-jaxrs</artifactId>
+        </dependency>
         <!-- XML Processing -->
         <dependency>
             <groupId>stax</groupId>

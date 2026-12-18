@@ -1159,6 +1159,15 @@ export const PATHS = {
   get PKGMGT_CONVERT_TO_SOURCE() {
     return `${SERVICES_ROOT}/pkgmgt/convertPackage.json`;
   },
+  get PKGMGT_INSTALL_PACKAGE() {
+    return `${SERVICES_ROOT}/pkgmgt/installPackage.json`;
+  },
+  get PKGMGT_PACKAGE_ELEMENTS() {
+    return `${SERVICES_ROOT}/pkgmgt/packageElements.json`;
+  },
+  get PKGMGT_EXPORT_PACKAGE() {
+    return `${SERVICES_ROOT}/pkgmgt/exportPackage`;
+  },
   get PKGMGT_PACKAGE_COMMUNITIES() {
     return `${SERVICES_ROOT}/pkgmgt/packageCommunities.json`;
   },

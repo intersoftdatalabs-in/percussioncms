@@ -33,6 +33,10 @@ vi.mock("../../../main/ts/api/packages", () => ({
   fetchCommunityPackages: vi.fn(),
   updatePackageCommunities: vi.fn(),
   updateCommunityPackages: vi.fn(),
+  fetchPackageElements: vi.fn(),
+  uploadAndInstallPackage: vi.fn(),
+  exportPackageArchive: vi.fn(),
+  downloadPackageArchive: vi.fn(),
 }));
 
 const SAMPLE_PACKAGES: packagesApi.PackageInfo[] = [
@@ -434,5 +438,162 @@ describe("PackagesSection", () => {
     await waitFor(() => {
       expect(screen.getByTestId("visibility-dirty-badge")).toBeDefined();
     });
+  });
+
+  it("opens Elements dialog and lists package elements", async () => {
+    vi.mocked(packagesApi.fetchPackageElements).mockResolvedValue({
+      packageName: "acme.custom.widget",
+      elements: [
+        {
+          objectType: 4,
+          typeName: "Template",
+          objectGuid: "1-4-42",
+          version: 3,
+        },
+      ],
+    });
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("package-select-acme.custom.widget"));
+    fireEvent.click(screen.getByTestId("packages-elements-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-elements-dialog")).toBeDefined();
+      expect(screen.getByTestId("packages-elements-table")).toBeDefined();
+    });
+    expect(packagesApi.fetchPackageElements).toHaveBeenCalledWith(
+      "acme.custom.widget",
+    );
+    expect(screen.getByText("Template")).toBeDefined();
+    expect(screen.getByText("1-4-42")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("packages-elements-close"));
+    expect(screen.queryByTestId("packages-elements-dialog")).toBeNull();
+  });
+
+  it("exports the selected package as .ppkg and shows feedback", async () => {
+    const bytes = new Uint8Array([0x50, 0x4b, 3, 4]);
+    vi.mocked(packagesApi.exportPackageArchive).mockResolvedValue({
+      bytes,
+      filename: "acme.custom.widget.ppkg",
+      contentType: "application/octet-stream",
+    });
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("package-select-acme.custom.widget"));
+    fireEvent.click(screen.getByTestId("packages-export-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-feedback-banner").textContent).toContain(
+        "Package exported as acme.custom.widget.ppkg.",
+      );
+    });
+    expect(packagesApi.exportPackageArchive).toHaveBeenCalledWith(
+      "acme.custom.widget",
+    );
+    expect(packagesApi.downloadPackageArchive).toHaveBeenCalledWith(
+      bytes,
+      "acme.custom.widget.ppkg",
+    );
+  });
+
+  it("validates upload file client-side, uploads a .ppkg, and refreshes packages", async () => {
+    vi.mocked(packagesApi.uploadAndInstallPackage).mockResolvedValue({
+      type: "SUCCESS",
+      message: "Installed package acme.custom.widget.",
+    });
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("packages-upload-btn"));
+    expect(screen.getByTestId("packages-upload-dialog")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("packages-upload-submit"));
+    expect(screen.getByTestId("packages-upload-error").textContent).toContain(
+      "Choose a .ppkg file",
+    );
+    expect(packagesApi.uploadAndInstallPackage).not.toHaveBeenCalled();
+
+    const input = screen.getByTestId("packages-upload-input");
+    const badFile = new File(["x"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(input, { target: { files: [badFile] } });
+    fireEvent.click(screen.getByTestId("packages-upload-submit"));
+    expect(screen.getByTestId("packages-upload-error").textContent).toContain(
+      "Only .ppkg",
+    );
+    expect(packagesApi.uploadAndInstallPackage).not.toHaveBeenCalled();
+
+    const goodFile = new File([new Uint8Array([0x50, 0x4b, 3, 4])], "acme.custom.widget.ppkg");
+    fireEvent.change(input, { target: { files: [goodFile] } });
+    fireEvent.click(screen.getByTestId("packages-upload-submit"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-upload-result").textContent).toContain(
+        "Installed package acme.custom.widget.",
+      );
+    });
+    expect(packagesApi.uploadAndInstallPackage).toHaveBeenCalledWith(goodFile);
+
+    fireEvent.click(screen.getByTestId("packages-upload-close"));
+    expect(screen.queryByTestId("packages-upload-dialog")).toBeNull();
+    await waitFor(() => {
+      expect(packagesApi.fetchPackages).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("shows server upload errors in the dialog and allows retry", async () => {
+    vi.mocked(packagesApi.uploadAndInstallPackage)
+      .mockRejectedValueOnce(
+        new Error("Only .ppkg package files can be uploaded: bad.zip"),
+      )
+      .mockResolvedValueOnce({
+        type: "SUCCESS",
+        message: "Installed package fake.",
+      });
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("packages-upload-btn"));
+    const input = screen.getByTestId("packages-upload-input");
+    const firstFile = new File([new Uint8Array([0x50, 0x4b])], "fake.ppkg");
+    fireEvent.change(input, { target: { files: [firstFile] } });
+    fireEvent.click(screen.getByTestId("packages-upload-submit"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-upload-error").textContent).toContain(
+        "bad.zip",
+      );
+    });
+    expect(screen.getByTestId("packages-upload-dialog")).toBeDefined();
+    expect(screen.getByTestId("packages-upload-input")).toBeDefined();
+    expect(screen.getByTestId("packages-upload-submit")).toBeDefined();
+
+    const retryFile = new File(
+      [new Uint8Array([0x50, 0x4b, 3, 4])],
+      "fake2.ppkg",
+    );
+    fireEvent.change(screen.getByTestId("packages-upload-input"), {
+      target: { files: [retryFile] },
+    });
+    fireEvent.click(screen.getByTestId("packages-upload-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-upload-result").textContent).toContain(
+        "Installed package fake.",
+      );
+    });
+    expect(packagesApi.uploadAndInstallPackage).toHaveBeenCalledTimes(2);
+    expect(packagesApi.uploadAndInstallPackage).toHaveBeenLastCalledWith(
+      retryFile,
+    );
   });
 });

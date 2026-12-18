@@ -17,22 +17,38 @@
  */
 package com.percussion.rx.services.deployer;
 
+import com.percussion.deployer.client.IPSDeployConstants;
+import com.percussion.deployer.server.IPSPackageInstaller;
+import com.percussion.deployer.server.PSLocalDeployerClient;
+import com.percussion.design.objectstore.PSAclEntry;
 import com.percussion.rx.config.IPSConfigService;
 import com.percussion.rx.config.PSConfigServiceLocator;
 import com.percussion.rx.config.data.PSConfigStatus.ConfigStatus;
 import com.percussion.rx.services.deployer.PSPkgUiResponse.PSPkgUiResponseType;
+import com.percussion.server.PSRequest;
 import com.percussion.server.PSServer;
+import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.pkginfo.IPSPkgInfoService;
 import com.percussion.services.pkginfo.PSPkgInfoServiceLocator;
+import com.percussion.services.pkginfo.data.PSPkgElement;
 import com.percussion.services.pkginfo.data.PSPkgInfo;
 import com.percussion.services.pkginfo.data.PSPkgInfo.PackageAction;
 import com.percussion.utils.guid.IPSGuid;
+import com.percussion.utils.request.PSRequestInfo;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.StreamingOutput;
+import java.io.File;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.cxf.jaxrs.ext.multipart.Attachment;
+import org.apache.cxf.jaxrs.ext.multipart.ContentDisposition;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.stereotype.Service;
@@ -316,6 +332,149 @@ public class PSPackageService {
   }
 
   /**
+   * REST endpoint: uploads and installs a {@code .ppkg} package archive (#8398). Invalid uploads
+   * fail closed with an HTTP 400 and an operator-readable {@link PSPkgUiResponse} failure message.
+   *
+   * @param attachments multipart upload parts containing the {@code .ppkg} file, may be empty.
+   * @return HTTP 200 with {@link PSPkgUiResponse} on success, 400 validation failure, 403 without
+   *     Admin role, or 500 when installation fails.
+   */
+  @POST
+  @Path("/installPackage")
+  @Consumes(MediaType.MULTIPART_FORM_DATA)
+  @Produces(MediaType.APPLICATION_JSON)
+  public Response postInstallPackage(List<Attachment> attachments) {
+    java.nio.file.Path tempFile = null;
+    try {
+      verifyAdmin();
+      Attachment attachment = PSPackageUploadValidator.selectAttachment(attachments);
+      ContentDisposition disposition = attachment.getContentDisposition();
+      String filename =
+          PSPackageUploadValidator.validateFilename(
+              disposition == null ? null : disposition.getFilename());
+      String packageName = PSPackageUploadValidator.packageNameFromArchiveFileName(filename);
+      java.nio.file.Path tempDir = getPackageTempDir();
+      Files.createDirectories(tempDir);
+      tempFile = Files.createTempFile(tempDir, "ppkg-upload-", ".ppkg");
+      try (InputStream in = attachment.getObject(InputStream.class)) {
+        PSPackageUploadValidator.copyValidated(
+            in, tempFile, PSPackageUploadValidator.MAX_PACKAGE_BYTES);
+      }
+      getPackageInstaller().installPackage(tempFile.toFile());
+      return Response.ok(
+              new PSPkgUiResponse(
+                  PSPkgUiResponseType.SUCCESS,
+                  "Installed package " + packageName + " from " + filename + "."),
+              MediaType.APPLICATION_JSON_TYPE)
+          .build();
+    } catch (PSPackageUploadValidator.PSPackageValidationException e) {
+      return failureResponse(Response.Status.BAD_REQUEST, e.getMessage());
+    } catch (SecurityException e) {
+      return failureResponse(
+          Response.Status.FORBIDDEN, "Admin role is required to install packages.");
+    } catch (Exception e) {
+      ms_logger.error("Failed to install uploaded package", e);
+      return failureResponse(
+          Response.Status.INTERNAL_SERVER_ERROR,
+          "Failed to install package: "
+              + StringUtils.defaultString(e.getLocalizedMessage(), e.getClass().getSimpleName()));
+    } finally {
+      deleteTempFile(tempFile);
+    }
+  }
+
+  /**
+   * REST endpoint: lists the design-object elements recorded for an installed package (#8398).
+   *
+   * @param packageName the installed package descriptor name, may not be blank.
+   * @return HTTP 200 with {@link PSPackageElements}, 400 when missing, 403 without Admin role, or
+   *     404 when the package is unknown.
+   */
+  @GET
+  @Path("/packageElements")
+  @Produces(MediaType.APPLICATION_JSON)
+  public Response getPackageElements(@QueryParam("packageName") String packageName) {
+    try {
+      verifyAdmin();
+      if (StringUtils.isBlank(packageName)) {
+        return failureResponse(Response.Status.BAD_REQUEST, "packageName is required.");
+      }
+      String name = packageName.trim();
+      IPSPkgInfoService pkgService = getPkgService();
+      PSPkgInfo info = pkgService.findPkgInfo(name);
+      if (info == null) {
+        return failureResponse(Response.Status.NOT_FOUND, "Package not found: " + name);
+      }
+      PSPackageElements elements =
+          new PSPackageElements(StringUtils.defaultIfBlank(info.getPackageDescriptorName(), name));
+      for (PSPkgElement element : pkgService.findPkgElements(info.getGuid())) {
+        elements.add(toPackageElement(element));
+      }
+      return Response.ok(elements, MediaType.APPLICATION_JSON_TYPE).build();
+    } catch (SecurityException e) {
+      return failureResponse(
+          Response.Status.FORBIDDEN, "Admin role is required to inspect packages.");
+    } catch (Exception e) {
+      ms_logger.error("Failed to list elements for package {}", packageName, e);
+      return failureResponse(
+          Response.Status.INTERNAL_SERVER_ERROR,
+          "Failed to inspect package elements: "
+              + StringUtils.defaultString(e.getLocalizedMessage(), e.getClass().getSimpleName()));
+    }
+  }
+
+  /**
+   * REST endpoint: exports an installed package as a downloadable {@code .ppkg} archive via {@link
+   * com.percussion.deployer.server.PSExportJob} (#8398).
+   *
+   * @param packageName the installed package descriptor name, may not be blank.
+   * @return HTTP 200 octet-stream with {@code Content-Disposition} attachment, 400 when missing,
+   *     403 without Admin role, 404 when unknown, or 500 when the export fails.
+   */
+  @GET
+  @Path("/exportPackage")
+  @Produces(MediaType.APPLICATION_OCTET_STREAM)
+  public Response getExportPackage(@QueryParam("packageName") String packageName) {
+    try {
+      verifyAdmin();
+      if (StringUtils.isBlank(packageName)) {
+        return failureResponse(Response.Status.BAD_REQUEST, "packageName is required.");
+      }
+      PSPackageExport.ExportResult result = getPackageExporter().export(packageName.trim());
+      File archive = result.getArchiveFile();
+      StreamingOutput stream =
+          output -> {
+            try (InputStream in = Files.newInputStream(archive.toPath())) {
+              in.transferTo(output);
+            } finally {
+              deleteTempFile(archive.toPath());
+            }
+          };
+      String disposition = "attachment; filename=" + '"' + result.getFilename() + '"';
+      return Response.ok(stream, MediaType.APPLICATION_OCTET_STREAM_TYPE)
+          .header("Content-Disposition", disposition)
+          .header("Content-Length", archive.length())
+          .build();
+    } catch (PSPackageExport.PSPackageNotFoundException e) {
+      return failureResponse(Response.Status.NOT_FOUND, e.getMessage());
+    } catch (IllegalArgumentException e) {
+      return failureResponse(Response.Status.BAD_REQUEST, e.getMessage());
+    } catch (PSPackageExport.PSPackageExportException e) {
+      ms_logger.error("Failed to export package {}", packageName, e);
+      return failureResponse(Response.Status.INTERNAL_SERVER_ERROR, e.getMessage());
+    } catch (SecurityException e) {
+      return failureResponse(
+          Response.Status.FORBIDDEN, "Admin role is required to export packages.");
+    } catch (Exception e) {
+      ms_logger.error("Unexpected error exporting package {}", packageName, e);
+      return failureResponse(
+          Response.Status.INTERNAL_SERVER_ERROR,
+          "Failed to export package: "
+              + StringUtils.defaultString(e.getLocalizedMessage(), e.getClass().getSimpleName()));
+    }
+  }
+
+  /**
    * Updates the supplied packages and elements with the given community name. Loops through all
    * other package elements and removes the supplied community entry if exists.
    *
@@ -388,8 +547,149 @@ public class PSPackageService {
    * @return the service, never null.
    */
   private IPSPkgInfoService getPkgService() {
-    return PSPkgInfoServiceLocator.getPkgInfoService();
+    return pkgInfoServiceOverride != null
+        ? pkgInfoServiceOverride
+        : PSPkgInfoServiceLocator.getPkgInfoService();
   }
+
+  /**
+   * Converts a package element entity into its REST DTO.
+   *
+   * @param element the package element, may not be {@code null}.
+   * @return the DTO, never {@code null}.
+   */
+  static PSPackageElement toPackageElement(PSPkgElement element) {
+    if (element == null) {
+      throw new IllegalArgumentException("element may not be null");
+    }
+    int type = element.getObjectType();
+    PSTypeEnum typeEnum = PSTypeEnum.valueOf(type);
+    String typeName = typeEnum == null ? "Unknown (" + type + ")" : typeEnum.getDisplayName();
+    String objectGuid;
+    try {
+      objectGuid = element.getObjectGuid() == null ? null : element.getObjectGuid().toString();
+    } catch (RuntimeException e) {
+      objectGuid = element.getObjectUuid() + ":" + type;
+    }
+    return new PSPackageElement(objectGuid, type, typeName, element.getVersion());
+  }
+
+  /**
+   * Builds a fail-closed JSON error response with the standard package UI response body.
+   *
+   * @param status the HTTP status.
+   * @param message the operator-readable message.
+   * @return the response, never {@code null}.
+   */
+  private static Response failureResponse(Response.Status status, String message) {
+    return Response.status(status)
+        .entity(new PSPkgUiResponse(PSPkgUiResponseType.FAILURE, message))
+        .type(MediaType.APPLICATION_JSON_TYPE)
+        .build();
+  }
+
+  /**
+   * Deletes a temp file if present, ignoring I/O failures.
+   *
+   * @param tempFile the file to delete, may be {@code null}.
+   */
+  private static void deleteTempFile(java.nio.file.Path tempFile) {
+    if (tempFile == null) {
+      return;
+    }
+    try {
+      Files.deleteIfExists(tempFile);
+    } catch (Exception e) {
+      ms_logger.debug("Unable to delete temp package file {}", tempFile, e);
+    }
+  }
+
+  /** Verifies the current request has server administration access. */
+  private void verifyAdminAccess() {
+    PSRequest request = (PSRequest) PSRequestInfo.getRequestInfo(PSRequestInfo.KEY_PSREQUEST);
+    if (request == null) {
+      throw new SecurityException("An authenticated Admin request is required.");
+    }
+    try {
+      PSServer.checkAccessLevel(request, PSAclEntry.SACE_ADMINISTER_SERVER);
+    } catch (Exception e) {
+      throw new SecurityException("Admin role is required for package management operations.", e);
+    }
+  }
+
+  /** Runs the configured admin verifier. */
+  private void verifyAdmin() {
+    if (adminVerifier != null) {
+      adminVerifier.run();
+    }
+  }
+
+  /**
+   * Returns the package installer used for uploads.
+   *
+   * @return the installer, never {@code null}.
+   */
+  private IPSPackageInstaller getPackageInstaller() {
+    if (packageInstaller == null) {
+      packageInstaller = new PSLocalDeployerClient();
+    }
+    return packageInstaller;
+  }
+
+  /**
+   * Returns the package exporter used for downloads.
+   *
+   * @return the exporter, never {@code null}.
+   */
+  private PSPackageExport getPackageExporter() {
+    if (packageExporter == null) {
+      packageExporter = new PSPackageExport();
+    }
+    return packageExporter;
+  }
+
+  /**
+   * Resolves the temp directory used for uploaded archives.
+   *
+   * @return the temp directory, never {@code null}.
+   */
+  private java.nio.file.Path getPackageTempDir() {
+    if (packageTempDirSupplier != null) {
+      return packageTempDirSupplier.get();
+    }
+    return PSServer.getRxDir()
+        .toPath()
+        .resolve(IPSDeployConstants.DEPLOYMENT_ROOT)
+        .resolve("server")
+        .resolve("TempPackages");
+  }
+
+  // Package-private test seams (#8398).
+  void setAdminVerifier(Runnable adminVerifier) {
+    this.adminVerifier = adminVerifier;
+  }
+
+  void setPkgInfoServiceForTest(IPSPkgInfoService pkgInfoService) {
+    this.pkgInfoServiceOverride = pkgInfoService;
+  }
+
+  void setPackageInstallerForTest(IPSPackageInstaller packageInstaller) {
+    this.packageInstaller = packageInstaller;
+  }
+
+  void setPackageExporterForTest(PSPackageExport packageExporter) {
+    this.packageExporter = packageExporter;
+  }
+
+  void setPackageTempDirSupplierForTest(Supplier<java.nio.file.Path> packageTempDirSupplier) {
+    this.packageTempDirSupplier = packageTempDirSupplier;
+  }
+
+  private Runnable adminVerifier = this::verifyAdminAccess;
+  private IPSPkgInfoService pkgInfoServiceOverride;
+  private IPSPackageInstaller packageInstaller;
+  private PSPackageExport packageExporter;
+  private Supplier<java.nio.file.Path> packageTempDirSupplier;
 
   /**
    * Determines install status of the package.
