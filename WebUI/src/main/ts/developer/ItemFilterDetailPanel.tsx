@@ -227,7 +227,9 @@ export function ItemFilterDetailPanel({
   // #8402: registered item-filter rule extensions for the rule-name datalist. Load
   // failures leave empty options — rule inputs stay free-text (custom fallback preserved).
   useEffect(() => {
-    if (detail == null) {
+    // Load in create mode too (detail stays null until save) so the wizard's
+    // rule picker has suggestions; on edit wait for the loaded detail.
+    if (!isNew && detail == null) {
       return;
     }
     let cancelled = false;
@@ -243,7 +245,7 @@ export function ItemFilterDetailPanel({
     return () => {
       cancelled = true;
     };
-  }, [detail?.name]);
+  }, [isNew, detail?.name]);
 
   function applySaved(saved: ItemFilter): void {
     const rules = cloneRules(saved.rules);

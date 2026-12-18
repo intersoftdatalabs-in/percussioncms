@@ -1896,4 +1896,90 @@ describe("SlotDetailPanel", () => {
       );
     });
   });
+
+  it("rename-back A->B->A rekeys writes to the original name (#8493 Erlang BLOCK)", async () => {
+    getSlotDetail.mockResolvedValue(sampleDetail);
+    updateSlotDetail
+      .mockResolvedValueOnce({ ...sampleDetail, name: "rffListB" })
+      .mockResolvedValueOnce({ ...sampleDetail, name: "rffList" });
+    render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-rename-edit")).toBeTruthy();
+    });
+    // A -> B
+    fireEvent.click(screen.getByTestId("developer-slot-rename-edit"));
+    fireEvent.change(screen.getByTestId("developer-slot-rename-name"), {
+      target: { value: "rffListB" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-rename-save"));
+    await waitFor(() => {
+      expect(updateSlotDetail).toHaveBeenCalledWith("rffList", { name: "rffListB" });
+    });
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-slot-name") as HTMLInputElement).value).toBe(
+        "rffListB",
+      );
+    });
+    // B -> A (rename back to the route key)
+    fireEvent.click(screen.getByTestId("developer-slot-rename-edit"));
+    fireEvent.change(screen.getByTestId("developer-slot-rename-name"), {
+      target: { value: "rffList" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-rename-save"));
+    await waitFor(() => {
+      expect(updateSlotDetail).toHaveBeenCalledWith("rffListB", { name: "rffList" });
+    });
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-slot-name") as HTMLInputElement).value).toBe(
+        "rffList",
+      );
+    });
+    // Follow-up writes must target A again, not the stale intermediate B.
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(lockSlot).toHaveBeenCalledWith("rffList");
+    });
+    expect(lockSlot).not.toHaveBeenCalledWith("rffListB");
+  });
+
+  it("idOrName prop change after copy rekeys writes to the new slot (#8493 Erlang BLOCK)", async () => {
+    const otherDetail = { ...sampleDetail, name: "rffSlideShow", label: "Slideshow" };
+    getSlotDetail.mockImplementation((key: string) =>
+      Promise.resolve(key === "rffSlideShow" ? otherDetail : sampleDetail),
+    );
+    copySlot.mockResolvedValue({ ...sampleDetail, name: "rffListCopy", label: "List copy" });
+    const { rerender } = render(
+      <SlotDetailPanel idOrName="rffList" onBack={() => undefined} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-copy-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-copy-edit"));
+    fireEvent.change(screen.getByTestId("developer-slot-copy-name"), {
+      target: { value: "rffListCopy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-copy-save"));
+    await waitFor(() => {
+      expect(copySlot).toHaveBeenCalledWith("rffList", "rffListCopy");
+    });
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-slot-name") as HTMLInputElement).value).toBe(
+        "rffListCopy",
+      );
+    });
+    // Route target changes to another slot while this panel instance stays mounted.
+    rerender(<SlotDetailPanel idOrName="rffSlideShow" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect((screen.getByTestId("developer-slot-name") as HTMLInputElement).value).toBe(
+        "rffSlideShow",
+      );
+    });
+    expect(getSlotDetail).toHaveBeenCalledWith("rffSlideShow");
+    // Writes must target the routed slot, not the stale copied slot.
+    fireEvent.click(screen.getByTestId("developer-slot-lock-edit"));
+    await waitFor(() => {
+      expect(lockSlot).toHaveBeenCalledWith("rffSlideShow");
+    });
+    expect(lockSlot).not.toHaveBeenCalledWith("rffListCopy");
+  });
 });

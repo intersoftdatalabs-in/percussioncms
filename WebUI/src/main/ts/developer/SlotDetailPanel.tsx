@@ -276,6 +276,10 @@ export function SlotDetailPanel({
   const descriptionWasEditingRef = useRef(false);
 
   useEffect(() => {
+    // writeKey prefers createdKey (post copy/rename/create); reset it when the
+    // route target changes so a stale committed name cannot override the new
+    // idOrName (mirrors ItemFilterDetailPanel).
+    setCreatedKey(null);
     if (idOrName == null) {
       return;
     }
@@ -923,8 +927,11 @@ export function SlotDetailPanel({
     setDetail(nextDetail);
     if (isNew) {
       setCreatedKey(saved.name || name.trim());
-    } else if (saved.name && saved.name !== idOrName) {
-      setCreatedKey(saved.name);
+    } else {
+      // Track the committed name unconditionally: a rename back to the route
+      // key (A -> B -> A) must clear the stale intermediate key so writeKey
+      // falls back to idOrName instead of targeting the renamed-away slot.
+      setCreatedKey(saved.name && saved.name !== idOrName ? saved.name : null);
     }
     setName(saved.name || name);
     setLabel(saved.label || label);

@@ -633,6 +633,30 @@ describe("ItemFilterDetailPanel", () => {
     );
   });
 
+  it("renders rule extension datalist options in the create wizard (#8493 non-blocking)", async () => {
+    listExtensions.mockResolvedValue([
+      {
+        fqn: "Java/global/percussion/itemfilter/sys_filterByPublishable",
+        supportedInterfaces: ["com.percussion.services.filter.IPSItemFilterRule"],
+      },
+    ]);
+    render(<ItemFilterDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-if-name"), {
+      target: { value: "previewPublic" },
+    });
+    fireEvent.click(screen.getByTestId("developer-if-create-wizard-next"));
+    expect(screen.getByTestId("developer-if-create-wizard-step-1")).toBeTruthy();
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("developer-if-rule-options")
+          .querySelector(
+            'option[value="Java/global/percussion/itemfilter/sys_filterByPublishable"]',
+          ),
+      ).toBeTruthy();
+    });
+  });
+
   it("disables copy/rename while editing (held lock) (#8402 review)", async () => {
     getItemFilterDetail.mockResolvedValue(sampleDetail);
     render(<ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />);
