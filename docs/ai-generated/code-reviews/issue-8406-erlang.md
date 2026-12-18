@@ -186,3 +186,161 @@ Note: `git diff origin/main...HEAD` was empty because `HEAD` (`cb8f1ca755`) is a
 
 ### Summary
 No actionable regressions. Backend runtime, REST/ApiBridge, WebUI, i18n (`DeveloperUi.tmx` + test), Playwright spec, `product-docs/8.2/admin/developer-pipelines.md`, Apache/Intersoft 2026 headers on new files, and cross-platform path handling are all complete and consistent with `AGENTS.md`.
+
+---
+
+## Rebase re-verification (lane A seat, 2026-12-18)
+
+Branch was cherry-picked onto current `origin/main` (5 newer commits incl.
+#8511/#8510 complexity refactors, #8515 nb locale) with no conflicts, then
+re-verified end-to-end (full reactor package BUILD SUCCESS; WebUI Vitest
+153 passed + tsc clean; product-docs smoke 65 pages). Fresh gates on the
+rebased tip:
+
+### Erlang static gate (mkd-code-review, machine-only, rebased tip)
+
+## Summary
+
+Machine analysis found **9** finding(s) (3 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
+
+## Scope
+
+- Base: origin/main
+- Head: HEAD
+- Files: 25 analyzed
+- In-diff: 5 finding(s); preexisting: 4
+- Persona: erlang 0.1.1
+- Persona source: ~/.local/share/mkd/agents/erlang
+
+## Recommendation
+
+approve
+
+## Gate
+
+- Blocking bugs: 0
+- May commit/push: yes
+
+## Issues
+
+### Issue 1 -- Severity: bug
+
+- File: system/src/test/java/com/percussion/services/pipeline/PSPipelineBinaryAdapterTest.java:79 (preexisting)
+- Rule: `paths.hardcoded_sep`
+- Tool: `paths.hardcoded_sep`
+- Pattern-id: paths.hardcoded-sep
+- Description: Possible non-portable path construction (line 79)
+- Suggestion: Use Path/PathBuf, path.join, File.separator, or pathSeparator — not literal / or \ joins.
+- Status: open
+
+### Issue 2 -- Severity: bug
+
+- File: system/src/test/java/com/percussion/services/pipeline/PSPipelineBinaryAdapterTest.java:81 (preexisting)
+- Rule: `paths.hardcoded_sep`
+- Tool: `paths.hardcoded_sep`
+- Pattern-id: paths.hardcoded-sep
+- Description: Possible non-portable path construction (line 81)
+- Suggestion: Use Path/PathBuf, path.join, File.separator, or pathSeparator — not literal / or \ joins.
+- Status: open
+
+### Issue 3 -- Severity: suggestion
+
+- File: WebUI/src/main/ts/developer/PipelineDetailPanel.tsx:4014 (in-diff)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `onSaveBinaryResource` cognitive=30 (max 15), cyclomatic=30 (max 15)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+### Issue 4 -- Severity: suggestion
+
+- File: projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java:5766 (in-diff)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `updateApplicationMetadata` cognitive=17 (max 15), cyclomatic=17 (max 15)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+### Issue 5 -- Severity: suggestion
+
+- File: projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java:5906 (in-diff)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `importNativeIr` cognitive=23 (max 15), cyclomatic=23 (max 15)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+### Issue 6 -- Severity: suggestion
+
+- File: rest/src/main/java/com/percussion/rest/pipelines/PipelineBinaryResource.java:152 (in-diff)
+- Rule: `complexity.cognitive`
+- Tool: `arborist-metrics`
+- Description: Function `requireWriteFields` cognitive=14 (max 15), cyclomatic=17 (max 15)
+- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
+- Status: open
+
+> Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+
+### Suppressed Findings (3)
+
+<details>
+<summary>Click to view suppressed findings (not blocking gate)</summary>
+
+- `paths.hardcoded_sep` on `projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java:1528` -- *Justification*: : adjudicated intentional (issue #7495, (via in_source_mkd)
+- `paths.hardcoded_sep` on `rest/src/main/java/com/percussion/rest/pipelines/PipelinesResource.java:2294` -- *Justification*: : adjudicated intentional (BIN-03, same (via in_source_mkd)
+- `paths.hardcoded_sep` on `rest/src/main/java/com/percussion/rest/pipelines/PipelinesResource.java:2308` -- *Justification*: : adjudicated intentional (issue #6759, (via in_source_mkd)
+
+</details>
+
+### LLM review (agy / gemini-pro-orchestrator-neon) — rebase round 1
+
+1 [BLOCK] (spec activation poll must unwrap WRAP_ROOT_VALUE
+ApplicationDetail + require enabled) — fixed same-turn, plus 2 non-blocking
+correctness nits fixed same-turn (SQL key-param 400 phrasing; import
+rollback after non-unique cause-walk). Targeted retest: system
+PSPipelineBinaryAdapterTest 13 + sitemanage PipelinesAdaptorTest 286 green.
+Full sanitized round-1 text:
+
+### Review of `git diff origin/main...HEAD`
+
+#### `[BLOCK]`
+
+1. **[developer-pipelines-native-ir-lifecycle.spec.js:174-175](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/modules/perc-qa-automation/frontend/tests/developer-pipelines-native-ir-lifecycle.spec.js#L174-L175)** — Activation poll breaks on Jackson `WRAP_ROOT_VALUE` JSON.
+   - `GET /Rhythmyx/services/pipelines/{name}` serializes `ApplicationDetail` (`@XmlRootElement(name = "ApplicationDetail")`) wrapped as `{"ApplicationDetail": {"active": true, ...}}` (see [pipelinesApi.ts:119](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/WebUI/src/main/ts/api/developer/pipelinesApi.ts#L119) and peer spec [developer-pipelines-security.spec.js:179](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/modules/perc-qa-automation/frontend/tests/developer-pipelines-security.spec.js#L179)).
+   - Commit `da8cabbadc` changed the poll to `const d = await r.json(); return d.active === true;`. Because `d.active` is `undefined` on wrapped responses, `waitForFunction` will hang and time out after 60s on a live server.
+   - **Fix:** Unwrap before checking `active`:
+     ```js
+     const d = await r.json();
+     const detail = d && (d.ApplicationDetail || d.applicationDetail || d);
+     return detail && detail.active === true;
+     ```
+
+---
+
+#### `[NON-BLOCKING]`
+
+1. **[PSPipelineRuntimeService.java:377-379](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/system/services/src/com/percussion/services/pipeline/PSPipelineRuntimeService.java#L377-L379)** — Missing SQL BLOB key parameter maps to HTTP 404 instead of 400.
+   - `retrieveSqlBlob` throws `new PSPipelineIrException("Binary SQL key parameter not found: " + keyParam)`. Because the message contains `"not found"`, [PipelinesAdaptor.java:1062](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java#L1062) (`toExecuteFailure` → `isNotFoundMessage`) translates a missing required query parameter into `404 Pipeline application or resource not found` instead of `400` naming the missing parameter.
+   - **Fix:** Phrase as `"Binary SQL key parameter is required: " + keyParam` (so `toExecuteFailure` returns 400 with the message).
+
+2. **[PipelinesAdaptor.java:5968-5977](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java#L5968-L5977)** — `rollbackPartialImport` runs before checking wrapped `PSNonUniqueException`.
+   - In `importNativeIr`, the direct `catch (PSNonUniqueException | PSLockedException)` skips `rollbackPartialImport` (avoiding deleting an already-existing app on conflict), but `catch (Exception e)` invokes `rollbackPartialImport(name, tok)` *before* walking the cause chain for `PSNonUniqueException`. Under a concurrent-create race where `PSNonUniqueException` arrives wrapped in `PSServerException`, rolling back first could delete the competing request's app.
+   - **Fix:** Check the cause chain for `PSNonUniqueException` before calling `rollbackPartialImport(name, tok)`.
+
+### LLM review (agy / gemini-pro-orchestrator-neon) — rebase round 2
+
+No [BLOCK] findings ("no actionable regressions"); 2 [NON-BLOCKING] nits
+(import rollback-branch test coverage; stale binaryRetrievedFilename label
+on resource switch) recorded as residuals. Full sanitized round-2 text:
+
+**no actionable regressions** (0 `[BLOCK]` findings across `git diff origin/main...HEAD`, 26 files, 3 commits: `56b3cf2fad`, `da8cabbadc`, `747ca3b755`).
+
+### `[NON-BLOCKING]` Findings
+
+- **`[NON-BLOCKING]`** [PipelinesAdaptor.java:5973-5995](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java#L5973-L5995) — `importNativeIr` correctly checks for wrapped `PSNonUniqueException` before calling `rollbackPartialImport` and rolls back on both `PSPipelineIrException` and `RuntimeException` from `ir.save(doc)`, but those two error/rollback branches are not directly exercised in [PipelinesAdaptorTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/projects/sitemanage/src/test/java/com/percussion/apibridge/PipelinesAdaptorTest.java).
+- **`[NON-BLOCKING]`** [PipelineDetailPanel.tsx:2109-2150](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/WebUI/src/main/ts/developer/PipelineDetailPanel.tsx#L2109-L2150) — The resource-switch IR hydration effect resets all edited binary config fields (`binaryPath`, `binarySql*`, `binaryDisposition`, `binaryFilename`), but leaves `binaryRetrievedFilename` from a previously retrieved resource until the next retrieve (preexisting `binaryBytes` has the same scope).
+
+### Verified Against `AGENTS.md`
+- **Runtime / Security / Contracts:** BIN-02 SQL BLOB query-param forwarding (`GET …/binary` -> `PipelinesAdaptor` -> `PSPipelineRuntimeService`), parameterized key binding, identifier validation (`PSPipelineBinaryPath.requireSafeSqlIdentifier` disallowing dotted column/param names), SQL-binding precedence over fixture path, bounded `Blob` stream reads (`maxBodyBytes + 1` with `blob.free()` in `finally`), and missing-key-param 400 mapping are all sound. BIN-03 `Content-Disposition` (`attachment`/`inline`, RFC 6266 + RFC 5987, no leaked fixture basename on SQL BLOB payloads) and APP-05 lifecycle (`updateApplicationMetadata` lock/conflict handling + IR sync, `promoteToNativeIr` no-clobber 409, `importNativeIr` create-only validation + rollback) match the documented contracts.
+- **Cross-Platform & Headers:** All new files carry `Copyright (c) 2026 Intersoft Data Labs, Inc.` + Apache 2.0 headers; file I/O and tests use portable `Path` APIs; the RFC 6266 wire-literal suppression in [PipelinesResource.java:2292-2294](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/rest/src/main/java/com/percussion/rest/pipelines/PipelinesResource.java#L2292-L2294) is justified and recorded in [issue-8406-erlang.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-145541/docs/ai-generated/code-reviews/issue-8406-erlang.md).
+- **Change-Class Completeness:** Wire DTO (`PipelineApplicationUpdateRequest`), `IPipelinesAdaptor`, Spring test stub (`TestPipelinesAdaptor`), apibridge impl (`PipelinesAdaptor`), unit tests (`PSPipelineBinaryAdapterTest`, `PipelinesResourceTest`, `PipelinesAdaptorTest`), WebUI + Vitest tests, i18n (`DeveloperUi.tmx` + `PSDeveloperPipelineNativeIrKeysTmxTest`), Playwright spec (`developer-pipelines-native-ir-lifecycle.spec.js`), and `product-docs/8.2/admin/developer-pipelines.md` are all present and consistent. No agent rule files were modified.
