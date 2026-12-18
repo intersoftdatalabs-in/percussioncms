@@ -238,6 +238,58 @@ class PSPipelineJsonSchemaValidatorTest {
   }
 
   @Test
+  void assertValidSchema_rejectsMalformedKeywords() {
+    PSPipelineIrException nonStringRef =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineJsonSchemaValidator.assertValidSchema("{\"$ref\":42}"));
+    assertTrue(nonStringRef.getMessage().contains("local pointer"), nonStringRef.getMessage());
+
+    PSPipelineIrException scalarType =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineJsonSchemaValidator.assertValidSchema("{\"type\":42}"));
+    assertTrue(scalarType.getMessage().contains("string or array"), scalarType.getMessage());
+
+    PSPipelineIrException unknownType =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineJsonSchemaValidator.assertValidSchema("{\"type\":\"bogus\"}"));
+    assertTrue(unknownType.getMessage().contains("not supported"), unknownType.getMessage());
+
+    PSPipelineIrException nonArrayRequired =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineJsonSchemaValidator.assertValidSchema("{\"required\":\"city\"}"));
+    assertTrue(nonArrayRequired.getMessage().contains("required must be an array"),
+        nonArrayRequired.getMessage());
+
+    PSPipelineIrException badPattern =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineJsonSchemaValidator.assertValidSchema("{\"pattern\":\"[\"}"));
+    assertTrue(badPattern.getMessage().contains("regular expression"), badPattern.getMessage());
+  }
+
+  @Test
+  void assertValidSchema_rejectsSchemaNestedTooDeep() {
+    int depth = 66;
+    StringBuilder schema = new StringBuilder();
+    for (int i = 0; i < depth; i++) {
+      schema.append("{\"items\":");
+    }
+    schema.append("{\"type\":\"string\"}");
+    for (int i = 0; i < depth; i++) {
+      schema.append("}");
+    }
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineJsonSchemaValidator.assertValidSchema(schema.toString()));
+    assertTrue(ex.getMessage().contains("nested too deeply"), ex.getMessage());
+  }
+
+  @Test
   void localRefResolvesDuringValidation() {
     String schema =
         "{\"$defs\":{\"address\":{\"type\":\"object\",\"required\":[\"city\"]}},"
