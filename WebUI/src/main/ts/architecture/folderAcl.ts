@@ -27,7 +27,7 @@
 
 import {
   canEditSectionProperties,
-  isBlogSectionType,
+  isBlogNode,
 } from "../api/architecture/sectionMutations";
 import type {
   NavTreeNode,
@@ -51,6 +51,11 @@ export interface SectionFolderPathOptions {
   siteName?: string | null;
   /** True when {@code node} is the site navigation root. */
   isRoot?: boolean;
+  /**
+   * Site blog ids — legacy blogs whose navon still carries the
+   * {@code section} type are blocked from Folder ACL too (#8443).
+   */
+  blogIds?: ReadonlySet<string> | null;
 }
 
 /**
@@ -84,7 +89,7 @@ export function canEditFolderAcl(
   node: NavTreeNode | null,
   options?: SectionFolderPathOptions,
 ): boolean {
-  if (!node || isBlogSectionType(node.sectionType)) {
+  if (!node || isBlogNode(node, options?.blogIds)) {
     return false;
   }
   if (!canEditSectionProperties(node)) {

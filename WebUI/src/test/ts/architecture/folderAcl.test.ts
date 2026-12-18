@@ -52,6 +52,18 @@ describe("Architecture folder ACL helpers (#3588)", () => {
     ).toBe(true);
   });
 
+  it("blocks legacy blogs identified only by the site blog list (#8443)", () => {
+    // Navon still reads "section"; only the site blog id set marks it a blog.
+    expect(section().sectionType).toBe("section");
+    expect(canEditFolderAcl(section(), { blogIds: new Set(["c1"]) })).toBe(
+      false,
+    );
+    expect(canEditFolderAcl(section(), { blogIds: new Set(["other"]) })).toBe(
+      true,
+    );
+    expect(canEditFolderAcl(section())).toBe(true);
+  });
+
   it("blocks blogs, links, and missing folder paths", () => {
     expect(canEditFolderAcl(null)).toBe(false);
     expect(canEditFolderAcl(section({ sectionType: "blog" }))).toBe(false);
