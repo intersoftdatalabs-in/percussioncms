@@ -199,9 +199,9 @@ public class PSTipTapEditorKeysTmxTest {
   /**
    * Styled-span color + bookmark chrome for issue #8397: the Color toolbar group
    * (text/highlight pickers, clear-styling, bookmark dialog) registers its
-   * {@code perc.ui.editor@...} keys en-us like the #8396 architecture keys;
-   * non-English sessions fall back to English until a locale back-fill adds
-   * them to the floor/above-floor lists above.
+   * {@code perc.ui.editor@...} keys en-us like the #8396 architecture keys.
+   * Issue #8457 back-filled non-English ship-matrix TUVs for all 10 keys, so
+   * they are pinned in both the floor and above-floor coverage tests below.
    */
   private static final List<String> COLOR_BOOKMARK_ENGLISH_8397 =
       List.of(
@@ -244,6 +244,8 @@ public class PSTipTapEditorKeysTmxTest {
     // en-us-only by design, so they are excluded from matrix coverage here.
     allToolbarKeys.add("More");
     allToolbarKeys.add("More link marker");
+    // Styled-span color/bookmark chrome (#8397, back-filled by #8457).
+    allToolbarKeys.addAll(COLOR_BOOKMARK_ENGLISH_8397);
     for (String en : allToolbarKeys) {
       String tuid = "perc.ui.editor@" + en;
       Set<String> langs = langsByTuid.getOrDefault(tuid, Set.of());
@@ -279,6 +281,8 @@ public class PSTipTapEditorKeysTmxTest {
     // en-us-only by design, so they are excluded from matrix coverage here.
     allToolbarKeys.add("More");
     allToolbarKeys.add("More link marker");
+    // Styled-span color/bookmark chrome (#8397, back-filled by #8457).
+    allToolbarKeys.addAll(COLOR_BOOKMARK_ENGLISH_8397);
     for (String en : allToolbarKeys) {
       String tuid = "perc.ui.editor@" + en;
       Set<String> langs = langsByTuid.getOrDefault(tuid, Set.of());
