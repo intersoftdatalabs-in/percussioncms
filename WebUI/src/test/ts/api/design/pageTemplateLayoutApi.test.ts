@@ -308,4 +308,22 @@ describe("pageTemplateLayoutApi", () => {
     get.mockResolvedValueOnce("<WidgetSummary><id>broken");
     await expect(listLayoutWidgets()).rejects.toThrow(/invalid XML/i);
   });
+
+  it("listLayoutWidgets XML reads direct WidgetSummary children only", async () => {
+    get.mockResolvedValueOnce(
+      "<WidgetSummarys>" +
+        "<Wrapper><WidgetSummary><id>nested</id></WidgetSummary></Wrapper>" +
+        "<WidgetSummary><id>direct</id><name>Direct</name></WidgetSummary>" +
+        "</WidgetSummarys>",
+    );
+    expect(await listLayoutWidgets()).toEqual([
+      {
+        id: "direct",
+        name: "Direct",
+        label: undefined,
+        description: undefined,
+        type: undefined,
+      },
+    ]);
+  });
 });
