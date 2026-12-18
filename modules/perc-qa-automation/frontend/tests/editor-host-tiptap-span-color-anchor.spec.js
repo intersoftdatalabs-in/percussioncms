@@ -396,25 +396,101 @@ test.describe("React Content Editor TipTap span color + bookmark slice", () => {
       await page.locator('[data-testid="tiptap-anchor-apply-text"]').click();
       await expect(editable.locator('a[name="end-mark"]')).toHaveCount(1);
 
-      // #8458: the empty-bookmark ⚓ badge tracks content live. Inserting
-      // the empty bookmark leaves the caret just past it, and arrow keys
-      // step over the zero-width anchor; clicking the ⚓ badge itself
-      // places the caret inside the (empty) contentDOM. Typing then
-      // hides the badge without a re-render, and deleting the typed
-      // text brings it back.
+      // #8458: the empty-bookmark ⚓ badge tracks content live, driven
+      // here in the delete direction (#8496): a caret cannot reliably
+      // be placed inside a zero-width empty anchor from outside (arrow
+      // keys step over it, and the badge is a node-view sibling), so
+      // start from a bookmark that already holds text the caret can
+      // enter, then delete that text. Wrap the seeded "Top" run (the
+      // save assertions below never check this run), rename it through
+      // the Bookmark dialog with the caret inside (the prefill + live
+      // name sync prove the node-view update() rename path), then:
+      // delete "Top" -> anchor empty, badge appears live; undo ->
+      // text restored inside the anchor, badge hides live again (see
+      // the hide-direction note below). The seeded text ends restored
+      // inside the renamed bookmark for the save tail.
       const endMarkBadge = editable.locator(
         '.perc-anchor-edit:has(a[name="end-mark"]) span[aria-hidden="true"]',
       );
       await expect(endMarkBadge).toHaveCount(1);
-      await endMarkBadge.click();
+      await editable.locator("text=Red note").click();
+      await page.keyboard.press("Home");
+      for (let i = 0; i < 3; i += 1) {
+        await page.keyboard.press("Shift+ArrowRight");
+      }
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.getSelection()?.toString() || ""),
+        )
+        .toBe("Top");
       await syncEditorSelection();
-      await page.keyboard.type("!");
-      await expect(endMarkBadge).toHaveCount(0);
+      await page.locator('[data-testid="tiptap-bookmark-text"]').click();
+      await expect(anchorInput).toBeVisible();
+      await anchorInput.fill("top-mark");
+      await page.locator('[data-testid="tiptap-anchor-apply-text"]').click();
+      const topMark = editable.locator('a[name="top-mark"]', {
+        hasText: "Top",
+      });
+      await expect(topMark).toBeVisible();
+      const topMarkBadge = editable.locator(
+        '.perc-anchor-edit:has(a[name="top-mark"]) span[aria-hidden="true"]',
+      );
+      await expect(topMarkBadge).toHaveCount(0);
+
+      // Rename with the caret inside the bookmark: the dialog prefills
+      // the current name and the anchor's name/id attributes sync live.
+      await topMark.click();
+      await syncEditorSelection();
+      await page.locator('[data-testid="tiptap-bookmark-text"]').click();
+      await expect(anchorInput).toBeVisible();
+      await expect(anchorInput).toHaveValue("top-mark");
+      await anchorInput.fill("top-mark-live");
+      await page.locator('[data-testid="tiptap-anchor-apply-text"]').click();
       await expect(
-        editable.locator('a[name="end-mark"]', { hasText: "!" }),
+        editable.locator('a[name="top-mark-live"]', { hasText: "Top" }),
       ).toBeVisible();
+      await expect(editable.locator('a[name="top-mark"]')).toHaveCount(0);
+      const topMarkLiveBadge = editable.locator(
+        '.perc-anchor-edit:has(a[name="top-mark-live"]) span[aria-hidden="true"]',
+      );
+      await expect(topMarkLiveBadge).toHaveCount(0);
+
+      // Delete direction: double-click selects the bookmarked word with
+      // the selection inside the anchor; deleting it empties the anchor
+      // in place, so the badge must appear without a re-render.
+      await editable.locator('a[name="top-mark-live"]').dblclick();
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.getSelection()?.toString() || ""),
+        )
+        .toBe("Top");
+      await syncEditorSelection();
       await page.keyboard.press("Backspace");
-      await expect(endMarkBadge).toHaveCount(1);
+      await expect(topMarkLiveBadge).toHaveCount(1);
+      await expect
+        .poll(() =>
+          editable.locator('a[name="top-mark-live"]').textContent(),
+        )
+        .toBe("");
+      // Hide direction: typing into the zero-width anchor cannot be
+      // driven by keyboard in Chromium — every caret route (badge
+      // click, a DOM caret placed inside the empty contentDOM, arrow
+      // keys) lands outside the anchor: ProseMirror maps the
+      // empty-anchor boundary caret to the before-node position and
+      // arrow keys gap-step over the node, and before the badge was
+      // made contenteditable=false the typed character even leaked
+      // into the badge span itself (live probe dumps; fix in
+      // tiptapPercussionNodes.ts). The badge hide is therefore proven
+      // live through the same node-view update() path by undo: Ctrl+Z
+      // restores the deleted text inside the anchor as a content
+      // transaction, and the badge must hide without a re-render.
+      // Typing at an inside selection is covered by the Vitest
+      // regression in tiptapTextStyle.test.tsx (#8458).
+      await page.keyboard.press("Control+z");
+      await expect(topMarkLiveBadge).toHaveCount(0);
+      await expect(
+        editable.locator('a[name="top-mark-live"]', { hasText: "Top" }),
+      ).toBeVisible();
       await proofScreenshot(editable, "issue-8397-span-color-anchor.png");
 
       // Save: every construct persists through the fields PUT.

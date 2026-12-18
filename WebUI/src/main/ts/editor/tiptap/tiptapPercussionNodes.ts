@@ -767,6 +767,14 @@ export const PercAnchor = Node.create({
       // The badge lives outside contentDOM and never serializes.
       const badge = document.createElement("span");
       badge.setAttribute("aria-hidden", "true");
+      // The badge is node-view chrome outside the contentDOM, never
+      // document content: keep it non-editable so the browser caret
+      // cannot land in (or type into) it when the caret sits at the
+      // empty anchor's boundary — typed text must go to the anchor's
+      // contentDOM, where update() then hides the badge live (#8458
+      // live-Chromium proof: without this, "!" typed at the empty
+      // anchor boundary landed inside the badge span itself).
+      badge.setAttribute("contenteditable", "false");
       badge.textContent = "⚓";
       let current = node;
       const sync = () => {

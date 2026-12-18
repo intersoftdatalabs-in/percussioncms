@@ -290,6 +290,14 @@ describe("textStyle + percAnchor commands (#8397)", () => {
       const badgeVisible = () => anchorEdit()?.textContent.includes("⚓");
       // Empty bookmark: the ⚓ badge renders beside the contentDOM.
       expect(badgeVisible()).toBe(true);
+      // The badge is non-editable chrome: Chromium otherwise lets the
+      // caret land in it at the empty anchor's boundary and typed text
+      // leaks into the badge span instead of the anchor content (#8458
+      // live proof, Playwright spec editor-host-tiptap-span-color-anchor).
+      expect(
+        anchorEdit()?.querySelector('span[aria-hidden="true"]')
+          ?.getAttribute("contenteditable"),
+      ).toBe("false");
       // Caret inside the empty anchor (paragraph content starts at 1,
       // "A" is one unit, the anchor node opens at 2, its content at 3).
       editor.commands.setTextSelection(3);
