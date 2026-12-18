@@ -155,7 +155,6 @@ public class PSLocaleSpecificLuceneAnalyzer implements IPSLuceneAnalyzer {
    * @throws PSExtensionProcessingException if an exception occurs which prevents the proper
    *     handling of this request.
    */
-
   @Override
   public Analyzer getAnalyzer(String language) throws PSExtensionProcessingException {
 
