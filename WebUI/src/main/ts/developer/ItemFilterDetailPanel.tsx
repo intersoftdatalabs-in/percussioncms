@@ -20,12 +20,16 @@ import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import { objectGuidString } from "../api/displayFormatGuid";
+import { extensionRefsForInterface, listExtensions } from "../api/developer/extensionsApi";
 import {
+  copyItemFilter,
   createItemFilter,
   deleteItemFilter,
   getItemFilterDetail,
   isItemFilterWriteReady,
+  isValidFilterName,
   normalizeFilterName,
+  renameItemFilter,
   updateItemFilter,
   type ItemFilterWriteBody,
 } from "../api/developer/itemFiltersApi";
@@ -133,6 +137,12 @@ export function ItemFilterDetailPanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(idOrName != null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** Registered IPSItemFilterRule extension refs for the rule-name datalist (#8402). */
+  const [ruleOptions, setRuleOptions] = useState<string[]>([]);
+  const [copyEditing, setCopyEditing] = useState(false);
+  const [copyDraft, setCopyDraft] = useState("");
+  const [renameEditing, setRenameEditing] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
   const [heldLock, setHeldLock] = useState(false);
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
@@ -144,7 +154,14 @@ export function ItemFilterDetailPanel({
 
   useEffect(() => {
     setActiveTab("general");
+    // writeKey prefers createdKey (post copy/rename); reset it when the route
+    // target changes so a stale committed name cannot override the new idOrName.
+    setCreatedKey(null);
     setHeldLock(false);
+    setCopyEditing(false);
+    setCopyDraft("");
+    setRenameEditing(false);
+    setRenameDraft("");
     setLockInfo(null);
     setLockConflict(null);
     if (idOrName == null) {
@@ -203,7 +220,30 @@ export function ItemFilterDetailPanel({
   // only (rules live on step 1 and may stay empty — empty clears on write).
   const canAdvanceCreate =
     !busy && isItemFilterWriteReady({ isNew: true, name });
-  const writeKey = idOrName || createdKey || normalizeFilterName(name);
+  // createdKey first: after an in-panel rename/copy/create the panel tracks the
+  // committed name there while the route prop (idOrName) still holds the old key (#8402).
+  const writeKey = createdKey || idOrName || normalizeFilterName(name);
+
+  // #8402: registered item-filter rule extensions for the rule-name datalist. Load
+  // failures leave empty options — rule inputs stay free-text (custom fallback preserved).
+  useEffect(() => {
+    if (detail == null) {
+      return;
+    }
+    let cancelled = false;
+    listExtensions()
+      .then((list) => {
+        if (!cancelled) {
+          setRuleOptions(extensionRefsForInterface(list, "IPSItemFilterRule"));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRuleOptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.name]);
 
   function applySaved(saved: ItemFilter): void {
     const rules = cloneRules(saved.rules);
@@ -255,6 +295,10 @@ export function ItemFilterDetailPanel({
     if (isNew || detail == null || busy || inflight.current) return;
     setError(null);
     setNotice(null);
+    // Copy/Rename act on the committed filter; close open inline editors so they
+    // cannot run mid-edit and silently discard unsaved changes (#8402 review).
+    setCopyEditing(false);
+    setRenameEditing(false);
     setLockConflict(null);
     setHeldLock(true);
     setLockInfo((prev) => ({
@@ -342,6 +386,77 @@ export function ItemFilterDetailPanel({
             ? DEV_MSG.IF_NOT_FOUND
             : DEV_MSG.IF_DELETE_ERROR;
       setError(panelErrMsg(err, fallback));
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+
+  const copyReady =
+    !busy &&
+    !heldLock &&
+    isValidFilterName(copyDraft) &&
+    normalizeFilterName(copyDraft).toLowerCase() !== loadedName.toLowerCase();
+  const renameReady =
+    !busy &&
+    !heldLock &&
+    isValidFilterName(renameDraft) &&
+    normalizeFilterName(renameDraft) !== loadedName;
+
+  function copyFallback(err: unknown): string {
+    if (isApiError(err) && err.status === 409) return DEV_MSG.IF_DUPLICATE;
+    if (isApiError(err) && err.status === 400) return DEV_MSG.IF_INVALID_NAME;
+    if (isApiError(err) && err.status === 403) return DEV_MSG.IF_FORBIDDEN;
+    if (isApiError(err) && err.status === 404) return DEV_MSG.IF_NOT_FOUND;
+    return DEV_MSG.IF_COPY_ERROR;
+  }
+
+  function renameFallback(err: unknown): string {
+    if (isApiError(err) && err.status === 409) return DEV_MSG.IF_DUPLICATE;
+    if (isApiError(err) && err.status === 400) return DEV_MSG.IF_INVALID_NAME;
+    if (isApiError(err) && err.status === 403) return DEV_MSG.IF_FORBIDDEN;
+    if (isApiError(err) && err.status === 404) return DEV_MSG.IF_NOT_FOUND;
+    return DEV_MSG.IF_RENAME_ERROR;
+  }
+
+  async function handleCopy(): Promise<void> {
+    if (isNew || !writeKey || inflight.current || !copyReady) return;
+    inflight.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const copied = await copyItemFilter(writeKey, normalizeFilterName(copyDraft));
+      setCopyEditing(false);
+      setCopyDraft("");
+      setCreatedKey(copied.name || normalizeFilterName(copyDraft));
+      applySaved(copied);
+      setNotice(DEV_MSG.IF_COPIED);
+      onSaved?.(copied);
+    } catch (err: unknown) {
+      setError(panelErrMsg(err, copyFallback(err)));
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function handleRename(): Promise<void> {
+    if (isNew || !writeKey || inflight.current || !renameReady) return;
+    inflight.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const renamed = await renameItemFilter(writeKey, normalizeFilterName(renameDraft));
+      setRenameEditing(false);
+      setRenameDraft("");
+      setCreatedKey(renamed.name || normalizeFilterName(renameDraft));
+      applySaved(renamed);
+      setNotice(DEV_MSG.IF_RENAMED);
+      onSaved?.(renamed);
+    } catch (err: unknown) {
+      setError(panelErrMsg(err, renameFallback(err)));
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -500,6 +615,14 @@ export function ItemFilterDetailPanel({
       <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
         {DEV_MSG.IF_RULES_HINT}
       </p>
+      <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+        {DEV_MSG.IF_RULE_PICKER_HINT}
+      </p>
+      <datalist id="developer-if-rule-options" data-testid="developer-if-rule-options">
+        {ruleOptions.map((ref) => (
+          <option key={ref} value={ref} />
+        ))}
+      </datalist>
       {draftRules.length === 0 ? (
         <p
           style={{ color: catalogColors.empty }}
@@ -540,6 +663,7 @@ export function ItemFilterDetailPanel({
                       onChange={(e) => updateRule(i, { name: e.target.value })}
                       autoComplete="off"
                       aria-label={DEV_MSG.IF_COL_RULE}
+                      list="developer-if-rule-options"
                     />
                   </td>
                   <td style={{ padding: "8px", verticalAlign: "top" }}>
@@ -745,6 +869,140 @@ export function ItemFilterDetailPanel({
                   </dl>
                 ) : null}
                 {identityFields}
+                <section data-testid="developer-if-copy" style={{ marginTop: "16px" }}>
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DEV_MSG.IF_COPY}</h3>
+                  <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                    {DEV_MSG.IF_COPY_HINT}
+                  </p>
+                  {copyEditing ? (
+                    <>
+                      <label htmlFor="if-copy-name" style={{ display: "block", marginBottom: 4 }}>
+                        {DEV_MSG.IF_COPY_NAME}
+                      </label>
+                      <input
+                        id="if-copy-name"
+                        data-testid="developer-if-copy-name"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={copyDraft}
+                        disabled={busy}
+                        autoComplete="off"
+                        autoFocus
+                        onChange={(e) => setCopyDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-if-copy-save"
+                          disabled={!copyReady}
+                          onClick={() => void handleCopy()}
+                          style={{
+                            padding: "8px 16px",
+                            background: copyReady ? catalogColors.accent : catalogColors.disabled,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: copyReady ? "pointer" : "not-allowed",
+                          }}
+                        >
+                          {DEV_MSG.IF_COPY_SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-if-copy-cancel"
+                          disabled={busy}
+                          onClick={() => {
+                            setCopyEditing(false);
+                            setCopyDraft("");
+                          }}
+                          style={actionButton}
+                        >
+                          {DEV_MSG.IF_CANCEL}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="developer-if-copy-edit"
+                      aria-label={DEV_MSG.IF_COPY}
+                      disabled={busy || heldLock}
+                      onClick={() => {
+                        setCopyDraft("");
+                        setCopyEditing(true);
+                      }}
+                      style={actionButton}
+                    >
+                      {DEV_MSG.IF_COPY}
+                    </button>
+                  )}
+                </section>
+                <section data-testid="developer-if-rename" style={{ marginTop: "16px" }}>
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DEV_MSG.IF_RENAME}</h3>
+                  <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                    {DEV_MSG.IF_RENAME_HINT}
+                  </p>
+                  {renameEditing ? (
+                    <>
+                      <label htmlFor="if-rename-name" style={{ display: "block", marginBottom: 4 }}>
+                        {DEV_MSG.IF_FORM_NAME}
+                      </label>
+                      <input
+                        id="if-rename-name"
+                        data-testid="developer-if-rename-name"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={renameDraft}
+                        disabled={busy}
+                        autoComplete="off"
+                        autoFocus
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-if-rename-save"
+                          disabled={!renameReady}
+                          onClick={() => void handleRename()}
+                          style={{
+                            padding: "8px 16px",
+                            background: renameReady ? catalogColors.accent : catalogColors.disabled,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: renameReady ? "pointer" : "not-allowed",
+                          }}
+                        >
+                          {DEV_MSG.IF_RENAME}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-if-rename-cancel"
+                          disabled={busy}
+                          onClick={() => {
+                            setRenameEditing(false);
+                            setRenameDraft("");
+                          }}
+                          style={actionButton}
+                        >
+                          {DEV_MSG.IF_CANCEL}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="developer-if-rename-edit"
+                      aria-label={DEV_MSG.IF_RENAME}
+                      disabled={busy || heldLock}
+                      onClick={() => {
+                        setRenameDraft("");
+                        setRenameEditing(true);
+                      }}
+                      style={actionButton}
+                    >
+                      {DEV_MSG.IF_RENAME}
+                    </button>
+                  )}
+                </section>
               </>
             ),
           },

@@ -1,7 +1,7 @@
 ---
 id: admin-developer-slots
 title: Developer Slots
-description: Create, rename, delete, set a label, set a description, and edit assembly slot finder, relationship, arguments, and named content-type/template associations from Developer Slots chrome
+description: Create, copy, rename, delete, set a label, set a description, change slot type, and edit assembly slot finder, relationship, arguments, and named content-type/template associations from Developer Slots chrome
 version: "8.2"
 order: 44
 tags: [admin, developer, slots]
@@ -12,7 +12,7 @@ tags: [admin, developer, slots]
 **Developer → Slots** lists assembly slot definitions (label, unique name, and
 description), with Workbench **User folders** organization (`USER_FILE` /
 `PSHierarchyNode`: create, rename, delete folders, filter by folder or **Unfiled**,
-and move slots between folders using the catalog **Folder** column). Admins can **create** a slot, **rename** a non-system slot, and
+and move slots between folders using the catalog **Folder** column). Admins can **create** a slot, **copy** a slot to a new name, **rename** a non-system slot, and
 **delete** a non-system slot from this chrome. Label, description, and name
 can be saved on an existing user slot without a design lock. The catalog and
 the committed name show the new name only after a successful save. **Cancel**
@@ -139,11 +139,14 @@ current filter"; clearing the box restores the full list.
    lock time, click it for a toast with lock user, lock time, and last save.
 2. Click **Edit**. Locked-by-another-user is **409** (Edit stays disabled with
    a **Retry** option naming the holder). Non-Admin is **403**.
-3. Edit **Finder** (content-finder extension, for example
-   `Java/global/percussion/slotcontentfinder/sys_RelationshipContentFinder`),
+3. Edit **Slot type** (`REGULAR` or `INLINE` — the committed type still shows in the
+   type metadata), **Finder** (content-finder extension, for example
+   `Java/global/percussion/slotcontentfinder/sys_RelationshipContentFinder`), and
    **Relationship** (allowed relationship type, for example
-   `ActiveAssembly`), and **Finder arguments** (name/value rows). An empty
-   relationship **clears** the allowed relationship. Removing all argument
+   `ActiveAssembly`), and **Finder arguments** (name/value rows). Finder and
+   relationship offer registered suggestions (slot-content-finder extensions and
+   relationship types); typing a custom value still works and is validated on save.
+   An empty relationship **clears** the allowed relationship. Removing all argument
    rows **clears** finder arguments.
 4. Click **Save slot**. The PUT omits unchanged finder fields so a
    label/description/association-only save does not wipe catalog finder
@@ -170,18 +173,24 @@ current filter"; clearing the box restores the full list.
    the lock.
 5. Click **Cancel** to discard instead of saving (lock released, drafts revert).
 
-## Product path — rename
+## Product path — copy and rename
 
-1. Open an existing **non-system** slot. The name field is editable. A
-   **system** slot name stays read-only.
-2. Type a new name (unique, no spaces, no `*` or `%` wildcards). The committed
-   name under the title stays the previous name until save succeeds.
-3. Click **Save slot**. The catalog row uses the new name when you return to
-   the list. A duplicate name is **409**. A blank, whitespace, or wildcard
-   name is **400** and is not saved. A system-slot rename is **409**. A
-   non-Admin session is **403**. None of those responses show **Slot saved**.
-4. Click **Cancel** (or **Back**) before save to keep the previous name. Cancel
-   does not send the rename.
+1. Open an existing slot. **Copy slot** and **Rename slot** (on the General tab)
+   are available when you are not holding the design lock — save or cancel a
+   pending edit first. A **system** slot can be copied (the copy is a user slot)
+   but cannot be renamed.
+2. Click **Copy slot**, type the new name (unique, no spaces, no `*` or `%`
+   wildcards), and click **Copy slot**. The copy carries the source label,
+   description, slot type, finder, relationship, finder arguments,
+   layout/styles, and content-type/template associations, and the editor
+   switches to the copy. A duplicate name is **409** and nothing is created.
+3. Click **Rename slot**, type the new name, and click **Rename slot**. This is
+   the same rename as editing the name field above. The catalog row uses the
+   new name when you return to the list. A duplicate name is **409**. A blank,
+   whitespace, or wildcard name is **400** and is not saved. A system-slot
+   rename is **409**. A non-Admin session is **403**.
+4. Click **Cancel** in either section before saving to keep the previous name.
+   Cancel does not call the server.
 
 ## Limits
 
@@ -190,8 +199,10 @@ current filter"; clearing the box restores the full list.
 - A blank slot label does not clear the slot name. The name is what the
   catalog shows when the stored label is blank.
 - Create does not write finder, relationship, finder arguments, or associations.
-- Finder and association writes require a lock you already hold. The save
+- Finder, association, and slot-type writes require a lock you already hold. The save
   request does not acquire or steal the lock.
+- Copy and rename sections are unavailable while a design lock is held; save or
+  cancel the pending edit first.
 
 ## REST
 
@@ -204,7 +215,8 @@ The chrome calls:
 | Create | `POST /services/slots` (`name` required; optional `label`, `description`, `slotType`) |
 | Lock | `POST /services/slots/{idOrName}/lock` |
 | Unlock | `POST /services/slots/{idOrName}/unlock` |
-| Save | `PUT /services/slots/{idOrName}` (label, description; optional `associations` / `finderName` / `relationshipName` / `finderArguments` when those fields changed) |
+| Save | `PUT /services/slots/{idOrName}` (label, description; optional `associations` / `finderName` / `relationshipName` / `finderArguments` / `slotType` when those fields changed) |
+| Copy | `POST /services/slots/{idOrName}/copy` (`SlotCopy` body with the new `name`) |
 | Set label | `PUT /services/slots/{idOrName}` (`label` only; a blank value does not clear the name; name, description, type, and finder are omitted and stay) |
 | Set description | `PUT /services/slots/{idOrName}` (`description` only; a blank value clears; name, label, type, and finder are omitted and stay) |
 | Delete | `DELETE /services/slots/{idOrName}` (`204` on success) |

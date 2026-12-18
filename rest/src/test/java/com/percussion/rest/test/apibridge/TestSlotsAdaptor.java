@@ -65,6 +65,11 @@ public class TestSlotsAdaptor implements ISlotsAdaptor {
   }
 
   @Override
+  public SlotDetail copySlot(URI baseUri, String idOrName, String newName) {
+    return null;
+  }
+
+  @Override
   public boolean deleteSlot(URI baseUri, String idOrName) {
     return false;
   }

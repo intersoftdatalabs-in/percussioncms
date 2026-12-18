@@ -35,13 +35,30 @@ vi.mock("../../../main/ts/api/developer/itemFiltersApi", async (importOriginal) 
     createItemFilter: vi.fn(),
     updateItemFilter: vi.fn(),
     deleteItemFilter: vi.fn(),
+    copyItemFilter: vi.fn(),
+    renameItemFilter: vi.fn(),
   };
 });
+
+vi.mock("../../../main/ts/api/developer/extensionsApi", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("../../../main/ts/api/developer/extensionsApi")
+  >();
+  return {
+    ...actual,
+    listExtensions: vi.fn(),
+  };
+});
+
+import * as extensionsApi from "../../../main/ts/api/developer/extensionsApi";
 
 const getItemFilterDetail = itemFiltersApi.getItemFilterDetail as ReturnType<typeof vi.fn>;
 const createItemFilter = itemFiltersApi.createItemFilter as ReturnType<typeof vi.fn>;
 const updateItemFilter = itemFiltersApi.updateItemFilter as ReturnType<typeof vi.fn>;
 const deleteItemFilter = itemFiltersApi.deleteItemFilter as ReturnType<typeof vi.fn>;
+const copyItemFilter = itemFiltersApi.copyItemFilter as ReturnType<typeof vi.fn>;
+const renameItemFilter = itemFiltersApi.renameItemFilter as ReturnType<typeof vi.fn>;
+const listExtensions = extensionsApi.listExtensions as ReturnType<typeof vi.fn>;
 
 const sampleDetail = {
   name: "publicItems",
@@ -67,6 +84,10 @@ describe("ItemFilterDetailPanel", () => {
     createItemFilter.mockReset();
     updateItemFilter.mockReset();
     deleteItemFilter.mockReset();
+    copyItemFilter.mockReset();
+    renameItemFilter.mockReset();
+    listExtensions.mockReset();
+    listExtensions.mockResolvedValue([]);
   });
 
   it("loads detail on success and supports back", async () => {
@@ -579,5 +600,112 @@ describe("ItemFilterDetailPanel", () => {
     const acl = screen.getByTestId("developer-if-acl-stub");
     expect(acl.getAttribute("data-object-kind")).toBe("item-filter");
     expect(acl.getAttribute("data-object-guid")).toBe("0-1-50");
+  });
+
+  it("renders registered rule extension datalist options (#8402)", async () => {
+    getItemFilterDetail.mockResolvedValue(sampleDetail);
+    listExtensions.mockResolvedValue([
+      {
+        fqn: "Java/global/percussion/itemfilter/sys_filterByPublishable",
+        supportedInterfaces: ["com.percussion.services.filter.IPSItemFilterRule"],
+      },
+      {
+        fqn: "Java/global/percussion/slotcontentfinder/sys_RelationshipContentFinder",
+        supportedInterfaces: ["com.percussion.services.assembly.IPSSlotContentFinder"],
+      },
+    ]);
+    render(<ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("developer-if-rule-options")
+          .querySelector(
+            'option[value="Java/global/percussion/itemfilter/sys_filterByPublishable"]',
+          ),
+      ).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("developer-if-rule-name-0") as HTMLInputElement).getAttribute("list"),
+    ).toBe("developer-if-rule-options");
+    // Custom (non-catalog) rule names stay typed as free text.
+    expect((screen.getByTestId("developer-if-rule-name-0") as HTMLInputElement).value).toBe(
+      "sys_filterByPublishable",
+    );
+  });
+
+  it("disables copy/rename while editing (held lock) (#8402 review)", async () => {
+    getItemFilterDetail.mockResolvedValue(sampleDetail);
+    render(<ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-if-copy-edit")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("developer-if-copy-edit") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-if-lock-edit"));
+    expect(
+      (screen.getByTestId("developer-if-copy-edit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-if-rename-edit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("copy flow calls copyItemFilter and shows the copied filter (#8402)", async () => {
+    getItemFilterDetail.mockResolvedValue(sampleDetail);
+    copyItemFilter.mockResolvedValue({ ...sampleDetail, name: "publicItemsCopy" });
+    render(<ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-if-copy-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-if-copy-edit"));
+    fireEvent.change(screen.getByTestId("developer-if-copy-name"), {
+      target: { value: "publicItemsCopy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-if-copy-save"));
+    await waitFor(() => {
+      expect(copyItemFilter).toHaveBeenCalledWith("publicItems", "publicItemsCopy");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-if-editor-notice") as HTMLElement).textContent,
+      ).toBe(DEV_MSG.IF_COPIED);
+    });
+    expect(screen.getByTestId("developer-if-detail-title").textContent).toContain(
+      "publicItemsCopy",
+    );
+  });
+
+  it("rename flow calls renameItemFilter and later saves use the new name (#8402)", async () => {
+    getItemFilterDetail.mockResolvedValue(sampleDetail);
+    renameItemFilter.mockResolvedValue({ ...sampleDetail, name: "publicRenamed" });
+    updateItemFilter.mockResolvedValue({ ...sampleDetail, name: "publicRenamed", description: "Changed" });
+    render(<ItemFilterDetailPanel idOrName="publicItems" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-if-rename-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-if-rename-edit"));
+    fireEvent.change(screen.getByTestId("developer-if-rename-name"), {
+      target: { value: "publicRenamed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-if-rename-save"));
+    await waitFor(() => {
+      expect(renameItemFilter).toHaveBeenCalledWith("publicItems", "publicRenamed");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-if-editor-notice") as HTMLElement).textContent,
+      ).toBe(DEV_MSG.IF_RENAMED);
+    });
+    // Edit + save after rename targets the committed (new) name, not the route prop.
+    fireEvent.click(screen.getByTestId("developer-if-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-if-description"), {
+      target: { value: "Changed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-if-lock-save"));
+    await waitFor(() => {
+      expect(updateItemFilter).toHaveBeenCalled();
+    });
+    expect(updateItemFilter.mock.calls[0][0]).toBe("publicRenamed");
   });
 });

@@ -23,6 +23,31 @@ import type { ExtensionDef, ExtensionMethodDef } from "./types";
 /** Jackson/JAXB root for Extension wire payloads. */
 export const EXTENSION_ROOT = "Extension";
 
+/**
+ * Registered extension refs (catalog {@code fqn}) whose supported interfaces include
+ * {@code ifaceFragment} (#8402). Used by slot finder and item-filter rule datalist pickers;
+ * manual/custom entry stays allowed (datalist, never a closed select).
+ */
+export function extensionRefsForInterface(
+  catalog: ExtensionDef[] | null | undefined,
+  ifaceFragment: string,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const ext of catalog || []) {
+    const ifaces = ext?.supportedInterfaces || [];
+    if (!ifaces.some((i) => i.includes(ifaceFragment))) {
+      continue;
+    }
+    const ref = (ext?.fqn || "").trim() || (ext?.extensionName || "").trim();
+    if (ref && !seen.has(ref)) {
+      seen.add(ref);
+      out.push(ref);
+    }
+  }
+  return out;
+}
+
 /** Default handler for Admin registration (matches REST ExtensionAdaptor). */
 export const DEFAULT_EXTENSION_HANDLER = "Java";
 

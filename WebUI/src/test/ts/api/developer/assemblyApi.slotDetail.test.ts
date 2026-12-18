@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SLOT_DETAIL_ROOT,
   buildSlotUpdateBody,
+  copySlot,
   createSlot,
   deleteSlot,
   getSlotDetail,
@@ -33,6 +34,7 @@ import {
   unlockSlot,
   unwrapSlotDetail,
   updateSlotDetail,
+  wrapSlotCopyForWire,
 } from "../../../../main/ts/api/developer/assemblyApi";
 import { PATHS } from "../../../../main/ts/api/paths";
 
@@ -313,6 +315,22 @@ describe("createSlot / deleteSlot (AS-01)", () => {
     );
     await expect(deleteSlot("qaSlot")).rejects.toMatchObject({ status: 403 });
   });
+
+  it("copySlot POSTs SlotCopy body to slots/{idOrName}/copy (#8402)", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ SlotDetail: { name: "rffListCopy" } }),
+    );
+    const copied = await copySlot("rffList", "rffListCopy");
+    expect(copied.name).toBe("rffListCopy");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.method).toBe("POST");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      `${PATHS.SLOTS}/rffList/copy`,
+    );
+    expect(JSON.parse(String(init.body))).toEqual({
+      SlotCopy: { name: "rffListCopy" },
+    });
+  });
 });
 
 const finderInitial = {
@@ -344,6 +362,37 @@ describe("buildSlotUpdateBody finder omit / clear (#4059)", () => {
     expect(body).not.toHaveProperty("name");
     expect(slotFinderWriteRequested(body)).toBe(false);
     expect(slotAssociationWriteRequested(body)).toBe(false);
+  });
+
+  it("includes slotType only when it changes (#8402)", () => {
+    const changed = buildSlotUpdateBody({
+      label: "List",
+      description: "List slot",
+      slotType: "inline",
+      associations: [],
+      finderName: "sys_SlotContentFinder",
+      relationshipName: "Active Assembly",
+      finderArguments: { template: "rffSnTitle" },
+      initial: { ...finderInitial, slotType: "regular" },
+    });
+    expect(changed.slotType).toBe("INLINE");
+    const same = buildSlotUpdateBody({
+      label: "List",
+      description: "List slot",
+      slotType: "REGULAR",
+      associations: [],
+      finderName: "sys_SlotContentFinder",
+      relationshipName: "Active Assembly",
+      finderArguments: { template: "rffSnTitle" },
+      initial: { ...finderInitial, slotType: "regular" },
+    });
+    expect(same).not.toHaveProperty("slotType");
+  });
+
+  it("wraps slot copy under SlotCopy root (#8402)", () => {
+    expect(wrapSlotCopyForWire({ name: "  rffListCopy  " })).toEqual({
+      SlotCopy: { name: "rffListCopy" },
+    });
   });
 
   it("includes name only when the slot is renamed (#5043)", () => {

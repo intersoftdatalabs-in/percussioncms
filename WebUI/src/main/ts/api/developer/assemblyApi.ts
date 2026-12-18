@@ -478,6 +478,28 @@ export async function createSlot(body: SlotCreateBody): Promise<SlotDetail> {
   return unwrapSlotDetail(payload);
 }
 
+/** Jackson root for {@code SlotCopyRequest} (POST /services/slots/{idOrName}/copy, #8402). */
+export const SLOT_COPY_ROOT = "SlotCopy";
+
+/** Wire JSON for slot copy — a flat body fails server UNWRAP_ROOT_VALUE. */
+export function wrapSlotCopyForWire(body: { name: string }): Record<string, { name: string }> {
+  return { [SLOT_COPY_ROOT]: { name: body.name.trim() } };
+}
+
+/**
+ * POST /services/slots/{idOrName}/copy — Admin. Copies label, description, slotType, finder,
+ * relationship, finder arguments, layout/styles, and associations to the new name. Duplicate
+ * is 409. Invalid name is 400. Missing source is 404.
+ */
+export async function copySlot(idOrName: string, newName: string): Promise<SlotDetail> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await post<unknown>(
+    `${PATHS.SLOTS}/${key}/copy`,
+    wrapSlotCopyForWire({ name: newName }),
+  );
+  return unwrapSlotDetail(payload);
+}
+
 /**
  * DELETE /services/slots/{idOrName} — Admin. 204 on success. System slot is 409.
  * Non-Admin is 403. Missing is 404.

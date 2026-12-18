@@ -552,4 +552,56 @@ public class SlotsResourceDetailTest {
         assertThrows(WebApplicationException.class, () -> resource.unlockSlot("missing"));
     assertEquals(404, ex.getResponse().getStatus());
   }
+
+  @Test
+  public void copySlotSuccess() {
+    SlotCopyRequest body = new SlotCopyRequest();
+    body.setName("targetCopy");
+    SlotDetail created = new SlotDetail();
+    created.setName("targetCopy");
+    when(adaptor.copySlot(any(), eq("target"), eq("targetCopy"))).thenReturn(created);
+
+    SlotDetail out = resource.copySlot("target", body);
+    assertEquals("targetCopy", out.getName());
+    verify(adaptor).copySlot(any(), eq("target"), eq("targetCopy"));
+  }
+
+  @Test
+  public void copySlotNotFound() {
+    SlotCopyRequest body = new SlotCopyRequest();
+    body.setName("targetCopy");
+    when(adaptor.copySlot(any(), eq("missing"), any())).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copySlot("missing", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copySlotInvalidNameIs400() {
+    SlotCopyRequest body = new SlotCopyRequest();
+    body.setName("has space");
+    when(adaptor.copySlot(any(), eq("target"), eq("has space")))
+        .thenThrow(new IllegalArgumentException("name cannot contain whitespace"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copySlot("target", body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copySlotDuplicateIs409() {
+    SlotCopyRequest body = new SlotCopyRequest();
+    body.setName("taken");
+    when(adaptor.copySlot(any(), eq("target"), eq("taken")))
+        .thenThrow(new WebApplicationException("Slot already exists: taken", 409));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copySlot("target", body));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copySlotNullBodyIs400() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copySlot("target", null));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
 }

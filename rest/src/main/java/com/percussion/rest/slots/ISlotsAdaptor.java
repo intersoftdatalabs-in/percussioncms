@@ -44,8 +44,9 @@ public interface ISlotsAdaptor {
    * schema-only clears to defaults); null leaves the field unchanged. Name/id is not changed via
    * this path.
    *
-   * <p>When {@code finderName}, {@code relationshipName}, or {@code finderArguments} is non-null,
-   * those fields are written as an Admin design action. That path requires a design-session lock
+   * <p>When {@code finderName}, {@code relationshipName}, {@code finderArguments}, or {@code
+   * slotType} ({@code REGULAR}/{@code INLINE}) is non-null, those fields are written as an Admin
+   * design action. That path requires a design-session lock
    * already held by the current user ({@link #lockSlot}), does not steal another user's lock, and
    * does not release the lock on save. Invalid finder extensions and unknown relationship types are
    * rejected. Empty {@code relationshipName} / empty {@code finderArguments} clear those fields.
@@ -59,6 +60,24 @@ public interface ISlotsAdaptor {
    */
   @Nullable
   SlotDetail updateSlot(URI baseUri, String idOrName, SlotDetail body);
+
+  /**
+   * Copy a slot to a new unique name (#8402). Admin only. The copy carries the source label,
+   * description, slot type, finder, relationship, finder arguments, layout/styles, and
+   * content-type/template associations; it is never a system slot.
+   *
+   * @param baseUri requesting URI
+   * @param idOrName source slot uuid (numeric) or unique name
+   * @param newName new slot name; must be non-blank, without whitespace or wildcards
+   * @return persisted copy detail, or {@code null} if the source slot is not found
+   * @throws IllegalArgumentException when {@code newName} is blank, contains whitespace, or
+   *     contains wildcards
+   * @throws jakarta.ws.rs.WebApplicationException {@code 409} when a slot with {@code newName}
+   *     already exists; {@code 403} when the caller is not Admin or the request has no
+   *     session/user
+   */
+  @Nullable
+  SlotDetail copySlot(URI baseUri, String idOrName, String newName);
 
   /**
    * Acquire a self-only design-session lock via {@code IPSAssemblyDesignWs.loadSlots(lock=true,

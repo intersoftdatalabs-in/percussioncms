@@ -24,14 +24,18 @@ import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { extractRestErrorMessage, isApiError } from "../api/client";
 import { objectGuidString } from "../api/displayFormatGuid";
 import {
+  copySlot,
   createSlot,
   deleteSlot,
   getSlotDetail,
   isSlotCreateReady,
+  isValidSlotName,
   lockSlot,
   unlockSlot,
   updateSlotDetail,
 } from "../api/developer/assemblyApi";
+import { extensionRefsForInterface, listExtensions } from "../api/developer/extensionsApi";
+import { listRelationshipTypes } from "../api/developer/relationshipTypesApi";
 import {
   buildSlotUpdateBody,
   normalizeSlotAssociations,
@@ -252,6 +256,14 @@ export function SlotDetailPanel({
   const [newArgKey, setNewArgKey] = useState("");
   const [newArgValue, setNewArgValue] = useState("");
   const [heldLock, setHeldLock] = useState(false);
+  /** Registered slot-content-finder extension refs for the finder datalist (#8402). */
+  const [finderOptions, setFinderOptions] = useState<string[]>([]);
+  /** Relationship type names for the relationship datalist (#8402). */
+  const [relationshipOptions, setRelationshipOptions] = useState<string[]>([]);
+  const [copyEditing, setCopyEditing] = useState(false);
+  const [copyDraft, setCopyDraft] = useState("");
+  const [renameEditing, setRenameEditing] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
   const inflight = useRef(false);
@@ -277,6 +289,10 @@ export function SlotDetailPanel({
     setNewArgValue("");
     setLockInfo(null);
     setLockConflict(null);
+    setCopyEditing(false);
+    setCopyDraft("");
+    setRenameEditing(false);
+    setRenameDraft("");
     heldLockRef.current = false;
     setHeldLock(false);
     setLoading(true);
@@ -317,6 +333,37 @@ export function SlotDetailPanel({
     };
   }, [idOrName]);
 
+  // #8402: registered finder / relationship pickers for the edit form. Load failures
+  // leave empty option lists — the inputs stay free-text (custom fallback preserved).
+  useEffect(() => {
+    if (isNew || detail == null) {
+      return;
+    }
+    let cancelled = false;
+    listExtensions()
+      .then((list) => {
+        if (cancelled) return;
+        setFinderOptions(extensionRefsForInterface(list, "IPSSlotContentFinder"));
+      })
+      .catch(() => {
+        if (!cancelled) setFinderOptions([]);
+      });
+    listRelationshipTypes()
+      .then((list) => {
+        if (cancelled) return;
+        const names = (list || [])
+          .map((t) => (t?.name || "").trim())
+          .filter(Boolean);
+        setRelationshipOptions(Array.from(new Set(names)));
+      })
+      .catch(() => {
+        if (!cancelled) setRelationshipOptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isNew, detail?.name]);
+
   // #6733: when an inline set-label / set-description editor closes (Escape,
   // Cancel, or save), the input unmounts and focus would fall back to
   // <body>. Return focus to the invoking edit button so keyboard and
@@ -351,6 +398,7 @@ export function SlotDetailPanel({
           label,
           description,
           name,
+          slotType,
           associations,
           finderName,
           relationshipName,
@@ -359,6 +407,7 @@ export function SlotDetailPanel({
         })
       : null;
   const finderDirty = putPreview != null && slotFinderWriteRequested(putPreview);
+  const slotTypeDirty = putPreview != null && putPreview.slotType != null;
   const assocDirty = putPreview != null && slotAssociationWriteRequested(putPreview);
   const loadedName = detail?.name || "";
   const nameDirty = detail != null && name.trim() !== loadedName.trim();
@@ -371,7 +420,8 @@ export function SlotDetailPanel({
       label !== (detail.label || "") ||
       description !== (detail.description || "") ||
       !slotAssociationsEqual(associations, initialAssocs) ||
-      finderDirty);
+      finderDirty ||
+      slotTypeDirty);
   const canSave = isNew
     ? !busy && isSlotCreateReady({ name, slotType })
     : !busy &&
@@ -443,6 +493,10 @@ export function SlotDetailPanel({
       const summary = await lockSlot(writeKey);
       heldLockRef.current = true;
       setHeldLock(true);
+      // Copy/Rename act on the committed slot and are unavailable while locked;
+      // close any open inline editors so they cannot fire mid-edit (#8402 review).
+      setCopyEditing(false);
+      setRenameEditing(false);
       setLockConflict(null);
       setLockInfo((prev) => ({
         locker: summary.locker ?? null,
@@ -1000,6 +1054,71 @@ export function SlotDetailPanel({
     }
   }
 
+  const copyReady =
+    !busy &&
+    !heldLock &&
+    isValidSlotName(copyDraft) &&
+    copyDraft.trim().toLowerCase() !== loadedName.toLowerCase();
+  const renameReady =
+    !busy &&
+    !heldLock &&
+    !detail?.systemSlot &&
+    isValidSlotName(renameDraft) &&
+    renameDraft.trim() !== loadedName.trim();
+
+  function copyFallback(err: unknown): string {
+    if (!isApiError(err)) return DEV_MSG.SLOT_COPY_ERROR;
+    if (err.status === 409) return DEV_MSG.SLOT_DUPLICATE;
+    if (err.status === 403) return DEV_MSG.SLOT_FORBIDDEN;
+    if (err.status === 400) return DEV_MSG.SLOT_NAME_INVALID;
+    return DEV_MSG.SLOT_COPY_ERROR;
+  }
+
+  function renameFallback(err: unknown): string {
+    const mapped = updateSaveFallback(err);
+    return mapped === DEV_MSG.SLOT_SAVE_ERROR ? DEV_MSG.SLOT_RENAME_ERROR : mapped;
+  }
+
+  async function handleCopy() {
+    if (isNew || !writeKey || inflight.current || !copyReady) return;
+    inflight.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const copied = await copySlot(writeKey, copyDraft.trim());
+      setCopyEditing(false);
+      setCopyDraft("");
+      applySavedSlot(copied);
+      setNotice(DEV_MSG.SLOT_COPIED);
+    } catch (err: unknown) {
+      setError(panelErrMsg(err, copyFallback(err)));
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function handleRename() {
+    if (isNew || !writeKey || inflight.current || !renameReady) return;
+    inflight.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await updateSlotDetail(writeKey, { name: renameDraft.trim() });
+      setRenameEditing(false);
+      setRenameDraft("");
+      applySavedSlot(saved);
+      setNotice(DEV_MSG.SLOT_RENAMED);
+    } catch (err: unknown) {
+      setError(panelErrMsg(err, renameFallback(err)));
+    } finally {
+      inflight.current = false;
+      setBusy(false);
+    }
+  }
+
   const gaps = slotDesignGaps(detail?.designGaps);
   const finderEditable = !isNew && heldLock && !busy;
   const assocEditable = finderEditable;
@@ -1493,6 +1612,25 @@ export function SlotDetailPanel({
                 <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                   {DEV_MSG.SLOT_FINDER_HINT}
                 </p>
+                <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                  {DEV_MSG.SLOT_PICKER_HINT}
+                </p>
+                <div style={{ marginTop: "12px" }}>
+                  <label htmlFor="slot-type-edit" style={{ display: "block", marginBottom: 4 }}>
+                    {DEV_MSG.SLOT_FORM_TYPE}
+                  </label>
+                  <select
+                    id="slot-type-edit"
+                    data-testid="developer-slot-type-edit"
+                    style={inputStyle}
+                    value={slotType}
+                    disabled={!finderEditable}
+                    onChange={(e) => setSlotType(e.target.value)}
+                  >
+                    <option value="REGULAR">{DEV_MSG.SLOT_TYPE_REGULAR}</option>
+                    <option value="INLINE">{DEV_MSG.SLOT_TYPE_INLINE}</option>
+                  </select>
+                </div>
                 <div style={{ marginTop: "12px" }}>
                   <label htmlFor="slot-finder" style={{ display: "block", marginBottom: 4 }}>
                     {DEV_MSG.SLOT_FORM_FINDER}
@@ -1505,7 +1643,13 @@ export function SlotDetailPanel({
                     disabled={!finderEditable}
                     onChange={(e) => setFinderName(e.target.value)}
                     autoComplete="off"
+                    list="developer-slot-finder-options"
                   />
+                  <datalist id="developer-slot-finder-options" data-testid="developer-slot-finder-options">
+                    {finderOptions.map((ref) => (
+                      <option key={ref} value={ref} />
+                    ))}
+                  </datalist>
                 </div>
                 <div style={{ marginTop: "12px" }}>
                   <label htmlFor="slot-relationship" style={{ display: "block", marginBottom: 4 }}>
@@ -1519,8 +1663,174 @@ export function SlotDetailPanel({
                     disabled={!finderEditable}
                     onChange={(e) => setRelationshipName(e.target.value)}
                     autoComplete="off"
+                    list="developer-slot-relationship-options"
                   />
+                  <datalist id="developer-slot-relationship-options" data-testid="developer-slot-relationship-options">
+                    {relationshipOptions.map((relName) => (
+                      <option key={relName} value={relName} />
+                    ))}
+                  </datalist>
                 </div>
+                <section data-testid="developer-slot-copy" style={{ marginTop: "16px" }}>
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DEV_MSG.SLOT_COPY}</h3>
+                  <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                    {DEV_MSG.SLOT_COPY_HINT}
+                  </p>
+                  {copyEditing ? (
+                    <>
+                      <label htmlFor="slot-copy-name" style={{ display: "block", marginBottom: 4 }}>
+                        {DEV_MSG.SLOT_COPY_NAME}
+                      </label>
+                      <input
+                        id="slot-copy-name"
+                        data-testid="developer-slot-copy-name"
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={copyDraft}
+                        disabled={busy}
+                        autoComplete="off"
+                        autoFocus
+                        onChange={(e) => setCopyDraft(e.target.value)}
+                      />
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                        <button
+                          type="button"
+                          data-testid="developer-slot-copy-save"
+                          disabled={!copyReady}
+                          onClick={() => void handleCopy()}
+                          style={{
+                            padding: "8px 16px",
+                            background: copyReady ? catalogColors.accent : catalogColors.disabled,
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: copyReady ? "pointer" : "not-allowed",
+                          }}
+                        >
+                          {DEV_MSG.SLOT_COPY_SAVE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="developer-slot-copy-cancel"
+                          disabled={busy}
+                          onClick={() => {
+                            setCopyEditing(false);
+                            setCopyDraft("");
+                          }}
+                          style={{
+                            padding: "8px 16px",
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            cursor: busy ? "wait" : "pointer",
+                          }}
+                        >
+                          {DEV_MSG.SLOT_CANCEL}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="developer-slot-copy-edit"
+                      aria-label={DEV_MSG.SLOT_COPY}
+                      disabled={busy || heldLock}
+                      onClick={() => {
+                        setCopyDraft("");
+                        setCopyEditing(true);
+                      }}
+                      style={{
+                        padding: "8px 16px",
+                        background: "transparent",
+                        border: `1px solid ${catalogColors.softBorder}`,
+                        borderRadius: "4px",
+                        cursor: busy || heldLock ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      {DEV_MSG.SLOT_COPY}
+                    </button>
+                  )}
+                </section>
+                {!detail.systemSlot ? (
+                  <section data-testid="developer-slot-rename" style={{ marginTop: "16px" }}>
+                    <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>{DEV_MSG.SLOT_RENAME}</h3>
+                    <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                      {DEV_MSG.SLOT_RENAME_HINT}
+                    </p>
+                    {renameEditing ? (
+                      <>
+                        <label htmlFor="slot-rename-name" style={{ display: "block", marginBottom: 4 }}>
+                          {DEV_MSG.SLOT_FORM_NAME}
+                        </label>
+                        <input
+                          id="slot-rename-name"
+                          data-testid="developer-slot-rename-name"
+                          style={{ ...inputStyle, fontFamily: "monospace" }}
+                          value={renameDraft}
+                          disabled={busy}
+                          autoComplete="off"
+                          autoFocus
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                        />
+                        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                          <button
+                            type="button"
+                            data-testid="developer-slot-rename-save"
+                            disabled={!renameReady}
+                            onClick={() => void handleRename()}
+                            style={{
+                              padding: "8px 16px",
+                              background: renameReady ? catalogColors.accent : catalogColors.disabled,
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: "4px",
+                              cursor: renameReady ? "pointer" : "not-allowed",
+                            }}
+                          >
+                            {DEV_MSG.SLOT_RENAME}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="developer-slot-rename-cancel"
+                            disabled={busy}
+                            onClick={() => {
+                              setRenameEditing(false);
+                              setRenameDraft("");
+                            }}
+                            style={{
+                              padding: "8px 16px",
+                              background: "transparent",
+                              border: `1px solid ${catalogColors.softBorder}`,
+                              borderRadius: "4px",
+                              cursor: busy ? "wait" : "pointer",
+                            }}
+                          >
+                            {DEV_MSG.SLOT_CANCEL}
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="developer-slot-rename-edit"
+                        aria-label={DEV_MSG.SLOT_RENAME}
+                        disabled={busy || heldLock}
+                        onClick={() => {
+                          setRenameDraft("");
+                          setRenameEditing(true);
+                        }}
+                        style={{
+                          padding: "8px 16px",
+                          background: "transparent",
+                          border: `1px solid ${catalogColors.softBorder}`,
+                          borderRadius: "4px",
+                          cursor: busy || heldLock ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        {DEV_MSG.SLOT_RENAME}
+                      </button>
+                    )}
+                  </section>
+                ) : null}
               </>
             ) : null}
               </div>

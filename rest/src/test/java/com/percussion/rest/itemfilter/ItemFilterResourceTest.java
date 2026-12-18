@@ -280,6 +280,91 @@ public class ItemFilterResourceTest {
     assertEquals(500, createEx.getResponse().getStatus());
   }
 
+  @Test
+  public void copyItemFilterDelegates() {
+    ItemFilterCopyRequest body = new ItemFilterCopyRequest();
+    body.setName("previewCopy");
+    ItemFilter copied = new ItemFilter();
+    copied.setName("previewCopy");
+    when(adaptor.copyItemFilter(eq("preview"), eq("previewCopy"))).thenReturn(copied);
+
+    ItemFilter out = resource.copyItemFilter("preview", body);
+
+    assertEquals("previewCopy", out.getName());
+    verify(adaptor).copyItemFilter("preview", "previewCopy");
+  }
+
+  @Test
+  public void copyItemFilterNotFoundIs404() {
+    ItemFilterCopyRequest body = new ItemFilterCopyRequest();
+    body.setName("previewCopy");
+    when(adaptor.copyItemFilter(eq("missing"), any())).thenReturn(null);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.copyItemFilter("missing", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copyItemFilterNullBodyIs400() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copyItemFilter("preview", null));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).copyItemFilter(any(), any());
+  }
+
+  @Test
+  public void copyItemFilterDuplicateIs409() {
+    ItemFilterCopyRequest body = new ItemFilterCopyRequest();
+    body.setName("taken");
+    when(adaptor.copyItemFilter(eq("preview"), eq("taken")))
+        .thenThrow(new WebApplicationException("Item filter already exists: taken", 409));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copyItemFilter("preview", body));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void renameItemFilterDelegates() {
+    ItemFilterRenameRequest body = new ItemFilterRenameRequest();
+    body.setName("renamedPreview");
+    ItemFilter renamed = new ItemFilter();
+    renamed.setName("renamedPreview");
+    when(adaptor.renameItemFilter(eq("preview"), eq("renamedPreview"))).thenReturn(renamed);
+
+    ItemFilter out = resource.renameItemFilter("preview", body);
+
+    assertEquals("renamedPreview", out.getName());
+    verify(adaptor).renameItemFilter("preview", "renamedPreview");
+  }
+
+  @Test
+  public void renameItemFilterNotFoundIs404() {
+    ItemFilterRenameRequest body = new ItemFilterRenameRequest();
+    body.setName("renamedPreview");
+    when(adaptor.renameItemFilter(eq("missing"), any())).thenReturn(null);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.renameItemFilter("missing", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void renameItemFilterInvalidNameIs400() {
+    ItemFilterRenameRequest body = new ItemFilterRenameRequest();
+    body.setName("has space");
+    when(adaptor.renameItemFilter(eq("preview"), eq("has space")))
+        .thenThrow(new IllegalArgumentException("name cannot contain whitespace"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.renameItemFilter("preview", body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
   private static Guid guid(String value) {
     Guid g = new Guid();
     g.setStringValue(value);

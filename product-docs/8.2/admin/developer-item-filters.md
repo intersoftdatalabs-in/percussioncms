@@ -1,7 +1,7 @@
 ---
 id: admin-developer-item-filters
 title: Developer Item Filters
-description: Create, save, delete, and edit assembly item-filter rules from Developer Item Filters chrome
+description: Create, save, copy, rename, delete, and edit assembly item-filter rules from Developer Item Filters chrome
 version: "8.2"
 order: 45
 tags: [admin, developer, item-filters]
@@ -11,11 +11,12 @@ tags: [admin, developer, item-filters]
 
 **Developer → Item Filters** lists assembly item filters (Workbench **Item
 Filter** editor: unique name, description, parent filter, and rules). Admins
-can **create**, **save**, and **delete** a filter from this chrome, and can
+can **create**, **save**, **copy**, **rename**, and **delete** a filter from this chrome, and can
 **add**, **edit**, and **remove** rule rows (rule name plus parameter
 name/value pairs) on the detail panel. The **name** is required, must be
 unique (case-insensitive), and must not contain spaces, wildcards (`*` / `%`),
-or path characters. Name cannot be renamed after create.
+or path characters. The name field itself stays read-only after create;
+renaming happens in the **Rename item filter** section on the detail panel.
 
 When editing an existing item filter, the detail view uses a Workbench-style
 multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
@@ -28,7 +29,9 @@ toast with lock user, lock time, and last-save timestamp), and three tabs:
 - **Security** — Object ACL permissions for the filter.
 
 Rule names are extension references (typically
-`Java/global/percussion/itemfilter/…`). This chrome is a row editor over the
+`Java/global/percussion/itemfilter/…`); the rule-name field offers registered
+item-filter rule extensions as suggestions, and a custom extension name can
+still be typed. This chrome is a row editor over the
 Admin REST contract — it is **not** the classic Workbench rule-builder UI.
 
 ## Product path — create, save, delete
@@ -69,6 +72,19 @@ Admin REST contract — it is **not** the classic Workbench rule-builder UI.
    PUT (REST clients that do not send the field) leaves stored rules unchanged
    — this chrome always sends the current draft.
 
+## Product path — copy and rename
+
+1. Open an existing filter on the **General** tab.
+2. Click **Copy item filter**, type the new name (unique, no spaces, wildcards,
+   or path characters), and click **Copy item filter**. The copy carries the
+   description, rules (with parameters), parent filter, and legacy authtype,
+   and the editor switches to the copy. A duplicate name is **409**.
+3. Click **Rename item filter**, type the new name, and click **Rename item
+   filter**. Description, rules, parent, and authtype are unchanged; a
+   case-only rename is allowed. A duplicate name is **409**, an invalid name
+   is **400**, and a non-Admin session is **403**. **Cancel** does not call
+   the server.
+
 ## Readback
 
 The catalog and detail panels are thin reads over the Admin REST contract —
@@ -81,7 +97,8 @@ after save, and disappears from the catalog after delete.
 
 ## Limits
 
-- Name is immutable after create.
+- The name field is read-only after create; use **Rename item filter** (the
+  name is otherwise immutable, and PUT never renames).
 - Rule names must resolve as item-filter extensions at runtime; unknown or
   blank rule names are **400**.
 - Pipeline SQL filters are a different Developer surface.
@@ -96,6 +113,8 @@ The chrome calls:
 | Load | `GET /services/itemfilters/{idOrName}` |
 | Create | `POST /services/itemfilters` (`name` required; unique, no spaces; optional `rules[]`) |
 | Save | `PUT /services/itemfilters/{idOrName}` (description, parent, authtype, rules) |
+| Copy | `POST /services/itemfilters/{idOrName}/copy` (`ItemFilterCopy` body with the new `name`) |
+| Rename | `POST /services/itemfilters/{idOrName}/rename` (`ItemFilterRename` body with the new `name`) |
 | Delete | `DELETE /services/itemfilters/{idOrName}` (`204` on success) |
 
 Writes lock the filter for the request and release it on save.

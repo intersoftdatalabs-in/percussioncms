@@ -69,4 +69,26 @@ public interface IItemFilterAdaptor {
    * @return filter, or {@code null} when not found
    */
   ItemFilter findItemFilter(String idOrName);
+
+  /**
+   * Copy one item filter to a new unique name (#8402). Admin only. The copy carries the source
+   * description, rules (with parameters), parent filter, and legacy authtype.
+   *
+   * @param idOrName source filter name or GUID string
+   * @param newName new filter name; must pass the same rules as create (unique, no whitespace or
+   *     wildcards)
+   * @return the created filter, or {@code null} when the source filter is not found
+   */
+  ItemFilter copyItemFilter(String idOrName, String newName);
+
+  /**
+   * Rename one item filter (#8402). Admin only. Description, rules, parent filter, and legacy
+   * authtype are unchanged. A case-only rename is allowed; the name must otherwise be unique.
+   *
+   * @param idOrName filter name or GUID string
+   * @param newName new filter name; must pass the same rules as create (unique, no whitespace or
+   *     wildcards)
+   * @return the renamed filter, or {@code null} when the source filter is not found
+   */
+  ItemFilter renameItemFilter(String idOrName, String newName);
 }

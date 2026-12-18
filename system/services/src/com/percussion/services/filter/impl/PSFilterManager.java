@@ -281,6 +281,15 @@ public class PSFilterManager
                         "Failed to look up filter by name: " + f.getName(), e);
                }
             }
+            if (current == null)
+            {
+               // Rename (#8402): a renamed filter misses the name lookup (the new
+               // name is not stored yet) but its row still exists under the same
+               // GUID. Resolve the managed row by id so the merge below renames it
+               // in place instead of persisting a detached copy (Hibernate rejects
+               // that with "detached entity passed to persist").
+               current = findExistingById(session, f);
+            }
             if (current != null)
             {
                // Domain-merge package/edited fields onto the managed row when f is a
@@ -315,6 +324,25 @@ public class PSFilterManager
                  PSExceptionUtils.getMessageForLog(e));
          throw new RuntimeException(e);
       }
+   }
+
+   /**
+    * Resolve the already-stored row for a save whose name lookup missed, by primary
+    * key (#8402 rename). Returns {@code null} for transient filters (no GUID id yet),
+    * which keep the insert path.
+    */
+   static PSItemFilter findExistingById(Session session, PSItemFilter f)
+   {
+      if (session == null || f == null || f.getGUID() == null)
+      {
+         return null;
+      }
+      long id = f.getGUID().longValue();
+      if (id == 0)
+      {
+         return null;
+      }
+      return session.get(PSItemFilter.class, id);
    }
 
    /*

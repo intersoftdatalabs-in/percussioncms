@@ -570,7 +570,8 @@ Assembly **slots** used by **Developer → Slots** are exposed under `/services/
 |--------|------|---------|
 | `GET` | `/services/slots` | List slot summaries (label, name, description) |
 | `GET` | `/services/slots/{idOrName}` | Design detail (finder, associations, `designGaps`) |
-| `PUT` | `/services/slots/{idOrName}` | Update label, description, layout/styles; **Admin** rename via `name`; and (Admin, held lock) associations / `finderName` / `relationshipName` / `finderArguments` |
+| `PUT` | `/services/slots/{idOrName}` | Update label, description, layout/styles; **Admin** rename via `name`; and (Admin, held lock) associations / `finderName` / `relationshipName` / `finderArguments` / `slotType` (`REGULAR` \| `INLINE`) |
+| `POST` | `/services/slots/{idOrName}/copy` | **Admin.** Copy a slot to the new `name` in the `SlotCopy` body (label, description, type, finder, relationship, arguments, layout/styles, associations; never a system slot) |
 | `POST` | `/services/slots/{idOrName}/lock` | **Admin.** Acquire a design-session lock (does not steal) |
 | `POST` | `/services/slots/{idOrName}/unlock` | **Admin.** Release a lock owned by the current user/session |
 | `POST` | `/services/slots` | **Admin.** Create a slot (`IPSAssemblyDesignWs.createSlots` then `saveSlots`) |
@@ -587,9 +588,17 @@ Delete (`DELETE /services/slots/{idOrName}`) returns **204** when removed; a fol
 `GET` is **404**. Unknown id/name is **404**. System slots cannot be deleted (**409**).
 Locked-by-another-user is **409** (the lock is not stolen). Non-Admin is **403**.
 
+**Copy (#8402):** Admin `POST /services/slots/{idOrName}/copy` with body
+`{ "SlotCopy": { "name": "…" } }` persists a new slot carrying the source label,
+description, slot type, finder, relationship, finder arguments, layout/styles, and
+associations. The copy is never a system slot. Duplicate name is **409**, invalid name is
+**400**, missing source is **404**, non-Admin is **403**.
+
 **Finder / relationship write (AS-01):** Admin `PUT /services/slots/{idOrName}` writes
 `finderName`, `relationshipName`, and `finderArguments` when those JSON fields are present
-(null omits them; empty `relationshipName` or empty `finderArguments` clears). Typical
+(null omits them; empty `relationshipName` or empty `finderArguments` clears). A non-blank
+`slotType` (`REGULAR` or `INLINE`, #8402) is likewise a held-lock design write; any other
+value is **400**. Typical
 flow: **lock → PUT (repeatable) → unlock**. The PUT does **not** acquire or release the
 lock and does **not** steal another user's lock. Invalid finder extension is **400**.
 Unknown relationship type is **400**. Unknown slot is **404**. Unlocked or locked-by-another
@@ -760,7 +769,9 @@ Workbench catalog **label** is an alias of **name** (the unique catalog key).
 | `GET` | `/services/itemfilters` | List item filters (name, description, rules, parent) |
 | `GET` | `/services/itemfilters/{idOrName}` | Load one filter by unique name or GUID string (`type-host-uuid`) |
 | `POST` | `/services/itemfilters` | **Admin.** Create a filter (`createItemFilters` then `saveItemFilters`) |
-| `PUT` | `/services/itemfilters/{idOrName}` | **Admin.** Update description, rules, parent filter, and/or `legacyAuthtype` |
+| `PUT` | `/services/itemfilters/{idOrName}` | **Admin.** Update description, rules, parent filter, and/or `legacyAuthtype` (name is not renamed on PUT) |
+| `POST` | `/services/itemfilters/{idOrName}/copy` | **Admin.** Copy a filter to the new `name` in the `ItemFilterCopy` body (description, rules, parent, authtype) |
+| `POST` | `/services/itemfilters/{idOrName}/rename` | **Admin.** Rename a filter to the new `name` in the `ItemFilterRename` body (case-only renames allowed) |
 | `DELETE` | `/services/itemfilters/{idOrName}` | **Admin.** Delete a filter (`deleteItemFilters`, `ignoreDependencies=false`) |
 
 Create (`POST /services/itemfilters`) persists immediately (Workbench Finish, not an
@@ -772,10 +783,18 @@ request session/user is **403**. Non-Admin is **403**. The new filter is then
 `GET /services/itemfilters/{name}` **200**.
 
 Update (`PUT /services/itemfilters/{idOrName}`) loads with a design lock and releases it
-on save. Name is not renamed on PUT. Omitted `rules` / `parentFilter` leave the stored
+on save. Name is not renamed on PUT — use rename below. Omitted `rules` / `parentFilter` leave the stored
 values unchanged; send `parentFilter` with no name or id to clear the parent; send
 `rules: []` and/or `clearRules: true` to clear rules (`clearRules` is the reliable clear
 when a client stack drops empty arrays).
+
+Copy / rename (#8402): Admin `POST /services/itemfilters/{idOrName}/copy` with body
+`{ "ItemFilterCopy": { "name": "…" } }` persists a new filter carrying the source
+description, rules (with parameters), parent filter, and legacy authtype.
+`POST /services/itemfilters/{idOrName}/rename` with body
+`{ "ItemFilterRename": { "name": "…" } }` renames in place (case-only renames allowed);
+description, rules, parent, and authtype are unchanged. Duplicate target name is **409**,
+invalid name is **400**, missing source is **404**, non-Admin is **403** for both.
 
 Delete (`DELETE /services/itemfilters/{idOrName}`) returns **204** when removed; a
 following `GET` is **404**. Unknown id/name is **404**. A filter still associated with a

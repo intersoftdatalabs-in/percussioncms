@@ -46,6 +46,7 @@ import com.percussion.webservices.system.IPSSystemDesignWs;
 import com.percussion.webservices.system.PSSystemWsLocator;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -249,6 +250,128 @@ public class ItemFilterAdaptor implements IItemFilterAdaptor {
       log.debug("Item filter not found for GUID key: {}", e.getMessage());
       return null;
     }
+  }
+
+  @Override
+  public ItemFilter copyItemFilter(String idOrName, String newName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    // Validate the target name before any design-WS work (400).
+    String name = requireValidName(newName);
+    ItemFilter source = findItemFilter(idOrName);
+    if (source == null || source.getFilterId() == null) {
+      return null;
+    }
+    ItemFilter copy = new ItemFilter();
+    copy.setName(name);
+    copy.setDescription(source.getDescription());
+    copy.setLegacyAuthtype(source.getLegacyAuthtype());
+    if (source.getRules() != null) {
+      copy.setRules(copyRuleDefinitions(source.getRules()));
+    }
+    if (source.getParentFilter() != null) {
+      copy.setParentFilter(parentReference(source.getParentFilter()));
+    }
+    return createFilter(copy);
+  }
+
+  /** Deep-copy rule definitions (names + params) for a copied filter; blank rules are skipped. */
+  private static List<ItemFilterRuleDefinition> copyRuleDefinitions(
+      List<ItemFilterRuleDefinition> rules) {
+    List<ItemFilterRuleDefinition> copies = new ArrayList<>();
+    for (ItemFilterRuleDefinition rule : rules) {
+      if (rule == null || StringUtils.isBlank(rule.getName())) {
+        continue;
+      }
+      ItemFilterRuleDefinition ruleCopy = new ItemFilterRuleDefinition();
+      ruleCopy.setName(rule.getName());
+      if (rule.getParams() != null) {
+        List<ItemFilterRuleDefinitionParam> params = new ArrayList<>();
+        for (ItemFilterRuleDefinitionParam p : rule.getParams()) {
+          if (p == null) {
+            continue;
+          }
+          ItemFilterRuleDefinitionParam paramCopy = new ItemFilterRuleDefinitionParam();
+          paramCopy.setName(p.getName());
+          paramCopy.setValue(p.getValue());
+          params.add(paramCopy);
+        }
+        ruleCopy.setParams(params);
+      }
+      copies.add(ruleCopy);
+    }
+    return copies;
+  }
+
+  /**
+   * Shallow parent reference (name + id) for a copied filter — enough for {@code applyParent}
+   * resolution and avoids copying the parent's own rule tree into the new filter.
+   */
+  private static ItemFilter parentReference(ItemFilter parent) {
+    ItemFilter parentRef = new ItemFilter();
+    parentRef.setName(parent.getName());
+    parentRef.setFilterId(parent.getFilterId());
+    return parentRef;
+  }
+
+  @Override
+  public ItemFilter renameItemFilter(String idOrName, String newName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    String name = requireValidName(newName);
+    ItemFilter source = findItemFilter(idOrName);
+    if (source == null || source.getFilterId() == null) {
+      return null;
+    }
+    String current = StringUtils.defaultString(source.getName());
+    if (name.equals(current)) {
+      return source;
+    }
+    if (!name.equalsIgnoreCase(current)) {
+      assertNameUnique(name);
+    }
+    IPSGuid id = toIpsGuid(source.getFilterId());
+    if (id == null) {
+      throw new IllegalStateException("Item filter has no GUID; cannot rename");
+    }
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      PSItemFilter domain = loadLockedForRename(id, session, user);
+      domain.setName(name);
+      designWs.saveItemFilters(List.of(domain), true, session, user);
+      return reload(domain);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      if (isAlreadyExistsFailure(e)) {
+        throw new WebApplicationException("Item filter already exists: " + name, 409);
+      }
+      throw e;
+    } catch (PSErrorResultsException e) {
+      if (isNotFound(e, id)) {
+        return null;
+      }
+      if (hasLockError(e)) {
+        throw new WebApplicationException(
+            "Could not rename item filter; design lock required or held by another user", 409);
+      }
+      log.error("Failed to load item filter for rename: {}", id, e);
+      throw new IllegalStateException("Failed to rename item filter", e);
+    } catch (PSErrorsException e) {
+      throw mapSaveOrDeleteFailure("rename", e);
+    }
+  }
+
+  /** Load the filter under a design lock for rename; an empty result is a 409 lock conflict. */
+  private PSItemFilter loadLockedForRename(IPSGuid id, String session, String user)
+      throws PSErrorResultsException {
+    List<PSItemFilter> loaded = designWs.loadItemFilters(List.of(id), true, false, session, user);
+    if (loaded == null || loaded.isEmpty() || loaded.get(0) == null) {
+      throw new WebApplicationException(
+          "Could not rename item filter; design lock required or held by another user", 409);
+    }
+    return loaded.get(0);
   }
 
   /**
