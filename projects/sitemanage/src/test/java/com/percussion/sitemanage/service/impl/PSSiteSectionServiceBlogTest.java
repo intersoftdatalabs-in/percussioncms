@@ -18,6 +18,7 @@ package com.percussion.sitemanage.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -28,13 +29,16 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.cms.objectstore.PSFolder;
 import com.percussion.comments.service.IPSCommentsService;
+import com.percussion.design.objectstore.PSLocator;
 import com.percussion.fastforward.managednav.IPSManagedNavService;
 import com.percussion.itemmanagement.service.IPSItemWorkflowService;
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
@@ -46,10 +50,12 @@ import com.percussion.pagemanagement.data.PSTemplateSummary;
 import com.percussion.pagemanagement.service.IPSTemplateService;
 import com.percussion.services.content.data.PSItemStatus;
 import com.percussion.services.contentmgr.IPSContentMgr;
+import com.percussion.services.contentmgr.IPSNode;
 import com.percussion.services.guidmgr.data.PSLegacyGuid;
 import com.percussion.services.sitemgr.IPSSite;
 import com.percussion.services.sitemgr.IPSSiteManager;
 import com.percussion.share.dao.IPSFolderHelper;
+import com.percussion.share.data.PSItemProperties;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.sitemanage.dao.IPSiteDao;
@@ -61,6 +67,7 @@ import com.percussion.sitemanage.data.PSSiteSummary;
 import com.percussion.sitemanage.data.PSSiteSection.PSSectionTypeEnum;
 import com.percussion.sitemanage.service.IPSSiteTemplateService;
 import com.percussion.utils.guid.IPSGuid;
+import com.percussion.webservices.PSWebserviceUtils;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import com.percussion.webservices.content.IPSContentWs;
 import com.percussion.webservices.publishing.IPSPublishingWs;
@@ -68,12 +75,15 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import javax.jcr.NodeIterator;
+import javax.jcr.Property;
+import javax.jcr.Value;
 import javax.jcr.query.Query;
 import javax.jcr.query.QueryResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 
@@ -510,6 +520,150 @@ class PSSiteSectionServiceBlogTest {
 
     assertEquals(1, result.size());
     assertEquals(3, result.get("/Sites/Site/post.html").getCommentCount());
+  }
+
+  @Test
+  void getBlogPosts_nonBlogSectionSkipsTemplateLookup() throws Exception {
+    PSSiteSection section = new PSSiteSection();
+    section.setId("9002-1");
+    section.setTitle("About");
+    section.setFolderPath("//Sites/Demo/About");
+    section.setSectionType(PSSectionTypeEnum.externallink);
+    doReturn(section).when(service).load("9002-1");
+
+    PSSiteBlogPosts posts = service.getBlogPosts("9002-1");
+
+    assertNull(posts.getBlogPostTemplateId());
+    assertTrue(posts.getPosts().isEmpty());
+    verify(contentSrv, never()).loadFolders(any(String[].class));
+  }
+
+  @Test
+  void getBlogPosts_blogWithoutPostTemplateReturnsEmptyPosts() throws Exception {
+    PSSiteSection blog = new PSSiteSection();
+    blog.setId("9001-1");
+    blog.setTitle("News blog");
+    blog.setFolderPath("//Sites/Demo/Blog");
+    blog.setSectionType(PSSectionTypeEnum.blog);
+    PSFolder folder = new PSFolder("Blog", 501, 1001, 1, "");
+    doReturn(blog).when(service).load("9001-1");
+    when(contentSrv.loadFolders(any(String[].class))).thenReturn(List.of(folder));
+
+    PSSiteBlogPosts posts = service.getBlogPosts("9001-1");
+
+    assertNull(posts.getBlogPostTemplateId());
+    assertTrue(posts.getPosts().isEmpty());
+  }
+
+  @Test
+  void getBlogPosts_mapsPostsSortsByNameAndAppliesCommentCounts() throws Exception {
+    PSSiteSection blog = new PSSiteSection();
+    blog.setId("9001-1");
+    blog.setTitle("News blog");
+    blog.setFolderPath("//Sites/Demo/Blog");
+    blog.setSectionType(PSSectionTypeEnum.blog);
+    PSFolder folder = new PSFolder("Blog", 501, 1001, 1, "");
+    folder.setProperty("blogPostTemplate", "tpl-post");
+
+    doReturn(blog).when(service).load("9001-1");
+    when(contentSrv.loadFolders(any(String[].class))).thenReturn(List.of(folder));
+
+    IPSGuid secondGuid = new PSLegacyGuid(7002, 1);
+    IPSGuid firstGuid = new PSLegacyGuid(7001, 1);
+    IPSNode second = mockPostNode(secondGuid, "Bob", "Second", "B");
+    IPSNode first = mockPostNode(firstGuid, "Alice", "First", "A", "tag1", "tag2");
+    stubJcrQuery(second, first);
+
+    PSSiteSummary siteSummary = new PSSiteSummary();
+    siteSummary.setName("Demo");
+    when(siteDao.findByPath("//Sites/Demo/Blog")).thenReturn(siteSummary);
+
+    com.percussion.comments.data.PSCommentsSummary withComments =
+        new com.percussion.comments.data.PSCommentsSummary();
+    withComments.setPath("/Sites/Demo/Blog/a-post.html");
+    withComments.setCommentCount(3);
+    withComments.setNewCount(1);
+    when(commentsService.getCommentCountsForSite("Demo")).thenReturn(List.of(withComments));
+
+    doReturn("//Sites/Demo/Blog")
+        .when(service)
+        .resolvePostFolderPath(any(IPSNode.class), any(PSComponentSummary.class));
+
+    when(idMapper.getString(firstGuid)).thenReturn("7001-1");
+    when(idMapper.getString(secondGuid)).thenReturn("7002-1");
+    when(folderHelper.concatPath("//Sites/Demo/Blog", "a-post.html"))
+        .thenReturn("//Sites/Demo/Blog/a-post.html");
+    when(folderHelper.concatPath("//Sites/Demo/Blog", "b-post.html"))
+        .thenReturn("//Sites/Demo/Blog/b-post.html");
+
+    PSComponentSummary firstSummary = mock(PSComponentSummary.class);
+    when(firstSummary.getName()).thenReturn("a-post.html");
+    when(firstSummary.getCurrentLocator()).thenReturn(mock(PSLocator.class));
+    PSComponentSummary secondSummary = mock(PSComponentSummary.class);
+    when(secondSummary.getName()).thenReturn("b-post.html");
+    when(secondSummary.getCurrentLocator()).thenReturn(mock(PSLocator.class));
+
+    try (MockedStatic<PSWebserviceUtils> ws = mockStatic(PSWebserviceUtils.class)) {
+      ws.when(() -> PSWebserviceUtils.getItemSummary(7001)).thenReturn(firstSummary);
+      ws.when(() -> PSWebserviceUtils.getItemSummary(7002)).thenReturn(secondSummary);
+
+      PSSiteBlogPosts result = service.getBlogPosts("9001-1");
+
+      assertEquals("tpl-post", result.getBlogPostTemplateId());
+      assertEquals(2, result.getPosts().size());
+      PSItemProperties firstPost = result.getPosts().get(0);
+      assertEquals("A", firstPost.getName());
+      assertEquals("7001-1", firstPost.getId());
+      assertEquals("Alice", firstPost.getAuthor());
+      assertEquals("First", firstPost.getSummary());
+      assertEquals(java.util.List.of("tag1", "tag2"), new java.util.ArrayList<>(firstPost.getTags()));
+      assertEquals("/Sites/Demo/Blog/a-post.html", firstPost.getPath());
+      assertEquals(3, firstPost.getCommentsCount());
+      assertEquals(1, firstPost.getNewCommentsCount());
+      PSItemProperties secondPost = result.getPosts().get(1);
+      assertEquals("B", secondPost.getName());
+      assertEquals("Bob", secondPost.getAuthor());
+      assertEquals(0, secondPost.getCommentsCount());
+      assertEquals(0, secondPost.getNewCommentsCount());
+    }
+  }
+
+  private IPSNode mockPostNode(
+      IPSGuid guid, String author, String summary, String linkTitle, String... tags)
+      throws Exception {
+    IPSNode node = mock(IPSNode.class);
+    when(node.getGuid()).thenReturn(guid);
+    Property tagsProp = mock(Property.class);
+    Value[] values = new Value[tags.length];
+    for (int i = 0; i < tags.length; i++) {
+      values[i] = mock(Value.class);
+      when(values[i].getString()).thenReturn(tags[i]);
+    }
+    when(tagsProp.getValues()).thenReturn(values);
+    when(node.getProperty("page_tags")).thenReturn(tagsProp);
+    Property authorProp = mock(Property.class);
+    when(authorProp.getString()).thenReturn(author);
+    when(node.getProperty("page_authorname")).thenReturn(authorProp);
+    Property summaryProp = mock(Property.class);
+    when(summaryProp.getString()).thenReturn(summary);
+    when(node.getProperty("page_summary")).thenReturn(summaryProp);
+    Property titleProp = mock(Property.class);
+    when(titleProp.getString()).thenReturn(linkTitle);
+    when(node.getProperty("resource_link_title")).thenReturn(titleProp);
+    return node;
+  }
+
+  private void stubJcrQuery(IPSNode... posts) throws Exception {
+    QueryResult qr = mock(QueryResult.class);
+    NodeIterator nodes = mock(NodeIterator.class);
+    java.util.List<IPSNode> list = java.util.List.of(posts);
+    int[] index = {0};
+    when(nodes.hasNext()).thenAnswer(inv -> index[0] < list.size());
+    when(nodes.nextNode()).thenAnswer(inv -> list.get(index[0]++));
+    when(qr.getNodes()).thenReturn(nodes);
+    Query query = mock(Query.class);
+    when(contentMgr.createQuery(anyString(), eq(Query.SQL))).thenReturn(query);
+    when(contentMgr.executeQuery(eq(query), anyInt(), isNull(), isNull())).thenReturn(qr);
   }
 
   private void stubEmptyJcrQuery() throws Exception {

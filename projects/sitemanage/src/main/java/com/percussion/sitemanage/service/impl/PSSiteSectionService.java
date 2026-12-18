@@ -618,96 +618,20 @@ public class PSSiteSectionService implements IPSSiteSectionService {
       throws PSValidationException, PSSiteSectionException {
     notEmpty(id);
 
-    PSSiteSection blog = null;
-    blog = load(id);
+    PSSiteSection blog = load(id);
 
     String blogPath = blog.getFolderPath();
     String blogTitle = blog.getTitle();
 
     PSSiteBlogPosts blogPosts = new PSSiteBlogPosts();
     blogPosts.setBlogSectionPath(blogPath);
-    blogPosts.setBlogTitle(blog.getTitle());
+    blogPosts.setBlogTitle(blogTitle);
 
     List<PSItemProperties> posts = new ArrayList<>();
-    if (isSectionOrBlogType(blog.getSectionType())) {
-      String blogPostTemplateId = getBlogPostTemplateId(blogPath);
-      if (blogPostTemplateId != null) {
-        blogPosts.setBlogPostTemplateId(blogPostTemplateId);
-
-        List<IPSNode> postPages = getPostPages(blogPath, blogPostTemplateId);
-        Map<String, PSCommentsSummary> commentsMap = null;
-        for (IPSNode postPage : postPages) {
-          PSComponentSummary summary =
-              getItemSummary(((PSLegacyGuid) postPage.getGuid()).getContentId());
-
-          final String tagsError = "Error getting tags from node with id: " + postPage.getGuid();
-          Collection<String> multiValues = new ArrayList<>();
-          Value[] values;
-          try {
-            values = postPage.getProperty("page_tags").getValues();
-            for (Value value : values) {
-              multiValues.add(value.getString());
-            }
-          } catch (RepositoryException e1) {
-            log.error(tagsError, e1);
-          }
-
-          PSItemProperties postProps = new PSItemProperties();
-          try {
-            postProps.setAuthor(postPage.getProperty("page_authorname").getString());
-            postProps.setSummary(postPage.getProperty("page_summary").getString());
-            postProps.setName(postPage.getProperty("resource_link_title").getString());
-            postProps.setId(idMapper.getString(postPage.getGuid()));
-            postProps.setTags(multiValues);
-          } catch (RepositoryException e) {
-            log.error(
-                "Error setting properties for blog post with ID: {} {}",
-                postProps.getId(),
-                PSExceptionUtils.getMessageForLog(e));
-            log.debug(PSExceptionUtils.getDebugMessageForLog(e));
-          }
-
-          String folderPath = "";
-          try {
-            PSServerFolderProcessor fProc = PSServerFolderProcessor.getInstance();
-            folderPath = fProc.getFolderPaths(summary.getCurrentLocator())[0];
-          } catch (PSCmsException e) {
-            log.error(
-                "Error retrieving folder path for id: {}, Error: {}",
-                postPage.getGuid(),
-                PSExceptionUtils.getMessageForLog(e));
-            log.debug(PSExceptionUtils.getDebugMessageForLog(e));
-          }
-
-          String pagePath = folderHelper.concatPath(folderPath, summary.getName());
-          postProps.setPath(PSPathUtils.getFinderPath(pagePath));
-
-          String postDate =
-              PSDateUtils.getDateToString(
-                  (summary.getContentPostDate() == null) ? null : summary.getContentPostDate());
-
-          postProps.setPostDate(postDate);
-
-          if (commentsMap == null) {
-            PSSiteSummary siteSum = siteDao.findByPath(folderPath);
-            commentsMap = getSiteCommentCounts(siteSum.getName());
-          }
-
-          PSCommentsSummary commentsSum = commentsMap.get(postProps.getPath());
-          if (commentsSum != null) {
-            postProps.setCommentsCount(commentsSum.getCommentCount());
-            postProps.setNewCommentsCount(commentsSum.getNewCount());
-          } else {
-            postProps.setCommentsCount(0);
-            postProps.setNewCommentsCount(0);
-          }
-          posts.add(postProps);
-        }
-      } else {
-        log.warn("Attempted to get posts for section '{}'.", blogTitle);
-      }
-    } else {
+    if (!isSectionOrBlogType(blog.getSectionType())) {
       log.warn("Attempted to get posts for non-blog '{}'.", blogTitle);
+    } else {
+      collectBlogPostProperties(blogPosts, blogPath, blogTitle, posts);
     }
 
     Collections.sort(
@@ -721,6 +645,120 @@ public class PSSiteSectionService implements IPSSiteSectionService {
     blogPosts.setPosts(posts);
 
     return blogPosts;
+  }
+
+  /** Collects the blog post summaries for a blog section into {@code posts}. */
+  private void collectBlogPostProperties(
+      PSSiteBlogPosts blogPosts, String blogPath, String blogTitle, List<PSItemProperties> posts) {
+    String blogPostTemplateId = getBlogPostTemplateId(blogPath);
+    if (blogPostTemplateId == null) {
+      log.warn("Attempted to get posts for section '{}'.", blogTitle);
+      return;
+    }
+    blogPosts.setBlogPostTemplateId(blogPostTemplateId);
+
+    List<IPSNode> postPages = getPostPages(blogPath, blogPostTemplateId);
+    Map<String, PSCommentsSummary> commentsMap = null;
+    for (IPSNode postPage : postPages) {
+      commentsMap = appendBlogPostProperties(postPage, posts, commentsMap);
+    }
+  }
+
+  /**
+   * Builds the summary properties for one blog post page and appends it to {@code posts}, lazily
+   * loading the per-site comment counts map on first use.
+   *
+   * @return the (possibly newly loaded) comments map
+   */
+  private Map<String, PSCommentsSummary> appendBlogPostProperties(
+      IPSNode postPage, List<PSItemProperties> posts, Map<String, PSCommentsSummary> commentsMap) {
+    PSComponentSummary summary = getItemSummary(((PSLegacyGuid) postPage.getGuid()).getContentId());
+
+    Collection<String> multiValues = extractPostTags(postPage);
+
+    PSItemProperties postProps = new PSItemProperties();
+    populatePostProperties(postProps, postPage, multiValues);
+
+    String folderPath = resolvePostFolderPath(postPage, summary);
+    String pagePath = folderHelper.concatPath(folderPath, summary.getName());
+    postProps.setPath(PSPathUtils.getFinderPath(pagePath));
+
+    String postDate =
+        PSDateUtils.getDateToString(
+            (summary.getContentPostDate() == null) ? null : summary.getContentPostDate());
+    postProps.setPostDate(postDate);
+
+    if (commentsMap == null) {
+      PSSiteSummary siteSum = siteDao.findByPath(folderPath);
+      commentsMap = getSiteCommentCounts(siteSum.getName());
+    }
+    applyCommentCounts(postProps, commentsMap.get(postProps.getPath()));
+    posts.add(postProps);
+    return commentsMap;
+  }
+
+  /** Reads the {@code page_tags} multi-value property of a post page; empty on JCR failure. */
+  private Collection<String> extractPostTags(IPSNode postPage) {
+    final String tagsError = "Error getting tags from node with id: " + postPage.getGuid();
+    Collection<String> multiValues = new ArrayList<>();
+    try {
+      Value[] values = postPage.getProperty("page_tags").getValues();
+      for (Value value : values) {
+        multiValues.add(value.getString());
+      }
+    } catch (RepositoryException e1) {
+      log.error(tagsError, e1);
+    }
+    return multiValues;
+  }
+
+  /** Copies the post page JCR properties onto {@code postProps}; logs and leaves unset on error. */
+  private void populatePostProperties(
+      PSItemProperties postProps, IPSNode postPage, Collection<String> tags) {
+    try {
+      postProps.setAuthor(postPage.getProperty("page_authorname").getString());
+      postProps.setSummary(postPage.getProperty("page_summary").getString());
+      postProps.setName(postPage.getProperty("resource_link_title").getString());
+      postProps.setId(idMapper.getString(postPage.getGuid()));
+      postProps.setTags(tags);
+    } catch (RepositoryException e) {
+      log.error(
+          "Error setting properties for blog post with ID: {} {}",
+          postProps.getId(),
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+    }
+  }
+
+  /**
+   * Resolves the folder path of a post page; empty string when the folder processor fails.
+   * Package-visible so tests can stub the folder processor lookup.
+   */
+  String resolvePostFolderPath(IPSNode postPage, PSComponentSummary summary) {
+    String folderPath = "";
+    try {
+      PSServerFolderProcessor fProc = PSServerFolderProcessor.getInstance();
+      folderPath = fProc.getFolderPaths(summary.getCurrentLocator())[0];
+    } catch (PSCmsException e) {
+      log.error(
+          "Error retrieving folder path for id: {}, Error: {}",
+          postPage.getGuid(),
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+    }
+    return folderPath;
+  }
+
+  /** Applies comment counts from {@code commentsSum}, defaulting both counts to zero when absent. */
+  private static void applyCommentCounts(
+      PSItemProperties postProps, PSCommentsSummary commentsSum) {
+    if (commentsSum != null) {
+      postProps.setCommentsCount(commentsSum.getCommentCount());
+      postProps.setNewCommentsCount(commentsSum.getNewCount());
+    } else {
+      postProps.setCommentsCount(0);
+      postProps.setNewCommentsCount(0);
+    }
   }
 
   /** Validated, trimmed fields for a blog section property update. */
@@ -1949,63 +1987,15 @@ public class PSSiteSectionService implements IPSSiteSectionService {
       boolean resolveDisplayPath,
       String parentDisplayPath)
       throws PSSiteSectionException {
-    String idStr = idMapper.getString(id);
-    if (idStr.contains("_")) {
-      idStr = idStr.split("_")[0];
-      id = idMapper.getGuid(idStr);
-    }
-    try {
-      id = contentDsSrv.getItemGuid(id);
-      // FB: NP_GUARANTEED_DEREF  - NC - 1/16/16
-      if (id == null) {
-        throw new Exception("Cannot get guid for nav-id - " + idStr);
-      }
-    } catch (Exception e) {
-      throw new PSSiteSectionException("Cannot get guid for nav-id = " + idStr, e);
-    }
-    List<String> childIds = new ArrayList<>();
-    List<String> tempChildIds = idMapper.getStrings(navSrv.findChildNavonIds(id));
-    for (String ids : tempChildIds) {
-      if (!childIds.contains(ids)) {
-        childIds.add(ids);
-      }
-    }
-    List<String> temp = new ArrayList<>();
-    temp.add(NAVON_FIELD_DISPLAYTITLE);
-    temp.add(NAVON_FIELD_TYPE);
-    temp.add(NAVON_FIELD_TARGET);
-    temp.add(NAVON_FIELD_EXTERNALURL);
-    temp.add(NAVON_FIELD_REQUIRESLOGIN);
-    temp.add(NAVON_FIELD_ALLOWACCESSTO);
-    temp.add(NAVON_FIELD_CSSCLASSNAMES);
-    Map<String, String> navProps = navSrv.getNavonProperties(id, temp);
+    id = resolveNavonGuid(id);
+    List<String> childIds = loadDistinctChildIds(id);
+    Map<String, String> navProps = loadNavonProperties(id);
     String title = navProps.get(NAVON_FIELD_DISPLAYTITLE);
-    String sectionType = navProps.get(NAVON_FIELD_TYPE);
-    PSSectionTypeEnum stEnum = PSSectionTypeEnum.section;
-    try {
-      stEnum = PSSectionTypeEnum.valueOf(sectionType);
-    } catch (Exception e) {
-      stEnum = PSSectionTypeEnum.section;
-    }
-    if (id != null && parentGuid != null && isSectionOrBlogType(stEnum)) {
-      if (navSrv.isSectionLink(id, parentGuid)) {
-        stEnum = PSSectionTypeEnum.sectionlink;
-      }
-    }
-    PSSectionTargetEnum stgtEnum = PSSectionTargetEnum._self;
-    String target = navProps.get(NAVON_FIELD_TARGET);
-    try {
-      stgtEnum = PSSectionTargetEnum.valueOf(target);
-    } catch (Exception e) {
-      stgtEnum = PSSectionTargetEnum._self;
-    }
+    PSSectionTypeEnum stEnum = resolveSectionType(navProps, id, parentGuid);
+    PSSectionTargetEnum stgtEnum = resolveSectionTarget(navProps.get(NAVON_FIELD_TARGET));
 
     if (folderPath == null && resolvePath) {
-      String[] paths = contentSrv.findFolderPaths(id);
-      if (paths == null || paths.length == 0)
-        throw new PSSiteSectionException("Cannot find folder for nav-id = " + id.toString());
-
-      folderPath = paths[0];
+      folderPath = resolveFolderPath(id);
     }
 
     PSSiteSection section = new PSSiteSection();
@@ -2027,16 +2017,94 @@ public class PSSiteSectionService implements IPSSiteSectionService {
 
     if (stEnum == PSSectionTypeEnum.sectionlink) {
       section.setId(idMapper.getString(id) + "_" + idMapper.getString(parentGuid));
-      if (resolveDisplayPath) {
-        if (StringUtils.isEmpty(parentDisplayPath)) {
-          section.setDisplayTitlePath(buildDisplayTitlePath(id));
-        }
+      if (resolveDisplayPath && StringUtils.isEmpty(parentDisplayPath)) {
+        section.setDisplayTitlePath(buildDisplayTitlePath(id));
       }
     } else {
       section.setId(idMapper.getString(id));
     }
 
     return section;
+  }
+
+  /** Resolves the numeric navon guid, stripping any {@code _sectionlink} suffix first. */
+  private IPSGuid resolveNavonGuid(IPSGuid id) throws PSSiteSectionException {
+    String idStr = idMapper.getString(id);
+    if (idStr.contains("_")) {
+      idStr = idStr.split("_")[0];
+      id = idMapper.getGuid(idStr);
+    }
+    try {
+      id = contentDsSrv.getItemGuid(id);
+      // FB: NP_GUARANTEED_DEREF  - NC - 1/16/16
+      if (id == null) {
+        throw new Exception("Cannot get guid for nav-id - " + idStr);
+      }
+    } catch (Exception e) {
+      throw new PSSiteSectionException("Cannot get guid for nav-id = " + idStr, e);
+    }
+    return id;
+  }
+
+  /** Returns the navon child ids of {@code id}, de-duplicated in encounter order. */
+  private List<String> loadDistinctChildIds(IPSGuid id) {
+    List<String> childIds = new ArrayList<>();
+    List<String> tempChildIds = idMapper.getStrings(navSrv.findChildNavonIds(id));
+    for (String ids : tempChildIds) {
+      if (!childIds.contains(ids)) {
+        childIds.add(ids);
+      }
+    }
+    return childIds;
+  }
+
+  /** Loads the navon properties needed to build a {@link PSSiteSection}. */
+  private Map<String, String> loadNavonProperties(IPSGuid id) {
+    List<String> temp = new ArrayList<>();
+    temp.add(NAVON_FIELD_DISPLAYTITLE);
+    temp.add(NAVON_FIELD_TYPE);
+    temp.add(NAVON_FIELD_TARGET);
+    temp.add(NAVON_FIELD_EXTERNALURL);
+    temp.add(NAVON_FIELD_REQUIRESLOGIN);
+    temp.add(NAVON_FIELD_ALLOWACCESSTO);
+    temp.add(NAVON_FIELD_CSSCLASSNAMES);
+    return navSrv.getNavonProperties(id, temp);
+  }
+
+  /** Resolves the section type, falling back to {@code section} and honoring section links. */
+  private PSSectionTypeEnum resolveSectionType(
+      Map<String, String> navProps, IPSGuid id, IPSGuid parentGuid) {
+    PSSectionTypeEnum stEnum = PSSectionTypeEnum.section;
+    try {
+      stEnum = PSSectionTypeEnum.valueOf(navProps.get(NAVON_FIELD_TYPE));
+    } catch (Exception e) {
+      stEnum = PSSectionTypeEnum.section;
+    }
+    if (id != null && parentGuid != null && isSectionOrBlogType(stEnum)) {
+      if (navSrv.isSectionLink(id, parentGuid)) {
+        stEnum = PSSectionTypeEnum.sectionlink;
+      }
+    }
+    return stEnum;
+  }
+
+  /** Resolves the section target, falling back to {@code _self}. */
+  private static PSSectionTargetEnum resolveSectionTarget(String target) {
+    PSSectionTargetEnum stgtEnum = PSSectionTargetEnum._self;
+    try {
+      stgtEnum = PSSectionTargetEnum.valueOf(target);
+    } catch (Exception e) {
+      stgtEnum = PSSectionTargetEnum._self;
+    }
+    return stgtEnum;
+  }
+
+  /** Resolves the folder path of {@code id} when not supplied by the caller. */
+  private String resolveFolderPath(IPSGuid id) throws PSSiteSectionException {
+    String[] paths = contentSrv.findFolderPaths(id);
+    if (paths == null || paths.length == 0)
+      throw new PSSiteSectionException("Cannot find folder for nav-id = " + id.toString());
+    return paths[0];
   }
 
   /**
