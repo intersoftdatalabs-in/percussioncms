@@ -39,6 +39,7 @@ vi.mock("@/api/publishing/designApi", () => ({
   reorderEditionTask: vi.fn(),
   listEditionPublishServers: vi.fn().mockResolvedValue([]),
   listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
+  listContentListPickerExtensionNames: vi.fn().mockResolvedValue({ generators: [], expanders: [] }),
   listEditionsBySite: vi.fn().mockResolvedValue([]),
   createEdition: vi.fn(),
   updateEdition: vi.fn(),
@@ -242,7 +243,7 @@ describe("DesignSection content list focus return (#6748)", () => {
 
   it("returns focus to the row button after editor Back and rename save", async () => {
     await openEditor();
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "Nope" },
     });
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
@@ -254,7 +255,7 @@ describe("DesignSection content list focus return (#6748)", () => {
     expect(await screen.findByTestId("contentlist-editor")).toBeTruthy();
     updateContentList.mockResolvedValue({ ...modern, name: "RenamedCl" });
     listContentLists.mockResolvedValue([{ ...modern, name: "RenamedCl" }]);
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "RenamedCl" },
     });
     fireEvent.click(screen.getByTestId("contentlist-save"));

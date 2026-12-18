@@ -38,6 +38,7 @@ vi.mock("@/api/publishing/designApi", () => ({
   reorderEditionTask: vi.fn(),
   listEditionPublishServers: vi.fn().mockResolvedValue([]),
   listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
+  listContentListPickerExtensionNames: vi.fn().mockResolvedValue({ generators: [], expanders: [] }),
   listEditionsBySite: vi.fn().mockResolvedValue([]),
   createEdition: vi.fn(),
   updateEdition: vi.fn(),
@@ -109,7 +110,7 @@ describe("DesignSection rename content list", () => {
     });
 
     await openList();
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "RenamedCl" },
     });
     expect(screen.queryByTestId("design-content-list-5")).not.toBeInTheDocument();
@@ -130,7 +131,7 @@ describe("DesignSection rename content list", () => {
 
   it("does not PUT when rename is cancelled", async () => {
     await openList();
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "Nope" },
     });
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
@@ -147,7 +148,7 @@ describe("DesignSection rename content list", () => {
       body: { message: "Content list name already exists" },
     });
     await openList();
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "Taken" },
     });
     fireEvent.click(screen.getByTestId("contentlist-save"));
@@ -164,7 +165,7 @@ describe("DesignSection rename content list", () => {
 
   it("rejects a blank name without calling the server", async () => {
     await openList();
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: " " },
     });
     fireEvent.click(screen.getByTestId("contentlist-save"));
@@ -178,15 +179,15 @@ describe("DesignSection rename content list", () => {
 
   it("focuses the Name input when the editor opens", async () => {
     await openList();
-    expect(screen.getByLabelText(/Name/i)).toHaveFocus();
+    expect(screen.getByLabelText(/^\* Name$/)).toHaveFocus();
   });
 
   it("Escape cancels the rename without calling save", async () => {
     await openList();
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "Nope" },
     });
-    fireEvent.keyDown(screen.getByLabelText(/Name/i), { key: "Escape" });
+    fireEvent.keyDown(screen.getByLabelText(/^\* Name$/), { key: "Escape" });
     expect(updateContentList).not.toHaveBeenCalled();
     expect(await screen.findByTestId("design-content-list-5")).toHaveTextContent(
       "NightCl",

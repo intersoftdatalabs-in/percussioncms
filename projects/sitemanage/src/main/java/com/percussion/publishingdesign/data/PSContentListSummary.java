@@ -17,6 +17,8 @@
 package com.percussion.publishingdesign.data;
 
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /** JSON/XML view of a content list for the design façade. */
 @XmlRootElement(name = "contentList")
@@ -29,6 +31,32 @@ public class PSContentListSummary {
   private String listType;
 
   private String generator;
+
+  /** Registered template expander extension name. {@code null} leaves it stored; blank clears it. */
+  private String expander;
+
+  /**
+   * Processing type on the wire: {@code Normal} or {@code Incremental} ({@code IPSContentList.Type}
+   * labels; enum names also accepted on write). {@code null} leaves the stored type unchanged.
+   */
+  private String type;
+
+  /**
+   * Edition type on the wire: {@code Publish} or {@code Unpublish Then Publish} (the
+   * {@code PSEditionType} display titles; enum names also accepted on write). {@code null} leaves
+   * the stored type unchanged.
+   */
+  private String editionType;
+
+  /**
+   * Generator parameters. {@code null} leaves the stored map unchanged. A sent map (even empty)
+   * replaces the stored map; blank names are rejected and blank values dropped.
+   */
+  private Map<String, String> generatorParams;
+
+  /** Expander parameters, with the same omitted/replace semantics as {@code generatorParams}. */
+  private Map<String, String> expanderParams;
+
   private String url;
 
   /**
@@ -88,6 +116,48 @@ public class PSContentListSummary {
 
   public void setGenerator(String generator) {
     this.generator = generator;
+  }
+
+  public String getExpander() {
+    return expander;
+  }
+
+  public void setExpander(String expander) {
+    this.expander = expander;
+  }
+
+  public String getType() {
+    return type;
+  }
+
+  public void setType(String type) {
+    this.type = type;
+  }
+
+  public String getEditionType() {
+    return editionType;
+  }
+
+  public void setEditionType(String editionType) {
+    this.editionType = editionType;
+  }
+
+  public Map<String, String> getGeneratorParams() {
+    return generatorParams;
+  }
+
+  public void setGeneratorParams(Map<String, String> generatorParams) {
+    this.generatorParams =
+        generatorParams == null ? null : new LinkedHashMap<>(generatorParams);
+  }
+
+  public Map<String, String> getExpanderParams() {
+    return expanderParams;
+  }
+
+  public void setExpanderParams(Map<String, String> expanderParams) {
+    this.expanderParams =
+        expanderParams == null ? null : new LinkedHashMap<>(expanderParams);
   }
 
   public String getUrl() {

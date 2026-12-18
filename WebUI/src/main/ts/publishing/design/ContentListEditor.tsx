@@ -20,6 +20,7 @@ import { listItemFilters } from "../../api/developer/itemFiltersApi";
 import {
   createContentList,
   deleteContentList,
+  listContentListPickerExtensionNames,
   updateContentList,
   type ContentListSummary,
 } from "../../api/publishing/designApi";
@@ -46,6 +47,84 @@ import {
 } from "../publishing.styles";
 import { isLegacyContentList } from "./designLegacyTypes";
 
+/** Processing types offered by the selector; a stored legacy value is added per-row. */
+export const CONTENT_LIST_TYPE_OPTIONS = ["Normal", "Incremental"] as const;
+
+/** Edition types offered by the selector; a stored legacy value is added per-row. */
+export const CONTENT_LIST_EDITION_TYPE_OPTIONS = [
+  "Publish",
+  "Unpublish Then Publish",
+] as const;
+
+export const CONTENT_LIST_TYPE_FORM_DEFAULT = "Normal";
+export const CONTENT_LIST_EDITION_TYPE_FORM_DEFAULT = "Publish";
+
+interface ParamRow {
+  key: string;
+  value: string;
+}
+
+/** Normalize a stored processing type to a selector value (labels or enum names). */
+export function normalizeContentListType(value: string | undefined): string {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed) {
+    return CONTENT_LIST_TYPE_FORM_DEFAULT;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === "normal") {
+    return "Normal";
+  }
+  if (lower === "incremental") {
+    return "Incremental";
+  }
+  return trimmed;
+}
+
+/** Normalize a stored edition type to a selector value (display titles or enum names). */
+export function normalizeContentListEditionType(
+  value: string | undefined,
+): string {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed) {
+    return CONTENT_LIST_EDITION_TYPE_FORM_DEFAULT;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === "publish" || lower === "automatic") {
+    return "Publish";
+  }
+  if (
+    lower === "unpublish" ||
+    lower === "unpublish then publish" ||
+    lower === "normal"
+  ) {
+    return "Unpublish Then Publish";
+  }
+  return trimmed;
+}
+
+/** Editable rows for a stored parameter map; always at least one blank row. */
+export function paramRowsFromMap(
+  params: Record<string, string> | undefined,
+): ParamRow[] {
+  const rows = Object.entries(params ?? {}).map(([key, value]) => ({
+    key,
+    value: String(value),
+  }));
+  return rows.length > 0 ? rows : [{ key: "", value: "" }];
+}
+
+/** Parameter record for the wire: trimmed keys, blank-key rows dropped. */
+export function paramsRecordFromRows(rows: ParamRow[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const row of rows) {
+    const key = row.key.trim();
+    if (key) {
+      out[key] = row.value;
+    }
+  }
+  return out;
+}
+
 export interface ContentListEditorProps {
   contentList: ContentListSummary | null;
   /**
@@ -65,6 +144,21 @@ export function ContentListEditor({
   const [name, setName] = useState(contentList?.name ?? "");
   const [description, setDescription] = useState(contentList?.description ?? "");
   const [generator, setGenerator] = useState(contentList?.generator ?? "");
+  const [expander, setExpander] = useState(contentList?.expander ?? "");
+  const [processingType, setProcessingType] = useState(
+    normalizeContentListType(contentList?.type),
+  );
+  const [editionType, setEditionType] = useState(
+    normalizeContentListEditionType(contentList?.editionType),
+  );
+  const [generatorParams, setGeneratorParams] = useState<ParamRow[]>(
+    paramRowsFromMap(contentList?.generatorParams),
+  );
+  const [expanderParams, setExpanderParams] = useState<ParamRow[]>(
+    paramRowsFromMap(contentList?.expanderParams),
+  );
+  const [generatorNames, setGeneratorNames] = useState<string[]>([]);
+  const [expanderNames, setExpanderNames] = useState<string[]>([]);
   const [url, setUrl] = useState(contentList?.url ?? "");
   const [listType, setListType] = useState(contentList?.listType ?? "modern");
   const [itemFilterId, setItemFilterId] = useState(storedFilterToken(contentList));
@@ -79,6 +173,11 @@ export function ContentListEditor({
     setName(contentList?.name ?? "");
     setDescription(contentList?.description ?? "");
     setGenerator(contentList?.generator ?? "");
+    setExpander(contentList?.expander ?? "");
+    setProcessingType(normalizeContentListType(contentList?.type));
+    setEditionType(normalizeContentListEditionType(contentList?.editionType));
+    setGeneratorParams(paramRowsFromMap(contentList?.generatorParams));
+    setExpanderParams(paramRowsFromMap(contentList?.expanderParams));
     setUrl(contentList?.url ?? "");
     setListType(contentList?.listType ?? "modern");
     setItemFilterId(storedFilterToken(contentList));
@@ -115,6 +214,115 @@ export function ContentListEditor({
     };
   }, [legacy]);
 
+  // Registered generator/expander suggestions for the pickers. A failed load
+  // leaves empty suggestions; free text stays allowed so a stored name the
+  // catalog does not offer can still be kept or entered.
+  useEffect(() => {
+    if (legacy) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const pickers = await listContentListPickerExtensionNames();
+        if (!cancelled) {
+          setGeneratorNames(pickers.generators);
+          setExpanderNames(pickers.expanders);
+        }
+      } catch {
+        if (!cancelled) {
+          setGeneratorNames([]);
+          setExpanderNames([]);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [legacy]);
+
+  function updateParamRow(
+    setter: React.Dispatch<React.SetStateAction<ParamRow[]>>,
+    index: number,
+    field: "key" | "value",
+    value: string,
+  ): void {
+    setter((prev) =>
+      prev.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
+    );
+    setDirty(true);
+  }
+
+  function renderParamEditor(
+    heading: string,
+    rows: ParamRow[],
+    setter: React.Dispatch<React.SetStateAction<ParamRow[]>>,
+    testIdPrefix: string,
+  ): React.ReactElement {
+    return (
+      <div style={{ marginTop: 8 }}>
+        <div style={formRowStyle}>
+          <span>{heading}</span>
+        </div>
+        {rows.map((row, index) => (
+          <div style={formRowStyle} key={index}>
+            <label htmlFor={`${testIdPrefix}-key-${index}`}>
+              {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.PARAM_NAME)}
+            </label>
+            <input
+              id={`${testIdPrefix}-key-${index}`}
+              data-testid={`${testIdPrefix}-key-${index}`}
+              value={row.key}
+              onChange={(e) => updateParamRow(setter, index, "key", e.target.value)}
+              onKeyDown={handleKeyDown}
+            />
+            <label htmlFor={`${testIdPrefix}-value-${index}`}>
+              {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.PARAM_VALUE)}
+            </label>
+            <input
+              id={`${testIdPrefix}-value-${index}`}
+              data-testid={`${testIdPrefix}-value-${index}`}
+              value={row.value}
+              onChange={(e) =>
+                updateParamRow(setter, index, "value", e.target.value)
+              }
+              onKeyDown={handleKeyDown}
+            />
+            <button
+              type="button"
+              data-testid={`${testIdPrefix}-remove-${index}`}
+              style={buttonStyle}
+              aria-label={message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.REMOVE_PARAM)}
+              onClick={() => {
+                setter((prev) =>
+                  prev.length > 1
+                    ? prev.filter((_, i) => i !== index)
+                    : [{ key: "", value: "" }],
+                );
+                setDirty(true);
+              }}
+            >
+              {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.REMOVE_PARAM)}
+            </button>
+          </div>
+        ))}
+        <div style={toolbarStyle}>
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-add`}
+            style={buttonStyle}
+            onClick={() => {
+              setter((prev) => [...prev, { key: "", value: "" }]);
+              setDirty(true);
+            }}
+          >
+            {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.ADD_PARAM)}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   async function handleSave(): Promise<void> {
     if (!name.trim()) {
       setError("Name is required");
@@ -133,6 +341,15 @@ export function ContentListEditor({
         name: name.trim(),
         description,
         generator: effectiveLegacy ? undefined : generator,
+        expander: effectiveLegacy ? undefined : expander,
+        type: processingType,
+        editionType,
+        generatorParams: effectiveLegacy
+          ? undefined
+          : paramsRecordFromRows(generatorParams),
+        expanderParams: effectiveLegacy
+          ? undefined
+          : paramsRecordFromRows(expanderParams),
         url: effectiveLegacy ? url : undefined,
         listType: effectiveListType,
       };
@@ -247,6 +464,79 @@ export function ContentListEditor({
           <option value="legacy">Legacy</option>
         </select>
       </div>
+      <div style={formRowStyle}>
+        <label htmlFor="cl-processing-type">
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.PROCESSING_TYPE)}
+        </label>
+        <select
+          id="cl-processing-type"
+          data-testid="contentlist-processing-type"
+          value={processingType}
+          onChange={(e) => {
+            setProcessingType(e.target.value);
+            setDirty(true);
+          }}
+          onKeyDown={handleKeyDown}
+        >
+          {(CONTENT_LIST_TYPE_OPTIONS as readonly string[]).includes(
+            processingType,
+          )
+            ? CONTENT_LIST_TYPE_OPTIONS.map((value) => (
+                <option key={value} value={value}>
+                  {value === "Normal"
+                    ? message(
+                        MSG.PUBLISH.DESIGN.CONTENT_LISTS.PROCESSING_TYPE_NORMAL,
+                      )
+                    : message(
+                        MSG.PUBLISH.DESIGN.CONTENT_LISTS
+                          .PROCESSING_TYPE_INCREMENTAL,
+                      )}
+                </option>
+              ))
+            : [processingType, ...CONTENT_LIST_TYPE_OPTIONS].map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+        </select>
+      </div>
+      <div style={formRowStyle}>
+        <label htmlFor="cl-edition-type">
+          {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.EDITION_TYPE)}
+        </label>
+        <select
+          id="cl-edition-type"
+          data-testid="contentlist-edition-type"
+          value={editionType}
+          onChange={(e) => {
+            setEditionType(e.target.value);
+            setDirty(true);
+          }}
+          onKeyDown={handleKeyDown}
+        >
+          {(CONTENT_LIST_EDITION_TYPE_OPTIONS as readonly string[]).includes(
+            editionType,
+          )
+            ? CONTENT_LIST_EDITION_TYPE_OPTIONS.map((value) => (
+                <option key={value} value={value}>
+                  {value === "Publish"
+                    ? message(
+                        MSG.PUBLISH.DESIGN.CONTENT_LISTS.EDITION_TYPE_PUBLISH,
+                      )
+                    : message(
+                        MSG.PUBLISH.DESIGN.CONTENT_LISTS.EDITION_TYPE_UNPUBLISH,
+                      )}
+                </option>
+              ))
+            : [editionType, ...CONTENT_LIST_EDITION_TYPE_OPTIONS].map(
+                (value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ),
+              )}
+        </select>
+      </div>
       {legacy ? (
         <div style={formRowStyle}>
           <label htmlFor="cl-url">Legacy URL / resource</label>
@@ -260,17 +550,62 @@ export function ContentListEditor({
           />
         </div>
       ) : (
-        <div style={formRowStyle}>
-          <label htmlFor="cl-gen">Generator</label>
-          <input
-            id="cl-gen"
-            value={generator}
-            onChange={(e) => {
-              setGenerator(e.target.value);
-              setDirty(true);
-            }}
-          />
-        </div>
+        <>
+          <div style={formRowStyle}>
+            <label htmlFor="cl-gen">
+              {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.GENERATOR)}
+            </label>
+            <input
+              id="cl-gen"
+              data-testid="contentlist-generator"
+              value={generator}
+              list="contentlist-generators"
+              onChange={(e) => {
+                setGenerator(e.target.value);
+                setDirty(true);
+              }}
+              onKeyDown={handleKeyDown}
+            />
+            <datalist id="contentlist-generators">
+              {generatorNames.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </div>
+          <div style={formRowStyle}>
+            <label htmlFor="cl-expander">
+              {message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.EXPANDER)}
+            </label>
+            <input
+              id="cl-expander"
+              data-testid="contentlist-expander"
+              value={expander}
+              list="contentlist-expanders"
+              onChange={(e) => {
+                setExpander(e.target.value);
+                setDirty(true);
+              }}
+              onKeyDown={handleKeyDown}
+            />
+            <datalist id="contentlist-expanders">
+              {expanderNames.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </div>
+          {renderParamEditor(
+            message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.GENERATOR_PARAMS),
+            generatorParams,
+            setGeneratorParams,
+            "contentlist-generator-param",
+          )}
+          {renderParamEditor(
+            message(MSG.PUBLISH.DESIGN.CONTENT_LISTS.EXPANDER_PARAMS),
+            expanderParams,
+            setExpanderParams,
+            "contentlist-expander-param",
+          )}
+        </>
       )}
       {!legacy && (
         <div style={formRowStyle}>

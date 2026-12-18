@@ -34,6 +34,7 @@ vi.mock("@/api/publishing/designApi", () => ({
   createContentList: (...args: unknown[]) => createContentList(...args),
   updateContentList: (...args: unknown[]) => updateContentList(...args),
   deleteContentList: vi.fn(),
+  listContentListPickerExtensionNames: vi.fn().mockResolvedValue({ generators: [], expanders: [] }),
 }));
 
 vi.mock("@/api/developer/itemFiltersApi", () => ({
@@ -67,7 +68,7 @@ describe("ContentListEditor save", () => {
         onCancel={() => undefined}
       />,
     );
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "NightCl" },
     });
     fireEvent.click(screen.getByTestId("contentlist-save"));
@@ -88,7 +89,7 @@ describe("ContentListEditor save", () => {
         onCancel={() => undefined}
       />,
     );
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "Dup" },
     });
     fireEvent.click(screen.getByTestId("contentlist-save"));
@@ -107,7 +108,7 @@ describe("ContentListEditor save", () => {
         onCancel={() => undefined}
       />,
     );
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "NightCl" },
     });
     fireEvent.click(screen.getByTestId("contentlist-save"));
@@ -133,7 +134,7 @@ describe("ContentListEditor save", () => {
         onCancel={() => undefined}
       />,
     );
-    const name = screen.getByLabelText(/Name/i);
+    const name = screen.getByLabelText(/^\* Name$/);
     expect(name).not.toBeDisabled();
     expect(screen.getByLabelText(/^Type$/)).toBeDisabled();
     await screen.findByTestId("contentlist-item-filter");
@@ -147,6 +148,11 @@ describe("ContentListEditor save", () => {
         name: "Renamed",
         description: "old",
         generator: "sys_searchList",
+        expander: "",
+        type: "Normal",
+        editionType: "Publish",
+        generatorParams: {},
+        expanderParams: {},
         url: undefined,
         listType: "modern",
         itemFilterId: "",
@@ -165,7 +171,7 @@ describe("ContentListEditor save", () => {
         onCancel={() => undefined}
       />,
     );
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "   " },
     });
     fireEvent.click(screen.getByTestId("contentlist-save"));
@@ -183,7 +189,7 @@ describe("ContentListEditor save", () => {
         onCancel={onCancel}
       />,
     );
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "Nope" },
     });
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
@@ -205,7 +211,7 @@ describe("ContentListEditor save", () => {
         onCancel={() => undefined}
       />,
     );
-    fireEvent.change(screen.getByLabelText(/Name/i), {
+    fireEvent.change(screen.getByLabelText(/^\* Name$/), {
       target: { value: "Taken" },
     });
     fireEvent.click(screen.getByTestId("contentlist-save"));
@@ -213,7 +219,7 @@ describe("ContentListEditor save", () => {
       "Content list name already exists",
     );
     expect(onSaved).not.toHaveBeenCalled();
-    expect(screen.getByLabelText(/Name/i)).toHaveValue("Taken");
+    expect(screen.getByLabelText(/^\* Name$/)).toHaveValue("Taken");
   });
 
   it("saves a description without renaming", async () => {

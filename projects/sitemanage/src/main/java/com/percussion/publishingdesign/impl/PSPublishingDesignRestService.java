@@ -174,6 +174,28 @@ public class PSPublishingDesignRestService {
 
   static final String CONTENT_LIST_URL_MODERN =
       "A modern content list does not use a legacy URL";
+  /** Same bound as the generator column; expander extension names share the convention. */
+  static final int MAX_CONTENT_LIST_EXPANDER_LENGTH = 256;
+
+  static final String CONTENT_LIST_EXPANDER_TOO_LONG =
+      "Content list expander must be 256 characters or fewer";
+
+  static final String CONTENT_LIST_EXPANDER_LEGACY =
+      "A legacy content list does not use an expander";
+
+  static final String CONTENT_LIST_TYPE_INVALID = "Unknown content list type";
+
+  static final String CONTENT_LIST_GENERATOR_PARAM_NAME_REQUIRED =
+      "Generator parameter name is required";
+
+  static final String CONTENT_LIST_EXPANDER_PARAM_NAME_REQUIRED =
+      "Expander parameter name is required";
+
+  static final String CONTENT_LIST_GENERATOR_PARAMS_LEGACY =
+      "A legacy content list does not use generator parameters";
+
+  static final String CONTENT_LIST_EXPANDER_PARAMS_LEGACY =
+      "A legacy content list does not use expander parameters";
   /** Request named an item filter that is not on the system. */
   static final String UNKNOWN_ITEM_FILTER = "Unknown item filter";
   /** Still linked to at least one edition. Removing that association is a separate action. */
@@ -723,7 +745,10 @@ public class PSPublishingDesignRestService {
    * legacy list is HTTP 400 and writes nothing, including the legacy URL. A URL-only body on a
    * legacy list leaves the name, description, type, and item filter stored. A blank URL, a URL
    * longer than {@link #MAX_CONTENT_LIST_URL_LENGTH}, or a URL sent for a modern list is HTTP 400
-   * and writes nothing.
+   * and writes nothing. An expander sent for a legacy list, an overlong expander, a parameter map
+   * with a blank name, non-empty parameter maps sent for a legacy list, or an unknown {@code type}
+   * / {@code editionType} is likewise HTTP 400 and writes nothing; omitted expander, parameter,
+   * type, and edition-type fields leave the stored values unchanged.
    */
   @PUT
   @Path("/contentlists/{contentListId}")
@@ -2509,6 +2534,48 @@ public class PSPublishingDesignRestService {
         throw badRequest(CONTENT_LIST_URL_MODERN);
       }
     }
+    // Expander mirrors the generator: omitted leaves it stored, blank clears it, overlong or a
+    // non-blank value on a legacy list is a 400 that writes nothing. The length bound applies on
+    // create too (like description); only the legacy check is update-only, because on create a
+    // freshly built list reads legacy until its generator is written (same as the generator).
+    String trimmedExpander = body.getExpander() == null ? null : body.getExpander().trim();
+    if (trimmedExpander != null
+        && trimmedExpander.length() > MAX_CONTENT_LIST_EXPANDER_LENGTH) {
+      throw badRequest(CONTENT_LIST_EXPANDER_TOO_LONG);
+    }
+    String nextExpander = null;
+    boolean applyExpander = !isCreate && trimmedExpander != null;
+    if (applyExpander) {
+      if (!trimmedExpander.isEmpty() && cl.isLegacy()) {
+        throw badRequest(CONTENT_LIST_EXPANDER_LEGACY);
+      }
+      nextExpander = trimmedExpander.isEmpty() ? null : trimmedExpander;
+    }
+    // Parameter maps: omitted (null) leaves the stored map, a sent map replaces it (empty
+    // clears). Blank names are a 400; blank values are dropped. Non-empty maps on a legacy list
+    // are a 400 on update, mirroring the generator rule.
+    Map<String, String> nextGeneratorParams =
+        validatedContentListParams(
+            body.getGeneratorParams(), CONTENT_LIST_GENERATOR_PARAM_NAME_REQUIRED);
+    if (!isCreate
+        && nextGeneratorParams != null
+        && !nextGeneratorParams.isEmpty()
+        && cl.isLegacy()) {
+      throw badRequest(CONTENT_LIST_GENERATOR_PARAMS_LEGACY);
+    }
+    Map<String, String> nextExpanderParams =
+        validatedContentListParams(
+            body.getExpanderParams(), CONTENT_LIST_EXPANDER_PARAM_NAME_REQUIRED);
+    if (!isCreate
+        && nextExpanderParams != null
+        && !nextExpanderParams.isEmpty()
+        && cl.isLegacy()) {
+      throw badRequest(CONTENT_LIST_EXPANDER_PARAMS_LEGACY);
+    }
+    // Processing type and edition type: omitted/blank leaves the stored value, anything else
+    // must parse or the update is a 400 that writes nothing.
+    IPSContentList.Type nextType = parseContentListType(body.getType());
+    PSEditionType nextEditionType = parseContentListEditionType(body.getEditionType());
     if (!isBlank(body.getName()) && !isCreate) {
       cl.setName(body.getName().trim());
     }
@@ -2520,6 +2587,23 @@ public class PSPublishingDesignRestService {
     } else if (isCreate && body.getGenerator() != null) {
       cl.setGenerator(body.getGenerator());
     }
+    if (applyExpander) {
+      cl.setExpander(nextExpander);
+    } else if (isCreate && trimmedExpander != null && !trimmedExpander.isEmpty()) {
+      cl.setExpander(trimmedExpander);
+    }
+    if (nextGeneratorParams != null) {
+      cl.setGeneratorParams(new LinkedHashMap<>(nextGeneratorParams));
+    }
+    if (nextExpanderParams != null) {
+      cl.setExpanderParams(new LinkedHashMap<>(nextExpanderParams));
+    }
+    if (nextType != null) {
+      cl.setContentListType(nextType);
+    }
+    if (nextEditionType != null) {
+      cl.setEditionType(nextEditionType);
+    }
     if (applyUrl) {
       cl.setUrl(nextUrl);
     } else if (isCreate && body.getUrl() != null && !body.getUrl().isBlank()) {
@@ -2528,6 +2612,83 @@ public class PSPublishingDesignRestService {
     if (filterUpdate.apply()) {
       cl.setFilterId(filterUpdate.filterId());
     }
+  }
+
+  /**
+   * Validate one content-list parameter map. {@code null} (omitted) stays {@code null} so the
+   * caller leaves the stored map unchanged. A blank name is HTTP 400; a blank value row is
+   * dropped. Names are trimmed; values keep their text.
+   */
+  private static Map<String, String> validatedContentListParams(
+      Map<String, String> params, String nameRequiredMessage) {
+    if (params == null) {
+      return null;
+    }
+    Map<String, String> out = new LinkedHashMap<>();
+    for (Map.Entry<String, String> entry : params.entrySet()) {
+      if (entry.getKey() == null || entry.getKey().isBlank()) {
+        throw badRequest(nameRequiredMessage);
+      }
+      if (entry.getValue() != null && !entry.getValue().isBlank()) {
+        out.put(entry.getKey().trim(), entry.getValue());
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Parse a processing-type wire value ({@code Normal} / {@code Incremental} labels, enum names
+   * also accepted). Null or blank leaves the stored type unchanged; any other value is HTTP 400.
+   */
+  private static IPSContentList.Type parseContentListType(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    String value = raw.trim();
+    Optional<IPSContentList.Type> byLabel = IPSContentList.Type.findByLabel(value);
+    if (byLabel.isPresent()) {
+      return byLabel.get();
+    }
+    try {
+      return IPSContentList.Type.valueOf(value.toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      throw badRequest(CONTENT_LIST_TYPE_INVALID);
+    }
+  }
+
+  /**
+   * Parse a content-list edition-type wire value. Accepts the display titles {@code Publish} and
+   * {@code Unpublish Then Publish} (and the short {@code Unpublish}) plus any {@link
+   * PSEditionType} enum name, so a stored legacy value round-trips. Null or blank leaves the
+   * stored type unchanged; any other value is HTTP 400.
+   */
+  private static PSEditionType parseContentListEditionType(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    String value = raw.trim();
+    if (value.equalsIgnoreCase("Publish")) {
+      return PSEditionType.AUTOMATIC;
+    }
+    if (value.equalsIgnoreCase("Unpublish") || value.equalsIgnoreCase("Unpublish Then Publish")) {
+      return PSEditionType.NORMAL;
+    }
+    try {
+      return PSEditionType.valueOf(value.toUpperCase(Locale.ROOT));
+    } catch (IllegalArgumentException e) {
+      throw badRequest(EDITION_TYPE_INVALID);
+    }
+  }
+
+  /** Wire label for a stored edition type: display title for the two active values, else name. */
+  private static String formatContentListEditionType(PSEditionType editionType) {
+    if (editionType == PSEditionType.AUTOMATIC) {
+      return PSEditionType.AUTOMATIC.getDisplayTitle();
+    }
+    if (editionType == PSEditionType.NORMAL) {
+      return PSEditionType.NORMAL.getDisplayTitle();
+    }
+    return editionType.name();
   }
 
   /**
@@ -2670,6 +2831,19 @@ public class PSPublishingDesignRestService {
     s.setDescription(cl.getDescription());
     s.setListType(cl.isLegacy() ? "legacy" : "modern");
     s.setGenerator(cl.getGenerator());
+    s.setExpander(cl.getExpander());
+    if (cl.getContentListType() != null) {
+      s.setType(cl.getContentListType().getLabel());
+    }
+    if (cl.getEditionType() != null) {
+      s.setEditionType(formatContentListEditionType(cl.getEditionType()));
+    }
+    if (cl.getGeneratorParams() != null) {
+      s.setGeneratorParams(new LinkedHashMap<>(cl.getGeneratorParams()));
+    }
+    if (cl.getExpanderParams() != null) {
+      s.setExpanderParams(new LinkedHashMap<>(cl.getExpanderParams()));
+    }
     try {
       s.setUrl(cl.getUrl());
     } catch (Exception ignored) {
