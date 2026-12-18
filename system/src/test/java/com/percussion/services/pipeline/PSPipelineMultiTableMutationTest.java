@@ -184,6 +184,73 @@ class PSPipelineMultiTableMutationTest {
   }
 
   @Test
+  @DisplayName(
+      "planner: row key wins over differing shared qualified param (alias and physical forms)")
+  void planMutations_rowKeyWinsOverSharedQualifiedParam() throws Exception {
+    // Alias-qualified keys (P.P_ID) with bare row keys: a shared param under the qualified
+    // ref must not override the row's own key value (pre-PR row-over-shared precedence).
+    PipelineResourceIr res =
+        multiTableResource(
+            "mtRowWins", false, true, true, "all", List.of("P.P_ID", "C.C_ID"));
+    Map<String, Object> updateRow = new LinkedHashMap<>();
+    updateRow.put("P_ID", 1);
+    updateRow.put("P_NAME", "renamed");
+    updateRow.put("C_ID", 10);
+    updateRow.put("C_NAME", "child-renamed");
+    PipelineExecuteRequest updReq = new PipelineExecuteRequest();
+    updReq.setOperation(PipelineExecuteRequest.OP_UPDATE);
+    updReq.setParams(new LinkedHashMap<>(Map.of("P.P_ID", 2, "C.C_ID", 20)));
+    updReq.setRows(List.of(updateRow));
+
+    List<PSPipelineSqlPlan> updatePlans = PSPipelineSqlPlanner.planUpdates(res, updReq);
+    assertEquals(2, updatePlans.size());
+    assertEquals(List.of("renamed", 1), updatePlans.get(0).getParameters());
+    assertEquals(List.of("child-renamed", 10), updatePlans.get(1).getParameters());
+
+    // Physical-table-qualified keys (MT_PARENT.P_ID) with alias-form row keys: the row's
+    // P.P_ID / C.C_ID values win over shared params under the physical qualified refs.
+    PipelineResourceIr physRes =
+        multiTableResource(
+            "mtPhysRowWins",
+            false,
+            false,
+            true,
+            "all",
+            List.of("MT_PARENT.P_ID", "MT_CHILD.C_ID"));
+    Map<String, Object> deleteRow = new LinkedHashMap<>();
+    deleteRow.put("P.P_ID", 1);
+    deleteRow.put("C.C_ID", 10);
+    PipelineExecuteRequest delReq = new PipelineExecuteRequest();
+    delReq.setOperation(PipelineExecuteRequest.OP_DELETE);
+    delReq.setParams(
+        new LinkedHashMap<>(Map.of("MT_PARENT.P_ID", 2, "MT_CHILD.C_ID", 20)));
+    delReq.setRows(List.of(deleteRow));
+
+    List<PSPipelineSqlPlan> deletePlans = PSPipelineSqlPlanner.planDeletes(physRes, delReq);
+    assertEquals(2, deletePlans.size());
+    assertTrue(
+        deletePlans.get(0).getSql().startsWith("DELETE FROM \"MT_CHILD\""),
+        deletePlans.get(0).getSql());
+    assertEquals(List.of(10), deletePlans.get(0).getParameters());
+    assertEquals(List.of(1), deletePlans.get(1).getParameters());
+
+    // Shared fallback preserved: a row carrying no key values still resolves its WHERE
+    // binds from the shared qualified params.
+    Map<String, Object> noKeyRow = new LinkedHashMap<>();
+    noKeyRow.put("P_NAME", "renamed-shared");
+    noKeyRow.put("C_NAME", "child-renamed-shared");
+    PipelineExecuteRequest sharedReq = new PipelineExecuteRequest();
+    sharedReq.setOperation(PipelineExecuteRequest.OP_UPDATE);
+    sharedReq.setParams(new LinkedHashMap<>(Map.of("P.P_ID", 2, "C.C_ID", 20)));
+    sharedReq.setRows(List.of(noKeyRow));
+
+    List<PSPipelineSqlPlan> sharedPlans = PSPipelineSqlPlanner.planUpdates(res, sharedReq);
+    assertEquals(2, sharedPlans.size());
+    assertEquals(List.of("renamed-shared", 2), sharedPlans.get(0).getParameters());
+    assertEquals(List.of("child-renamed-shared", 20), sharedPlans.get(1).getParameters());
+  }
+
+  @Test
   @DisplayName("planner: multi-table UPDATE rejects bare and missing per-table keys")
   void planUpdates_multiTableKeyValidationFailsClosed() {
     PipelineResourceIr bareKeyRes =

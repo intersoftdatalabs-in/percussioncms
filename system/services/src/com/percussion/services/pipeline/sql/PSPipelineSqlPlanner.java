@@ -1207,8 +1207,11 @@ public final class PSPipelineSqlPlanner {
    * that supplied the column at key-resolution time). Row lookup uses the owning mapping's
    * backend column / json alias only — never a fresh 3-namespace re-resolution of the key name,
    * which can select an unrelated mapping whose document/json alias collides with the key.
-   * Qualified key references try the row/params under {@code alias.column} first. Shared params
-   * fall back by backend column name, then the owning mapping's json alias.
+   * Qualified key references try the row under {@code alias.column} first, then the owning
+   * mapping's row forms, and only then shared params under the qualified ref — the row always
+   * wins over shared params (pre-PR precedence; a shared entry must never retarget a mutation
+   * to a different row). Shared params then fall back by backend column name, then the owning
+   * mapping's json alias.
    */
   private static Object resolveKeyValue(
       Map<String, Object> row,
@@ -1216,19 +1219,17 @@ public final class PSPipelineSqlPlanner {
       ColumnMapping keyMapping,
       Map<String, Object> sharedParams,
       String keyRef) {
-    if (hasQualifiedRef(keyRef)) {
-      if (containsKeyExactOrIgnoreCase(row, keyRef)) {
-        return valueForKeyExactOrIgnoreCase(row, keyRef);
-      }
-      if (containsKeyExactOrIgnoreCase(sharedParams, keyRef)) {
-        return valueForKeyExactOrIgnoreCase(sharedParams, keyRef);
-      }
+    if (hasQualifiedRef(keyRef) && containsKeyExactOrIgnoreCase(row, keyRef)) {
+      return valueForKeyExactOrIgnoreCase(row, keyRef);
     }
     if (keyMapping != null) {
       Object fromRow = findValue(row, keyMapping);
       if (fromRow != null || containsKeyForMapping(row, keyMapping)) {
         return fromRow;
       }
+    }
+    if (hasQualifiedRef(keyRef) && containsKeyExactOrIgnoreCase(sharedParams, keyRef)) {
+      return valueForKeyExactOrIgnoreCase(sharedParams, keyRef);
     }
     // Shared params (case-insensitive)
     Object fromShared = findParamIgnoreCase(sharedParams, keyCol);
