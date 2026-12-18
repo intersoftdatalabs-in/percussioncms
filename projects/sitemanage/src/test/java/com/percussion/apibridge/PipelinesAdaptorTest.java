@@ -4575,9 +4575,24 @@ class PipelinesAdaptorTest {
     Path appDir = rxTmp.resolve("sys_cmpDocuments");
     Files.createDirectories(appDir.resolve("schemas"));
     Files.writeString(appDir.resolve("schemas/orders.json"), "{}");
+    Files.writeString(appDir.resolve("schemas/notes.txt"), "not a schema");
     Path dtdDir = rxTmp.resolve("DTD");
     Files.createDirectories(dtdDir);
     Files.writeString(dtdDir.resolve("sys_Lookup.dtd"), "<!ELEMENT lookup ANY>");
+    Path configDir = rxTmp.resolve("rxconfig");
+    Files.createDirectories(configDir);
+    Files.writeString(configDir.resolve("server.properties"), "secret=true");
+    // Symlink escape fixture: an app-tree link whose target lives outside the app root.
+    Path outsideDir = rxTmp.resolve("outside");
+    Files.createDirectories(outsideDir);
+    Path outsideSchema = outsideDir.resolve("evil.dtd");
+    Files.writeString(outsideSchema, "<!ELEMENT evil ANY>");
+    boolean symlinkCreated = true;
+    try {
+      Files.createSymbolicLink(appDir.resolve("schemas/link.dtd"), outsideSchema);
+    } catch (Exception e) {
+      symlinkCreated = false;
+    }
 
     PSApplicationSummary sum =
         summary(7, "sys_cmpDocuments", "docs", true, "sys_cmpDocuments", false, false);
@@ -4626,6 +4641,43 @@ class PipelinesAdaptorTest {
                         URI.create("http://localhost/"), "sys_cmpDocuments", "items", missing));
         assertEquals(400, ex.getResponse().getStatus());
         assertTrue(ex.getMessage().contains("schema catalog"), ex.getMessage());
+
+        // Non-schema files and non-DTD server files are outside the catalog contract.
+        for (String rejected : new String[] {"file:///schemas/notes.txt", "file:///rxconfig/server.properties"}) {
+          PipelinePageDataTank badSource = new PipelinePageDataTank();
+          badSource.setSchemaSource(rejected);
+          WebApplicationException badEx =
+              assertThrows(
+                  WebApplicationException.class,
+                  () ->
+                      adaptor.putPageTank(
+                          URI.create("http://localhost/"), "sys_cmpDocuments", "items", badSource));
+          assertEquals(400, badEx.getResponse().getStatus(), rejected);
+          assertTrue(badEx.getMessage().contains("schema catalog"), badEx.getMessage());
+        }
+
+        // Percent-encoded NUL must fail closed with 400, never an uncaught 500.
+        PipelinePageDataTank nulSource = new PipelinePageDataTank();
+        nulSource.setSchemaSource("file:///schemas/a%00b.dtd");
+        WebApplicationException nulEx =
+            assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.putPageTank(
+                        URI.create("http://localhost/"), "sys_cmpDocuments", "items", nulSource));
+        assertEquals(400, nulEx.getResponse().getStatus());
+
+        // Symlink inside the app tree pointing outside the app root is not cataloged.
+        org.junit.jupiter.api.Assumptions.assumeTrue(symlinkCreated, "symlink unsupported here");
+        PipelinePageDataTank linkSource = new PipelinePageDataTank();
+        linkSource.setSchemaSource("file:///schemas/link.dtd");
+        WebApplicationException linkEx =
+            assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.putPageTank(
+                        URI.create("http://localhost/"), "sys_cmpDocuments", "items", linkSource));
+        assertEquals(400, linkEx.getResponse().getStatus());
       }
     } finally {
       PathUtils.unsetThreadOnlyRxDir(rxTmp.toFile());
@@ -4696,6 +4748,22 @@ class PipelinesAdaptorTest {
       assertTrue(
           ex.getMessage().contains("not in the page tank JSON Schema"), ex.getMessage());
       verify(ir, never()).save(any());
+
+      // Separator-only document fields name no schema property: fail closed, never silently pass.
+      for (String separatorOnly : new String[] {"/", "$.", "@"}) {
+        WebApplicationException sepEx =
+            assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.putMapper(
+                        URI.create("http://localhost/"),
+                        "sys_cmpDocuments",
+                        "items",
+                        mapperBody(mapperRow(separatorOnly, "name", "OTHER"))));
+        assertEquals(400, sepEx.getResponse().getStatus(), separatorOnly);
+        assertTrue(
+            sepEx.getMessage().contains("not in the page tank JSON Schema"), sepEx.getMessage());
+      }
 
       // Nested path and flat leaf spellings both resolve against the schema.
       PipelineMapper saved =

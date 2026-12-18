@@ -641,7 +641,7 @@ Notes for operators and integrators:
    inspect table lists the saved rows. A row with a blank document or backend
    field fails closed in the chrome (or **400** from REST); an unknown kind is
    **400**. Saving also validates rows against the resource's current backend
-   tank and enabled JSON Schema contract (**400** naming the offending row):
+   tank and enabled inline JSON Schema contract (**400** naming the offending row):
    duplicate document fields, document fields absent from the schema, tank
    qualifiers that do not resolve, and — for datasource-bound SQL tanks —
    columns missing from the live table are rejected before anything is

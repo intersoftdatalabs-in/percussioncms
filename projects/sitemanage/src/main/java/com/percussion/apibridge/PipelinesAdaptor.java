@@ -2369,10 +2369,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
 
   /**
    * PDT-05 association validation: a {@code file} schema source must resolve to a cataloged
-   * schema — a schema file inside the application file tree, a server {@code DTD} definition, or
-   * any regular file under the server root. http(s) sources are unaffected (shape-validated
-   * only). Resolution is by portable {@link Path} segment joins under guarded roots, never by
-   * string prefixing an OS separator.
+   * schema — a schema file (DTD/XSD/JSON/XML) inside the application file tree under the app
+   * root, or a server {@code DTD} definition under the server {@code DTD} directory (real-path
+   * contained). http(s) sources are unaffected (shape-validated only). Resolution is by portable
+   * {@link Path} segment joins under guarded roots, never by string prefixing an OS separator.
    */
   private static void requireCatalogSchemaFileIfFileUrl(
       String source, PSApplicationSummary[] summaries, String trustedName) {
@@ -2381,7 +2381,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return; // Shape validation already handled non-file and malformed sources.
     }
     List<String> segments = catalogPathSegments(uri.getPath());
-    if (segments == null) {
+    if (segments == null || schemaKindOf(segments.get(segments.size() - 1)) == null) {
       throw catalogSchemaRejection(trustedName);
     }
     // (a) Application-relative: file:///schemas/orders.json under the app root.
@@ -2441,25 +2441,50 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       java.io.File appFile =
           ApplicationFileAdaptor.resolveUnderAppRoot(
               appRoot, new java.io.File(String.join("/", segments)));
-      return appFile != null && Files.isRegularFile(appFile.toPath());
-    } catch (RuntimeException e) {
-      return false; // Traversal/escape attempts simply miss this root.
+      java.io.File appDir = ApplicationFileAdaptor.resolveAppRootDir(appRoot);
+      if (appFile == null || appDir == null || !Files.isRegularFile(appFile.toPath())) {
+        return false;
+      }
+      // Real-path containment: a symlink inside the app tree must not escape the catalog root.
+      return appFile.toPath().toRealPath().startsWith(appDir.toPath().toRealPath());
+    } catch (RuntimeException | java.io.IOException e) {
+      return false; // Traversal/escape/malformed segments simply miss this root.
     }
   }
 
   /**
-   * True when the segments name a regular file at or under the server root: relative forms
-   * ({@code DTD/sys_Lookup.dtd}, {@code RxAppServerFiles/...}) resolve under the root, and
-   * drive-rooted absolute forms must still land under it.
+   * True when the segments name a server {@code DTD} schema file: relative forms ({@code
+   * DTD/sys_Lookup.dtd}) resolve under the server {@code DTD} directory, and drive-rooted
+   * absolute forms must land under that same directory (real-path containment, so symlinks
+   * cannot escape the catalog). Malformed segments (e.g. percent-encoded NUL) miss → 400.
    */
   private static boolean isRxCatalogFile(Path rxPath, List<String> segments) {
-    Path joined = Path.of(segments.get(0));
-    for (int i = 1; i < segments.size(); i++) {
-      joined = joined.resolve(segments.get(i));
+    Path dtdDir = rxPath.resolve("DTD");
+    if (!Files.isDirectory(dtdDir)) {
+      return false;
     }
-    boolean driveRooted = segments.get(0).matches("[A-Za-z]:");
-    Path candidate = (driveRooted ? joined : rxPath.resolve(joined)).normalize();
-    return candidate.startsWith(rxPath) && Files.isRegularFile(candidate);
+    try {
+      Path candidate;
+      if (segments.get(0).matches("[A-Za-z]:")) {
+        // Drive-anchored absolute form (file:///C:/.../RxDir/DTD/x.dtd).
+        candidate = Path.of(segments.get(0) + java.io.File.separator);
+        for (int i = 1; i < segments.size(); i++) {
+          candidate = candidate.resolve(segments.get(i));
+        }
+      } else {
+        if (!"DTD".equalsIgnoreCase(segments.get(0))) {
+          return false;
+        }
+        candidate = dtdDir;
+        for (int i = 1; i < segments.size(); i++) {
+          candidate = candidate.resolve(segments.get(i));
+        }
+      }
+      return Files.isRegularFile(candidate)
+          && candidate.toRealPath().startsWith(dtdDir.toRealPath());
+    } catch (RuntimeException | java.io.IOException e) {
+      return false;
+    }
   }
 
   /** Fail-closed 400 for a file schema source outside the catalog (PDT-05). */
@@ -3630,12 +3655,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return;
     }
     List<String> segments = normalizedDocSegments(field);
-    if (segments.isEmpty()) {
-      return;
-    }
+    // Separator/marker-only fields ("/", "$.", "@") name no schema property: fail closed.
     boolean accepted =
-        universe.paths.contains(String.join(".", segments))
-            || (segments.size() == 1 && universe.leaves.contains(segments.get(0)));
+        !segments.isEmpty()
+            && (universe.paths.contains(String.join(".", segments))
+                || (segments.size() == 1 && universe.leaves.contains(segments.get(0))));
     if (!accepted) {
       throw new WebApplicationException(
           "Mapping row "
@@ -3728,7 +3752,9 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     boolean live = hasLiveSqlBinding(tank);
     String datasourceId = live ? tank.getDatasourceId().trim() : null;
-    if (live) {
+    // Allow-list the datasource only when a COLUMN row will actually read live metadata, so
+    // EXTENSION/OTHER-only saves are not rejected for an unbound tank datasource.
+    if (live && hasColumnRow(rows)) {
       requireAllowListedDatasource(datasourceId);
     }
     Map<String, TableMetadata> metaByTable = new HashMap<>();
@@ -3743,6 +3769,17 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
       requireBackendRowInTank(i + 1, backend, tables, live, datasourceId, metaByTable);
     }
+  }
+
+  /** True when any row carries a COLUMN backend (the only kind MAP-08 reads live metadata for). */
+  private static boolean hasColumnRow(List<PipelineMapperEntry> rows) {
+    for (PipelineMapperEntry row : rows) {
+      if (row != null
+          && MappingEntryIr.BACKEND_KIND_COLUMN.equals(normalizeBackendKind(row.getBackendKind()))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Validate one COLUMN backend against the tank tables (and live metadata when bound). */

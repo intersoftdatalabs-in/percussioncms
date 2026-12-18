@@ -312,28 +312,25 @@ function useCatalogSchemaFiles(
     // PDT-05: prefer the server schema catalog (app schema files + server DTDs, save-ready
     // file URLs). Fall back to the application-files listing (schema-filtered) when the
     // catalog endpoint is unavailable or empty, so older servers still offer picker choices.
-    listPipelineSchemas(appKey)
-      .then((entries) => {
-        if (cancelled) return;
-        const options = schemaCatalogPickerOptions(entries);
-        if (options.length > 0) {
-          setSchemaFiles(options);
-          return;
+    // The fallback runs at most once: catalog errors funnel into the same single attempt.
+    void (async () => {
+      let options: CatalogPickerOption[] = [];
+      try {
+        options = schemaCatalogPickerOptions(await listPipelineSchemas(appKey));
+      } catch {
+        options = [];
+      }
+      if (options.length === 0) {
+        try {
+          options = schemaFilePickerOptions(await listApplicationFiles(appKey));
+        } catch {
+          options = [];
         }
-        return listApplicationFiles(appKey).then((files) => {
-          if (!cancelled) setSchemaFiles(schemaFilePickerOptions(files));
-        });
-      })
-      .catch(() => {
-        if (cancelled) return;
-        listApplicationFiles(appKey)
-          .then((files) => {
-            if (!cancelled) setSchemaFiles(schemaFilePickerOptions(files));
-          })
-          .catch(() => {
-            if (!cancelled) setSchemaFiles([]);
-          });
-      });
+      }
+      if (!cancelled) {
+        setSchemaFiles(options);
+      }
+    })();
     return () => {
       cancelled = true;
     };
