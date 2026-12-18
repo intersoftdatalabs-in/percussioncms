@@ -24,6 +24,13 @@ const createEdition = vi.fn();
 const updateEdition = vi.fn();
 
 vi.mock("@/api/publishing/designApi", () => ({
+  listEditionTasks: vi.fn().mockResolvedValue([]),
+  createEditionTask: vi.fn(),
+  updateEditionTask: vi.fn(),
+  deleteEditionTask: vi.fn(),
+  reorderEditionTask: vi.fn(),
+  listEditionPublishServers: vi.fn().mockResolvedValue([]),
+  listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
   createEdition: (...args: unknown[]) => createEdition(...args),
   updateEdition: (...args: unknown[]) => updateEdition(...args),
   deleteEdition: vi.fn(),
@@ -63,6 +70,8 @@ describe("EditionEditor save", () => {
         comment: "",
         priority: 3,
         siteId: "42",
+        editionType: "AUTOMATIC",
+        pubServerId: "",
       }),
     );
     await waitFor(() => expect(onSaved).toHaveBeenCalled());

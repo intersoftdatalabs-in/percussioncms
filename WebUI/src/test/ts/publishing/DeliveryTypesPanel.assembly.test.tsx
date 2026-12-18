@@ -24,6 +24,13 @@ const updateDeliveryType = vi.fn();
 const listDeliveryTypes = vi.fn();
 
 vi.mock("@/api/publishing/designApi", () => ({
+  listEditionTasks: vi.fn().mockResolvedValue([]),
+  createEditionTask: vi.fn(),
+  updateEditionTask: vi.fn(),
+  deleteEditionTask: vi.fn(),
+  reorderEditionTask: vi.fn(),
+  listEditionPublishServers: vi.fn().mockResolvedValue([]),
+  listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
   createDeliveryType: vi.fn(),
   updateDeliveryType: (...args: unknown[]) => updateDeliveryType(...args),
   deleteDeliveryType: vi.fn(),

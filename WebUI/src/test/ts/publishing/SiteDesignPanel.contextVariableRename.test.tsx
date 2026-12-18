@@ -26,6 +26,13 @@ const listSiteProperties = vi.fn();
 const putSiteProperty = vi.fn();
 
 vi.mock("@/api/publishing/designApi", () => ({
+  listEditionTasks: vi.fn().mockResolvedValue([]),
+  createEditionTask: vi.fn(),
+  updateEditionTask: vi.fn(),
+  deleteEditionTask: vi.fn(),
+  reorderEditionTask: vi.fn(),
+  listEditionPublishServers: vi.fn().mockResolvedValue([]),
+  listEditionTaskExtensionNames: vi.fn().mockResolvedValue([]),
   listDesignSites: (...args: unknown[]) => listDesignSites(...args),
   listContexts: (...args: unknown[]) => listContexts(...args),
   listSiteProperties: (...args: unknown[]) => listSiteProperties(...args),

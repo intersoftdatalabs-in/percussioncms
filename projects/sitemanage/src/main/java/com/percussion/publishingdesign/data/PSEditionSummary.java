@@ -31,6 +31,20 @@ public class PSEditionSummary {
   private String startDate;
   private String endDate;
 
+  /**
+   * Edition type enum name ({@code NORMAL}, {@code AUTOMATIC}, {@code MANUAL},
+   * {@code RECOVERY}, or {@code MIRROR} — see {@code PSEditionType}). Omitted
+   * (null) on update leaves the stored type unchanged. Any other non-blank
+   * value that is not an enum name is rejected.
+   */
+  private String editionType;
+
+  /**
+   * Publish server id, or null/blank for the site's default server. Omitted
+   * (null) on update leaves the stored server unchanged; blank clears it.
+   */
+  private String pubServerId;
+
   public String getEditionId() {
     return editionId;
   }
@@ -96,5 +110,21 @@ public class PSEditionSummary {
 
   public void setEndDate(String endDate) {
     this.endDate = endDate;
+  }
+
+  public String getEditionType() {
+    return editionType;
+  }
+
+  public void setEditionType(String editionType) {
+    this.editionType = editionType;
+  }
+
+  public String getPubServerId() {
+    return pubServerId;
+  }
+
+  public void setPubServerId(String pubServerId) {
+    this.pubServerId = pubServerId;
   }
 }

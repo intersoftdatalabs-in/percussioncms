@@ -40,6 +40,16 @@ public class PSContentListSummary {
   /** Display name of the stored item filter. Ignored on write. */
   private String itemFilterName;
 
+  /**
+   * Edition association fields. Populated only when this summary describes a
+   * content list as associated with an edition; ignored on content-list
+   * create/update. {@code null} means the association does not set them.
+   */
+  private String deliveryContextId;
+
+  private String assemblyContextId;
+  private Integer sequence;
+
   public String getContentListId() {
     return contentListId;
   }
@@ -102,5 +112,29 @@ public class PSContentListSummary {
 
   public void setItemFilterName(String itemFilterName) {
     this.itemFilterName = itemFilterName;
+  }
+
+  public String getDeliveryContextId() {
+    return deliveryContextId;
+  }
+
+  public void setDeliveryContextId(String deliveryContextId) {
+    this.deliveryContextId = deliveryContextId;
+  }
+
+  public String getAssemblyContextId() {
+    return assemblyContextId;
+  }
+
+  public void setAssemblyContextId(String assemblyContextId) {
+    this.assemblyContextId = assemblyContextId;
+  }
+
+  public Integer getSequence() {
+    return sequence;
+  }
+
+  public void setSequence(Integer sequence) {
+    this.sequence = sequence;
   }
 }

@@ -1182,14 +1182,64 @@ responses do not change the schedule on **Editions**. Renaming an edition, setti
 comment, setting only the priority, creating an edition, and reordering content lists are
 separate actions. Schedule dates are site-local: design packages do not carry them.
 
+### Set an edition type and publish server (Design)
+
+From **Publish** (`spa.jsp?entry=publish&section=design`), open **Design** then **Editions**.
+Open an existing edition, or choose **Add edition**. **Edition type** offers **Normal**
+(unpublish purged content, then publish the content lists) and **Automatic** (publish the
+content lists). **Publish server** lists the open site's publish servers; **Site default
+server** means the edition does not name a server of its own. **Save** sends the type and server
+with the edition (`POST …/sitemanage/publishingdesign/editions` on create, or
+`PUT …/sitemanage/publishingdesign/editions/{editionId}` on update). Leaving the publish server
+as **Site default server** clears any stored server. Reopening the edition shows the stored
+type and server.
+
+Copying an edition carries its type to the copy, but not its publish server: the server belongs
+to the source site, so the copy starts on the target site's default server.
+
+HTTP **400** (an unknown edition type), **403** (not Admin or Designer), and **409** (edition
+name already exists) stay in the edition editor error region and do not change the stored
+edition. Renaming an edition, setting only the comment or priority, and setting the schedule
+remain separate actions.
+
+### Configure edition pre/post tasks (Design)
+
+From **Publish** (`spa.jsp?entry=publish&section=design`), open **Design** then **Editions**.
+Open an existing edition. Under **Pre-edition tasks** and **Post-edition tasks**, each task row
+shows its extension name, its parameters, and whether it **Continue[s] on failure**. To add a
+task, choose **Phase** (**Before edition** or **After edition**), enter the **Extension** name
+(the field suggests catalog extensions that run as edition tasks; any other name can still be
+typed), optionally tick **Continue on failure**, add **Parameters** as name/value rows, then
+choose **Add task**. **Edit task** on a row refills the same form; **Save task** writes the
+change. Changing a task's phase moves it to the end of the new phase. **Move up** / **Move down**
+change the run order within a phase. **Remove** asks for confirmation and deletes only that
+task.
+
+Pre-edition tasks run before the edition publishes; post-edition tasks run after it. Within a
+phase, tasks run in the order shown. A pre-edition task that fails stops the edition unless
+**Continue on failure** is ticked; a failed post-edition task that does not continue marks the
+job Completed with failures. Saving a task stores it on the server
+(`POST …/sitemanage/publishingdesign/editions/{editionId}/tasks`,
+`PUT …/tasks/{taskId}` to update, `DELETE …/tasks/{taskId}` to remove), so the task list is the
+same after reopening the edition. Tasks are set on an edition after it exists: create the
+edition first, then open it to add tasks. Copying an edition does not copy its tasks.
+
+A blank extension name stays in the editor (**Extension name is required**) and does not call
+the server. HTTP **400**, **403** (not Admin or Designer), and **409** (a publish job is running
+for the edition while reordering or removing a task) stay in the edition editor error region and do not change the
+stored task list.
+
 ### Associate a content list with an edition (Design)
 
 From **Publish** (`spa.jsp?entry=publish&section=design`), open **Design** then **Editions**.
 Open an existing edition (not **Add edition**). Under **Associated content lists**, choose
-one **content list** and one **delivery context**, then **Associate**.
+one **content list** and one **delivery context**, optionally one **assembly context**, then
+**Associate**. The assembly context selection is optional; when chosen, the associated row
+shows it.
 
 The shell posts `POST …/sitemanage/publishingdesign/editions/{editionId}/contentlists` with an
-`editionContentList` body (`contentListId` and `deliveryContextId`). The content list name
+`editionContentList` body (`contentListId`, `deliveryContextId`, and `assemblyContextId` when
+one was chosen). The content list name
 appears under **Associated content lists** only after that call succeeds. Leaving either the
 content list or the delivery context blank shows **Select content list and delivery context**
 and does not call the server. The associated list stays unchanged.
