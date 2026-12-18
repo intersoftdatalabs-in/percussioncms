@@ -62,6 +62,15 @@ vi.mock("../../../main/ts/api/home/homeApi", async (importOriginal) => {
 
 const listTemplates = assemblyApi.listTemplates as ReturnType<typeof vi.fn>;
 const listPageTemplates = layoutApi.listPageTemplates as ReturnType<typeof vi.fn>;
+const fetchSites = homeApi.fetchSites as ReturnType<typeof vi.fn>;
+const fetchTemplatesForSite = homeApi.fetchTemplatesForSite as ReturnType<typeof vi.fn>;
+const fetchReadonlyTemplateSummaries =
+  homeApi.fetchReadonlyTemplateSummaries as ReturnType<typeof vi.fn>;
+const fetchBlogListTemplates = homeApi.fetchBlogListTemplates as ReturnType<typeof vi.fn>;
+const fetchBlogPostTemplates = homeApi.fetchBlogPostTemplates as ReturnType<typeof vi.fn>;
+const provisionBlogBaseTemplates = homeApi.provisionBlogBaseTemplates as ReturnType<typeof vi.fn>;
+const fetchBlogEligibilityCatalog =
+  homeApi.fetchBlogEligibilityCatalog as ReturnType<typeof vi.fn>;
 
 describe("normalizeDesignSection", () => {
   it("defaults unknown to templates", () => {
@@ -87,6 +96,19 @@ describe("DesignShell (#2808)", () => {
     listTemplates.mockResolvedValue([]);
     listPageTemplates.mockReset();
     listPageTemplates.mockResolvedValue([]);
+    fetchSites.mockReset();
+    fetchSites.mockResolvedValue([{ name: "Demo" }]);
+    fetchTemplatesForSite.mockReset();
+    fetchTemplatesForSite.mockResolvedValue([{ id: "src-1", name: "Layout" }]);
+    fetchReadonlyTemplateSummaries.mockReset();
+    fetchReadonlyTemplateSummaries.mockResolvedValue([]);
+    fetchBlogListTemplates.mockReset();
+    fetchBlogListTemplates.mockResolvedValue([]);
+    fetchBlogPostTemplates.mockReset();
+    fetchBlogPostTemplates.mockResolvedValue([]);
+    provisionBlogBaseTemplates.mockReset();
+    fetchBlogEligibilityCatalog.mockReset();
+    fetchBlogEligibilityCatalog.mockResolvedValue([]);
   });
 
   it("renders shell chrome, templates tab, and page templates tab (#8395)", async () => {
@@ -114,6 +136,8 @@ describe("DesignShell (#2808)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("design-blog-base-dialog")).toBeTruthy();
     });
-    expect(homeApi.fetchSites).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(fetchSites).toHaveBeenCalled();
+    });
   });
 });
