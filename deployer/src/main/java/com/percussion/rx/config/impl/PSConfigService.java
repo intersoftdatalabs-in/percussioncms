@@ -276,12 +276,18 @@ public class PSConfigService implements IPSConfigService {
     var localFile = getConfigFile(ConfigTypes.LOCAL_CONFIG, cfgName);
     var cfgDefFile = getConfigFile(ConfigTypes.CONFIG_DEF, cfgName);
 
+    // Most installed packages ship no configuration files at all (only packages with a
+    // config definition do); for those, validation is a no-op. The existence check must
+    // run before opening the streams: opening a missing file throws first, and the
+    // resulting IOException was logged at ERROR (#8470). Guard first, mirroring
+    // isValidConfiguartion above.
+    if (!(defaultFile.exists() // codeql[java/path-injection]
+        && localFile.exists() // codeql[java/path-injection]
+        && cfgDefFile.exists())) // codeql[java/path-injection]
+      return Collections.emptyList();
+
     try (var defIS = new FileInputStream(defaultFile)) { // codeql[java/path-injection]
       try (var localIS = new FileInputStream(localFile)) { // codeql[java/path-injection]
-        if (!(defaultFile.exists() // codeql[java/path-injection]
-            && localFile.exists() // codeql[java/path-injection]
-            && cfgDefFile.exists())) // codeql[java/path-injection]
-          return Collections.emptyList();
 
         var normalizer = new PSConfigNormalizer();
         var defaultProps = normalizer.getNormalizedMap(defIS);
