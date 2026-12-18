@@ -155,3 +155,82 @@ Reviewed `git diff origin/main...HEAD` (`de0477b28c`, 2 files, 50 comment-only i
 - [PSSiteSectionService.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-c/projects/sitemanage/src/main/java/com/percussion/sitemanage/service/impl/PSSiteSectionService.java): 11 `mkd-code-review[paths.hardcoded_sep]` inline suppressions verified — 7 are CMS repository logical paths (`contentSrv.getIdByPath`, `folderHelper.moveItem`), 2 (`L2040-L2047`) are display-title breadcrumb joins in `buildDisplayTitlePath`, and 2 (`L547-L549`, `L1168-L1170`) are escaped `\"` quotes in validation/authorization error messages.
 
 All suppressions use the correct rule ID (`paths.hardcoded_sep`), are placed immediately above their target lines, cite issue `#8445` (and precedents where applicable), and match the underlying code reality per `AGENTS.md` (*Review finding suppressions & false positives*). No behavioral, test, or `product-docs/` gaps.
+
+---
+
+## Residual round — PSCommentsService rows (reopened #8445, cycle `stonemonkey-20261217T221040Z`)
+
+Branch: `fix/issue-8445-comments-hardcoded-sep` (code commit `12492d93b0`).
+
+PR #8452 (merged, `47e70159a9`) adjudicated the original 23 rows (11 in
+`PSSiteSectionService.java`, 12 new + 2 preexisting = 14 in `FolderAdaptor.java`).
+The 2 rows appended by the #8450 Erlang review in `PSCommentsService.java` remained
+live on `main` (issue deliberately reopened after the #8452 auto-close). A live
+targeted scan on `main` before this change (`mkd-code-review analyze --pack percussion
+--machine-only PSCommentsService.java`) showed exactly those 2
+`paths.hardcoded_sep` rows and no others in the file; both are adjudicated here.
+
+| Row (pre-change line) | Sink | Disposition |
+|---|---|---|
+| `PSCommentsService.java:197` (now :201) | `pagePath = "/" + pagePath` — leading-slash normalization of the JAX-RS `{pagePath:.*}` URL param (`getCommentsOnPage`), sent as JSON `"pagepath"` to the delivery comments service, which compares it as a string against stored page paths. Never an OS filesystem path. | Verified FP — inline `// mkd-code-review[paths.hardcoded_sep]` suppression citing #8445, precedent #8452/#6257/#8113/#7615 (cf. AGENTS examples #5898/#5910). |
+| `PSCommentsService.java:345` (now :352) | `COMMENT_GET_DEFAULT_MODERATION_STATE_PATH + "/" + site` — delivery-service URL action path passed via `PSDeliveryActionOptions` to `PSDeliveryClient.processUrl`, which builds the final HTTP URL. `/` is canonical in a URL. | Verified FP — inline `// mkd-code-review[paths.hardcoded_sep]` suppression citing #8445, precedent #8452/#6257/#8113/#7615 (cf. AGENTS examples #5898/#5910). |
+
+Suppression record (AGENTS.md, *Review finding suppressions & false positives*):
+both annotations use the correct rule id, sit immediately above their target lines,
+cite the adjudicating issue #8445 and verified-closed precedents, and match the code
+reality verified above. No `// codeql[...]` sink annotations were added (following
+the #8452 precedent), so no row in
+`docs/ai-generated/tasks/gh-codeql-alerts/suppressions.md` is required. No executable
+code changed (7 comment-insertion lines); no `product-docs/` companion (comment-only,
+no behavior/API/config change).
+
+### Static review (`mkd-code-review --machine-only`, sanitized)
+
+## Summary
+
+Machine analysis found **2** finding(s) (2 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
+
+## Scope
+
+- Base: origin/main
+- Head: HEAD
+- Files: 1 analyzed
+- In-diff: 2 finding(s); preexisting: 0
+- Persona: erlang 0.1.1
+- Persona source: ~/.local/share/mkd/agents/erlang
+
+## Recommendation
+
+approve
+
+## Gate
+
+- Blocking bugs: 0
+- May commit/push: yes
+
+## Issues
+
+_No active issues._
+
+### Suppressed Findings (2)
+
+<details>
+<summary>Click to view suppressed findings (not blocking gate)</summary>
+
+- `paths.hardcoded_sep` on `projects/sitemanage/src/main/java/com/percussion/comments/service/impl/PSCommentsService.java:201` -- *Justification*: : adjudicated intentional (issue #8445, (via in_source_mkd)
+- `paths.hardcoded_sep` on `projects/sitemanage/src/main/java/com/percussion/comments/service/impl/PSCommentsService.java:352` -- *Justification*: : adjudicated intentional (issue #8445, (via in_source_mkd)
+
+</details>
+
+### LLM review (agy / gemini-pro-orchestrator-neon)
+
+`no actionable regressions`
+
+### Verification Summary
+
+- **Diff scope**: Comment-only change (`+7` lines) in [PSCommentsService.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane2-a/projects/sitemanage/src/main/java/com/percussion/comments/service/impl/PSCommentsService.java#L197-L201) and [PSCommentsService.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane2-a/projects/sitemanage/src/main/java/com/percussion/comments/service/impl/PSCommentsService.java#L349-L352); no executable code, contracts, or behavior changed.
+- **Suppression verification** (per `AGENTS.md` § *Review finding suppressions & false positives*):
+  - **Line 201** (`pagePath = "/" + pagePath;`): Verified false positive — normalizes the JAX-RS `{pagePath:.*}` URL parameter before sending it as the JSON `"pagepath"` field to the delivery comments service; never touches the OS filesystem. Inline `// mkd-code-review[paths.hardcoded_sep]` cites `#8445` and precedents `#8452/#6257/#8113/#7615`.
+  - **Line 352** (`COMMENT_GET_DEFAULT_MODERATION_STATE_PATH + "/" + site`): Verified false positive — builds the HTTP GET URL action (`/perc-comments-services/comment/defaultModerationState/<site>`) passed to `PSDeliveryActionOptions` / `PSDeliveryClient`; never an OS filesystem path. Inline `// mkd-code-review[paths.hardcoded_sep]` cites `#8445` and precedents `#8452/#6257/#8113/#7615`.
+  - Confirmed via `mkd-code-review analyze --format json` on `PSCommentsService.java`: both findings are matched as `in_source_mkd` suppressions (`blocking_bugs: 0`, `may_commit_push: true`, `recommendation: "approve"`).
+- **Companion gates**: No `// codeql[...]` annotations added (`suppressions.md` update not required); no behavioral or product-facing changes (no new unit tests or `product-docs/` updates required). Record both suppressions in the Erlang report under `docs/ai-generated/code-reviews/` and the PR body's **Pre-push local code review** section before push/PR.

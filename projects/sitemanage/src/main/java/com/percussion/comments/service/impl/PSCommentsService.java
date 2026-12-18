@@ -194,6 +194,10 @@ public class PSCommentsService implements IPSCommentsService {
       if (isBlank(pagePath)) {
         pagePath = "";
       }
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+      // same as #8452/#6257/#8113/#7615) — leading '/' normalizes the CMS page URL path
+      // from the {pagePath:.*} param, sent as JSON "pagepath" to the delivery comments
+      // service; never an OS filesystem path.
       pagePath = "/" + pagePath;
       var adminUrl = pubServerService.getDefaultAdminURL(site);
       var server = deliveryService.findByService(PSDeliveryInfo.SERVICE_COMMENTS, null, adminUrl);
@@ -342,6 +346,9 @@ public class PSCommentsService implements IPSCommentsService {
           deliveryClient.getString(
               new PSDeliveryActionOptions(
                   server,
+                  // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8445,
+                  // same as #8452/#6257/#8113/#7615) — delivery-service URL path join;
+                  // '/' is canonical in a URL passed to PSDeliveryClient, not an OS path.
                   COMMENT_GET_DEFAULT_MODERATION_STATE_PATH + "/" + site,
                   HttpMethodType.GET,
                   true));
