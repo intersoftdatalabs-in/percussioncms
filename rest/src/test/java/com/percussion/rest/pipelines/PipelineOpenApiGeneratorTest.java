@@ -172,6 +172,82 @@ public class PipelineOpenApiGeneratorTest {
     assertEquals(2, schemas.size());
   }
 
+  @Test
+  public void nullIrUsesDocumentDefaults() {
+    Map<String, Object> spec = PipelineOpenApiGenerator.toSpec(null);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> info = (Map<String, Object>) spec.get("info");
+    assertEquals("pipeline pipeline", info.get("title"));
+    assertEquals(PipelineIrDocument.CURRENT_IR_VERSION, info.get("version"));
+    assertTrue(
+        String.valueOf(info.get("description"))
+            .contains("(source " + PipelineIrDocument.SOURCE_NATIVE + ")"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> paths = (Map<String, Object>) spec.get("paths");
+    assertTrue(paths.isEmpty());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> schemas =
+        (Map<String, Object>) ((Map<String, Object>) spec.get("components")).get("schemas");
+    assertEquals(2, schemas.size());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> ext = (Map<String, Object>) spec.get("x-percussion-pipeline");
+    assertEquals(PipelineIrDocument.SOURCE_NATIVE, ext.get("source"));
+    assertEquals("pipeline", ext.get("appName"));
+  }
+
+  @Test
+  public void blankVersionSourceAndDescriptionFallBackAndDescriptionIsTrimmed() {
+    PipelineIrDocument ir = sampleIr();
+    ir.setIrVersion("  ");
+    ir.setSource("");
+    ir.getApp().setDescription("  ");
+    Map<String, Object> spec = PipelineOpenApiGenerator.toSpec(ir);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> info = (Map<String, Object>) spec.get("info");
+    assertEquals(PipelineIrDocument.CURRENT_IR_VERSION, info.get("version"));
+    assertTrue(
+        String.valueOf(info.get("description")).endsWith("Not published to an external registry."));
+
+    ir.getApp().setDescription("  Lookup docs.  ");
+    spec = PipelineOpenApiGenerator.toSpec(ir);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> info2 = (Map<String, Object>) spec.get("info");
+    assertTrue(String.valueOf(info2.get("description")).endsWith("registry. Lookup docs."));
+  }
+
+  @Test
+  public void nonBlankVersionAndSourceArePreservedVerbatim() {
+    PipelineIrDocument ir = sampleIr();
+    ir.setIrVersion(" 9.9 ");
+    ir.setSource(" CUSTOM ");
+    Map<String, Object> spec = PipelineOpenApiGenerator.toSpec(ir);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> info = (Map<String, Object>) spec.get("info");
+    assertEquals(" 9.9 ", info.get("version"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> ext = (Map<String, Object>) spec.get("x-percussion-pipeline");
+    assertEquals(" CUSTOM ", ext.get("source"));
+  }
+
+  @Test
+  public void nullAndUnnamedResourcesAreSkippedInPathsAndComponents() {
+    PipelineIrDocument ir = sampleIr();
+    ir.getResources().add(null);
+    PipelineResourceIr unnamed = new PipelineResourceIr();
+    ir.getResources().add(unnamed);
+    PipelineResourceIr blankNamed = new PipelineResourceIr();
+    blankNamed.setName("  ");
+    ir.getResources().add(blankNamed);
+    Map<String, Object> spec = PipelineOpenApiGenerator.toSpec(ir);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> paths = (Map<String, Object>) spec.get("paths");
+    assertEquals(1, paths.size());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> schemas =
+        (Map<String, Object>) ((Map<String, Object>) spec.get("components")).get("schemas");
+    assertEquals(2, schemas.size());
+  }
+
   private static PipelineIrDocument sampleIr() {
     PipelineIrDocument ir = new PipelineIrDocument();
     ir.setSource(PipelineIrDocument.SOURCE_NATIVE);

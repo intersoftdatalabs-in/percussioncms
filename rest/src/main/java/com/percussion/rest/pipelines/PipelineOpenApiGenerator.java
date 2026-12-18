@@ -65,18 +65,30 @@ public final class PipelineOpenApiGenerator {
   public static Map<String, Object> toSpec(PipelineIrDocument ir) {
     PipelineIrDocument doc = ir != null ? ir : new PipelineIrDocument();
     String appName = appName(doc);
-    String version =
-        doc.getIrVersion() != null && !doc.getIrVersion().isBlank()
-            ? doc.getIrVersion()
-            : PipelineIrDocument.CURRENT_IR_VERSION;
-    String source =
-        doc.getSource() != null && !doc.getSource().isBlank()
-            ? doc.getSource()
-            : PipelineIrDocument.SOURCE_NATIVE;
+    String version = firstNonBlank(doc.getIrVersion(), PipelineIrDocument.CURRENT_IR_VERSION);
+    String source = firstNonBlank(doc.getSource(), PipelineIrDocument.SOURCE_NATIVE);
+    List<PipelineResourceIr> resources = doc.getResources();
 
     Map<String, Object> spec = new LinkedHashMap<>();
     spec.put("openapi", "3.0.3");
+    spec.put("info", info(doc, appName, source, version));
+    spec.put("servers", servers());
+    spec.put("paths", buildPaths(resources, appName));
+    spec.put("components", components(resources, appName));
 
+    Map<String, Object> ext = new LinkedHashMap<>();
+    ext.put("source", source);
+    ext.put("appName", appName);
+    spec.put("x-percussion-pipeline", ext);
+    return spec;
+  }
+
+  private static String firstNonBlank(String value, String fallback) {
+    return value != null && !value.isBlank() ? value : fallback;
+  }
+
+  private static Map<String, Object> info(
+      PipelineIrDocument doc, String appName, String source, String version) {
     Map<String, Object> info = new LinkedHashMap<>();
     info.put("title", appName + " pipeline");
     String desc = doc.getApp() != null ? doc.getApp().getDescription() : null;
@@ -88,58 +100,66 @@ public final class PipelineOpenApiGenerator {
     }
     info.put("description", infoDesc.toString());
     info.put("version", version);
-    spec.put("info", info);
+    return info;
+  }
 
+  private static List<Map<String, Object>> servers() {
     List<Map<String, Object>> servers = new ArrayList<>();
     Map<String, Object> server = new LinkedHashMap<>();
     server.put("url", "/Rhythmyx/services");
     server.put("description", "CMS REST services");
     servers.add(server);
-    spec.put("servers", servers);
+    return servers;
+  }
 
+  private static Map<String, Object> buildPaths(
+      List<PipelineResourceIr> resources, String appName) {
     Map<String, Object> paths = new LinkedHashMap<>();
-    List<PipelineResourceIr> resources = doc.getResources();
-    if (resources != null) {
-      for (PipelineResourceIr resource : resources) {
-        if (resource == null) {
-          continue;
-        }
-        String resName = resource.getName();
-        if (!isSafePathSegment(resName) || !isSafePathSegment(appName)) {
-          continue;
-        }
-        String path = "/pipelines/" + appName + "/resources/" + resName.trim() + "/execute";
-        paths.put(path, executePathItem(appName, resource));
-      }
+    if (resources == null) {
+      return paths;
     }
-    spec.put("paths", paths);
+    for (PipelineResourceIr resource : resources) {
+      if (resource == null) {
+        continue;
+      }
+      String resName = resource.getName();
+      if (!isSafePathSegment(resName) || !isSafePathSegment(appName)) {
+        continue;
+      }
+      String path = "/pipelines/" + appName + "/resources/" + resName.trim() + "/execute";
+      paths.put(path, executePathItem(appName, resource));
+    }
+    return paths;
+  }
 
-    Map<String, Object> components = new LinkedHashMap<>();
+  private static Map<String, Object> components(
+      List<PipelineResourceIr> resources, String appName) {
     Map<String, Object> schemas = new LinkedHashMap<>();
     schemas.put("PipelineExecuteRequest", executeRequestSchema());
     schemas.put("PipelineExecuteResult", executeResultSchema());
+    addRowSchemas(schemas, resources, appName);
+    Map<String, Object> components = new LinkedHashMap<>();
+    components.put("schemas", schemas);
+    return components;
+  }
+
+  private static void addRowSchemas(
+      Map<String, Object> schemas, List<PipelineResourceIr> resources, String appName) {
     // #8405 (PDT-02/03, MAP-02/03): per-resource row components carry the nested document
     // shape derived from mapper document fields (a/b/c and $.a.b.c nest; flat and classic
     // @ fields stay leaf properties) plus the opt-in JSON Schema contract when configured.
-    if (resources != null) {
-      for (PipelineResourceIr resource : resources) {
-        if (resource == null || !isSafePathSegment(resource.getName())) {
-          continue;
-        }
-        Map<String, Object> rowSchema = resourceRowSchema(resource);
-        if (rowSchema != null) {
-          schemas.put(rowComponentName(appName, resource.getName()), rowSchema);
-        }
+    if (resources == null) {
+      return;
+    }
+    for (PipelineResourceIr resource : resources) {
+      if (resource == null || !isSafePathSegment(resource.getName())) {
+        continue;
+      }
+      Map<String, Object> rowSchema = resourceRowSchema(resource);
+      if (rowSchema != null) {
+        schemas.put(rowComponentName(appName, resource.getName()), rowSchema);
       }
     }
-    components.put("schemas", schemas);
-    spec.put("components", components);
-
-    Map<String, Object> ext = new LinkedHashMap<>();
-    ext.put("source", source);
-    ext.put("appName", appName);
-    spec.put("x-percussion-pipeline", ext);
-    return spec;
   }
 
   public static String toJson(Map<String, Object> spec) {
