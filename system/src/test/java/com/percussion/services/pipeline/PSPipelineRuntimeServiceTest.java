@@ -19,15 +19,19 @@ package com.percussion.services.pipeline;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.percussion.design.objectstore.PSAclEntry;
 import com.percussion.services.pipeline.hooks.IPSPipelinePostExecuteHook;
 import com.percussion.services.pipeline.hooks.IPSPipelinePreExecuteHook;
 import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
+import com.percussion.services.pipeline.http.PSPipelineHttpUrl;
 import com.percussion.services.pipeline.model.BackendJoinIr;
 import com.percussion.services.pipeline.model.BackendTableRefIr;
 import com.percussion.services.pipeline.model.BackendTankStageIr;
 import com.percussion.services.pipeline.model.FilterGroupIr;
 import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.MappingEntryIr;
+import com.percussion.services.pipeline.model.PipelineAclEntryIr;
+import com.percussion.services.pipeline.model.PipelineEncryptorIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
@@ -1698,6 +1702,54 @@ class PSPipelineRuntimeServiceTest {
     return m;
   }
 
+  /**
+   * HTTP UPDATE IR on the bundled fixture with wire method POST and caller-chosen updater flags.
+   * The POST method deliberately disagrees with a delete-only updater in the ACL gate test.
+   */
+  private static PipelineIrDocument httpUpdateDocFlags(
+      String appName,
+      String resourceName,
+      boolean allowInsert,
+      boolean allowUpdate,
+      boolean allowDelete) {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName(appName);
+
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName(resourceName);
+    res.setKind(PipelineResourceIr.KIND_UPDATE);
+
+    PipelineStagesIr stages = new PipelineStagesIr();
+
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    tank.setAdapterType(BackendTankStageIr.ADAPTER_HTTP);
+    tank.setUrl(PSPipelineHttpUrl.BUNDLED_FIXTURE_URL);
+    tank.setHttpMethod("POST");
+    stages.setBackendTank(tank);
+
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    MappingEntryIr sku = new MappingEntryIr();
+    sku.setDocumentField("sku");
+    sku.setBackend("sku");
+    mapper.setMappings(List.of(sku));
+    stages.setMapper(mapper);
+
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowInsert(allowInsert);
+    updater.setAllowUpdate(allowUpdate);
+    updater.setAllowDelete(allowDelete);
+    updater.setKeyColumns(new ArrayList<>(List.of("sku")));
+    stages.setUpdater(updater);
+
+    res.setStages(stages);
+    doc.getResources().add(res);
+    return doc;
+  }
+
   @Test
   @DisplayName("execute: pager sort orders rows descending before paging")
   void execute_sortsRowsByPagerSortBeforePaging() throws Exception {
@@ -2011,5 +2063,192 @@ class PSPipelineRuntimeServiceTest {
     // Mutate Upd2: both Q1 and Q2 depend on Upd2, so all dependency buckets must become empty.
     runtime.execute(doc, upd2Res, updReq);
     assertTrue(deps.isEmpty(), "all cacheDependencies buckets must be empty after Upd2 mutation");
+  }
+
+  @Test
+  @DisplayName("security: disabled application fails closed before any adapter runs (APP-06)")
+  void execute_disabledApplicationFailsClosed() {
+    PipelineIrDocument doc = nativeQueryDoc("disabledApp", "Q");
+    doc.getApp().setEnabled(false);
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+
+    PSPipelineIrException ex =
+        assertThrows(
+            PSPipelineIrException.class,
+            () ->
+                runtime.execute(
+                    doc,
+                    doc.findResource("Q"),
+                    PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"))));
+    assertEquals(PSPipelineRuntimeService.ERR_APP_DISABLED, ex.getMessage());
+  }
+
+  @Test
+  @DisplayName("security: ACL enforces per-caller query permission and falls back to Default/Anonymous")
+  void execute_aclQueryPermission() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("aclQueryApp", "Q");
+    List<PipelineAclEntryIr> acl = new ArrayList<>();
+    acl.add(aclEntry("Readers", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_QUERY));
+    acl.add(
+        aclEntry(
+            "alice",
+            PipelineAclEntryIr.TYPE_USER,
+            PSAclEntry.AACE_DATA_CREATE | PSAclEntry.AACE_DATA_UPDATE));
+    acl.add(aclEntry("Default", PipelineAclEntryIr.TYPE_USER, 0));
+    doc.getApp().setAcl(acl);
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineResourceIr res = doc.findResource("Q");
+
+    // Role grants QUERY: bob (no direct user entry) matches the Readers role -> allowed.
+    PipelineExecuteRequest reader = PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    reader.setUserContext(Map.of("name", "bob", "roles", List.of("Readers")));
+    assertEquals(2, runtime.execute(doc, res, reader).getRowCount());
+
+    // Direct user entry wins outright (classic PSAclHandler semantics) even when a role grants
+    // QUERY: alice's explicit user entry lacks QUERY -> denied.
+    PipelineExecuteRequest directUser =
+        PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    directUser.setUserContext(Map.of("name", "alice", "roles", List.of("Readers")));
+    PSPipelineIrException ex =
+        assertThrows(PSPipelineIrException.class, () -> runtime.execute(doc, res, directUser));
+    assertEquals(PSPipelineRuntimeService.ERR_ACL_DENIED, ex.getMessage());
+
+    // Unlisted caller falls back to Default (no access) -> denied.
+    PipelineExecuteRequest carol = PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    carol.setUserContext(Map.of("name", "carol", "roles", List.of()));
+    assertThrows(PSPipelineIrException.class, () -> runtime.execute(doc, res, carol));
+
+    // No trusted identity: unauthenticated caller has no Anonymous entry -> denied.
+    PipelineExecuteRequest anonymous =
+        PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    assertThrows(PSPipelineIrException.class, () -> runtime.execute(doc, res, anonymous));
+  }
+
+  @Test
+  @DisplayName("security: ACL enforces insert/update/delete permissions per operation")
+  void execute_aclUpdateOperationPermissions() throws Exception {
+    PipelineIrDocument doc = nativeUpdateDocFlags("aclUpdApp", "Upd", true, true, true);
+    List<PipelineAclEntryIr> acl = new ArrayList<>();
+    acl.add(aclEntry("Inserters", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_CREATE));
+    acl.add(aclEntry("Updaters", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_UPDATE));
+    acl.add(aclEntry("Deleters", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_DELETE));
+    doc.getApp().setAcl(acl);
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineResourceIr res = doc.findResource("Upd");
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("TYPE", "community");
+    row.put("NAME", "acl1");
+    row.put("LOOKUPVALUE", "7");
+    PipelineExecuteRequest ins = new PipelineExecuteRequest();
+    ins.setOperation(PipelineExecuteRequest.OP_INSERT);
+    ins.setRows(List.of(row));
+    ins.setUserContext(Map.of("name", "u1", "roles", List.of("Inserters")));
+    assertEquals("insert", runtime.execute(doc, res, ins).getOperation());
+
+    PipelineExecuteRequest updWrongRole = new PipelineExecuteRequest();
+    updWrongRole.setOperation(PipelineExecuteRequest.OP_UPDATE);
+    updWrongRole.setKeyColumns(List.of("TYPE", "NAME"));
+    updWrongRole.setRows(List.of(row));
+    updWrongRole.setUserContext(Map.of("name", "u1", "roles", List.of("Inserters")));
+    assertThrows(PSPipelineIrException.class, () -> runtime.execute(doc, res, updWrongRole));
+
+    PipelineExecuteRequest upd = new PipelineExecuteRequest();
+    upd.setOperation(PipelineExecuteRequest.OP_UPDATE);
+    upd.setKeyColumns(List.of("TYPE", "NAME"));
+    upd.setRows(List.of(row));
+    upd.setUserContext(Map.of("name", "u2", "roles", List.of("Updaters")));
+    assertEquals("update", runtime.execute(doc, res, upd).getOperation());
+
+    Map<String, Object> delRow = new LinkedHashMap<>();
+    delRow.put("TYPE", "community");
+    delRow.put("NAME", "acl1");
+    PipelineExecuteRequest del = new PipelineExecuteRequest();
+    del.setOperation(PipelineExecuteRequest.OP_DELETE);
+    del.setKeyColumns(List.of("TYPE", "NAME"));
+    del.setRows(List.of(delRow));
+    del.setUserContext(Map.of("name", "u3", "roles", List.of("Deleters")));
+    assertEquals("delete", runtime.execute(doc, res, del).getOperation());
+
+    del.setUserContext(Map.of("name", "u2", "roles", List.of("Updaters")));
+    assertThrows(PSPipelineIrException.class, () -> runtime.execute(doc, res, del));
+  }
+
+  @Test
+  @DisplayName(
+      "security: ACL gate resolves blank operation from sole updater flag, not HTTP method")
+  void execute_aclBlankOperationUsesSoleUpdaterFlagNotHttpMethod() throws Exception {
+    // HTTP UPDATE whose wire method is POST but whose updater allows delete only. The planner
+    // (SQL + HTTP mutate authority) resolves a blank operation to delete, so the gate must
+    // require the DELETE bit: a CREATE-only caller must not pass and execute a delete
+    // (confused deputy), and a DELETE caller must not be falsely denied because POST != delete.
+    PipelineIrDocument doc = httpUpdateDocFlags("aclHttpDelApp", "Upd", false, false, true);
+    List<PipelineAclEntryIr> acl = new ArrayList<>();
+    acl.add(aclEntry("Inserters", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_CREATE));
+    acl.add(aclEntry("Deleters", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_DELETE));
+    doc.getApp().setAcl(acl);
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineResourceIr res = doc.findResource("Upd");
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("sku", "A-1");
+
+    PipelineExecuteRequest createOnly = new PipelineExecuteRequest();
+    createOnly.setRows(List.of(row));
+    createOnly.setUserContext(Map.of("name", "u1", "roles", List.of("Inserters")));
+    PSPipelineIrException denied =
+        assertThrows(
+            PSPipelineIrException.class, () -> runtime.execute(doc, res, createOnly));
+    assertEquals(PSPipelineRuntimeService.ERR_ACL_DENIED, denied.getMessage());
+
+    PipelineExecuteRequest deleter = new PipelineExecuteRequest();
+    deleter.setRows(List.of(row));
+    deleter.setUserContext(Map.of("name", "u2", "roles", List.of("Deleters")));
+    PipelineExecuteResult result = runtime.execute(doc, res, deleter);
+    assertEquals("http-delete", result.getOperation());
+    assertEquals(1, result.getAffectedRows());
+    assertEquals("POST", result.getMeta().get("httpMethod"));
+  }
+
+  @Test
+  @DisplayName("security: encryptor policy requires TLS and minimum key strength, fail-closed")
+  void execute_encryptorPolicyEnforced() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("encApp", "Q");
+    PipelineEncryptorIr encryptor = new PipelineEncryptorIr();
+    encryptor.setSslRequired(true);
+    encryptor.setKeyStrength(128);
+    doc.getApp().setEncryptor(encryptor);
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineResourceIr res = doc.findResource("Q");
+
+    PipelineExecuteRequest plain =
+        PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    plain.setSecureTransport(false);
+    PSPipelineIrException noTls =
+        assertThrows(PSPipelineIrException.class, () -> runtime.execute(doc, res, plain));
+    assertEquals(
+        PSPipelineRuntimeService.ERR_SECURE_TRANSPORT_REQUIRED, noTls.getMessage());
+
+    PipelineExecuteRequest weak =
+        PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    weak.setSecureTransport(true);
+    weak.setTlsKeyBits(40);
+    PSPipelineIrException weakEx =
+        assertThrows(PSPipelineIrException.class, () -> runtime.execute(doc, res, weak));
+    assertEquals(PSPipelineRuntimeService.ERR_TLS_KEY_STRENGTH, weakEx.getMessage());
+
+    PipelineExecuteRequest strong =
+        PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    strong.setSecureTransport(true);
+    strong.setTlsKeyBits(256);
+    assertEquals(2, runtime.execute(doc, res, strong).getRowCount());
+  }
+
+  private static PipelineAclEntryIr aclEntry(String name, String type, int level) {
+    PipelineAclEntryIr entry = new PipelineAclEntryIr();
+    entry.setName(name);
+    entry.setType(type);
+    entry.setAccessLevel(level);
+    return entry;
   }
 }

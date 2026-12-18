@@ -50,6 +50,7 @@ import com.percussion.rest.pipelines.ApplicationDetail;
 import com.percussion.rest.pipelines.ApplicationSummary;
 import com.percussion.rest.pipelines.ApplicationValidationProblem;
 import com.percussion.rest.pipelines.ApplicationValidationResult;
+import com.percussion.rest.pipelines.PipelineAclEntry;
 import com.percussion.rest.pipelines.PipelineBinaryResource;
 import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
@@ -70,6 +71,8 @@ import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineMapperEntry;
 import com.percussion.rest.pipelines.PipelineMapperGuessRequest;
 import com.percussion.rest.pipelines.PipelinePager;
+import com.percussion.rest.pipelines.PipelineNotifierRecipient;
+import com.percussion.rest.pipelines.PipelineSecuritySettings;
 import com.percussion.rest.pipelines.PipelineResourceFromTableRequest;
 import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
@@ -108,12 +111,19 @@ import com.percussion.services.pipeline.model.PipelineWebhookHooksIr;
 import com.percussion.services.pipeline.model.UpdaterStageIr;
 import com.percussion.services.pipeline.IPSPipelineIrService;
 import com.percussion.services.pipeline.PSPipelineIrException;
+import com.percussion.services.pipeline.PSPipelineRuntimeService;
+import com.percussion.services.pipeline.model.PipelineAclEntryIr;
+import com.percussion.services.pipeline.model.PipelineAppMeta;
+import com.percussion.services.pipeline.model.PipelineEncryptorIr;
+import com.percussion.services.pipeline.model.PipelineNotifierIr;
+import com.percussion.services.pipeline.model.PipelineRecipientIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.util.PSCollection;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.WebApplicationException;
 import java.lang.reflect.Field;
 import java.net.URI;
@@ -5576,7 +5586,8 @@ class PipelinesAdaptorTest {
   void retrieveBinary_returnsFixtureBytes() throws Exception {
     byte[] bytes = "PIPE-BIN-FIXTURE\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
     IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
-    when(runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture"))
+    when(runtime.retrieveBinary(
+            eq("sys_cmpDocuments"), eq("binaryFixture"), any(PipelineExecuteRequest.class)))
         .thenReturn(
             new PipelineBinaryPayload("text/plain", bytes, PSPipelineBinaryPath.BUNDLED_TOKEN));
     PipelinesAdaptor adaptor =
@@ -5600,7 +5611,8 @@ class PipelinesAdaptorTest {
   @Test
   void retrieveBinary_missingFixtureIs404() throws Exception {
     IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
-    when(runtime.retrieveBinary("sys_cmpDocuments", "binaryFixture"))
+    when(runtime.retrieveBinary(
+            eq("sys_cmpDocuments"), eq("binaryFixture"), any(PipelineExecuteRequest.class)))
         .thenThrow(new PSPipelineIrException("Binary fixture not found"));
     PipelinesAdaptor adaptor =
         new PipelinesAdaptor(
@@ -5689,6 +5701,576 @@ class PipelinesAdaptorTest {
           adaptor.putTracing(URI.create("http://localhost/"), "sys_cmpDocuments", off);
       assertFalse(savedOff.isEnabled());
       verify(runtime).clearLastTrace("sys_cmpDocuments");
+    }
+  }
+
+  @Test
+  void retrieveBinary_stoppedClassicAppFailsClosed503AndDeniedMaps403() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelinesAdaptor deniedAdaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException stopped =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  deniedAdaptor.retrieveBinary(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "binaryFixture"));
+      assertEquals(503, stopped.getResponse().getStatus());
+      assertEquals(PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, stopped.getMessage());
+      verify(runtime, never())
+          .retrieveBinary(anyString(), anyString(), any(PipelineExecuteRequest.class));
+    }
+
+    when(runtime.retrieveBinary(
+            eq("sys_cmpDocuments"), eq("binaryFixture"), any(PipelineExecuteRequest.class)))
+        .thenThrow(new PSPipelineIrException(PSPipelineRuntimeService.ERR_ACL_DENIED));
+    PipelinesAdaptor activeAdaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            activeLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException denied =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  activeAdaptor.retrieveBinary(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "binaryFixture"));
+      assertEquals(403, denied.getResponse().getStatus());
+      assertEquals(PSPipelineRuntimeService.ERR_ACL_DENIED, denied.getMessage());
+    }
+  }
+
+  @Test
+  void execute_nonAdminWithoutDesignReadStillFailsClosedOnStoppedApp() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(new PipelineIrDocument()));
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> runtime,
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            new PipelinesAdaptor.ApplicationLifecycleOps() {
+              @Override
+              public boolean isActive(String appName) {
+                return false;
+              }
+
+              @Override
+              public boolean isDefined(String appName) {
+                return true;
+              }
+
+              @Override
+              public void start(String appName) {}
+
+              @Override
+              public boolean stop(String appName) {
+                return false;
+              }
+            },
+            (name, tok) -> detailNamed(name, false),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.execute(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "DatasetQ",
+                      PipelineExecuteRequest.empty()));
+      assertEquals(503, ex.getResponse().getStatus());
+      assertEquals(PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, ex.getMessage());
+      verify(runtime, never()).execute(anyString(), anyString(), any());
+    }
+  }
+
+  @Test
+  void execute_unknownAppWithLiveRequestReachesRuntime404Not503() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    when(runtime.execute(eq("missing"), eq("DatasetQ"), any(PipelineExecuteRequest.class)))
+        .thenThrow(new PSPipelineIrException("Pipeline IR not found: missing"));
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("missing")).thenReturn(Optional.empty());
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> runtime,
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.execute(
+                      URI.create("http://localhost/"),
+                      "missing",
+                      "DatasetQ",
+                      PipelineExecuteRequest.empty()));
+      assertEquals(404, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void execute_nativeOnlyIrAppWithLiveRequestSkipsClassicActiveGate() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("query");
+    when(runtime.execute(eq("nativeOnly"), eq("DatasetQ"), any(PipelineExecuteRequest.class)))
+        .thenReturn(expected);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("nativeOnly");
+    when(ir.load("nativeOnly")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> runtime,
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineExecuteResult out =
+          adaptor.execute(
+              URI.create("http://localhost/"),
+              "nativeOnly",
+              "DatasetQ",
+              PipelineExecuteRequest.empty());
+      assertEquals("query", out.getOperation());
+    }
+  }
+
+  @Test
+  void execute_runtimeLookupFailureFailsClosed503() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> {
+              throw new IllegalStateException("object store unavailable");
+            },
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.execute(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "DatasetQ",
+                      PipelineExecuteRequest.empty()));
+      assertEquals(503, ex.getResponse().getStatus());
+      verify(runtime, never()).execute(anyString(), anyString(), any());
+    }
+  }
+
+  @Test
+  void setApplicationEnabled_syncsNativeIrEnabledFlag() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PSApplication app = mock(PSApplication.class);
+    when(app.isEnabled()).thenReturn(true);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("sys_cmpDocuments");
+    doc.getApp().setEnabled(true);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor.ApplicationPersistOps persistOps =
+        mock(PipelinesAdaptor.ApplicationPersistOps.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> app,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null,
+            persistOps);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      adaptor.setApplicationEnabled(URI.create("http://localhost/"), "sys_cmpDocuments", false);
+      verify(persistOps).saveEnabledFlag(eq("sys_cmpDocuments"), eq(false), any());
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      assertFalse(cap.getValue().getApp().isEnabled());
+    }
+  }
+
+  private static PipelinesAdaptor.ApplicationLifecycleOps activeLifecycle() {
+    return new PipelinesAdaptor.ApplicationLifecycleOps() {
+      @Override
+      public boolean isActive(String appName) {
+        return true;
+      }
+
+      @Override
+      public void start(String appName) {}
+
+      @Override
+      public boolean stop(String appName) {
+        return true;
+      }
+    };
+  }
+
+  @Test
+  void putSecurity_requiresAdmin() {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> false,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putSecurity(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      new PipelineSecuritySettings()));
+      assertEquals(403, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void security_roundTripsNativeIrThroughPutAndGet() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+    PSApplication classic = mock(PSApplication.class);
+    PipelineIrDocument imported = new PipelineIrDocument();
+    imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+    imported.getApp().setName("sys_cmpDocuments");
+    when(ir.importClassicApplication(classic)).thenReturn(imported);
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> runtime,
+            () -> ir,
+            (name, tok) -> classic,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    PipelineSecuritySettings body = new PipelineSecuritySettings();
+    body.setAcl(
+        List.of(
+            new PipelineAclEntry("Admin", "ROLE", 255),
+            new PipelineAclEntry("Default", "USER", 1)));
+    body.setAclMultiMembership(PipelineAppMeta.MERGE_MERGE_MAX);
+    body.setEncryptorRequired(Boolean.TRUE);
+    body.setEncryptorKeyStrength(128);
+    body.setNotifierProviderType(1);
+    body.setNotifierServer("smtp.example.test");
+    body.setNotifierFrom("pipe@example.test");
+    body.setNotifierRecipients(
+        List.of(new PipelineNotifierRecipient("ops@example.test", Boolean.TRUE)));
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineSecuritySettings saved =
+          adaptor.putSecurity(URI.create("http://localhost/"), "sys_cmpDocuments", body);
+      assertEquals(Boolean.TRUE, saved.getEncryptorRequired());
+      assertEquals(Integer.valueOf(128), saved.getEncryptorKeyStrength());
+      assertEquals("smtp.example.test", saved.getNotifierServer());
+      assertEquals(2, saved.getAcl().size());
+      assertEquals("mergeMaximumAccess", saved.getAclMultiMembership());
+
+      ArgumentCaptor<PipelineIrDocument> cap = ArgumentCaptor.forClass(PipelineIrDocument.class);
+      verify(ir).save(cap.capture());
+      PipelineIrDocument savedDoc = cap.getValue();
+      assertEquals(PipelineIrDocument.SOURCE_NATIVE, savedDoc.getSource());
+      PipelineAppMeta meta = savedDoc.getApp();
+      assertEquals(128, meta.getEncryptor().getKeyStrength());
+      assertTrue(meta.getEncryptor().isSslRequired());
+      assertEquals("smtp.example.test", meta.getNotifier().getServer());
+      assertEquals("ops@example.test", meta.getNotifier().getRecipients().get(0).getName());
+      assertEquals(255, meta.getAcl().get(0).getAccessLevel());
+
+      when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(savedDoc));
+      PipelineSecuritySettings loaded =
+          adaptor.getSecurity(URI.create("http://localhost/"), "sys_cmpDocuments");
+      assertEquals(saved.getAcl().get(0).getName(), loaded.getAcl().get(0).getName());
+      assertEquals(saved.getAcl().get(0).getAccessLevel(), loaded.getAcl().get(0).getAccessLevel());
+      assertEquals(saved.getEncryptorRequired(), loaded.getEncryptorRequired());
+      assertEquals(saved.getNotifierFrom(), loaded.getNotifierFrom());
+      assertEquals(
+          saved.getNotifierRecipients().get(0).getName(),
+          loaded.getNotifierRecipients().get(0).getName());
+    }
+  }
+
+  @Test
+  void security_applyRejectsInvalidShapesFailClosed() {
+    PipelineAppMeta meta = new PipelineAppMeta();
+
+    PipelineSecuritySettings noManager = new PipelineSecuritySettings();
+    noManager.setAcl(List.of(new PipelineAclEntry("Default", "USER", 1)));
+    IllegalArgumentException managerEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> PipelinesAdaptor.applySecuritySettings(meta, noManager));
+    assertTrue(managerEx.getMessage().contains("manager"));
+
+    PipelineSecuritySettings dupAcl = new PipelineSecuritySettings();
+    dupAcl.setAcl(
+        List.of(
+            new PipelineAclEntry("Admin", "ROLE", 255),
+            new PipelineAclEntry("admin", "ROLE", 255)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PipelinesAdaptor.applySecuritySettings(meta, dupAcl));
+
+    PipelineSecuritySettings badType = new PipelineSecuritySettings();
+    badType.setAcl(List.of(new PipelineAclEntry("Admin", "OWNER", 255)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PipelinesAdaptor.applySecuritySettings(meta, badType));
+
+    PipelineSecuritySettings badBits = new PipelineSecuritySettings();
+    badBits.setAcl(List.of(new PipelineAclEntry("Admin", "ROLE", 255 | 0x100)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PipelinesAdaptor.applySecuritySettings(meta, badBits));
+
+    PipelineSecuritySettings badMerge = new PipelineSecuritySettings();
+    badMerge.setAclMultiMembership("whatever");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PipelinesAdaptor.applySecuritySettings(meta, badMerge));
+
+    PipelineSecuritySettings badStrength = new PipelineSecuritySettings();
+    badStrength.setEncryptorRequired(Boolean.TRUE);
+    badStrength.setEncryptorKeyStrength(0);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PipelinesAdaptor.applySecuritySettings(meta, badStrength));
+
+    PipelineSecuritySettings badProvider = new PipelineSecuritySettings();
+    badProvider.setNotifierProviderType(9);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PipelinesAdaptor.applySecuritySettings(meta, badProvider));
+
+    PipelineSecuritySettings missingServer = new PipelineSecuritySettings();
+    missingServer.setNotifierRecipients(
+        List.of(new PipelineNotifierRecipient("ops@example.test", Boolean.TRUE)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PipelinesAdaptor.applySecuritySettings(meta, missingServer));
+
+    PipelineSecuritySettings dupRecipients = new PipelineSecuritySettings();
+    dupRecipients.setNotifierServer("smtp.example.test");
+    dupRecipients.setNotifierRecipients(
+        List.of(
+            new PipelineNotifierRecipient("ops@example.test", Boolean.TRUE),
+            new PipelineNotifierRecipient("OPS@example.test", Boolean.FALSE)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PipelinesAdaptor.applySecuritySettings(meta, dupRecipients));
+
+    // Empty settings clear encryptor/notifier and leave ACL empty (unrestricted).
+    PipelineAppMeta cleared = new PipelineAppMeta();
+    cleared.setEncryptor(new PipelineEncryptorIr());
+    cleared.setNotifier(new PipelineNotifierIr());
+    PipelinesAdaptor.applySecuritySettings(cleared, new PipelineSecuritySettings());
+    assertNull(cleared.getEncryptor());
+    assertNull(cleared.getNotifier());
+    assertTrue(cleared.getAcl().isEmpty());
+  }
+
+  @Test
+  void execute_disabledClassicAppFailsClosed503() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", false, "r", false, false);
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.execute(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "DatasetQ",
+                      PipelineExecuteRequest.empty()));
+      assertEquals(503, ex.getResponse().getStatus());
+      assertEquals(PSPipelineRuntimeService.ERR_APP_DISABLED, ex.getMessage());
+      verify(runtime, never()).execute(anyString(), anyString(), any());
+    }
+  }
+
+  @Test
+  void execute_stoppedClassicAppFailsClosed503() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.execute(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "DatasetQ",
+                      PipelineExecuteRequest.empty()));
+      assertEquals(503, ex.getResponse().getStatus());
+      assertEquals(PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, ex.getMessage());
+      verify(runtime, never()).execute(anyString(), anyString(), any());
+    }
+  }
+
+  @Test
+  void execute_mapsRuntimeSecurityFailuresTo503And403() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime);
+
+    when(runtime.execute(anyString(), anyString(), any(PipelineExecuteRequest.class)))
+        .thenThrow(new PSPipelineIrException(PSPipelineRuntimeService.ERR_APP_DISABLED));
+    WebApplicationException disabled =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.execute(
+                    URI.create("http://localhost/"), "app", "res", PipelineExecuteRequest.empty()));
+    assertEquals(503, disabled.getResponse().getStatus());
+
+    for (String message :
+        List.of(
+            PSPipelineRuntimeService.ERR_ACL_DENIED,
+            PSPipelineRuntimeService.ERR_SECURE_TRANSPORT_REQUIRED,
+            PSPipelineRuntimeService.ERR_TLS_KEY_STRENGTH)) {
+      when(runtime.execute(anyString(), anyString(), any(PipelineExecuteRequest.class)))
+          .thenThrow(new PSPipelineIrException(message));
+      WebApplicationException denied =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.execute(
+                      URI.create("http://localhost/"),
+                      "app",
+                      "res",
+                      PipelineExecuteRequest.empty()));
+      assertEquals(403, denied.getResponse().getStatus(), message);
+      assertEquals(message, denied.getMessage());
+    }
+    assertEquals(503, PipelinesAdaptor.executionFailureStatus("Pipeline application is not active"));
+    assertEquals(400, PipelinesAdaptor.executionFailureStatus("Insert requires rows"));
+  }
+
+  @Test
+  void populateTrustedContext_overwritesSpoofedTransportWithLiveRequest() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    when(runtime.execute(anyString(), anyString(), any(PipelineExecuteRequest.class)))
+        .thenReturn(new PipelineExecuteResult());
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> runtime,
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            activeLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    PSRequest psReq = mock(PSRequest.class);
+    PSSecurityToken tok = mock(PSSecurityToken.class);
+    when(psReq.getSecurityToken()).thenReturn(tok);
+    HttpServletRequest servletReq = mock(HttpServletRequest.class);
+    when(psReq.getServletRequest()).thenReturn(servletReq);
+    when(servletReq.isSecure()).thenReturn(true);
+    when(servletReq.getAttribute("jakarta.servlet.request.key_size")).thenReturn(256);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      security.when(PSSecurityFilter::getCurrentRequest).thenReturn(psReq);
+      PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+      req.setSecureTransport(false);
+      req.setTlsKeyBits(40);
+      adaptor.execute(URI.create("http://localhost/"), "app", "res", req);
+
+      ArgumentCaptor<PipelineExecuteRequest> cap =
+          ArgumentCaptor.forClass(PipelineExecuteRequest.class);
+      verify(runtime).execute(eq("app"), eq("res"), cap.capture());
+      assertEquals(Boolean.TRUE, cap.getValue().getSecureTransport());
+      assertEquals(Integer.valueOf(256), cap.getValue().getTlsKeyBits());
     }
   }
 
@@ -6297,6 +6879,11 @@ class PipelinesAdaptorTest {
     return new PipelinesAdaptor.ApplicationLifecycleOps() {
       @Override
       public boolean isActive(String appName) {
+        return false;
+      }
+
+      @Override
+      public boolean isDefined(String appName) {
         return false;
       }
 

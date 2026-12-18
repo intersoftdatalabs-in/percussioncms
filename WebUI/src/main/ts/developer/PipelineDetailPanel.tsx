@@ -17,7 +17,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
-import { isApiError } from "../api/client";
+import { extractRestErrorMessage, isApiError } from "../api/client";
 import {
   jacksonSingularAsList,
   jacksonSingularAsStringList,
@@ -35,6 +35,7 @@ import {
   getPager,
   getPipelineIr,
   getPipelineOpenApi,
+  getSecurity,
   guessPipelineMapper,
   normalizePipelineFilterGroupWire,
   normalizeStylesheetUriInput,
@@ -51,6 +52,7 @@ import {
   putResultPage,
   putHttpBackendTank,
   putSelector,
+  putSecurity,
   putSqlBackendTank,
   putTracing,
   putTransactionMode,
@@ -94,6 +96,7 @@ import type {
   PipelinePagingMeta,
   PipelineRequestTrace,
   PipelineResultPage,
+  PipelineSecuritySettings,
   PipelineSelector,
   PipelineSqlBackendJoin,
   PipelineSqlBackendTable,
@@ -158,6 +161,59 @@ import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 
 const DEFAULT_INVOKE_BODY = '{\n  "params": {}\n}\n';
+
+const ACL_QUERY = 0x1;
+const ACL_CREATE = 0x2;
+const ACL_UPDATE = 0x4;
+const ACL_DELETE = 0x8;
+const ACL_DESIGN_READ = 0x10;
+const ACL_DESIGN_UPDATE = 0x20;
+const ACL_DESIGN_DELETE = 0x40;
+const ACL_MODIFY_ACL = 0x80;
+
+const ACL_MERGE_VALUES = [
+  "useMaximumAccess",
+  "useMinimumAccess",
+  "mergeMaximumAccess",
+  "mergeMinimumAccess",
+];
+
+interface SecurityAclDraft {
+  name: string;
+  type: string;
+  accessLevel: number;
+}
+
+interface SecurityRecipientDraft {
+  name: string;
+  sendEnabled: boolean;
+}
+
+function securityAclDraftsFromSettings(
+  settings: PipelineSecuritySettings | null | undefined,
+): SecurityAclDraft[] {
+  return (settings?.acl || []).map((entry) => ({
+    name: (entry?.name || "").trim(),
+    type: (entry?.type || "USER").toUpperCase(),
+    accessLevel: Number.isFinite(entry?.accessLevel) ? Number(entry?.accessLevel) : 0,
+  }));
+}
+
+function securityRecipientDraftsFromSettings(
+  settings: PipelineSecuritySettings | null | undefined,
+): SecurityRecipientDraft[] {
+  return (settings?.notifierRecipients || []).map((recipient) => ({
+    name: (recipient?.name || "").trim(),
+    sendEnabled: recipient?.sendEnabled !== false,
+  }));
+}
+
+function securityErrMsg(err: unknown, fallback: string): string {
+  if (isApiError(err) && err.status === 403) {
+    return DEV_MSG.PIPE_SECURITY_FORBIDDEN;
+  }
+  return panelErrMsg(err, fallback);
+}
 
 function rootPredicate(group: PipelineFilterGroup): PipelineFilterGroup {
   const first = (group.children || [])[0];
@@ -581,14 +637,34 @@ export function resolveResultPageSaveInputs(
 
 function invokeErrMsg(err: unknown): string {
   if (isApiError(err) && err.status === 403) {
+    const bodyMsg = extractRestErrorMessage(err.body);
+    if (bodyMsg && /permission denied|secure transport|key strength/i.test(bodyMsg)) {
+      return bodyMsg;
+    }
     return DEV_MSG.PIPE_FORBIDDEN;
+  }
+  if (isApiError(err) && err.status === 503) {
+    const bodyMsg = extractRestErrorMessage(err.body);
+    return bodyMsg && /disabled|not active/i.test(bodyMsg)
+      ? bodyMsg
+      : DEV_MSG.PIPE_INVOKE_DISABLED;
   }
   return panelErrMsg(err, DEV_MSG.PIPE_INVOKE_ERROR);
 }
 
 function testInvokeErrMsg(err: unknown): string {
   if (isApiError(err) && err.status === 403) {
+    const bodyMsg = extractRestErrorMessage(err.body);
+    if (bodyMsg && /permission denied|secure transport|key strength/i.test(bodyMsg)) {
+      return bodyMsg;
+    }
     return DEV_MSG.PIPE_FORBIDDEN;
+  }
+  if (isApiError(err) && err.status === 503) {
+    const bodyMsg = extractRestErrorMessage(err.body);
+    return bodyMsg && /disabled|not active/i.test(bodyMsg)
+      ? bodyMsg
+      : DEV_MSG.PIPE_INVOKE_DISABLED;
   }
   return panelErrMsg(err, DEV_MSG.PIPE_INVOKE_TEST_ERROR);
 }
@@ -1500,6 +1576,18 @@ export function PipelineDetailPanel({
   const [tracingNotice, setTracingNotice] = useState<string | null>(null);
   const [lastTrace, setLastTrace] = useState<PipelineRequestTrace | null>(null);
   const [lastTraceError, setLastTraceError] = useState<string | null>(null);
+  const [securityLoading, setSecurityLoading] = useState(false);
+  const [securityError, setSecurityError] = useState<string | null>(null);
+  const [securityAcl, setSecurityAcl] = useState<SecurityAclDraft[]>([]);
+  const [securityMerge, setSecurityMerge] = useState("");
+  const [securityEncryptorRequired, setSecurityEncryptorRequired] = useState(false);
+  const [securityEncryptorKeyStrength, setSecurityEncryptorKeyStrength] = useState("40");
+  const [securityNotifierServer, setSecurityNotifierServer] = useState("");
+  const [securityNotifierFrom, setSecurityNotifierFrom] = useState("");
+  const [securityRecipients, setSecurityRecipients] = useState<SecurityRecipientDraft[]>([]);
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securitySaveError, setSecuritySaveError] = useState<string | null>(null);
+  const [securityNotice, setSecurityNotice] = useState<string | null>(null);
   const [openApiFormat, setOpenApiFormat] = useState<PipelineOpenApiFormat>("yaml");
   const [openApiText, setOpenApiText] = useState<string | null>(null);
   const [openApiError, setOpenApiError] = useState<string | null>(null);
@@ -1527,6 +1615,7 @@ export function PipelineDetailPanel({
   const binaryInflight = useRef(false);
   const resultPageInflight = useRef(false);
   const tracingInflight = useRef(false);
+  const securityInflight = useRef(false);
   const mountedRef = useRef(true);
 
   // Live design-time catalog metadata (#8352, CAT-01..CAT-03): Database Explorer
@@ -1688,6 +1777,18 @@ export function PipelineDetailPanel({
     setTracingNotice(null);
     setLastTrace(null);
     setLastTraceError(null);
+    setSecurityLoading(false);
+    setSecurityError(null);
+    setSecurityAcl([]);
+    setSecurityMerge("");
+    setSecurityEncryptorRequired(false);
+    setSecurityEncryptorKeyStrength("40");
+    setSecurityNotifierServer("");
+    setSecurityNotifierFrom("");
+    setSecurityRecipients([]);
+    setSecurityBusy(false);
+    setSecuritySaveError(null);
+    setSecurityNotice(null);
     setOpenApiFormat("yaml");
     setOpenApiText(null);
     setOpenApiError(null);
@@ -1707,6 +1808,7 @@ export function PipelineDetailPanel({
     binaryInflight.current = false;
     resultPageInflight.current = false;
     tracingInflight.current = false;
+    securityInflight.current = false;
     pagerInflight.current = false;
     cacheInflight.current = false;
     resCrudInflight.current = false;
@@ -1768,11 +1870,27 @@ export function PipelineDetailPanel({
         }
       });
 
+    if (isAdmin) {
+      setSecurityLoading(true);
+      setSecurityError(null);
+      getSecurity(idOrName)
+        .then((settings) => {
+          if (cancelled) return;
+          applySecuritySettingsToState(settings);
+          setSecurityLoading(false);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setSecurityError(securityErrMsg(err, DEV_MSG.PIPE_SECURITY_ERROR));
+          setSecurityLoading(false);
+        });
+    }
+
     return () => {
       cancelled = true;
       mountedRef.current = false;
     };
-  }, [idOrName]);
+  }, [isAdmin, idOrName]);
 
   // Derive the datasource id input from the currently selected resource so the
   // input never shows a binding that belongs to a different resource. A
@@ -3843,6 +3961,136 @@ export function PipelineDetailPanel({
     } finally {
       tracingInflight.current = false;
       if (mountedRef.current) setTracingBusy(false);
+    }
+  }
+
+  function applySecuritySettingsToState(
+    settings: PipelineSecuritySettings | null | undefined,
+  ): void {
+    setSecurityAcl(securityAclDraftsFromSettings(settings));
+    const merge = (settings?.aclMultiMembership || "").trim();
+    setSecurityMerge(ACL_MERGE_VALUES.includes(merge) ? merge : "");
+    setSecurityEncryptorRequired(settings?.encryptorRequired === true);
+    setSecurityEncryptorKeyStrength(
+      settings?.encryptorKeyStrength != null ? String(settings.encryptorKeyStrength) : "40",
+    );
+    setSecurityNotifierServer((settings?.notifierServer || "").trim());
+    setSecurityNotifierFrom((settings?.notifierFrom || "").trim());
+    setSecurityRecipients(securityRecipientDraftsFromSettings(settings));
+  }
+
+  function updateSecurityAcl(index: number, patch: Partial<SecurityAclDraft>): void {
+    setSecurityAcl((rows) =>
+      rows.map((row, i) => (i === index ? { ...row, ...patch } : row)),
+    );
+  }
+
+  function toggleSecurityAclBit(index: number, bit: number): void {
+    setSecurityAcl((rows) =>
+      rows.map((row, i) =>
+        i === index ? { ...row, accessLevel: (row.accessLevel ^ bit) & 0xff } : row,
+      ),
+    );
+  }
+
+  function addSecurityAcl(): void {
+    setSecurityAcl((rows) => [...rows, { name: "", type: "ROLE", accessLevel: ACL_QUERY }]);
+  }
+
+  function removeSecurityAcl(index: number): void {
+    setSecurityAcl((rows) => rows.filter((_, i) => i !== index));
+  }
+
+  function updateSecurityRecipient(
+    index: number,
+    patch: Partial<SecurityRecipientDraft>,
+  ): void {
+    setSecurityRecipients((rows) =>
+      rows.map((row, i) => (i === index ? { ...row, ...patch } : row)),
+    );
+  }
+
+  function addSecurityRecipient(): void {
+    setSecurityRecipients((rows) => [...rows, { name: "", sendEnabled: true }]);
+  }
+
+  function removeSecurityRecipient(index: number): void {
+    setSecurityRecipients((rows) => rows.filter((_, i) => i !== index));
+  }
+
+  async function onSaveSecurity(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    if (!detail || securityInflight.current) return false;
+    const acl = securityAcl.map((entry) => ({
+      name: entry.name.trim(),
+      type: entry.type,
+      accessLevel: entry.accessLevel & 0xff,
+    }));
+    if (acl.some((entry) => !entry.name)) {
+      setSecuritySaveError(DEV_MSG.PIPE_SECURITY_NAME_REQUIRED);
+      setSecurityNotice(null);
+      return false;
+    }
+    const recipients = securityRecipients.map((recipient) => ({
+      name: recipient.name.trim(),
+      sendEnabled: recipient.sendEnabled === true,
+    }));
+    if (recipients.some((recipient) => !recipient.name)) {
+      setSecuritySaveError(DEV_MSG.PIPE_SECURITY_RECIPIENT_REQUIRED);
+      setSecurityNotice(null);
+      return false;
+    }
+    const server = securityNotifierServer.trim();
+    const from = securityNotifierFrom.trim();
+    if ((from || recipients.length > 0) && !server) {
+      setSecuritySaveError(DEV_MSG.PIPE_SECURITY_SERVER_REQUIRED);
+      setSecurityNotice(null);
+      return false;
+    }
+    let keyBits: number | null = null;
+    if (securityEncryptorRequired) {
+      const parsed = Number(securityEncryptorKeyStrength.trim());
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 4096) {
+        setSecuritySaveError(DEV_MSG.PIPE_SECURITY_KEY_INVALID);
+        setSecurityNotice(null);
+        return false;
+      }
+      keyBits = parsed;
+    }
+    const body: PipelineSecuritySettings = {
+      acl,
+      aclMultiMembership: securityMerge || null,
+      encryptorRequired: securityEncryptorRequired ? true : null,
+      encryptorKeyStrength: securityEncryptorRequired ? keyBits : null,
+      notifierProviderType: 1,
+      notifierServer: server || null,
+      notifierFrom: from || null,
+      notifierRecipients: recipients,
+    };
+    securityInflight.current = true;
+    setSecurityBusy(true);
+    setSecuritySaveError(null);
+    setSecurityNotice(null);
+    try {
+      const saved = await putSecurity(idOrName, body);
+      if (!mountedRef.current) return false;
+      applySecuritySettingsToState(saved);
+      setSecurityNotice(DEV_MSG.PIPE_SECURITY_SAVED);
+      if (!options?.skipIrRefresh) {
+        try {
+          const nextIr = await getPipelineIr(idOrName);
+          if (mountedRef.current) setIr(nextIr);
+        } catch {
+          // persist succeeded; IR refresh is best-effort
+        }
+      }
+      return true;
+    } catch (err: unknown) {
+      if (!mountedRef.current) return false;
+      setSecuritySaveError(securityErrMsg(err, DEV_MSG.PIPE_SECURITY_SAVE_ERROR));
+      return false;
+    } finally {
+      securityInflight.current = false;
+      if (mountedRef.current) setSecurityBusy(false);
     }
   }
 
@@ -6645,6 +6893,368 @@ export function PipelineDetailPanel({
           ) : null}
 
           {isAdmin ? (
+            <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-security">
+              <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_SECURITY}</h3>
+              <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+                {DEV_MSG.PIPE_SECURITY_HINT}
+              </p>
+              {securityLoading ? (
+                <p
+                  style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+                  data-testid="developer-pipe-security-loading"
+                >
+                  {DEV_MSG.PIPE_SECURITY_LOADING}
+                </p>
+              ) : null}
+              {securityError ? (
+                <div
+                  role="alert"
+                  data-testid="developer-pipe-security-error"
+                  style={errorAlert}
+                >
+                  {securityError}
+                </div>
+              ) : null}
+              {!securityLoading && !securityError ? (
+                <>
+                  <h4 style={{ fontSize: "0.95rem", margin: "12px 0 4px" }}>
+                    {DEV_MSG.PIPE_SECURITY_ACL}
+                  </h4>
+                  <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                    {DEV_MSG.PIPE_SECURITY_ACL_HINT}
+                  </p>
+                  <div style={{ marginBottom: "8px" }}>
+                    <label htmlFor="developer-pipe-security-acl-merge" style={fieldLabel}>
+                      {DEV_MSG.PIPE_SECURITY_ACL_MERGE}
+                    </label>
+                    <select
+                      id="developer-pipe-security-acl-merge"
+                      data-testid="developer-pipe-security-acl-merge"
+                      value={securityMerge}
+                      disabled={fieldsLocked || securityBusy}
+                      onChange={(e) => setSecurityMerge(e.target.value)}
+                      style={{ ...textInput, maxWidth: "220px" }}
+                    >
+                      <option value="">—</option>
+                      <option value="useMaximumAccess">
+                        {DEV_MSG.PIPE_SECURITY_ACL_MERGE_MAX}
+                      </option>
+                      <option value="useMinimumAccess">
+                        {DEV_MSG.PIPE_SECURITY_ACL_MERGE_MIN}
+                      </option>
+                      <option value="mergeMaximumAccess">
+                        {DEV_MSG.PIPE_SECURITY_ACL_MERGE_MERGED_MAX}
+                      </option>
+                      <option value="mergeMinimumAccess">
+                        {DEV_MSG.PIPE_SECURITY_ACL_MERGE_MERGED_MIN}
+                      </option>
+                    </select>
+                  </div>
+                  {securityAcl.length === 0 ? (
+                    <p
+                      style={{ color: catalogColors.empty, fontSize: "0.85rem" }}
+                      data-testid="developer-pipe-security-acl-empty"
+                    >
+                      {DEV_MSG.PIPE_SECURITY_ACL_EMPTY}
+                    </p>
+                  ) : null}
+                  {securityAcl.map((entry, i) => (
+                    <div
+                      key={`sec-acl-${i}`}
+                      data-testid={`developer-pipe-security-acl-row-${i}`}
+                      style={{
+                        padding: "8px",
+                        border: `1px solid ${catalogColors.softBorder}`,
+                        borderRadius: "4px",
+                        marginBottom: "8px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: "8px",
+                          alignItems: "center",
+                          marginBottom: "6px",
+                        }}
+                      >
+                        <select
+                          data-testid={`developer-pipe-security-acl-type-${i}`}
+                          aria-label={DEV_MSG.PIPE_SECURITY_ACL_TYPE}
+                          value={entry.type}
+                          disabled={fieldsLocked || securityBusy}
+                          onChange={(e) => updateSecurityAcl(i, { type: e.target.value })}
+                          style={{ ...textInput, maxWidth: "110px" }}
+                        >
+                          <option value="USER">{DEV_MSG.PIPE_SECURITY_ACL_USER}</option>
+                          <option value="GROUP">{DEV_MSG.PIPE_SECURITY_ACL_GROUP}</option>
+                          <option value="ROLE">{DEV_MSG.PIPE_SECURITY_ACL_ROLE}</option>
+                        </select>
+                        <input
+                          type="text"
+                          data-testid={`developer-pipe-security-acl-name-${i}`}
+                          aria-label={DEV_MSG.PIPE_SECURITY_ACL_NAME}
+                          value={entry.name}
+                          disabled={fieldsLocked || securityBusy}
+                          onChange={(e) => updateSecurityAcl(i, { name: e.target.value })}
+                          style={{ ...textInput, maxWidth: "200px" }}
+                        />
+                        <button
+                          type="button"
+                          data-testid={`developer-pipe-security-acl-remove-${i}`}
+                          aria-label={DEV_MSG.PIPE_SECURITY_ACL_REMOVE}
+                          disabled={fieldsLocked || securityBusy}
+                          onClick={() => removeSecurityAcl(i)}
+                          style={fieldsLocked || securityBusy ? disabledSecondary : secondaryButton}
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: "10px",
+                          fontSize: "0.85rem",
+                        }}
+                      >
+                        {[
+                          { key: "query", bit: ACL_QUERY, label: DEV_MSG.PIPE_SECURITY_ACL_PERM_QUERY },
+                          { key: "create", bit: ACL_CREATE, label: DEV_MSG.PIPE_SECURITY_ACL_PERM_CREATE },
+                          { key: "update", bit: ACL_UPDATE, label: DEV_MSG.PIPE_SECURITY_ACL_PERM_UPDATE },
+                          { key: "delete", bit: ACL_DELETE, label: DEV_MSG.PIPE_SECURITY_ACL_PERM_DELETE },
+                          {
+                            key: "design-read",
+                            bit: ACL_DESIGN_READ,
+                            label: DEV_MSG.PIPE_SECURITY_ACL_PERM_DESIGN_READ,
+                          },
+                          {
+                            key: "design-update",
+                            bit: ACL_DESIGN_UPDATE,
+                            label: DEV_MSG.PIPE_SECURITY_ACL_PERM_DESIGN_UPDATE,
+                          },
+                          {
+                            key: "design-delete",
+                            bit: ACL_DESIGN_DELETE,
+                            label: DEV_MSG.PIPE_SECURITY_ACL_PERM_DESIGN_DELETE,
+                          },
+                          {
+                            key: "modify-acl",
+                            bit: ACL_MODIFY_ACL,
+                            label: DEV_MSG.PIPE_SECURITY_ACL_PERM_MODIFY_ACL,
+                          },
+                        ].map((perm) => (
+                          <label
+                            key={perm.key}
+                            style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+                          >
+                            <input
+                              type="checkbox"
+                              data-testid={`developer-pipe-security-acl-${perm.key}-${i}`}
+                              checked={(entry.accessLevel & perm.bit) !== 0}
+                              disabled={fieldsLocked || securityBusy}
+                              onChange={() => toggleSecurityAclBit(i, perm.bit)}
+                            />
+                            {perm.label}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    data-testid="developer-pipe-security-acl-add"
+                    aria-label={DEV_MSG.PIPE_SECURITY_ACL_ADD}
+                    disabled={fieldsLocked || securityBusy}
+                    onClick={() => addSecurityAcl()}
+                    style={fieldsLocked || securityBusy ? disabledSecondary : secondaryButton}
+                  >
+                    {DEV_MSG.PIPE_SECURITY_ACL_ADD}
+                  </button>
+
+                  <h4 style={{ fontSize: "0.95rem", margin: "12px 0 4px" }}>
+                    {DEV_MSG.PIPE_SECURITY_ENCRYPTOR}
+                  </h4>
+                  <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                    {DEV_MSG.PIPE_SECURITY_ENCRYPTOR_HINT}
+                  </p>
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      marginBottom: "8px",
+                      fontSize: "0.9rem",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      data-testid="developer-pipe-security-encryptor-required"
+                      checked={securityEncryptorRequired}
+                      disabled={fieldsLocked || securityBusy}
+                      onChange={(e) => setSecurityEncryptorRequired(e.target.checked)}
+                    />
+                    {DEV_MSG.PIPE_SECURITY_ENCRYPTOR_REQUIRED}
+                  </label>
+                  <div style={{ marginBottom: "8px" }}>
+                    <label
+                      htmlFor="developer-pipe-security-encryptor-key-strength"
+                      style={fieldLabel}
+                    >
+                      {DEV_MSG.PIPE_SECURITY_ENCRYPTOR_KEY}
+                    </label>
+                    <input
+                      id="developer-pipe-security-encryptor-key-strength"
+                      type="number"
+                      min={1}
+                      max={4096}
+                      data-testid="developer-pipe-security-encryptor-key-strength"
+                      value={securityEncryptorKeyStrength}
+                      disabled={fieldsLocked || securityBusy || !securityEncryptorRequired}
+                      onChange={(e) => setSecurityEncryptorKeyStrength(e.target.value)}
+                      style={{ ...textInput, maxWidth: "140px" }}
+                    />
+                  </div>
+
+                  <h4 style={{ fontSize: "0.95rem", margin: "12px 0 4px" }}>
+                    {DEV_MSG.PIPE_SECURITY_NOTIFIER}
+                  </h4>
+                  <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                    {DEV_MSG.PIPE_SECURITY_NOTIFIER_HINT}
+                  </p>
+                  <div style={{ marginBottom: "8px" }}>
+                    <label htmlFor="developer-pipe-security-notifier-server" style={fieldLabel}>
+                      {DEV_MSG.PIPE_SECURITY_NOTIFIER_SERVER}
+                    </label>
+                    <input
+                      id="developer-pipe-security-notifier-server"
+                      type="text"
+                      data-testid="developer-pipe-security-notifier-server"
+                      value={securityNotifierServer}
+                      disabled={fieldsLocked || securityBusy}
+                      onChange={(e) => setSecurityNotifierServer(e.target.value)}
+                      style={{ ...textInput, maxWidth: "260px" }}
+                    />
+                  </div>
+                  <div style={{ marginBottom: "8px" }}>
+                    <label htmlFor="developer-pipe-security-notifier-from" style={fieldLabel}>
+                      {DEV_MSG.PIPE_SECURITY_NOTIFIER_FROM}
+                    </label>
+                    <input
+                      id="developer-pipe-security-notifier-from"
+                      type="text"
+                      data-testid="developer-pipe-security-notifier-from"
+                      value={securityNotifierFrom}
+                      disabled={fieldsLocked || securityBusy}
+                      onChange={(e) => setSecurityNotifierFrom(e.target.value)}
+                      style={{ ...textInput, maxWidth: "260px" }}
+                    />
+                  </div>
+                  <div style={{ fontWeight: 600, fontSize: "0.9rem", margin: "8px 0 4px" }}>
+                    {DEV_MSG.PIPE_SECURITY_NOTIFIER_RECIPIENTS}
+                  </div>
+                  {securityRecipients.map((recipient, i) => (
+                    <div
+                      key={`sec-rec-${i}`}
+                      data-testid={`developer-pipe-security-recipient-row-${i}`}
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                        alignItems: "center",
+                        marginBottom: "6px",
+                      }}
+                    >
+                      <input
+                        type="text"
+                        data-testid={`developer-pipe-security-recipient-name-${i}`}
+                        placeholder={DEV_MSG.PIPE_SECURITY_NOTIFIER_RECIPIENT}
+                        aria-label={DEV_MSG.PIPE_SECURITY_NOTIFIER_RECIPIENT}
+                        value={recipient.name}
+                        disabled={fieldsLocked || securityBusy}
+                        onChange={(e) =>
+                          updateSecurityRecipient(i, { name: e.target.value })
+                        }
+                        style={{ ...textInput, maxWidth: "220px" }}
+                      />
+                      <label
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          fontSize: "0.85rem",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          data-testid={`developer-pipe-security-recipient-enabled-${i}`}
+                          checked={recipient.sendEnabled}
+                          disabled={fieldsLocked || securityBusy}
+                          onChange={(e) =>
+                            updateSecurityRecipient(i, { sendEnabled: e.target.checked })
+                          }
+                        />
+                        {DEV_MSG.PIPE_SECURITY_NOTIFIER_ENABLED}
+                      </label>
+                      <button
+                        type="button"
+                        data-testid={`developer-pipe-security-recipient-remove-${i}`}
+                        aria-label={DEV_MSG.PIPE_SECURITY_NOTIFIER_REMOVE}
+                        disabled={fieldsLocked || securityBusy}
+                        onClick={() => removeSecurityRecipient(i)}
+                        style={fieldsLocked || securityBusy ? disabledSecondary : secondaryButton}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    data-testid="developer-pipe-security-recipient-add"
+                    aria-label={DEV_MSG.PIPE_SECURITY_NOTIFIER_ADD}
+                    disabled={fieldsLocked || securityBusy}
+                    onClick={() => addSecurityRecipient()}
+                    style={fieldsLocked || securityBusy ? disabledSecondary : secondaryButton}
+                  >
+                    {DEV_MSG.PIPE_SECURITY_NOTIFIER_ADD}
+                  </button>
+
+                  <div style={{ marginTop: "12px" }}>
+                    <button
+                      type="button"
+                      data-testid="developer-pipe-security-save"
+                      aria-label={DEV_MSG.PIPE_SECURITY_SAVE}
+                      disabled={fieldsLocked || securityBusy}
+                      onClick={() => void onSaveSecurity()}
+                      style={securityBusy ? disabledPrimary : primaryButton}
+                    >
+                      {securityBusy ? DEV_MSG.PIPE_SECURITY_SAVING : DEV_MSG.PIPE_SECURITY_SAVE}
+                    </button>
+                  </div>
+                  {securityNotice ? (
+                    <div
+                      role="status"
+                      data-testid="developer-pipe-security-notice"
+                      style={{ ...successNotice, marginTop: "8px" }}
+                    >
+                      {securityNotice}
+                    </div>
+                  ) : null}
+                  {securitySaveError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-pipe-security-save-error"
+                      style={{ ...errorAlert, marginTop: "8px" }}
+                    >
+                      {securitySaveError}
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </section>
+          ) : null}
+
+          {isAdmin ? (
             <section style={{ marginBottom: "16px" }} data-testid="developer-pipe-invoke">
               <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_INVOKE}</h3>
               <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
@@ -6900,7 +7510,9 @@ export function PipelineDetailPanel({
                           key={`${p.code || "p"}-${i}`}
                           data-testid={`developer-pipe-problem-row-${i}`}
                           data-native-ir={
-                            p.code && p.code.startsWith("NATIVE_IR_") ? "true" : undefined
+                            p.code != null && String(p.code).startsWith("NATIVE_IR_")
+                              ? "true"
+                              : undefined
                           }
                           style={tableRow}
                         >

@@ -69,7 +69,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 @Tag(
     name = "Pipelines",
     description =
-        "Data pipeline / XML application design catalog, Admin start/stop, Admin enable/disable, Admin delete, validation, Pipeline IR, OpenAPI from resources, HTTP backend tank persist, JDBC datasource backend persist/test, nested filter groups, mapper mappings persist, updater write-policy persist, transaction scope persist, binary resource persist/retrieve, HTML result-page persist, request tracing, and IR execute")
+        "Data pipeline / XML application design catalog, Admin start/stop, Admin enable/disable, Admin delete, validation, Pipeline IR, OpenAPI from resources, HTTP backend tank persist, JDBC datasource backend persist/test, nested filter groups, mapper mappings persist, updater write-policy persist, transaction scope persist, binary resource persist/retrieve, HTML result-page persist, request tracing, application security (ACL, encryptor, notifier), and IR execute")
 public class PipelinesResource {
 
   private final IPipelinesAdaptor adaptor;
@@ -499,15 +499,24 @@ public class PipelinesResource {
       description =
           "Runs a native pipeline IR resource via IPSPipelineRuntimeService (SQL adapter +"
               + " parameterized plans). Body is PipelineExecuteRequest ({params}, {rows}). Does not"
-              + " call classic PSQueryHandler/PSUpdateHandler. Designer UI is out of scope.",
+              + " call classic PSQueryHandler/PSUpdateHandler. Application security gates fail"
+              + " closed: disabled/stopped applications are 503; callers not granted the required"
+              + " per-operation ACL permission or requests that violate the encryptor policy are"
+              + " 403. Designer UI is out of scope.",
       responses = {
         @ApiResponse(
             responseCode = "200",
             description = "OK",
             content = @Content(schema = @Schema(implementation = PipelineExecuteResult.class))),
         @ApiResponse(responseCode = "400", description = "Invalid input or unsupported resource"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "ACL permission denied or non-compliant transport (encryptor policy)"),
         @ApiResponse(responseCode = "404", description = "Application or resource not found"),
-        @ApiResponse(responseCode = "500", description = "Error")
+        @ApiResponse(responseCode = "500", description = "Error"),
+        @ApiResponse(
+            responseCode = "503",
+            description = "Application is disabled or not active (fail-closed activation gate)")
       })
   public PipelineExecuteResult execute(
       @PathParam("app") String app,
@@ -1370,6 +1379,83 @@ public class PipelinesResource {
         throw new WebApplicationException("Last request trace not found", 404);
       }
       return trace;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Admin: application security settings (ACL, data encryptor policy, notifier config) on native
+   * pipeline IR (APP-09 / §5.11, parent #1690). Classic XML Applications are not mutated.
+   */
+  @PUT
+  @Path("/{idOrName}/security")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Persist application security settings on a native pipeline",
+      description =
+          "Admin only. Persists ACL entries, data encryptor policy, and notifier configuration on"
+              + " native pipeline IR. ACL entries carry classic access bitmasks (data query/"
+              + "create/update/delete + design read/update/delete/modify ACL); at least one entry"
+              + " must hold full design manager access when the ACL is non-empty. Encryptor"
+              + " required=true enforces secure transport (403) on execute. Classic XML"
+              + " Applications are not rewritten.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Saved",
+            content = @Content(schema = @Schema(implementation = PipelineSecuritySettings.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid name or security settings"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineSecuritySettings putSecurity(
+      @PathParam("idOrName") String idOrName, PipelineSecuritySettings body) {
+    try {
+      PipelineSecuritySettings settings = body != null ? body : new PipelineSecuritySettings();
+      return requireAdaptor().putSecurity(uriInfo.getBaseUri(), idOrName, settings);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /** Admin: current application security settings (ACL, encryptor, notifier). */
+  @GET
+  @Path("/{idOrName}/security")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get application security settings for a pipeline application",
+      description =
+          "Admin only. Returns ACL entries, data encryptor policy, and notifier configuration from"
+              + " native IR (classic XML import fallback when no native IR exists).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = PipelineSecuritySettings.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineSecuritySettings getSecurity(@PathParam("idOrName") String idOrName) {
+    try {
+      PipelineSecuritySettings settings =
+          requireAdaptor().getSecurity(uriInfo.getBaseUri(), idOrName);
+      if (settings == null) {
+        throw new WebApplicationException("Application not found", 404);
+      }
+      return settings;
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {

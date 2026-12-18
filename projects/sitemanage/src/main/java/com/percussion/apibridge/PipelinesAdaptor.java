@@ -22,6 +22,7 @@ import com.percussion.design.objectstore.PSContentEditor;
 import com.percussion.design.objectstore.PSDataSelector;
 import com.percussion.design.objectstore.PSDataSet;
 import com.percussion.design.objectstore.PSPipe;
+import com.percussion.design.objectstore.PSAclEntry;
 import com.percussion.design.objectstore.PSLockedException;
 import com.percussion.design.objectstore.PSQueryPipe;
 import com.percussion.design.objectstore.PSRequestor;
@@ -47,6 +48,7 @@ import com.percussion.rest.pipelines.ApplicationSummary;
 import com.percussion.rest.pipelines.ApplicationValidationProblem;
 import com.percussion.rest.pipelines.ApplicationValidationResult;
 import com.percussion.rest.pipelines.IPipelinesAdaptor;
+import com.percussion.rest.pipelines.PipelineAclEntry;
 import com.percussion.rest.pipelines.PipelineBinaryResource;
 import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
@@ -70,6 +72,8 @@ import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelineOpenApiGenerator;
 import com.percussion.rest.pipelines.PipelinePager;
 import com.percussion.rest.pipelines.PipelinePagerSort;
+import com.percussion.rest.pipelines.PipelineNotifierRecipient;
+import com.percussion.rest.pipelines.PipelineSecuritySettings;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
@@ -96,6 +100,7 @@ import com.percussion.services.pipeline.PSPipelineFilterGroup;
 import com.percussion.services.pipeline.PSPipelineIrException;
 import com.percussion.services.pipeline.PSPipelineMappingEvaluator;
 import com.percussion.services.pipeline.PSPipelineIrServiceLocator;
+import com.percussion.services.pipeline.PSPipelineRuntimeService;
 import com.percussion.services.pipeline.PSPipelineRuntimeServiceLocator;
 import com.percussion.services.pipeline.binary.PSPipelineBinaryPath;
 import com.percussion.services.pipeline.xsl.PSPipelineResultPagePath;
@@ -111,8 +116,11 @@ import com.percussion.services.pipeline.model.MapperStageIr;
 import com.percussion.services.pipeline.model.MappingEntryIr;
 import com.percussion.services.pipeline.model.PagerSortIr;
 import com.percussion.services.pipeline.model.PagerStageIr;
+import com.percussion.services.pipeline.model.PipelineAclEntryIr;
+import com.percussion.services.pipeline.model.PipelineAppMeta;
 import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PipelineBinaryResourceIr;
+import com.percussion.services.pipeline.model.PipelineEncryptorIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.hooks.PSPipelineHooksValidator;
@@ -120,6 +128,8 @@ import com.percussion.services.pipeline.model.PipelineHookIr;
 import com.percussion.services.pipeline.model.PipelineHookParamIr;
 import com.percussion.services.pipeline.model.PipelineHooksIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
+import com.percussion.services.pipeline.model.PipelineNotifierIr;
+import com.percussion.services.pipeline.model.PipelineRecipientIr;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
@@ -135,6 +145,7 @@ import com.percussion.services.pipeline.model.WhereClauseIr;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.util.PSCollection;
+import com.percussion.utils.server.IPSCgiVariables;
 import com.percussion.utils.jdbc.IPSConnectionInfo;
 import com.percussion.utils.jdbc.PSConnectionDetail;
 import com.percussion.utils.jdbc.PSConnectionHelper;
@@ -1025,16 +1036,119 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     String safeResource = resourceName.trim();
     PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     populateTrustedContext(req);
+    enforceActiveGate(safeApp);
     try {
       return runtimeSupplier.get().execute(safeApp, safeResource, req);
     } catch (PSPipelineIrException e) {
-      String msg = e.getMessage() != null ? e.getMessage() : "Pipeline execute failed";
-      // Generic 404 bodies: do not echo raw path params (name probing).
-      if (isNotFoundMessage(msg)) {
-        throw new WebApplicationException("Pipeline application or resource not found", 404);
+      throw toExecuteFailure(e, "Pipeline execute failed");
+    }
+  }
+
+  /**
+   * Map a runtime/security failure to the contract HTTP status: 404 not found, 503 fail-closed
+   * activation gate, 403 fail-closed ACL/transport gate, otherwise 400 planner/validation.
+   */
+  private WebApplicationException toExecuteFailure(PSPipelineIrException e, String fallback) {
+    String msg = e.getMessage() != null ? e.getMessage() : fallback;
+    // Generic 404 bodies: do not echo raw path params (name probing).
+    if (isNotFoundMessage(msg)) {
+      return new WebApplicationException("Pipeline application or resource not found", 404);
+    }
+    int status = executionFailureStatus(msg);
+    if (status != 400) {
+      return new WebApplicationException(msg, status);
+    }
+    // Planner/validation failures are client errors; keep message (no path echo).
+    return new WebApplicationException(msg, 400);
+  }
+
+  /** Stable status mapping for the fail-closed activation/security gate messages. */
+  static int executionFailureStatus(String message) {
+    if (message == null) {
+      return 400;
+    }
+    String m = message.toLowerCase(Locale.ROOT);
+    if (m.contains("application is disabled")
+        || m.contains("application is not active")
+        || m.contains("application is stopped")) {
+      return 503;
+    }
+    if (m.contains("permission denied")
+        || m.contains("not authorized")
+        || m.contains("secure transport required")
+        || m.contains("key strength is insufficient")) {
+      return 403;
+    }
+    return 400;
+  }
+
+  /**
+   * Fail-closed APP-06 activation gate for catalog-known classic applications: disabled or
+   * stopped applications answer 503 on execute / test invoke. Native-only IR apps (not in the
+   * catalog) are gated by {@code PipelineAppMeta.enabled} in the runtime service.
+   */
+  private void enforceActiveGate(String safeApp) {
+    PSRequest psReq;
+    try {
+      psReq = PSSecurityFilter.getCurrentRequest();
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(
+          PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
+    }
+    if (psReq == null) {
+      return;
+    }
+    try {
+      PSSecurityToken tok = psReq.getSecurityToken();
+      PSApplicationSummary[] sums = summaryLoader.apply(tok);
+      PSApplicationSummary summary = findSummaryByName(safeApp, sums);
+      if (summary != null) {
+        if (!summary.isEnabled()) {
+          throw new WebApplicationException(
+              PSPipelineRuntimeService.ERR_APP_DISABLED, Response.Status.SERVICE_UNAVAILABLE);
+        }
+        if (!lifecycleOps.isActive(summary.getName())) {
+          throw new WebApplicationException(
+              PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
+        }
+        return;
       }
-      // Planner/validation failures are client errors; keep message (no path echo).
-      throw new WebApplicationException(msg, 400);
+      // Non-admin callers (or hidden apps) are omitted from the design catalog. Resolve the gate
+      // without design-read visibility: active apps pass; stopped classic apps fail closed; unknown
+      // apps fall through to the runtime 404 and native-only IR apps rely on the runtime IR
+      // enabled gate.
+      if (lifecycleOps.isActive(safeApp)) {
+        return;
+      }
+      if (!hasNativeIr(safeApp)) {
+        return;
+      }
+      if (lifecycleOps.isDefined(safeApp)) {
+        throw new WebApplicationException(
+            PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
+      }
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      log.warn(
+          "Unable to resolve application activation gate for {}: {}",
+          safeApp,
+          e.getMessage());
+      throw new WebApplicationException(
+          PSPipelineRuntimeService.ERR_APP_NOT_ACTIVE, Response.Status.SERVICE_UNAVAILABLE);
+    }
+  }
+
+  private boolean hasNativeIr(String safeApp) {
+    IPSPipelineIrService ir = irSupplier.get();
+    if (ir == null) {
+      return false;
+    }
+    try {
+      return ir.load(safeApp).isPresent();
+    } catch (PSPipelineIrException e) {
+      log.warn("Unable to check native IR existence for {}: {}", safeApp, e.getMessage());
+      return false;
     }
   }
 
@@ -1052,6 +1166,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     String safeResource = resourceName.trim();
     PipelineTestInvokeRequest req = request != null ? request : new PipelineTestInvokeRequest();
     IPSPipelineRuntimeService runtime = runtimeSupplier.get();
+    enforceActiveGate(safeApp);
     // Load once and execute the same snapshot: the confirm gate and the runtime must see the
     // same resource (Codex P1: a reload between gate and execute could run an UPDATE the gate
     // never approved). Load failures fail closed here — never fall through to execute.
@@ -1097,11 +1212,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       out.setTraceUri(testInvokeTraceUri(baseUri, safeApp));
       return out;
     } catch (PSPipelineIrException e) {
-      String msg = e.getMessage() != null ? e.getMessage() : "Pipeline test invoke failed";
-      if (isNotFoundMessage(msg)) {
-        throw new WebApplicationException("Pipeline application or resource not found", 404);
-      }
-      throw new WebApplicationException(msg, 400);
+      throw toExecuteFailure(e, "Pipeline test invoke failed");
     }
   }
 
@@ -1122,6 +1233,9 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     req.setHeaders(new LinkedHashMap<>());
     req.setCookies(new LinkedHashMap<>());
     req.setCmsItemStatus(new LinkedHashMap<>());
+    // APP-09: transport trust is always derived from the live request, never the wire body.
+    req.setSecureTransport(Boolean.FALSE);
+    req.setTlsKeyBits(null);
     PSRequest psReq = null;
     try {
       psReq = PSSecurityFilter.getCurrentRequest();
@@ -1145,6 +1259,8 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       if (servletReq != null) {
         req.setHeaders(trustedHeaders(servletReq));
         req.setCookies(trustedCookies(servletReq));
+        req.setSecureTransport(servletReq.isSecure());
+        req.setTlsKeyBits(resolveTlsKeyBits(psReq, servletReq));
       }
     } catch (RuntimeException e) {
       log.warn("Unable to resolve trusted header/cookie context: {}", e.getMessage());
@@ -1162,6 +1278,47 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     } catch (RuntimeException e) {
       log.warn("Unable to resolve trusted CMS item status context: {}", e.getMessage());
     }
+  }
+
+  /**
+   * Server-trusted TLS key size in bits from the servlet request attribute or the classic
+   * {@code HTTPS_KEYSIZE} CGI variable; {@code null} when unknown (callers enforce fail-closed).
+   */
+  static Integer resolveTlsKeyBits(PSRequest psReq, HttpServletRequest servletReq) {
+    Object attr = null;
+    if (servletReq != null) {
+      attr = servletReq.getAttribute("jakarta.servlet.request.key_size");
+      if (attr == null) {
+        attr = servletReq.getAttribute("javax.servlet.request.key_size");
+      }
+    }
+    Integer fromAttr = parseKeyBits(attr);
+    if (fromAttr != null) {
+      return fromAttr;
+    }
+    if (psReq != null) {
+      try {
+        String cgi = psReq.getCgiVariable(IPSCgiVariables.CGI_HTTPS_KEYSIZE, "");
+        return parseKeyBits(cgi);
+      } catch (RuntimeException e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  private static Integer parseKeyBits(Object value) {
+    if (value instanceof Number n) {
+      return n.intValue();
+    }
+    if (value instanceof String s && StringUtils.isNotBlank(s.trim())) {
+      try {
+        return Integer.parseInt(s.trim());
+      } catch (NumberFormatException e) {
+        return null;
+      }
+    }
+    return null;
   }
 
   /** Pure user-context projection (unit-testable): canonical keys plus classic {@code user/name} aliases. */
@@ -3735,6 +3892,310 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
   }
 
+  /** All classic application access bits (data 0x0F + design 0x10..0x80). */
+  static final int APPLICATION_ACL_VALID_MASK = 0xFF;
+
+  /** Full design manager bits matching classic {@code PSApplication.validateAcl}. */
+  static final int APPLICATION_FULL_DESIGN_MASK =
+      PSAclEntry.AACE_DESIGN_DELETE
+          | PSAclEntry.AACE_DESIGN_READ
+          | PSAclEntry.AACE_DESIGN_UPDATE
+          | PSAclEntry.AACE_DESIGN_MODIFY_ACL;
+
+  @Override
+  public PipelineSecuritySettings putSecurity(
+      URI baseUri, String idOrName, PipelineSecuritySettings settings) {
+    requireAdmin();
+    if (StringUtils.isBlank(idOrName) || !isSafeApplicationName(idOrName.trim())) {
+      throw new WebApplicationException("Invalid pipeline application name", 400);
+    }
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline security persist");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    String name = resolveApplicationName(idOrName.trim(), summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    PipelineSecuritySettings body = settings != null ? settings : new PipelineSecuritySettings();
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = ir.load(name).orElse(null);
+      if (doc == null) {
+        PSApplication app = applicationLoader.apply(name, tok);
+        if (app != null) {
+          doc = ir.importClassicApplication(app);
+        } else {
+          doc = new PipelineIrDocument();
+          doc.getApp().setName(name);
+        }
+      }
+      doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+      if (doc.getApp() == null) {
+        doc.setApp(new PipelineAppMeta());
+      }
+      if (StringUtils.isBlank(doc.getApp().getName())) {
+        doc.getApp().setName(name);
+      }
+      applySecuritySettings(doc.getApp(), body);
+      ir.save(doc);
+      return toSecuritySettings(doc.getApp());
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist security settings";
+      if (isNotFoundMessage(msg)) {
+        throw new WebApplicationException("Application not found", 404);
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  @Override
+  public PipelineSecuritySettings getSecurity(URI baseUri, String idOrName) {
+    requireAdmin();
+    if (StringUtils.isBlank(idOrName) || !isSafeApplicationName(idOrName.trim())) {
+      throw new WebApplicationException("Invalid pipeline application name", 400);
+    }
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline security read");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    String name = resolveApplicationName(idOrName.trim(), summaryLoader.apply(tok));
+    if (name == null) {
+      return null;
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = ir.load(name).orElse(null);
+      if (doc != null) {
+        return toSecuritySettings(doc.getApp());
+      }
+      PSApplication app = applicationLoader.apply(name, tok);
+      if (app == null) {
+        return null;
+      }
+      PipelineIrDocument imported = ir.importClassicApplication(app);
+      return toSecuritySettings(imported.getApp());
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Failed to load security settings";
+      if (isNotFoundMessage(msg)) {
+        return null;
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  /** Pure IR meta → REST security DTO mapping (package-visible for unit tests). */
+  static PipelineSecuritySettings toSecuritySettings(PipelineAppMeta meta) {
+    PipelineSecuritySettings out = new PipelineSecuritySettings();
+    if (meta == null) {
+      return out;
+    }
+    List<PipelineAclEntry> acl = new ArrayList<>();
+    if (meta.getAcl() != null) {
+      for (PipelineAclEntryIr entry : meta.getAcl()) {
+        if (entry == null) {
+          continue;
+        }
+        acl.add(
+            new PipelineAclEntry(entry.getName(), entry.getType(), entry.getAccessLevel()));
+      }
+    }
+    out.setAcl(acl);
+    out.setAclMultiMembership(meta.getAclMultiMembership());
+    PipelineEncryptorIr encryptor = meta.getEncryptor();
+    if (encryptor != null) {
+      out.setEncryptorRequired(encryptor.isSslRequired());
+      out.setEncryptorKeyStrength(encryptor.getKeyStrength());
+    }
+    PipelineNotifierIr notifier = meta.getNotifier();
+    if (notifier != null) {
+      out.setNotifierProviderType(notifier.getProviderType());
+      out.setNotifierServer(notifier.getServer());
+      out.setNotifierFrom(notifier.getFrom());
+      List<PipelineNotifierRecipient> recipients = new ArrayList<>();
+      if (notifier.getRecipients() != null) {
+        for (PipelineRecipientIr recipient : notifier.getRecipients()) {
+          if (recipient == null) {
+            continue;
+          }
+          recipients.add(
+              new PipelineNotifierRecipient(
+                  recipient.getName(), recipient.isSendEnabled()));
+        }
+      }
+      out.setNotifierRecipients(recipients);
+    }
+    return out;
+  }
+
+  /**
+   * Validate and apply REST security settings to IR app meta (package-visible for unit tests).
+   * Fail-closed: invalid ACL/encryptor/notifier shapes throw {@link IllegalArgumentException}
+   * (resource maps to 400) and leave the caller's document unmodified on failure? Callers load
+   * fresh or persist only after this returns.
+   */
+  static void applySecuritySettings(PipelineAppMeta meta, PipelineSecuritySettings body) {
+    if (meta == null) {
+      throw new IllegalArgumentException("Pipeline application metadata is required");
+    }
+    PipelineSecuritySettings settings =
+        body != null ? body : new PipelineSecuritySettings();
+    List<PipelineAclEntryIr> acl = validatedAcl(settings.getAcl());
+    String mergeMode = normalizeAclMultiMembership(settings.getAclMultiMembership());
+    PipelineEncryptorIr encryptor = validatedEncryptor(settings);
+    PipelineNotifierIr notifier = validatedNotifier(settings);
+
+    // Apply only after every section validates (no partial mutation on 400).
+    meta.setAcl(acl);
+    meta.setAclMultiMembership(mergeMode);
+    meta.setEncryptor(encryptor);
+    meta.setNotifier(notifier);
+  }
+
+  private static List<PipelineAclEntryIr> validatedAcl(List<PipelineAclEntry> rawEntries) {
+    List<PipelineAclEntryIr> acl = new ArrayList<>();
+    if (rawEntries == null) {
+      return acl;
+    }
+    Set<String> aclNames = new HashSet<>();
+    boolean hasDesignManager = false;
+    for (PipelineAclEntry entry : rawEntries) {
+      if (entry == null) {
+        continue;
+      }
+      PipelineAclEntryIr ir = validatedAclEntry(entry, aclNames);
+      if ((ir.getAccessLevel() & APPLICATION_FULL_DESIGN_MASK) == APPLICATION_FULL_DESIGN_MASK) {
+        hasDesignManager = true;
+      }
+      acl.add(ir);
+    }
+    if (!acl.isEmpty() && !hasDesignManager) {
+      throw new IllegalArgumentException(
+          "Application ACL requires at least one manager entry with full design access");
+    }
+    return acl;
+  }
+
+  private static PipelineAclEntryIr validatedAclEntry(
+      PipelineAclEntry entry, Set<String> aclNames) {
+    String name = entry.getName() != null ? entry.getName().trim() : "";
+    if (name.isEmpty() || name.length() > 255) {
+      throw new IllegalArgumentException(
+          "ACL entry name is required and must be 1-255 characters");
+    }
+    String type = normalizeAclType(entry.getType());
+    // Classic PSAclHandler namespaces USER/GROUP/ROLE entries in separate maps.
+    if (!aclNames.add(type + "\0" + name.toLowerCase(Locale.ROOT))) {
+      throw new IllegalArgumentException("ACL entry names must be unique per type");
+    }
+    Integer rawLevel = entry.getAccessLevel();
+    int level = rawLevel != null ? rawLevel : 0;
+    if (level < 0 || (level & ~APPLICATION_ACL_VALID_MASK) != 0) {
+      throw new IllegalArgumentException("ACL access level is invalid");
+    }
+    PipelineAclEntryIr ir = new PipelineAclEntryIr();
+    ir.setName(name);
+    ir.setType(type);
+    ir.setAccessLevel(level);
+    return ir;
+  }
+
+  private static PipelineEncryptorIr validatedEncryptor(PipelineSecuritySettings body) {
+    if (body.getEncryptorRequired() == null) {
+      return null;
+    }
+    int keyStrength =
+        body.getEncryptorKeyStrength() != null
+            ? body.getEncryptorKeyStrength()
+            : PipelineEncryptorIr.DEFAULT_KEY_STRENGTH;
+    if (keyStrength < 1 || keyStrength > 4096) {
+      throw new IllegalArgumentException(
+          "Encryptor key strength must be between 1 and 4096 bits");
+    }
+    PipelineEncryptorIr encryptor = new PipelineEncryptorIr();
+    encryptor.setSslRequired(body.getEncryptorRequired());
+    encryptor.setKeyStrength(keyStrength);
+    return encryptor;
+  }
+
+  private static String normalizeAclType(String raw) {
+    String type = raw != null ? raw.trim().toUpperCase(Locale.ROOT) : PipelineAclEntryIr.TYPE_USER;
+    switch (type) {
+      case PipelineAclEntryIr.TYPE_USER:
+      case PipelineAclEntryIr.TYPE_GROUP:
+      case PipelineAclEntryIr.TYPE_ROLE:
+        return type;
+      default:
+        throw new IllegalArgumentException("ACL entry type must be USER, GROUP, or ROLE");
+    }
+  }
+
+  private static String normalizeAclMultiMembership(String raw) {
+    if (StringUtils.isBlank(raw)) {
+      return null;
+    }
+    String value = raw.trim();
+    if (value.equals(PipelineAppMeta.MERGE_USE_MAX)
+        || value.equals(PipelineAppMeta.MERGE_USE_MIN)
+        || value.equals(PipelineAppMeta.MERGE_MERGE_MAX)
+        || value.equals(PipelineAppMeta.MERGE_MERGE_MIN)) {
+      return value;
+    }
+    throw new IllegalArgumentException("ACL multi-membership mode is invalid");
+  }
+
+  private static PipelineNotifierIr validatedNotifier(PipelineSecuritySettings body) {
+    int providerType =
+        body.getNotifierProviderType() != null
+            ? body.getNotifierProviderType()
+            : PipelineNotifierIr.PROVIDER_SMTP;
+    if (providerType != PipelineNotifierIr.PROVIDER_SMTP) {
+      throw new IllegalArgumentException("Notifier provider type must be SMTP (1)");
+    }
+    String server = body.getNotifierServer() != null ? body.getNotifierServer().trim() : "";
+    String from = body.getNotifierFrom() != null ? body.getNotifierFrom().trim() : "";
+    List<PipelineNotifierRecipient> rawRecipients =
+        body.getNotifierRecipients() != null ? body.getNotifierRecipients() : List.of();
+    boolean present = !server.isEmpty() || !from.isEmpty() || !rawRecipients.isEmpty();
+    if (!present) {
+      return null;
+    }
+    if (server.isEmpty() || server.length() > 255) {
+      throw new IllegalArgumentException(
+          "Notifier server is required and must be 1-255 characters");
+    }
+    if (from.length() > 255) {
+      throw new IllegalArgumentException("Notifier from must be at most 255 characters");
+    }
+    List<PipelineRecipientIr> recipients = new ArrayList<>();
+    Set<String> recipientNames = new HashSet<>();
+    for (PipelineNotifierRecipient raw : rawRecipients) {
+      if (raw == null) {
+        continue;
+      }
+      String name = raw.getName() != null ? raw.getName().trim() : "";
+      if (name.isEmpty() || name.length() > 255) {
+        throw new IllegalArgumentException(
+            "Notifier recipient name is required and must be 1-255 characters");
+      }
+      if (!recipientNames.add(name.toLowerCase(Locale.ROOT))) {
+        throw new IllegalArgumentException("Notifier recipient names must be unique");
+      }
+      PipelineRecipientIr ir = new PipelineRecipientIr();
+      ir.setName(name);
+      ir.setSendEnabled(raw.getSendEnabled() == null || raw.getSendEnabled());
+      recipients.add(ir);
+    }
+    PipelineNotifierIr notifier = new PipelineNotifierIr();
+    notifier.setProviderType(providerType);
+    notifier.setServer(server);
+    notifier.setFrom(from);
+    notifier.setRecipients(recipients);
+    return notifier;
+  }
+
   @Override
   public PipelineRequestTrace getLastTrace(URI baseUri, String idOrName) {
     requireAdmin();
@@ -3930,14 +4391,13 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     String safeApp = appName.trim();
     String safeResource = resourceName.trim();
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    populateTrustedContext(req);
+    enforceActiveGate(safeApp);
     try {
-      return runtimeSupplier.get().retrieveBinary(safeApp, safeResource);
+      return runtimeSupplier.get().retrieveBinary(safeApp, safeResource, req);
     } catch (PSPipelineIrException e) {
-      String msg = e.getMessage() != null ? e.getMessage() : "Binary retrieve failed";
-      if (isNotFoundMessage(msg)) {
-        throw new WebApplicationException("Binary fixture not found", 404);
-      }
-      throw new WebApplicationException(msg, 400);
+      throw toExecuteFailure(e, "Binary retrieve failed");
     }
   }
 
@@ -4121,6 +4581,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       if (app.isEnabled() != enabled) {
         persistOps.saveEnabledFlag(resolved.name, enabled, resolved.token);
       }
+      syncNativeIrEnabled(resolved.name, enabled);
     } catch (WebApplicationException | IllegalStateException e) {
       throw e;
     } catch (PSNotFoundException e) {
@@ -4144,6 +4605,35 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new IllegalStateException("Failed to set enabled flag on pipeline application", e);
     }
     return detailAfterLifecycle(resolved);
+  }
+
+  /**
+   * Keep native IR {@code app.enabled} in lockstep with the classic enabled flag so execute/test
+   * invoke gates never go stale across disable → enable cycles (APP-06). No-op when no native IR
+   * exists yet. A sync failure fails closed (the endpoint surfaces 500 rather than returning 200
+   * with a stale gate).
+   */
+  private void syncNativeIrEnabled(String name, boolean enabled) {
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      if (ir == null) {
+        return;
+      }
+      PipelineIrDocument doc = ir.load(name).orElse(null);
+      if (doc == null) {
+        return;
+      }
+      if (doc.getApp() == null) {
+        doc.setApp(new PipelineAppMeta());
+      }
+      if (doc.getApp().isEnabled() != enabled) {
+        doc.getApp().setEnabled(enabled);
+        ir.save(doc);
+      }
+    } catch (PSPipelineIrException e) {
+      log.error("Failed to sync native IR enabled flag for {}", name, e);
+      throw new IllegalStateException("Failed to sync native IR enabled flag", e);
+    }
   }
 
   @Override
@@ -6466,6 +6956,15 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   /** Start/stop/active peers of {@link PSServer} — injectable for unit tests. */
   interface ApplicationLifecycleOps {
     boolean isActive(String appName);
+
+    /**
+     * True when the object store catalog defines this classic application (including hidden apps
+     * and apps the caller cannot design-read). Used by the fail-closed activation gate for callers
+     * omitted from the design catalog.
+     */
+    default boolean isDefined(String appName) {
+      return PSServerXmlObjectStore.getInstance().isApplicationDefined(appName);
+    }
 
     void start(String appName) throws Exception;
 

@@ -796,6 +796,33 @@ export interface PipelineTracingSettings {
   enabled?: boolean;
 }
 
+/** One ACL entry in GET/PUT /services/pipelines/{idOrName}/security (APP-09). */
+export interface PipelineAclEntry {
+  name?: string;
+  /** USER | GROUP | ROLE */
+  type?: string;
+  /** Classic application access bitmask: data 0x0F, design 0x10..0x80. */
+  accessLevel?: number;
+}
+
+/** One notifier recipient in GET/PUT /services/pipelines/{idOrName}/security. */
+export interface PipelineNotifierRecipient {
+  name?: string;
+  sendEnabled?: boolean;
+}
+
+/** Body/result for PUT/GET /services/pipelines/{idOrName}/security (ACL, encryptor, notifier). */
+export interface PipelineSecuritySettings {
+  acl?: PipelineAclEntry[];
+  aclMultiMembership?: string | null;
+  encryptorRequired?: boolean | null;
+  encryptorKeyStrength?: number | null;
+  notifierProviderType?: number | null;
+  notifierServer?: string | null;
+  notifierFrom?: string | null;
+  notifierRecipients?: PipelineNotifierRecipient[];
+}
+
 /** Body for PUT /services/pipelines/{idOrName}/enabled (Admin classic enable/disable). */
 export interface PipelineEnabledState {
   enabled?: boolean;

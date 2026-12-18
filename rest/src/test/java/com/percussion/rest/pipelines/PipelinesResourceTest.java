@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -870,6 +872,66 @@ public class PipelinesResourceTest {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.getTracing("missing"));
     assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void putSecurityDelegatesToAdaptor() {
+    PipelineSecuritySettings body = new PipelineSecuritySettings();
+    body.setEncryptorRequired(Boolean.TRUE);
+    body.setEncryptorKeyStrength(128);
+    when(adaptor.putSecurity(any(), eq("lookupApp"), eq(body))).thenReturn(body);
+
+    PipelineSecuritySettings out = resource.putSecurity("lookupApp", body);
+    assertEquals(Boolean.TRUE, out.getEncryptorRequired());
+    assertEquals(Integer.valueOf(128), out.getEncryptorKeyStrength());
+    verify(adaptor).putSecurity(any(), eq("lookupApp"), eq(body));
+  }
+
+  @Test
+  public void putSecurityNullBodyBecomesEmptySettings() {
+    PipelineSecuritySettings empty = new PipelineSecuritySettings();
+    when(adaptor.putSecurity(any(), eq("lookupApp"), any(PipelineSecuritySettings.class)))
+        .thenReturn(empty);
+
+    PipelineSecuritySettings out = resource.putSecurity("lookupApp", null);
+    assertNotNull(out);
+    org.mockito.ArgumentCaptor<PipelineSecuritySettings> cap =
+        org.mockito.ArgumentCaptor.forClass(PipelineSecuritySettings.class);
+    verify(adaptor).putSecurity(any(), eq("lookupApp"), cap.capture());
+    assertTrue(cap.getValue().getAcl().isEmpty());
+    assertNull(cap.getValue().getEncryptorRequired());
+  }
+
+  @Test
+  public void putSecurityMapsIllegalArgumentTo400() {
+    when(adaptor.putSecurity(any(), eq("lookupApp"), any()))
+        .thenThrow(new IllegalArgumentException("ACL entry name is required"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.putSecurity("lookupApp", new PipelineSecuritySettings()));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getSecurityDelegatesToAdaptor() {
+    PipelineSecuritySettings settings = new PipelineSecuritySettings();
+    settings.setAclMultiMembership("mergeMaximumAccess");
+    when(adaptor.getSecurity(any(), eq("lookupApp"))).thenReturn(settings);
+
+    PipelineSecuritySettings out = resource.getSecurity("lookupApp");
+    assertEquals("mergeMaximumAccess", out.getAclMultiMembership());
+    verify(adaptor).getSecurity(any(), eq("lookupApp"));
+  }
+
+  @Test
+  public void getSecurityNotFound() {
+    when(adaptor.getSecurity(any(), eq("missing"))).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getSecurity("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+    assertEquals("Application not found", ex.getMessage());
   }
 
   @Test

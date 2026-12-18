@@ -42,6 +42,7 @@ import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
 import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
 import com.percussion.rest.pipelines.PipelinePager;
+import com.percussion.rest.pipelines.PipelineSecuritySettings;
 import com.percussion.rest.pipelines.PipelineTracingSettings;
 import com.percussion.rest.pipelines.PipelineTransactionMode;
 import com.percussion.rest.pipelines.PipelineUpdater;
@@ -392,6 +393,17 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
   @Override
   public PipelineTracingSettings getTracing(URI baseUri, String idOrName) {
     return new PipelineTracingSettings();
+  }
+
+  @Override
+  public PipelineSecuritySettings putSecurity(
+      URI baseUri, String idOrName, PipelineSecuritySettings settings) {
+    return settings != null ? settings : new PipelineSecuritySettings();
+  }
+
+  @Override
+  public PipelineSecuritySettings getSecurity(URI baseUri, String idOrName) {
+    return new PipelineSecuritySettings();
   }
 
   @Override

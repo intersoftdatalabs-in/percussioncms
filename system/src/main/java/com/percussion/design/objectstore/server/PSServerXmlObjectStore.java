@@ -2829,6 +2829,18 @@ public class PSServerXmlObjectStore extends PSObjectFactory {
   }
 
   /**
+   * True when the object store catalog contains an application with this name, including hidden
+   * applications and regardless of the caller's design-read visibility. Intended for internal
+   * activation-gate checks (APP-06) that must fail closed for non-admin callers.
+   *
+   * @param appName application name; blank/null returns {@code false}
+   */
+  public boolean isApplicationDefined(String appName) {
+    return appName != null && !appName.isBlank()
+        && m_objectStoreHandler.m_appSums.getSummary(appName) != null;
+  }
+
+  /**
    * Creates an array of application summary objects. If the user has read access to the
    * application, or is a server administrator, they will be shown the application in the summaries.
    * However, an attempt to access the design of an application they are not readers on will fail.

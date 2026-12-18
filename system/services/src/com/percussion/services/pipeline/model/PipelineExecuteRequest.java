@@ -102,6 +102,16 @@ public class PipelineExecuteRequest {
    * content-item-status document for the {@code sys_contentid} in scope.
    */
   private Map<String, Object> cmsItemStatus = new LinkedHashMap<>();
+  /**
+   * Server-trusted transport flag (APP-09): {@code true} when the request arrived over TLS.
+   * Adaptor-populated from the live servlet request; client body values are overwritten.
+   */
+  private Boolean secureTransport;
+  /**
+   * Server-trusted TLS key size in bits (APP-09), or {@code null} when unknown. Adaptor-populated
+   * from the servlet key-size attribute; client body values are overwritten.
+   */
+  private Integer tlsKeyBits;
 
   public static PipelineExecuteRequest ofParams(Map<String, Object> params) {
     PipelineExecuteRequest req = new PipelineExecuteRequest();
@@ -217,6 +227,22 @@ public class PipelineExecuteRequest {
       cmsItemStatus != null ? new LinkedHashMap<>(cmsItemStatus) : new LinkedHashMap<>();
   }
 
+  public Boolean getSecureTransport() {
+    return secureTransport;
+  }
+
+  public void setSecureTransport(Boolean secureTransport) {
+    this.secureTransport = secureTransport;
+  }
+
+  public Integer getTlsKeyBits() {
+    return tlsKeyBits;
+  }
+
+  public void setTlsKeyBits(Integer tlsKeyBits) {
+    this.tlsKeyBits = tlsKeyBits;
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -236,12 +262,14 @@ public class PipelineExecuteRequest {
         && Objects.equals(userContext, that.userContext)
         && Objects.equals(headers, that.headers)
         && Objects.equals(cookies, that.cookies)
-        && Objects.equals(cmsItemStatus, that.cmsItemStatus);
+        && Objects.equals(cmsItemStatus, that.cmsItemStatus)
+        && Objects.equals(secureTransport, that.secureTransport)
+        && Objects.equals(tlsKeyBits, that.tlsKeyBits);
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(operation, params, rows, keyColumns, requestExtension, accept, page,
-        pageSize, userContext, headers, cookies, cmsItemStatus);
+        pageSize, userContext, headers, cookies, cmsItemStatus, secureTransport, tlsKeyBits);
   }
 }

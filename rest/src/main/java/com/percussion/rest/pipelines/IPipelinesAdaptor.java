@@ -98,6 +98,25 @@ public interface IPipelinesAdaptor {
       URI baseUri, String appName, String resourceName, PipelineExecuteRequest request);
 
   /**
+   * Admin: persist application security settings (ACL entries, data encryptor policy, notifier
+   * config) on a native pipeline application (APP-09 / §5.11, parent #1690). Native IR wins;
+   * classic XML Applications are imported as the fallback snapshot and never rewritten. Values are
+   * validated fail-closed (400 on invalid ACL/encryptor/notifier shapes).
+   *
+   * @return saved settings, never {@code null}
+   */
+  PipelineSecuritySettings putSecurity(
+      URI baseUri, String idOrName, PipelineSecuritySettings settings);
+
+  /**
+   * Admin: read application security settings for a catalog application (native IR when present;
+   * classic XML import fallback otherwise).
+   *
+   * @return security settings, or {@code null} when the application is not visible
+   */
+  PipelineSecuritySettings getSecurity(URI baseUri, String idOrName);
+
+  /**
    * Admin: persist native IR HTTP backend tank for one resource (loopback / local fixture URL
    * only). Classic XML Applications are not mutated.
    *
