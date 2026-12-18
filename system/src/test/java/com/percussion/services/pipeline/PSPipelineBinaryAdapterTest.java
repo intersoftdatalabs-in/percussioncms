@@ -76,9 +76,19 @@ class PSPipelineBinaryAdapterTest {
     assertThrows(
         PSPipelineIrException.class, () -> PSPipelineBinaryPath.requireSafe("../etc/passwd"));
     assertThrows(
-        PSPipelineIrException.class, () -> PSPipelineBinaryPath.requireSafe("/tmp/secret.bin"));
+        PSPipelineIrException.class,
+        // mkd-code-review[paths.hardcoded_sep]: separator-family fixture vector proving POSIX
+        // absolute-path rejection, not an OS path join — the leading slash is the rejected input
+        // and must stay independent of the host OS (issue #8528; same precedent as
+        // PSDeploymentServerConnectionXmlMultipartTest, issue #6056).
+        () -> PSPipelineBinaryPath.requireSafe("/tmp/secret.bin"));
     assertThrows(
-        PSPipelineIrException.class, () -> PSPipelineBinaryPath.requireSafe("C:\\temp\\x.bin"));
+        PSPipelineIrException.class,
+        // mkd-code-review[paths.hardcoded_sep]: separator-family fixture vector proving
+        // Windows-path rejection, not an OS path join — the drive prefix and backslashes are the
+        // rejected input and must stay independent of the host OS (issue #8528; same precedent as
+        // PSDeploymentServerConnectionXmlMultipartTest, issue #6056).
+        () -> PSPipelineBinaryPath.requireSafe("C:\\temp\\x.bin"));
     assertThrows(PSPipelineIrException.class, () -> PSPipelineBinaryPath.requireSafe(""));
     assertThrows(
         PSPipelineIrException.class,
