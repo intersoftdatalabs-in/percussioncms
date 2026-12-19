@@ -19,7 +19,6 @@ package com.percussion.services.assembly.impl;
 import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.extension.IPSExtension;
-import com.percussion.server.PSServer;
 import com.percussion.error.PSMissingBeanConfigurationException;
 import com.percussion.services.aaclient.PSAAStubUtil;
 import com.percussion.services.assembly.IPSAssemblyResult;
@@ -34,15 +33,14 @@ import com.percussion.services.legacy.IPSCmsObjectMgr;
 import com.percussion.services.legacy.PSCmsObjectMgrLocator;
 import com.percussion.servlet_utils.servlet.PSServletUtils;
 import com.percussion.system.utils.IPSHtmlParameters;
-import com.percussion.util.PSStringTemplate.PSStringTemplateException;
 import com.percussion.utils.exceptions.PSExceptionHelper;
 import com.percussion.utils.jexl.IPSScript;
 import com.percussion.utils.jexl.PSJexlEvaluator;
-import com.percussion.utils.request.PSRequestInfo;
 import com.percussion.utils.string.PSStringUtils;
 import com.percussion.utils.timing.PSStopwatch;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.json.JSONException;
@@ -55,10 +53,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.util.Enumeration;
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Properties;
 
 /**
  * The assembly servlet processes all assembly requests and handles the addition
@@ -329,9 +323,10 @@ public class PSAssemblyServlet extends HttpServlet
       // output the whole business in bytes again
       StringBuilder builder = new StringBuilder(page.length() + 200);
       builder.append(abovehead);
-      addAAJavaScript(builder, getLocale(), request);
+      // #8541: legacy AA page-header script block retired with the
+      // Dojo runtime (sys_aaPageHeader.html); no header is injected.
       builder.append(head);
-      addAATitlebar(result, addPageDecoration, builder, request);
+      addAATitlebar(result, addPageDecoration, builder);
       builder.append(belowbody);
       if(addPageDecoration)
       {
@@ -339,9 +334,6 @@ public class PSAssemblyServlet extends HttpServlet
          builder.insert(builder.toString().toLowerCase().indexOf(END_BODY_TAG),
                "\n</div>\n");
       }
-      builder.insert(builder.toString().toLowerCase().indexOf(END_BODY_TAG),
-            PSAAStubUtil.getAaPageFooter());
-
       builder.append(end);
 
       // Back to a string
@@ -359,119 +351,53 @@ public class PSAssemblyServlet extends HttpServlet
    }
 
    /**
-    * @return the locale of the request.
-    */
-   private String getLocale()
-   {
-      String locale = (String) PSRequestInfo
-            .getRequestInfo(PSRequestInfo.KEY_LOCALE);
-      if (locale == null)
-         locale = Locale.getDefault().toString();
-      return locale;
-   }
-
-   /**
-    * Add javascript for the head section of the page
-    *
-    * @param builder the builder, assumed never <code>null</code>
-    * @param locale the locale, assumed never <code>null</code>
-    * @param request the request, assumed never <code>null</code>
-    * @throws PSStringTemplateException
-    */
-   private void addAAJavaScript(StringBuilder builder, String locale,
-         HttpServletRequest request) throws PSStringTemplateException
-   {
-      Locale.getDefault();
-
-      Map<String, String> vars = new HashMap<>();
-      vars.put("AAMODE", getAAMode(request));
-      vars.put("RXROOT", getRoot(request));
-      vars.put("ROOT", "..");
-      vars.put("LOCALE", locale);
-      vars.put("isDebug", request.getParameter("isDebug"));
-      vars.put("debugAtAllCosts", request.getParameter("debugAtAllCosts"));
-      builder.append(PSAAStubUtil.getAaPageHeader().expand(vars));
-   }
-
-   /**
-    * Add the titlebar section. This calculates all the needed data, and sets up
-    * for expanding the TITLEBAR template.
+    * Add the titlebar section: the page decoration div for snippet output
+    * (legacy AA action-bar fragment retired in #8541).
     *
     * @param result Assembly result, assumed not <code>null</code>
     * @param addPageDecoration <code>true</code> if need to add a page
     * decoration to the rendered content (a snippet or a page without
     * global template; <code>false</code> otherwise.
     * @param builder the builder, assumed never <code>null</code>
-    * @param request request object, assume dnot <code>null</code>
-    * @throws PSStringTemplateException
     * @throws JSONException
     */
    private void addAATitlebar(IPSAssemblyResult result, boolean addPageDecoration,
-      StringBuilder builder, HttpServletRequest request)
-      throws PSStringTemplateException, PSAssemblyException,
-      PSMissingBeanConfigurationException, JSONException
+      StringBuilder builder)
+      throws PSAssemblyException, PSMissingBeanConfigurationException, JSONException
    {
-      Map<String, String> vars = new HashMap<>();
-      vars.put("RXROOT", getRoot(request));
-      vars.put("ROOT", "..");
-      vars.put("LOCALE", getLocale());
-      IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
-      PSLegacyGuid lg = (PSLegacyGuid) result.getId();
-      PSComponentSummary summary = cms.loadComponentSummary(lg.getContentId());
-      String id = PSAAUtils.getPageObjectId(result);
-
-      builder.append(PSAAStubUtil.getAaPageActionBar().expand(vars));
-      boolean isIconAAMode = !getAAMode(request).equals("1");
+      // #8541: legacy AA action-bar fragment (sys_aaPageActionBar.html)
+      // retired with the Dojo runtime; no action bar is injected.
       if(addPageDecoration)
       {
-         builder.append("\n<div class=\"PsAaPage\" psAaLabel=\"" + summary.getName()
-            + "\" id='" + id + "'>\n");
-         if(isIconAAMode)
-         {
-            builder.append("<a href='javascript:void(0)' " + "id='img." + id
-            + "' onclick='ps.aa.controller.activate(this)'>"
-            + "<img align='absmiddle' border='0' "
-            + "src='../sys_resources/images/aa/page_0.gif' "
-            + "title='Activate page'/></a>");
-         }
+         IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
+         PSLegacyGuid lg = (PSLegacyGuid) result.getId();
+         PSComponentSummary summary = cms.loadComponentSummary(lg.getContentId());
+         String id = PSAAUtils.getPageObjectId(result);
+         builder.append(buildPageDecorationDiv(summary.getName(), id));
+         // #8541: the legacy AA page-icon activate link was retired with
+         // the Dojo runtime (its AA controller handler no longer exists).
       }
    }
 
    /**
-    * Calculate root url
+    * Builds the page decoration div for snippet output.
     *
-    * @param request the servlet request, assumed never <code>null</code>
-    * @return the root url, never <code>null</code> or empty
+    * <p>The attributes are single-quoted, so the label is escaped for that
+    * context: {@code & < > "} via {@link StringEscapeUtils#escapeHtml4}
+    * plus {@code '} (which escapeHtml4 leaves alone) as {@code &#39;}.
+    * A {@code null} label renders as an empty attribute.
     *
+    * @param label the page label (item name), may be {@code null}
+    * @param id the page object id
+    * @return the decoration div markup, leading newline included
     */
-   private String getRoot(HttpServletRequest request)
+   static String buildPageDecorationDiv(String label, String id)
    {
-      String url = request.getRequestURL().toString();
-      int lastslash = url.indexOf("/assembler");
-      return url.substring(0, lastslash);
+      String safeLabel = label == null ? ""
+            : StringEscapeUtils.escapeHtml4(label).replace("'", "&#39;");
+      return "\n<div class='PsAaPage' psAaLabel='" + safeLabel
+         + "' id='" + id + "'>\n";
    }
-
-   /**
-    * Helper method to return the active assembly mode or the
-    * default if noe was set.
-    * @param request assumed not <code>null</code>
-    * @return active assembly mode, never <code>null</code>.
-    */
-   private String getAAMode(HttpServletRequest request)
-   {
-      String defaultAAMode = IPSHtmlParameters.SYS_AAMODE_ICONS;
-      Properties props = PSServer.getServerProps();
-      if(props != null)
-         defaultAAMode = StringUtils.defaultIfEmpty(
-            (String)props.get("defaultActiveAssemblyMode"),
-               IPSHtmlParameters.SYS_AAMODE_ICONS);
-      return
-         StringUtils.defaultIfEmpty(
-            request.getParameter(IPSHtmlParameters.SYS_ACTIVE_ASSEMBLY_MODE),
-            defaultAAMode
-         );
-   }
-
 
    /**
     * Format an error response for the servlet

@@ -80,6 +80,21 @@ The 40 `ps/*.js` files were audited for live references before any removal:
   `sys_cxItemAssembly`). Removing them is a product decision for a follow-up, not a safe
   mechanical deletion.
 
+#### Retirement audit — issue #8541 (2026-12-19)
+
+Supersedes the #8076 "still live" verdict above: the vendor `dojo/dojo.js` was deleted in
+#1197 and the WebUI Dojo dialog fragments were deleted in #8344, so the `ps/**` runtime,
+`sos/widget/ImageGallery.js` (+ `sos/manifest.js`), the `sys_aaPageHeader/ActionBar/Footer`
+fragments, `html/tests/testTest.html`, and `js/editorinline.js` could no longer run and are
+deleted. Surviving call sites were cleaned instead of deleted: `rceditor.xsl` (legacy search
+is now unconditional), `singleFieldEdit.xsl` / `activeEdit.xsl` (opener-page refresh fallback
+only), `getQuery.xsl` (plain buttons), and `PSActionBar`/`PSPageTree` (no `dojoType` markup);
+`PSAAStubUtil`/`PSAssemblyServlet` no longer load the AA header/action-bar/footer fragments.
+The 4 dead `minuetPublishTemplates/*.jsp` files are deleted, and `importTemplate.jsp` (kept
+until #8077 as the `common_js.jsp` Playwright host) escapes its reflected `message` parameter.
+Guarded by `PSLegacyUiRetirementTest` (system), `retired-dojo-ps-runtime.test.ts` (WebUI
+Vitest), and `classic-import-template-xss.spec.js` (perc-qa-automation).
+
 ### Files Referencing Dojo (Outside Vendor Directory)
 
 #### XSL Files

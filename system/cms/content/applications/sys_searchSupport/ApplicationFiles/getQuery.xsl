@@ -130,8 +130,8 @@
                                     <table>
                                        <tr>
                                           <td width="100%" align="right">
-                                             <button style="border: 1px solid black;" dojoType="Button" id="ps.search.advanced"><img src="../sys_resources/images/aa/ChevronsDown16.gif" width="16" height="16" title="Advanced" alt="Advanced"/></button>
-                                             <button style="border: 1px solid black;" dojoType="Button" id="ps.search.simple"><img src="../sys_resources/images/aa/ChevronsUp16.gif" width="16" height="16" title="Simple" alt="Simple"/></button>
+                                             <button style="border: 1px solid black;" id="ps.search.advanced"><img src="../sys_resources/images/aa/ChevronsDown16.gif" width="16" height="16" title="Advanced" alt="Advanced"/></button>
+                                             <button style="border: 1px solid black;" id="ps.search.simple"><img src="../sys_resources/images/aa/ChevronsUp16.gif" width="16" height="16" title="Simple" alt="Simple"/></button>
                                           </td>
                                           <td width="15"><img src="/sys_resources/images/spacer.gif"/></td>
                                        </tr>

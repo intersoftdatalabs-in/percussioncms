@@ -301,7 +301,7 @@ public class PSActionBar implements IPSWidgetHandler {
         rootElem.setAttribute(ATTRIB_CONTENTID, contentId.toString());
 
         var divBuilder = new StringBuilder();
-        var div1 = "<div dojoType=\"MenuItem2\" caption=\"";
+        var div1 = "<div caption=\"";
         var div2 = "onClick='PSBuildWFAction(";
         var div2c = "onClick='PSCheckinCheckout(";
         var div3 = "></div>";

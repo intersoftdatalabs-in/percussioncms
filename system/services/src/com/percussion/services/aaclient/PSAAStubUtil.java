@@ -49,9 +49,6 @@ public final class PSAAStubUtil {
     private static final String HTMLBASE_PATH = "sys_resources" + File.separator + "html" + File.separator;
 
     /** Template file paths */
-    private static final String HEADER_FILE_PATH = HTMLBASE_PATH + "sys_aaPageHeader.html";
-    private static final String ACTIONBAR_FILE_PATH = HTMLBASE_PATH + "sys_aaPageActionBar.html";
-    private static final String PAGEFOOTER_FILE_PATH = HTMLBASE_PATH + "sys_aaPageFooter.html";
     private static final String AB_FILE_PAGE_ACTIONS_PATH = HTMLBASE_PATH + "sys_aaPageActions.html";
     private static final String AB_FILE_SLOT_ACTIONS_PATH = HTMLBASE_PATH + "sys_aaSlotActions.html";
     private static final String AB_FILE_SNIPPET_ACTIONS_PATH = HTMLBASE_PATH + "sys_aaSnippetActions.html";
@@ -65,24 +62,6 @@ public final class PSAAStubUtil {
     // Private constructor to prevent instantiation
     private PSAAStubUtil() {
         throw new UnsupportedOperationException("Utility class cannot be instantiated");
-    }
-
-    /**
-     * Gets the Active Assembly page header template.
-     *
-     * @return the page header template, never null
-     */
-    public static PSStringTemplate getAaPageHeader() {
-        return getTemplate(HEADER_FILE_PATH, PSStringTemplate.class);
-    }
-
-    /**
-     * Gets the Active Assembly page action bar template.
-     *
-     * @return the action bar template, never null
-     */
-    public static PSStringTemplate getAaPageActionBar() {
-        return getTemplate(ACTIONBAR_FILE_PATH, PSStringTemplate.class);
     }
 
     /**
@@ -113,15 +92,6 @@ public final class PSAAStubUtil {
     }
 
     /**
-     * Gets the Active Assembly page footer content.
-     *
-     * @return the page footer content, never null
-     */
-    public static String getAaPageFooter() {
-        return getTemplate(PAGEFOOTER_FILE_PATH, String.class);
-    }
-
-    /**
      * Generic method to get cached templates with type safety.
      *
      * @param filePath the path to the template file
@@ -129,7 +99,6 @@ public final class PSAAStubUtil {
      * @param <T> the type parameter
      * @return the cached template of the specified type
      */
-
     private static <T> T getTemplate(String filePath, Class<T> returnType) {
         cacheLock.readLock().lock();
         try {

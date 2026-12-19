@@ -67,9 +67,8 @@
          		  if(window.opener.ps_updateFlag && window.opener && !window.opener.closed)
          		  {
             		  window.opener.ps_updateFlag = false;
-            		  if(window.opener.ps)
-            		     window.opener.ps.aa.controller.fieldEdit.updateField();
-                    else //it is assumed to be legacy aa and refresh the whole page to get the changes.
+                                // #8541: the legacy AA controller fast path was retired with
+                    // the Dojo runtime; refresh the whole opener page.
                        window.opener.location.href = window.opener.location.href;
             		  if(window.opener.ps_openFullEditorFlag)
             		  {
@@ -150,29 +149,6 @@
                                                 <xsl:attribute name="accesskey"><xsl:call-template name="getLocaleString"><xsl:with-param name="key" select="'psx.generic.mnemonic.Close@C'"/><xsl:with-param name="lang" select="$lang"/></xsl:call-template></xsl:attribute>
                                                 <xsl:attribute name="value"><xsl:call-template name="getLocaleString"><xsl:with-param name="key" select="'psx.generic@Close'"/><xsl:with-param name="lang" select="$lang"/></xsl:call-template></xsl:attribute>
                                              </input>
-                                          </div>
-                                          <div id="psDojoButtons" style="visibility:hidden">
-                                             <table align="center" width="380" cellpadding="2" cellspacing="0" border="0">
-                                                <tr>
-                                                   <td width="35%">&nbsp;</td>
-                                                   <td width="10%" align="right">
-                                                      <button style="border: 1px solid black;" dojoType="ps:PSButton" id="ps.Field.wgtButtonFullEditor">
-                                                         Content Item...
-                                                      </button>
-                                                   </td>
-                                                   <td  width="10%" align="right">
-                                                      <button style="border: 1px solid black;" dojoType="ps:PSButton" id="ps.Field.wgtButtonUpdate">
-                                                         Update
-                                                      </button>
-                                                   </td>
-                                                   <td  width="10%" align="left">
-                                                      <button style="border: 1px solid black;" dojoType="ps:PSButton" id="ps.Field.wgtButtonClose">
-                                                         Close
-                                                      </button>
-                                                   </td>
-                                                   <td width="35%">&nbsp;</td>
-                                                </tr>
-                                             </table>
                                           </div>
                                        </td>
                                     </tr>
