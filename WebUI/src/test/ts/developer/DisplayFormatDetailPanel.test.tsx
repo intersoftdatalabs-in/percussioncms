@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Intersoft Data Labs, Inc.
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
@@ -1975,6 +1975,11 @@ describe("DisplayFormatDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-rename-name")).toBeTruthy();
     });
+    // Let the rename section's deferred mount effects settle before editing:
+    // under full-suite load its draft-sync passive effect could otherwise
+    // flush after the change event and reset the draft, leaving confirm
+    // disabled (#8595).
+    await act(async () => {});
     const input = screen.getByTestId(
       "developer-df-rename-name",
     ) as HTMLInputElement;
@@ -1987,6 +1992,14 @@ describe("DisplayFormatDetailPanel", () => {
       (screen.getByTestId("developer-df-rename-save") as HTMLButtonElement).disabled,
     ).toBe(true);
     fireEvent.change(input, { target: { value: "RenamedFmt" } });
+    // Wait for the confirm control to reflect the edited draft before
+    // clicking: under full-suite load a click on a still-disabled button is
+    // a silent no-op and turns the API waitFor into a timeout (#8595).
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-df-rename-save") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
     fireEvent.click(screen.getByTestId("developer-df-rename-save"));
     await waitFor(() => {
       expect(renameDisplayFormat).toHaveBeenCalledWith("MyFmt", "RenamedFmt");

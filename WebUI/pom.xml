@@ -860,6 +860,17 @@
                         <phase>test</phase>
                         <configuration>
                             <arguments>run test</arguments>
+                            <!-- Full-suite Vitest under Maven / Cycle Verify
+                                 contention: pin the documented #8420 worker cap
+                                 so the jsdom pool stops oversubscribing night
+                                 hosts and load-sensitive developer rename specs
+                                 (SearchDetailPanel / DisplayFormatsPanel,
+                                 #8595) do not flake. The plugin forwards this
+                                 env var to the npm process natively on Linux,
+                                 macOS and Windows. -->
+                            <environmentVariables>
+                                <VITEST_MAX_WORKERS>2</VITEST_MAX_WORKERS>
+                            </environmentVariables>
                             <skip>${skipTests}</skip>
                         </configuration>
                     </execution>

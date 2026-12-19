@@ -39,8 +39,9 @@ export default defineConfig({
     // Lockstep with src/main/frontend/vite.config.ts (Maven workingDirectory
     // copy): worker cap + per-file isolation for the full-suite flake saga
     // (#7338). `npm test` from the WebUI root must behave the same as
-    // `cd WebUI && ../mvnw clean install`. Honors VITEST_MAX_WORKERS so
-    // Windows CI (4 vCPUs) can halve workers without slowing Linux (#8059).
+    // `cd WebUI && ../mvnw clean install`. Honors VITEST_MAX_WORKERS: Maven's
+    // npm-test execution pins it to 2 (#8420 / #8595), Windows CI (4 vCPUs)
+    // sets 4 (#8059), and direct npm runs fall back to 8.
     isolate: true,
     maxWorkers: Number(process.env.VITEST_MAX_WORKERS ?? 8),
     // Same setup as src/main/frontend/vite.config.ts so `npm test` from
