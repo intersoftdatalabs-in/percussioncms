@@ -265,6 +265,8 @@ export interface PipelineCatalogState {
   schemaFiles: CatalogPickerOption[];
   error: boolean;
   reload: () => void;
+  /** Increments on reload so sibling datasource-table hooks can refetch in lockstep. */
+  reloadSeq: number;
 }
 
 function useCatalogDatasources(
@@ -432,13 +434,14 @@ export function usePipelineCatalog(params: {
     reloadSeq,
   );
   const reload = useCallback(() => setReloadSeq((n) => n + 1), []);
-  return { datasources, tables, columnsByTable, schemaFiles, error, reload };
+  return { datasources, tables, columnsByTable, schemaFiles, error, reload, reloadSeq };
 }
 
 /** Tables for an arbitrary datasource (the create-resource-from-table flow). */
 export function useDatasourceTables(
   enabled: boolean,
   datasourceId: string,
+  reloadSeq = 0,
 ): { tables: DatabaseExplorerTable[]; error: boolean } {
   const [tables, setTables] = useState<DatabaseExplorerTable[]>([]);
   const [error, setError] = useState(false);
@@ -466,6 +469,6 @@ export function useDatasourceTables(
     return () => {
       cancelled = true;
     };
-  }, [enabled, ds]);
+  }, [enabled, ds, reloadSeq]);
   return { tables, error };
 }

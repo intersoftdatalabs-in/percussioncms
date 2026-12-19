@@ -7522,9 +7522,13 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       List<BackendTableRefIr> tables, String qualifier, String entry) {
     if (tables.size() == 1) {
       BackendTableRefIr only = tables.get(0);
-      if (qualifier.isEmpty()
-          || qualifier.equalsIgnoreCase(effectiveTableAlias(only))
-          || (only.getTable() != null && qualifier.equalsIgnoreCase(only.getTable().trim()))) {
+      // Defensive parity with the multi-table loop below: a null table ref never
+      // resolves (unreachable via normal persistence, but must fail closed as 400).
+      if (only != null
+          && (qualifier.isEmpty()
+              || qualifier.equalsIgnoreCase(effectiveTableAlias(only))
+              || (only.getTable() != null
+                  && qualifier.equalsIgnoreCase(only.getTable().trim())))) {
         return only;
       }
       throw new WebApplicationException(

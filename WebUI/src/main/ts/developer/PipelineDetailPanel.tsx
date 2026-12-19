@@ -1759,7 +1759,11 @@ export function PipelineDetailPanel({
     datasourceId: dsId.trim(),
     tableNames: sqlTables.map((t) => t.table || ""),
   });
-  const fromTableTables = useDatasourceTables(isAdmin && detail != null, fromTableDs);
+  const fromTableTables = useDatasourceTables(
+    isAdmin && detail != null,
+    fromTableDs,
+    pipelineCatalog.reloadSeq,
+  );
   const catalogDatasourceOptions = datasourcePickerOptions(pipelineCatalog.datasources);
   const catalogTableOptions = tablePickerOptions(pipelineCatalog.tables);
   const sqlColumnRefs = sqlTables.map((r) => ({ alias: r.alias, table: r.table }));
@@ -1946,6 +1950,8 @@ export function PipelineDetailPanel({
     setOpenApiPublishNotice(null);
     setOpenApiPublishError(null);
     openApiInflight.current = false;
+    mapperGuessInflight.current = false;
+    fromTableInflight.current = false;
     inflight.current = false;
     invokeInflight.current = false;
     httpInflight.current = false;
@@ -3826,7 +3832,7 @@ export function PipelineDetailPanel({
     setMapperError(null);
     setMapperNotice(null);
     try {
-      const guessed = await guessPipelineMapper(idOrName, resource, {
+      const guessed = await guessPipelineMapper(detail.name || idOrName, resource, {
         ...(documentFields.length > 0 ? { documentFields } : {}),
       });
       if (!mountedRef.current) return;
@@ -5316,6 +5322,18 @@ export function PipelineDetailPanel({
                             : DEV_MSG.PIPE_FROM_TABLE_CREATE}
                         </button>
                       </div>
+                      {fromTableTables.error ? (
+                        <p
+                          data-testid="developer-pipe-from-table-error"
+                          style={{
+                            color: catalogColors.muted,
+                            fontSize: "0.85rem",
+                            margin: "4px 0 0",
+                          }}
+                        >
+                          {DEV_MSG.PIPE_CATALOG_ERROR}
+                        </p>
+                      ) : null}
                     </div>
                     {resCrudNotice ? (
                       <div
