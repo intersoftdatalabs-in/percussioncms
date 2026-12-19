@@ -210,14 +210,16 @@ async function addMapperRow(page, { docField, backend, kind, transform, operands
   await page
     .locator(`[data-testid="developer-pipe-mapper-kind-${rowIndex}"]`)
     .selectOption(kind);
-  const transformSelect = page.locator(
-    `[data-testid="developer-pipe-mapper-transform-${rowIndex}"]`,
-  );
-  await expect(
-    transformSelect.locator(`option[value="${transform}"]`),
-    `catalog option ${transform} on row ${rowIndex}`,
-  ).toHaveCount(1, { timeout: 20_000 });
-  await transformSelect.selectOption(transform);
+  if (transform) {
+    const transformSelect = page.locator(
+      `[data-testid="developer-pipe-mapper-transform-${rowIndex}"]`,
+    );
+    await expect(
+      transformSelect.locator(`option[value="${transform}"]`),
+      `catalog option ${transform} on row ${rowIndex}`,
+    ).toHaveCount(1, { timeout: 20_000 });
+    await transformSelect.selectOption(transform);
+  }
   for (const operand of operands || []) {
     await page
       .locator(`[data-testid="developer-pipe-mapper-arg-kind-${rowIndex}"]`)
@@ -282,6 +284,10 @@ test.describe("Developer Pipelines SQL functions, UDFs, and value-system mapper 
           page.locator('[data-testid^="developer-pipe-mapper-doc-"]'),
         ).toHaveCount(0);
       }
+      // Keep sku + qty projected so the filter-group predicates can match mapped rows
+      // (by default allowEmptyDocReturn=false forces one null row when nothing matches).
+      await addMapperRow(page, { docField: "sku", backend: "sku", kind: "OTHER" });
+      await addMapperRow(page, { docField: "qty", backend: "qty", kind: "OTHER" });
       const labelRow = await addMapperRow(page, {
         docField: "skuLabel",
         backend: "sku",

@@ -407,6 +407,37 @@ class PSPipelineMapperRuntimePolicyTest {
   }
 
   @Test
+  @DisplayName("HTTP: registered UDF receives backend value and resolved request operand (#8551)")
+  void http_udfTransformReceivesValueAndRequestOperand() throws Exception {
+    PSPipelineUdfRegistry.register(
+        new PSPipelineUdfRegistry.UdfDescriptor("testadd", null, "adds", 1, 1, false),
+        (value, args, context, request) ->
+            ((Number) value).doubleValue() + Double.parseDouble(String.valueOf(args.get(0))));
+    try {
+      PipelineIrDocument doc = httpDoc("udfHttp", bundledUrl());
+      MappingEntryIr total = new MappingEntryIr();
+      total.setDocumentField("total");
+      total.setBackend("qty");
+      total.setBackendKind(MappingEntryIr.BACKEND_KIND_OTHER);
+      total.setTransform("testadd");
+      total.setTransformArgs(List.of("param:rate"));
+      doc.findResource("items").getStages().getMapper().getMappings().add(total);
+
+      PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+      req.setParams(Map.of("rate", "2"));
+      IPSPipelineRuntimeService runtime =
+          new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+      PipelineExecuteResult result = runtime.execute(doc, doc.findResource("items"), req);
+
+      assertEquals(2, result.getRowCount());
+      assertEquals(5.0, result.getRows().get(0).get("total"));
+      assertEquals(9.0, result.getRows().get(1).get("total"));
+    } finally {
+      PSPipelineUdfRegistry.unregister("testadd");
+    }
+  }
+
+  @Test
   @DisplayName("SQL: post-projection computed transform + Value-system request arg + UDF (#8551)")
   void sql_postProjectionComputedTransformAndUdf() throws Exception {
     PSPipelineUdfRegistry.register(
