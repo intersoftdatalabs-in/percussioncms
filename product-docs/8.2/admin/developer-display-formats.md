@@ -97,7 +97,9 @@ match the current filter"; clearing the box restores the full list.
    (shown in the dialog), invalid name is **400**, missing source is **404**, and a
    non-Admin session is **403**.
 4. On the **General** tab, **Rename display format** changes a **user** format's
-   catalog name. Label, description, columns, default sort, allowed communities,
+   catalog name. Rename stays hidden while an edit lock is active so unsaved
+   column, community, usage, label, or description drafts cannot be discarded.
+   Label, description, columns, default sort, allowed communities,
    and usage flags stay as they are. The catalog and title show the new name only
    after the server accepts the request (`200`); a duplicate name is **409**, an
    invalid name is **400**, a missing source is **404**, and packaged/system formats

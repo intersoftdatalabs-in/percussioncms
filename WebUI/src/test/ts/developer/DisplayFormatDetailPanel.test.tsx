@@ -2045,4 +2045,31 @@ describe("DisplayFormatDetailPanel", () => {
     );
     expect(screen.getByTestId("developer-df-copy-dialog")).toBeTruthy();
   });
+
+  it("hides rename during an active edit lock so drafts are not discarded (#8548)", async () => {
+    getDisplayFormatDetail.mockResolvedValue({
+      ...sampleDetail,
+      name: "MyFmt",
+      label: "My Format",
+      columns: [],
+    });
+    render(<DisplayFormatDetailPanel idOrName="MyFmt" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-name")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    expect(screen.queryByTestId("developer-df-rename")).toBeNull();
+    expect(screen.getByTestId("developer-df-label")).not.toBeDisabled();
+    fireEvent.change(screen.getByTestId("developer-df-label"), {
+      target: { value: "Unsaved Label" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-cancel"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-name")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-df-label") as HTMLInputElement).value).toBe(
+      "My Format",
+    );
+    expect(renameDisplayFormat).not.toHaveBeenCalled();
+  });
 });
