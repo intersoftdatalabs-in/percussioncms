@@ -18,6 +18,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -483,5 +484,97 @@ class ContentTypeAdaptorFieldPropertiesTest {
     assertThrows(IllegalArgumentException.class, () -> adaptor.updateContentType(null, "311", body));
     verify(designWs, never())
         .saveContentTypes(anyList(), eq(false), eq("test-session"), eq("Admin"));
+  }
+
+  // Characterization tests for the #8566 extraction of applyLocalFieldWorkbenchProperties:
+  // pin the pre-refactor ordering (no-edit no-op, local-only guard, storage-size guard before
+  // any value is applied) and the value setters.
+
+  @Test
+  void applyLocalFieldWorkbenchProperties_noLocalEdit_noOpForNonLocalField() {
+    PSField field = fieldOfType(PSField.TYPE_SYSTEM, "sys_title");
+    field.setShowInSummary(true);
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("sys_title");
+
+    ContentTypeAdaptor.applyLocalFieldWorkbenchProperties(
+        mock(PSItemDefinition.class), field, patch);
+
+    assertTrue(field.isShowInSummary());
+  }
+
+  @Test
+  void applyLocalFieldWorkbenchProperties_localOnlyFlagOnNonLocalField_throwsAndDoesNotApply() {
+    PSField field = fieldOfType(PSField.TYPE_SYSTEM, "sys_title");
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("sys_title");
+    patch.setShowClearBinary(true);
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                ContentTypeAdaptor.applyLocalFieldWorkbenchProperties(
+                    mock(PSItemDefinition.class), field, patch));
+
+    assertTrue(ex.getMessage().contains("writable only for local fields"), ex.getMessage());
+    assertNull(field.getClearBinaryParam());
+  }
+
+  @Test
+  void applyLocalFieldWorkbenchProperties_storageSizeChange_throwsBeforeApplyingOtherValues() {
+    PSField field = fieldOfType(PSField.TYPE_LOCAL, "summary");
+    field.setDataFormat("255");
+    field.setShowInSummary(false);
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("summary");
+    patch.setStorageSize("512");
+    patch.setDefaultValue("must not be applied");
+    patch.setShowInSummary(true);
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                ContentTypeAdaptor.applyLocalFieldWorkbenchProperties(
+                    mock(PSItemDefinition.class), field, patch));
+
+    assertTrue(ex.getMessage().contains("storageSize cannot be modified"), ex.getMessage());
+    assertNull(field.getDefault());
+    assertFalse(field.isShowInSummary());
+  }
+
+  @Test
+  void applyLocalFieldWorkbenchProperties_matchingStorageSizeAppliesValuesAndEmptyDefaultClears() {
+    PSField field = fieldOfType(PSField.TYPE_LOCAL, "summary");
+    field.setDataFormat("255");
+    field.setDefault(
+        new com.percussion.design.objectstore.PSTextLiteral("previous default"));
+    ContentTypeField patch = new ContentTypeField();
+    patch.setName("summary");
+    patch.setStorageSize(" 255 ");
+    patch.setDefaultValue("");
+    patch.setShowInSummary(true);
+    patch.setShowInPreview(true);
+    patch.setShowClearBinary(true);
+
+    ContentTypeAdaptor.applyLocalFieldWorkbenchProperties(
+        mock(PSItemDefinition.class), field, patch);
+
+    assertNull(field.getDefault());
+    assertTrue(field.isShowInSummary());
+    assertTrue(field.isShowInPreview());
+    assertNotNull(field.getClearBinaryParam());
+  }
+
+  private PSField fieldOfType(int type, String name) {
+    PSBackEndTable table = new PSBackEndTable("CT_PAGE");
+    PSField field =
+        new PSField(
+            type,
+            name,
+            new com.percussion.design.objectstore.PSBackEndColumn(table, name));
+    field.setDataType(PSField.DT_TEXT);
+    return field;
   }
 }
