@@ -284,6 +284,7 @@ class PSPackageBuilderTest {
     BuildSpec spec =
         PSPackageBuilder.parseBuildRequest(
             "{\"name\":\"qa.builder\",\"publisher\":\"QA\",\"version\":\"1.0.0\","
+                // mkd-code-review[paths.hardcoded_sep]: escaped-quote JSON request fixture, not an OS path (#8549).
                 + "\"description\":\"Desc\",\"objects\":[{\"type\":\"Workflow\",\"id\":\"1\"}]}");
     assertEquals("qa.builder", spec.getName());
     assertEquals("QA", spec.getPublisher());

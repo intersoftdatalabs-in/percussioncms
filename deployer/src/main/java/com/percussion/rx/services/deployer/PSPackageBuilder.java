@@ -424,6 +424,7 @@ public class PSPackageBuilder {
                 selection.getType(), selection.getType(), selection.getId(), selection.getId());
         missing.add(miss);
         requested.add(miss);
+        // mkd-code-review[paths.hardcoded_sep]: display label separator between type and id, not an OS path (#8549).
         addWarning(warnings, "Design object not found: " + selection.getType() + "/" + selection.getId());
       } else {
         elements.add(element);
@@ -477,6 +478,7 @@ public class PSPackageBuilder {
     for (Selection selection : normalized) {
       PSDeployableElement element = resolve(request, selection, warnings);
       if (element == null) {
+        // mkd-code-review[paths.hardcoded_sep]: error label separator between type and id, not an OS path (#8549).
         missing.add(selection.getType() + "/" + selection.getId());
       } else {
         elements.add(element);
@@ -800,6 +802,7 @@ public class PSPackageBuilder {
           warnings,
           "Unable to resolve design object "
               + selection.getType()
+              // mkd-code-review[paths.hardcoded_sep]: display label separator between type and id, not an OS path (#8549).
               + "/"
               + selection.getId()
               + ": "

@@ -119,6 +119,7 @@ class PSPackageServiceBuilderEndpointsTest {
     Response response =
         service.postBuildPackage(
             "{\"name\":\"qa.builder\",\"publisher\":\"QA\",\"version\":\"1.0.0\","
+                // mkd-code-review[paths.hardcoded_sep]: escaped-quote JSON request fixture, not an OS path (#8549).
                 + "\"description\":\"Proof package\",\"objects\":[{\"type\":\"Workflow\",\"id\":\"1\"}]}");
 
     assertEquals(200, response.getStatus());
