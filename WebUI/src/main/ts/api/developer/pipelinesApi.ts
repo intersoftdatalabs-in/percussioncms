@@ -32,6 +32,7 @@ import type {
   PipelineResultPage,
   PipelineExecuteResult,
   PipelineFilterGroup,
+  PipelineFunctionDescriptor,
   PipelineHook,
   PipelineHooks,
   PipelineHookParam,
@@ -775,6 +776,23 @@ export async function listPipelineSchemas(
   const appKey = encodeURIComponent(app);
   const payload = await get<unknown>(`${PATHS.PIPELINES}/${appKey}/schemas`);
   return unwrapPipelineSchemaCatalog(payload);
+}
+
+/**
+ * GET /services/pipelines/functions — Admin pipeline function catalog (SEL-07/FN-01/FN-02,
+ * #8551): allow-listed SQL functions, built-in mapper transforms, and registered custom UDFs.
+ */
+export async function listPipelineFunctions(): Promise<PipelineFunctionDescriptor[]> {
+  const payload = await get<unknown>(`${PATHS.PIPELINES}/functions`);
+  if (Array.isArray(payload)) return payload as PipelineFunctionDescriptor[];
+  if (payload != null && typeof payload === "object") {
+    const root = payload as Record<string, unknown>;
+    const nested = root.PipelineFunctionDescriptor ?? root.pipelineFunctionDescriptor;
+    if (nested == null) return [payload as PipelineFunctionDescriptor];
+    if (Array.isArray(nested)) return nested as PipelineFunctionDescriptor[];
+    return [nested as PipelineFunctionDescriptor];
+  }
+  return [];
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineMapper}. */

@@ -238,6 +238,16 @@ public interface IPipelinesAdaptor {
   List<PipelineSchemaCatalogEntry> listSchemaCatalog(URI baseUri, String appName);
 
   /**
+   * Admin: list the pipeline function catalog (parent #1690, SEL-07, FN-01, FN-02): allow-listed
+   * SQL functions for selector predicate left operands, built-in mapper transforms, and
+   * registered custom UDFs (extension-backed {@code IPSUdfProcessor} extensions plus in-code
+   * registrations). Read-only; never mutates applications.
+   *
+   * @return catalog entries, never {@code null}
+   */
+  List<PipelineFunctionDescriptor> listFunctionCatalog(URI baseUri);
+
+  /**
    * Admin: persist native IR binary resource (content type + portable-safe local fixture path).
    * Cloud URLs, credentials, and path traversal are rejected. Classic XML Applications are not
    * mutated.

@@ -651,6 +651,35 @@ Notes for operators and integrators:
   content-item-status where-clause values import to the matching executable
   kinds instead of inventory-only placeholders.
 
+### SQL function predicates (SEL-07, FN-01)
+
+Each predicate row also carries a **Left operand kind** picker (`#8551`):
+
+- **COLUMN** — the classic backend column left operand.
+- **FUNCTION** — an allow-listed SQL function applied to a column. Pick the
+  function from the **SQL function catalog** picker, then edit the expression
+  in the row's left input. Only allow-listed functions are accepted:
+
+  | Function | Literal arguments after the column | Notes |
+  | --- | --- | --- |
+  | `LOWER`, `UPPER`, `TRIM`, `LENGTH` | 0 | String transforms |
+  | `CONCAT` | 1–8 | Concatenate the column value with literal arguments |
+  | `SUBSTRING` | 1–2 | `SUBSTRING(column, start [, length])`; numeric arguments only |
+  | `ABS`, `CEIL`, `FLOOR` | 0 | Numeric functions |
+  | `ROUND` | 0–1 | Optional numeric decimal count |
+  | `COALESCE` | 1–8 | First non-null value: the column, then literals |
+  | `YEAR`, `MONTH`, `DAY` | 0 | Calendar parts of a date/timestamp column |
+
+  Examples: `LOWER(sku) = 'sku-1'`, `COALESCE(nickname, 'unknown') = ?`.
+  The expression grammar is a single `NAME(column[, literal…])` call with
+  signed decimal numbers, single-quoted strings (`''` escapes a quote), or
+  `NULL`; nested calls, arithmetic, operators, comments, semicolons, and
+  unknown functions are rejected fail-closed at save time (**400**) and at
+  execute. The SQL planner renders only the allow-listed function name, a
+  validated quoted column, and canonical literals; right operands stay JDBC
+  parameters. HTTP resources evaluate the same catalog in memory so SQL and
+  HTTP filtering agree.
+
 ## Product path — field mappings
 
 1. As **Admin**, open an application detail page and enter a **resource** name
@@ -677,6 +706,43 @@ Notes for operators and integrators:
    **Invoke**. The execute result JSON shows rows projected through the saved
    mappings (for example `itemSku` / `itemName` keys) instead of the raw
    fixture keys.
+
+### Mapper transforms, custom UDFs, and Value-system arguments (FN-01..03, VAL-07)
+
+Each mapping row may carry a **Transform** with **Transform arguments**:
+
+- Built-in transforms: `identity`, `upper`, `lower`, `trim`, `title`, `slug`,
+  `length`, `default` (1 arg), `prefix` (1), `suffix` (1), `replace` (2), and
+  the argument-driven transforms `coalesce` (1–8), `concat` (1–8),
+  `multiply` (2–8), `add` (2–8), `subtract` (2), and `divide` (2).
+  Argument-driven transforms ignore the backend value and operate on their
+  resolved arguments, so multi-field computed expressions (for example a
+  `total` field computed with `multiply` over `field:qty` and `field:price`)
+  are authored directly on a mapping row.
+- Custom UDFs: deployed `IPSUdfProcessor` extensions appear in the transform
+  picker under **UDFs** by extension name (for example the packaged `add`
+  UDF). The backend value is passed as the first UDF parameter and the
+  transform arguments follow. Unknown names and wrong arity fail closed with
+  **400** at save and fail at execute on direct IR edits. In-code
+  integrations may register custom UDFs through the pipeline UDF registry.
+- **Value-system operands** in transform arguments: use the search **Add
+  operand** picker (or type the token) to append:
+
+  | Prefix | Value source |
+  | --- | --- |
+  | `field:NAME` | Source-row field (backend/document aliases) |
+  | `param:NAME` | Request parameter from the execute body `params` |
+  | `user:NAME` | Server-trusted user context |
+  | `header:NAME` | Request header (CGI `HTTP_X_Y` names accepted) |
+  | `cookie:NAME` | Request cookie |
+  | `cms:TABLE.COLUMN` | CMS item status over `CONTENTSTATUS`, `WORKFLOWAPPS`, or `STATES` |
+  | `literal:TEXT` | Literal text even when it begins with a reserved prefix |
+
+  Without a prefix an argument is literal text, so existing mappings keep
+  working. Example: mapping `total` from backend `qty` with transform `add`
+  and argument `param:rate` computes `qty + rate` at execute; mapping
+  `skuLabel` from backend `sku` with transform `concat` over `field:sku`,
+  `literal:-`, `param:code` produces `SKU-1-X`.
 
 ## Product path — nested JSON documents & JSON Schema contracts
 
@@ -1155,8 +1221,9 @@ The chrome calls:
 | Schema catalog | `GET /services/pipelines/{app}/schemas` (**Admin**; DTD/XSD/JSON/XML schema definitions from the application file tree + server `DTD` directory, each with its ready-to-save `file` URL) |
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
 | Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params, condition, `onError` FAIL\|CONTINUE) |
-| Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
-| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform`, `transformArgs`; stage carries `allowEmptyDocReturn`; rows validated against the current backend tank + enabled JSON Schema — inline or `jsonSchemaRef`-backed, loaded fail-closed from the pipeline store — **400** per offending row) |
+| Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**; predicate `leftKind` `COLUMN` or `FUNCTION` allow-listed SQL function expression, `#8551**) |
+| Function catalog | `GET /services/pipelines/functions` (**Admin**; allow-listed SQL functions, built-in mapper transforms, and registered custom UDFs incl. extension-backed `IPSUdfProcessor` entries, `#8551**) |
+| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform` (built-in, registered UDF, or identity), `transformArgs` (literal or Value-system operands); stage carries `allowEmptyDocReturn`; rows validated against the current backend tank + enabled JSON Schema — inline or `jsonSchemaRef`-backed, loaded fail-closed from the pipeline store — **400** per offending row) |
 | Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**; datasource-bound SQL tanks validate `keyColumns` against live primary-key/unique-index metadata; multi-table tanks require table-qualified `alias.column` keys) |
 | Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only; `all` makes multi-table fan-out atomic) |
 | Edit metadata | `PUT /services/pipelines/{idOrName}` (**Admin**; `{description?, requestRoot?}`; null preserves, blank description clears; locked design **409**) |

@@ -544,9 +544,9 @@ export interface PipelineIrMappingEntry {
   backendKind?: string;
   /** Optional per-mapping condition over the source row (MAP-05); blank = always apply. */
   condition?: string;
-  /** Optional safe built-in transform name (MAP-04); blank = identity. */
+  /** Optional safe built-in transform, registered UDF, or blank identity (MAP-04, FN-02). */
   transform?: string;
-  /** Ordered literal transform arguments (FN-03). */
+  /** Ordered literal or Value-system operand arguments (FN-03, VAL-07). */
   transformArgs?: string[];
 }
 
@@ -558,9 +558,9 @@ export interface PipelineMapperEntry {
   backendKind?: string;
   /** Optional per-mapping condition over the source row (MAP-05); blank = always apply. */
   condition?: string;
-  /** Optional safe built-in transform name (MAP-04); blank = identity. */
+  /** Optional safe built-in transform or registered UDF name (MAP-04, FN-02); blank = identity. */
   transform?: string;
-  /** Ordered literal transform arguments (FN-03); comma-separated in the editor. */
+  /** Literal or Value-system operand args (FN-03, VAL-07); comma-separated in the editor. */
   transformArgs?: string[];
 }
 
@@ -939,12 +939,29 @@ export interface PipelineRequestTrace {
   error?: string;
 }
 
+/** One entry in GET /services/pipelines/functions (SEL-07/FN-01/FN-02, #8551). */
+export interface PipelineFunctionDescriptor {
+  name?: string;
+  /** SQL_FUNCTION, TRANSFORM, or UDF. */
+  kind?: string;
+  category?: string;
+  description?: string;
+  /** SQL functions: literal args after the leading column; transforms/UDFs: argument count. */
+  minArgs?: number;
+  maxArgs?: number;
+  /** Backing extension FQN for extension-backed UDFs. */
+  extensionName?: string;
+  adapters?: string[];
+}
+
 /** Nested AND/OR filter group for PUT /services/pipelines/{app}/resources/{resource}/filterGroup. */
 export interface PipelineFilterGroup {
   type?: string;
   op?: string;
   children?: PipelineFilterGroup[];
+  /** COLUMN (default) or FUNCTION (allow-listed SQL function expression, #8551). */
   leftKind?: string;
+  /** Column name, or allow-listed SQL function expression such as ``LOWER(name)``. */
   left?: string;
   operator?: string;
   rightKind?: string;

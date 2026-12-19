@@ -1105,7 +1105,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       // MAP-07: the empty-document policy also holds at final document shaping, so a filter
       // group that drops every row honors allowEmptyDocReturn exactly like an empty backend
       // result (adapter already applied it pre-filter; this re-applies idempotently).
-      rows = PSPipelineHttpAdapter.emptyDocReturnRows(resource);
+      rows = PSPipelineHttpAdapter.emptyDocReturnRows(resource, req);
     }
     recordMapperMeta(resource, result);
     result.setOperation("http-query");
@@ -1188,7 +1188,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     List<Map<String, Object>> rows = adapter.query(plan);
     // MAP-04/MAP-05: per-mapping conditions and transforms run as a post-projection step over
     // the JDBC rows (never as SQL text). MAP-07: honor allowEmptyDocReturn on an empty result.
-    rows = PSPipelineSqlPlanner.applyMapperPostProjection(resource, rows);
+    rows = PSPipelineSqlPlanner.applyMapperPostProjection(resource, rows, req);
     // PDT-02/MAP-02 (#8405): regroup nested-JSON document fields (a/b/c, $.a.b.c) into nested
     // document objects after conditions/transforms ran on flat leaf keys.
     rows = PSPipelineSqlPlanner.applyNestedDocumentProjection(resource, rows);
@@ -1196,7 +1196,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       MapperStageIr mapper =
           resource.getStages() != null ? resource.getStages().getMapper() : null;
       if (mapper != null && mapper.isPresent() && !mapper.isAllowEmptyDocReturn()) {
-        Map<String, Object> forced = PSPipelineSqlPlanner.forcedEmptyRow(resource);
+        Map<String, Object> forced = PSPipelineSqlPlanner.forcedEmptyRow(resource, req);
         if (forced != null) {
           rows = List.of(forced);
         }

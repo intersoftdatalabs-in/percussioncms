@@ -111,6 +111,50 @@ class PipelineMapperConditionTransformTest {
   }
 
   @Test
+  @DisplayName("argument-driven transforms and Value-system operands pass (#8551)")
+  void argumentDrivenTransformsAndValueOperands_pass() {
+    PipelineMapperEntry row = row();
+    row.setTransform("multiply");
+    row.setTransformArgs(List.of("field:qty", "field:price"));
+    bodyWith(row).requireWriteFields();
+
+    PipelineMapperEntry concat = row();
+    concat.setTransform("concat");
+    concat.setTransformArgs(
+        List.of("field:sku", "literal:-", "param:code", "user:name", "cms:CONTENTSTATUS.STATEID"));
+    bodyWith(concat).requireWriteFields();
+
+    PipelineMapperEntry divide = row();
+    divide.setTransform("divide");
+    divide.setTransformArgs(List.of("param:total", "param:count"));
+    bodyWith(divide).requireWriteFields();
+  }
+
+  @Test
+  @DisplayName("malformed Value-system operand tokens are rejected (#8551)")
+  void malformedValueSystemOperands_fail() {
+    PipelineMapperEntry emptyOperand = row();
+    emptyOperand.setTransform("concat");
+    emptyOperand.setTransformArgs(List.of("field:"));
+    assertThrows(
+        IllegalArgumentException.class, () -> bodyWith(emptyOperand).requireWriteFields());
+
+    PipelineMapperEntry badCms = row();
+    badCms.setTransform("concat");
+    badCms.setTransformArgs(List.of("cms:BOGUS.COLUMN"));
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class, () -> bodyWith(badCms).requireWriteFields());
+    assertTrue(ex.getMessage().contains("CMS"), ex.getMessage());
+
+    PipelineMapperEntry badArity = row();
+    badArity.setTransform("multiply");
+    badArity.setTransformArgs(List.of("field:qty"));
+    assertThrows(
+        IllegalArgumentException.class, () -> bodyWith(badArity).requireWriteFields());
+  }
+
+  @Test
   @DisplayName("wrapped JSON carries condition/transform/args in order")
   void wrappedJson_roundTrips() throws Exception {
     ObjectMapper mapper =

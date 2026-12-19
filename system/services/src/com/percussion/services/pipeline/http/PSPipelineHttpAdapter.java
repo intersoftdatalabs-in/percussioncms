@@ -99,9 +99,9 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     if (raw.isEmpty()) {
       // MAP-07 empty-document policy (classic PSDataMapper semantics): return the empty
       // document when allowed; otherwise mimic one row of mapped nulls for processing.
-      return emptyDocReturnRows(resource);
+      return emptyDocReturnRows(resource, request);
     }
-    return mapRows(resource, raw);
+    return mapRows(resource, raw, request);
   }
 
   /**
@@ -442,6 +442,17 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
    */
   public static List<Map<String, Object>> emptyDocReturnRows(PipelineResourceIr resource)
       throws PSPipelineIrException {
+    return emptyDocReturnRows(resource, PipelineExecuteRequest.empty());
+  }
+
+  /**
+   * Request-aware empty-document policy (#8551): transform arguments may reference Value-system
+   * request context operands (FN-03/VAL-07).
+   */
+  public static List<Map<String, Object>> emptyDocReturnRows(
+      PipelineResourceIr resource, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     MapperStageIr mapper =
         resource.getStages() != null ? resource.getStages().getMapper() : null;
     if (mapper == null || !mapper.isPresent() || mapper.isAllowEmptyDocReturn()) {
@@ -463,7 +474,7 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
             forced,
             m.getDocumentField().trim(),
             PSPipelineMappingEvaluator.applyTransform(
-                m.getTransform(), m.getTransformArgs(), null));
+                m.getTransform(), m.getTransformArgs(), null, Map.of(), req));
       } catch (IllegalArgumentException e) {
         throw new PSPipelineIrException(
             "Invalid mapper condition/transform on resource " + resource.getName()
@@ -521,6 +532,17 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
 
   static List<Map<String, Object>> mapRows(PipelineResourceIr resource, List<Map<String, Object>> raw)
       throws PSPipelineIrException {
+    return mapRows(resource, raw, PipelineExecuteRequest.empty());
+  }
+
+  /**
+   * Request-aware row mapping (#8551): transform arguments may reference Value-system request
+   * context operands (FN-03/VAL-07) alongside source-row {@code field:} operands.
+   */
+  static List<Map<String, Object>> mapRows(
+      PipelineResourceIr resource, List<Map<String, Object>> raw, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     MapperStageIr mapper = resource.getStages() != null ? resource.getStages().getMapper() : null;
     List<MappingEntryIr> mappings =
         mapper != null && mapper.isPresent() && mapper.getMappings() != null
@@ -555,7 +577,7 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
           }
           value =
               PSPipelineMappingEvaluator.applyTransform(
-                  m.getTransform(), m.getTransformArgs(), value);
+                  m.getTransform(), m.getTransformArgs(), value, context, req);
         } catch (IllegalArgumentException e) {
           throw new PSPipelineIrException(
               "Invalid mapper condition/transform on resource " + resource.getName() + ": "

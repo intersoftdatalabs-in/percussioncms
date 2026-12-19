@@ -1822,6 +1822,11 @@ export const DEV_MSG_KEYS = {
   PIPE_FILTER_REMOVE_PREDICATE: "perc.ui.developer@Remove predicate",
   PIPE_FILTER_ADD_NESTED_PREDICATE: "perc.ui.developer@Add nested predicate",
   PIPE_FILTER_REMOVE_NESTED_PREDICATE: "perc.ui.developer@Remove nested predicate",
+  PIPE_FILTER_LEFT_KIND: "perc.ui.developer@Left operand kind",
+  PIPE_FILTER_FUNCTION_PICK: "perc.ui.developer@Pick SQL function",
+  PIPE_MAPPER_ARG_KIND: "perc.ui.developer@Operand kind",
+  PIPE_MAPPER_ARG_NAME: "perc.ui.developer@Operand name",
+  PIPE_MAPPER_ARG_ADD: "perc.ui.developer@Add operand",
   PIPE_CATALOG_REFRESH: "perc.ui.developer@Refresh catalog",
   PIPE_CATALOG_ERROR:
     "perc.ui.developer@Could not load the live catalog; manual entry still works.",

@@ -64,16 +64,24 @@ public class PipelineMapperEntry {
   private String condition;
 
   /**
-   * Optional safe built-in/UDF transform applied to the backend value after it is read (MAP-04 /
-   * FN-01..03): {@code identity}, {@code upper}, {@code lower}, {@code trim}, {@code title},
-   * {@code slug}, {@code length}, {@code default}, {@code prefix}, {@code suffix}, {@code
-   * replace}. Blank/null means identity. Unknown names and wrong argument counts are a 400.
+   * Optional safe built-in transform, registered custom UDF (FN-02; extension-backed {@code
+   * IPSUdfProcessor} or in-code registration), or identity applied to the backend value after it
+   * is read (MAP-04 / FN-01..03, #8551): {@code identity}, {@code upper}, {@code lower}, {@code
+   * trim}, {@code title}, {@code slug}, {@code length}, {@code default}, {@code prefix}, {@code
+   * suffix}, {@code replace}, {@code coalesce}, {@code concat}, {@code multiply}, {@code add},
+   * {@code subtract}, {@code divide}. Blank/null means identity. Unknown names and wrong
+   * argument counts are a 400.
    */
-  @Schema(description = "Optional safe built-in transform name (blank = identity)")
+  @Schema(description = "Optional safe built-in transform or registered UDF name (blank = identity)")
   private String transform;
 
-  /** Ordered literal transform arguments (FN-03); empty when the transform takes none. */
-  @Schema(description = "Ordered literal transform arguments")
+  /**
+   * Ordered transform arguments (FN-03, VAL-07): literal text, or Value-system operand tokens
+   * {@code field:NAME} (source row), {@code param:NAME}, {@code user:NAME}, {@code header:NAME},
+   * {@code cookie:NAME}, {@code cms:TABLE.COLUMN}, or {@code literal:TEXT}; empty when the
+   * transform takes none.
+   */
+  @Schema(description = "Ordered transform arguments (literal text or Value-system operands)")
   private List<String> transformArgs = new ArrayList<>();
 
   public String getDocumentField() {

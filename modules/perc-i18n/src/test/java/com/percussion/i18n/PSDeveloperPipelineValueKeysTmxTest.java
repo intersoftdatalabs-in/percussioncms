@@ -43,7 +43,15 @@ public class PSDeveloperPipelineValueKeysTmxTest {
 
   /** New {@code perc.ui.developer@...} keys added by #8351 (en-us fallback text). */
   private static final List<String> EXPECTED_ENGLISH =
-      List.of("Value type", "Literal type", "Collection values (comma separated)");
+      List.of(
+          "Value type",
+          "Literal type",
+          "Collection values (comma separated)",
+          "Left operand kind",
+          "Pick SQL function",
+          "Operand kind",
+          "Operand name",
+          "Add operand");
 
   @Test
   public void valueSelectorKeys_areRegisteredWithEnglishFallback() throws Exception {

@@ -28,6 +28,7 @@ import com.percussion.services.pipeline.model.MappingEntryIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.PSPipelineFilterGroup;
+import com.percussion.services.pipeline.PSPipelineFunctionCatalog;
 import com.percussion.services.pipeline.PSPipelineValueCoercion;
 import com.percussion.services.pipeline.model.FilterGroupIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
@@ -2241,9 +2242,7 @@ public final class PSPipelineSqlPlanner {
       boolean multiTable)
       throws PSPipelineIrException {
     String op = requireClauseOperator(clause, resourceName);
-    requireLeftColumn(clause, resourceName);
-    String leftSql =
-        backendColumnSql(clause.getLeft() != null ? clause.getLeft() : "", multiTable);
+    String leftSql = leftOperandSql(clause, multiTable, resourceName);
     String bool = normalizedBooleanOp(clause, resourceName);
 
     if (UNARY_OPS.contains(op)) {
@@ -2290,16 +2289,42 @@ public final class PSPipelineSqlPlanner {
     return normalizeOperator(opRaw);
   }
 
-  private static void requireLeftColumn(WhereClauseIr clause, String resourceName)
+  /**
+   * Compile the predicate left operand: a backend column, or an allow-listed SQL function
+   * expression over a column (SEL-07/FN-01). The function name comes from the allow-list and the
+   * column is quoted through {@link #backendColumnSql}; literal arguments are rendered canonically
+   * by {@link PSPipelineFunctionCatalog}, so no raw authored text reaches SQL.
+   */
+  private static String leftOperandSql(
+      WhereClauseIr clause, boolean multiTable, String resourceName)
       throws PSPipelineIrException {
-    if (!WhereClauseIr.KIND_COLUMN.equals(clause.getLeftKind())) {
-      throw new PSPipelineIrException(
-          "Where-clause IR left side must be COLUMN (got "
-              + clause.getLeftKind()
-              + ") on resource: "
-              + resourceName
-              + " — use nativeStatement for non-column predicates");
+    String leftKind =
+        clause.getLeftKind() != null
+            ? clause.getLeftKind().trim().toUpperCase(Locale.ROOT)
+            : "";
+    if (WhereClauseIr.KIND_COLUMN.equals(leftKind)) {
+      return backendColumnSql(clause.getLeft() != null ? clause.getLeft() : "", multiTable);
     }
+    if (WhereClauseIr.KIND_FUNCTION.equals(leftKind)) {
+      PSPipelineFunctionCatalog.SqlFunctionCall call;
+      try {
+        call = PSPipelineFunctionCatalog.parseExpression(clause.getLeft());
+      } catch (IllegalArgumentException e) {
+        throw new PSPipelineIrException(
+            "Where-clause SQL function is invalid on resource: "
+                + resourceName
+                + ": "
+                + e.getMessage(),
+            e);
+      }
+      return PSPipelineFunctionCatalog.toSql(call, backendColumnSql(call.column(), multiTable));
+    }
+    throw new PSPipelineIrException(
+        "Where-clause IR left side must be COLUMN or FUNCTION (got "
+            + clause.getLeftKind()
+            + ") on resource: "
+            + resourceName
+            + " — use nativeStatement for non-column predicates");
   }
 
   private static String normalizedBooleanOp(WhereClauseIr clause, String resourceName)
@@ -2876,10 +2901,23 @@ public final class PSPipelineSqlPlanner {
    */
   public static List<Map<String, Object>> applyMapperPostProjection(
       PipelineResourceIr resource, List<Map<String, Object>> rows) throws PSPipelineIrException {
+    return applyMapperPostProjection(resource, rows, PipelineExecuteRequest.empty());
+  }
+
+  /**
+   * Request-aware post-projection (#8551): mapper transform arguments may reference request
+   * parameters and server-trusted context (Value-system operands, FN-03/VAL-07).
+   */
+  public static List<Map<String, Object>> applyMapperPostProjection(
+      PipelineResourceIr resource,
+      List<Map<String, Object>> rows,
+      PipelineExecuteRequest request)
+      throws PSPipelineIrException {
     Objects.requireNonNull(resource, "resource");
     if (rows == null || rows.isEmpty()) {
       return rows;
     }
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     List<ColumnMapping> mappings = columnMappings(resource);
     boolean anyConditionOrTransform =
         mappings.stream().anyMatch(m -> hasConditionOrTransform(m.entry));
@@ -2892,7 +2930,7 @@ public final class PSPipelineSqlPlanner {
       Map<String, Object> context = conditionContext(row, mappings);
       for (ColumnMapping m : mappings) {
         if (hasConditionOrTransform(m.entry)) {
-          applyConditionedMapping(resource, row, dest, context, m);
+          applyConditionedMapping(resource, row, dest, context, m, req);
         }
       }
       // A row whose every field was condition-suppressed carries no document
@@ -2917,7 +2955,8 @@ public final class PSPipelineSqlPlanner {
       Map<String, Object> row,
       Map<String, Object> dest,
       Map<String, Object> context,
-      ColumnMapping m)
+      ColumnMapping m,
+      PipelineExecuteRequest request)
       throws PSPipelineIrException {
     String actualKey = findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
     if (actualKey == null) {
@@ -2931,7 +2970,7 @@ public final class PSPipelineSqlPlanner {
       if (applies) {
         transformed =
             PSPipelineMappingEvaluator.applyTransform(
-                m.entry.getTransform(), m.entry.getTransformArgs(), value);
+                m.entry.getTransform(), m.entry.getTransformArgs(), value, context, request);
       } else {
         // Fail closed on tampered transforms even for suppressed rows.
         PSPipelineMappingEvaluator.validateTransform(
@@ -2971,7 +3010,15 @@ public final class PSPipelineSqlPlanner {
    */
   public static Map<String, Object> forcedEmptyRow(PipelineResourceIr resource)
       throws PSPipelineIrException {
+    return forcedEmptyRow(resource, PipelineExecuteRequest.empty());
+  }
+
+  /** Request-aware forced-null row (#8551): transform args may reference request context. */
+  public static Map<String, Object> forcedEmptyRow(
+      PipelineResourceIr resource, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
     Objects.requireNonNull(resource, "resource");
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     List<ColumnMapping> mappings = columnMappings(resource);
     if (mappings.isEmpty()) {
       return null;
@@ -2987,7 +3034,7 @@ public final class PSPipelineSqlPlanner {
         }
         Object transformed =
             PSPipelineMappingEvaluator.applyTransform(
-                m.entry.getTransform(), m.entry.getTransformArgs(), null);
+                m.entry.getTransform(), m.entry.getTransformArgs(), null, Map.of(), req);
         if (m.nestedJson) {
           PSPipelineNestedJson.putNested(dest, m.documentPath, transformed);
         } else {

@@ -67,6 +67,7 @@ import {
   testDatasourceBackendConnection,
   promotePipelineToNativeIr,
   testInvokeResource,
+  listPipelineFunctions,
   updatePipelineApplicationMetadata,
   updatePipelineResource,
 } from "../api/developer/pipelinesApi";
@@ -88,6 +89,7 @@ import type {
   PipelineExecuteRequest,
   PipelineExecuteResult,
   PipelineFilterGroup,
+  PipelineFunctionDescriptor,
   PipelineHttpBackendTank,
   PipelineIrBackendTable,
   PipelineIrDocument,
@@ -121,8 +123,11 @@ import {
   addRootFilterPredicate,
   clientFilterGroupError,
   defaultNestedFilterGroup,
+  FILTER_FUNCTION_ARG_PREFIXES,
+  FILTER_LEFT_KINDS,
   isFilterUnaryOperator,
   nestedFilterGroup,
+  parseSqlFunctionExpression,
   patchNestedFilterPredicate,
   patchRootFilterPredicate,
   removeNestedFilterPredicate,
@@ -130,6 +135,8 @@ import {
   rootFilterPredicates,
   setNestedFilterOp,
   setRootFilterOp,
+  SQL_FUNCTION_CATALOG,
+  sqlFunctionLeft,
 } from "./pipelineFilterGroup";
 import { PipelineHooksEditor } from "./PipelineHooksEditor";
 import { CatalogPickSelect } from "./PipelineCatalogPicker";
@@ -318,24 +325,77 @@ function FilterPredicateRow(props: {
     onChange(patch);
   }
 
+  const leftKind = String(node.leftKind ?? "COLUMN").trim().toUpperCase() || "COLUMN";
+  const parsedFunction =
+    leftKind === "FUNCTION" ? parseSqlFunctionExpression(node.left || "") : null;
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-      <CatalogPickSelect
-        selectTestId={`${testPrefix}-left-pick`}
-        ariaLabel={`${DEV_MSG.PIPE_CATALOG_COLUMN_PICK}${ariaLabelSuffix || ""}`}
-        value={node.left || ""}
-        options={leftOptions || []}
-        onChange={(v) => onChange({ left: v })}
+      <select
+        data-testid={`${testPrefix}-left-kind`}
+        aria-label={`${DEV_MSG.PIPE_FILTER_LEFT_KIND}${ariaLabelSuffix || ""}`}
+        value={leftKind}
+        onChange={(e) => {
+          const nextKind = e.target.value;
+          if (nextKind === "FUNCTION") {
+            onChange({
+              leftKind: nextKind,
+              left: sqlFunctionLeft(node.left || "", SQL_FUNCTION_CATALOG[0].name),
+            });
+          } else {
+            const parsed = parseSqlFunctionExpression(node.left || "");
+            onChange({
+              leftKind: nextKind,
+              left: parsed ? parsed.column : node.left || "",
+            });
+          }
+        }}
         disabled={disabled}
-        placeholder={DEV_MSG.PIPE_CATALOG_COLUMN_PICK}
-      />
+        style={{ ...textInput, maxWidth: "120px" }}
+      >
+        {FILTER_LEFT_KINDS.map((kind) => (
+          <option key={kind} value={kind}>
+            {kind}
+          </option>
+        ))}
+      </select>
+      {leftKind === "FUNCTION" ? (
+        <select
+          data-testid={`${testPrefix}-left-function`}
+          aria-label={`${DEV_MSG.PIPE_FILTER_FUNCTION_PICK}${ariaLabelSuffix || ""}`}
+          value={parsedFunction?.name || SQL_FUNCTION_CATALOG[0].name}
+          onChange={(e) =>
+            onChange({
+              leftKind: "FUNCTION",
+              left: sqlFunctionLeft(node.left || "", e.target.value),
+            })
+          }
+          disabled={disabled}
+          style={{ ...textInput, maxWidth: "150px" }}
+        >
+          {SQL_FUNCTION_CATALOG.map((fn) => (
+            <option key={fn.name} value={fn.name}>
+              {fn.name}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <CatalogPickSelect
+          selectTestId={`${testPrefix}-left-pick`}
+          ariaLabel={`${DEV_MSG.PIPE_CATALOG_COLUMN_PICK}${ariaLabelSuffix || ""}`}
+          value={node.left || ""}
+          options={leftOptions || []}
+          onChange={(v) => onChange({ left: v })}
+          disabled={disabled}
+          placeholder={DEV_MSG.PIPE_CATALOG_COLUMN_PICK}
+        />
+      )}
       <input
         data-testid={`${testPrefix}-left`}
-        aria-label={`${DEV_MSG.PIPE_FILTER_COLUMN}${ariaLabelSuffix || ""}`}
+        aria-label={`${leftKind === "FUNCTION" ? DEV_MSG.PIPE_FILTER_FUNCTION_PICK : DEV_MSG.PIPE_FILTER_COLUMN}${ariaLabelSuffix || ""}`}
         value={node.left || ""}
         onChange={(e) => onChange({ left: e.target.value })}
         disabled={disabled}
-        style={{ ...textInput, maxWidth: "160px" }}
+        style={{ ...textInput, maxWidth: leftKind === "FUNCTION" ? "220px" : "160px" }}
       />
       <select
         data-testid={`${testPrefix}-op`}
@@ -457,6 +517,65 @@ function FilterPredicateRow(props: {
           </label>
         </>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Value-system operand picker for mapper transform arguments (#8551, FN-03/VAL-07): appends
+ * `field:`, `param:`, `user:`, `header:`, `cookie:`, `cms:`, or `literal:` tokens to the row's
+ * transformArgs so multi-field computed expressions and request-context arguments are authored
+ * without hand-typing prefixes.
+ */
+function MapperArgPicker(props: {
+  index: number;
+  disabled: boolean;
+  onAdd: (token: string) => void;
+}) {
+  const { index, disabled, onAdd } = props;
+  const [kind, setKind] = React.useState<string>(FILTER_FUNCTION_ARG_PREFIXES[0]);
+  const [name, setName] = React.useState("");
+  function add() {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    onAdd(`${kind}${trimmed}`);
+    setName("");
+  }
+  return (
+    <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+      <select
+        data-testid={`developer-pipe-mapper-arg-kind-${index}`}
+        aria-label={`${DEV_MSG.PIPE_MAPPER_ARG_KIND} ${index + 1}`}
+        value={kind}
+        onChange={(e) => setKind(e.target.value)}
+        disabled={disabled}
+        style={{ ...textInput, maxWidth: "100px" }}
+      >
+        {FILTER_FUNCTION_ARG_PREFIXES.map((prefix) => (
+          <option key={prefix} value={prefix}>
+            {prefix}
+          </option>
+        ))}
+      </select>
+      <input
+        data-testid={`developer-pipe-mapper-arg-name-${index}`}
+        aria-label={`${DEV_MSG.PIPE_MAPPER_ARG_NAME} ${index + 1}`}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        disabled={disabled}
+        style={{ ...textInput, maxWidth: "140px" }}
+        autoComplete="off"
+      />
+      <button
+        type="button"
+        data-testid={`developer-pipe-mapper-arg-add-${index}`}
+        aria-label={`${DEV_MSG.PIPE_MAPPER_ARG_ADD} ${index + 1}`}
+        disabled={disabled || !name.trim()}
+        onClick={add}
+        style={disabled || !name.trim() ? disabledSecondary : secondaryButton}
+      >
+        {DEV_MSG.PIPE_MAPPER_ARG_ADD}
+      </button>
     </div>
   );
 }
@@ -680,7 +799,15 @@ export function clientMapperRowError(rows: PipelineMapperEntry[]): string | null
     // surfaces the same 400 client-side instead of a round-trip error.
     const transform = (row?.transform || "").trim().toLowerCase();
     const args = Array.isArray(row?.transformArgs) ? row.transformArgs : [];
-    if (transform === "default" || transform === "prefix" || transform === "suffix") {
+    if (
+      transform === "" ||
+      transform === "identity" ||
+      ["upper", "lower", "trim", "title", "slug", "length"].includes(transform)
+    ) {
+      if (args.length > 0) {
+        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
+      }
+    } else if (transform === "default" || transform === "prefix" || transform === "suffix") {
       if (args.length !== 1) {
         return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
       }
@@ -688,9 +815,20 @@ export function clientMapperRowError(rows: PipelineMapperEntry[]): string | null
       if (args.length !== 2 || !(args[0] || "").trim()) {
         return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
       }
-    } else if (args.length > 0) {
-      return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
+    } else if (transform === "coalesce" || transform === "concat") {
+      if (args.length < 1 || args.length > 8) {
+        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
+      }
+    } else if (transform === "multiply" || transform === "add") {
+      if (args.length < 2 || args.length > 8) {
+        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
+      }
+    } else if (transform === "subtract" || transform === "divide") {
+      if (args.length !== 2) {
+        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
+      }
     }
+    // Registered custom UDF names are validated against the server registry at save time.
   }
   return null;
 }
@@ -1657,6 +1795,7 @@ export function PipelineDetailPanel({
   const [filterBusy, setFilterBusy] = useState(false);
   const [filterError, setFilterError] = useState<string | null>(null);
   const [filterNotice, setFilterNotice] = useState<string | null>(null);
+  const [functionCatalog, setFunctionCatalog] = useState<PipelineFunctionDescriptor[]>([]);
   const [mapperRows, setMapperRows] = useState<PipelineMapperEntry[]>([emptyMapperRow()]);
   const [mapperAllowEmpty, setMapperAllowEmpty] = useState(false);
   const [mapperBusy, setMapperBusy] = useState(false);
@@ -1820,6 +1959,35 @@ export function PipelineDetailPanel({
   );
   const catalogBareColumns = bareColumnOptions(sqlColumnRefs, pipelineCatalog.columnsByTable);
   const catalogBackendOptions = [...catalogQualifiedColumns, ...catalogBareColumns];
+  const catalogTransformOptions = functionCatalog
+    .filter((f) => String(f.kind ?? "").toUpperCase() === "TRANSFORM")
+    .map((f) => String(f.name ?? "").trim())
+    .filter((name) => name && name !== "identity");
+  const catalogUdfOptions = functionCatalog
+    .filter((f) => String(f.kind ?? "").toUpperCase() === "UDF")
+    .map((f) => String(f.name ?? "").trim())
+    .filter(Boolean);
+  const transformOptions =
+    catalogTransformOptions.length > 0
+      ? catalogTransformOptions
+      : [
+          "upper",
+          "lower",
+          "trim",
+          "title",
+          "slug",
+          "length",
+          "default",
+          "prefix",
+          "suffix",
+          "replace",
+          "coalesce",
+          "concat",
+          "multiply",
+          "add",
+          "subtract",
+          "divide",
+        ];
   const multiTableTank =
     sqlTables.filter((row) => (row.table || "").trim() !== "").length > 1;
   const catalogPrimaryKeys = primaryKeyColumns(sqlColumnRefs, pipelineCatalog.columnsByTable);
@@ -2543,6 +2711,25 @@ export function PipelineDetailPanel({
         if (cancelled) return;
         setExtensionCatalog([]);
         setExtensionCatalogError(DEV_MSG.PIPE_HOOKS_CATALOG_LOAD_ERROR);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, idOrName, detail]);
+
+  // Pipeline function catalog (#8551, SEL-07/FN-01/FN-02): SQL functions, transforms, UDFs.
+  useEffect(() => {
+    if (!isAdmin || detail == null) {
+      setFunctionCatalog([]);
+      return;
+    }
+    let cancelled = false;
+    listPipelineFunctions()
+      .then((list) => {
+        if (!cancelled) setFunctionCatalog(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (!cancelled) setFunctionCatalog([]);
       });
     return () => {
       cancelled = true;
@@ -6852,22 +7039,22 @@ export function PipelineDetailPanel({
                     style={{ ...textInput, maxWidth: "140px" }}
                   >
                     <option value="">identity</option>
-                    {[
-                      "upper",
-                      "lower",
-                      "trim",
-                      "title",
-                      "slug",
-                      "length",
-                      "default",
-                      "prefix",
-                      "suffix",
-                      "replace",
-                    ].map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
+                    <optgroup label="Transforms">
+                      {transformOptions.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {catalogUdfOptions.length > 0 ? (
+                      <optgroup label="UDFs">
+                        {catalogUdfOptions.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
                   </select>
                   <input
                     data-testid={`developer-pipe-mapper-args-${i}`}
@@ -6883,6 +7070,15 @@ export function PipelineDetailPanel({
                     style={{ ...textInput, maxWidth: "160px" }}
                     placeholder={DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS}
                     autoComplete="off"
+                  />
+                  <MapperArgPicker
+                    index={i}
+                    disabled={fieldsLocked || mapperBusy}
+                    onAdd={(token) =>
+                      updateMapperRow(i, {
+                        transformArgs: [...(row.transformArgs || []), token],
+                      })
+                    }
                   />
                   <input
                     data-testid={`developer-pipe-mapper-condition-${i}`}

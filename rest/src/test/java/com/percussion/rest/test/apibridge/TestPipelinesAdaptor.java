@@ -241,6 +241,12 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   @Override
+  public List<com.percussion.rest.pipelines.PipelineFunctionDescriptor> listFunctionCatalog(
+      URI baseUri) {
+    return List.of();
+  }
+
+  @Override
   public PipelineWebhookHooks putWebhookHooks(
       URI baseUri, String appName, String resourceName, PipelineWebhookHooks hooks) {
     PipelineWebhookHooks out = hooks != null ? hooks : new PipelineWebhookHooks();

@@ -22,8 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.services.pipeline.model.PipelineExecuteRequest;
+import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +37,11 @@ import org.junit.jupiter.api.Test;
  */
 @DisplayName("Pipeline mapping evaluator (conditions + transforms)")
 class PSPipelineMappingEvaluatorTest {
+
+  @AfterEach
+  void clearTestUdfs() {
+    PSPipelineUdfRegistry.clear();
+  }
 
   @Test
   @DisplayName("transforms: string built-ins and identity")
@@ -147,5 +156,167 @@ class PSPipelineMappingEvaluatorTest {
         () ->
             PSPipelineMappingEvaluator.matchesCondition(
                 "qty ~ 5", Map.of("qty", 1)));
+  }
+
+  @Test
+  @DisplayName("transforms: multi-field computed expressions (FN-02/FN-03, Scenario P1 total)")
+  void applyTransform_argumentDrivenTransforms() {
+    assertEquals(
+        0,
+        new BigDecimal("6")
+            .compareTo(
+                (BigDecimal)
+                    PSPipelineMappingEvaluator.applyTransform(
+                        "multiply", List.of("2", "3"), null)));
+    assertEquals(
+        0,
+        new BigDecimal("7.5")
+            .compareTo(
+                (BigDecimal)
+                    PSPipelineMappingEvaluator.applyTransform(
+                        "multiply", List.of("2.5", "3"), null)));
+    assertEquals(
+        0,
+        new BigDecimal("5")
+            .compareTo(
+                (BigDecimal)
+                    PSPipelineMappingEvaluator.applyTransform("add", List.of("2", "3"), null)));
+    assertEquals(
+        0,
+        new BigDecimal("-1")
+            .compareTo(
+                (BigDecimal)
+                    PSPipelineMappingEvaluator.applyTransform(
+                        "subtract", List.of("2", "3"), null)));
+    assertEquals(
+        0,
+        new BigDecimal("1.5")
+            .compareTo(
+                (BigDecimal)
+                    PSPipelineMappingEvaluator.applyTransform(
+                        "divide", List.of("3", "2"), null)));
+    assertNull(
+        PSPipelineMappingEvaluator.applyTransform(
+            "multiply", List.of("field:qty", "field:price"), 0, Map.of("qty", 3), null));
+    assertEquals("fallback", PSPipelineMappingEvaluator.applyTransform("coalesce", List.of("", "fallback"), null));
+    assertEquals("real", PSPipelineMappingEvaluator.applyTransform("coalesce", List.of("x"), "real"));
+    assertEquals("PRE-SKU", PSPipelineMappingEvaluator.applyTransform("concat", List.of("PRE-", "SKU"), null));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            PSPipelineMappingEvaluator.applyTransform(
+                "multiply", List.of("not-numeric", "2"), null));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            PSPipelineMappingEvaluator.applyTransform("divide", List.of("1", "0"), null));
+  }
+
+  @Test
+  @DisplayName("transforms: Value-system operands resolve from row and trusted request context (VAL-07)")
+  void applyTransform_valueSystemOperandsResolve() {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("qty", 3);
+    row.put("price", "2.50");
+    row.put("sku", "SKU-1");
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setParams(Map.of("code", "ABC"));
+    req.setUserContext(Map.of("name", "nate"));
+    req.setHeaders(Map.of("X-QA-Type", "workflow"));
+    req.setCookies(Map.of("session", "s1"));
+    req.setCmsItemStatus(Map.of("CONTENTSTATUS.STATEID", "2"));
+
+    assertEquals(
+        0,
+        new BigDecimal("7.50")
+            .compareTo(
+                (BigDecimal)
+                    PSPipelineMappingEvaluator.applyTransform(
+                        "multiply",
+                        List.of("field:qty", "field:price"),
+                        null,
+                        row,
+                        req)));
+    assertEquals(
+        "SKU-1-ABC-nate",
+        PSPipelineMappingEvaluator.applyTransform(
+            "concat",
+            List.of("field:sku", "literal:-", "param:code", "literal:-", "user:name"),
+            null,
+            row,
+            req));
+    assertEquals(
+        "ABC",
+        PSPipelineMappingEvaluator.applyTransform(
+            "coalesce", List.of("field:missing", "param:code"), null, row, req));
+    assertEquals(
+        "workflow",
+        PSPipelineMappingEvaluator.applyTransform(
+            "concat", List.of("header:X-QA-Type"), null, row, req));
+    assertEquals(
+        "s1",
+        PSPipelineMappingEvaluator.applyTransform(
+            "concat", List.of("cookie:session"), null, row, req));
+    assertEquals(
+        "2",
+        PSPipelineMappingEvaluator.applyTransform(
+            "concat", List.of("cms:CONTENTSTATUS.STATEID"), null, row, req));
+    // Missing request operand resolves null; coalesce falls through to the next argument.
+    assertEquals(
+        "fallback",
+        PSPipelineMappingEvaluator.applyTransform(
+            "coalesce", List.of("param:absent", "literal:fallback"), null, row, req));
+  }
+
+  @Test
+  @DisplayName("validation rejects empty operand names, bad CMS refs, and unknown UDFs")
+  void validateTransform_operandAndUdfValidation() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSPipelineMappingEvaluator.validateTransform("concat", List.of("field:")));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            PSPipelineMappingEvaluator.validateTransform(
+                "concat", List.of("cms:BOGUS.COLUMN")));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            PSPipelineMappingEvaluator.validateTransform(
+                "concat", List.of("param:")));
+    // Valid operand tokens pass for the new transforms.
+    PSPipelineMappingEvaluator.validateTransform(
+        "concat", List.of("field:sku", "param:code", "cms:CONTENTSTATUS.STATEID"));
+    assertFalse(PSPipelineMappingEvaluator.isSupportedTransform("shout"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSPipelineMappingEvaluator.validateTransform("unknownUdf", List.of()));
+  }
+
+  @Test
+  @DisplayName("registered custom UDF is validated and invoked with value, args, and context (FN-02)")
+  void registeredUdf_invokedWithValueArgsAndContext() {
+    PSPipelineUdfRegistry.register(
+        new PSPipelineUdfRegistry.UdfDescriptor(
+            "shout", null, "Upper-case with suffix from args/context", 1, 1, false),
+        (value, args, context, request) ->
+            String.valueOf(value).toUpperCase()
+                + args.get(0)
+                + (context.get("sku") != null ? context.get("sku") : ""));
+    assertTrue(PSPipelineMappingEvaluator.isSupportedTransform("shout"));
+    PSPipelineMappingEvaluator.validateTransform("shout", List.of("!"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSPipelineMappingEvaluator.validateTransform("shout", List.of()));
+    assertEquals(
+        "HI!SKU-1",
+        PSPipelineMappingEvaluator.applyTransform(
+            "shout", List.of("!"), "hi", Map.of("sku", "SKU-1"), PipelineExecuteRequest.empty()));
+    // Wrong runtime arity fails closed too.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            PSPipelineMappingEvaluator.applyTransform(
+                "shout", List.of("a", "b"), "hi", Map.of(), PipelineExecuteRequest.empty()));
   }
 }

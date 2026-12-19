@@ -55,6 +55,159 @@ export const FILTER_CMS_ITEM_STATUS_REFS = [
 /** Typed-literal coercion types (VAL-02). */
 export const FILTER_VALUE_TYPES = ["STRING", "NUMBER", "BOOLEAN", "DATE"] as const;
 
+/** Selector predicate left-operand kinds (#8551, SEL-07): backend column or allow-listed SQL function. */
+export const FILTER_LEFT_KINDS = ["COLUMN", "FUNCTION"] as const;
+
+/** Allow-listed SQL function entry mirrored from PSPipelineFunctionCatalog (#8551, SEL-07/FN-01). */
+export interface SqlFunctionCatalogEntry {
+  name: string;
+  minArgs: number;
+  maxArgs: number;
+  numericArgs: boolean;
+  description: string;
+}
+
+/** Server allow-list mirror; minArgs/maxArgs count literal arguments after the leading column. */
+export const SQL_FUNCTION_CATALOG: readonly SqlFunctionCatalogEntry[] = [
+  { name: "LOWER", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Lower-case the column value" },
+  { name: "UPPER", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Upper-case the column value" },
+  { name: "TRIM", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Trim whitespace" },
+  { name: "LENGTH", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Character length" },
+  { name: "CONCAT", minArgs: 1, maxArgs: 8, numericArgs: false, description: "Concatenate column with literal arguments" },
+  { name: "SUBSTRING", minArgs: 1, maxArgs: 2, numericArgs: true, description: "1-based substring: SUBSTRING(column, start [, length])" },
+  { name: "ABS", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Absolute numeric value" },
+  { name: "CEIL", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Round up to a whole number" },
+  { name: "FLOOR", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Round down to a whole number" },
+  { name: "ROUND", minArgs: 0, maxArgs: 1, numericArgs: true, description: "Round to a number of decimals" },
+  { name: "COALESCE", minArgs: 1, maxArgs: 8, numericArgs: false, description: "First non-null value: column then literal arguments" },
+  { name: "YEAR", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Calendar year" },
+  { name: "MONTH", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Calendar month (1-12)" },
+  { name: "DAY", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Day of month" },
+];
+
+/**
+ * Value-system operand prefixes accepted in mapper transform args (#8551, FN-03/VAL-07). Mirrors
+ * PSPipelineMappingEvaluator.ARG_OPERAND_PREFIXES.
+ */
+export const FILTER_FUNCTION_ARG_PREFIXES = [
+  "field:",
+  "param:",
+  "user:",
+  "header:",
+  "cookie:",
+  "cms:",
+  "literal:",
+] as const;
+
+export function sqlFunctionCatalogEntry(name: unknown): SqlFunctionCatalogEntry | undefined {
+  const upper = String(name ?? "").trim().toUpperCase();
+  return SQL_FUNCTION_CATALOG.find((f) => f.name === upper);
+}
+
+export interface ParsedSqlFunctionExpression {
+  name: string;
+  column: string;
+  args: string[];
+}
+
+/** Parse a selector predicate FUNCTION expression the way PSPipelineFunctionCatalog does. */
+export function parseSqlFunctionExpression(expression: unknown): ParsedSqlFunctionExpression | null {
+  const text = String(expression ?? "").trim();
+  if (!text || text.length > 200) return null;
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)\(([^()]*)\)$/.exec(text);
+  if (!match) return null;
+  const entry = sqlFunctionCatalogEntry(match[1]);
+  if (!entry) return null;
+  const tokens = splitSqlFunctionTokens(match[2]);
+  if (tokens === null || tokens.length === 0) return null;
+  const column = tokens[0].trim();
+  if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(column)) return null;
+  const args: string[] = [];
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i].trim();
+    if (!isSqlFunctionLiteral(entry, token)) return null;
+    args.push(token);
+  }
+  if (args.length < entry.minArgs || args.length > entry.maxArgs) return null;
+  return { name: entry.name, column, args };
+}
+
+function splitSqlFunctionTokens(inner: string): string[] | null {
+  const out: string[] = [];
+  let current = "";
+  let inString = false;
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i];
+    if (c === "'") {
+      current += c;
+      if (inString && i + 1 < inner.length && inner[i + 1] === "'") {
+        current += "'";
+        i++;
+      } else {
+        inString = !inString;
+      }
+    } else if (c === "," && !inString) {
+      out.push(current);
+      current = "";
+    } else {
+      current += c;
+    }
+  }
+  if (inString) return null;
+  out.push(current);
+  if (out.length > 0 && out[out.length - 1].trim() === "") return null;
+  return out;
+}
+
+function isSqlFunctionLiteral(entry: SqlFunctionCatalogEntry, token: string): boolean {
+  if (!token) return false;
+  if (token === "NULL" || token.toUpperCase() === "NULL") return true;
+  if (/^-?[0-9]+(?:\.[0-9]+)?$/.test(token)) return true;
+  if (token.startsWith("'")) {
+    if (entry.numericArgs || token.length < 2 || !token.endsWith("'")) return false;
+    const body = token.slice(1, -1);
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === "'") {
+        if (i + 1 < body.length && body[i + 1] === "'") i++;
+        else return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+/** Build a canonical SQL function expression from a catalog name, column, and literal args. */
+export function buildSqlFunctionExpression(
+  name: string,
+  column: string,
+  args: string[] = [],
+): string {
+  const entry = sqlFunctionCatalogEntry(name);
+  const upper = entry ? entry.name : String(name ?? "").trim().toUpperCase();
+  const parts = [String(column ?? "").trim(), ...args.map((a) => String(a).trim()).filter(Boolean)];
+  return `${upper}(${parts.join(", ")})`;
+}
+
+/**
+ * Rewrite a predicate left operand to use the selected catalog function, retaining the current
+ * column (or the previous function expression's column). Default literal args satisfy minArgs so
+ * the generated expression is immediately valid.
+ */
+export function sqlFunctionLeft(expression: unknown, functionName: string): string {
+  const entry = sqlFunctionCatalogEntry(functionName);
+  if (!entry) return String(expression ?? "");
+  const current = String(expression ?? "").trim();
+  const parsed = parseSqlFunctionExpression(current);
+  const column =
+    parsed?.column ||
+    (/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(current) ? current : "name");
+  const defaults = Array.from({ length: entry.minArgs }, () =>
+    entry.numericArgs ? "1" : "'value'",
+  );
+  return buildSqlFunctionExpression(entry.name, column, defaults);
+}
+
 /**
  * Product SQL operator set (SEL-02, #8485). Mirrors the server whitelist in
  * `PSPipelineFilterGroup.SUPPORTED_OPERATORS` / the SQL planner binary+unary ops so an
@@ -156,7 +309,15 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
   }
   // String() coercion: untyped IR JSON can carry numeric literals (e.g. right=99,
   // #8424); a truthy non-string must validate by its text form, never throw.
-  if (!String(node.left ?? "").trim()) {
+  const leftKind = String(node.leftKind ?? "COLUMN").trim().toUpperCase();
+  if (!(FILTER_LEFT_KINDS as readonly string[]).includes(leftKind)) {
+    return "Filter predicate left type must be COLUMN or FUNCTION";
+  }
+  if (leftKind === "FUNCTION") {
+    if (!parseSqlFunctionExpression(node.left)) {
+      return "Filter predicate SQL function is invalid";
+    }
+  } else if (!String(node.left ?? "").trim()) {
     return "Filter predicate column is required";
   }
   if (!String(node.operator ?? "").trim()) {

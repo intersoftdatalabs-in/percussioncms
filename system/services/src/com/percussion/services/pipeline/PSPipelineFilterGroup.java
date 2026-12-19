@@ -35,6 +35,11 @@ import java.util.regex.Pattern;
  * <p>SQL execute compiles the same tree to parenthesized WHERE; HTTP execute filters mapped
  * document rows in memory so Test invoke against the bundled fixture honors the nested
  * predicate.
+ *
+ * <p>Predicate left operands are either backend columns ({@code leftKind=COLUMN}) or
+ * allow-listed SQL function expressions over a column ({@code leftKind=FUNCTION}, SEL-07/FN-01;
+ * see {@link PSPipelineFunctionCatalog}). Both execute paths evaluate the same function catalog
+ * so SQL and in-memory filtering agree, and raw authored text never reaches SQL unvalidated.
  */
 public final class PSPipelineFilterGroup {
 
@@ -96,12 +101,27 @@ public final class PSPipelineFilterGroup {
       throw new PSPipelineIrException(
           "Filter node type must be GROUP or PREDICATE (got " + node.getType() + ")");
     }
-    if (!WhereClauseIr.KIND_COLUMN.equalsIgnoreCase(
-        node.getLeftKind() != null ? node.getLeftKind().trim() : "")) {
-      throw new PSPipelineIrException("Filter predicate leftKind must be COLUMN");
+    String leftKind =
+        node.getLeftKind() != null
+            ? node.getLeftKind().trim().toUpperCase(Locale.ROOT)
+            : "";
+    boolean functionLeft = WhereClauseIr.KIND_FUNCTION.equals(leftKind);
+    if (!WhereClauseIr.KIND_COLUMN.equals(leftKind) && !functionLeft) {
+      throw new PSPipelineIrException("Filter predicate leftKind must be COLUMN or FUNCTION");
     }
     if (node.getLeft() == null || node.getLeft().isBlank()) {
-      throw new PSPipelineIrException("Filter predicate column is required");
+      throw new PSPipelineIrException(
+          functionLeft
+              ? "Filter predicate SQL function expression is required"
+              : "Filter predicate column is required");
+    }
+    if (functionLeft) {
+      try {
+        PSPipelineFunctionCatalog.parseExpression(node.getLeft());
+      } catch (IllegalArgumentException e) {
+        throw new PSPipelineIrException(
+            "Filter predicate SQL function is invalid: " + e.getMessage(), e);
+      }
     }
     if (node.getOperator() == null || node.getOperator().isBlank()) {
       throw new PSPipelineIrException("Filter predicate operator is required");
@@ -264,7 +284,7 @@ public final class PSPipelineFilterGroup {
       FilterGroupIr node, Map<String, Object> row, PipelineExecuteRequest request)
       throws PSPipelineIrException {
     String op = normalizeOperator(node.getOperator());
-    Object leftVal = lookup(row, node.getLeft());
+    Object leftVal = leftValue(node, row);
     Boolean unary = matchUnaryOperator(op, leftVal);
     if (unary != null) {
       return unary;
@@ -279,6 +299,29 @@ public final class PSPipelineFilterGroup {
       return blankLiteralOutcome(node);
     }
     return matchResolvedValues(node, op, leftVal, rightKind, request);
+  }
+
+  /**
+   * Resolve the predicate left operand: a column lookup, or an allow-listed SQL function applied
+   * in memory to the referenced column value (SEL-07/FN-01).
+   */
+  private static Object leftValue(FilterGroupIr node, Map<String, Object> row)
+      throws PSPipelineIrException {
+    String leftKind =
+        node.getLeftKind() != null
+            ? node.getLeftKind().trim().toUpperCase(Locale.ROOT)
+            : "";
+    if (WhereClauseIr.KIND_FUNCTION.equals(leftKind)) {
+      PSPipelineFunctionCatalog.SqlFunctionCall call =
+          PSPipelineFunctionCatalog.parseExpression(node.getLeft());
+      try {
+        return PSPipelineFunctionCatalog.evaluate(call, lookup(row, call.column()));
+      } catch (IllegalArgumentException e) {
+        throw new PSPipelineIrException(
+            "Filter predicate SQL function " + call.name() + " failed: " + e.getMessage(), e);
+      }
+    }
+    return lookup(row, node.getLeft());
   }
 
   private static Boolean matchUnaryOperator(String op, Object leftVal) {
