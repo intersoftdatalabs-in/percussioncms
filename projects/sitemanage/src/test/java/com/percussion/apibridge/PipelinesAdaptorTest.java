@@ -10295,6 +10295,54 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putUpdater_threePartQualifiedKeyColumnsValidateAgainstUniqueIndex() throws Exception {
+    // db.alias.column keys (#8500 scope 3): unique-index grouping must extract the alias segment
+    // the same way multi-table key validation does, instead of failing to match the full
+    // db.alias prefix against the backend table.
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc =
+        docWithResource(
+            sqlTankResource(
+                "orders",
+                PipelineResourceIr.KIND_UPDATE,
+                "cms",
+                List.of("ID", "NAME", "ORDER_ID")));
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) -> {
+              assertEquals("cms", ds);
+              assertEquals("ORDERS", table);
+              return new PipelinesAdaptor.TableMetadata(
+                  List.of("ID", "NAME", "ORDER_ID"), List.of(List.of("ID")));
+            },
+            cmsCatalog());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater threePart = new PipelineUpdater();
+      threePart.setAllowUpdate(Boolean.TRUE);
+      threePart.setKeyColumns(List.of("cms.o.ID"));
+      PipelineUpdater saved =
+          adaptor.putUpdater(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "orders", threePart);
+      assertEquals(List.of("cms.o.ID"), saved.getKeyColumns());
+
+      PipelineUpdater wrongAlias = new PipelineUpdater();
+      wrongAlias.setAllowUpdate(Boolean.TRUE);
+      wrongAlias.setKeyColumns(List.of("cms.zzz.ID"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", wrongAlias));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("does not match a backend table"), ex.getMessage());
+    }
+  }
+
+  @Test
   void putUpdater_metadataNullFailsClosed() throws Exception {
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
     PipelineIrDocument doc =

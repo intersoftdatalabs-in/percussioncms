@@ -270,7 +270,8 @@ stays on `GET …/openapi`.
   updater keys, so a tank switch that would leave missing, ambiguous, or
   non-unique keys fails closed (**400**) and stores nothing. Multi-table tanks require
   `alias.column` keys; single-table tanks accept bare names or the table
-  alias. Unreadable metadata fails closed with **400** rather than a silent
+  alias (three-part `db.alias.column` keys resolve by their alias segment).
+  Unreadable metadata fails closed with **400** rather than a silent
   pass. Resources without a datasource-bound SQL tank keep the mapped-column
   validation only.
 - **Multi-table SQL mutations (TXN-02).** Native update-kind resources backed
