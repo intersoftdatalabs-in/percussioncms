@@ -259,6 +259,43 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+AGY_QUOTA_MARKER_FILENAME = "agy-quota.json"
+AGY_QUOTA_SKIP_RC = 75  # synthetic exit code: agy skipped, quota cooldown active
+_AGY_QUOTA_RE = re.compile(r"Individual quota reached|RESOURCE_EXHAUSTED", re.IGNORECASE)
+_AGY_RESET_RE = re.compile(r"Resets in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?", re.IGNORECASE)
+AGY_QUOTA_DEFAULT_COOLDOWN_SECS = 3600
+
+
+def parse_agy_quota_reset_secs(text: str) -> int | None:
+    """Return seconds until agy quota resets if `text` shows a usage-limit error.
+
+    Matches the `agy` print-mode error ``Individual quota reached ... Resets in
+    8h10m40s`` (HTTP 429 / RESOURCE_EXHAUSTED). Returns ``None`` when the text is
+    not a quota error, or a default cooldown when no reset time is present.
+    """
+    if not _AGY_QUOTA_RE.search(text):
+        return None
+    match = _AGY_RESET_RE.search(text)
+    if match and any(match.groups()):
+        hours, minutes, seconds = (int(g or 0) for g in match.groups())
+        return max(hours * 3600 + minutes * 60 + seconds, 1)
+    return AGY_QUOTA_DEFAULT_COOLDOWN_SECS
+
+
+def agy_quota_cooldown_remaining(marker: Path, now: float) -> int:
+    """Seconds left on the agy quota cooldown marker (0 when absent/expired/corrupt)."""
+    try:
+        reset_at = float(json.loads(marker.read_text(encoding="utf-8"))["reset_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+    return max(int(reset_at - now), 0)
+
+
+def write_agy_quota_marker(marker: Path, reset_secs: int, now: float) -> None:
+    """Record that agy hit its usage limit until ``now + reset_secs``."""
+    marker.write_text(json.dumps({"reset_at": now + reset_secs, "written_at": now}) + "\n", encoding="utf-8")
+
+
 def _run_cli_subprocess(
     cmd: list[str],
     run_cwd: Path,
@@ -433,7 +470,20 @@ def run_refill(
         agy_runner = invoke_agy
         codex_runner = invoke_codex if invoke_codex is not None else invoke_agy
 
-    agy_rc = agy_runner(cmd, cwd, timeout_secs, log_file)
+    quota_marker = state_dir / AGY_QUOTA_MARKER_FILENAME
+    agy_quota_remaining = agy_quota_cooldown_remaining(quota_marker, now_fn())
+    if agy_quota_remaining > 0:
+        # agy usage limit known-exhausted: skip it and go straight to the fallback.
+        agy_rc = AGY_QUOTA_SKIP_RC
+    else:
+        log_offset = log_file.stat().st_size if log_file.exists() else 0
+        agy_rc = agy_runner(cmd, cwd, timeout_secs, log_file)
+        if agy_rc != 0 and log_file.exists():
+            with log_file.open("r", encoding="utf-8", errors="replace") as fh:
+                fh.seek(log_offset)
+                reset_secs = parse_agy_quota_reset_secs(fh.read())
+            if reset_secs is not None:
+                write_agy_quota_marker(quota_marker, reset_secs, now_fn())
     if agy_rc == 0:
         state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
         return 0, {
@@ -464,6 +514,7 @@ def run_refill(
             "runner": "codex",
             "fallback_used": True,
             "agy_exit_code": agy_rc,
+            "agy_skipped_quota": agy_quota_remaining > 0,
             "exit_code": codex_rc,
             "actionable_count": len(actionable),
             "deficit": deficit,
