@@ -96,7 +96,7 @@ def test_build_agy_command_omits_effort_by_default_and_supports_override():
         "--mode",
         "auto",
         "--model",
-        "gemini-pro-orchestrator-neon",
+        "gemini-helium-medium",
         "--print-timeout",
         "25m",
         "--output-format",
