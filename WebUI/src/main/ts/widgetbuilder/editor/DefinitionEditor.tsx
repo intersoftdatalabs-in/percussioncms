@@ -44,6 +44,7 @@ const K = {
   REMOVE_FIELD: "perc.ui.widgetbuilder.modern@Remove Field",
   MOVE_UP: "perc.ui.widgetbuilder.modern@Move Up",
   MOVE_DOWN: "perc.ui.widgetbuilder.modern@Move Down",
+  FIELD_TYPE: "perc.ui.widgetbuilder.modern@Field type",
 };
 
 export interface DefinitionEditorProps {
@@ -57,7 +58,19 @@ export interface DefinitionEditorProps {
   onCancel: () => void;
 }
 
-const fieldTypes = ["TEXT", "TEXT_AREA", "RICH_TEXT", "IMAGE", "FILE", "PAGE", "DATE"];
+// Mirrors PSWidgetBuilderFieldData.FieldType on the backend.
+const fieldTypes = [
+  "TEXT",
+  "TEXT_AREA",
+  "RICH_TEXT",
+  "IMAGE",
+  "IMAGE_LINK",
+  "FILE",
+  "FILE_LINK",
+  "PAGE",
+  "PAGE_LINK",
+  "DATE",
+];
 
 export function DefinitionEditor({
   value,
@@ -283,7 +296,10 @@ export function DefinitionEditor({
         <ul>
           {value.fieldsList.fields.map((f, i) => (
             <li
-              key={`${f.name}-${i}`}
+              // Index-only key: the name is inline-editable, so embedding it
+              // in the key would remount the row (and drop input focus) on
+              // every keystroke.
+              key={i}
               data-testid={`wb-field-row-${i}`}
               style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 6 }}
             >
@@ -300,7 +316,7 @@ export function DefinitionEditor({
                 onChange={(e) => updateField(i, { label: e.target.value })}
               />
               <select
-                aria-label={f.type}
+                aria-label={message(K.FIELD_TYPE)}
                 data-testid={`wb-field-type-${i}`}
                 value={f.type}
                 onChange={(e) => updateField(i, { type: e.target.value })}
@@ -356,7 +372,7 @@ export function DefinitionEditor({
           />
           <select
             data-testid="wb-add-field-type"
-            aria-label={fieldType}
+            aria-label={message(K.FIELD_TYPE)}
             value={fieldType}
             onChange={(e) => setFieldType(e.target.value)}
           >

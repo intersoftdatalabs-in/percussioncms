@@ -38,9 +38,11 @@ checks the definition without saving.
 ## Fields
 
 Each field has a distinct storage **name** and a display **label** — for
-example storage name `hero_title` with display label `Hero Title`. When you
+example storage name `herotitle` with display label `Hero Title`. Storage
+names must be alphanumeric (the backend validates them as table/column
+names). When you
 add a field, enter both; leaving the label blank uses the name as the label.
 Existing fields can be edited inline (name, label, and type), reordered with
 **Move Up** / **Move Down**, or removed. Field order is the order fields
 render in assembled content. Supported types are TEXT, TEXT_AREA, RICH_TEXT,
-IMAGE, FILE, PAGE, and DATE.
+IMAGE, IMAGE_LINK, FILE, FILE_LINK, PAGE, PAGE_LINK, and DATE.

@@ -2,10 +2,11 @@
  * Copyright (c) 2026 Intersoft Data Labs, Inc.
  */
 
+import React, { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { DefinitionEditor } from "@/widgetbuilder/editor/DefinitionEditor";
-import { emptyDefinition } from "@/widgetbuilder/types";
+import { emptyDefinition, type WidgetDefinition } from "@/widgetbuilder/types";
 
 describe("DefinitionEditor", () => {
   beforeEach(() => {
@@ -112,6 +113,38 @@ describe("DefinitionEditor", () => {
     );
   });
 
+  it("inline field-name edit keeps the same input node so focus is retained", () => {
+    // Real parent wiring: onChange feeds state straight back in (as
+    // WidgetBuilderApp does). If the row key embedded the mutable field
+    // name, each keystroke would remount the row and drop focus.
+    function StatefulEditor() {
+      const [value, setValue] = useState<WidgetDefinition>({
+        ...emptyDefinition(),
+        label: "X",
+        prefix: "y",
+        fieldsList: {
+          fields: [{ name: "title", label: "Title", type: "TEXT" }],
+        },
+      });
+      return (
+        <DefinitionEditor
+          value={value}
+          onChange={setValue}
+          onSave={() => undefined}
+          onValidate={() => undefined}
+          onCancel={() => undefined}
+        />
+      );
+    }
+    render(<StatefulEditor />);
+    const input = screen.getByTestId("wb-field-name-0") as HTMLInputElement;
+    input.focus();
+    fireEvent.change(input, { target: { value: "headline" } });
+    expect(screen.getByTestId("wb-field-name-0")).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("headline");
+  });
+
   it("inline-edits existing field name, label and type", () => {
     const onChange = vi.fn();
     const value = {
@@ -130,6 +163,16 @@ describe("DefinitionEditor", () => {
         onValidate={() => undefined}
         onCancel={() => undefined}
       />,
+    );
+    fireEvent.change(screen.getByTestId("wb-field-name-0"), {
+      target: { value: "headline" },
+    });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fieldsList: {
+          fields: [{ name: "headline", label: "Title", type: "TEXT" }],
+        },
+      }),
     );
     fireEvent.change(screen.getByTestId("wb-field-label-0"), {
       target: { value: "Headline" },

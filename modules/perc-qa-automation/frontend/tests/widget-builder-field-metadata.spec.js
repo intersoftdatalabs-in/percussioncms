@@ -144,5 +144,18 @@ test.describe("Widget Builder field & metadata editing (#8542)", () => {
     await expect(badges.first()).toBeVisible({ timeout: 15_000 });
 
     expect(consoleErrors, `JS console errors: ${consoleErrors.join(" | ")}`).toEqual([]);
+
+    // Best-effort cleanup so repeated runs against a persistent cell do not
+    // accumulate QaWb* definitions. Failure here must not mask the asserts.
+    try {
+      page.once("dialog", (dialog) => dialog.accept());
+      const row = page.getByRole("row", { name: new RegExp(label) });
+      await row.getByRole("button", { name: "Delete" }).click({ timeout: 5_000 });
+      await expect(page.getByRole("cell", { name: label, exact: true })).toHaveCount(0, {
+        timeout: 10_000,
+      });
+    } catch (err) {
+      console.log(`cleanup delete skipped: ${err && err.message ? err.message : err}`);
+    }
   });
 });

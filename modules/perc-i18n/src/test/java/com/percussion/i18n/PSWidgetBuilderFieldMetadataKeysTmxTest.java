@@ -70,7 +70,8 @@ public class PSWidgetBuilderFieldMetadataKeysTmxTest {
           "perc.ui.widgetbuilder.modern@Actions",
           "perc.ui.widgetbuilder.modern@Deployed Status",
           "perc.ui.widgetbuilder.modern@Not deployed",
-          "perc.ui.widgetbuilder.modern@Unknown");
+          "perc.ui.widgetbuilder.modern@Unknown",
+          "perc.ui.widgetbuilder.modern@Field type");
 
   @Test
   public void widgetBuilderFieldMetadataKeys_areRegisteredWithEnglish() throws Exception {
