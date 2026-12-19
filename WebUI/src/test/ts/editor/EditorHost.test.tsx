@@ -12078,9 +12078,16 @@ describe("EditorHost required field save errors (#4541)", () => {
     );
     expect(screen.getByTestId("editor-form")).toBeTruthy();
     expect(saveFields).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(
-      screen.getByTestId("editor-field-displaytitle"),
-    );
+    // Poll the focus landing, not just the error-row mount (#8606, #7213
+    // pattern): focusing the first invalid field runs in a passive effect
+    // after the error commit, so a single-shot activeElement check can
+    // race effect scheduling under full-suite load even though the error
+    // row above already rendered.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByTestId("editor-field-displaytitle"),
+      );
+    });
   });
 
   it("focuses the first empty required field, not a later one", async () => {
@@ -12160,9 +12167,17 @@ describe("EditorHost required field save errors (#4541)", () => {
     expect(screen.getByTestId("editor-save-error")).toBeTruthy();
     expect(screen.getByTestId("editor-form")).toBeTruthy();
     expect(screen.queryByTestId("editor-error")).toBeNull();
-    expect(document.activeElement).toBe(
-      screen.getByTestId("editor-field-displaytitle"),
-    );
+    // Poll the focus landing, not just the error-row mount (#8606, #7213
+    // pattern): the save-400 handler queues the focus target and the
+    // passive effect focuses it after the error commit, so under
+    // full-suite load the error text can render while document.activeElement
+    // is still <body>. A synchronous assert flakes there; waitFor polls
+    // until the effect lands (global asyncUtilTimeout covers load).
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByTestId("editor-field-displaytitle"),
+      );
+    });
   });
 
   it("does not move focus onto a field after a clean save", async () => {
