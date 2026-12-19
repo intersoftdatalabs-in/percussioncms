@@ -5388,5 +5388,11 @@
     <tu tuid="perc.ui.developer@Parent field set (no child set)">
       <tuv xml:lang="en-us"><seg>Parent field set (no child set)</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@Initial field name">
+      <tuv xml:lang="en-us"><seg>Initial field name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional (default rx_setname)">
+      <tuv xml:lang="en-us"><seg>Optional (default rx_setname)</seg></tuv>
+    </tu>
   </body>
 </tmx>

@@ -101,6 +101,13 @@ async function inPageJson(page, method, path, body) {
   );
 }
 
+function asList(value) {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return value == null ? [] : [value];
+}
+
 function unwrapDetail(json) {
   if (json == null || typeof json !== "object") {
     return {};
@@ -231,7 +238,7 @@ test.describe("Developer content type child field-set authoring (#8545)", () => 
       const afterRename = await inPageJson(page, "GET", base);
       expect(afterRename.status, `GET renamed detail: ${afterRename.text}`).toBe(200);
       const renamedDetail = unwrapDetail(afterRename.json);
-      const renamedSets = renamedDetail.fieldSets || [];
+      const renamedSets = asList(renamedDetail.fieldSets);
       expect(renamedSets, "child set metadata after rename").toEqual([
         expect.objectContaining({
           name: "kid_renamed",
@@ -242,7 +249,7 @@ test.describe("Developer content type child field-set authoring (#8545)", () => 
           sequence: 0,
         }),
       ]);
-      const renamedField = (renamedDetail.fields || []).find((f) => f.name === "rx_kid_note");
+      const renamedField = asList(renamedDetail.fields).find((f) => f.name === "rx_kid_note");
       expect(renamedField, "member field stays in renamed set").toBeTruthy();
       expect(renamedField.fieldSet).toBe("kid_renamed");
 
@@ -284,10 +291,10 @@ test.describe("Developer content type child field-set authoring (#8545)", () => 
       const afterDelete = await inPageJson(page, "GET", base);
       expect(afterDelete.status, `GET after delete: ${afterDelete.text}`).toBe(200);
       const deletedDetail = unwrapDetail(afterDelete.json);
-      expect(deletedDetail.fieldSets || []).toEqual([]);
-      expect(deletedDetail.childFieldSets || []).toEqual([]);
+      expect(asList(deletedDetail.fieldSets)).toEqual([]);
+      expect(asList(deletedDetail.childFieldSets)).toEqual([]);
       expect(
-        (deletedDetail.fields || []).some((f) => f.name === "rx_kid_note"),
+        asList(deletedDetail.fields).some((f) => f.name === "rx_kid_note"),
         "member field removed with its child set",
       ).toBe(false);
       cleanupNote = "field set authoring verified, deleting type";

@@ -1139,6 +1139,7 @@ export type ContentTypeFieldSetBody = {
   repeatability?: string;
   count?: number;
   sequence?: number;
+  initialFieldName?: string;
 };
 
 /** Wrap a child field-set body under its Jackson root for REST calls. */

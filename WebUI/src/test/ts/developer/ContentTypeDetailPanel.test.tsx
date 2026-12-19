@@ -4841,6 +4841,9 @@ describe("ContentTypeDetailPanel", () => {
       fireEvent.change(screen.getByTestId("developer-ct-fieldset-add-error"), {
         target: { value: "Kids error" },
       });
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-add-field-name"), {
+        target: { value: "rx_kid_seed" },
+      });
       fireEvent.change(screen.getByTestId("developer-ct-fieldset-add-repeatability"), {
         target: { value: "oneOrMore" },
       });
@@ -4852,6 +4855,7 @@ describe("ContentTypeDetailPanel", () => {
           errorLabel: "Kids error",
           repeatability: "oneOrMore",
           count: undefined,
+          initialFieldName: "rx_kid_seed",
         });
       });
       await waitFor(() => {

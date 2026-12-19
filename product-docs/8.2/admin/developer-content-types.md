@@ -621,14 +621,18 @@ not required for these calls, and they do **not** unlock.
 After **Edit**:
 
 1. **Create** a set: enter a unique field-set **name** (letter, then letters,
-   digits, or underscore), optional **Display label** / **Error label**, and
-   **Repeatability** (with **Row count** when `count`), then click **Add child
-   field set**. The product POSTs
+   digits, or underscore), optional **Display label** / **Error label**,
+   optional **Initial field name** (defaults to `rx_<setName>` when blank; the
+   CMS cannot render an empty complex child set, so creation seeds one
+   persistable local text field with its display mapping and child backend
+   table), and **Repeatability** (with **Row count** when `count`), then click
+   **Add child field set**. The product POSTs
    `POST /services/contenttypes/{idOrName}/fieldSets`. The new set appears in
    the tab and in the **Add to child set** picker on the Fields tab. A
-   duplicate name (against the parent set, existing child sets, or field
-   names, case-insensitive) is **409**; an invalid name/repeatability/count is
-   **400**. A failed create leaves the type unchanged.
+   duplicate set name (against the parent set, existing child sets, or field
+   names, case-insensitive) is **409**; a duplicate explicit initial field
+   name is **409**; an invalid name/repeatability/count is **400**. A failed
+   create leaves the type unchanged.
 2. **Add local fields** into the set from the **Fields** tab by choosing it in
    **Add to child set** (see **Local fields** above). The first field in a
    set provisions its child backend table (`<PARENT>_<SET>`).

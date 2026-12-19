@@ -68,7 +68,9 @@ public class PSDeveloperContentTypeFieldSetKeysTmxTest {
           "No child field sets.",
           "Child field sets group repeatable local fields into a separate child table. Add local fields to a set from the Fields tab.",
           "Add to child set",
-          "Parent field set (no child set)");
+          "Parent field set (no child set)",
+          "Initial field name",
+          "Optional (default rx_setname)");
 
   @Test
   public void fieldSetAuthoringKeysAreRegisteredWithEnglishFallback() throws Exception {

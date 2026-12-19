@@ -900,6 +900,7 @@ export function ContentTypeDetailPanel({
   const [newFieldSetErrorLabel, setNewFieldSetErrorLabel] = useState("");
   const [newFieldSetRepeatability, setNewFieldSetRepeatability] = useState("zeroOrMore");
   const [newFieldSetCount, setNewFieldSetCount] = useState("1");
+  const [newFieldSetInitialField, setNewFieldSetInitialField] = useState("");
   const [fieldSetDrafts, setFieldSetDrafts] = useState<Record<string, FieldSetDraft>>({});
   const [fieldSetRenameDrafts, setFieldSetRenameDrafts] = useState<Record<string, string>>({});
   const [heldLock, setHeldLock] = useState(false);
@@ -1055,6 +1056,7 @@ export function ContentTypeDetailPanel({
     setNewFieldSetErrorLabel("");
     setNewFieldSetRepeatability("zeroOrMore");
     setNewFieldSetCount("1");
+    setNewFieldSetInitialField("");
     setFieldSetDrafts({});
     setFieldSetRenameDrafts({});
     setFieldRulesDirty(false);
@@ -1558,6 +1560,9 @@ export function ContentTypeDetailPanel({
               ? count
               : 0
             : undefined,
+        ...(newFieldSetInitialField.trim()
+          ? { initialFieldName: newFieldSetInitialField.trim() }
+          : {}),
       });
       applyLoadedDetail(saved);
       setNewFieldSetName("");
@@ -1565,6 +1570,7 @@ export function ContentTypeDetailPanel({
       setNewFieldSetErrorLabel("");
       setNewFieldSetRepeatability("zeroOrMore");
       setNewFieldSetCount("1");
+      setNewFieldSetInitialField("");
       setNotice(DEV_MSG.CT_FIELDSET_ADDED);
     } catch (err: unknown) {
       handleFieldSetError(err, DEV_MSG.CT_FIELDSET_ADD_ERROR);
@@ -4767,6 +4773,33 @@ export function ContentTypeDetailPanel({
                     return;
                   }
                   setNewFieldSetErrorLabel(e.target.value);
+                  setNotice(null);
+                }}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="ct-fieldset-add-initial"
+                style={{ display: "block", marginBottom: 4 }}
+              >
+                {DEV_MSG.CT_FIELDSET_INITIAL_FIELD}
+              </label>
+              <input
+                id="ct-fieldset-add-initial"
+                type="text"
+                autoComplete="off"
+                data-testid="developer-ct-fieldset-add-field-name"
+                style={inputStyle}
+                placeholder={DEV_MSG.CT_FIELDSET_INITIAL_FIELD_PLACEHOLDER}
+                value={newFieldSetInitialField}
+                disabled={!canEdit}
+                readOnly={!canEdit}
+                aria-disabled={canEdit ? undefined : true}
+                onChange={(e) => {
+                  if (!canEdit) {
+                    return;
+                  }
+                  setNewFieldSetInitialField(e.target.value);
                   setNotice(null);
                 }}
               />

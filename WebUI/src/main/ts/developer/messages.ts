@@ -410,6 +410,8 @@ export const DEV_MSG_KEYS = {
   CT_FIELDSET_ERROR_LABEL: "perc.ui.developer@Error label",
   CT_FIELDSET_REPEATABILITY: "perc.ui.developer@Repeatability",
   CT_FIELDSET_COUNT: "perc.ui.developer@Row count",
+  CT_FIELDSET_INITIAL_FIELD: "perc.ui.developer@Initial field name",
+  CT_FIELDSET_INITIAL_FIELD_PLACEHOLDER: "perc.ui.developer@Optional (default rx_setname)",
   CT_FIELDSET_ADD: "perc.ui.developer@Add child field set",
   CT_FIELDSET_ADDED: "perc.ui.developer@Child field set created.",
   CT_FIELDSET_ADD_ERROR: "perc.ui.developer@Could not create child field set.",

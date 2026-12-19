@@ -41,6 +41,7 @@ import com.percussion.design.objectstore.PSField;
 import com.percussion.design.objectstore.PSFieldSet;
 import com.percussion.design.objectstore.PSUISet;
 import com.percussion.rest.contenttypes.ContentTypeDetail;
+import com.percussion.rest.contenttypes.ContentTypeField;
 import com.percussion.rest.contenttypes.ContentTypeDesignLockException;
 import com.percussion.rest.contenttypes.ContentTypeFieldSet;
 import com.percussion.services.catalog.PSTypeEnum;
@@ -112,6 +113,10 @@ class ContentTypeAdaptorFieldSetTest {
     assertEquals("Kids error", container.getUISet().getErrorLabel().getText());
     assertNotNull(container.getDisplayMapper());
     assertEquals("kid", container.getDisplayMapper().getFieldSetRef());
+    PSField seed = child.findFieldByName("rx_kid", false);
+    assertNotNull(seed, "initial local field seeded");
+    assertEquals(PSField.TYPE_LOCAL, seed.getType());
+    assertNotNull(container.getDisplayMapper().getMapping("rx_kid"), "seed field mapped");
     List<ContentTypeFieldSet> sets = ContentTypeAdaptor.toFieldSets(def);
     assertEquals(1, sets.size());
     assertEquals("kid", sets.get(0).getName());
@@ -119,6 +124,34 @@ class ContentTypeAdaptorFieldSetTest {
     assertEquals("Kids error", sets.get(0).getErrorLabel());
     assertEquals("oneOrMore", sets.get(0).getRepeatability());
     assertEquals(Integer.valueOf(0), sets.get(0).getSequence());
+  }
+
+  @Test
+  void createChildFieldSet_seedsExplicitInitialFieldAndAvoidsNameCollisions() {
+    PSItemDefinition def = stubDefinition();
+    ContentTypeField existing = new ContentTypeField();
+    existing.setName("rx_kid");
+    ContentTypeAdaptor.addPersistableLocalField(def, existing);
+
+    ContentTypeFieldSet defaulted = new ContentTypeFieldSet();
+    defaulted.setName("kid");
+    PSFieldSet child = ContentTypeAdaptor.createChildFieldSetOnDef(def, defaulted);
+    assertNotNull(child.findFieldByName("rx_kid_1", false), "collision-safe default seed");
+
+    ContentTypeFieldSet explicit = new ContentTypeFieldSet();
+    explicit.setName("other");
+    explicit.setInitialFieldName("rx_custom");
+    PSFieldSet other = ContentTypeAdaptor.createChildFieldSetOnDef(def, explicit);
+    assertNotNull(other.findFieldByName("rx_custom", false));
+
+    ContentTypeFieldSet duplicateSeed = new ContentTypeFieldSet();
+    duplicateSeed.setName("third");
+    duplicateSeed.setInitialFieldName("rx_custom");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> ContentTypeAdaptor.createChildFieldSetOnDef(def, duplicateSeed));
+    assertEquals(409, ex.getResponse().getStatus());
   }
 
   @Test

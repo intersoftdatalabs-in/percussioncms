@@ -2297,7 +2297,15 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       if (def == null) {
         return null;
       }
-      createChildFieldSetOnDef(def, body);
+      PSFieldSet created = createChildFieldSetOnDef(def, body);
+      PSField[] seedFields = created.getAllFields();
+      if (seedFields != null) {
+        for (PSField seed : seedFields) {
+          if (seed != null && seed.getType() == PSField.TYPE_LOCAL) {
+            ensureLocalFieldBackendColumn(def, seed);
+          }
+        }
+      }
       try {
         saveLockedDefinition(def, "Could not create child field set", session, user);
       } catch (PSErrorsException e) {
@@ -2477,7 +2485,50 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     def.getFieldSet().add(child);
     appendChildDisplayMapper(parentMapper, name);
     applyChildFieldSetMetadata(def, child, body);
+    addInitialChildSetField(def, child, name, body);
     return child;
+  }
+
+  /**
+   * Seed the child set with one persistable local field: a mapped complex-child field set with
+   * zero field mappings fails the content editor builder ({@code CE_MISSING_MAPPINGS}), so an
+   * empty complex child set cannot be saved. Callers may supply {@code initialFieldName};
+   * otherwise a unique {@code rx_<setName>} field is created.
+   */
+  static PSField addInitialChildSetField(
+      PSItemDefinition def, PSFieldSet child, String setName, ContentTypeFieldSet body) {
+    String fieldName = resolveInitialChildFieldName(def, setName, body);
+    ContentTypeField seed = new ContentTypeField();
+    seed.setName(fieldName);
+    seed.setFieldSet(child.getName());
+    seed.setLabel(fieldName);
+    return addPersistableLocalField(def, seed);
+  }
+
+  static String resolveInitialChildFieldName(
+      PSItemDefinition def, String setName, ContentTypeFieldSet body) {
+    if (body != null && StringUtils.isNotBlank(body.getInitialFieldName())) {
+      String explicit = validateFieldName(body.getInitialFieldName());
+      if (fieldSetNameConflict(def, explicit, null)) {
+        throw new WebApplicationException("Field or field set already exists: " + explicit, 409);
+      }
+      return explicit;
+    }
+    String base = "rx_" + setName;
+    if (base.length() > MAX_FIELD_NAME_LENGTH) {
+      base = base.substring(0, MAX_FIELD_NAME_LENGTH);
+    }
+    String candidate = base;
+    int suffix = 1;
+    while (fieldSetNameConflict(def, candidate, null)) {
+      String tag = "_" + suffix++;
+      String prefix = base;
+      if (prefix.length() + tag.length() > MAX_FIELD_NAME_LENGTH) {
+        prefix = prefix.substring(0, MAX_FIELD_NAME_LENGTH - tag.length());
+      }
+      candidate = prefix + tag;
+    }
+    return validateFieldName(candidate);
   }
 
   private static void validateChildFieldSetCreate(

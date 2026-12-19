@@ -79,6 +79,13 @@ public class ContentTypeFieldSet {
               + " Omitted leaves the order unchanged.")
   private Integer sequence;
 
+  @Schema(
+      description =
+          "Optional name for the initial persistable local field seeded when the child set is"
+              + " created (a complex child set must contain at least one mapped field to render)."
+              + " Omitted defaults to rx_<setName> (uniquified on collision).")
+  private String initialFieldName;
+
   public ContentTypeFieldSet() {}
 
   public String getName() {
@@ -127,5 +134,13 @@ public class ContentTypeFieldSet {
 
   public void setSequence(Integer sequence) {
     this.sequence = sequence;
+  }
+
+  public String getInitialFieldName() {
+    return initialFieldName;
+  }
+
+  public void setInitialFieldName(String initialFieldName) {
+    this.initialFieldName = initialFieldName;
   }
 }
