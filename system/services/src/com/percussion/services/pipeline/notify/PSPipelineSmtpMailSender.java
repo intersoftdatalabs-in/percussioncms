@@ -63,9 +63,33 @@ public class PSPipelineSmtpMailSender implements IPSPipelineMailSender {
 
   record HostPort(String host, int port) {}
 
-  /** Parse {@code host} or {@code host:port}; a non-numeric port suffix stays part of the host. */
+  /**
+   * Parse {@code host} or {@code host:port}. Bracketed IPv6 ({@code [::1]}, {@code [::1]:2525})
+   * unwraps to the literal; an unbracketed IPv6 literal (two or more colons) is kept whole with
+   * the default port — an explicit port on IPv6 requires the bracketed form. A non-numeric port
+   * suffix stays part of the host.
+   */
   static HostPort parseHostPort(String server) {
     String value = server != null ? server.trim() : "";
+    if (value.startsWith("[") && value.contains("]")) {
+      int close = value.indexOf(']');
+      String host = value.substring(1, close);
+      String rest = value.substring(close + 1);
+      if (rest.startsWith(":") && rest.length() > 1) {
+        try {
+          int port = Integer.parseInt(rest.substring(1));
+          if (port >= 1 && port <= 65535) {
+            return new HostPort(host, port);
+          }
+        } catch (NumberFormatException ignored) {
+          // fall through: default port with the unwrapped literal
+        }
+      }
+      return new HostPort(host, DEFAULT_SMTP_PORT);
+    }
+    if (value.chars().filter(c -> c == ':').count() != 1) {
+      return new HostPort(value, DEFAULT_SMTP_PORT);
+    }
     int colon = value.lastIndexOf(':');
     if (colon > 0 && colon < value.length() - 1) {
       String portText = value.substring(colon + 1);
