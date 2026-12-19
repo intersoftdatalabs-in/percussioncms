@@ -302,7 +302,7 @@ function useCatalogDatasources(
  * files + server DTDs, save-ready file URLs); fall back to the application-files listing
  * (schema-filtered) when the catalog endpoint is unavailable or empty, so older servers still
  * offer picker choices. The fallback runs at most once — catalog errors funnel into the same
- * single attempt — and is skipped entirely once {@code isCancelled} reports effect cleanup.
+ * single attempt — and is skipped entirely once `isCancelled` reports effect cleanup.
  */
 async function loadCatalogSchemaFiles(
   appKey: string,
