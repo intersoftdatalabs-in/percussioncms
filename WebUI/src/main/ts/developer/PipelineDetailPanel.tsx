@@ -2157,6 +2157,19 @@ export function PipelineDetailPanel({
     setMapperAllowEmpty((current) => (current === storedAllow ? current : storedAllow));
   }, [ir, resourceName]);
 
+  // Drop a retrieved binary payload, preview, content type, and server filename
+  // when the selected resource changes (#8525): the blob belongs to the previous
+  // resource, so neither the download button, the stale retrieved filename, nor
+  // the preview may leak into the newly selected resource's binary editor.
+  // Keyed on resourceName so an IR refresh for the same resource keeps a
+  // just-retrieved payload.
+  useEffect(() => {
+    setBinaryRetrievedFilename((current) => (current === null ? current : null));
+    setBinaryBytes((current) => (current === null ? current : null));
+    setBinaryPreview((current) => (current === null ? current : null));
+    setBinaryPreviewType((current) => (current === null ? current : null));
+  }, [resourceName]);
+
   // Derive the SQL backend tables/joins inputs from the currently selected
   // resource so the form never shows a tank that belongs to a different
   // resource (parent #1690 BDT slice). A brand-new resource (or application
