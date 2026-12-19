@@ -34,7 +34,7 @@
 | List recent items user worked on                                       | Yes (`recent` type item)     | MUST (FR-001, SC-001) | Thin    | Need proven REST shape + usable list                                           |
 | Show useful row metadata (name, path, type/status as classic list did) | Yes (content list)           | SHOULD                | Partial | Spec does not enumerate columns; product expects usable list                   |
 | Open item into editor                                                  | Yes (`openPathItem`)         | MUST (open from Home) | Partial | Must use product open-path pattern, not ad-hoc query only                      |
-| Preview / copy / delete / bookmark from list                           | Yes (content list rollovers) | SHOULD                | Missing | Not named in FR-001 acceptance; classic had them—**preserve unless de-scoped** |
+| Preview / copy / delete / bookmark from list                           | Yes (content list rollovers) | SHOULD                | Done (#8543) | Not named in FR-001 acceptance; classic had them—**preserve unless de-scoped** |
 | Empty-state messaging                                                  | Yes                          | SHOULD                | Thin    | TMX chrome present                                                             |
 
 ---
@@ -69,7 +69,7 @@
 |--------------------------------------|-----------------------|--------|---------|--------------------------------------------------------------|
 | Run content search and see results   | Dialog + results tab  | MUST   | Thin    | Criteria object must match product                           |
 | Open result item                     | Yes                   | MUST   | Partial | Same open-path as Recent                                     |
-| Workflow/state (and related) filters | Available via adaptor | SHOULD | Missing | Classic search dialog depth; minimum = working search + open |
+| Workflow/state (and related) filters | Available via adaptor | SHOULD | Done (#8543) | Classic search dialog depth; minimum = working search + open |
 | Empty / error messaging              | Yes                   | SHOULD | Thin    |                                                              |
 
 ---
@@ -93,9 +93,9 @@ Classic entry: **Add New** → type chooser (Page / Asset / Blog if blogs exist)
 |----------------------------------------------|---------|---------------|-------------------------|---------------------------------------|
 | Select site (if multi-site)                  | Yes     | MUST          | Done                    |                                       |
 | Select template (all for site)               | Yes     | MUST          | Done                    | Site templates API                    |
-| Prefer/recent templates filter               | Yes     | SHOULD        | Missing                 | Classic filter UI optional            |
+| Prefer/recent templates filter               | Yes     | SHOULD        | Done (#8543)            | Classic filter UI optional            |
 | Select destination folder (tree / list)      | Yes     | MUST          | Done                    | Site root + child folders             |
-| Prefer/recent folders filter                 | Yes     | SHOULD        | Missing                 | Optional                              |
+| Prefer/recent folders filter                 | Yes     | SHOULD        | Done (#8543)            | Optional                              |
 | Page title                                   | Yes     | MUST          | Done                    |                                       |
 | Page file name                               | Yes     | MUST          | Done                    | Separate field                        |
 | Title → file-name autofill / sanitization    | Yes     | SHOULD        | Done                    | Classic rules                         |
@@ -108,9 +108,9 @@ Classic entry: **Add New** → type chooser (Page / Asset / Blog if blogs exist)
 |                Capability                 | Classic |  Spec  |  Impl   |              Notes               |
 |-------------------------------------------|---------|--------|---------|----------------------------------|
 | Select asset type (widget type)           | Yes     | MUST   | Done    |                                  |
-| Recent vs all asset types                 | Yes     | SHOULD | Missing | Optional filter                  |
+| Recent vs all asset types                 | Yes     | SHOULD | Done (#8543) | Optional filter                  |
 | Select asset folder                       | Yes     | MUST   | Done    | /Assets + children               |
-| Recent vs all asset folders               | Yes     | SHOULD | Missing | Optional                         |
+| Recent vs all asset folders               | Yes     | SHOULD | Done (#8543) | Optional                         |
 | Create asset (`createAsset` → edit asset) | Yes     | MUST   | Done    | Navigates editAsset like classic |
 | After create: open/locate                 | Yes     | MUST   | Done    | editAsset handoff                |
 

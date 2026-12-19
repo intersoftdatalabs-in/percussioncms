@@ -26,6 +26,7 @@ import {
 import type { ContentListItem } from "../../api/home/types";
 import { message, MSG } from "../../i18n/message";
 import { ContentListRow } from "../components/ContentListRow";
+import { useHomeRowActions } from "../hooks/useHomeRowActions";
 import {
   emptyStateStyle,
   errorStyle,
@@ -35,6 +36,9 @@ import {
 
 export interface BookmarksSectionProps {
   onOpenItem?: (item: ContentListItem) => void;
+  onPreviewItem?: (item: ContentListItem) => Promise<void>;
+  onCopyItem?: (item: ContentListItem) => Promise<void>;
+  onDeleteItem?: (item: ContentListItem) => Promise<void>;
 }
 
 /**
@@ -43,6 +47,9 @@ export interface BookmarksSectionProps {
  */
 export function BookmarksSection({
   onOpenItem,
+  onPreviewItem,
+  onCopyItem,
+  onDeleteItem,
 }: BookmarksSectionProps): React.ReactElement {
   const [items, setItems] = useState<ContentListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,6 +74,13 @@ export function BookmarksSection({
         setLoading(false);
       });
   }, []);
+
+  const rowActions = useHomeRowActions({
+    onRefresh: load,
+    preview: onPreviewItem,
+    copy: onCopyItem,
+    remove: onDeleteItem,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -156,6 +170,16 @@ export function BookmarksSection({
           {actionError}
         </p>
       )}
+      {rowActions.error && (
+        <p role="alert" style={errorStyle} data-testid="home-bookmarks-row-action-error">
+          {rowActions.error}
+        </p>
+      )}
+      {rowActions.notice && (
+        <p role="status" data-testid="home-bookmarks-row-action-notice">
+          {rowActions.notice}
+        </p>
+      )}
       <ul
         style={listStyle}
         aria-label={message(MSG.SECTION_BOOKMARKS)}
@@ -174,6 +198,16 @@ export function BookmarksSection({
               isBookmarked
               bookmarkPending={id != null && pendingIds.has(id)}
               onBookmark={onRemove}
+              onPreview={(row) => {
+                void rowActions.previewItem(row);
+              }}
+              onCopy={(row) => {
+                void rowActions.copyItem(row);
+              }}
+              onDelete={(row) => {
+                void rowActions.deleteItemByRow(row);
+              }}
+              rowActionPending={rowActions.pendingFor(item)}
               testIdPrefix="home-bookmarks"
             />
           );

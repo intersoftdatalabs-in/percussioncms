@@ -18,14 +18,17 @@
 import React, { useState } from "react";
 import { isSessionRedirectError } from "../../api/client";
 import {
+  buildHomeSearchFields,
   contentItemId,
   formatApiError,
   searchContent,
+  type HomeSearchFilters,
 } from "../../api/home/homeApi";
 import type { ContentListItem } from "../../api/home/types";
 import { message, MSG } from "../../i18n/message";
 import { ContentListRow } from "../components/ContentListRow";
 import { useBookmarks } from "../hooks/useBookmarks";
+import { useHomeRowActions } from "../hooks/useHomeRowActions";
 import {
   actionButtonStyle,
   emptyStateStyle,
@@ -39,6 +42,10 @@ import {
 
 export interface SearchSectionProps {
   onOpenItem?: (item: ContentListItem) => void;
+  /** Row-action seams (#8543); defaults use Explorer preview/copy/delete REST. */
+  onPreviewItem?: (item: ContentListItem) => Promise<void>;
+  onCopyItem?: (item: ContentListItem) => Promise<void>;
+  onDeleteItem?: (item: ContentListItem) => Promise<void>;
 }
 
 /** Format result count for status line (TMX key falls back after @). */
@@ -51,27 +58,47 @@ export function formatSearchResultCount(count: number): string {
 
 export function SearchSection({
   onOpenItem,
+  onPreviewItem,
+  onCopyItem,
+  onDeleteItem,
 }: SearchSectionProps): React.ReactElement {
   const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<HomeSearchFilters>({
+    workflow: "",
+    state: "",
+    contentType: "",
+    folderPath: "",
+  });
   const [items, setItems] = useState<ContentListItem[] | null>(null);
   const [lastQuery, setLastQuery] = useState<string | null>(null);
+  const [lastFilters, setLastFilters] = useState<HomeSearchFilters | null>(
+    null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bookmarks = useBookmarks(true);
 
-  const onSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = query.trim();
-    if (!q) {
-      return;
-    }
+  const runSearch = (
+    q: string,
+    nextFilters: HomeSearchFilters,
+  ): Promise<void> => {
     setLoading(true);
     setError(null);
-    // Wire contract: SearchCriteria.query + maxResults (see searchExtended / US5).
-    searchContent({ query: q, maxResults: 50, startIndex: 1 })
+    const searchFields = buildHomeSearchFields(nextFilters);
+    const folderPath = nextFilters.folderPath?.trim() || undefined;
+    // Wire contract: SearchCriteria.query + maxResults + searchFields
+    // (workflow/state/type) + folderPath (see searchExtended / US5, #8543).
+    return searchContent({
+      query: q,
+      maxResults: 50,
+      startIndex: 1,
+      searchFields,
+      folderPath,
+    })
       .then((list) => {
         setItems(list);
         setLastQuery(q);
+        setLastFilters(nextFilters);
       })
       .catch((err: unknown) => {
         if (isSessionRedirectError(err)) {
@@ -81,6 +108,46 @@ export function SearchSection({
       })
       .finally(() => setLoading(false));
   };
+
+  const rowActions = useHomeRowActions({
+    onRefresh: async () => {
+      if (lastQuery) {
+        await runSearch(lastQuery, lastFilters ?? filters);
+      }
+    },
+    preview: onPreviewItem,
+    copy: onCopyItem,
+    remove: onDeleteItem,
+  });
+
+  const onSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = query.trim();
+    if (!q) {
+      return;
+    }
+    runSearch(q, filters);
+  };
+
+  const filterField = (
+    testId: string,
+    labelKey: string,
+    value: string | undefined,
+    onChange: (v: string) => void,
+  ) => (
+    <div style={formRowStyle}>
+      <label htmlFor={`home-search-${testId}`}>{message(labelKey)}</label>
+      <input
+        id={`home-search-${testId}`}
+        data-testid={`home-search-filter-${testId}`}
+        type="text"
+        value={value ?? ""}
+        onChange={(ev) => onChange(ev.target.value)}
+        style={searchInputStyle}
+        autoComplete="off"
+      />
+    </div>
+  );
 
   return (
     <div data-testid="home-search-section">
@@ -101,6 +168,21 @@ export function SearchSection({
             autoComplete="off"
           />
         </div>
+        <fieldset data-testid="home-search-filters">
+          <legend>{message(MSG.SEARCH_FILTERS_TITLE)}</legend>
+          {filterField("workflow", MSG.SEARCH_FILTER_WORKFLOW, filters.workflow, (v) =>
+            setFilters((f) => ({ ...f, workflow: v })),
+          )}
+          {filterField("state", MSG.SEARCH_FILTER_STATE, filters.state, (v) =>
+            setFilters((f) => ({ ...f, state: v })),
+          )}
+          {filterField("content-type", MSG.SEARCH_FILTER_TYPE, filters.contentType, (v) =>
+            setFilters((f) => ({ ...f, contentType: v })),
+          )}
+          {filterField("folder", MSG.SEARCH_FILTER_FOLDER, filters.folderPath, (v) =>
+            setFilters((f) => ({ ...f, folderPath: v })),
+          )}
+        </fieldset>
         <div style={searchFormActionsStyle}>
           <button
             type="submit"
@@ -120,6 +202,16 @@ export function SearchSection({
       {bookmarks.error && (
         <p role="alert" style={errorStyle} data-testid="home-search-bookmark-error">
           {bookmarks.error}
+        </p>
+      )}
+      {rowActions.error && (
+        <p role="alert" style={errorStyle} data-testid="home-search-row-action-error">
+          {rowActions.error}
+        </p>
+      )}
+      {rowActions.notice && (
+        <p role="status" data-testid="home-search-row-action-notice">
+          {rowActions.notice}
         </p>
       )}
       {items && items.length === 0 && (
@@ -163,6 +255,16 @@ export function SearchSection({
                   onBookmark={(row) => {
                     void bookmarks.toggleBookmark(row);
                   }}
+                  onPreview={(row) => {
+                    void rowActions.previewItem(row);
+                  }}
+                  onCopy={(row) => {
+                    void rowActions.copyItem(row);
+                  }}
+                  onDelete={(row) => {
+                    void rowActions.deleteItemByRow(row);
+                  }}
+                  rowActionPending={rowActions.pendingFor(item)}
                   testIdPrefix="home-search"
                 />
               );

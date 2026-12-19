@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   addToMyPages,
+  buildHomeSearchFields,
   BLOG_LIST_WIDGET_ID,
   BLOG_POST_WIDGET_ID,
   contentItemId,
@@ -28,6 +29,10 @@ import {
   extractTemplateWidgetDefinitionIds,
   fetchAssetTypes,
   fetchMyContent,
+  fetchRecentAssetFolderPaths,
+  fetchRecentAssetTypes,
+  fetchRecentSiteFolderPaths,
+  fetchRecentTemplates,
   fetchRecentItems,
   fetchSites,
   fetchTemplatesForSite,
@@ -150,6 +155,110 @@ describe("homeApi", () => {
         formatId: 9,
       },
     });
+  });
+
+  it("fetchRecentTemplates hits the dedicated template endpoint (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse({
+        TemplateSummary: [{ id: "t2", name: "Article" }],
+      }),
+    );
+    const templates = await fetchRecentTemplates("My Site");
+    expect(templates).toEqual([{ id: "t2", name: "Article" }]);
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/recentmanagement/recent/template/");
+    expect(url).toContain(encodeURIComponent("My Site"));
+  });
+
+  it("fetchRecentSiteFolderPaths maps path items to paths (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse([{ path: "/Sites/B/blog", name: "blog" }]),
+    );
+    await expect(fetchRecentSiteFolderPaths("B")).resolves.toEqual([
+      "/Sites/B/blog",
+    ]);
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/recentmanagement/recent/site-folder/B");
+  });
+
+  it("fetchRecentAssetFolderPaths hits the asset-folder endpoint (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse([{ path: "/Assets/photos", name: "photos" }]),
+    );
+    await expect(fetchRecentAssetFolderPaths()).resolves.toEqual([
+      "/Assets/photos",
+    ]);
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/recentmanagement/recent/asset-folder");
+  });
+
+  it("fetchRecentAssetTypes hits the asset-type endpoint (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse({
+        WidgetContentType: [
+          {
+            contentTypeId: 1075,
+            widgetId: "percImage",
+            widgetLabel: "Image",
+            contentTypeName: "percImageAsset",
+          },
+        ],
+      }),
+    );
+    const types = await fetchRecentAssetTypes();
+    expect(types).toEqual([
+      expect.objectContaining({ id: "percImage", label: "Image" }),
+    ]);
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/recentmanagement/recent/asset-type");
+  });
+
+  it("buildHomeSearchFields maps workflow/state/type and omits blanks (#8543)", () => {
+    expect(
+      buildHomeSearchFields({
+        workflow: " Default Workflow ",
+        state: "Draft",
+        contentType: "percPage",
+        folderPath: "/Sites/Demo",
+      }),
+    ).toEqual({
+      sys_workflowname: "Default Workflow",
+      sys_statename: "Draft",
+      sys_contenttypename: "percPage",
+    });
+    expect(buildHomeSearchFields({ workflow: " ", state: "" })).toBeUndefined();
+    expect(buildHomeSearchFields({})).toBeUndefined();
+  });
+
+  it("searchContent forwards searchFields and folderPath to searchExtended (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse({
+        PagedItemPropertiesList: { childrenInPage: [] },
+      }),
+    );
+    await searchContent({
+      query: "hit",
+      maxResults: 50,
+      folderPath: "/Sites/Demo",
+      searchFields: {
+        sys_workflowname: "Default Workflow",
+        sys_statename: "  ",
+        sys_contenttypename: "percPage",
+      },
+    });
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body),
+    );
+    expect(body.SearchCriteria.searchFields).toEqual({
+      sys_workflowname: "Default Workflow",
+      sys_contenttypename: "percPage",
+    });
+    expect(body.SearchCriteria.folderPath).toBeDefined();
   });
 
   it("searchContent accepts legacy searchText alias", async () => {

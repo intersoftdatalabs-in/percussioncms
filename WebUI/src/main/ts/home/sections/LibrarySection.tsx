@@ -15,7 +15,13 @@
  * limitations under the License.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { isSessionRedirectError } from "../../api/client";
 import {
   contentItemId,
@@ -33,6 +39,7 @@ import {
 import { message, MSG } from "../../i18n/message";
 import { ContentListRow } from "../components/ContentListRow";
 import { useBookmarks } from "../hooks/useBookmarks";
+import { useHomeRowActions } from "../hooks/useHomeRowActions";
 import {
   actionButtonStyle,
   emptyStateStyle,
@@ -46,11 +53,17 @@ import {
 export interface LibrarySectionProps {
   isAdmin?: boolean;
   onOpenItem?: (item: ContentListItem) => void;
+  onPreviewItem?: (item: ContentListItem) => Promise<void>;
+  onCopyItem?: (item: ContentListItem) => Promise<void>;
+  onDeleteItem?: (item: ContentListItem) => Promise<void>;
 }
 
 export function LibrarySection({
   isAdmin = false,
   onOpenItem,
+  onPreviewItem,
+  onCopyItem,
+  onDeleteItem,
 }: LibrarySectionProps): React.ReactElement {
   const [sites, setSites] = useState<SiteSummary[]>([]);
   const [path, setPath] = useState<string | null>(null);
@@ -82,11 +95,11 @@ export function LibrarySection({
   }, [loadSites]);
 
   const loadFolder = useCallback(
-    (folderPath: string) => {
+    (folderPath: string): Promise<void> => {
       const normalized = normalizeCmsPath(folderPath);
       setPath(normalized);
       setLoading(true);
-      fetchFolderChildren(normalized)
+      return fetchFolderChildren(normalized)
         .then((list) => {
           setChildren(list);
           setError(null);
@@ -96,6 +109,24 @@ export function LibrarySection({
     },
     [onApiError],
   );
+
+  // Refresh the folder current at completion time, not the folder the
+  // row action started from (navigation may have moved on meanwhile).
+  const pathRef = useRef(path);
+  useEffect(() => {
+    pathRef.current = path;
+  }, [path]);
+
+  const rowActions = useHomeRowActions({
+    onRefresh: async () => {
+      if (pathRef.current) {
+        await loadFolder(pathRef.current);
+      }
+    },
+    preview: onPreviewItem,
+    copy: onCopyItem,
+    remove: onDeleteItem,
+  });
 
   const openSite = (siteName: string) => {
     loadFolder(`/Sites/${siteName}`);
@@ -264,6 +295,16 @@ export function LibrarySection({
           {bookmarks.error}
         </p>
       )}
+      {rowActions.error && (
+        <p role="alert" style={errorStyle} data-testid="home-library-row-action-error">
+          {rowActions.error}
+        </p>
+      )}
+      {rowActions.notice && (
+        <p role="status" data-testid="home-library-row-action-notice">
+          {rowActions.notice}
+        </p>
+      )}
       {loading ? (
         <p role="status">{message(MSG.LOADING)}</p>
       ) : children.length === 0 ? (
@@ -320,6 +361,16 @@ export function LibrarySection({
                 onBookmark={(row) => {
                   void bookmarks.toggleBookmark(row);
                 }}
+                onPreview={(row) => {
+                  void rowActions.previewItem(row);
+                }}
+                onCopy={(row) => {
+                  void rowActions.copyItem(row);
+                }}
+                onDelete={(row) => {
+                  void rowActions.deleteItemByRow(row);
+                }}
+                rowActionPending={rowActions.pendingFor(rowItem)}
                 testIdPrefix="home-library"
               />
             );

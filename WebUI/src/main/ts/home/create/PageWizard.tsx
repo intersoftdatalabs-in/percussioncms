@@ -15,10 +15,12 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   createPageAndItem,
   fetchFolderChildren,
+  fetchRecentSiteFolderPaths,
+  fetchRecentTemplates,
   fetchSites,
   fetchTemplatesForSite,
   formatApiError,
@@ -37,21 +39,36 @@ import {
   sanitizeFileNameInput,
   titleToPageFileName,
 } from "./filenameUtils";
+import {
+  filterFoldersByRecent,
+  filterTemplatesByRecent,
+  type CreateScope,
+} from "./recentFilter";
+import { RecentScopeToggle } from "./RecentScopeToggle";
 import { isSessionRedirectError } from "../../api/client";
 
 export interface PageWizardProps {
   onBack: () => void;
   openCreated?: typeof openEditorHost;
+  /** Recent-template seam (#8543); defaults to the recent REST endpoint. */
+  loadRecentTemplates?: (site: string) => Promise<TemplateSummary[]>;
+  /** Recent-folder seam (#8543); defaults to the recent REST endpoint. */
+  loadRecentFolders?: (site: string) => Promise<string[]>;
 }
 
 export function PageWizard({
   onBack,
   openCreated = openEditorHost,
+  loadRecentTemplates = fetchRecentTemplates,
+  loadRecentFolders = fetchRecentSiteFolderPaths,
 }: PageWizardProps): React.ReactElement {
   const [sites, setSites] = useState<SiteSummary[]>([]);
   const [site, setSite] = useState("");
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [templateId, setTemplateId] = useState("");
+  const [scope, setScope] = useState<CreateScope>("all");
+  const [recentTemplates, setRecentTemplates] = useState<TemplateSummary[]>([]);
+  const [recentFolders, setRecentFolders] = useState<string[]>([]);
   const [folderPath, setFolderPath] = useState("");
   const [folders, setFolders] = useState<string[]>([]);
   const [title, setTitle] = useState("");
@@ -79,6 +96,8 @@ export function PageWizard({
       setFolders([]);
       setFolderPath("");
       setTemplateId("");
+      setRecentTemplates([]);
+      setRecentFolders([]);
       return;
     }
     let cancelled = false;
@@ -90,10 +109,17 @@ export function PageWizard({
         if (cancelled) {
           return;
         }
-        const [tmpls, children] = await Promise.all([
+        const [tmpls, children, recentTmpls, recentFlds] = await Promise.all([
           fetchTemplatesForSite(site),
           fetchFolderChildren(rootHint),
+          // Recent-vs-All toggle backing (#8543); failure never blocks create.
+          loadRecentTemplates(site).catch(() => [] as TemplateSummary[]),
+          loadRecentFolders(site).catch(() => [] as string[]),
         ]);
+        if (!cancelled) {
+          setRecentTemplates(recentTmpls);
+          setRecentFolders(recentFlds);
+        }
         let resolved = tmpls;
         if (resolved.length === 0) {
           try {
@@ -143,6 +169,27 @@ export function PageWizard({
       cancelled = true;
     };
   }, [site, sites]);
+
+  const visibleTemplates = useMemo(
+    () => filterTemplatesByRecent(templates, recentTemplates, scope),
+    [templates, recentTemplates, scope],
+  );
+  const visibleFolders = useMemo(
+    () => filterFoldersByRecent(folders, recentFolders, scope),
+    [folders, recentFolders, scope],
+  );
+
+  // Keep selections inside the visible (Recent/All) lists when scope changes.
+  useEffect(() => {
+    if (templateId && !visibleTemplates.some((t) => t.id === templateId)) {
+      setTemplateId(visibleTemplates[0]?.id ?? "");
+    }
+  }, [visibleTemplates, templateId]);
+  useEffect(() => {
+    if (folderPath && !visibleFolders.includes(folderPath)) {
+      setFolderPath(visibleFolders[0] ?? "");
+    }
+  }, [visibleFolders, folderPath]);
 
   const onTitleChange = (v: string) => {
     setTitle(v);
@@ -228,6 +275,12 @@ export function PageWizard({
         </div>
       )}
 
+      <RecentScopeToggle
+        value={scope}
+        onChange={setScope}
+        testIdPrefix="page-wizard"
+      />
+
       <div style={formRowStyle}>
         <label htmlFor="pw-template">{message(MSG.CREATE_TEMPLATE)}</label>
         <select
@@ -239,7 +292,7 @@ export function PageWizard({
           disabled={!site}
         >
           <option value="">{message(MSG.CREATE_SELECT)}</option>
-          {templates.map((t) => (
+          {visibleTemplates.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
             </option>
@@ -257,7 +310,7 @@ export function PageWizard({
           required
           disabled={!site}
         >
-          {folders.map((f) => (
+          {visibleFolders.map((f) => (
             <option key={f} value={f}>
               {f}
             </option>

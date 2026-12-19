@@ -54,6 +54,82 @@ describe("SearchSection", () => {
     expect(screen.getByTestId("home-search-results")).toBeDefined();
   });
 
+  it("forwards workflow/state/type/folder filters to searchContent (#8543)", async () => {
+    vi.mocked(homeApi.searchContent).mockResolvedValue([]);
+    render(<SearchSection />);
+    fireEvent.change(screen.getByTestId("home-search-input"), {
+      target: { value: "Page" },
+    });
+    fireEvent.change(screen.getByTestId("home-search-filter-workflow"), {
+      target: { value: "Default Workflow" },
+    });
+    fireEvent.change(screen.getByTestId("home-search-filter-state"), {
+      target: { value: "Draft" },
+    });
+    fireEvent.change(screen.getByTestId("home-search-filter-content-type"), {
+      target: { value: "percPage" },
+    });
+    fireEvent.change(screen.getByTestId("home-search-filter-folder"), {
+      target: { value: "/Sites/Demo" },
+    });
+    fireEvent.click(screen.getByTestId("home-search-submit"));
+    await waitFor(() => {
+      expect(homeApi.searchContent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: "Page",
+          folderPath: "/Sites/Demo",
+          searchFields: {
+            sys_workflowname: "Default Workflow",
+            sys_statename: "Draft",
+            sys_contenttypename: "percPage",
+          },
+        }),
+      );
+    });
+  });
+
+  it("row actions call preview/copy/delete seams and refresh after delete (#8543)", async () => {
+    vi.mocked(homeApi.searchContent).mockResolvedValue([
+      { id: "1", name: "Page A", path: "/Sites/Demo/a" },
+    ]);
+    const onPreviewItem = vi.fn().mockResolvedValue(undefined);
+    const onCopyItem = vi.fn().mockResolvedValue(undefined);
+    const onDeleteItem = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SearchSection
+        onPreviewItem={onPreviewItem}
+        onCopyItem={onCopyItem}
+        onDeleteItem={onDeleteItem}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("home-search-input"), {
+      target: { value: "Page" },
+    });
+    fireEvent.click(screen.getByTestId("home-search-submit"));
+    await waitFor(() => screen.getByTestId("home-search-results"));
+
+    fireEvent.click(screen.getByTestId("home-search-preview"));
+    await waitFor(() => expect(onPreviewItem).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByTestId("home-search-copy"));
+    await waitFor(() => expect(onCopyItem).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByTestId("home-search-row-action-notice")).toBeDefined(),
+    );
+
+    // Delete requires inline confirmation; cancel does not call through.
+    fireEvent.click(screen.getByTestId("home-search-delete"));
+    fireEvent.click(screen.getByTestId("home-search-delete-cancel"));
+    expect(onDeleteItem).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("home-search-delete"));
+    fireEvent.click(screen.getByTestId("home-search-delete-confirm"));
+    await waitFor(() => expect(onDeleteItem).toHaveBeenCalledTimes(1));
+    // Refresh re-runs the last search (initial + copy refresh + delete refresh).
+    await waitFor(() => {
+      expect(vi.mocked(homeApi.searchContent).mock.calls.length).toBeGreaterThan(1);
+    });
+  });
+
   it("shows empty state with query when no hits", async () => {
     vi.mocked(homeApi.searchContent).mockResolvedValue([]);
     render(<SearchSection />);

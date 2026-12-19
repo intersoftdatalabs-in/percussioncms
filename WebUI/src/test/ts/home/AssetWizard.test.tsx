@@ -37,6 +37,8 @@ vi.mock("@/api/home/homeApi", async (importOriginal) => {
       },
     ]),
     fetchFolderChildren: vi.fn().mockResolvedValue([]),
+    fetchRecentAssetTypes: vi.fn().mockResolvedValue([]),
+    fetchRecentAssetFolderPaths: vi.fn().mockResolvedValue([]),
     formatApiError: vi.fn((_e: unknown, fallback: string) => fallback),
   };
 });
@@ -272,6 +274,62 @@ describe("AssetWizard opener", () => {
     });
     expect(reservePopup).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId("asset-wizard-open-editor")).toBeNull();
+  });
+
+  it("Recent scope narrows asset types and folders; All restores them (#8543)", async () => {
+    vi.mocked(homeApi.fetchAssetTypes).mockResolvedValueOnce([
+      {
+        id: "percImage",
+        name: "Image",
+        label: "Image",
+        contentTypeName: "percImageAsset",
+      },
+      {
+        id: "percFile",
+        name: "File",
+        label: "File",
+        contentTypeName: "percFileAsset",
+      },
+    ]);
+    vi.mocked(homeApi.fetchFolderChildren).mockResolvedValueOnce([
+      { folder: true, name: "Photos", path: "/Assets/photos" },
+      { folder: true, name: "Docs", path: "/Assets/docs" },
+    ]);
+    const loadRecentTypes = vi.fn().mockResolvedValue([
+      { id: "percFile", name: "File", contentTypeName: "percFileAsset" },
+    ]);
+    const loadRecentFolders = vi.fn().mockResolvedValue(["/Assets/photos"]);
+    render(
+      <AssetWizard
+        onBack={() => undefined}
+        loadRecentTypes={loadRecentTypes}
+        loadRecentFolders={loadRecentFolders}
+        createItem={vi.fn()}
+        openCreated={vi.fn()}
+      />,
+    );
+    await waitFor(() => screen.getByTestId("asset-wizard"));
+    expect(loadRecentTypes).toHaveBeenCalled();
+    expect(loadRecentFolders).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("asset-wizard-scope-recent"));
+    await waitFor(() => {
+      const sel = screen.getByTestId("asset-wizard-type") as HTMLSelectElement;
+      expect(Array.from(sel.options).map((o) => o.value)).toEqual(["", "percFile"]);
+      const folder = screen.getByTestId("asset-wizard-folder") as HTMLSelectElement;
+      expect(Array.from(folder.options).map((o) => o.value)).toEqual([
+        "/Assets",
+        "/Assets/photos",
+      ]);
+    });
+
+    fireEvent.click(screen.getByTestId("asset-wizard-scope-all"));
+    await waitFor(() => {
+      const sel = screen.getByTestId("asset-wizard-type") as HTMLSelectElement;
+      expect(Array.from(sel.options).map((o) => o.value)).toContain("percImage");
+      const folder = screen.getByTestId("asset-wizard-folder") as HTMLSelectElement;
+      expect(Array.from(folder.options).map((o) => o.value)).toContain("/Assets/docs");
+    });
   });
 
   it("clears busy when reservePopup throws before create", async () => {

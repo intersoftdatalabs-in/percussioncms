@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { ContentListItem } from "../../api/home/types";
 import { isBookmarkableItem } from "../../api/home/homeApi";
 import { MKD_LANG_IGNORE_ATTR } from "../../i18n/mkdLangIgnore";
@@ -45,6 +45,14 @@ export interface ContentListRowProps {
   /** Extra action slot (e.g. open folder) replaces default Open when provided */
   primaryAction?: React.ReactNode;
   testIdPrefix?: string;
+  /** Preview action (#8543). Hidden for folders. */
+  onPreview?: (item: ContentListItem) => void;
+  /** Copy (new copy in same folder) action (#8543). Hidden for folders. */
+  onCopy?: (item: ContentListItem) => void;
+  /** Delete action (#8543); the row shows an inline confirmation first. */
+  onDelete?: (item: ContentListItem) => void;
+  /** Row-action kind currently running for this row, if any. */
+  rowActionPending?: "preview" | "copy" | "delete" | null;
 }
 
 function itemLabel(item: ContentListItem, index: number, fallback?: string): string {
@@ -72,7 +80,29 @@ export function ContentListRow({
   onBookmark,
   primaryAction,
   testIdPrefix = "home-item",
+  onPreview,
+  onCopy,
+  onDelete,
+  rowActionPending = null,
 }: ContentListRowProps): React.ReactElement {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteSubmitted, setDeleteSubmitted] = useState(false);
+  const prevPendingRef = useRef(rowActionPending);
+  const pendingRef = useRef(rowActionPending);
+  // Keep the confirm bar mounted (with its Loading state) while the
+  // delete runs; close it once the pending transition completes.
+  useEffect(() => {
+    pendingRef.current = rowActionPending;
+    if (
+      deleteSubmitted &&
+      prevPendingRef.current === "delete" &&
+      rowActionPending == null
+    ) {
+      setConfirmingDelete(false);
+      setDeleteSubmitted(false);
+    }
+    prevPendingRef.current = rowActionPending;
+  }, [rowActionPending, deleteSubmitted]);
   const label = String(itemLabel(item, index, fallbackLabel));
   const path =
     item.path != null && String(item.path).trim()
@@ -85,6 +115,12 @@ export function ContentListRow({
   const metaParts = [path, status].filter(Boolean);
   const canBookmark =
     bookmarkMode !== "none" && isBookmarkableItem(item) && onBookmark != null;
+  const isFolderRow =
+    item.folder === true ||
+    String(item.type ?? "").toLowerCase() === "folder";
+  const showPreview = !isFolderRow && onPreview != null;
+  const showCopy = !isFolderRow && onCopy != null;
+  const showDelete = !isFolderRow && onDelete != null;
 
   let bookmarkLabel = message(MSG.BOOKMARK_ADD);
   if (bookmarkMode === "remove" || (bookmarkMode === "toggle" && isBookmarked)) {
@@ -133,6 +169,43 @@ export function ContentListRow({
             {bookmarkPending ? message(MSG.LOADING) : bookmarkLabel}
           </button>
         )}
+        {showPreview && (
+          <button
+            type="button"
+            style={actionButtonStyle("secondary")}
+            data-testid={`${testIdPrefix}-preview`}
+            disabled={rowActionPending != null}
+            onClick={() => onPreview?.(item)}
+          >
+            {rowActionPending === "preview"
+              ? message(MSG.LOADING)
+              : message(MSG.ROW_PREVIEW)}
+          </button>
+        )}
+        {showCopy && (
+          <button
+            type="button"
+            style={actionButtonStyle("secondary")}
+            data-testid={`${testIdPrefix}-copy`}
+            disabled={rowActionPending != null}
+            onClick={() => onCopy?.(item)}
+          >
+            {rowActionPending === "copy"
+              ? message(MSG.LOADING)
+              : message(MSG.ROW_COPY)}
+          </button>
+        )}
+        {showDelete && (
+          <button
+            type="button"
+            style={actionButtonStyle("danger")}
+            data-testid={`${testIdPrefix}-delete`}
+            disabled={rowActionPending != null}
+            onClick={() => setConfirmingDelete(true)}
+          >
+            {message(MSG.ROW_DELETE)}
+          </button>
+        )}
         {primaryAction ?? (
           <button
             type="button"
@@ -144,6 +217,49 @@ export function ContentListRow({
           </button>
         )}
       </div>
+      {showDelete && confirmingDelete && (
+        <div
+          role="alertdialog"
+          aria-label={message(MSG.ROW_DELETE_CONFIRM)}
+          data-testid={`${testIdPrefix}-delete-confirm-bar`}
+          style={{ display: "flex", gap: 8, alignItems: "center" }}
+        >
+          <span>{message(MSG.ROW_DELETE_CONFIRM)}</span>
+          <button
+            type="button"
+            style={actionButtonStyle("danger")}
+            data-testid={`${testIdPrefix}-delete-confirm`}
+            disabled={rowActionPending === "delete"}
+            onClick={() => {
+              setDeleteSubmitted(true);
+              onDelete?.(item);
+              // Hosts without a pending transition (plain seams) never
+              // flip rowActionPending; close on the next tick then. Real
+              // hosts pend synchronously, so the effect above closes the
+              // bar when the delete completes instead.
+              window.setTimeout(() => {
+                if (pendingRef.current == null) {
+                  setConfirmingDelete(false);
+                  setDeleteSubmitted(false);
+                }
+              }, 0);
+            }}
+          >
+            {rowActionPending === "delete"
+              ? message(MSG.LOADING)
+              : message(MSG.ROW_DELETE)}
+          </button>
+          <button
+            type="button"
+            style={actionButtonStyle("ghost")}
+            data-testid={`${testIdPrefix}-delete-cancel`}
+            disabled={rowActionPending != null}
+            onClick={() => setConfirmingDelete(false)}
+          >
+            {message(MSG.ROW_DELETE_CANCEL)}
+          </button>
+        </div>
+      )}
     </li>
   );
 }
