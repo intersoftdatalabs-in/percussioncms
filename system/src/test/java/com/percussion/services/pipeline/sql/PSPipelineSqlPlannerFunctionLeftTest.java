@@ -243,6 +243,8 @@ class PSPipelineSqlPlannerFunctionLeftTest {
             res, PipelineExecuteRequest.ofParams(Map.of("threshold", "10")));
     assertTrue(bound.getSql().contains("ROUND(\"AMOUNT\", ?) > ?"), bound.getSql());
     assertEquals(2, bound.getParameters().size(), bound.getSql());
+    assertEquals(2, bound.getParameters().get(0), "ROUND precision binds as Integer");
+    assertEquals("10", bound.getParameters().get(1));
   }
 
   @Test

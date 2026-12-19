@@ -135,6 +135,13 @@ class PSPipelineFunctionCatalogTest {
         "COALESCE(\"nickname\", ?, NULL)",
         PSPipelineFunctionCatalog.toSql(call, "\"nickname\"", binds));
     assertEquals(List.of("o'brien"), binds);
+    java.util.List<Object> roundBinds = new java.util.ArrayList<>();
+    assertEquals(
+        "ROUND(\"amount\", ?)",
+        PSPipelineFunctionCatalog.toSql(
+            PSPipelineFunctionCatalog.parseExpression("ROUND(amount, 2)"), "\"amount\"", roundBinds));
+    assertEquals(List.of(2), roundBinds);
+    assertTrue(roundBinds.get(0) instanceof Integer);
     java.util.List<Object> lowerBinds = new java.util.ArrayList<>();
     assertEquals(
         "LOWER(\"T\".\"NAME\")",

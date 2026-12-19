@@ -110,6 +110,11 @@ public final class PSPipelineFunctionCatalog {
     public String textValue() {
       return text;
     }
+
+    /** Exact integer value for integer-typed function parameters (e.g. ROUND precision). */
+    public int intValue() {
+      return new BigDecimal(text).intValueExact();
+    }
   }
 
   /** Parsed catalog call: function + column operand + literal arguments. */
@@ -345,13 +350,15 @@ public final class PSPipelineFunctionCatalog {
   public static String toSql(SqlFunctionCall call, String columnSql, List<Object> binds) {
     StringBuilder out = new StringBuilder();
     out.append(call.function().name()).append('(').append(columnSql);
-    for (SqlLiteral arg : call.args()) {
+    for (int i = 0; i < call.args().size(); i++) {
+      SqlLiteral arg = call.args().get(i);
       if (arg.isNull()) {
         out.append(", NULL");
       } else {
         out.append(", ?");
         if (binds != null) {
-          binds.add(arg.value());
+          // ROUND's validated precision binds as an integer (PostgreSQL rejects numeric there).
+          binds.add("ROUND".equals(call.function().name()) && i == 0 ? arg.intValue() : arg.value());
         }
       }
     }
