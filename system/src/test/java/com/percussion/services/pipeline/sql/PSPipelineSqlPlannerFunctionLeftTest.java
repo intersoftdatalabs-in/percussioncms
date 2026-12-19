@@ -34,6 +34,7 @@ import com.percussion.services.pipeline.model.PipelineStagesIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
 import com.percussion.services.pipeline.model.WhereClauseIr;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -148,6 +149,79 @@ class PSPipelineSqlPlannerFunctionLeftTest {
     assertTrue(
         out.get(0).keySet().stream().noneMatch(k -> k.toLowerCase().startsWith("__pf_")),
         "hidden dependency alias must never leak into the document: " + out.get(0));
+  }
+
+  @Test
+  @DisplayName("field: operand naming an existing mapping alias adds no hidden projection (#8551)")
+  void transformFieldOperandMappedAliasNeedsNoHiddenColumn() throws Exception {
+    PipelineResourceIr res = queryResource();
+    List<MappingEntryIr> mappings =
+        new java.util.ArrayList<>(res.getStages().getMapper().getMappings());
+    // Rename a backend column: field:unitPrice / field:NAME must resolve through the mapping.
+    MappingEntryIr unitPrice = new MappingEntryIr();
+    unitPrice.setDocumentField("unitPrice");
+    unitPrice.setBackend("PSX_ADMINLOOKUP.NAME");
+    unitPrice.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    mappings.add(unitPrice);
+    MappingEntryIr total = new MappingEntryIr();
+    total.setDocumentField("total");
+    total.setBackend("TYPE");
+    total.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    total.setTransform("concat");
+    total.setTransformArgs(List.of("field:unitPrice", "literal:-", "field:NAME"));
+    mappings.add(total);
+    res.getStages().getMapper().setMappings(mappings);
+
+    PSPipelineSqlPlan plan =
+        PSPipelineSqlPlanner.planQuery(res, PipelineExecuteRequest.empty());
+    assertFalse(
+        plan.getSql().contains("__pf_"),
+        "mapped aliases must not add hidden projections: " + plan.getSql());
+
+    List<Map<String, Object>> out =
+        PSPipelineSqlPlanner.applyMapperPostProjection(
+            res,
+            List.of(
+                Map.of(
+                    "Type", "wf",
+                    "Name", "Loopback",
+                    "unitPrice", "Loopback",
+                    "total", "Loopback")),
+            PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("Loopback-Loopback", out.get(0).get("total"));
+  }
+
+  @Test
+  @DisplayName("post-projection preserves authored fields starting with __pf_ (#8551)")
+  void postProjectionPreservesAuthoredPrefixFields() throws Exception {
+    PipelineResourceIr res = queryResource();
+    List<MappingEntryIr> mappings =
+        new java.util.ArrayList<>(res.getStages().getMapper().getMappings());
+    MappingEntryIr prefixed = new MappingEntryIr();
+    prefixed.setDocumentField("__pf_kept");
+    prefixed.setBackend("TYPE");
+    prefixed.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    mappings.add(prefixed);
+    MappingEntryIr total = new MappingEntryIr();
+    total.setDocumentField("total");
+    total.setBackend("TYPE");
+    total.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    total.setTransform("concat");
+    total.setTransformArgs(List.of("field:__pf_kept"));
+    mappings.add(total);
+    res.getStages().getMapper().setMappings(mappings);
+
+    java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+    row.put("Type", "v");
+    row.put("__pf_kept", "v");
+    row.put("total", "v");
+    List<Map<String, Object>> out =
+        PSPipelineSqlPlanner.applyMapperPostProjection(
+            res, List.of(row), PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("v", out.get(0).get("__pf_kept"), "authored __pf_ field must survive: " + out.get(0));
+    assertEquals("v", out.get(0).get("total"));
   }
 
   private static FilterGroupIr functionPredicate(String left, String operator, String right) {

@@ -1769,8 +1769,10 @@ public final class PSPipelineSqlPlanner {
       return List.of();
     }
     Set<String> taken = new HashSet<>();
+    Set<String> mappedAliases = new HashSet<>();
     for (ColumnMapping m : mappings) {
       taken.add(m.jsonField.toLowerCase(Locale.ROOT));
+      addMappingAliases(mappedAliases, m);
     }
     Map<String, TransformFieldDependency> byKey = new LinkedHashMap<>();
     for (ColumnMapping m : mappings) {
@@ -1780,6 +1782,12 @@ public final class PSPipelineSqlPlanner {
       for (String arg : m.entry.getTransformArgs()) {
         String field = transformFieldOperand(arg);
         if (field == null) {
+          continue;
+        }
+        // A field: operand may name an existing mapping alias (document field, JSON field, bare
+        // column, qualified backend) — that mapping already projects the value and the
+        // post-projection context binds the alias, so no hidden column is needed.
+        if (mappedAliases.contains(field.toLowerCase(Locale.ROOT))) {
           continue;
         }
         QualifiedColumn qc = parseBackendColumn(field);
@@ -1803,6 +1811,16 @@ public final class PSPipelineSqlPlanner {
       }
     }
     return new ArrayList<>(byKey.values());
+  }
+
+  /** Record every alias that resolves an existing mapping in the post-projection context. */
+  private static void addMappingAliases(Set<String> aliases, ColumnMapping m) {
+    String dotJoined = PSPipelineNestedJson.dotJoinedPath(m.documentField);
+    for (String alias : new String[] {m.jsonField, m.column, m.entry.getBackend(), m.documentField, dotJoined}) {
+      if (alias != null && !alias.isBlank()) {
+        aliases.add(alias.trim().toLowerCase(Locale.ROOT));
+      }
+    }
   }
 
   /** Extract the field name from a {@code field:NAME} transform argument token, else null. */
@@ -3022,9 +3040,12 @@ public final class PSPipelineSqlPlanner {
           applyConditionedMapping(resource, row, dest, context, m, req);
         }
       }
-      // Hidden dependency projections never leak into the document.
-      dest.keySet().removeIf(
-          k -> k != null && k.toLowerCase(Locale.ROOT).startsWith(TRANSFORM_FIELD_ALIAS_PREFIX));
+      // Hidden dependency projections never leak into the document (exact generated aliases
+      // only — authored fields that happen to share the prefix are preserved).
+      if (!syntheticAliases.isEmpty()) {
+        dest.keySet().removeIf(
+            k -> k != null && syntheticAliases.containsKey(k.toLowerCase(Locale.ROOT)));
+      }
       // A row whose every field was condition-suppressed carries no document
       // fields: drop it (mirroring HTTP mapRows) so an all-suppressed result
       // is truly empty and the allowEmptyDocReturn policy applies upstream.
