@@ -20,6 +20,7 @@
 package com.percussion.apibridge;
 
 import com.intsof.percussioncms.auditlog.codes.AssemblyErrorCodes;
+import com.percussion.extension.IPSExtension;
 import com.percussion.rest.DesignGap;
 import com.percussion.rest.Guid;
 import com.percussion.rest.ObjectLockSummary;
@@ -475,6 +476,215 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
     }
   }
 
+  @Override
+  public TemplateDetail copyTemplate(URI baseUri, String idOrName, String newName) {
+    requireAdmin();
+    if (StringUtils.isBlank(idOrName)) {
+      throw new IllegalArgumentException("idOrName is required");
+    }
+    String trimmed = idOrName.trim();
+    if (trimmed.contains("*")) {
+      throw new IllegalArgumentException("idOrName must not contain wildcards");
+    }
+    String name = validateCreateName(newName);
+    requireSessionUserForDesignWrite();
+    try {
+      IPSAssemblyTemplate source = resolveTemplate(trimmed);
+      if (source == null) {
+        return null;
+      }
+      if (templateNameExists(name)) {
+        throw new WebApplicationException("Template already exists: " + name, 409);
+      }
+      IPSAssemblyTemplate copy = asmSvc.createTemplate();
+      copyTemplateFields(source, copy, name);
+      asmSvc.saveTemplate(copy);
+      try {
+        copyAssociatedContentTypes(source, copy);
+      } catch (RuntimeException assocErr) {
+        rollbackCopiedTemplate(copy, name, assocErr);
+        throw assocErr;
+      }
+      IPSAssemblyTemplate reloaded = null;
+      try {
+        reloaded = resolveTemplate(name);
+      } catch (Exception reloadErr) {
+        log.warn(
+            "Copied template {} from {} but reload failed; returning in-hand detail: {}",
+            name,
+            trimmed,
+            reloadErr.getMessage());
+      }
+      return reloaded != null ? toDetail(reloaded) : toDetail(copy);
+    } catch (WebApplicationException | IllegalArgumentException | IllegalStateException e) {
+      throw e;
+    } catch (PSAssemblyException e) {
+      if (templatePresent(name)) {
+        throw new WebApplicationException("Template already exists: " + name, 409);
+      }
+      log.error("Failed to copy template {} to {}: {}", idOrName, name, e.getMessage(), e);
+      throw new IllegalStateException("Failed to copy template", e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to copy template {} to {} ({}): {}",
+          idOrName,
+          name,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new IllegalStateException("Failed to copy template", e);
+    }
+  }
+
+  /**
+   * Copy every design field from the source template onto the newly created template. Vectors,
+   * bindings, and slots are copied into fresh instances so the source is never mutated.
+   */
+  private static void copyTemplateFields(
+      IPSAssemblyTemplate source, IPSAssemblyTemplate copy, String newName) {
+    copy.setName(newName);
+    String sourceName = StringUtils.defaultString(source.getName());
+    String sourceLabel = StringUtils.defaultString(source.getLabel());
+    if (StringUtils.isBlank(sourceLabel) || sourceLabel.equalsIgnoreCase(sourceName)) {
+      copy.setLabel(newName);
+    } else {
+      copy.setLabel(source.getLabel());
+    }
+    copy.setDescription(source.getDescription());
+    String sourceAssembler = source.getAssembler();
+    if (StringUtils.isNotBlank(sourceAssembler)) {
+      copy.setAssembler(sourceAssembler.trim());
+    } else {
+      copy.setAssembler(
+          source.isVariant() ? IPSExtension.LEGACY_ASSEMBLER : DEFAULT_CREATE_ASSEMBLER);
+    }
+    copy.setAssemblyUrl(source.getAssemblyUrl());
+    copy.setStyleSheetPath(source.getStyleSheetPath());
+    copy.setTemplate(source.getTemplate());
+    if (source.getTemplateType() != null) {
+      copy.setTemplateType(source.getTemplateType());
+    }
+    if (source.getOutputFormat() != null) {
+      copy.setOutputFormat(source.getOutputFormat());
+    }
+    if (source.getActiveAssemblyType() != null) {
+      copy.setActiveAssemblyType(source.getActiveAssemblyType());
+    }
+    if (source.getPublishWhen() != null) {
+      copy.setPublishWhen(source.getPublishWhen());
+    }
+    if (source.getGlobalTemplateUsage() != null) {
+      copy.setGlobalTemplateUsage(source.getGlobalTemplateUsage());
+    }
+    copy.setGlobalTemplate(source.getGlobalTemplate());
+    copy.setMimeType(source.getMimeType());
+    copy.setCharset(source.getCharset());
+    copy.setLocationPrefix(source.getLocationPrefix());
+    copy.setLocationSuffix(source.getLocationSuffix());
+    copy.setBindings(copyBindings(source.getBindings()));
+    Set<IPSTemplateSlot> sourceSlots = source.getSlots();
+    copy.setSlots(sourceSlots == null ? new HashSet<>() : new HashSet<>(sourceSlots));
+  }
+
+  private static List<PSTemplateBinding> copyBindings(List<PSTemplateBinding> source) {
+    List<PSTemplateBinding> copies = new ArrayList<>();
+    if (source == null) {
+      return copies;
+    }
+    for (PSTemplateBinding binding : source) {
+      if (binding == null) {
+        continue;
+      }
+      copies.add(
+          new PSTemplateBinding(
+              binding.getExecutionOrder(), binding.getVariable(), binding.getExpression()));
+    }
+    return copies;
+  }
+
+  /**
+   * Best-effort rollback for a failed association copy: unlink any content types already linked to
+   * the freshly saved copy (so deleteTemplate is not blocked and no dangling references remain),
+   * then delete the copy so it does not linger half-created and block a retry with the same name.
+   */
+  private void rollbackCopiedTemplate(
+      IPSAssemblyTemplate copy, String name, RuntimeException assocErr) {
+    if (copy == null || copy.getGUID() == null) {
+      return;
+    }
+    unlinkCopiedContentTypes(copy.getGUID(), name);
+    try {
+      asmSvc.deleteTemplate(copy.getGUID());
+    } catch (Exception rollbackErr) {
+      log.error(
+          "Failed to roll back copied template {} after association save failure ({}): {}",
+          name,
+          assocErr.getMessage(),
+          rollbackErr.getMessage(),
+          rollbackErr);
+    }
+  }
+
+  /**
+   * Best-effort unlink of content-type associations added to a partially copied template. Each
+   * content type is isolated so one locked/unresolvable type cannot skip cleanup of the others.
+   */
+  private void unlinkCopiedContentTypes(IPSGuid copyGuid, String name) {
+    if (contentDesign == null || copyGuid == null) {
+      return;
+    }
+    Map<Integer, IPSGuid> linked;
+    try {
+      linked = associatedContentTypeGuids(copyGuid);
+    } catch (Exception loadErr) {
+      log.warn(
+          "Failed to load content-type associations while rolling back copied template {}: {}",
+          name,
+          loadErr.getMessage());
+      return;
+    }
+    for (IPSGuid ctGuid : linked.values()) {
+      if (ctGuid == null) {
+        continue;
+      }
+      try {
+        removeTemplateFromContentType(ctGuid, copyGuid);
+      } catch (Exception unlinkErr) {
+        log.warn(
+            "Failed to unlink copied template {} from content type {} during rollback: {}",
+            name,
+            ctGuid,
+            unlinkErr.getMessage());
+      }
+    }
+  }
+
+  /**
+   * Copy source content-type associations (when the content design service is wired) onto the new
+   * template. Works on catalog/persistable content-type GUIDs directly so copy never round-trips
+   * through REST Guid parsing. Associated sites are publishing usage and are deliberately not
+   * copied.
+   */
+  private void copyAssociatedContentTypes(IPSAssemblyTemplate source, IPSAssemblyTemplate copy) {
+    if (contentDesign == null
+        || source == null
+        || copy == null
+        || source.getGUID() == null
+        || copy.getGUID() == null) {
+      return;
+    }
+    Map<Integer, IPSGuid> sourceAssociations = associatedContentTypeGuids(source.getGUID());
+    if (sourceAssociations.isEmpty()) {
+      return;
+    }
+    Set<Integer> existing = associatedContentTypeGuids(copy.getGUID()).keySet();
+    for (Map.Entry<Integer, IPSGuid> assoc : sourceAssociations.entrySet()) {
+      if (!existing.contains(assoc.getKey())) {
+        addTemplateToContentType(assoc.getValue(), copy.getGUID());
+      }
+    }
+  }
+
   /**
    * Resolves the assembler for a new template: the trimmed request value when provided, otherwise
    * {@link #DEFAULT_CREATE_ASSEMBLER}. Package-visible for unit tests of the extracted logic.
@@ -760,6 +970,12 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
     }
     if (body.getTemplateSource() != null) {
       t.setTemplate(body.getTemplateSource());
+    }
+    if (body.getAssemblyUrl() != null) {
+      t.setAssemblyUrl(normalizeOptional(body.getAssemblyUrl()));
+    }
+    if (body.getStyleSheet() != null) {
+      t.setStyleSheetPath(normalizeOptional(body.getStyleSheet()));
     }
     if (body.getAssembler() != null) {
       String assembler = body.getAssembler().trim();

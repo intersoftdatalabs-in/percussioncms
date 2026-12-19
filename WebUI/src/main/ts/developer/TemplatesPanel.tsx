@@ -16,10 +16,16 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { isApiError } from "../api/client";
 import { resolveTemplateObjectGuid } from "../api/displayFormatGuid";
-import { listTemplates, listVariantTemplates } from "../api/developer/assemblyApi";
-import type { TemplateSummary, UserFolderNode } from "../api/developer/types";
+import { copyTemplate, listTemplates, listVariantTemplates } from "../api/developer/assemblyApi";
+import type {
+  TemplateDetail,
+  TemplateSummary,
+  UserFolderNode,
+} from "../api/developer/types";
 import { listUserFolders } from "../api/developer/userFoldersApi";
+import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { CatalogSearchFilter, matchesCatalogQuery } from "./CatalogSearchFilter";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
@@ -31,6 +37,7 @@ import {
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { DeveloperSectionErrorBoundary } from "./DeveloperSectionErrorBoundary";
+import { TemplateCopyDialog } from "./TemplateCopyDialog";
 import { TemplateCreatePanel } from "./TemplateCreatePanel";
 import { TemplateDetailPanel } from "./TemplateDetailPanel";
 import { TemplateImportWizard } from "./TemplateImportWizard";
@@ -62,6 +69,9 @@ export function TemplatesPanel(): React.ReactElement {
   /** AS-10 (#7494): legacy-variant filter; loads GET /services/templates/variants. */
   const [variantsOnly, setVariantsOnly] = useState(false);
   const [query, setQuery] = useState("");
+  const [copySource, setCopySource] = useState<string | null>(null);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [folderNodes, setFolderNodes] = useState<UserFolderNode[]>([]);
   const [selectedFolder, setSelectedFolder] = useState(FOLDER_FILTER_ALL);
   /** Pending cross-panel deep-link hand-off (#8179). */
@@ -158,6 +168,57 @@ export function TemplatesPanel(): React.ReactElement {
     });
   }
 
+  function openDetail(detail: TemplateDetail | null): void {
+    reloadCatalog();
+    const idOrName = detail?.name?.trim();
+    if (idOrName) {
+      setSelected({
+        idOrName,
+        catalogGuid: resolveTemplateObjectGuid(detail) || undefined,
+      });
+    } else {
+      setSelected(null);
+    }
+  }
+
+  function copyErrMsg(err: unknown): string {
+    if (isApiError(err)) {
+      if (err.status === 409) return panelErrMsg(err, DEV_MSG.TPL_IMPORT_DUPLICATE);
+      if (err.status === 400) return panelErrMsg(err, DEV_MSG.TPL_INVALID_NAME);
+      if (err.status === 403) return panelErrMsg(err, DEV_MSG.TPL_WRITE_FORBIDDEN);
+      if (err.status === 404) return panelErrMsg(err, DEV_MSG.TPL_EXPORT_NOT_FOUND);
+    }
+    return panelErrMsg(err, DEV_MSG.TPL_COPY_ERROR);
+  }
+
+  function requestCopy(ev: React.MouseEvent<HTMLElement>, source: string): void {
+    if (!source || copyBusy) return;
+    captureDialogOpener(ev.currentTarget);
+    setCopyError(null);
+    setCopySource(source);
+  }
+
+  function closeCopyDialog(): void {
+    if (copyBusy) return;
+    setCopySource(null);
+    setCopyError(null);
+  }
+
+  async function submitCopy(targetName: string): Promise<void> {
+    if (!copySource || copyBusy) return;
+    setCopyBusy(true);
+    setCopyError(null);
+    try {
+      const copied = await copyTemplate(copySource, targetName);
+      setCopySource(null);
+      openDetail(copied);
+    } catch (err: unknown) {
+      setCopyError(copyErrMsg(err));
+    } finally {
+      setCopyBusy(false);
+    }
+  }
+
   if (selected === "new") {
     return (
       <DeveloperSectionErrorBoundary
@@ -166,18 +227,7 @@ export function TemplatesPanel(): React.ReactElement {
       >
         <TemplateCreatePanel
           onBack={() => setSelected(null)}
-          onCreated={(detail) => {
-            reloadCatalog();
-            const createdName = detail?.name?.trim();
-            if (createdName) {
-              setSelected({
-                idOrName: createdName,
-                catalogGuid: resolveTemplateObjectGuid(detail) || undefined,
-              });
-            } else {
-              setSelected(null);
-            }
-          }}
+          onCreated={(detail) => openDetail(detail)}
         />
       </DeveloperSectionErrorBoundary>
     );
@@ -194,6 +244,7 @@ export function TemplatesPanel(): React.ReactElement {
           catalogGuid={selected.catalogGuid}
           onBack={() => setSelected(null)}
           onSaved={() => reloadCatalog()}
+          onCopied={(detail) => openDetail(detail)}
           onDeleted={() => {
             setSelected(null);
             reloadCatalog();
@@ -235,6 +286,15 @@ export function TemplatesPanel(): React.ReactElement {
         <CatalogStatus testId="developer-object-target-notice">
           {targetNotice}
         </CatalogStatus>
+      ) : null}
+      {copySource ? (
+        <TemplateCopyDialog
+          sourceName={copySource}
+          busy={copyBusy}
+          error={copyError}
+          onCancel={closeCopyDialog}
+          onConfirm={(targetName) => void submitCopy(targetName)}
+        />
       ) : null}
       <TemplateImportWizard onImported={() => reloadCatalog()} />
       <UserFolderBar
@@ -318,6 +378,7 @@ export function TemplatesPanel(): React.ReactElement {
             DEV_MSG.TPL_COL_ID,
             DEV_MSG.TPL_COL_DESCRIPTION,
             DEV_MSG.FOLDER_COL,
+            DEV_MSG.TPL_COPY,
           ]}
           rows={filtered.map((t, index) => {
             const openKey = selectionKey(t);
@@ -390,6 +451,19 @@ export function TemplatesPanel(): React.ReactElement {
                   />
                 ) : (
                   <span key="folder-off">—</span>
+                ),
+                openKey ? (
+                  <button
+                    key="copy"
+                    type="button"
+                    data-testid="developer-tpl-copy"
+                    data-tpl-name={openKey}
+                    onClick={(ev) => requestCopy(ev, openKey)}
+                  >
+                    {DEV_MSG.TPL_COPY}
+                  </button>
+                ) : (
+                  <span key="copy-off">—</span>
                 ),
               ],
             };

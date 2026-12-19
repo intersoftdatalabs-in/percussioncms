@@ -20,6 +20,7 @@ import { isApiError } from "../api/client";
 import { isValidContentTypeName } from "../api/developer/contentTypesApi";
 import { resolveTemplateObjectGuid } from "../api/displayFormatGuid";
 import {
+  copyTemplate,
   deleteTemplate,
   getTemplateDetail,
   listSlots,
@@ -81,6 +82,7 @@ import {
   openSnippetLibrary,
 } from "./SnippetLibraryDialog";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import { TemplateCopyDialog } from "./TemplateCopyDialog";
 import {
   savedTemplateDescription,
   storedTemplateDescription,
@@ -465,6 +467,7 @@ export function TemplateDetailPanel({
   onBack,
   onSaved,
   onDeleted,
+  onCopied,
 }: {
   idOrName: string;
   /** GUID from catalog list (templateId synthesis) when detail omits Guid (#3319). */
@@ -474,6 +477,8 @@ export function TemplateDetailPanel({
   onSaved?: (detail: TemplateDetail) => void;
   /** Return to the catalog after a successful delete. */
   onDeleted?: () => void;
+  /** Open the newly copied template after POST /templates/{idOrName}/copy succeeds. */
+  onCopied?: (detail: TemplateDetail) => void;
 }): React.ReactElement {
   const [detail, setDetail] = useState<TemplateDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -496,6 +501,8 @@ export function TemplateDetailPanel({
   const [descriptionBusy, setDescriptionBusy] = useState(false);
   const [source, setSource] = useState("");
   const [assembler, setAssembler] = useState("");
+  const [assemblyUrl, setAssemblyUrl] = useState("");
+  const [styleSheet, setStyleSheet] = useState("");
   const [templateType, setTemplateType] = useState("");
   const [outputFormat, setOutputFormat] = useState("");
   const [aaType, setAaType] = useState("");
@@ -523,6 +530,9 @@ export function TemplateDetailPanel({
   const [pendingUnassign, setPendingUnassign] = useState<string | null>(null);
   const [unassignBusy, setUnassignBusy] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [heldLock, setHeldLock] = useState(false);
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
@@ -607,6 +617,8 @@ export function TemplateDetailPanel({
     heldLockRef.current = false;
     setHeldLock(false);
     setConfirmDeleteOpen(false);
+    setCopyOpen(false);
+    setCopyError(null);
     Promise.all([getTemplateDetail(idOrName), listSlots().catch(() => [] as SlotSummary[])])
       .then(([d, slots]) => {
         if (cancelled) return;
@@ -628,6 +640,8 @@ export function TemplateDetailPanel({
           setDescriptionNotice(null);
           setSource(sourceText);
           setAssembler(d?.assembler || "");
+          setAssemblyUrl(d?.assemblyUrl || "");
+          setStyleSheet(d?.styleSheet || "");
           setTemplateType(d?.templateType || "");
           setOutputFormat(d?.outputFormat || "");
           setAaType(d?.aaType || "");
@@ -757,6 +771,8 @@ export function TemplateDetailPanel({
       description !== (detail.description || "") ||
       source !== asSourceText(detail.templateSource) ||
       assembler !== (detail.assembler || "") ||
+      assemblyUrl !== (detail.assemblyUrl || "") ||
+      styleSheet !== (detail.styleSheet || "") ||
       templateType !== (detail.templateType || "") ||
       outputFormat !== (detail.outputFormat || "") ||
       aaType !== (detail.aaType || "") ||
@@ -1064,6 +1080,8 @@ export function TemplateDetailPanel({
     setDescriptionNotice(null);
     setSource(asSourceText(next.templateSource));
     setAssembler(next.assembler || "");
+    setAssemblyUrl(next.assemblyUrl || "");
+    setStyleSheet(next.styleSheet || "");
     setTemplateType(next.templateType || "");
     setOutputFormat(next.outputFormat || "");
     setAaType(next.aaType || "");
@@ -1455,6 +1473,12 @@ export function TemplateDetailPanel({
       ...(assembler !== (detail?.assembler || "")
         ? { assembler: assembler.trim() }
         : {}),
+      ...(assemblyUrl !== (detail?.assemblyUrl || "")
+        ? { assemblyUrl: assemblyUrl.trim() }
+        : {}),
+      ...(styleSheet !== (detail?.styleSheet || "")
+        ? { styleSheet: styleSheet.trim() }
+        : {}),
       ...(templateType !== (detail?.templateType || "")
         ? { templateType }
         : {}),
@@ -1517,6 +1541,8 @@ export function TemplateDetailPanel({
     setDescriptionNotice(null);
     setSource(asSourceText(saved.templateSource));
     setAssembler(saved.assembler || "");
+    setAssemblyUrl(saved.assemblyUrl || "");
+    setStyleSheet(saved.styleSheet || "");
     setTemplateType(saved.templateType || "");
     setOutputFormat(saved.outputFormat || "");
     setAaType(saved.aaType || "");
@@ -1707,6 +1733,50 @@ export function TemplateDetailPanel({
     return panelErrMsg(err, DEV_MSG.TPL_DELETE_ERROR);
   }
 
+  function copyErrMsg(err: unknown): string {
+    if (isApiError(err)) {
+      if (err.status === 409) return panelErrMsg(err, DEV_MSG.TPL_IMPORT_DUPLICATE);
+      if (err.status === 400) return panelErrMsg(err, DEV_MSG.TPL_INVALID_NAME);
+      if (err.status === 403) return panelErrMsg(err, DEV_MSG.TPL_WRITE_FORBIDDEN);
+      if (err.status === 404) return panelErrMsg(err, DEV_MSG.TPL_EXPORT_NOT_FOUND);
+    }
+    return panelErrMsg(err, DEV_MSG.TPL_COPY_ERROR);
+  }
+
+  function requestCopy(ev: React.MouseEvent<HTMLElement>): void {
+    if (!detail || busy || heldLockRef.current || inflight.current) return;
+    captureDialogOpener(ev.currentTarget);
+    setCopyError(null);
+    setCopyOpen(true);
+  }
+
+  function closeCopyDialog(): void {
+    if (copyBusy) return;
+    setCopyOpen(false);
+    setCopyError(null);
+  }
+
+  async function handleCopyTemplate(targetName: string): Promise<void> {
+    if (!detail || copyBusy || inflight.current) return;
+    inflight.current = true;
+    setCopyBusy(true);
+    setCopyError(null);
+    try {
+      const copied = await copyTemplate(idOrName, targetName);
+      setCopyOpen(false);
+      if (onCopied) {
+        onCopied(copied);
+      } else {
+        setNotice(DEV_MSG.TPL_COPIED);
+      }
+    } catch (err: unknown) {
+      setCopyError(copyErrMsg(err));
+    } finally {
+      inflight.current = false;
+      setCopyBusy(false);
+    }
+  }
+
   function requestDelete(ev: React.MouseEvent<HTMLElement>): void {
     if (!detail || busy || inflight.current) return;
     captureDialogOpener(ev.currentTarget);
@@ -1865,6 +1935,23 @@ export function TemplateDetailPanel({
       onRetry={() => void handleEdit()}
       extra={
         <>
+          <button
+            type="button"
+            data-testid="developer-tpl-copy-action"
+            aria-label={DEV_MSG.TPL_COPY}
+            disabled={busy || heldLock || detail == null}
+            onClick={requestCopy}
+            style={{
+              padding: "6px 12px",
+              background: "transparent",
+              color: "inherit",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              cursor: busy || heldLock || detail == null ? "not-allowed" : "pointer",
+            }}
+          >
+            {DEV_MSG.TPL_COPY}
+          </button>
           <button
             type="button"
             data-testid="developer-tpl-export"
@@ -2425,6 +2512,18 @@ export function TemplateDetailPanel({
                 >
                   {DEV_MSG.TPL_PROPS_HINT}
                 </p>
+                {detail.variant === true ? (
+                  <p
+                    data-testid="developer-tpl-variant-props-hint"
+                    style={{
+                      color: catalogColors.muted,
+                      fontSize: "0.9rem",
+                      marginTop: 0,
+                    }}
+                  >
+                    {DEV_MSG.TPL_VARIANT_PROPS_HINT}
+                  </p>
+                ) : null}
                 <div
                   style={{
                     display: "grid",
@@ -2448,6 +2547,42 @@ export function TemplateDetailPanel({
                       }}
                     />
                   </div>
+                  {detail.variant === true ? (
+                    <>
+                      <div>
+                        <label htmlFor="tpl-prop-assembly-url" style={fieldLabelStyle}>
+                          {DEV_MSG.TPL_FORM_ASSEMBLY_URL}
+                        </label>
+                        <input
+                          id="tpl-prop-assembly-url"
+                          data-testid="developer-tpl-prop-assembly-url"
+                          style={{ ...inputStyle, fontFamily: "monospace" }}
+                          value={assemblyUrl}
+                          disabled={!heldLock || busy}
+                          onChange={(e) => {
+                            setAssemblyUrl(e.target.value);
+                            setNotice(null);
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="tpl-prop-style-sheet" style={fieldLabelStyle}>
+                          {DEV_MSG.TPL_FORM_STYLE_SHEET}
+                        </label>
+                        <input
+                          id="tpl-prop-style-sheet"
+                          data-testid="developer-tpl-prop-style-sheet"
+                          style={{ ...inputStyle, fontFamily: "monospace" }}
+                          value={styleSheet}
+                          disabled={!heldLock || busy}
+                          onChange={(e) => {
+                            setStyleSheet(e.target.value);
+                            setNotice(null);
+                          }}
+                        />
+                      </div>
+                    </>
+                  ) : null}
                   <div>
                     <label htmlFor="tpl-prop-template-type" style={fieldLabelStyle}>
                       {DEV_MSG.TPL_META_TYPE}
@@ -3398,6 +3533,15 @@ export function TemplateDetailPanel({
               onCancel={() => setSnippetOpen(false)}
               onInsert={(text) => handleInsertSnippet(text)}
             />
+            {copyOpen ? (
+              <TemplateCopyDialog
+                sourceName={detail.name || idOrName}
+                busy={copyBusy}
+                error={copyError}
+                onCancel={closeCopyDialog}
+                onConfirm={(targetName) => void handleCopyTemplate(targetName)}
+              />
+            ) : null}
             <CatalogConfirmDialog
               open={pendingUnassign != null}
               busy={unassignBusy}

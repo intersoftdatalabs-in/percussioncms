@@ -466,12 +466,13 @@ Assembly templates used by the [Design SPA](id:admin-design-templates) are expos
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/services/templates` | List template summaries (label, name, id, description) |
-| `GET` | `/services/templates/{idOrName}` | Design detail (source, bindings, slots, associated content types, assembler, `templateType`, `outputFormat`, `aaType`, `mimeType`, `charset`, `locationPrefix`, `locationSuffix`, `publishWhen`, `globalTemplateUsage`, `globalTemplate`, `designGaps`) |
+| `GET` | `/services/templates/{idOrName}` | Design detail (source, bindings, slots, associated content types, assembler, `assemblyUrl`, `styleSheet`, `variant`, `templateType`, `outputFormat`, `aaType`, `mimeType`, `charset`, `locationPrefix`, `locationSuffix`, `publishWhen`, `globalTemplateUsage`, `globalTemplate`, `designGaps`) |
 | `GET` | `/services/templates/{idOrName}/export` | **Admin.** AS-08 export: Workbench-equivalent design XML (no lock steal). Import is not on this path |
-| `PUT` | `/services/templates/{idOrName}` | **Admin.** Update label, description, templateSource, assembler, `templateType`, `outputFormat`, `aaType`, `mimeType`, `charset`, `locationPrefix`, `locationSuffix`, `publishWhen`, `globalTemplateUsage`, `globalTemplate`, bindings, slots, and/or associated content types. Requires a held design-session lock |
+| `PUT` | `/services/templates/{idOrName}` | **Admin.** Update label, description, templateSource, assembler, legacy variant `assemblyUrl` / `styleSheet`, `templateType`, `outputFormat`, `aaType`, `mimeType`, `charset`, `locationPrefix`, `locationSuffix`, `publishWhen`, `globalTemplateUsage`, `globalTemplate`, bindings, slots, and/or associated content types/sites. Requires a held design-session lock |
 | `POST` | `/services/templates/{idOrName}/lock` | **Admin.** Acquire a self-only design-session lock (does not save; does not steal) |
 | `POST` | `/services/templates/{idOrName}/unlock` | **Admin.** Release a lock owned by this session (does not save; does not steal) |
 | `POST` | `/services/templates` | Create a modern assembly template (**when installed**) — no Widget XML; validates assembly/publishing properties |
+| `POST` | `/services/templates/{idOrName}/copy` | **Admin.** Copy a template to the new `name` in the `TemplateCopy` body (design fields including legacy variant `assemblyUrl` / `styleSheet`, source, bindings, slots, content-type associations; source not modified; associated sites not copied) |
 | `DELETE` | `/services/templates/{idOrName}` | Delete a modern assembly template — no Widget XML (Developer detail Delete template confirm dialog) |
 | `POST` | `/services/templates/import` | **Admin.** Import one Workbench-equivalent `assembly-template` design XML (AS-08) |
 | `GET` | `/services/templates/variants` | List legacy-variant template summaries only (AS-10); every row carries `variant: true` |
@@ -490,6 +491,20 @@ before template save). Guid-only refs may omit `name`. GET may include runtime
 `designGaps` code `TPL_CT_ASSOC_LOAD` when association load fails (empty list is
 then incomplete, not “none”). The former `designGaps` code `TPL_CONTENT_TYPE_ASSOC`
 is no longer emitted.
+
+**Copy (#8547):** Admin `POST /services/templates/{idOrName}/copy` with body
+`{ "TemplateCopy": { "name": "newName" } }` (Jackson `WRAP_ROOT_VALUE` /
+`UNWRAP_ROOT_VALUE`; flat body fails). The copy carries label, description, source,
+assembler, assembly/publishing properties, legacy variant `assemblyUrl` / `styleSheet`
+and `variant: true`, ordered bindings, contained slots, and `associatedContentTypes`.
+`associatedSites` are publishing usage and are **not** copied. The source is neither
+locked nor modified. Invalid name is **400**, duplicate name is **409** (source
+unchanged), missing source is **404**, and non-Admin is **403**.
+
+Legacy variant `assemblyUrl` and `styleSheet` on `PUT`: optional text fields, trimmed;
+blank clears the stored value; omit leaves unchanged. GET detail returns `assemblyUrl`
+and `styleSheet` (from `getStyleSheetPath`) plus `variant` so Developer Templates can
+edit them only on legacy variant templates.
 
 Assembly/publishing properties on `PUT` (and `POST /services/templates`): enum fields
 `templateType` (`Local` | `Shared`), `outputFormat` (`Binary` | `Page` | `Snippet` |
@@ -1949,13 +1964,14 @@ Create uses the modern package/manifest model — **no Widget definition XML**.
 |--------|------|---------|
 | `GET` | `/services/templates` | List template summaries (design catalog) |
 | `POST` | `/services/templates/summaries-by-filter` | Filter summaries (for example by content id) |
-| `GET` | `/services/templates/{idOrName}` | Load design detail (source, bindings, slots, associated content types, assembler, assembly/publishing properties) |
+| `GET` | `/services/templates/{idOrName}` | Load design detail (source, bindings, slots, associated content types, assembler, assembly/publishing properties, and legacy variant `assemblyUrl` / `styleSheet` / `variant`) |
 | `GET` | `/services/templates/{idOrName}/export` | **Admin.** AS-08 export of Workbench-equivalent design XML |
 | `POST` | `/services/templates/import` | **Admin.** AS-08 import of one Workbench-equivalent `assembly-template` XML |
-| `PUT` | `/services/templates/{idOrName}` | **Admin.** Update label, description, source, assembler, assembly/publishing properties, bindings, slots, associated content types (held lock required) |
+| `PUT` | `/services/templates/{idOrName}` | **Admin.** Update label, description, source, assembler, legacy variant `assemblyUrl` / `styleSheet`, assembly/publishing properties, bindings, slots, associated content types/sites (held lock required) |
 | `POST` | `/services/templates/{idOrName}/lock` | **Admin.** Self-only design-session lock |
 | `POST` | `/services/templates/{idOrName}/unlock` | **Admin.** Release a lock owned by this session |
 | `POST` | `/services/templates` | Create a modern assembly template (`name` required, unique, no spaces) |
+| `POST` | `/services/templates/{idOrName}/copy` | **Admin.** Copy a template to the new `TemplateCopy` `name` (design fields including legacy variant `assemblyUrl` / `styleSheet`, source, bindings, slots, content-type associations; source not modified; sites not copied) |
 | `DELETE` | `/services/templates/{idOrName}` | Delete a modern assembly template (204; no Widget XML) |
 
 Create body is a Jackson-wrapped `TemplateDetail`:

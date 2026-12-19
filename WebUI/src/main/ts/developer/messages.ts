@@ -914,6 +914,24 @@ export const DEV_MSG_KEYS = {
   TPL_PROPS_HEADING: "perc.ui.developer@Assembly and publishing properties",
   TPL_PROPS_HINT:
     "perc.ui.developer@Lock the template to edit assembler, output, active assembly, MIME/charset, location, publishing, and global template properties.",
+  TPL_COPY: "perc.ui.developer@Copy template",
+  TPL_COPY_TITLE: "perc.ui.developer@Copy template",
+  TPL_COPY_HINT:
+    "perc.ui.developer@Copy design fields, source, bindings, slots, and content-type associations from",
+  TPL_COPY_SCOPE:
+    "perc.ui.developer@The source is not locked or modified. Associated sites are not copied.",
+  TPL_COPY_NAME: "perc.ui.developer@New template name",
+  TPL_COPY_NAME_HINT:
+    "perc.ui.developer@Start with a letter; use letters, digits, '.', '_' or '-'; no spaces.",
+  TPL_COPY_CONFIRM: "perc.ui.developer@Copy template",
+  TPL_COPYING: "perc.ui.developer@Copying...",
+  TPL_COPY_CANCEL: "perc.ui.developer@Cancel",
+  TPL_COPY_ERROR: "perc.ui.developer@Could not copy template.",
+  TPL_COPIED: "perc.ui.developer@Template copied.",
+  TPL_FORM_ASSEMBLY_URL: "perc.ui.developer@Assembly URL",
+  TPL_FORM_STYLE_SHEET: "perc.ui.developer@Style sheet",
+  TPL_VARIANT_PROPS_HINT:
+    "perc.ui.developer@Legacy variant properties. Edit the assembly URL and style sheet path with the design lock held, then save.",
   TPL_FORM_NAME: "perc.ui.developer@Name",
   TPL_FORM_CHARSET: "perc.ui.developer@Character set",
   TPL_FORM_LOCATION_PREFIX: "perc.ui.developer@Location prefix",

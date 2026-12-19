@@ -83,6 +83,22 @@ public interface ITemplatesAdaptor {
   TemplateDetail updateTemplate(URI baseUri, String idOrName, TemplateDetail body);
 
   /**
+   * Copy one assembly template to a new unique name. Copies the source design fields (label,
+   * description, source, assembler, legacy variant {@code assemblyUrl} / {@code styleSheet}, and
+   * assembly/publishing properties), bindings, slots, and content-type associations. Does not
+   * lock or modify the source; associated sites are not copied. Admin only.
+   *
+   * @param baseUri the base URI (reserved for HATEOAS)
+   * @param idOrName source template uuid or name
+   * @param newName new unique template name
+   * @return created copy, or {@code null} if the source template is not found
+   * @throws IllegalArgumentException when the source key or new name is invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin or the
+   *     request has no session/user; {@code 409} when a template with the new name already exists
+   */
+  TemplateDetail copyTemplate(URI baseUri, String idOrName, String newName);
+
+  /**
    * Acquire a self-only design-session lock via {@code IPSAssemblyDesignWs.loadAssemblyTemplates}
    * ({@code lock=true}, {@code overrideLock=false}). Admin only. Does not save and does not steal
    * another user's lock. Re-lock by the same session user extends the lock.
