@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Intersoft Data Labs, Inc.
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
@@ -390,8 +390,19 @@ describe("DisplayFormatsPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-rename-name")).toBeTruthy();
     });
+    // Let the rename section's deferred mount effects settle before editing:
+    // under full-suite load its draft-sync passive effect could otherwise
+    // flush after the change event and reset the draft, leaving confirm
+    // disabled (#8595).
+    await act(async () => {});
     fireEvent.change(screen.getByTestId("developer-df-rename-name"), {
       target: { value: "QaRenamed" },
+    });
+    // Wait for the confirm control to reflect the edited draft before
+    // clicking: under full-suite load a click on a still-disabled button is
+    // a silent no-op and turns the API waitFor into a timeout (#8595).
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-save")).not.toBeDisabled();
     });
     fireEvent.click(screen.getByTestId("developer-df-rename-save"));
     await waitFor(() => {
@@ -402,7 +413,9 @@ describe("DisplayFormatsPanel", () => {
         (screen.getByTestId("developer-df-name") as HTMLInputElement).value,
       ).toBe("QaRenamed");
     });
-    expect(screen.getByTestId("developer-df-rename-notice")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-notice")).toBeTruthy();
+    });
     fireEvent.click(screen.getByTestId("developer-df-back"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-table")).toBeTruthy();
@@ -453,8 +466,17 @@ describe("DisplayFormatsPanel", () => {
       ).toBe("QaCreated");
     });
     // Rename while still in the create-selected branch must notify the panel.
+    // Let the rename section's deferred mount effects settle before editing
+    // (#8595).
+    await act(async () => {});
     fireEvent.change(screen.getByTestId("developer-df-rename-name"), {
       target: { value: "QaRenamed" },
+    });
+    // Wait for the confirm control to reflect the edited draft before
+    // clicking: under full-suite load a click on a still-disabled button is
+    // a silent no-op and turns the API waitFor into a timeout (#8595).
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-save")).not.toBeDisabled();
     });
     fireEvent.click(screen.getByTestId("developer-df-rename-save"));
     await waitFor(() => {
@@ -465,7 +487,9 @@ describe("DisplayFormatsPanel", () => {
         (screen.getByTestId("developer-df-name") as HTMLInputElement).value,
       ).toBe("QaRenamed");
     });
-    expect(screen.getByTestId("developer-df-rename-notice")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-notice")).toBeTruthy();
+    });
     // Copy from the re-keyed panel branch opens the copy too.
     await waitFor(() => {
       expect(screen.getByTestId("developer-df-copy-action")).toBeTruthy();

@@ -101,8 +101,9 @@ export default defineConfig({
     // at 3-4x oversubscription. isolate stays pinned so spec files never
     // share module state even if Vitest defaults drift (no cross-file
     // leakage: each file keeps a fresh registry + jsdom).
-    // Honors VITEST_MAX_WORKERS so Windows CI (4 vCPUs, #8059) can halve
-    // workers without slowing Linux defaults.
+    // Honors VITEST_MAX_WORKERS: the Maven npm-test execution pins it to 2
+    // (#8420 / #8595 full-suite load flakes), Windows CI (4 vCPUs, #8059)
+    // sets 4, and direct npm runs fall back to 8.
     isolate: true,
     maxWorkers: Number(process.env.VITEST_MAX_WORKERS ?? 8),
     setupFiles: [resolve(__dirname, "vitest.setup.ts")],
