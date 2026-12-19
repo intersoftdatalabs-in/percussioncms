@@ -354,7 +354,8 @@ public class TemplatesResourceDetailTest {
     assertEquals(200, out.getStatus());
     assertEquals(exported.getXml(), out.getEntity());
     String disposition = String.valueOf(out.getHeaderString("Content-Disposition"));
-    assertTrue(disposition.contains("perc.page.xml"));
+    assertTrue(disposition.contains("filename=\"perc.page.xml\""));
+    assertTrue(disposition.contains("filename*=UTF-8''perc.page.xml"));
     verify(adaptor).exportTemplate(any(), eq("perc.page"));
   }
 
@@ -388,6 +389,37 @@ public class TemplatesResourceDetailTest {
     assertEquals("perc.page.xml", TemplatesResource.exportFilename("perc.page"));
     assertEquals("a_b.xml", TemplatesResource.exportFilename("a/b"));
     assertEquals("template.xml", TemplatesResource.exportFilename("  "));
+    assertEquals("a_b.xml", TemplatesResource.exportFilename("a*b"));
+    assertEquals("a_b.xml", TemplatesResource.exportFilename("a?b"));
+    assertEquals("a_b.xml", TemplatesResource.exportFilename("a<b"));
+    assertEquals("a_b.xml", TemplatesResource.exportFilename("a>b"));
+    assertEquals("a_b.xml", TemplatesResource.exportFilename("a|b"));
+    assertEquals("a_b.xml", TemplatesResource.exportFilename("a\\b"));
+    assertEquals("a_b.xml", TemplatesResource.exportFilename("a:b"));
+    assertEquals("a_b.xml", TemplatesResource.exportFilename("a\"b"));
+  }
+
+  @Test
+  public void contentDispositionAttachmentIncludesRfc5987FilenameStar() {
+    String ascii = TemplatesResource.contentDispositionAttachment("perc.page.xml");
+    assertEquals(
+        "attachment; filename=\"perc.page.xml\"; filename*=UTF-8''perc.page.xml", ascii);
+
+    String mixed = TemplatesResource.contentDispositionAttachment("café.xml");
+    assertTrue(mixed.startsWith("attachment; filename=\"caf_.xml\"; filename*=UTF-8''"));
+    assertTrue(mixed.contains("filename*=UTF-8''caf%C3%A9.xml"));
+  }
+
+  @Test
+  public void exportTemplateNonAsciiNameUsesRfc5987FilenameStar() {
+    TemplateExport exported = new TemplateExport("café", "<assembly-template/>");
+    when(adaptor.exportTemplate(any(), eq("café"))).thenReturn(exported);
+
+    Response out = resource.exportTemplate("café");
+    assertEquals(200, out.getStatus());
+    String disposition = String.valueOf(out.getHeaderString("Content-Disposition"));
+    assertTrue(disposition.contains("filename=\"caf_.xml\""));
+    assertTrue(disposition.contains("filename*=UTF-8''caf%C3%A9.xml"));
   }
 
   @Test
