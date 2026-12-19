@@ -334,3 +334,89 @@ def test_run_cli_subprocess_returns_127_on_missing_binary(tmp_path):
     )
     assert rc == 127
     assert "command not found" in log_file.read_text(encoding="utf-8")
+
+
+def test_parse_agy_quota_reset_secs():
+    mod = _load_module()
+    err = "Print mode: run ended with error: Individual quota reached. Resets in 8h10m40s."
+    assert mod.parse_agy_quota_reset_secs(err) == 8 * 3600 + 10 * 60 + 40
+    assert mod.parse_agy_quota_reset_secs("Individual quota reached. Resets in 45m") == 45 * 60
+    assert (
+        mod.parse_agy_quota_reset_secs('"status": "RESOURCE_EXHAUSTED"')
+        == mod.AGY_QUOTA_DEFAULT_COOLDOWN_SECS
+    )
+    assert mod.parse_agy_quota_reset_secs("some other failure") is None
+
+
+def test_agy_quota_marker_roundtrip(tmp_path):
+    mod = _load_module()
+    marker = tmp_path / "agy-quota.json"
+    assert mod.agy_quota_cooldown_remaining(marker, 1000.0) == 0
+    mod.write_agy_quota_marker(marker, 600, 1000.0)
+    assert mod.agy_quota_cooldown_remaining(marker, 1100.0) == 500
+    assert mod.agy_quota_cooldown_remaining(marker, 1700.0) == 0
+    marker.write_text("not json", encoding="utf-8")
+    assert mod.agy_quota_cooldown_remaining(marker, 1100.0) == 0
+
+
+def _refill_kwargs(tmp_path, mod, **over):
+    kwargs = dict(
+        repo="o/r",
+        low_water=5,
+        target=10,
+        max_issues=5,
+        cooldown_secs=0,
+        state_dir=tmp_path / "state",
+        worktree=tmp_path / "wt",
+        model="m",
+        effort="",
+        timeout_secs=5,
+        expected_gh_account="acct",
+        get_auth_output=lambda: "Logged in to github.com account acct\n  - Active account: true\n",
+        fetch_open_issues=lambda repo: [],
+        now_fn=lambda: 5000.0,
+    )
+    kwargs.update(over)
+    return kwargs
+
+
+def test_run_refill_quota_error_writes_marker_and_next_run_skips_agy(tmp_path):
+    mod = _load_module()
+    agy_calls, codex_calls = [], []
+
+    def quota_agy(cmd, cwd, t, log):
+        agy_calls.append(cmd)
+        with log.open("a", encoding="utf-8") as fh:
+            fh.write("Individual quota reached. Resets in 2h0m0s.\n")
+        return 1
+
+    kw = _refill_kwargs(
+        tmp_path,
+        mod,
+        invoke_agy=quota_agy,
+        invoke_codex=lambda c, w, t, l: codex_calls.append(c) or 0,
+    )
+    rc, payload = mod.run_refill(**kw, force=True)
+    assert rc == 0 and payload["fallback_used"] is True
+    assert len(agy_calls) == 1 and len(codex_calls) == 1
+    marker = tmp_path / "state" / mod.AGY_QUOTA_MARKER_FILENAME
+    assert mod.agy_quota_cooldown_remaining(marker, 5000.0) == 7200
+
+    # Second run inside the cooldown: agy is skipped, codex still runs.
+    rc2, payload2 = mod.run_refill(**kw, force=True)
+    assert rc2 == 0
+    assert len(agy_calls) == 1 and len(codex_calls) == 2
+    assert payload2["agy_exit_code"] == mod.AGY_QUOTA_SKIP_RC
+    assert payload2["agy_skipped_quota"] is True
+
+
+def test_run_refill_non_quota_failure_does_not_write_marker(tmp_path):
+    mod = _load_module()
+    kw = _refill_kwargs(
+        tmp_path,
+        mod,
+        invoke_agy=lambda c, w, t, l: 1,
+        invoke_codex=lambda c, w, t, l: 0,
+    )
+    mod.run_refill(**kw, force=True)
+    assert not (tmp_path / "state" / mod.AGY_QUOTA_MARKER_FILENAME).exists()
