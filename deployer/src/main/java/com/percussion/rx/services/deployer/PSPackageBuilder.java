@@ -38,6 +38,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -83,6 +84,13 @@ public class PSPackageBuilder {
       Pattern.compile("(\\d+(\\.\\d+){0,2})|(\\d+\\.\\d+\\.\\d+[.-][A-Za-z0-9._-]+)");
 
   private static final String DEFAULT_VERSION = "1.0.0";
+
+  /** Windows reserved device basenames; unusable as archive filenames even with an extension. */
+  private static final Set<String> WINDOWS_RESERVED_DEVICE_NAMES =
+      Set.of(
+          "CON", "PRN", "AUX", "NUL",
+          "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+          "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9");
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
@@ -702,6 +710,12 @@ public class PSPackageBuilder {
       throw new PSPackageBuilderValidationException(
           "Package name may contain only letters, digits, dots, underscores, and hyphens, may not"
               + " contain '..', and may not end with a dot or hyphen.");
+    }
+    String deviceBasename =
+        name.contains(".") ? name.substring(0, name.indexOf('.')) : name;
+    if (WINDOWS_RESERVED_DEVICE_NAMES.contains(deviceBasename.toUpperCase(Locale.ROOT))) {
+      throw new PSPackageBuilderValidationException(
+          "Package name may not use a Windows reserved device name.");
     }
     String publisher = StringUtils.trimToEmpty(spec.getPublisher());
     if (publisher.length() > MAX_PUBLISHER_LENGTH) {

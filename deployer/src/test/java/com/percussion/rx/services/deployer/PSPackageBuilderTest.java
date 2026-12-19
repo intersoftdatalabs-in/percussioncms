@@ -225,7 +225,10 @@ class PSPackageBuilderTest {
     List<Selection> one = List.of(new Selection("Workflow", "1"));
 
     for (String badName :
-        new String[] {"", " ", "../evil", "a/b", "a:b", "a b", "bad..name", "name.dot."}) {
+        new String[] {
+          "", " ", "../evil", "a/b", "a:b", "a b", "bad..name", "name.dot.",
+          "CON", "con.example", "NUL.pkg", "COM1", "lpt9.foo"
+        }) {
       assertThrows(
           PSPackageBuilderValidationException.class,
           () -> builder.buildPackage(null, new BuildSpec(badName, "QA", "1.0.0", "", one)),
