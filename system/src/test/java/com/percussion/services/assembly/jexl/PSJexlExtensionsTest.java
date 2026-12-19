@@ -24,9 +24,13 @@ import com.percussion.services.assembly.data.PSAssemblyWorkItem;
 import com.percussion.services.contentmgr.data.PSContentNode;
 import com.percussion.system.utils.jsr170.PSProperty;
 import com.percussion.xml.PSXmlDocumentBuilder;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -315,8 +319,34 @@ public class PSJexlExtensionsTest {
 
     doTest(ctx, "$sys.doc.extractBody($result)", "<p>test body</p>");
     doTest(ctx, "$sys.doc.extractBody($doc)", "<p>test body</p>");
-    String out = run(ctx, "$sys.doc.getDocument('https://www.percussion.com')");
-    assertTrue(out.length() > 0);
+
+    // getDocument against a loopback stub instead of a live public URL: the
+    // test must be hermetic and pass regardless of egress/proxy configuration
+    // (issue #8609). Loopback is permitted by URLValidation's SSRF baseline
+    // (loopback any port) and bypasses proxies via the JDK default
+    // nonProxyHosts (127.*), unlike https://www.percussion.com which Java's
+    // HttpClient could not reach in proxied environments (it ignores the
+    // http_proxy/https_proxy environment variables).
+    byte[] bodyBytes = testHtmlDoc.getBytes(StandardCharsets.UTF_8);
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          exchange.getResponseHeaders().set("Content-Type", "text/html");
+          exchange.sendResponseHeaders(200, bodyBytes.length);
+          try (OutputStream outStream = exchange.getResponseBody()) {
+            outStream.write(bodyBytes);
+          }
+          exchange.close();
+        });
+    server.start();
+    try {
+      String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/test-doc";
+      String out = run(ctx, "$sys.doc.getDocument('" + url + "')");
+      assertEquals(testHtmlDoc, out);
+    } finally {
+      server.stop(0);
+    }
   }
 
   /**
