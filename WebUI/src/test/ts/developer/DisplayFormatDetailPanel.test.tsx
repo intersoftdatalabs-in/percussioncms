@@ -2072,4 +2072,31 @@ describe("DisplayFormatDetailPanel", () => {
     );
     expect(renameDisplayFormat).not.toHaveBeenCalled();
   });
+
+  it("hides rename during edit lock and while inline label/description editors are open (#8548)", async () => {
+    getDisplayFormatDetail.mockResolvedValue({
+      ...sampleDetail,
+      name: "MyFmt",
+      label: "My Format",
+      columns: [],
+    });
+    render(<DisplayFormatDetailPanel idOrName="MyFmt" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-set-label-edit")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-df-rename-name")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    expect(screen.queryByTestId("developer-df-rename")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-df-set-label-edit"));
+    expect(screen.queryByTestId("developer-df-rename")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-df-set-label-cancel"));
+    expect(screen.queryByTestId("developer-df-rename")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-df-set-description-edit"));
+    fireEvent.click(screen.getByTestId("developer-df-set-description-cancel"));
+    fireEvent.click(screen.getByTestId("developer-df-lock-cancel"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-name")).toBeTruthy();
+    });
+    expect(renameDisplayFormat).not.toHaveBeenCalled();
+  });
 });

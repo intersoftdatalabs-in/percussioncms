@@ -1256,7 +1256,13 @@ export function DisplayFormatDetailPanel({
   );
   const editOnlySections = (
     <>
-      {!isNew && detail && !heldLock ? (
+      {!isNew &&
+      detail &&
+      !heldLock &&
+      !labelEditing &&
+      !descriptionEditing &&
+      !labelBusy &&
+      !descriptionBusy ? (
         <DisplayFormatRenameSection
           name={writeKey}
           detailName={detail.name || detail.internalName || name}
