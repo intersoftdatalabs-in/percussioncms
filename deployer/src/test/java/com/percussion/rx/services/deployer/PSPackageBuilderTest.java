@@ -131,6 +131,55 @@ class PSPackageBuilderTest {
   }
 
   @Test
+  void previewDependencies_traversesDuplicateOccurrenceSubtreeWithoutDuplicateRows()
+      throws Exception {
+    FakeCatalog catalog = new FakeCatalog();
+    PSDeployableElement root1 = workflowElement("1", "Workflow One");
+    PSDeployableElement nestedSameAsRoot2 =
+        new PSDeployableElement(
+            PSDependency.TYPE_SHARED,
+            "2",
+            "Workflow",
+            "Workflow",
+            "Workflow Two",
+            false,
+            false,
+            false,
+            false);
+    nestedSameAsRoot2.setDependencies(List.<PSDependency>of().iterator());
+    PSDeployableObject role =
+        new PSDeployableObject(
+            PSDependency.TYPE_SHARED,
+            "role-extra",
+            "RoleDef",
+            "Role Definition",
+            "Extra Role",
+            false,
+            false,
+            false);
+    root1.setDependencies(List.<PSDependency>of(nestedSameAsRoot2).iterator());
+    PSDeployableElement root2 =
+        new PSDeployableElement(
+            PSDependency.TYPE_SHARED, "2", "Workflow", "Workflow", "Workflow Two", false, false, false, false);
+    root2.setDependencies(List.<PSDependency>of(role).iterator());
+    catalog.elements.put("Workflow:1", root1);
+    catalog.elements.put("Workflow:2", root2);
+    PSPackageBuilder builder = builder(catalog, d -> tempFile("out.ppkg"));
+
+    PSPackageBuilderDependencyPreview preview =
+        builder.previewDependencies(
+            null, List.of(new Selection("Workflow", "1"), new Selection("Workflow", "2")));
+
+    long workflowRows =
+        preview.getResolved().stream().filter(d -> d.getObjectType().equals("Workflow")).count();
+    assertEquals(2, workflowRows, "duplicate dependency rows are de-duplicated");
+    assertTrue(
+        preview.getResolved().stream()
+            .anyMatch(d -> d.getObjectType().equals("RoleDef") && d.getDependencyId().equals("role-extra")),
+        "subtree under the duplicate occurrence is still traversed");
+  }
+
+  @Test
   void previewDependencies_rejectsEmptyAndOversizedSelections() {
     PSPackageBuilder builder = builder(new FakeCatalog(), d -> tempFile("out.ppkg"));
     assertThrows(

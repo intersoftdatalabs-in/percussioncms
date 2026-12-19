@@ -67,6 +67,9 @@ public class PSPackageBuilder {
   /** Maximum nesting depth walked for a dependency preview. */
   static final int MAX_PREVIEW_DEPTH = 64;
 
+  /** Maximum dependency node visits during one preview walk (guards shared-graph expansion). */
+  static final int MAX_PREVIEW_VISITS = 5000;
+
   /** Maximum request JSON body size accepted by the REST endpoints (characters). */
   public static final int MAX_REQUEST_CHARS = 2 * 1024 * 1024;
 
@@ -844,50 +847,74 @@ public class PSPackageBuilder {
 
   private static List<PSPackageBuilderDependency> flattenDependencies(
       List<PSDeployableElement> elements, List<String> warnings) {
-    List<PSPackageBuilderDependency> out = new ArrayList<>();
-    Set<String> seenKeys = new HashSet<>();
+    PreviewCollector collector = new PreviewCollector(warnings);
     for (PSDeployableElement element : elements) {
-      addDependencyNode(element, out, seenKeys, warnings, 0);
+      collector.visit(element, 0);
     }
-    return out;
+    return collector.results;
   }
 
-  private static void addDependencyNode(
-      PSDependency dep,
-      List<PSPackageBuilderDependency> out,
-      Set<String> seenKeys,
-      List<String> warnings,
-      int depth) {
-    if (dep == null) {
-      return;
+  /**
+   * Walks dependency occurrences for preview output. Display rows are deduplicated by dependency
+   * key, while subtree traversal is protected by the current ancestor path and a visit cap so a
+   * duplicate occurrence with different children still contributes its subtree.
+   */
+  private static final class PreviewCollector {
+    private final List<PSPackageBuilderDependency> results = new ArrayList<>();
+    private final Set<String> displayedKeys = new HashSet<>();
+    private final Set<String> ancestors = new HashSet<>();
+    private final List<String> warnings;
+    private int visits;
+
+    private PreviewCollector(List<String> warnings) {
+      this.warnings = warnings;
     }
-    if (out.size() >= MAX_PREVIEW_ENTRIES) {
-      addWarning(
-          warnings, "Dependency preview truncated at " + MAX_PREVIEW_ENTRIES + " entries.");
-      return;
-    }
-    String key = dep.getObjectType() + "\u0000" + dep.getDependencyId();
-    if (!seenKeys.add(key)) {
-      return;
-    }
-    out.add(
-        new PSPackageBuilderDependency(
-            dep.getObjectType(),
-            dep.getObjectTypeName(),
-            dep.getDependencyId(),
-            dep.getDisplayName(),
-            dep.getDependencyTypeName(),
-            dep.isIncluded()));
-    if (depth >= MAX_PREVIEW_DEPTH) {
-      addWarning(warnings, "Dependency preview truncated at depth " + MAX_PREVIEW_DEPTH + ".");
-      return;
-    }
-    Iterator<PSDependency> children = dep.getDependencies();
-    if (children == null) {
-      return;
-    }
-    while (children.hasNext()) {
-      addDependencyNode(children.next(), out, seenKeys, warnings, depth + 1);
+
+    private void visit(PSDependency dep, int depth) {
+      if (dep == null) {
+        return;
+      }
+      if (results.size() >= MAX_PREVIEW_ENTRIES) {
+        addWarning(
+            warnings, "Dependency preview truncated at " + MAX_PREVIEW_ENTRIES + " entries.");
+        return;
+      }
+      if (++visits > MAX_PREVIEW_VISITS) {
+        addWarning(
+            warnings, "Dependency preview traversal truncated at " + MAX_PREVIEW_VISITS + " visits.");
+        return;
+      }
+      String key = dep.getObjectType() + "\u0000" + dep.getDependencyId();
+      if (displayedKeys.add(key)) {
+        results.add(
+            new PSPackageBuilderDependency(
+                dep.getObjectType(),
+                dep.getObjectTypeName(),
+                dep.getDependencyId(),
+                dep.getDisplayName(),
+                dep.getDependencyTypeName(),
+                dep.isIncluded()));
+      }
+      if (depth >= MAX_PREVIEW_DEPTH) {
+        addWarning(warnings, "Dependency preview truncated at depth " + MAX_PREVIEW_DEPTH + ".");
+        return;
+      }
+      if (!ancestors.add(key)) {
+        return;
+      }
+      try {
+        Iterator<PSDependency> children = dep.getDependencies();
+        if (children == null) {
+          return;
+        }
+        while (children.hasNext()
+            && results.size() < MAX_PREVIEW_ENTRIES
+            && visits <= MAX_PREVIEW_VISITS) {
+          visit(children.next(), depth + 1);
+        }
+      } finally {
+        ancestors.remove(key);
+      }
     }
   }
 
