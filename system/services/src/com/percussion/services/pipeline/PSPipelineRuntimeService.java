@@ -1307,55 +1307,9 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     if (ref == null || ref.isBlank()) {
       return null;
     }
-    Path base = irService.getStoreBaseDir();
-    if (base == null) {
-      throw new PSPipelineIrException(
-          "JSON Schema contract file "
-              + ref
-              + " cannot be resolved: no pipeline IR store is configured");
-    }
-    Path baseNormalized = base.toAbsolutePath().normalize();
-    Path target;
-    try {
-      target = baseNormalized.resolve(ref.trim()).normalize();
-    } catch (RuntimeException e) {
-      // InvalidPathException (platform-specific characters) and friends: fail closed cleanly.
-      throw new PSPipelineIrException(
-          "JSON Schema contract file reference is not a valid path: " + ref, e);
-    }
-    if (!target.startsWith(baseNormalized)) {
-      throw new PSPipelineIrException(
-          "JSON Schema contract file escapes the pipeline store: " + ref);
-    }
-    if (!Files.isRegularFile(target)) {
-      throw new PSPipelineIrException("JSON Schema contract file not found: " + ref);
-    }
-    try {
-      // Lexical containment is not enough: a symlink inside the store must not escape it.
-      if (!target.toRealPath().startsWith(baseNormalized.toRealPath())) {
-        throw new PSPipelineIrException(
-            "JSON Schema contract file escapes the pipeline store: " + ref);
-      }
-    } catch (IOException e) {
-      throw new PSPipelineIrException(
-          "Failed to resolve JSON Schema contract file: " + ref, e);
-    }
-    try {
-      if (Files.size(target) > MAX_JSON_SCHEMA_FILE_BYTES) {
-        throw new PSPipelineIrException(
-            "JSON Schema contract file exceeds "
-                + MAX_JSON_SCHEMA_FILE_BYTES
-                + " bytes: "
-                + ref);
-      }
-      return Files.readString(target, StandardCharsets.UTF_8);
-    } catch (IOException e) {
-      throw new PSPipelineIrException("Failed to read JSON Schema contract file: " + ref, e);
-    }
+    // Traversal-guarded, symlink-contained, size-capped load shared with save-time MAP-08 (#8529).
+    return PSPipelineJsonSchemaRefLoader.load(irService.getStoreBaseDir(), ref);
   }
-
-  /** Size cap for app-file-referenced JSON Schema contracts (#8405). */
-  private static final int MAX_JSON_SCHEMA_FILE_BYTES = 256 * 1024;
 
   private void applyResultPageHtml(
       PipelineResourceIr resource,

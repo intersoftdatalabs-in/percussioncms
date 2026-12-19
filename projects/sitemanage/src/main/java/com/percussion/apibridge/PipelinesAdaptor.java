@@ -100,6 +100,7 @@ import com.percussion.services.pipeline.IPSPipelineIrService;
 import com.percussion.services.pipeline.IPSPipelineRuntimeService;
 import com.percussion.services.pipeline.PSPipelineFilterGroup;
 import com.percussion.services.pipeline.PSPipelineIrException;
+import com.percussion.services.pipeline.PSPipelineJsonSchemaRefLoader;
 import com.percussion.services.pipeline.PSPipelineJsonSchemaValidator;
 import com.percussion.services.pipeline.PSPipelineMappingEvaluator;
 import com.percussion.services.pipeline.PSPipelineIrServiceLocator;
@@ -2113,14 +2114,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     String actionField = tank.getActionTypeXmlField();
     boolean clearAction = actionField != null && actionField.isBlank();
     if (actionField != null && !actionField.isBlank()) {
-      actionField = actionField.trim();
-      if (actionField.length() > MAX_PAGE_TANK_XML_FIELD_LEN) {
-        throw new WebApplicationException(
-            "actionTypeXmlField must be at most "
-                + MAX_PAGE_TANK_XML_FIELD_LEN
-                + " characters",
-            400);
-      }
+      actionField = requireValidActionTypeXmlField(actionField);
     }
     // JSON Schema contract (#8405, PDT-03): inline schema is validated fail-closed at save time
     // (unknown $ref targets and malformed keywords are 400s, not runtime surprises). The ref is
@@ -2129,16 +2123,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     String jsonSchema = tank.getJsonSchema();
     boolean clearJsonSchema = jsonSchema != null && jsonSchema.isBlank();
     if (jsonSchema != null && !jsonSchema.isBlank()) {
-      jsonSchema = jsonSchema.trim();
-      if (jsonSchema.length() > MAX_PAGE_TANK_JSON_SCHEMA_LEN) {
-        throw new WebApplicationException(
-            "jsonSchema must be at most " + MAX_PAGE_TANK_JSON_SCHEMA_LEN + " characters", 400);
-      }
-      try {
-        PSPipelineJsonSchemaValidator.assertValidSchema(jsonSchema);
-      } catch (PSPipelineIrException e) {
-        throw new WebApplicationException(e.getMessage(), 400);
-      }
+      jsonSchema = requireValidInlineJsonSchema(jsonSchema);
     }
     String jsonSchemaRef = tank.getJsonSchemaRef();
     boolean clearJsonSchemaRef = jsonSchemaRef != null && jsonSchemaRef.isBlank();
@@ -2489,31 +2474,40 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return false;
     }
     try {
-      Path candidate;
-      if (segments.get(0).matches("[A-Za-z]:")) {
-        // Drive-anchored absolute form (file:///C:/.../RxDir/DTD/x.dtd).
-        candidate = Path.of(segments.get(0) + java.io.File.separator);
-        for (int i = 1; i < segments.size(); i++) {
-          candidate = candidate.resolve(segments.get(i));
-        }
-      } else if ("DTD".equalsIgnoreCase(segments.get(0))) {
-        candidate = dtdDir;
-        for (int i = 1; i < segments.size(); i++) {
-          candidate = candidate.resolve(segments.get(i));
-        }
-      } else {
-        // Unix/macOS absolute form (file:///opt/.../RxDir/DTD/x.dtd): root-anchored join;
-        // the real-path containment below still confines it to the DTD directory.
-        candidate = Path.of(java.io.File.separator);
-        for (String segment : segments) {
-          candidate = candidate.resolve(segment);
-        }
-      }
+      Path candidate = resolveRxCatalogCandidate(dtdDir, segments);
       return Files.isRegularFile(candidate)
           && candidate.toRealPath().startsWith(dtdDir.toRealPath());
     } catch (RuntimeException | java.io.IOException e) {
       return false;
     }
+  }
+
+  /**
+   * Resolve catalog segments to a filesystem candidate: drive-anchored absolute forms start at
+   * the drive root, {@code DTD}-relative forms under the server DTD dir, and other absolute forms
+   * at the filesystem root (the caller's real-path containment still confines the result to the
+   * DTD directory). Segments are joined with {@link Path#resolve} only — never string separators.
+   */
+  private static Path resolveRxCatalogCandidate(Path dtdDir, List<String> segments) {
+    String first = segments.get(0);
+    if (first.matches("[A-Za-z]:")) {
+      // Drive-anchored absolute form (file:///C:/.../RxDir/DTD/x.dtd).
+      return resolveCatalogSegments(Path.of(first + java.io.File.separator), segments, 1);
+    }
+    if ("DTD".equalsIgnoreCase(first)) {
+      return resolveCatalogSegments(dtdDir, segments, 1);
+    }
+    // Unix/macOS absolute form (file:///opt/.../RxDir/DTD/x.dtd): root-anchored join.
+    return resolveCatalogSegments(Path.of(java.io.File.separator), segments, 0);
+  }
+
+  /** Resolve {@code segments[from..]} under {@code start} segment-by-segment (portable join). */
+  private static Path resolveCatalogSegments(Path start, List<String> segments, int from) {
+    Path resolved = start;
+    for (int i = from; i < segments.size(); i++) {
+      resolved = resolved.resolve(segments.get(i));
+    }
+    return resolved;
   }
 
   /** Fail-closed 400 for a file schema source outside the catalog (PDT-05). */
@@ -2541,6 +2535,21 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         resourceIr.getStages() != null ? resourceIr.getStages() : new PipelineStagesIr();
     PageTankStageIr stage = stages.getPageTank() != null ? stages.getPageTank() : new PageTankStageIr();
     stage.setPresent(true);
+    attachSchemaSourceAndActionField(stage, schemaSource, clearSchema, actionField, clearAction);
+    attachJsonSchemaContract(
+        stage, jsonSchema, clearJsonSchema, jsonSchemaRef, clearJsonSchemaRef, jsonSchemaEnabled);
+    stages.setPageTank(stage);
+    resourceIr.setStages(stages);
+    return stage;
+  }
+
+  /** Apply the schema-source / action-type fields (null preserves, blank clears each field). */
+  private static void attachSchemaSourceAndActionField(
+      PageTankStageIr stage,
+      String schemaSource,
+      boolean clearSchema,
+      String actionField,
+      boolean clearAction) {
     if (schemaSource != null && !clearSchema) {
       stage.setSchemaSource(schemaSource);
     } else if (clearSchema) {
@@ -2551,6 +2560,16 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     } else if (clearAction) {
       stage.setActionTypeXmlField(null);
     }
+  }
+
+  /** Apply the JSON Schema contract fields (null preserves, blank clears; enabled replaces). */
+  private static void attachJsonSchemaContract(
+      PageTankStageIr stage,
+      String jsonSchema,
+      boolean clearJsonSchema,
+      String jsonSchemaRef,
+      boolean clearJsonSchemaRef,
+      Boolean jsonSchemaEnabled) {
     if (jsonSchema != null && !clearJsonSchema) {
       stage.setJsonSchema(jsonSchema);
     } else if (clearJsonSchema) {
@@ -2564,9 +2583,6 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (jsonSchemaEnabled != null) {
       stage.setJsonSchemaEnabled(jsonSchemaEnabled);
     }
-    stages.setPageTank(stage);
-    resourceIr.setStages(stages);
-    return stage;
   }
 
   /** Echo shape for a saved page tank (schema source + action-type field + JSON Schema contract). */
@@ -2580,6 +2596,34 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       out.setJsonSchemaEnabled(stage.isJsonSchemaEnabled());
     }
     return out;
+  }
+
+  /** Validate/trims a page tank action-type XML field name (PDT-02 length cap, fail-closed). */
+  private static String requireValidActionTypeXmlField(String actionField) {
+    String trimmed = actionField.trim();
+    if (trimmed.length() > MAX_PAGE_TANK_XML_FIELD_LEN) {
+      throw new WebApplicationException(
+          "actionTypeXmlField must be at most " + MAX_PAGE_TANK_XML_FIELD_LEN + " characters", 400);
+    }
+    return trimmed;
+  }
+
+  /**
+   * Validate/trims an inline page tank JSON Schema (PDT-03 length cap + fail-closed schema
+   * sanity, so a malformed contract is a save-time 400 rather than an execute-time surprise).
+   */
+  private static String requireValidInlineJsonSchema(String jsonSchema) {
+    String trimmed = jsonSchema.trim();
+    if (trimmed.length() > MAX_PAGE_TANK_JSON_SCHEMA_LEN) {
+      throw new WebApplicationException(
+          "jsonSchema must be at most " + MAX_PAGE_TANK_JSON_SCHEMA_LEN + " characters", 400);
+    }
+    try {
+      PSPipelineJsonSchemaValidator.assertValidSchema(trimmed);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    }
+    return trimmed;
   }
 
   /**
@@ -3504,7 +3548,8 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       PipelineResourceIr resource = findOrCreateQueryResource(doc, safeResource);
       // MAP-08: validate against the resource's current backend tank and enabled JSON Schema
       // contract before anything is persisted (fail-closed 400 naming the offending row).
-      requireValidMappingsAgainstTankAndSchema(resource, rows);
+      requireValidMappingsAgainstTankAndSchema(
+          resource, rows, ir != null ? ir.getStoreBaseDir() : null);
       attachMapperStage(resource, stage);
       ir.save(doc);
       return fromMapperStageIr(stage);
@@ -3564,52 +3609,65 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         if (row == null) {
           continue;
         }
-        MappingEntryIr entry = new MappingEntryIr();
-        entry.setDocumentField(row.getDocumentField() != null ? row.getDocumentField().trim() : "");
-        entry.setBackend(row.getBackend() != null ? row.getBackend().trim() : "");
-        entry.setBackendKind(normalizeBackendKind(row.getBackendKind()));
-        // MAP-05 condition + MAP-04 transform (fail closed here as well as in the REST DTO
-        // checks, so direct adaptor calls cannot persist an invalid row).
-        String condition = row.getCondition() != null ? row.getCondition().trim() : "";
-        List<String> args = row.getTransformArgs() != null ? row.getTransformArgs() : List.of();
-        try {
-          if (!condition.isEmpty()) {
-            PSPipelineMappingEvaluator.validateCondition(condition);
-          }
-          PSPipelineMappingEvaluator.validateTransform(row.getTransform(), args);
-        } catch (IllegalArgumentException e) {
-          throw new WebApplicationException(
-              "Mapping row " + (i + 1) + ": " + e.getMessage(), 400);
-        }
-        entry.setCondition(condition.isEmpty() ? null : condition);
-        String transform = PSPipelineMappingEvaluator.normalizeTransform(row.getTransform());
-        entry.setTransform(transform.isEmpty() ? null : transform);
-        entry.setTransformArgs(new ArrayList<>(args));
-        entries.add(entry);
+        entries.add(toMappingEntryIr(row, i + 1));
       }
     }
     stage.setMappings(entries);
     return stage;
   }
 
+  /** Convert one REST mapper row to IR (trimmed fields + normalized backend kind). */
+  private static MappingEntryIr toMappingEntryIr(PipelineMapperEntry row, int rowNumber) {
+    MappingEntryIr entry = new MappingEntryIr();
+    entry.setDocumentField(row.getDocumentField() != null ? row.getDocumentField().trim() : "");
+    entry.setBackend(row.getBackend() != null ? row.getBackend().trim() : "");
+    entry.setBackendKind(normalizeBackendKind(row.getBackendKind()));
+    applyRowConditionAndTransform(entry, row, rowNumber);
+    return entry;
+  }
+
+  /**
+   * Validate and apply a row's MAP-05 condition + MAP-04 transform (fail closed here as well as
+   * in the REST DTO checks, so direct adaptor calls cannot persist an invalid row).
+   */
+  private static void applyRowConditionAndTransform(
+      MappingEntryIr entry, PipelineMapperEntry row, int rowNumber) {
+    String condition = row.getCondition() != null ? row.getCondition().trim() : "";
+    List<String> args = row.getTransformArgs() != null ? row.getTransformArgs() : List.of();
+    try {
+      if (!condition.isEmpty()) {
+        PSPipelineMappingEvaluator.validateCondition(condition);
+      }
+      PSPipelineMappingEvaluator.validateTransform(row.getTransform(), args);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException("Mapping row " + rowNumber + ": " + e.getMessage(), 400);
+    }
+    entry.setCondition(condition.isEmpty() ? null : condition);
+    String transform = PSPipelineMappingEvaluator.normalizeTransform(row.getTransform());
+    entry.setTransform(transform.isEmpty() ? null : transform);
+    entry.setTransformArgs(new ArrayList<>(args));
+  }
+
   /**
    * MAP-08 save-time validation: every mapping row must agree with the resource's current backend
    * tank and (when opted in) Page Tank JSON Schema contract. Fail-closed {@code 400} messages name
    * the 1-based row. Rules, in order: duplicate document fields; document fields absent from the
-   * enabled inline JSON Schema (property paths, nested or flat-leaf spellings; classic {@code @}
-   * attribute segments match their bare leaf); {@code COLUMN} backends whose qualifier does not
-   * resolve to a backend tank table, and — for datasource-bound tanks, mirroring UPD-03 — columns
-   * missing from live JDBC metadata. Resources without a SQL tank tables list or without an
-   * enabled JSON Schema keep shape-only validation, so classic-imported resources authored
-   * before either contract existed still save.
+   * enabled JSON Schema — inline, or {@code jsonSchemaRef}-backed when no inline schema is set
+   * (#8529) — (property paths, nested or flat-leaf spellings; classic {@code @} attribute segments
+   * match their bare leaf); {@code COLUMN} backends whose qualifier does not resolve to a backend
+   * tank table, and — for datasource-bound tanks, mirroring UPD-03 — columns missing from live JDBC
+   * metadata. Resources without a SQL tank tables list or without an enabled JSON Schema keep
+   * shape-only validation, so classic-imported resources authored before either contract existed
+   * still save. A configured-but-unresolvable {@code jsonSchemaRef} (missing file, store escape,
+   * oversize, invalid schema) fails closed at save instead of silently skipping the check.
    */
   private void requireValidMappingsAgainstTankAndSchema(
-      PipelineResourceIr resource, List<PipelineMapperEntry> rows) {
+      PipelineResourceIr resource, List<PipelineMapperEntry> rows, Path storeBaseDir) {
     if (rows == null || rows.isEmpty()) {
       return;
     }
     requireNoDuplicateDocumentFields(rows);
-    requireDocumentFieldsInJsonSchema(resource, rows);
+    requireDocumentFieldsInJsonSchema(resource, rows, storeBaseDir);
     requireBackendsInTank(resource, rows);
   }
 
@@ -3641,26 +3699,30 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   /**
-   * MAP-08: when the resource Page Tank carries an enabled inline JSON Schema, every mapping
-   * document field must name a schema property — as a full nested path ({@code a.b}, {@code a/b},
-   * {@code $.a.b}) or, for flat fields, as a leaf property name anywhere in the schema.
+   * MAP-08: when the resource Page Tank carries an enabled JSON Schema, every mapping document
+   * field must name a schema property — as a full nested path ({@code a.b}, {@code a/b}, {@code
+   * $.a.b}) or, for flat fields, as a leaf property name anywhere in the schema. Inline {@code
+   * jsonSchema} wins; a {@code jsonSchemaRef}-only contract is loaded from the pipeline IR store
+   * with the same traversal-guarded, size-capped loader the runtime uses at execute time (#8529),
+   * so ref-backed resources no longer skip document-field validation at save.
    */
   private static void requireDocumentFieldsInJsonSchema(
-      PipelineResourceIr resource, List<PipelineMapperEntry> rows) {
+      PipelineResourceIr resource, List<PipelineMapperEntry> rows, Path storeBaseDir) {
     PageTankStageIr pageTank =
         resource != null && resource.getStages() != null
             ? resource.getStages().getPageTank()
             : null;
-    if (pageTank == null
-        || !pageTank.isPresent()
-        || !pageTank.isJsonSchemaEnabled()
-        || pageTank.getJsonSchema() == null
-        || pageTank.getJsonSchema().isBlank()) {
+    if (pageTank == null || !pageTank.isPresent() || !pageTank.isJsonSchemaEnabled()) {
       return;
+    }
+    String schemaText = enabledJsonSchemaText(pageTank, storeBaseDir);
+    if (schemaText == null) {
+      return; // Enabled but no contract text configured: legacy shape-only validation.
     }
     JsonSchemaUniverse universe;
     try {
-      universe = jsonSchemaUniverse(PSPipelineJsonSchemaValidator.parseSchema(pageTank.getJsonSchema()));
+      universe =
+          jsonSchemaUniverse(PSPipelineJsonSchemaValidator.parseSchema(schemaText));
     } catch (PSPipelineIrException e) {
       throw new WebApplicationException(
           "Page tank JSON Schema is invalid: " + e.getMessage(), 400);
@@ -3670,6 +3732,26 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     for (int i = 0; i < rows.size(); i++) {
       requireRowDocumentFieldInUniverse(i + 1, rows.get(i), universe);
+    }
+  }
+
+  /**
+   * Resolve the enabled contract text for MAP-08: inline schema wins (runtime parity); otherwise
+   * a configured {@code jsonSchemaRef} is loaded fail-closed from the IR store (#8529). Returns
+   * {@code null} only when neither is configured.
+   */
+  private static String enabledJsonSchemaText(PageTankStageIr pageTank, Path storeBaseDir) {
+    if (pageTank.getJsonSchema() != null && !pageTank.getJsonSchema().isBlank()) {
+      return pageTank.getJsonSchema();
+    }
+    String ref = pageTank.getJsonSchemaRef();
+    if (ref == null || ref.isBlank()) {
+      return null;
+    }
+    try {
+      return PSPipelineJsonSchemaRefLoader.load(storeBaseDir, ref.trim());
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
     }
   }
 
@@ -3770,12 +3852,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (tank == null || tank.isHttpAdapter()) {
       return;
     }
-    List<BackendTableRefIr> tables = new ArrayList<>();
-    for (BackendTableRefIr ref : tankTables(tank)) {
-      if (ref != null && StringUtils.isNotBlank(ref.getTable())) {
-        tables.add(ref);
-      }
-    }
+    List<BackendTableRefIr> tables = tankTableRefsOrEmpty(tank);
     if (tables.isEmpty()) {
       return;
     }
@@ -3786,7 +3863,27 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (live && hasColumnRow(rows)) {
       requireAllowListedDatasource(datasourceId);
     }
-    Map<String, TableMetadata> metaByTable = new HashMap<>();
+    requireColumnBackendsInTank(rows, tables, live, datasourceId, new HashMap<>());
+  }
+
+  /** Non-blank backend tank table refs, in tank order (MAP-08 qualifier resolution set). */
+  private static List<BackendTableRefIr> tankTableRefsOrEmpty(BackendTankStageIr tank) {
+    List<BackendTableRefIr> tables = new ArrayList<>();
+    for (BackendTableRefIr ref : tankTables(tank)) {
+      if (ref != null && StringUtils.isNotBlank(ref.getTable())) {
+        tables.add(ref);
+      }
+    }
+    return tables;
+  }
+
+  /** Validate every COLUMN row backend against the tank tables (and live metadata when bound). */
+  private void requireColumnBackendsInTank(
+      List<PipelineMapperEntry> rows,
+      List<BackendTableRefIr> tables,
+      boolean live,
+      String datasourceId,
+      Map<String, TableMetadata> metaByTable) {
     for (int i = 0; i < rows.size(); i++) {
       PipelineMapperEntry row = rows.get(i);
       if (row == null || !MappingEntryIr.BACKEND_KIND_COLUMN.equals(normalizeBackendKind(row.getBackendKind()))) {
