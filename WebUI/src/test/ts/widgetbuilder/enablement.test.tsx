@@ -8,6 +8,7 @@ import { WidgetBuilderApp } from "@/widgetbuilder/WidgetBuilderApp";
 
 vi.mock("@/api/widgetbuilder/widgetBuilderApi", () => ({
   isWidgetBuilderActive: vi.fn(),
+  isDefinitionDeployed: vi.fn().mockResolvedValue(true),
   fetchSummaries: vi.fn().mockResolvedValue([]),
   loadDefinition: vi.fn(),
   saveDefinition: vi.fn(),

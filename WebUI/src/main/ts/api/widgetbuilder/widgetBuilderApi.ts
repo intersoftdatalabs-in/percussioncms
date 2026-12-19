@@ -23,11 +23,8 @@ function wb(): string {
   return PATHS.WIDGET_BUILDER;
 }
 
-/**
- * Backend returns {@code text/plain} boolean ({@code true}/{@code false}), not JSON.
- */
-export async function isWidgetBuilderActive(): Promise<boolean> {
-  const data = await get<unknown>(`${wb()}/active`);
+/** Backend returns {@code text/plain} boolean ({@code true}/{@code false}), not JSON. */
+function parseBooleanText(data: unknown): boolean {
   if (typeof data === "boolean") {
     return data;
   }
@@ -39,6 +36,21 @@ export async function isWidgetBuilderActive(): Promise<boolean> {
     return Boolean((data as { value: unknown }).value);
   }
   return Boolean(data);
+}
+
+export async function isWidgetBuilderActive(): Promise<boolean> {
+  return parseBooleanText(await get<unknown>(`${wb()}/active`));
+}
+
+/**
+ * Wraps {@code GET /deployed/{definitionId}} (PSWidgetBuilderService) — the
+ * backend answers {@code text/plain} {@code true}/{@code false} for whether the
+ * widget definition has been deployed.
+ */
+export async function isDefinitionDeployed(
+  id: number | string,
+): Promise<boolean> {
+  return parseBooleanText(await get<unknown>(`${wb()}/deployed/${id}`));
 }
 
 export async function fetchSummaries(): Promise<unknown[]> {

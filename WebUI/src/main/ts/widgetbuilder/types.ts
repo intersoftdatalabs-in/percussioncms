@@ -45,6 +45,10 @@ export interface WidgetSummary {
   version?: string;
   description?: string;
   author?: string;
+  toolTipMessage?: string;
+  widgetTrayCustomizedIconPath?: string;
+  /** Deployed status from {@code GET /deployed/{definitionId}}; undefined = not yet fetched. */
+  deployed?: boolean;
 }
 
 export function emptyDefinition(): WidgetDefinition {
