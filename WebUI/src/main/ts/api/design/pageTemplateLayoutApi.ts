@@ -421,6 +421,29 @@ function htmlMetadataFromRecord(
   };
 }
 
+function docTypeOptionsFromXml(
+  docTypeEl: Element,
+): PageTemplateDocTypeOption[] {
+  // JAXB serializes the options list as repeated <options> elements
+  // (each holding <option>/<value>); accept a wrapped <entry> list too.
+  const options: PageTemplateDocTypeOption[] = [];
+  for (const containerTag of ["options", "Options"]) {
+    for (const el of directChildren(docTypeEl, containerTag)) {
+      const entries = directChildren(el, "entry");
+      const rows = entries.length > 0 ? entries : [el];
+      for (const row of rows) {
+        const option = directChildText(row, "option").trim();
+        if (!option) continue;
+        options.push({
+          option,
+          value: directChildText(row, "value").trim(),
+        });
+      }
+    }
+  }
+  return options;
+}
+
 function htmlMetadataFromXml(
   xml: string,
   fallbackId: string,
@@ -429,25 +452,7 @@ function htmlMetadataFromXml(
   const root = doc.documentElement;
   const text = (tag: string): string => directChildText(root, tag).trim();
   const docTypeEl = directChildren(root, "docType")[0];
-  const options: PageTemplateDocTypeOption[] = [];
-  if (docTypeEl) {
-    // JAXB serializes the options list as repeated <options> elements
-    // (each holding <option>/<value>); accept a wrapped <entry> list too.
-    for (const containerTag of ["options", "Options"]) {
-      for (const el of directChildren(docTypeEl, containerTag)) {
-        const entries = directChildren(el, "entry");
-        const rows = entries.length > 0 ? entries : [el];
-        for (const row of rows) {
-          const option = directChildText(row, "option").trim();
-          if (!option) continue;
-          options.push({
-            option,
-            value: directChildText(row, "value").trim(),
-          });
-        }
-      }
-    }
-  }
+  const options = docTypeEl ? docTypeOptionsFromXml(docTypeEl) : [];
   return {
     id: text("id") || fallbackId,
     additionalHeadContent: text("additionalHeadContent"),
