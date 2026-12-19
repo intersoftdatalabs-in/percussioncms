@@ -21,12 +21,14 @@ import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { PipelineDetailPanel } from "../../../main/ts/developer/PipelineDetailPanel";
 import {
   buildDocumentFieldTree,
+  buildMapperSaveBody,
   buildSqlBackendTankSavePayload,
   clientMapperRowError,
   parseDocumentFieldPath,
   emptyMapperRow,
   isSqlHttpTankConflict,
   formatNameValueLines,
+  mapperRowToWire,
   normalizePipelineHttpMethod,
   parseNameValueLines,
   resolveUpdaterKeyColumns,
@@ -2279,6 +2281,77 @@ describe("PipelineDetailPanel", () => {
         mappings: [{ documentField: "itemSku", backend: "sku", backendKind: "COLUMN" }],
       }),
     ).toEqual([{ documentField: "itemSku", backend: "sku", backendKind: "COLUMN" }]);
+  });
+
+  // Characterization for the #8459 onSaveMapper complexity extraction: pins the
+  // exact wire shaping the inline save mapping produced before extraction.
+  it("mapperRowToWire trims fields, defaults blank backendKind to OTHER, omits blank optionals", () => {
+    expect(
+      mapperRowToWire({ documentField: " itemSku ", backend: " sku ", backendKind: " COLUMN " }),
+    ).toEqual({ documentField: "itemSku", backend: "sku", backendKind: "COLUMN" });
+    expect(mapperRowToWire({})).toEqual({
+      documentField: "",
+      backend: "",
+      backendKind: "OTHER",
+    });
+    expect(mapperRowToWire({ documentField: "a", backend: "b", backendKind: "   " })).toEqual({
+      documentField: "a",
+      backend: "b",
+      backendKind: "OTHER",
+    });
+    const blankOptionals = mapperRowToWire({
+      documentField: "a",
+      backend: "b",
+      condition: "   ",
+      transform: "  ",
+      transformArgs: [],
+    });
+    expect(blankOptionals).toEqual({ documentField: "a", backend: "b", backendKind: "OTHER" });
+    expect("condition" in blankOptionals).toBe(false);
+    expect("transform" in blankOptionals).toBe(false);
+    expect("transformArgs" in blankOptionals).toBe(false);
+  });
+
+  it("mapperRowToWire keeps trimmed condition/transform/args when present", () => {
+    expect(
+      mapperRowToWire({
+        documentField: "premiumSku",
+        backend: "sku",
+        backendKind: "COLUMN",
+        condition: " qty > 5 ",
+        transform: " prefix ",
+        transformArgs: [" PRE- ", "x"],
+      }),
+    ).toEqual({
+      documentField: "premiumSku",
+      backend: "sku",
+      backendKind: "COLUMN",
+      condition: "qty > 5",
+      transform: "prefix",
+      transformArgs: ["PRE-", "x"],
+    });
+  });
+
+  it("buildMapperSaveBody preserves row order, clear-stage empty list, and allowEmpty flag", () => {
+    expect(buildMapperSaveBody([], true)).toEqual({
+      mappings: [],
+      allowEmptyDocReturn: true,
+    });
+    expect(
+      buildMapperSaveBody(
+        [
+          { documentField: " itemName ", backend: "name" },
+          { documentField: "itemSku", backend: "sku", backendKind: "COLUMN" },
+        ],
+        false,
+      ),
+    ).toEqual({
+      mappings: [
+        { documentField: "itemName", backend: "name", backendKind: "OTHER" },
+        { documentField: "itemSku", backend: "sku", backendKind: "COLUMN" },
+      ],
+      allowEmptyDocReturn: false,
+    });
   });
 
   it("Admin saves mapper rows for the selected resource", async () => {
