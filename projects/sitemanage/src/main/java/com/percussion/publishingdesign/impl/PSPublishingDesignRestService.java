@@ -1439,44 +1439,15 @@ public class PSPublishingDesignRestService {
       @PathParam("editionId") String editionId, PSEditionContentListAssoc body) {
     requireDesignWrite();
     requireNonBlank(editionId, "editionId");
-    if (body == null || isBlank(body.getContentListId()) || isBlank(body.getDeliveryContextId())) {
-      throw badRequest("contentListId and deliveryContextId are required");
-    }
+    requireAssociationFields(body);
     try {
       IPSGuid edGuid = toEditionGuid(editionId);
       publisherService.loadEdition(edGuid); // existence
       IPSGuid clGuid = toContentListGuid(body.getContentListId());
       IPSContentList cl = publisherService.loadContentList(clGuid);
       List<IPSEditionContentList> existingLinks = publisherService.loadEditionContentLists(edGuid);
-      if (existingLinks != null) {
-        for (IPSEditionContentList link : existingLinks) {
-          if (link != null
-              && link.getContentListId() != null
-              && link.getContentListId().longValue() == clGuid.longValue()) {
-            throw conflict(CONTENT_LIST_ALREADY_ASSOCIATED);
-          }
-        }
-      }
-      IPSEditionContentList newLink = publisherService.createEditionContentList();
-      if (!(newLink instanceof PSEditionContentList pcl)) {
-        throw new WebApplicationException(
-            "Unable to create association", Response.Status.INTERNAL_SERVER_ERROR);
-      }
-      PSEditionContentListPK pk = pcl.getEditionContentListPK();
-      pk.setEditionid(edGuid.longValue());
-      pk.setContentlistid(clGuid.longValue());
-      pcl.setEditionContentListPK(pk);
-      pcl.setDeliveryContextId(
-          guidManager.makeGuid(body.getDeliveryContextId(), PSTypeEnum.CONTEXT));
-      if (!isBlank(body.getAssemblyContextId())) {
-        pcl.setAssemblyContextId(
-            guidManager.makeGuid(body.getAssemblyContextId(), PSTypeEnum.CONTEXT));
-      }
-      if (body.getSequence() != null) {
-        pcl.setSequence(body.getSequence());
-      } else {
-        pcl.setSequence(nextAssociationSequence(existingLinks));
-      }
+      rejectExistingAssociation(existingLinks, clGuid);
+      PSEditionContentList pcl = buildAssociationLink(edGuid, clGuid, body, existingLinks);
       publisherService.saveEditionContentList(pcl);
       PSContentListSummary summary = toContentListSummary(cl);
       applyAssociationFields(summary, pcl);
@@ -2430,48 +2401,24 @@ public class PSPublishingDesignRestService {
   private void applyEditionFields(IPSEdition edition, PSEditionSummary body, boolean isCreate) {
     requireEditionPriority(body.getPriority());
     String trimmedName = body.getName() == null ? null : body.getName().trim();
-    if (isBlank(trimmedName)) {
-      if (isCreate) {
-        throw badRequest("name is required");
-      }
-    } else if (trimmedName.length() > MAX_EDITION_NAME_LENGTH) {
-      throw badRequest(EDITION_NAME_TOO_LONG);
-    }
+    requireValidEditionName(trimmedName, isCreate);
     // Parse both dates before any field is written so a 400 leaves the stored
     // row (name, priority, comment, schedule, content-list order) unchanged.
     Date nextStart = parseEditionScheduleDate(body.getStartDate());
     Date nextEnd = parseEditionScheduleDate(body.getEndDate());
-    if (nextStart != null && nextEnd != null && !nextEnd.after(nextStart)) {
-      throw badRequest(EDITION_SCHEDULE_END_BEFORE_START);
-    }
+    requireEditionScheduleOrder(nextStart, nextEnd);
     // Resolve type and publish server before any field is written, so a 400
     // leaves the stored row unchanged. Omitted editionType leaves the stored
     // type; an omitted pubServerId leaves the stored server, while a blank
     // one clears it (site default).
-    PSEditionType nextEditionType = parseEditionType(body.getEditionType());
-    boolean applyPubServer = body.getPubServerId() != null;
-    IPSGuid nextPubServerId =
-        !applyPubServer || body.getPubServerId().isBlank()
-            ? null
-            : guidManager.makeGuid(body.getPubServerId().trim(), PSTypeEnum.PUBLISHING_SERVER);
-    if (nextEditionType != null) {
-      edition.setEditionType(nextEditionType);
-    }
-    if (applyPubServer) {
-      edition.setPubServerId(nextPubServerId);
-    }
+    applyEditionTypeAndPubServer(edition, body);
     if (body.getComment() != null) {
       edition.setComment(body.getComment());
     }
     if (!isBlank(body.getSiteId())) {
       edition.setSiteId(toSiteGuid(body.getSiteId()));
     }
-    if (body.getPriority() != null) {
-      IPSEdition.Priority p =
-          IPSEdition.Priority.findByValue(body.getPriority())
-              .orElseThrow(() -> badRequest(EDITION_PRIORITY_OUT_OF_RANGE));
-      edition.setPriority(p);
-    }
+    applyEditionPriority(edition, body.getPriority());
     // Schedule-only updates omit name/comment/priority/site id so the server
     // leaves them stored. An empty string clears that side; an omitted date
     // (null) leaves the stored date unchanged.
@@ -3579,6 +3526,60 @@ public class PSPublishingDesignRestService {
     return next;
   }
 
+  private static void requireAssociationFields(PSEditionContentListAssoc body) {
+    if (body == null || isBlank(body.getContentListId()) || isBlank(body.getDeliveryContextId())) {
+      throw badRequest("contentListId and deliveryContextId are required");
+    }
+  }
+
+  /** Reject a duplicate link between the edition and the given content list. */
+  private static void rejectExistingAssociation(
+      List<IPSEditionContentList> existingLinks, IPSGuid clGuid) {
+    if (existingLinks == null) {
+      return;
+    }
+    for (IPSEditionContentList link : existingLinks) {
+      if (isAssociationFor(link, clGuid)) {
+        throw conflict(CONTENT_LIST_ALREADY_ASSOCIATED);
+      }
+    }
+  }
+
+  private static boolean isAssociationFor(IPSEditionContentList link, IPSGuid clGuid) {
+    return link != null
+        && link.getContentListId() != null
+        && link.getContentListId().longValue() == clGuid.longValue();
+  }
+
+  /** Create and populate a new edition/content-list association entity. */
+  private PSEditionContentList buildAssociationLink(
+      IPSGuid edGuid,
+      IPSGuid clGuid,
+      PSEditionContentListAssoc body,
+      List<IPSEditionContentList> existingLinks) {
+    IPSEditionContentList newLink = publisherService.createEditionContentList();
+    if (!(newLink instanceof PSEditionContentList pcl)) {
+      throw new WebApplicationException(
+          "Unable to create association", Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    PSEditionContentListPK pk = pcl.getEditionContentListPK();
+    pk.setEditionid(edGuid.longValue());
+    pk.setContentlistid(clGuid.longValue());
+    pcl.setEditionContentListPK(pk);
+    pcl.setDeliveryContextId(
+        guidManager.makeGuid(body.getDeliveryContextId(), PSTypeEnum.CONTEXT));
+    if (!isBlank(body.getAssemblyContextId())) {
+      pcl.setAssemblyContextId(
+          guidManager.makeGuid(body.getAssemblyContextId(), PSTypeEnum.CONTEXT));
+    }
+    if (body.getSequence() != null) {
+      pcl.setSequence(body.getSequence());
+    } else {
+      pcl.setSequence(nextAssociationSequence(existingLinks));
+    }
+    return pcl;
+  }
+
   private static void requireNonBlank(String value, String field) {
     if (isBlank(value)) {
       throw badRequest(field + " is required");
@@ -4052,6 +4053,47 @@ public class PSPublishingDesignRestService {
     if (IPSEdition.Priority.findByValue(priority).isEmpty()) {
       throw badRequest(EDITION_PRIORITY_OUT_OF_RANGE);
     }
+  }
+
+  private static void requireValidEditionName(String trimmedName, boolean isCreate) {
+    if (isBlank(trimmedName)) {
+      if (isCreate) {
+        throw badRequest("name is required");
+      }
+    } else if (trimmedName.length() > MAX_EDITION_NAME_LENGTH) {
+      throw badRequest(EDITION_NAME_TOO_LONG);
+    }
+  }
+
+  private static void requireEditionScheduleOrder(Date start, Date end) {
+    if (start != null && end != null && !end.after(start)) {
+      throw badRequest(EDITION_SCHEDULE_END_BEFORE_START);
+    }
+  }
+
+  private void applyEditionTypeAndPubServer(IPSEdition edition, PSEditionSummary body) {
+    PSEditionType nextEditionType = parseEditionType(body.getEditionType());
+    boolean applyPubServer = body.getPubServerId() != null;
+    IPSGuid nextPubServerId =
+        !applyPubServer || body.getPubServerId().isBlank()
+            ? null
+            : guidManager.makeGuid(body.getPubServerId().trim(), PSTypeEnum.PUBLISHING_SERVER);
+    if (nextEditionType != null) {
+      edition.setEditionType(nextEditionType);
+    }
+    if (applyPubServer) {
+      edition.setPubServerId(nextPubServerId);
+    }
+  }
+
+  private static void applyEditionPriority(IPSEdition edition, Integer priority) {
+    if (priority == null) {
+      return;
+    }
+    IPSEdition.Priority p =
+        IPSEdition.Priority.findByValue(priority)
+            .orElseThrow(() -> badRequest(EDITION_PRIORITY_OUT_OF_RANGE));
+    edition.setPriority(p);
   }
 
   /**
