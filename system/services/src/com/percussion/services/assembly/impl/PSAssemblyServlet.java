@@ -381,7 +381,7 @@ public class PSAssemblyServlet extends HttpServlet
          builder.append("\n<div class='PsAaPage' psAaLabel='" + summary.getName()
             + "' id='" + id + "'>\n");
          // #8541: the legacy AA page-icon activate link was retired with
-         // the Dojo runtime (its ps.aa.controller handler no longer exists).
+         // the Dojo runtime (its AA controller handler no longer exists).
       }
    }
 
