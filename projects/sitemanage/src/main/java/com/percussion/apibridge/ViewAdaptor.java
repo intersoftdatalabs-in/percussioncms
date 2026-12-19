@@ -441,6 +441,9 @@ public class ViewAdaptor implements IViewAdaptor {
     validateViewCopyTarget(existing, name);
     assertNameUnique(name);
     ViewDef sourceDto = toDef(existing, true);
+    // Fields are cloned from the native container below; the summary DTO only carries the first
+    // value and would lose multi-value IN/BETWEEN/external criteria.
+    sourceDto.setFields(null);
     return persistCopiedView(existing, sourceDto, name);
   }
 
@@ -467,6 +470,7 @@ public class ViewAdaptor implements IViewAdaptor {
       PSSearch domain = created.get(0);
       applyWritableFields(domain, sourceDto);
       SearchAdaptor.applyCopiedSearchSettings(existing, domain);
+      SearchAdaptor.copyNativeSearchFields(existing, domain);
       designWs.saveViews(List.of(domain), true, session, user);
       try {
         return toDef(reloadAfterWrite(domain, name, session, user, false), true);

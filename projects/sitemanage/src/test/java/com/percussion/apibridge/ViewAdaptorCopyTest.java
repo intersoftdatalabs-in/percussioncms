@@ -108,9 +108,19 @@ class ViewAdaptorCopyTest {
     PSSearchField field = new PSSearchField("sys_title", "Title", null, PSSearchField.TYPE_TEXT, null);
     field.setFieldValue(PSSearchField.OP_LIKE, "hello");
     field.setPosition(0);
+    PSSearchField multi = new PSSearchField("sys_contentid", "Content IDs", null, PSSearchField.TYPE_NUMBER, "");
+    multi.setFieldValues(PSSearchField.OP_IN, List.of("1", "2", "3"));
+    multi.setPosition(1);
+    PSSearchField ext =
+        new PSSearchField("sys_workflow", "External", null, PSSearchField.TYPE_TEXT, "external desc");
+    ext.setMnemonic("W");
+    ext.setExternalFieldValues("extContains", List.of("alpha", "beta"));
+    ext.setPosition(2);
     PSSFields sourceFields = mock(PSSFields.class);
-    when(sourceFields.size()).thenReturn(1);
+    when(sourceFields.size()).thenReturn(3);
     when(sourceFields.get(0)).thenReturn(field);
+    when(sourceFields.get(1)).thenReturn(multi);
+    when(sourceFields.get(2)).thenReturn(ext);
     when(source.getFieldContainer()).thenReturn(sourceFields);
 
     PSSearch created = persistedSearch("CopyView");
@@ -132,9 +142,17 @@ class ViewAdaptorCopyTest {
     assertEquals(77, out.getMaximumResultSize());
     assertEquals(4, out.getParentCategory());
     assertTrue(out.isUserCustomizable());
-    assertEquals(1, out.getFields().size());
+    assertEquals(3, out.getFields().size());
     assertEquals("sys_title", out.getFields().get(0).getFieldName());
     assertEquals("hello", out.getFields().get(0).getFieldValue());
+    PSSearchField copiedMulti = (PSSearchField) created.getFieldContainer().get(1);
+    assertEquals(PSSearchField.OP_IN, copiedMulti.getOperator());
+    assertEquals(List.of("1", "2", "3"), copiedMulti.getFieldValues());
+    PSSearchField copiedExt = (PSSearchField) created.getFieldContainer().get(2);
+    assertEquals("extContains", copiedExt.getExternalOperator());
+    assertEquals(List.of("alpha", "beta"), copiedExt.getFieldValues());
+    assertEquals("external desc", copiedExt.getFieldDescription());
+    assertEquals("W", copiedExt.getMnemonic());
     verify(designWs).saveViews(anyList(), eq(true), eq("test-session"), eq("Admin"));
     // Source is never locked or mutated.
     verify(designWs, never()).loadViews(anyList(), anyBoolean(), anyBoolean(), any(), any());

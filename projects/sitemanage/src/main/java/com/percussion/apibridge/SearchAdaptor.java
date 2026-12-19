@@ -4,6 +4,7 @@
 
 package com.percussion.apibridge;
 
+import com.percussion.cms.PSDisplayChoices;
 import com.percussion.cms.objectstore.PSSFields;
 import com.percussion.cms.objectstore.PSSearch;
 import com.percussion.cms.objectstore.PSSearchField;
@@ -332,6 +333,9 @@ public class SearchAdaptor implements ISearchAdaptor {
     }
     assertNameUnique(name);
     SearchDef sourceDto = toDef(existing, true);
+    // Fields are cloned from the native container below; the summary DTO only carries the first
+    // value and would lose multi-value IN/BETWEEN/external criteria.
+    sourceDto.setFields(null);
     String type = resolveSearchType(sourceDto.getType(), true);
     String session = currentSession();
     String user = currentUser();
@@ -343,6 +347,7 @@ public class SearchAdaptor implements ISearchAdaptor {
       PSSearch domain = created.get(0);
       applyWritableFields(domain, sourceDto);
       applyCopiedSearchSettings(existing, domain);
+      copyNativeSearchFields(existing, domain);
       designWs.saveSearches(List.of(domain), true, session, user);
       return toDef(reloadAfterWrite(domain, name, session, user), true);
     } catch (WebApplicationException | IllegalStateException e) {
@@ -375,6 +380,51 @@ public class SearchAdaptor implements ISearchAdaptor {
     target.setMaximumNumber(source.getMaximumResultSize());
     target.setParentCategory(source.getParentCategory());
     target.setUserCustomizable(source.isUserCustomizable());
+  }
+
+  /**
+   * Clone the native field criteria from {@code source} onto {@code target}, preserving
+   * multi-value IN/NOT-IN/BETWEEN values, external operators, descriptions, mnemonics, and
+   * positions instead of round-tripping through the single-value summary DTO.
+   */
+  static void copyNativeSearchFields(PSSearch source, PSSearch target) {
+    if (source == null || target == null) {
+      return;
+    }
+    List<PSSearchField> copies = new ArrayList<>();
+    PSSFields container = source.getFieldContainer();
+    if (container != null) {
+      for (int i = 0; i < container.size(); i++) {
+        Object raw = container.get(i);
+        if (!(raw instanceof PSSearchField sf) || sf == null) {
+          continue;
+        }
+        PSSearchField copy =
+            new PSSearchField(
+                sf.getFieldName(),
+                sf.getDisplayName(),
+                sf.getMnemonic(),
+                sf.getFieldType(),
+                sf.getFieldDescription());
+        copy.copyFrom(sf);
+        copy.setMnemonic(sf.getMnemonic());
+        PSDisplayChoices choices = sf.getDisplayChoices();
+        copy.setDisplayChoices(choices == null ? null : (PSDisplayChoices) choices.clone());
+        copy.setPosition(sf.getPosition());
+        copies.add(copy);
+      }
+    }
+    PSSFields targetFields = target.getFieldContainer();
+    if (targetFields != null) {
+      targetFields.clear();
+    }
+    for (PSSearchField copy : copies) {
+      if (targetFields != null) {
+        targetFields.add(copy);
+      } else {
+        target.addField(copy);
+      }
+    }
   }
 
   @Override
