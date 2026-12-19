@@ -296,6 +296,9 @@ public class PSJexlExtensionsTest {
     VelocityContext ctx = getContext();
     String input = run(ctx, "$sys.codec.base64Encoder(\"\u00E2\u00E3\u00E4\u00E5\");");
     //      "4uPk5Q==");
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8615,
+    // precedent #8405/#7940) - Java string concatenation with an escaped quote
+    // in a JEXL codec test argument, not an OS filesystem path.
     doTest(ctx, "$sys.codec.base64Decoder(\"" + input + "\")", "\u00E2\u00E3\u00E4\u00E5");
     doTest(ctx, "$sys.codec.decodeFromXml(\"&#160;\'&lt;&gt;&amp;\")", "\u00A0\'<>&");
     doTest(ctx, "$sys.codec.escapeForXml(\"\u00A0\'<>&\")", "&#160;&apos;&lt;&gt;&amp;");
