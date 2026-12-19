@@ -117,6 +117,26 @@ public interface IPipelinesAdaptor {
   PipelineSecuritySettings getSecurity(URI baseUri, String idOrName);
 
   /**
+   * Admin: effective pipeline HTTP host allow-list from {@code server.properties} ({@code
+   * pipeline.http.allowedHosts}, parent #1690 §5.2 / #8550), failing closed to loopback when
+   * unconfigured. When {@code target} is non-blank it is evaluated (URL or bare host) against
+   * the effective list.
+   *
+   * @param target optional URL or host to evaluate; {@code null}/blank skips evaluation
+   * @return diagnostics, never {@code null}
+   */
+  PipelineHttpDiagnostics getHttpDiagnostics(URI baseUri, String target);
+
+  /**
+   * Admin: send a test notification through the application's persisted notifier (parent #1690
+   * §5.11 / #8550). Always returns a structured result; transport failures are {@code
+   * status=failed}, never a 500.
+   *
+   * @return test result, never {@code null}; {@code null} only when the application is not visible
+   */
+  PipelineNotifierTestResult testNotifier(URI baseUri, String idOrName);
+
+  /**
    * Admin: persist native IR HTTP backend tank for one resource (loopback / local fixture URL
    * only). Classic XML Applications are not mutated.
    *

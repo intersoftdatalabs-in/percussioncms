@@ -84,10 +84,12 @@ stays on `GET …/openapi`.
 **binary resource**, **result page (HTML)**, **request tracing**, **Test invoke**, and **Problems** on the same detail page:
 
 - **HTTP datasource** sets `adapterType=HTTP`, a **loopback / local fixture
-  URL** (default `http://127.0.0.1/pipeline-http-fixture`), and a **method** on
+  URL** by default (`http://127.0.0.1/pipeline-http-fixture`), and a **method** on
   the selected resource via
-  `PUT /services/pipelines/{app}/resources/{resource}/backendTank`. Cloud hosts,
-  credentials in the URL, and non-http(s) schemes return **400**. **GET**
+  `PUT /services/pipelines/{app}/resources/{resource}/backendTank`. Non-loopback
+  hosts return **400** unless the operator allow-lists them in
+  `server.properties` (see **HTTP host allow-list** below); credentials in the URL
+  and non-http(s) schemes always return **400**. **GET**
   (default) serves a `QUERY` resource. **POST**, **PUT**, **PATCH**, or
   **DELETE** declares update intent: a scaffolded `QUERY` resource is promoted
   to `UPDATE` and Test invoke sends the update-policy operation to that URL
@@ -108,9 +110,10 @@ stays on `GET …/openapi`.
   none). Resources with an HTTP tank return **409**.
 - **HTTP webhook hooks** attach **pre-execute** and **post-execute** HTTP POST
   URLs on the same native resource via
-  `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks`. Only
-  loopback / local fixture URLs are accepted (default
-  `http://127.0.0.1/pipeline-webhook-fixture`). Cloud hosts, credentials, and
+  `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks`. Loopback /
+  local fixture URLs are accepted by default
+  (`http://127.0.0.1/pipeline-webhook-fixture`); the same operator allow-list as
+  HTTP datasources governs external hosts (see below). Credentials and
   non-http(s) schemes return **400**. A **blank URL skips** that hook (no
   invented delivery).
 - **Lifecycle hooks / Java exits** attach ordered **pre-execute** and
@@ -343,10 +346,11 @@ stays on `GET …/openapi`.
   `hook-ok`) from the fixture — not a fake success. **Test invoke
   (read-only)** posts the same sample payload to
   `POST …/resources/{resource}/testInvoke` instead: update-kind resources,
-  resources with webhook hooks, and resources with lifecycle hooks need
+  resources with webhook hooks, resources with lifecycle hooks, and applications
+  with a configured notifier need
   the **Allow mutations (explicit confirm)** box checked, otherwise the server
   answers **400** and nothing executes (no mutations, no webhook deliveries, no
-  hooks). The response viewer shows the execute
+  hooks, no notification mail). The response viewer shows the execute
   result (including ordered `hookTrace` entries and `hook.<name>` post-hook meta)
   plus a **Trace** link to `GET …/lastTrace` (populated when request tracing is
   enabled).
@@ -827,7 +831,16 @@ matching every payload.
    minimum.
 5. **Notifier** — set **Mail server** and **From** (SMTP), then add
    **Recipients** with **Send enabled**. A recipient list or originator without
-   a mail server fails closed with **400**; provider type is SMTP (1).
+   a mail server fails closed with **400**; provider type is SMTP (1). When a
+   notifier is configured, pipeline **execute dispatches runtime notifications**
+   on success and on failure (send-enabled recipients with valid email addresses
+   only) and records the structured outcome (`sent` / `failed` / `skipped`) on
+   the execute result metadata (`notifierStatus`, `notifierRecipients`), in the
+   last-trace stages when tracing is enabled, and in the server audit log.
+   Notification failures never fail the pipeline execute itself. Use **Send test
+   notification** to dispatch one test mail and see the structured result
+   (transport failures are reported as `failed` with the reason, not as an
+   error page). The mail server may carry a port as `host:port` (default 25).
 6. Choose **Save security settings**. Success shows **Application security
    saved.** and reloads the detail; reopen the application to confirm ACL
    entries, encryptor policy, and notifier settings round-trip.
@@ -837,6 +850,35 @@ matching every payload.
    denial (query / insert / update / delete) fails closed with **403**, as does
    a non-compliant encryptor transport. Classic XML Applications are never rewritten — settings
    persist in native IR under `ObjectStore/pipeline-ir/`.
+
+## Product path — HTTP host allow-list (`server.properties`)
+
+External HTTP datasource and webhook hosts are governed by the operator
+allow-list in `rxconfig/server.properties`:
+
+```properties
+pipeline.http.allowedHosts=erp.example,*.corp.example,10.0.0.0/8,http://intranet-api.local
+```
+
+- **Unconfigured (default): fail-closed loopback only.** Loopback hosts
+  (`localhost`, `127.0.0.1`, `::1`) and the bundled local fixtures always work.
+- Entries are comma/semicolon separated: a hostname (`erp.example`), a wildcard
+  suffix (`*.corp.example`, subdomains only), an IPv4 literal, an IPv4 CIDR
+  (`10.0.0.0/8`), or any of those pinned to a scheme (`https://erp.example`,
+  `http://10.0.0.5`). A bare entry matches **https only** for non-loopback
+  targets; pin `http://` explicitly to allow plain http.
+- Cloud-metadata and link-local addresses (for example `169.254.169.254`, the
+  whole `169.254.0.0/16` range, `metadata.google.internal`) are **always**
+  rejected, even when listed. The catch-all `0.0.0.0/0` and malformed entries
+  are invalid and never matched (the diagnostics view reports them). URLs with
+  credentials (userinfo) and non-http(s) schemes are always rejected; the
+  legacy `blockedUrls.properties` block-list still wins.
+- The **HTTP host allow-list** diagnostics in Application security show the
+  effective mode (loopback-only or operator-configured), the valid and invalid
+  entries, and a **Check host** control that evaluates a URL or host against the
+  effective list. The same view is available as
+  `GET /services/pipelines/http-diagnostics?target=<url-or-host>` (**Admin**).
+- Changes take effect on server restart (the properties are loaded at startup).
 
 ## Product path — binary resource retrieve
 
@@ -1125,6 +1167,8 @@ The chrome calls:
 | Result page | `PUT /services/pipelines/{app}/resources/{resource}/resultPage` (**Admin**) |
 | Request tracing | `PUT` / `GET /services/pipelines/{idOrName}/tracing` (**Admin**) |
 | Application security | `GET` / `PUT /services/pipelines/{idOrName}/security` (**Admin**; ACL entries, data encryptor policy, notifier config) |
+| Notifier test | `POST /services/pipelines/{idOrName}/security/notifier-test` (**Admin**; structured sent/failed/skipped result) |
+| HTTP host diagnostics | `GET /services/pipelines/http-diagnostics?target=` (**Admin**; effective `pipeline.http.allowedHosts` + candidate evaluation) |
 | Last trace | `GET /services/pipelines/{idOrName}/lastTrace` (**Admin**) |
 | Test invoke | `POST /services/pipelines/{app}/resources/{resource}/execute` |
 | Test invoke (read-only) | `POST /services/pipelines/{app}/resources/{resource}/testInvoke` (confirm required for update resources, webhooks, or lifecycle hooks) |

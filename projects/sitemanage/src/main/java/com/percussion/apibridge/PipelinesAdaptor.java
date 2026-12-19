@@ -65,6 +65,8 @@ import com.percussion.rest.pipelines.PipelineSqlBackendJoin;
 import com.percussion.rest.pipelines.PipelineSqlBackendTable;
 import com.percussion.rest.pipelines.PipelineSqlBackendTank;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
+import com.percussion.rest.pipelines.PipelineHttpDiagnostics;
+import com.percussion.rest.pipelines.PipelineNotifierTestResult;
 import com.percussion.rest.pipelines.PipelineTestInvokeRequest;
 import com.percussion.rest.pipelines.PipelineTestInvokeResult;
 import com.percussion.rest.pipelines.PipelineMapper;
@@ -110,6 +112,7 @@ import com.percussion.services.pipeline.binary.PSPipelineBinaryPath;
 import com.percussion.services.pipeline.xsl.PSPipelineResultPagePath;
 import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
 import com.percussion.services.pipeline.http.PSPipelineHttpHeaders;
+import com.percussion.services.pipeline.http.PSPipelineHttpHostAllowList;
 import com.percussion.services.pipeline.http.PSPipelineHttpUrl;
 import com.percussion.services.pipeline.model.BackendJoinIr;
 import com.percussion.services.pipeline.model.BackendTableRefIr;
@@ -132,7 +135,9 @@ import com.percussion.services.pipeline.model.PipelineHookIr;
 import com.percussion.services.pipeline.model.PipelineHookParamIr;
 import com.percussion.services.pipeline.model.PipelineHooksIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
+import com.percussion.services.pipeline.model.PipelineNotifierDelivery;
 import com.percussion.services.pipeline.model.PipelineNotifierIr;
+import com.percussion.services.pipeline.notify.PSPipelineNotifierDispatcher;
 import com.percussion.services.pipeline.model.PipelineRecipientIr;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
@@ -269,6 +274,18 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   private final DatasourceConnectionProbe connectionProbe;
   private final ApplicationBundleIo bundleIo;
   private final TableMetadataReader tableMetadataReader;
+
+  /**
+   * Notifier test dispatch (#8550). Production SMTP dispatcher by default; tests replace it with
+   * a fake-sender dispatcher via {@link #setNotifierDispatcherForTest}.
+   */
+  private PSPipelineNotifierDispatcher notifierDispatcher = new PSPipelineNotifierDispatcher();
+
+  /** Package-visible for unit tests. */
+  void setNotifierDispatcherForTest(PSPipelineNotifierDispatcher dispatcher) {
+    this.notifierDispatcher =
+        dispatcher != null ? dispatcher : new PSPipelineNotifierDispatcher();
+  }
 
   /** Injected by Spring in production; unused when {@link #adminChecker} is overridden in tests. */
   @Autowired(required = false)
@@ -1211,6 +1228,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
               + " without it test invoke is read-only and hooks never run",
           400);
     }
+    if (!Boolean.TRUE.equals(req.getConfirm()) && hasConfiguredNotifier(doc)) {
+      throw new WebApplicationException(
+          "Test invoke on an application with a configured notifier requires explicit confirm=true;"
+              + " without it test invoke is read-only and no notification is sent",
+          400);
+    }
     PipelineExecuteRequest exec = new PipelineExecuteRequest();
     exec.setParams(req.getParams());
     exec.setRows(req.getRows());
@@ -1483,6 +1506,21 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     return resource != null
         && resource.getWebhookHooks() != null
         && resource.getWebhookHooks().isPresent();
+  }
+
+  /**
+   * True when the application would actually dispatch mail on execute — a notifier with a mail
+   * server and at least one send-enabled valid recipient, exactly the runtime dispatcher's send
+   * condition (#8550). Unconfirmed test-invokes must never send real notifications.
+   */
+  private static boolean hasConfiguredNotifier(PipelineIrDocument doc) {
+    if (doc == null || doc.getApp() == null || doc.getApp().getNotifier() == null) {
+      return false;
+    }
+    PipelineNotifierIr notifier = doc.getApp().getNotifier();
+    return notifier.getServer() != null
+        && !notifier.getServer().isBlank()
+        && !PSPipelineNotifierDispatcher.enabledRecipients(notifier).isEmpty();
   }
 
   /** True when the resource has ordered pre/post lifecycle hooks (Java exits) configured. */
@@ -5149,6 +5187,86 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return toSecuritySettings(imported.getApp());
     } catch (PSPipelineIrException e) {
       String msg = e.getMessage() != null ? e.getMessage() : "Failed to load security settings";
+      if (isNotFoundMessage(msg)) {
+        return null;
+      }
+      throw new WebApplicationException(msg, 400);
+    }
+  }
+
+  @Override
+  public PipelineHttpDiagnostics getHttpDiagnostics(URI baseUri, String target) {
+    requireAdmin();
+    PSPipelineHttpHostAllowList allowList = PSPipelineHttpHostAllowList.resolve();
+    PipelineHttpDiagnostics out = new PipelineHttpDiagnostics();
+    out.setConfigured(allowList.isConfigured());
+    out.setLoopbackOnly(allowList.isLoopbackOnly());
+    out.setAllowedHosts(allowList.describeEntries());
+    out.setInvalidEntries(allowList.getInvalidEntries());
+    if (target != null && !target.isBlank()) {
+      String trimmed = target.trim();
+      out.setEvaluatedTarget(trimmed);
+      if (trimmed.contains("://")) {
+        // Full URLs go through the exact runtime guard (allow-list + global URL block-list),
+        // so diagnostics can never report allowed for a target execute would reject (#8550
+        // Codex round 6). requireSafe performs no network I/O.
+        try {
+          PSPipelineHttpUrl.requireSafe(trimmed, "HTTP URL");
+          out.setEvaluatedAllowed(true);
+          out.setEvaluatedReason(allowList.evaluateUrl(trimmed).reason());
+        } catch (PSPipelineIrException e) {
+          out.setEvaluatedAllowed(false);
+          out.setEvaluatedReason(e.getMessage());
+        }
+      } else {
+        PSPipelineHttpHostAllowList.Evaluation evaluation = allowList.evaluateHost(trimmed);
+        out.setEvaluatedAllowed(evaluation.allowed());
+        out.setEvaluatedReason(evaluation.reason());
+      }
+    }
+    return out;
+  }
+
+  @Override
+  public PipelineNotifierTestResult testNotifier(URI baseUri, String idOrName) {
+    requireAdmin();
+    if (StringUtils.isBlank(idOrName) || !isSafeApplicationName(idOrName.trim())) {
+      throw new WebApplicationException("Invalid pipeline application name", 400);
+    }
+    PSRequest req = PSSecurityFilter.getCurrentRequest();
+    if (req == null) {
+      throw new IllegalStateException("No current request for pipeline notifier test");
+    }
+    PSSecurityToken tok = req.getSecurityToken();
+    String name = resolveApplicationName(idOrName.trim(), summaryLoader.apply(tok));
+    if (name == null) {
+      return null;
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = ir.load(name).orElse(null);
+      PipelineAppMeta meta = null;
+      if (doc != null) {
+        meta = doc.getApp();
+      } else {
+        PSApplication app = applicationLoader.apply(name, tok);
+        if (app == null) {
+          return null;
+        }
+        meta = ir.importClassicApplication(app).getApp();
+      }
+      PipelineNotifierIr notifier = meta != null ? meta.getNotifier() : null;
+      PipelineNotifierDelivery delivery = notifierDispatcher.dispatchTest(notifier, name);
+      PipelineNotifierTestResult out = new PipelineNotifierTestResult();
+      out.setStatus(delivery.status());
+      out.setAppName(delivery.appName());
+      out.setServer(delivery.server());
+      out.setRecipientCount(delivery.recipientCount());
+      out.setReason(delivery.reason());
+      out.setTestedAt(delivery.deliveredAt());
+      return out;
+    } catch (PSPipelineIrException e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Notifier test failed";
       if (isNotFoundMessage(msg)) {
         return null;
       }

@@ -17,7 +17,9 @@
 
 package com.percussion.services.pipeline.http;
 
+import com.percussion.security.validation.URLGlobMatcher;
 import com.percussion.security.validation.URLValidation;
+import com.percussion.security.validation.URLValidationConfig;
 import com.percussion.services.pipeline.PSPipelineIrException;
 import java.net.MalformedURLException;
 import java.net.URI;
@@ -29,8 +31,10 @@ import java.util.Set;
 import org.apache.commons.lang3.StringUtils;
 
 /**
- * SSRF fail-closed URL guard for pipeline HTTP datasources: http(s) loopback only, no userinfo,
- * no cloud/metadata hosts, no open redirects off loopback.
+ * SSRF fail-closed URL guard for pipeline HTTP datasources: http(s) only, no userinfo, no
+ * cloud/metadata hosts, no open redirects. Loopback always passes; non-loopback hosts pass only
+ * when allow-listed in {@code server.properties} ({@link PSPipelineHttpHostAllowList#PROP_ALLOWED_HOSTS},
+ * parent #1690 §5.2) — unconfigured means loopback only.
  *
  * <p>The bundled local fixture URL {@link #BUNDLED_FIXTURE_URL} is a portable loopback token
  * resolved from the classpath (no live internet).
@@ -90,7 +94,7 @@ public final class PSPipelineHttpUrl {
     if (protocol == null
         || (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol))) {
       throw new PSPipelineIrException(
-          noun + " must be http or https (loopback/local fixture only)");
+          noun + " must be http or https (loopback or allow-listed host only)");
     }
     if (parsed.getUserInfo() != null && !parsed.getUserInfo().isBlank()) {
       throw new PSPipelineIrException(
@@ -98,18 +102,49 @@ public final class PSPipelineHttpUrl {
     }
     URL validated;
     try {
-      validated = URLValidation.validateURLString(raw);
+      validated = new URL(raw);
     } catch (MalformedURLException e) {
       throw new PSPipelineIrException(noun + " is not a valid URL", e);
-    } catch (IllegalArgumentException | SecurityException e) {
-      throw new PSPipelineIrException(
-          noun + " rejected (SSRF fail-closed): " + e.getMessage(), e);
     }
-    if (!isLiteralLoopback(validated.getHost())) {
+    // Host gate (parent #1690 §5.2): loopback always; otherwise the operator allow-list in
+    // server.properties (pipeline.http.allowedHosts) must match host + scheme. Unconfigured
+    // fails closed to loopback. URLValidation below still hard-blocks metadata hosts and the
+    // blockedUrls.properties block-list.
+    PSPipelineHttpHostAllowList allowList = PSPipelineHttpHostAllowList.resolve();
+    PSPipelineHttpHostAllowList.Evaluation evaluation =
+        allowList.evaluate(validated.getProtocol(), validated.getHost());
+    if (!evaluation.allowed()) {
       throw new PSPipelineIrException(
           noun
-              + " must be loopback or the local fixture (no cloud hosts). Rejected host: "
-              + validated.getHost());
+              + " must be loopback or an allow-listed host (server.properties: "
+              + PSPipelineHttpHostAllowList.PROP_ALLOWED_HOSTS
+              + "). Rejected host: "
+              + validated.getHost()
+              + " ("
+              + evaluation.reason()
+              + ")");
+    }
+    try {
+      URLValidation.validateURL(validated);
+    } catch (SecurityException e) {
+      // URLValidation's baseline rejects private/nonstandard-port targets unless the legacy
+      // allowedUrls.properties globs match. An explicit pipeline.http.allowedHosts entry is
+      // the operator's intentional allow for exactly those targets (#8550) — accept it unless
+      // the block-list (or the hard metadata deny inside URLValidation, also re-checked by
+      // the allow-list evaluation above) says otherwise.
+      if (PSPipelineHttpHostAllowList.isHardBlockedHost(validated.getHost())
+          || URLValidationConfig.getDefault()
+              .matchesBlock(URLGlobMatcher.normalize(validated))) {
+        throw new PSPipelineIrException(
+            noun + " rejected (SSRF fail-closed): " + e.getMessage(), e);
+      }
+      if (!evaluation.reason().startsWith("allow-listed by")) {
+        throw new PSPipelineIrException(
+            noun + " rejected (SSRF fail-closed): " + e.getMessage(), e);
+      }
+    } catch (IllegalArgumentException e) {
+      throw new PSPipelineIrException(
+          noun + " rejected (SSRF fail-closed): " + e.getMessage(), e);
     }
     return validated;
   }

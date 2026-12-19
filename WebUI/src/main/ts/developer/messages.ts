@@ -1604,6 +1604,26 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Enter a mail server to configure the notifier.",
   PIPE_SECURITY_KEY_INVALID:
     "perc.ui.developer@Enter a key strength between 1 and 4096 bits.",
+  PIPE_HTTP_ALLOWLIST: "perc.ui.developer@HTTP host allow-list (server.properties)",
+  PIPE_HTTP_ALLOWLIST_HINT:
+    "perc.ui.developer@External HTTP datasources and webhooks must use loopback or a host allow-listed in server.properties (pipeline.http.allowedHosts). When unconfigured, only loopback is allowed (fail-closed).",
+  PIPE_HTTP_ALLOWLIST_LOOPBACK:
+    "perc.ui.developer@Loopback only (pipeline.http.allowedHosts unconfigured).",
+  PIPE_HTTP_ALLOWLIST_CONFIGURED:
+    "perc.ui.developer@Operator allow-list configured in server.properties (pipeline.http.allowedHosts).",
+  PIPE_HTTP_ALLOWLIST_ENTRIES: "perc.ui.developer@Allowed hosts",
+  PIPE_HTTP_ALLOWLIST_INVALID: "perc.ui.developer@Invalid entries (never matched)",
+  PIPE_HTTP_ALLOWLIST_TARGET: "perc.ui.developer@Test a URL or host",
+  PIPE_HTTP_ALLOWLIST_CHECK: "perc.ui.developer@Check host",
+  PIPE_HTTP_ALLOWLIST_ALLOWED: "perc.ui.developer@Allowed",
+  PIPE_HTTP_ALLOWLIST_BLOCKED: "perc.ui.developer@Blocked",
+  PIPE_HTTP_ALLOWLIST_LOADING: "perc.ui.developer@Loading HTTP host allow-list...",
+  PIPE_HTTP_ALLOWLIST_ERROR: "perc.ui.developer@Could not load HTTP host allow-list diagnostics.",
+  PIPE_NOTIFIER_TEST: "perc.ui.developer@Send test notification",
+  PIPE_NOTIFIER_TESTING: "perc.ui.developer@Sending test notification...",
+  PIPE_NOTIFIER_TEST_STATUS: "perc.ui.developer@Notifier test",
+  PIPE_NOTIFIER_RUNTIME_HINT:
+    "perc.ui.developer@When a notifier is configured, execute dispatches success and error notifications through it and records each delivery outcome.",
   PIPE_HTTP: "perc.ui.developer@HTTP datasource",
   PIPE_HTTP_HINT:
     "perc.ui.developer@Point this resource at a loopback or bundled local HTTP fixture. Cloud URLs and credentials are rejected. Classic XML Applications are not rewritten.",

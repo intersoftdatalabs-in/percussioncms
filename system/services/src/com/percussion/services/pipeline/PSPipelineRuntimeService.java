@@ -45,12 +45,15 @@ import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.model.PipelineHooksIr;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
+import com.percussion.services.pipeline.model.PipelineNotifierDelivery;
+import com.percussion.services.pipeline.model.PipelineNotifierIr;
 import com.percussion.services.pipeline.model.PipelinePagingMeta;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineRequestTraceStage;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineResultPageIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
+import com.percussion.services.pipeline.notify.PSPipelineNotifierDispatcher;
 import com.percussion.services.pipeline.xsl.PSPipelineXslMerge;
 import com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter;
 import com.percussion.services.pipeline.sql.PSPipelineSqlPlan;
@@ -122,6 +125,15 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       String operation, List<Map<String, Object>> rows, Map<String, Object> meta) {}
 
   private final PSPipelineHttpWebhookInvoker webhookInvoker;
+  /**
+   * Optional notifier dispatcher (parent #1690 §5.11, #8550). Production wiring via {@link
+   * PSPipelineRuntimeServiceLocator} supplies the SMTP dispatcher; direct constructors leave it
+   * {@code null} (no dispatch, legacy behavior) so unit tests never touch the network unless
+   * they inject a fake sender.
+   */
+  private final PSPipelineNotifierDispatcher notifierDispatcher;
+  private final Map<String, PipelineNotifierDelivery> lastNotifierDelivery =
+      new ConcurrentHashMap<>();
   private final PSPipelineRequestTraceStore traceStore;
   private final Map<String, Set<QueryCacheKey>> cacheDependencies = new ConcurrentHashMap<>();
   private final Map<QueryCacheKey, CachedQueryEntry> queryCache =
@@ -234,6 +246,30 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   }
 
   /**
+   * Production/test constructor with notifier dispatch (parent #1690 §5.11, #8550): execute
+   * dispatches success/error events through {@code notifierDispatcher} when the application
+   * persists a {@link PipelineNotifierIr}. A {@code null} dispatcher keeps legacy no-dispatch
+   * behavior.
+   */
+  public PSPipelineRuntimeService(
+      IPSPipelineIrService irService,
+      IPSPipelineSqlAdapter sqlAdapter,
+      IPSPipelineHttpAdapter httpAdapter,
+      Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver,
+      PSPipelineNotifierDispatcher notifierDispatcher) {
+    this(
+        irService,
+        sqlAdapter,
+        httpAdapter,
+        List.of(),
+        List.of(),
+        datasourceAdapterResolver,
+        PSPipelineRequestTraceStore.getInstance(),
+        null,
+        notifierDispatcher);
+  }
+
+  /**
    * Package-visible for tests that isolate last-trace storage from the process singleton.
    */
   PSPipelineRuntimeService(
@@ -284,6 +320,29 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
       Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver,
       PSPipelineRequestTraceStore traceStore,
       IPSPipelineHookInvoker hookInvoker) {
+    this(
+        irService,
+        sqlAdapter,
+        httpAdapter,
+        preHooks,
+        postHooks,
+        datasourceAdapterResolver,
+        traceStore,
+        hookInvoker,
+        null);
+  }
+
+  /** Package-visible full constructor with notifier dispatcher (parent #1690 §5.11, #8550). */
+  PSPipelineRuntimeService(
+      IPSPipelineIrService irService,
+      IPSPipelineSqlAdapter sqlAdapter,
+      IPSPipelineHttpAdapter httpAdapter,
+      List<IPSPipelinePreExecuteHook> preHooks,
+      List<IPSPipelinePostExecuteHook> postHooks,
+      Function<String, IPSPipelineSqlAdapter> datasourceAdapterResolver,
+      PSPipelineRequestTraceStore traceStore,
+      IPSPipelineHookInvoker hookInvoker,
+      PSPipelineNotifierDispatcher notifierDispatcher) {
     this.irService = Objects.requireNonNull(irService, "irService");
     this.sqlAdapter = Objects.requireNonNull(sqlAdapter, "sqlAdapter");
     this.httpAdapter = httpAdapter != null ? httpAdapter : new PSPipelineHttpAdapter();
@@ -293,6 +352,7 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     this.preHooks = preHooks != null ? List.copyOf(preHooks) : List.of();
     this.postHooks = postHooks != null ? List.copyOf(postHooks) : List.of();
     this.webhookInvoker = new PSPipelineHttpWebhookInvoker();
+    this.notifierDispatcher = notifierDispatcher;
     this.traceStore = traceStore != null ? traceStore : PSPipelineRequestTraceStore.getInstance();
     this.datasourceAdapterResolver = datasourceAdapterResolver;
     this.hookExecutor = new PSPipelineHookExecutor(hookInvoker);
@@ -452,6 +512,55 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   }
 
   @Override
+  public PipelineNotifierDelivery getLastNotifierDelivery(String appName) {
+    return appName != null ? lastNotifierDelivery.get(appName) : null;
+  }
+
+  /**
+   * Dispatch the persisted application notifier for one execute event (#8550). No-op (returns
+   * {@code null}) unless a dispatcher is wired and the app configures a notifier with a mail
+   * server; otherwise records the structured delivery on the result meta / last-delivery map and
+   * a trace stage when tracing is enabled. Transport failures are already structured by the
+   * dispatcher and never propagate.
+   */
+  private PipelineNotifierDelivery recordNotifierDispatch(
+      PipelineIrDocument document,
+      PipelineResourceIr resource,
+      String operation,
+      String event,
+      String detail,
+      PipelineExecuteResult result,
+      StageClock clock) {
+    if (notifierDispatcher == null || document.getApp() == null) {
+      return null;
+    }
+    PipelineNotifierIr notifier = document.getApp().getNotifier();
+    if (notifier == null
+        || notifier.getServer() == null
+        || notifier.getServer().isBlank()) {
+      return null;
+    }
+    PipelineNotifierDelivery delivery =
+        notifierDispatcher.dispatch(
+            notifier, appNameOf(document), resource.getName(), operation, event, detail);
+    String appName = appNameOf(document);
+    if (appName != null && !appName.isBlank()) {
+      lastNotifierDelivery.put(appName, delivery);
+    }
+    if (result != null) {
+      result.getMeta().put("notifierStatus", delivery.status());
+      result.getMeta().put("notifierRecipients", delivery.recipientCount());
+    }
+    if (clock != null) {
+      clock.stage(
+          "notifier",
+          PipelineNotifierDelivery.STATUS_FAILED.equals(delivery.status()) ? "error" : "ok",
+          delivery.status());
+    }
+    return delivery;
+  }
+
+  @Override
   public PipelineExecuteResult execute(
       PipelineIrDocument document, PipelineResourceIr resource, PipelineExecuteRequest request)
       throws PSPipelineIrException {
@@ -505,12 +614,17 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
 
       runPostExecute(ctx, result, clock);
       publishWebhookMeta(ctx, result);
+      // §5.11 runtime notifier (#8550): dispatch persisted-notifier events; never fails execute.
+      recordNotifierDispatch(
+          document, resource, result.getOperation(), "execute succeeded", null, result, clock);
       // Post hooks may append to context trace; publish full ordered trace on the result.
       result.setHookTrace(new ArrayList<>(ctx.getHookTrace()));
 
       recordExecuteTrace(appName, resource, result, req, clock);
       return result;
     } catch (PSPipelineIrException | RuntimeException e) {
+      recordNotifierDispatch(
+          document, resource, resource.getKind(), "execute failed", e.getMessage(), null, clock);
       recordExecuteError(appName, resource, req, clock, e);
       throw e;
     }

@@ -1615,6 +1615,76 @@ public class PipelinesResource {
     }
   }
 
+  /**
+   * Admin: effective pipeline HTTP host allow-list diagnostics (#8550). Optional {@code target}
+   * query evaluates one URL/host against the effective {@code pipeline.http.allowedHosts} list.
+   */
+  @GET
+  @Path("/http-diagnostics")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get pipeline HTTP host allow-list diagnostics",
+      description =
+          "Admin only. Returns the effective server.properties pipeline.http.allowedHosts entries"
+              + " (fail-closed loopback only when unconfigured), invalid entries, and the evaluation"
+              + " of the optional target URL/host.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = PipelineHttpDiagnostics.class))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineHttpDiagnostics getHttpDiagnostics(
+      @QueryParam("target") String target) {
+    try {
+      return requireAdaptor().getHttpDiagnostics(uriInfo.getBaseUri(), target);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /** Admin: send a test notification through the application's persisted notifier (#8550). */
+  @POST
+  @Path("/{idOrName}/security/notifier-test")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Send a pipeline notifier test notification",
+      description =
+          "Admin only. Dispatches one test mail through the application's persisted notifier and"
+              + " returns the structured outcome (sent/failed/skipped); transport failures are"
+              + " reported in the body, not as a 500.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = PipelineNotifierTestResult.class))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application not found"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineNotifierTestResult testNotifier(@PathParam("idOrName") String idOrName) {
+    try {
+      PipelineNotifierTestResult result =
+          requireAdaptor().testNotifier(uriInfo.getBaseUri(), idOrName);
+      if (result == null) {
+        throw new WebApplicationException("Application not found", 404);
+      }
+      return result;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   private IPipelinesAdaptor requireAdaptor() {
     if (adaptor == null) {
       throw new IllegalStateException(

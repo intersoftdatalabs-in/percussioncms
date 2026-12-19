@@ -35,10 +35,12 @@ import org.apache.commons.lang3.StringUtils;
 import org.json.JSONObject;
 
 /**
- * HTTP webhook pre/post execute deliveries: bundled classpath fixture or live loopback POST.
+ * HTTP webhook pre/post execute deliveries: bundled classpath fixture or live POST to a
+ * loopback/allow-listed host.
  *
- * <p>Missing URL is skip (no invented delivery). Present URLs are fail-closed (loopback only, no
- * credentials, no redirects off loopback).
+ * <p>Missing URL is skip (no invented delivery). Present URLs are fail-closed via {@link
+ * PSPipelineHttpUrl} (loopback fail-closed default, operator allow-list in {@code
+ * server.properties}, no credentials, no redirects off the validated host).
  */
 public class PSPipelineHttpWebhookInvoker {
 

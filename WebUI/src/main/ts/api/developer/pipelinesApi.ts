@@ -36,11 +36,13 @@ import type {
   PipelineHooks,
   PipelineHookParam,
   PipelineHttpBackendTank,
+  PipelineHttpDiagnostics,
   PipelineIrDocument,
   PipelineMapper,
   PipelineMapperGuessRequest,
   PipelineAclEntry,
   PipelineNotifierRecipient,
+  PipelineNotifierTestResult,
   PipelinePageDataTank,
   PipelinePager,
   PipelineRequestTrace,
@@ -1192,6 +1194,67 @@ export async function getSecurity(idOrName: string): Promise<PipelineSecuritySet
   const key = encodeURIComponent(idOrName);
   const payload = await get<unknown>(`${PATHS.PIPELINES}/${key}/security`);
   return unwrapPipelineSecuritySettings(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineHttpDiagnostics}. */
+export const PIPELINE_HTTP_DIAGNOSTICS_ROOT = "PipelineHttpDiagnostics";
+
+export function unwrapPipelineHttpDiagnostics(payload: unknown): PipelineHttpDiagnostics {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("HTTP diagnostics not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineHttpDiagnostics ?? root.pipelineHttpDiagnostics;
+  const source = (
+    nested != null && typeof nested === "object" && !Array.isArray(nested) ? nested : root
+  ) as Record<string, unknown>;
+  return {
+    ...source,
+    allowedHosts: jacksonSingularAsStringList(source.allowedHosts),
+    invalidEntries: jacksonSingularAsStringList(source.invalidEntries),
+  } as PipelineHttpDiagnostics;
+}
+
+/**
+ * GET /services/pipelines/http-diagnostics[?target=] — effective server.properties host
+ * allow-list plus an optional candidate URL/host evaluation (#8550).
+ */
+export async function getHttpDiagnostics(
+  target?: string,
+): Promise<PipelineHttpDiagnostics> {
+  const trimmed = (target || "").trim();
+  const path = trimmed
+    ? `${PATHS.PIPELINES}/http-diagnostics?target=${encodeURIComponent(trimmed)}`
+    : `${PATHS.PIPELINES}/http-diagnostics`;
+  const payload = await get<unknown>(path);
+  return unwrapPipelineHttpDiagnostics(payload);
+}
+
+/** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineNotifierTestResult}. */
+export const PIPELINE_NOTIFIER_TEST_RESULT_ROOT = "PipelineNotifierTestResult";
+
+export function unwrapPipelineNotifierTestResult(payload: unknown): PipelineNotifierTestResult {
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Notifier test result not found or empty response");
+  }
+  const root = payload as Record<string, unknown>;
+  const nested = root.PipelineNotifierTestResult ?? root.pipelineNotifierTestResult;
+  const source = (
+    nested != null && typeof nested === "object" && !Array.isArray(nested) ? nested : root
+  ) as Record<string, unknown>;
+  return source as PipelineNotifierTestResult;
+}
+
+/**
+ * POST /services/pipelines/{idOrName}/security/notifier-test — send one test notification
+ * through the persisted notifier; structured sent/failed/skipped result (#8550).
+ */
+export async function testNotifier(
+  idOrName: string,
+): Promise<PipelineNotifierTestResult> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await post<unknown>(`${PATHS.PIPELINES}/${key}/security/notifier-test`, {});
+  return unwrapPipelineNotifierTestResult(payload);
 }
 
 /** Jackson WRAP/UNWRAP_ROOT_VALUE root for {@link PipelineRequestTrace}. */

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Intersoft Data Labs, Inc.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
@@ -98,6 +98,8 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   getTracing: vi.fn(),
   getSecurity: vi.fn(),
   putSecurity: vi.fn(),
+  getHttpDiagnostics: vi.fn(),
+  testNotifier: vi.fn(),
   getPager: vi.fn(),
   putPager: vi.fn(),
   getCacheConfig: vi.fn().mockResolvedValue({ present: false, enabled: false, additionalKeys: [], dependencies: [] }),
@@ -167,6 +169,8 @@ const putResultPage = pipelinesApi.putResultPage as ReturnType<typeof vi.fn>;
 const putTracing = pipelinesApi.putTracing as ReturnType<typeof vi.fn>;
 const getSecurity = pipelinesApi.getSecurity as ReturnType<typeof vi.fn>;
 const putSecurity = pipelinesApi.putSecurity as ReturnType<typeof vi.fn>;
+const getHttpDiagnostics = pipelinesApi.getHttpDiagnostics as ReturnType<typeof vi.fn>;
+const testNotifier = pipelinesApi.testNotifier as ReturnType<typeof vi.fn>;
 const getPager = pipelinesApi.getPager as ReturnType<typeof vi.fn>;
 const getLastTrace = pipelinesApi.getLastTrace as ReturnType<typeof vi.fn>;
 const deletePipelineApplication = pipelinesApi.deletePipelineApplication as ReturnType<
@@ -314,6 +318,21 @@ describe("PipelineDetailPanel", () => {
     putTracing.mockReset();
     getSecurity.mockReset();
     getSecurity.mockResolvedValue({ acl: [], notifierRecipients: [] });
+    getHttpDiagnostics.mockReset();
+    getHttpDiagnostics.mockResolvedValue({
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: [],
+    });
+    testNotifier.mockReset();
+    testNotifier.mockResolvedValue({
+      status: "skipped",
+      appName: "sys_cmpDocuments",
+      server: "",
+      recipientCount: 0,
+      reason: "notifier not configured",
+    });
     putSecurity.mockReset();
     putSecurity.mockResolvedValue({ acl: [], notifierRecipients: [] });
     getPager.mockReset();
@@ -3735,6 +3754,226 @@ describe("PipelineDetailPanel", () => {
         DEV_MSG.PIPE_SECURITY_SAVED,
       );
     });
+  });
+
+  it("shows HTTP allow-list diagnostics and sends a notifier test (#8550)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getHttpDiagnostics.mockResolvedValueOnce({
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: ["0.0.0.0/0"],
+    });
+    getHttpDiagnostics.mockResolvedValue({
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: ["0.0.0.0/0"],
+      evaluatedTarget: "https://erp.example/api",
+      evaluatedAllowed: false,
+      evaluatedReason: "loopback only (pipeline.http.allowedHosts unconfigured)",
+    });
+    testNotifier.mockResolvedValue({
+      status: "failed",
+      appName: "sys_cmpDocuments",
+      server: "127.0.0.1",
+      recipientCount: 1,
+      reason: "connect refused",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("developer-pipe-http-allowlist-mode").textContent,
+    ).toContain("Loopback only");
+    expect(
+      screen.getByTestId("developer-pipe-http-allowlist-invalid").textContent,
+    ).toContain("0.0.0.0/0");
+
+    fireEvent.change(screen.getByTestId("developer-pipe-http-allowlist-target"), {
+      target: { value: "https://erp.example/api" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-http-allowlist-check"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-pipe-http-allowlist-result").textContent,
+      ).toContain("Blocked");
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-notifier-test"));
+    await waitFor(() => {
+      expect(testNotifier).toHaveBeenCalledWith("sys_cmpDocuments");
+      expect(
+        screen.getByTestId("developer-pipe-notifier-test-result").textContent,
+      ).toContain("failed");
+    });
+  });
+
+  it("discards a stale notifier test result after switching applications (#8550)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    let resolveTest!: (value: unknown) => void;
+    testNotifier.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveTest = resolve;
+        }),
+    );
+    const view = renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-notifier-test"));
+    expect(testNotifier).toHaveBeenCalledWith("sys_cmpDocuments");
+
+    // Switch applications while the SMTP test is still in flight.
+    view.rerender(
+      <BootstrapProvider
+        value={{
+          userName: "admin",
+          locale: "en-us",
+          entry: "developer",
+          isAdmin: true,
+          isDesigner: true,
+          isWidgetBuilderActive: false,
+          allowExternalAvatarFetch: true,
+        }}
+      >
+        <PipelineDetailPanel idOrName="otherApp" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    resolveTest({
+      status: "sent",
+      appName: "sys_cmpDocuments",
+      server: "127.0.0.1",
+      recipientCount: 1,
+    });
+    // The stale result must never render under otherApp.
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-pipe-notifier-test-result")).toBeNull();
+    });
+  });
+
+  it("discards a stale HTTP target check after switching applications (#8550)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    const baseline = {
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: [],
+    };
+    let resolveCheck!: (value: unknown) => void;
+    getHttpDiagnostics.mockImplementation((target?: string) =>
+      target
+        ? new Promise((resolve) => {
+            resolveCheck = resolve;
+          })
+        : Promise.resolve(baseline),
+    );
+    const view = renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-http-allowlist-target"), {
+      target: { value: "https://erp.example/api" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-http-allowlist-check"));
+    expect(getHttpDiagnostics).toHaveBeenCalledWith("https://erp.example/api");
+
+    // Switch applications while the host check is still in flight. The new
+    // application's baseline diagnostics load first (no evaluated verdict).
+    view.rerender(
+      <BootstrapProvider
+        value={{
+          userName: "admin",
+          locale: "en-us",
+          entry: "developer",
+          isAdmin: true,
+          isDesigner: true,
+          isWidgetBuilderActive: false,
+          allowExternalAvatarFetch: true,
+        }}
+      >
+        <PipelineDetailPanel idOrName="otherApp" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+      expect(
+        (screen.getByTestId("developer-pipe-http-allowlist-target") as HTMLInputElement).value,
+      ).toBe("");
+      expect(screen.queryByTestId("developer-pipe-http-allowlist-result")).toBeNull();
+    });
+
+    // The stale verdict for the previous application's target resolves late.
+    // Flush it through act so a buggy render would be committed before asserting.
+    await act(async () => {
+      resolveCheck({
+        ...baseline,
+        evaluatedTarget: "https://erp.example/api",
+        evaluatedAllowed: false,
+        evaluatedReason: "loopback only (pipeline.http.allowedHosts unconfigured)",
+      });
+    });
+    // It must never repopulate cleared state under otherApp.
+    expect(screen.queryByTestId("developer-pipe-http-allowlist-result")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-pipe-http-allowlist-target") as HTMLInputElement).value,
+    ).toBe("");
+  });
+
+  it("discards a stale HTTP target check error after switching applications (#8550)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    const baseline = {
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: [],
+    };
+    let rejectCheck!: (err: unknown) => void;
+    getHttpDiagnostics.mockImplementation((target?: string) =>
+      target
+        ? new Promise((_resolve, reject) => {
+            rejectCheck = reject;
+          })
+        : Promise.resolve(baseline),
+    );
+    const view = renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-http-allowlist-target"), {
+      target: { value: "https://erp.example/api" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-http-allowlist-check"));
+    expect(getHttpDiagnostics).toHaveBeenCalledWith("https://erp.example/api");
+
+    view.rerender(
+      <BootstrapProvider
+        value={{
+          userName: "admin",
+          locale: "en-us",
+          entry: "developer",
+          isAdmin: true,
+          isDesigner: true,
+          isWidgetBuilderActive: false,
+          allowExternalAvatarFetch: true,
+        }}
+      >
+        <PipelineDetailPanel idOrName="otherApp" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+    });
+
+    // The stale check fails late; its error must not render under otherApp.
+    // Flush it through act so a buggy render would be committed before asserting.
+    await act(async () => {
+      rejectCheck({ status: 500, statusText: "Internal Server Error", body: null });
+    });
+    expect(screen.queryByTestId("developer-pipe-http-allowlist-error")).toBeNull();
+    expect(screen.queryByTestId("developer-pipe-http-allowlist-result")).toBeNull();
   });
 
   it("loads security settings when admin flips true on the same mount", async () => {
