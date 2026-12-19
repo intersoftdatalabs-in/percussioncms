@@ -386,9 +386,7 @@ public class PSAssemblyServlet extends HttpServlet
          {
             builder.append("<a href='javascript:void(0)' " + "id='img." + id + "'>"
             + "<img align='absmiddle' border='0' "
-            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8541,
-            // same as #50) — "../sys_resources/..." is a browser URL path, not an OS join.
-            + "src='../sys_resources/images/aa/page_0.gif' "
+            + "src='../sys_resources/images/aa/page_0.gif' " // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8541, same as #50) — browser URL path, not an OS join.
             + "title='Activate page'/></a>");
          }
       }
