@@ -413,12 +413,16 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
   private DisplayFormat resolveCompleteCopySource(
       String key, DisplayFormat existing, String session, String user)
       throws PSCmsException, PSUnknownNodeTypeException {
-    if (existing != null
-        && existing.getColumns() != null
-        && existing.getAllowedCommunities() != null) {
+    if (isCompleteCopySource(existing)) {
       return existing;
     }
-    PSDisplayFormat nativeDf = loadNativeByName(key);
+    PSDisplayFormat nativeDf = loadCompleteNativeForCopy(key);
+    if (nativeDf == null
+        && existing != null
+        && StringUtils.isNotBlank(existing.getName())
+        && !key.equalsIgnoreCase(existing.getName())) {
+      nativeDf = loadCompleteNativeForCopy(existing.getName());
+    }
     if (nativeDf != null) {
       return copyDisplayFormat(nativeDf);
     }
@@ -429,8 +433,10 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
             designWs.loadDisplayFormats(List.of(id), false, false, session, user);
         if (loaded != null && !loaded.isEmpty() && loaded.get(0) != null) {
           PSDisplayFormat candidate = loaded.get(0);
-          if (namesMatchIgnoreCase(existing.getName(), candidate.getName())
-              || candidate.getDisplayId() == existing.getDisplayId()) {
+          if ((namesMatchIgnoreCase(existing.getName(), candidate.getName())
+                  || candidate.getDisplayId() == existing.getDisplayId())
+              && candidate.getColumnContainer() != null
+              && candidate.getColumnContainer().size() > 0) {
             return copyDisplayFormat(candidate);
           }
         }
@@ -440,6 +446,24 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     }
     throw new WebApplicationException(
         "Could not load complete display format source for copy: " + key, 409);
+  }
+
+  private static boolean isCompleteCopySource(DisplayFormat existing) {
+    return existing != null
+        && existing.getColumns() != null
+        && !existing.getColumns().isEmpty()
+        && existing.getAllowedCommunities() != null;
+  }
+
+  private PSDisplayFormat loadCompleteNativeForCopy(String key)
+      throws PSCmsException, PSUnknownNodeTypeException {
+    PSDisplayFormat nativeDf = loadNativeByName(key);
+    if (nativeDf != null
+        && nativeDf.getColumnContainer() != null
+        && nativeDf.getColumnContainer().size() > 0) {
+      return nativeDf;
+    }
+    return null;
   }
 
   /**

@@ -965,19 +965,67 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
     */
    private PSDisplayFormat loadDisplayFormat(String name)
    {
+      // DB row is authoritative for columns/properties; XML catalog loads can
+      // return a default-column placeholder for seeded DISPLAYID 0 (Default).
+      PSDisplayFormat fromDb = loadDisplayFormatFromDb(-1, name);
+      if (fromDb != null && hasDisplayFormatColumns(fromDb))
+         return fromDb;
+
       List<IPSCatalogSummary> results = findDisplayFormats(name, null);
       for (IPSCatalogSummary summary : results)
       {
          if (summary.getName() != null && summary.getName().equalsIgnoreCase(name))
          {
             PSDisplayFormat loaded = loadDisplayFormat(summary.getGUID());
-            if (loaded != null && name.equalsIgnoreCase(loaded.getName()))
+            if (loaded != null
+                  && name.equalsIgnoreCase(loaded.getName())
+                  && hasDisplayFormatColumns(loaded))
             {
                return loaded;
             }
          }
       }
-      return loadDisplayFormatFromDb(-1, name);
+      return fromDb;
+   }
+
+   /** True when a loaded display format carries at least one usable column (DB/XML complete). */
+   private static boolean hasDisplayFormatColumns(PSDisplayFormat df)
+   {
+      return df != null
+            && df.getColumnContainer() != null
+            && df.getColumnContainer().size() > 0;
+   }
+
+   /**
+    * Fallback DB load for a requested GUID. DISPLAYID 0 is a valid seeded format
+    * (Default), so resolve its catalog name when the uuid is non-positive.
+    */
+   private PSDisplayFormat loadDisplayFormatFromDbForId(IPSGuid id)
+   {
+      if (id == null)
+         return null;
+      if (id.getUUID() > 0)
+         return loadDisplayFormatFromDb(id.getUUID(), null);
+      try
+      {
+         List<IPSCatalogSummary> summaries = findDisplayFormats(null, null);
+         if (summaries != null)
+         {
+            for (IPSCatalogSummary summary : summaries)
+            {
+               if (summary == null || summary.getGUID() == null)
+                  continue;
+               if (summary.getGUID().equals(id))
+                  return loadDisplayFormatFromDb(-1, summary.getName());
+            }
+         }
+      }
+      catch (PSErrorException e)
+      {
+         ms_log.debug("Could not resolve display format catalog for id {}: {}", id,
+               e.toString());
+      }
+      return null;
    }
 
    /**
@@ -995,14 +1043,22 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    {
       try
       {
+         // DISPLAYID 0 (seeded Default) is a valid persisted row; load from DB by
+         // catalog name instead of returning an empty-column XML placeholder.
+         if (id != null && id.getUUID() <= 0)
+         {
+            PSDisplayFormat fromDb = loadDisplayFormatFromDbForId(id);
+            if (fromDb != null && hasDisplayFormatColumns(fromDb))
+               return fromDb;
+         }
          String session = (String) PSRequestInfo.getRequestInfo(PSRequestInfo.KEY_JSESSIONID);
          String user = (String) PSRequestInfo.getRequestInfo(PSRequestInfo.KEY_USER);
          List<PSDisplayFormat> dispList =
                loadDisplayFormats(Collections.singletonList(id), false, false, session, user);
          if (dispList.isEmpty() || dispList.get(0) == null)
-            return id == null ? null : loadDisplayFormatFromDb(id.getUUID(), null);
+            return id == null ? null : loadDisplayFormatFromDbForId(id);
          PSDisplayFormat loaded = dispList.get(0);
-         if (id != null && loaded.getDisplayId() == id.getUUID())
+         if (id != null && loaded.getDisplayId() == id.getUUID() && hasDisplayFormatColumns(loaded))
             return loaded;
          ms_log.debug("Rejecting display format replay name={} displayId={} for requested {}",
                loaded.getName(), loaded.getDisplayId(), id);
@@ -1012,7 +1068,7 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
          ms_log.error("Failed to load display format with id = {}. Error: {}" , id,
                  PSExceptionUtils.getMessageForLog(e));
       }
-      return id == null ? null : loadDisplayFormatFromDb(id.getUUID(), null);
+      return id == null ? null : loadDisplayFormatFromDbForId(id);
    }
 
    /*
@@ -4773,7 +4829,7 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
             description = rs.getString(4);
          }
       }
-      if (id <= 0 || StringUtils.isBlank(internal))
+      if (id < 0 || StringUtils.isBlank(internal))
          return null;
       if (StringUtils.isNotBlank(internalName) && !internal.equalsIgnoreCase(internalName))
          return null;

@@ -339,6 +339,56 @@ class PSUiDesignWsDisplayFormatPersistTest {
   }
 
   @Test
+  void loadDisplayFormatFromDb_acceptsSeededDisplayIdZero() throws Exception {
+    String url = "jdbc:h2:mem:seededDisplayZero" + System.nanoTime();
+    try (Connection conn = DriverManager.getConnection(url);
+        Statement st = conn.createStatement()) {
+      st.execute(
+          "CREATE TABLE PSX_DISPLAYFORMATS ("
+              + "DISPLAYID INTEGER NOT NULL PRIMARY KEY,"
+              + "INTERNALNAME VARCHAR(255) NOT NULL,"
+              + "DISPLAYNAME VARCHAR(255) NOT NULL,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "VERSION INTEGER NOT NULL)");
+      st.execute(
+          "CREATE TABLE PSX_DISPLAYFORMATCOLUMNS ("
+              + "DISPLAYID INTEGER NOT NULL,"
+              + "SOURCE VARCHAR(50) NOT NULL,"
+              + "DISPLAYNAME VARCHAR(255) NOT NULL,"
+              + "TYPE INTEGER,"
+              + "RENDERTYPE VARCHAR(50),"
+              + "SORTORDER CHAR(1),"
+              + "SEQUENCE INTEGER,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "WIDTH INTEGER,"
+              + "PRIMARY KEY (DISPLAYID, SOURCE))");
+      st.execute(
+          "CREATE TABLE PSX_DISPLAYFORMATPROPERTIES ("
+              + "PROPERTYID INTEGER NOT NULL,"
+              + "PROPERTYNAME VARCHAR(50) NOT NULL,"
+              + "PROPERTYVALUE VARCHAR(100) NOT NULL,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "PRIMARY KEY (PROPERTYID, PROPERTYNAME, PROPERTYVALUE))");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATS (DISPLAYID, INTERNALNAME, DISPLAYNAME, DESCRIPTION, VERSION) "
+              + "VALUES (0, 'Default', 'Default', 'Default display format.', 0)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATCOLUMNS (DISPLAYID, SOURCE, DISPLAYNAME, TYPE, RENDERTYPE, SORTORDER, SEQUENCE, DESCRIPTION, WIDTH) "
+              + "VALUES (0, 'sys_title', 'Content Title', 0, 'Text', 'A', 0, 'The title of the item.', NULL)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATCOLUMNS (DISPLAYID, SOURCE, DISPLAYNAME, TYPE, RENDERTYPE, SORTORDER, SEQUENCE, DESCRIPTION, WIDTH) "
+              + "VALUES (0, 'sys_statename', 'State', 0, 'Text', 'A', 1, NULL, NULL)");
+
+      PSDisplayFormat loaded = PSUiDesignWs.loadDisplayFormatFromDb(conn, -1, "Default");
+
+      assertTrue(loaded != null);
+      assertEquals(0, loaded.getDisplayId());
+      assertEquals("Default", loaded.getName());
+      assertEquals(2, loaded.getColumnContainer().size());
+    }
+  }
+
+  @Test
   void tryLoadDisplayFormatsFromDb_requiresPersistedUuid() {
     assertNull(PSUiDesignWs.tryLoadDisplayFormatsFromDb(null));
     assertNull(PSUiDesignWs.tryLoadDisplayFormatsFromDb(List.of()));
