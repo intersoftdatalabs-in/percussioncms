@@ -17,7 +17,9 @@
 
 package com.percussion.apibridge;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -33,6 +35,7 @@ import static org.mockito.Mockito.when;
 
 import com.percussion.cms.objectstore.PSKey;
 import com.percussion.cms.objectstore.PSSearch;
+import com.percussion.cms.objectstore.PSSearchMultiProperty;
 import com.percussion.cms.objectstore.PSSearchField;
 import com.percussion.cms.objectstore.PSSFields;
 import com.percussion.rest.searches.SearchDef;
@@ -122,6 +125,12 @@ class SearchAdaptorCopyTest {
     when(sourceFields.get(1)).thenReturn(multi);
     when(sourceFields.get(2)).thenReturn(ext);
     when(source.getFieldContainer()).thenReturn(sourceFields);
+    PSSearchMultiProperty customProp = new PSSearchMultiProperty("customEngineFlag");
+    customProp.add("alpha");
+    customProp.add("beta");
+    PSSearchMultiProperty communityProp = new PSSearchMultiProperty(PSSearch.PROP_COMMUNITY);
+    communityProp.add("55");
+    when(source.getProperties()).thenReturn(List.of(customProp, communityProp).iterator());
 
     PSSearch created = persistedSearch("CopyDefault");
     when(designWs.findAllSearches())
@@ -158,6 +167,9 @@ class SearchAdaptorCopyTest {
     assertEquals(List.of("alpha", "beta"), copiedExt.getFieldValues());
     assertEquals("external desc", copiedExt.getFieldDescription());
     assertEquals("W", copiedExt.getMnemonic());
+    assertArrayEquals(
+        new String[] {"alpha", "beta"}, created.getPropertyValues("customEngineFlag"));
+    assertFalse(created.doesPropertyHaveValue(PSSearch.PROP_COMMUNITY, "55"));
     verify(designWs).saveSearches(anyList(), eq(true), eq("test-session"), eq("Admin"));
     verify(designWs, never()).loadSearches(anyList(), anyBoolean(), anyBoolean(), any(), any());
     // Source was not mutated, and packaged copying does not reject the packaged source.

@@ -347,6 +347,7 @@ public class SearchAdaptor implements ISearchAdaptor {
       PSSearch domain = created.get(0);
       applyWritableFields(domain, sourceDto);
       applyCopiedSearchSettings(existing, domain);
+      copyNativeSearchProperties(existing, domain);
       copyNativeSearchFields(existing, domain);
       designWs.saveSearches(List.of(domain), true, session, user);
       return toDef(reloadAfterWrite(domain, name, session, user), true);
@@ -380,6 +381,60 @@ public class SearchAdaptor implements ISearchAdaptor {
     target.setMaximumNumber(source.getMaximumResultSize());
     target.setParentCategory(source.getParentCategory());
     target.setUserCustomizable(source.isUserCustomizable());
+  }
+
+  /** Identity/visibility/community-default properties that must not be inherited by a copy. */
+  private static final List<String> COPY_EXCLUDED_PROPERTIES =
+      List.of(
+          PSSearch.PROP_COMMUNITY,
+          PSSearch.PROP_COMMUNITY_ALL,
+          PSSearch.PROP_USERNAME,
+          PSSearch.PROP_CX_NEWSEARCH,
+          PSSearch.PROP_AAD_NEWSEARCH,
+          PSSearch.PROP_CUSTOMAPP);
+
+  /**
+   * Copy execution-related native search properties (including external-engine and
+   * override-global-max properties not modeled on the wire DTO) while excluding identity,
+   * visibility, and community new-search default properties that must not be inherited.
+   */
+  static void copyNativeSearchProperties(PSSearch source, PSSearch target) {
+    if (source == null || target == null) {
+      return;
+    }
+    var props = source.getProperties();
+    if (props == null) {
+      return;
+    }
+    while (props.hasNext()) {
+      var mp = props.next();
+      if (mp == null || StringUtils.isBlank(mp.getName())) {
+        continue;
+      }
+      String name = mp.getName();
+      if (isCopyExcludedProperty(name)) {
+        continue;
+      }
+      boolean first = true;
+      var values = mp.iterator();
+      while (values.hasNext()) {
+        String value = values.next();
+        if (StringUtils.isBlank(value)) {
+          continue;
+        }
+        target.setProperty(name, value, !first);
+        first = false;
+      }
+    }
+  }
+
+  private static boolean isCopyExcludedProperty(String name) {
+    for (String excluded : COPY_EXCLUDED_PROPERTIES) {
+      if (excluded.equalsIgnoreCase(name)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

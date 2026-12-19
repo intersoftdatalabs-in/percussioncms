@@ -470,6 +470,7 @@ public class ViewAdaptor implements IViewAdaptor {
       PSSearch domain = created.get(0);
       applyWritableFields(domain, sourceDto);
       SearchAdaptor.applyCopiedSearchSettings(existing, domain);
+      SearchAdaptor.copyNativeSearchProperties(existing, domain);
       SearchAdaptor.copyNativeSearchFields(existing, domain);
       designWs.saveViews(List.of(domain), true, session, user);
       try {
