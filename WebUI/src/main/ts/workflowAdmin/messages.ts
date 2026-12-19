@@ -64,6 +64,22 @@ export const WF_ADMIN_MSG = {
   EDIT_STEP_TITLE: "perc.ui.workflow.steps.view@Edit Step",
   STEP_NAME: "perc.ui.workflow.steps.view@Step Name",
   STEP_ROLES: "perc.ui.workflow.steps.view@Assigned Roles",
+  // Step publishing eligibility / description / sort order parity with
+  // Developer WorkflowStepsTabSection (#8401 / #8544). Labels reuse the
+  // Developer TMX keys so existing translations apply.
+  STEP_DESCRIPTION: "perc.ui.developer@Step description",
+  STEP_CV_LABEL: "perc.ui.developer@Publishing eligibility",
+  STEP_CV_PUBLIC: "perc.ui.developer@Public",
+  STEP_CV_DRAFT: "perc.ui.developer@Draft",
+  STEP_CV_IGNORE: "perc.ui.developer@Ignore",
+  STEP_CV_UNPUBLISH: "perc.ui.developer@Unpublish",
+  STEP_CV_ARCHIVE: "perc.ui.developer@Archive",
+  STEP_SORT_LABEL: "perc.ui.developer@Sort order",
+  STEP_SORT_INVALID:
+    "perc.ui.developer@Sort order must be a whole number greater than or equal to 0.",
+  COL_STEP_DESCRIPTION: "perc.ui.developer@Description",
+  COL_STEP_ELIGIBILITY: "perc.ui.developer@Publishing eligibility",
+  COL_STEP_SORT: "perc.ui.developer@Sort order",
   NO_STEPS_DEFINED: "perc.ui.workflow.steps.view@No steps defined. Click \"Add New Step\" to create one.",
 
   // Common & Table

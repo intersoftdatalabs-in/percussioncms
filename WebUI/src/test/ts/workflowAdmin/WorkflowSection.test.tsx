@@ -18,10 +18,14 @@ import React from "react";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
+  planWorkflowStepSync,
   toWorkflowDefinition,
+  toWorkflowWirePayload,
   WorkflowSection,
 } from "../../../main/ts/workflowAdmin/workflow/WorkflowSection";
+import type { WorkflowStep } from "../../../main/ts/workflowAdmin/workflow/WorkflowStepList";
 import * as client from "../../../main/ts/api/client";
+import * as workflowsApi from "../../../main/ts/api/developer/workflowsApi";
 
 vi.mock("../../../main/ts/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof client>();
@@ -31,6 +35,17 @@ vi.mock("../../../main/ts/api/client", async (importOriginal) => {
     post: vi.fn(),
     put: vi.fn(),
     del: vi.fn(),
+  };
+});
+
+vi.mock("../../../main/ts/api/developer/workflowsApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/developer/workflowsApi")>();
+  return {
+    ...actual,
+    createWorkflowStep: vi.fn().mockResolvedValue({}),
+    updateWorkflowStep: vi.fn().mockResolvedValue({}),
+    deleteWorkflowStep: vi.fn().mockResolvedValue({}),
   };
 });
 
@@ -72,7 +87,105 @@ describe("toWorkflowDefinition", () => {
       name: "Default Workflow",
       isDefault: true,
       stagingRoleId: "Editor;Publisher",
-      steps: [{ name: "Draft", roleNames: ["Author"], position: 0 }],
+      steps: [
+        { name: "Draft", roleNames: ["Author"], position: 0, description: "", contentValidValue: "n" },
+      ],
+    });
+  });
+
+  it("maps #8401 step fields (description, contentValidValue, sortOrder) (#8544)", () => {
+    expect(
+      toWorkflowDefinition({
+        workflowName: "Blog Workflow",
+        workflowSteps: [
+          {
+            stepName: "Review",
+            description: "Editor review",
+            contentValidValue: "Y",
+            sortOrder: 42,
+            stepRoles: [{ roleName: "Editor" }],
+          },
+          {
+            stepName: "Archive Step",
+            description: "Old content",
+            contentValidValue: "bogus",
+            sortOrder: -3,
+            stepRoles: [],
+          },
+        ],
+      }),
+    ).toEqual({
+      name: "Blog Workflow",
+      isDefault: false,
+      stagingRoleId: undefined,
+      steps: [
+        {
+          name: "Review",
+          roleNames: ["Editor"],
+          position: 0,
+          description: "Editor review",
+          contentValidValue: "y",
+          sortOrder: 42,
+        },
+        {
+          name: "Archive Step",
+          roleNames: [],
+          position: 1,
+          description: "Old content",
+          contentValidValue: "n",
+        },
+      ],
+    });
+  });
+
+  it("normalizes legacy admin steps shape with #8401 fields (#8544)", () => {
+    const def = toWorkflowDefinition({
+      name: "Legacy",
+      steps: [
+        { name: "Draft", roleNames: ["Author"], position: 5, description: "Start", contentValidValue: "x", sortOrder: 7 },
+      ],
+    });
+    expect(def.steps).toEqual([
+      { name: "Draft", roleNames: ["Author"], position: 5, description: "Start", contentValidValue: "x", sortOrder: 7 },
+    ]);
+  });
+
+  it("plans step sync: update matched, create new after predecessor, delete removed (#8544)", () => {
+    const original: WorkflowStep[] = [
+      { name: "Draft", roleNames: ["Author"], position: 0, description: "old", contentValidValue: "n", sortOrder: 10 },
+      { name: "Archive Step", roleNames: [], position: 1, description: "", contentValidValue: "x", sortOrder: 20 },
+    ];
+    const updated: WorkflowStep[] = [
+      { name: "Draft", roleNames: ["Author"], position: 0, description: "new", contentValidValue: "y", sortOrder: 42 },
+      { name: "Review", roleNames: ["Editor"], position: 1, description: "Review step", contentValidValue: "n", sortOrder: 50 },
+    ];
+    const plan = planWorkflowStepSync(original, updated);
+    expect(plan.updates).toEqual([{ originalName: "Draft", step: updated[0] }]);
+    expect(plan.creates).toEqual([{ step: updated[1], afterStep: "Draft" }]);
+    expect(plan.deletes).toEqual(["Archive Step"]);
+  });
+
+  it("builds PSUiWorkflow wire payload for workflowmanagement save (#8544)", () => {
+    const payload = toWorkflowWirePayload(
+      {
+        name: "Blog Workflow",
+        isDefault: false,
+        stagingRoleId: "Editor",
+        steps: [
+          { name: "Review", roleNames: ["Editor"], position: 0, description: "Review step", contentValidValue: "y", sortOrder: 42 },
+        ],
+      },
+      "Blog Workflow",
+    );
+    expect(payload).toEqual({
+      Workflow: {
+        workflowName: "Blog Workflow",
+        previousWorkflowName: "Blog Workflow",
+        previousStepName: "",
+        workflowDescription: "",
+        defaultWorkflow: false,
+        stagingRoleNames: "Editor",
+      },
     });
   });
 
@@ -271,5 +384,71 @@ describe("WorkflowSection", () => {
     await waitFor(() => {
       expect(alertSpy).toHaveBeenCalledWith("Workflow has items still in-flight");
     });
+  });
+
+  it("persists edited step #8401 fields through save via per-step endpoint (#8544)", async () => {
+    mockGets([
+      {
+        workflowName: "Blog Workflow",
+        defaultWorkflow: false,
+        stagingRoleNames: "Editor",
+        workflowSteps: [
+          {
+            stepName: "Draft",
+            description: "old",
+            contentValidValue: "n",
+            sortOrder: 10,
+            stepRoles: [{ roleName: "Author" }],
+          },
+        ],
+      },
+    ]);
+    vi.mocked(workflowsApi.updateWorkflowStep).mockClear();
+
+    render(<WorkflowSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("edit-wf-Blog Workflow")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("edit-wf-Blog Workflow"));
+
+    // Loaded step shows stored #8401 fields in the table.
+    await waitFor(() => {
+      expect(screen.getByTestId("step-desc-0").textContent).toBe("old");
+    });
+    expect(screen.getByTestId("step-cv-0").textContent).toContain("Draft (n)");
+    expect(screen.getByTestId("step-sort-0").textContent).toBe("10");
+
+    // Edit the step: description, publishing eligibility, sort order.
+    fireEvent.click(screen.getByText("Edit", { selector: "button" }));
+    fireEvent.change(screen.getByTestId("step-description-input"), {
+      target: { value: "Start here" },
+    });
+    fireEvent.change(screen.getByTestId("step-content-valid-select"), {
+      target: { value: "y" },
+    });
+    fireEvent.change(screen.getByTestId("step-sort-order-input"), {
+      target: { value: "42" },
+    });
+    fireEvent.click(screen.getByTestId("save-step-button"));
+    expect(screen.getByTestId("step-desc-0").textContent).toBe("Start here");
+
+    // Save the workflow: wire payload + per-step update carry the fields.
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(workflowsApi.updateWorkflowStep).toHaveBeenCalledWith("Blog Workflow", "Draft", {
+        name: "Draft",
+        roleNames: ["Author"],
+        description: "Start here",
+        contentValidValue: "y",
+        sortOrder: 42,
+      });
+    });
+    const putBodies = vi
+      .mocked(client.put)
+      .mock.calls.map((c) => c[1] as { Workflow?: Record<string, unknown> });
+    const wfPut = putBodies.find((b) => b?.Workflow?.workflowName === "Blog Workflow");
+    expect(wfPut).toBeTruthy();
+    expect(wfPut?.Workflow?.previousWorkflowName).toBe("Blog Workflow");
+    expect(wfPut?.Workflow?.stagingRoleNames).toBe("Editor");
   });
 });

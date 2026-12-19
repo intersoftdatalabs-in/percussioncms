@@ -16,7 +16,13 @@
 
 import React, { useEffect, useState } from "react";
 import { formatApiError, get, post, put, del } from "../../api/client";
-import { parseWorkflowList } from "../../api/developer/workflowsApi";
+import {
+  createWorkflowStep,
+  deleteWorkflowStep,
+  isWorkflowStepContentValidValue,
+  parseWorkflowList,
+  updateWorkflowStep,
+} from "../../api/developer/workflowsApi";
 import { parseRoleNameList } from "../../api/jsonList";
 import type { WorkflowDef } from "../../api/developer/types";
 import { PATHS } from "../../api/paths";
@@ -24,6 +30,142 @@ import { message } from "../../i18n/message";
 import { WF_ADMIN_MSG } from "../messages";
 import { WorkflowDefinition, WorkflowEditor } from "./WorkflowEditor";
 import type { WorkflowStep } from "./WorkflowStepList";
+
+/**
+ * Normalize one step row (PSUiWorkflowStep or legacy admin shape) into the
+ * editor model, carrying the #8401 fields (description, contentValidValue,
+ * sortOrder) so they round-trip through Admin save (#8544). A missing or
+ * invalid eligibility code defaults to Draft ("n"), matching Developer's
+ * editor default.
+ */
+export function normalizeWorkflowStep(
+  s: Record<string, unknown> | null | undefined,
+  index: number,
+): WorkflowStep {
+  const row = s ?? {};
+  const roleNames = Array.isArray(row.roleNames)
+    ? (row.roleNames as unknown[]).filter(
+        (r): r is string => typeof r === "string" && r.length > 0,
+      )
+    : Array.isArray(row.stepRoles)
+      ? (row.stepRoles as { roleName?: string }[])
+          .map((r) => (typeof r?.roleName === "string" ? r.roleName : ""))
+          .filter((n) => n.length > 0)
+      : [];
+  const rawCode =
+    typeof row.contentValidValue === "string" ? row.contentValidValue.trim().toLowerCase() : "";
+  const sortOrder =
+    typeof row.sortOrder === "number" &&
+    Number.isSafeInteger(row.sortOrder) &&
+    row.sortOrder >= 0
+      ? row.sortOrder
+      : undefined;
+  return {
+    name: String(row.name ?? row.stepName ?? "").trim(),
+    roleNames,
+    position: typeof row.position === "number" ? row.position : index,
+    description: typeof row.description === "string" ? row.description : "",
+    contentValidValue: isWorkflowStepContentValidValue(rawCode) ? rawCode : "n",
+    ...(sortOrder !== undefined ? { sortOrder } : {}),
+  };
+}
+
+/**
+ * Diff the editor's step list against the originally loaded list into
+ * per-step writes for the #8401 step endpoints. Steps match by name
+ * (case-insensitive); a rename therefore surfaces as delete + create.
+ * Creates carry the preceding list step as `afterStep` so insertion order
+ * follows the editor order.
+ */
+export function planWorkflowStepSync(
+  original: WorkflowStep[],
+  updated: WorkflowStep[],
+): {
+  creates: { step: WorkflowStep; afterStep?: string }[];
+  updates: { originalName: string; step: WorkflowStep }[];
+  deletes: string[];
+} {
+  const originalByLowerName = new Map<string, WorkflowStep>();
+  for (const step of original) {
+    const key = step.name.trim().toLowerCase();
+    if (key && !originalByLowerName.has(key)) {
+      originalByLowerName.set(key, step);
+    }
+  }
+  const creates: { step: WorkflowStep; afterStep?: string }[] = [];
+  const updates: { originalName: string; step: WorkflowStep }[] = [];
+  const matched = new Set<string>();
+  updated.forEach((step, i) => {
+    const key = step.name.trim().toLowerCase();
+    const existing = key ? originalByLowerName.get(key) : undefined;
+    if (existing) {
+      updates.push({ originalName: existing.name, step });
+      matched.add(key);
+    } else {
+      const afterStep = i > 0 ? updated[i - 1].name : undefined;
+      creates.push(afterStep ? { step, afterStep } : { step });
+    }
+  });
+  const deletes = original
+    .filter((s) => !matched.has(s.name.trim().toLowerCase()))
+    .map((s) => s.name);
+  return { creates, updates, deletes };
+}
+
+/**
+ * Persist the step sync plan through the per-step endpoints (same backend
+ * Developer's WorkflowStepsTabSection uses). Updates and creates run first
+ * (creates may anchor on updated steps); deletes run last.
+ */
+export async function syncWorkflowSteps(
+  workflowName: string,
+  plan: ReturnType<typeof planWorkflowStepSync>,
+): Promise<void> {
+  for (const { originalName, step } of plan.updates) {
+    await updateWorkflowStep(workflowName, originalName, {
+      name: step.name,
+      roleNames: step.roleNames,
+      description: step.description ?? "",
+      contentValidValue: step.contentValidValue ?? "n",
+      ...(step.sortOrder !== undefined ? { sortOrder: step.sortOrder } : {}),
+    });
+  }
+  for (const { step, afterStep } of plan.creates) {
+    await createWorkflowStep(workflowName, {
+      name: step.name,
+      ...(afterStep ? { afterStep } : {}),
+      roleNames: step.roleNames,
+      description: step.description ?? "",
+      contentValidValue: step.contentValidValue ?? "n",
+      ...(step.sortOrder !== undefined ? { sortOrder: step.sortOrder } : {}),
+    });
+  }
+  for (const name of plan.deletes) {
+    await deleteWorkflowStep(workflowName, name);
+  }
+}
+
+/**
+ * PSUiWorkflow wire shape for the workflowmanagement create/update endpoints:
+ * the JAXB provider expects the {@code Workflow} root wrapper (legacy
+ * PercWorkflowService sends the same shape) and the whole-workflow body
+ * carries no steps — steps persist via {@link syncWorkflowSteps}.
+ */
+export function toWorkflowWirePayload(
+  wf: WorkflowDefinition,
+  previousWorkflowName: string,
+): Record<string, unknown> {
+  return {
+    Workflow: {
+      workflowName: wf.name,
+      previousWorkflowName,
+      previousStepName: "",
+      workflowDescription: "",
+      defaultWorkflow: wf.isDefault,
+      stagingRoleNames: wf.stagingRoleId ?? "",
+    },
+  };
+}
 
 /**
  * Map a workflowmanagement row (PSUiWorkflow / WorkflowDef, or legacy admin shape)
@@ -46,22 +188,11 @@ export function toWorkflowDefinition(
 
   let steps: WorkflowStep[] = [];
   if (Array.isArray(o.steps)) {
-    steps = o.steps as WorkflowStep[];
+    steps = (o.steps as Record<string, unknown>[]).map((s, i) => normalizeWorkflowStep(s, i));
   } else if (Array.isArray(o.workflowSteps)) {
-    steps = (o.workflowSteps as Record<string, unknown>[]).map((s, i) => {
-      const roleNames = Array.isArray(s.roleNames)
-        ? (s.roleNames as string[])
-        : Array.isArray(s.stepRoles)
-          ? (s.stepRoles as { roleName?: string }[])
-              .map((r) => (typeof r?.roleName === "string" ? r.roleName : ""))
-              .filter((n) => n.length > 0)
-          : [];
-      return {
-        name: String(s.name ?? s.stepName ?? "").trim(),
-        roleNames,
-        position: typeof s.position === "number" ? s.position : i,
-      };
-    });
+    steps = (o.workflowSteps as Record<string, unknown>[]).map((s, i) =>
+      normalizeWorkflowStep(s, i),
+    );
   }
 
   return { name, isDefault, stagingRoleId, steps };
@@ -113,8 +244,38 @@ export const WorkflowSection: React.FC = () => {
     setIsEditing(true);
   };
 
-  const handleEdit = (wf: WorkflowDefinition) => {
-    setSelectedWorkflow(wf);
+  const handleEdit = async (wf: WorkflowDefinition) => {
+    // The metadata list carries no steps (getWorkflowMetadataList returns
+    // name/default/staging only); load the full workflow so existing steps
+    // and their #8401 fields show in the editor (#8544).
+    let detail: WorkflowDefinition = wf;
+    try {
+      const payload = await get<unknown>(
+        `${PATHS.WORKFLOWS}${encodeURIComponent(wf.name)}`,
+      );
+      let node: unknown = payload;
+      while (
+        node != null &&
+        typeof node === "object" &&
+        !Array.isArray(node) &&
+        node instanceof Object &&
+        "Workflow" in (node as Record<string, unknown>) &&
+        (node as Record<string, unknown>).Workflow != null &&
+        typeof (node as Record<string, unknown>).Workflow === "object" &&
+        !Array.isArray((node as Record<string, unknown>).Workflow)
+      ) {
+        node = (node as Record<string, unknown>).Workflow;
+      }
+      if (node != null && typeof node === "object" && !Array.isArray(node)) {
+        const mapped = toWorkflowDefinition(node as Record<string, unknown>);
+        if (mapped.name) {
+          detail = mapped;
+        }
+      }
+    } catch {
+      // Fall back to the list row (no steps) rather than blocking the editor.
+    }
+    setSelectedWorkflow(detail);
     setIsEditing(true);
   };
 
@@ -137,10 +298,20 @@ export const WorkflowSection: React.FC = () => {
 
   const handleSave = async (wf: WorkflowDefinition) => {
     try {
+      // PSUiWorkflow wire shape ({Workflow:{...}} root wrapper) — the legacy
+      // editor shape ({name,isDefault,...}) bound to nothing, so saves never
+      // persisted (#8544).
+      const payload = toWorkflowWirePayload(wf, selectedWorkflow?.name ?? wf.name);
       if (selectedWorkflow) {
-        await put(`${PATHS.WORKFLOWS}${encodeURIComponent(wf.name)}`, wf);
+        await put(`${PATHS.WORKFLOWS}${encodeURIComponent(wf.name)}`, payload);
       } else {
-        await post(`${PATHS.WORKFLOWS}${encodeURIComponent(wf.name)}`, wf);
+        await post(`${PATHS.WORKFLOWS}${encodeURIComponent(wf.name)}`, payload);
+      }
+      // Step fields (incl. #8401 description/contentValidValue/sortOrder)
+      // persist through the per-step endpoints, as in Developer.
+      const plan = planWorkflowStepSync(selectedWorkflow?.steps ?? [], wf.steps);
+      if (plan.creates.length > 0 || plan.updates.length > 0 || plan.deletes.length > 0) {
+        await syncWorkflowSteps(wf.name, plan);
       }
       setIsEditing(false);
       await loadData();

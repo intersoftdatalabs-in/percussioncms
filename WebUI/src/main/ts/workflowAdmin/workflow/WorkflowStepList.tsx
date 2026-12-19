@@ -15,6 +15,10 @@
  */
 
 import React, { useState } from "react";
+import {
+  parseWorkflowStepSortOrder,
+  WORKFLOW_STEP_CONTENT_VALID_VALUES,
+} from "../../api/developer/workflowsApi";
 import { message } from "../../i18n/message";
 import { WF_ADMIN_MSG } from "../messages";
 
@@ -22,6 +26,40 @@ export interface WorkflowStep {
   name: string;
   roleNames: string[];
   position: number;
+  /** PSState.description mirrored on PSUiWorkflowStep (#8401 / #8544). */
+  description?: string;
+  /** PSState.contentValidValue: y Public, n Draft, i Ignore, u Unpublish, x Archive. */
+  contentValidValue?: string;
+  /** PSState.sortOrder (#8401 / #8544). */
+  sortOrder?: number;
+}
+
+/** Publishing eligibility label for a stored code ( Developer parity, #8401 ). */
+export function contentValidLabel(code: string | undefined): string {
+  switch ((code ?? "").trim().toLowerCase()) {
+    case "y":
+      return message(WF_ADMIN_MSG.STEP_CV_PUBLIC);
+    case "n":
+      return message(WF_ADMIN_MSG.STEP_CV_DRAFT);
+    case "i":
+      return message(WF_ADMIN_MSG.STEP_CV_IGNORE);
+    case "u":
+      return message(WF_ADMIN_MSG.STEP_CV_UNPUBLISH);
+    case "x":
+      return message(WF_ADMIN_MSG.STEP_CV_ARCHIVE);
+    default:
+      return "";
+  }
+}
+
+/** "Public (y)" style cell text; falls back to the raw code, then empty. */
+export function formatAdminStepEligibility(step: WorkflowStep): string {
+  const label = contentValidLabel(step.contentValidValue);
+  const code = (step.contentValidValue ?? "").trim();
+  if (!label) {
+    return code;
+  }
+  return code ? `${label} (${code})` : label;
 }
 
 interface WorkflowStepListProps {
@@ -38,11 +76,19 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [stepName, setStepName] = useState("");
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
+  const [stepDescription, setStepDescription] = useState("");
+  const [stepContentValid, setStepContentValid] = useState("n");
+  const [stepSort, setStepSort] = useState("");
+  const [stepError, setStepError] = useState<string | null>(null);
 
   const handleOpenAdd = () => {
     setEditingIndex(-1);
     setStepName("");
     setSelectedRoles([]);
+    setStepDescription("");
+    setStepContentValid("n");
+    setStepSort(String(steps.length + 1));
+    setStepError(null);
   };
 
   const handleOpenEdit = (index: number) => {
@@ -50,26 +96,49 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
     setEditingIndex(index);
     setStepName(s.name);
     setSelectedRoles([...s.roleNames]);
+    setStepDescription(typeof s.description === "string" ? s.description : "");
+    setStepContentValid(
+      typeof s.contentValidValue === "string" && s.contentValidValue.trim()
+        ? s.contentValidValue.trim().toLowerCase()
+        : "n",
+    );
+    setStepSort(s.sortOrder != null ? String(s.sortOrder) : String(s.position ?? index + 1));
+    setStepError(null);
   };
 
   const handleSaveStep = () => {
     if (!stepName.trim()) return;
+    const sortOrder = parseWorkflowStepSortOrder(stepSort);
+    if (sortOrder === null) {
+      setStepError(message(WF_ADMIN_MSG.STEP_SORT_INVALID));
+      return;
+    }
     const updated = [...steps];
     if (editingIndex === -1) {
       updated.push({
         name: stepName.trim(),
         roleNames: selectedRoles,
         position: updated.length + 1,
+        description: stepDescription,
+        contentValidValue: stepContentValid,
+        sortOrder: sortOrder !== undefined ? sortOrder : updated.length + 1,
       });
     } else if (editingIndex !== null && editingIndex >= 0) {
       updated[editingIndex] = {
         ...updated[editingIndex],
         name: stepName.trim(),
         roleNames: selectedRoles,
+        description: stepDescription,
+        contentValidValue: stepContentValid,
+        sortOrder:
+          sortOrder !== undefined
+            ? sortOrder
+            : (updated[editingIndex].sortOrder ?? updated[editingIndex].position),
       };
     }
     onChange(updated);
     setEditingIndex(null);
+    setStepError(null);
   };
 
   const handleDeleteStep = (index: number) => {
@@ -114,6 +183,9 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
           <tr style={{ borderBottom: "2px solid #ccc", textAlign: "left" }}>
             <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.TABLE_HASH)}</th>
             <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.STEP_NAME)}</th>
+            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.COL_STEP_DESCRIPTION)}</th>
+            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.COL_STEP_ELIGIBILITY)}</th>
+            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.COL_STEP_SORT)}</th>
             <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.STEP_ROLES)}</th>
             <th style={{ padding: "8px", textAlign: "right" }}>{message(WF_ADMIN_MSG.TABLE_ACTIONS)}</th>
           </tr>
@@ -121,7 +193,7 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
         <tbody>
           {steps.length === 0 ? (
             <tr>
-              <td colSpan={4} style={{ padding: "16px", textAlign: "center", color: "#666" }}>
+              <td colSpan={7} style={{ padding: "16px", textAlign: "center", color: "#666" }}>
                 {message(WF_ADMIN_MSG.NO_STEPS_DEFINED)}
               </td>
             </tr>
@@ -130,6 +202,15 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
               <tr key={step.name || `step-${idx}`} style={{ borderBottom: "1px solid #eee" }} data-testid={`step-row-${idx}`}>
                 <td style={{ padding: "8px" }}>{idx + 1}</td>
                 <td style={{ padding: "8px", fontWeight: 600 }}>{step.name}</td>
+                <td style={{ padding: "8px" }} data-testid={`step-desc-${idx}`}>
+                  {step.description || "—"}
+                </td>
+                <td style={{ padding: "8px" }} data-testid={`step-cv-${idx}`}>
+                  {formatAdminStepEligibility(step) || "—"}
+                </td>
+                <td style={{ padding: "8px" }} data-testid={`step-sort-${idx}`}>
+                  {step.sortOrder != null ? String(step.sortOrder) : "—"}
+                </td>
                 <td style={{ padding: "8px" }}>
                   {step.roleNames.length > 0 ? step.roleNames.join(", ") : <em>{message(WF_ADMIN_MSG.NONE)}</em>}
                 </td>
@@ -202,6 +283,61 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
                 onChange={(e) => setStepName(e.target.value)}
                 style={{ width: "100%", padding: "8px" }}
                 data-testid="step-name-input"
+              />
+            </div>
+            {stepError && (
+              <div
+                role="alert"
+                data-testid="step-edit-error"
+                style={{ color: "#d9534f", marginBottom: "12px", padding: "8px", background: "#fdf7f7", border: "1px solid #d9534f" }}
+              >
+                {stepError}
+              </div>
+            )}
+            <div style={{ marginBottom: "12px" }}>
+              <label style={{ display: "block", marginBottom: "4px" }}>
+                {message(WF_ADMIN_MSG.STEP_DESCRIPTION)}
+              </label>
+              <input
+                type="text"
+                value={stepDescription}
+                onChange={(e) => setStepDescription(e.target.value)}
+                style={{ width: "100%", padding: "8px" }}
+                data-testid="step-description-input"
+              />
+            </div>
+            <div style={{ marginBottom: "12px" }}>
+              <label style={{ display: "block", marginBottom: "4px" }}>
+                {message(WF_ADMIN_MSG.STEP_CV_LABEL)}
+              </label>
+              <select
+                value={stepContentValid}
+                onChange={(e) => setStepContentValid(e.target.value)}
+                style={{ width: "100%", padding: "8px" }}
+                data-testid="step-content-valid-select"
+                aria-label={message(WF_ADMIN_MSG.STEP_CV_LABEL)}
+              >
+                {WORKFLOW_STEP_CONTENT_VALID_VALUES.map((code) => (
+                  <option key={code} value={code}>
+                    {contentValidLabel(code)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div style={{ marginBottom: "12px" }}>
+              <label style={{ display: "block", marginBottom: "4px" }}>
+                {message(WF_ADMIN_MSG.STEP_SORT_LABEL)}
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="2147483647"
+                step="1"
+                value={stepSort}
+                onChange={(e) => setStepSort(e.target.value)}
+                style={{ width: "100%", padding: "8px" }}
+                data-testid="step-sort-order-input"
+                aria-label={message(WF_ADMIN_MSG.STEP_SORT_LABEL)}
               />
             </div>
             <div style={{ marginBottom: "16px" }}>
