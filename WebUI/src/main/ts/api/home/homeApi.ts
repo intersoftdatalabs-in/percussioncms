@@ -792,6 +792,66 @@ export async function createPageAndPath(
  * {@code PagedItemPropertiesList.childrenInPage}. A bare criteria object
  * or flat array unwrap silently yields empty Home Search results.</p>
  */
+/**
+ * Server item-field keys for Home Search structured filters (#8543).
+ * Each becomes one {@code PSWSSearchField(key, "=", value, AND)} via
+ * {@code PSSearchService.searchForIds}: workflow ({@code sys_workflow},
+ * the server {@code WORKFLOW_NAME} constant), state
+ * ({@code sys_statename}), and content type ({@code sys_contenttypename})
+ * mirror the Explorer SearchPanel field keys. The folder filter is the
+ * top-level {@code PSSearchCriteria.folderPath} (Explorer precedent),
+ * not a {@code searchFields} entry.
+ */
+export const HOME_SEARCH_FIELD_WORKFLOW = "sys_workflow";
+export const HOME_SEARCH_FIELD_STATE = "sys_statename";
+export const HOME_SEARCH_FIELD_CONTENT_TYPE = "sys_contenttypename";
+
+/** Home Search structured filter drafts (#8543). */
+export interface HomeSearchFilters {
+  workflow?: string;
+  state?: string;
+  contentType?: string;
+  folderPath?: string;
+}
+
+/**
+ * Non-blank structured filters as a wire {@code searchFields} map.
+ * Returns {@code undefined} when every filter is blank so the POST
+ * stays minimal (Explorer {@code buildAdvancedSearchFields} precedent).
+ */
+export function buildHomeSearchFields(
+  filters: HomeSearchFilters,
+): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  const put = (key: string, value: string | undefined): void => {
+    const v = (value ?? "").trim();
+    if (v) {
+      out[key] = v;
+    }
+  };
+  put(HOME_SEARCH_FIELD_WORKFLOW, filters.workflow);
+  put(HOME_SEARCH_FIELD_STATE, filters.state);
+  put(HOME_SEARCH_FIELD_CONTENT_TYPE, filters.contentType);
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function normalizeSearchFields(
+  raw: unknown,
+): Record<string, string> | undefined {
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
+    return undefined;
+  }
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const k = key.trim();
+    const v = typeof value === "string" ? value.trim() : "";
+    if (k && v) {
+      out[k] = v;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export async function searchContent(
   criteria: PSSearchCriteria | Record<string, unknown>,
 ): Promise<ContentListItem[]> {
@@ -828,6 +888,7 @@ export async function searchContent(
       typeof criteria.sortColumn === "string" ? criteria.sortColumn : undefined,
     sortOrder:
       typeof criteria.sortOrder === "string" ? criteria.sortOrder : undefined,
+    searchFields: normalizeSearchFields(criteria.searchFields),
   };
 
   const results = await searchExtended(searchCriteria);

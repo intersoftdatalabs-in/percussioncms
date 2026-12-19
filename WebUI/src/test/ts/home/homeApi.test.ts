@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   addToMyPages,
+  buildHomeSearchFields,
   BLOG_LIST_WIDGET_ID,
   BLOG_POST_WIDGET_ID,
   contentItemId,
@@ -150,6 +151,50 @@ describe("homeApi", () => {
         formatId: 9,
       },
     });
+  });
+
+  it("buildHomeSearchFields maps workflow/state/type and omits blanks (#8543)", () => {
+    expect(
+      buildHomeSearchFields({
+        workflow: " Default Workflow ",
+        state: "Draft",
+        contentType: "percPage",
+        folderPath: "/Sites/Demo",
+      }),
+    ).toEqual({
+      sys_workflow: "Default Workflow",
+      sys_statename: "Draft",
+      sys_contenttypename: "percPage",
+    });
+    expect(buildHomeSearchFields({ workflow: " ", state: "" })).toBeUndefined();
+    expect(buildHomeSearchFields({})).toBeUndefined();
+  });
+
+  it("searchContent forwards searchFields and folderPath to searchExtended (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse({
+        PagedItemPropertiesList: { childrenInPage: [] },
+      }),
+    );
+    await searchContent({
+      query: "hit",
+      maxResults: 50,
+      folderPath: "/Sites/Demo",
+      searchFields: {
+        sys_workflow: "Default Workflow",
+        sys_statename: "  ",
+        sys_contenttypename: "percPage",
+      },
+    });
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body),
+    );
+    expect(body.SearchCriteria.searchFields).toEqual({
+      sys_workflow: "Default Workflow",
+      sys_contenttypename: "percPage",
+    });
+    expect(body.SearchCriteria.folderPath).toBeDefined();
   });
 
   it("searchContent accepts legacy searchText alias", async () => {

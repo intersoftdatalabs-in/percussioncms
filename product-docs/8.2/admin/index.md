@@ -75,6 +75,35 @@ File, image, and HTML widgets save from that editor (binary PUT for
 file/image; `PUT /services/itemmanagement/item/fields/{id}` for HTML). HTTP 400
 on HTML is mapped onto the field; **View** stays read-only.
 
+## Home → Search, list row actions, and create-wizard Recent/All
+
+On **Home → Search**, the search form includes **Filters** in addition to the
+free-text query: **Workflow**, **State**, **Content Type**, and **Folder**.
+Blank filters are ignored. The filters are sent with the search request
+(workflow/state/content type as structured fields; Folder as the search
+folder scope), so results narrow on the server rather than filtering only
+the first page in the browser. Clear a filter and search again to return to
+broader results.
+
+Content lists on Home — **My Recent**, **My Bookmarks**, **Search** results,
+and **Library** non-folder items — offer **Preview**, **Copy**, and
+**Delete** on each row next to **Open** and the bookmark star:
+
+- **Preview** opens the assembled page preview (or the asset view) for that
+  item, like Explorer Preview. Starting **Delete** shows an inline
+  confirmation on the row; **Cancel** closes it without changing anything.
+- **Copy** creates a new copy of the item in the same folder and refreshes
+  the list, so the copy appears without reloading Home.
+- **Delete** (after confirming) recycles the item and refreshes the list,
+  so the deleted row disappears. Folder rows in Library do not show these
+  actions; open the folder to work with its contents.
+
+In the **Page** and **Asset** create wizards, the **Recent vs All** toggle
+narrows the Template/Asset Type and Folder choices to the ones linked to
+items you recently worked on (**Recent**), or shows every choice (**All**,
+the default). If no recent item links to a choice, the wizard falls back to
+showing all choices so create is never blocked by an empty recent list.
+
 ## Product Admin navigation (SPA)
 
 The top navigation exposes a **single Admin** item for administrators (not

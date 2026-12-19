@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   contentItemId,
   fetchRecentItems,
@@ -26,6 +26,7 @@ import { isSessionRedirectError } from "../../api/client";
 import { message, MSG } from "../../i18n/message";
 import { ContentListRow } from "../components/ContentListRow";
 import { useBookmarks } from "../hooks/useBookmarks";
+import { useHomeRowActions } from "../hooks/useHomeRowActions";
 import {
   emptyStateStyle,
   errorStyle,
@@ -35,41 +36,47 @@ import {
 
 export interface RecentSectionProps {
   onOpenItem?: (item: ContentListItem) => void;
+  onPreviewItem?: (item: ContentListItem) => Promise<void>;
+  onCopyItem?: (item: ContentListItem) => Promise<void>;
+  onDeleteItem?: (item: ContentListItem) => Promise<void>;
 }
 
 export function RecentSection({
   onOpenItem,
+  onPreviewItem,
+  onCopyItem,
+  onDeleteItem,
 }: RecentSectionProps): React.ReactElement {
   const [items, setItems] = useState<ContentListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const bookmarks = useBookmarks(true);
 
-  useEffect(() => {
-    let cancelled = false;
+  const load = useCallback(async () => {
     setLoading(true);
-    fetchRecentItems("item")
-      .then((list) => {
-        if (!cancelled) {
-          setItems(list);
-          setError(null);
-        }
-      })
-      .catch((err: unknown) => {
-        if (cancelled || isSessionRedirectError(err)) {
-          return;
-        }
+    try {
+      const list = await fetchRecentItems("item");
+      setItems(list);
+      setError(null);
+    } catch (err: unknown) {
+      if (!isSessionRedirectError(err)) {
         setError(formatApiError(err, message(MSG.ERROR_GENERIC)));
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      }
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const rowActions = useHomeRowActions({
+    onRefresh: load,
+    preview: onPreviewItem,
+    copy: onCopyItem,
+    remove: onDeleteItem,
+  });
 
   if (loading) {
     return (
@@ -104,6 +111,16 @@ export function RecentSection({
           {bookmarks.error}
         </p>
       )}
+      {rowActions.error && (
+        <p role="alert" style={errorStyle} data-testid="home-recent-row-action-error">
+          {rowActions.error}
+        </p>
+      )}
+      {rowActions.notice && (
+        <p role="status" data-testid="home-recent-row-action-notice">
+          {rowActions.notice}
+        </p>
+      )}
       <ul
         style={listStyle}
         aria-label={message(MSG.SECTION_RECENT)}
@@ -123,6 +140,16 @@ export function RecentSection({
               onBookmark={(row) => {
                 void bookmarks.toggleBookmark(row);
               }}
+              onPreview={(row) => {
+                void rowActions.previewItem(row);
+              }}
+              onCopy={(row) => {
+                void rowActions.copyItem(row);
+              }}
+              onDelete={(row) => {
+                void rowActions.deleteItemByRow(row);
+              }}
+              rowActionPending={rowActions.pendingFor(item)}
               testIdPrefix="home-recent"
             />
           );

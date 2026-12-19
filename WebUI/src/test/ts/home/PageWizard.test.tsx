@@ -190,6 +190,71 @@ describe("PageWizard templates", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("Recent scope narrows templates and folders; All restores them (#8543)", async () => {
+    stubFetch({
+      sites: {
+        SiteSummary: [{ name: "A" }, { name: "B" }],
+      },
+      templates: {
+        TemplateSummary: [
+          { id: "1-101-7", name: "Home" },
+          { id: "tmpl-article", name: "Article" },
+        ],
+      },
+      folders: [
+        { folder: true, name: "Blog", path: "/Sites/B/blog" },
+        { folder: true, name: "News", path: "/Sites/B/news" },
+      ],
+    });
+    const fetchRecent = vi.fn().mockResolvedValue([
+      {
+        id: "r1",
+        name: "Post",
+        path: "/Sites/B/blog/post.html",
+        templateId: "tmpl-article",
+      },
+    ]);
+    render(
+      <PageWizard
+        onBack={() => undefined}
+        fetchRecent={fetchRecent}
+      />,
+    );
+    await waitFor(() => screen.getByTestId("page-wizard"));
+    fireEvent.change(screen.getByTestId("page-wizard-site"), {
+      target: { value: "B" },
+    });
+    await waitFor(() => {
+      const sel = screen.getByTestId("page-wizard-template") as HTMLSelectElement;
+      expect(Array.from(sel.options).map((o) => o.value)).toContain("1-101-7");
+    });
+    expect(fetchRecent).toHaveBeenCalledWith("item", "B");
+
+    fireEvent.click(screen.getByTestId("page-wizard-scope-recent"));
+    await waitFor(() => {
+      const sel = screen.getByTestId("page-wizard-template") as HTMLSelectElement;
+      expect(Array.from(sel.options).map((o) => o.value)).toEqual([
+        "",
+        "tmpl-article",
+      ]);
+      const folder = screen.getByTestId("page-wizard-folder") as HTMLSelectElement;
+      expect(Array.from(folder.options).map((o) => o.value)).toEqual([
+        "/Sites/B",
+        "/Sites/B/blog",
+      ]);
+    });
+
+    fireEvent.click(screen.getByTestId("page-wizard-scope-all"));
+    await waitFor(() => {
+      const sel = screen.getByTestId("page-wizard-template") as HTMLSelectElement;
+      expect(Array.from(sel.options).map((o) => o.value)).toContain("1-101-7");
+      const folder = screen.getByTestId("page-wizard-folder") as HTMLSelectElement;
+      expect(Array.from(folder.options).map((o) => o.value)).toContain(
+        "/Sites/B/news",
+      );
+    });
+  });
+
   it("falls back to percPage allowedTemplates when the site catalog is an empty-bean", async () => {
     stubFetch({
       sites: {

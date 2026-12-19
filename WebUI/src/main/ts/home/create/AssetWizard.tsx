@@ -15,14 +15,18 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { isSessionRedirectError } from "../../api/client";
 import {
   fetchAssetTypes,
   fetchFolderChildren,
+  fetchRecentItems,
   formatApiError,
 } from "../../api/home/homeApi";
-import type { AssetTypeSummary } from "../../api/home/types";
+import type {
+  AssetTypeSummary,
+  ContentListItem,
+} from "../../api/home/types";
 import { createEditorItem } from "../../editor/itemCreateApi";
 import {
   closeReservedWindow,
@@ -37,6 +41,12 @@ import {
   formRowStyle,
 } from "../home.styles";
 import { joinFolderAndName, normalizeCmsPath } from "./filenameUtils";
+import {
+  filterAssetTypesByRecent,
+  filterFoldersByRecent,
+  type CreateScope,
+} from "./recentFilter";
+import { RecentScopeToggle } from "./RecentScopeToggle";
 
 export interface AssetWizardProps {
   onBack: () => void;
@@ -44,6 +54,8 @@ export interface AssetWizardProps {
   createItem?: typeof createEditorItem;
   /** Opens {@code about:blank} on the submit click so async create is not popup-blocked. */
   reservePopup?: () => Window | null;
+  /** Recent-items seam (#8543); defaults to {@code fetchRecentItems}. */
+  fetchRecent?: (type: string, site?: string) => Promise<ContentListItem[]>;
 }
 
 /**
@@ -67,9 +79,12 @@ export function AssetWizard({
   openCreated = openEditorHost,
   createItem = createEditorItem,
   reservePopup = reserveEditorWindow,
+  fetchRecent = fetchRecentItems,
 }: AssetWizardProps): React.ReactElement {
   const [types, setTypes] = useState<AssetTypeSummary[]>([]);
   const [typeId, setTypeId] = useState("");
+  const [scope, setScope] = useState<CreateScope>("all");
+  const [recentItems, setRecentItems] = useState<ContentListItem[]>([]);
   const [folderPath, setFolderPath] = useState("/Assets");
   const [folders, setFolders] = useState<string[]>(["/Assets"]);
   const [error, setError] = useState<string | null>(null);
@@ -83,8 +98,11 @@ export function AssetWizard({
     Promise.all([
       fetchAssetTypes(true),
       fetchFolderChildren("/Assets").catch(() => []),
+      // Recent-vs-All toggle backing (#8543); failure never blocks create.
+      fetchRecent("item").catch(() => [] as ContentListItem[]),
     ])
-      .then(([assetTypes, children]) => {
+      .then(([assetTypes, children, recent]) => {
+        setRecentItems(recent);
         setTypes(assetTypes);
         if (assetTypes.length === 1) {
           setTypeId(assetTypes[0].id);
@@ -115,6 +133,26 @@ export function AssetWizard({
       })
       .finally(() => setLoading(false));
   }, []);
+
+  const visibleTypes = useMemo(
+    () => filterAssetTypesByRecent(types, recentItems, scope),
+    [types, recentItems, scope],
+  );
+  const visibleFolders = useMemo(
+    () => filterFoldersByRecent(folders, recentItems, scope),
+    [folders, recentItems, scope],
+  );
+
+  useEffect(() => {
+    if (typeId && !visibleTypes.some((t) => t.id === typeId)) {
+      setTypeId(visibleTypes[0]?.id ?? "");
+    }
+  }, [visibleTypes, typeId]);
+  useEffect(() => {
+    if (folderPath && !visibleFolders.includes(folderPath)) {
+      setFolderPath(visibleFolders[0] ?? "/Assets");
+    }
+  }, [visibleFolders, folderPath]);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,6 +264,12 @@ export function AssetWizard({
         {message(MSG.CREATE_ASSET_HINT)}
       </p>
 
+      <RecentScopeToggle
+        value={scope}
+        onChange={setScope}
+        testIdPrefix="asset-wizard"
+      />
+
       <div style={formRowStyle}>
         <label htmlFor="aw-type">{message(MSG.CREATE_ASSET_TYPE)}</label>
         <select
@@ -236,7 +280,7 @@ export function AssetWizard({
           required
         >
           <option value="">{message(MSG.CREATE_SELECT)}</option>
-          {types.map((t) => (
+          {visibleTypes.map((t) => (
             <option key={t.id} value={t.id}>
               {t.label ?? t.name}
             </option>
@@ -253,7 +297,7 @@ export function AssetWizard({
           onChange={(e) => setFolderPath(e.target.value)}
           required
         >
-          {folders.map((f) => (
+          {visibleFolders.map((f) => (
             <option key={f} value={f}>
               {f}
             </option>
