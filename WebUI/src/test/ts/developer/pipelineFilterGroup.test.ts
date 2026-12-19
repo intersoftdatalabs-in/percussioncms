@@ -235,6 +235,9 @@ describe("pipelineFilterGroup", () => {
       "COALESCE(name)",
       "ROUND(amount)",
       "ROUND(amount, 'x')",
+      "ROUND(amount, 1.5)",
+      "ROUND(amount, 11)",
+      "ROUND(amount, -11)",
       "SUBSTRING(code, 1, 3)",
       "LOWER(1+1)",
       "",
@@ -270,6 +273,12 @@ describe("pipelineFilterGroup", () => {
       args: ["2"],
     });
     expect(parseSqlFunctionExpression("ROUND(amount)")).toBeNull();
+    expect(parseSqlFunctionExpression("ROUND(amount, 11)")).toBeNull();
+    expect(parseSqlFunctionExpression("ROUND(amount, -10)")).toEqual({
+      name: "ROUND",
+      column: "amount",
+      args: ["-10"],
+    });
     expect(parseSqlFunctionExpression("LENGTH(name)")).toBeNull();
     expect(parseSqlFunctionExpression("LOWER(name) OR 1=1")).toBeNull();
     expect(SQL_FUNCTION_CATALOG.map((f) => f.name)).toContain("COALESCE");

@@ -150,9 +150,17 @@ function splitSqlFunctionTokens(inner: string): string[] | null {
   return out;
 }
 
+/** Bounded ROUND precision mirror of PSPipelineFunctionCatalog.MAX_ROUND_SCALE (#8551). */
+export const SQL_MAX_ROUND_SCALE = 10;
+
 function isSqlFunctionLiteral(entry: SqlFunctionCatalogEntry, token: string): boolean {
   if (!token) return false;
   if (token === "NULL" || token.toUpperCase() === "NULL") return true;
+  if (entry.name === "ROUND") {
+    if (!/^-?[0-9]+$/.test(token)) return false;
+    const scale = Number(token);
+    return scale >= -SQL_MAX_ROUND_SCALE && scale <= SQL_MAX_ROUND_SCALE;
+  }
   if (/^-?[0-9]+(?:\.[0-9]+)?$/.test(token)) return true;
   if (token.startsWith("'")) {
     if (entry.numericArgs || token.length < 2 || !token.endsWith("'")) return false;

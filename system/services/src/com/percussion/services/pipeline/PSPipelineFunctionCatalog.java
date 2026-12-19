@@ -63,6 +63,9 @@ public final class PSPipelineFunctionCatalog {
   /** Maximum authored filter-left expression length. */
   public static final int MAX_EXPRESSION_CHARS = 200;
 
+  /** Bounded ROUND decimal precision range accepted at parse time (prevents heap/CPU abuse). */
+  public static final int MAX_ROUND_SCALE = 10;
+
   private static final Pattern CALL_NAME = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
   private static final Pattern COLUMN =
       Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)?$");
@@ -224,7 +227,26 @@ public final class PSPipelineFunctionCatalog {
               + arityText(function)
               + " literal argument(s), got " + args.size());
     }
+    if ("ROUND".equals(function.name())) {
+      validateRoundScale(args.get(0));
+    }
     return new SqlFunctionCall(function, column, args);
+  }
+
+  private static void validateRoundScale(SqlLiteral scale) {
+    if (scale.isNull()) {
+      return;
+    }
+    try {
+      int value = new BigDecimal(scale.text()).intValueExact();
+      if (value < -MAX_ROUND_SCALE || value > MAX_ROUND_SCALE) {
+        throw new IllegalArgumentException(
+            "ROUND scale must be between -" + MAX_ROUND_SCALE + " and " + MAX_ROUND_SCALE
+                + ", got " + value);
+      }
+    } catch (ArithmeticException | NumberFormatException e) {
+      throw new IllegalArgumentException("ROUND scale must be an integer literal: " + scale.text(), e);
+    }
   }
 
   private static String arityText(SqlFunction function) {
@@ -365,6 +387,9 @@ public final class PSPipelineFunctionCatalog {
       return null;
     }
     int scale = intArg(call.args().get(0), "ROUND");
+    if (scale < -MAX_ROUND_SCALE || scale > MAX_ROUND_SCALE) {
+      throw new IllegalArgumentException("ROUND scale out of range: " + scale);
+    }
     // Negative scales are valid (round to tens/hundreds); BigDecimal.setScale supports them.
     return toDecimal(value, "ROUND").setScale(scale, RoundingMode.HALF_UP);
   }
