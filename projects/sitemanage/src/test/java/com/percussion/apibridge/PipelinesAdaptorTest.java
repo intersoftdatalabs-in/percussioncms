@@ -3380,6 +3380,54 @@ class PipelinesAdaptorTest {
     assertEquals("http-query", out.getResult().getOperation());
   }
 
+  @Test
+  void testInvoke_notifierAppRequiresExplicitConfirm() throws Exception {
+    IPSPipelineRuntimeService runtime = mock(IPSPipelineRuntimeService.class);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = nativeDoc("notifyApp", "items", "QUERY");
+    PipelineNotifierIr notifier = new PipelineNotifierIr();
+    notifier.setServer("smtp.example.test");
+    notifier.setFrom("pipe@example.test");
+    PipelineRecipientIr recipient = new PipelineRecipientIr();
+    recipient.setName("ops@example.test");
+    notifier.setRecipients(List.of(recipient));
+    doc.getApp().setNotifier(notifier);
+    when(ir.load("notifyApp")).thenReturn(Optional.of(doc));
+    PipelineExecuteResult expected = new PipelineExecuteResult();
+    expected.setOperation("query");
+    when(runtime.execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class)))
+        .thenReturn(expected);
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(tok -> new PSApplicationSummary[0], () -> runtime, () -> ir, null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.testInvoke(
+                    URI.create("http://localhost/services/"),
+                    "notifyApp",
+                    "items",
+                    new PipelineTestInvokeRequest()));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("notifier"), ex.getMessage());
+    verify(runtime, never())
+        .execute(
+            any(PipelineIrDocument.class),
+            any(PipelineResourceIr.class),
+            any(PipelineExecuteRequest.class));
+
+    PipelineTestInvokeRequest confirmed = new PipelineTestInvokeRequest();
+    confirmed.setConfirm(Boolean.TRUE);
+    PipelineTestInvokeResult out =
+        adaptor.testInvoke(
+            URI.create("http://localhost/services/"), "notifyApp", "items", confirmed);
+    assertEquals("query", out.getResult().getOperation());
+  }
+
   private static PipelineIrDocument nativeDoc(String app, String resource, String kind) {
     PipelineIrDocument doc = new PipelineIrDocument();
     doc.setSource(PipelineIrDocument.SOURCE_NATIVE);

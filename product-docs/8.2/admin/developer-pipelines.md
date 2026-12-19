@@ -346,10 +346,11 @@ stays on `GET …/openapi`.
   `hook-ok`) from the fixture — not a fake success. **Test invoke
   (read-only)** posts the same sample payload to
   `POST …/resources/{resource}/testInvoke` instead: update-kind resources,
-  resources with webhook hooks, and resources with lifecycle hooks need
+  resources with webhook hooks, resources with lifecycle hooks, and applications
+  with a configured notifier need
   the **Allow mutations (explicit confirm)** box checked, otherwise the server
   answers **400** and nothing executes (no mutations, no webhook deliveries, no
-  hooks). The response viewer shows the execute
+  hooks, no notification mail). The response viewer shows the execute
   result (including ordered `hookTrace` entries and `hook.<name>` post-hook meta)
   plus a **Trace** link to `GET …/lastTrace` (populated when request tracing is
   enabled).

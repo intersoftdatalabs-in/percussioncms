@@ -1228,6 +1228,12 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
               + " without it test invoke is read-only and hooks never run",
           400);
     }
+    if (!Boolean.TRUE.equals(req.getConfirm()) && hasConfiguredNotifier(doc)) {
+      throw new WebApplicationException(
+          "Test invoke on an application with a configured notifier requires explicit confirm=true;"
+              + " without it test invoke is read-only and no notification is sent",
+          400);
+    }
     PipelineExecuteRequest exec = new PipelineExecuteRequest();
     exec.setParams(req.getParams());
     exec.setRows(req.getRows());
@@ -1500,6 +1506,21 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     return resource != null
         && resource.getWebhookHooks() != null
         && resource.getWebhookHooks().isPresent();
+  }
+
+  /**
+   * True when the application would actually dispatch mail on execute — a notifier with a mail
+   * server and at least one send-enabled valid recipient, exactly the runtime dispatcher's send
+   * condition (#8550). Unconfirmed test-invokes must never send real notifications.
+   */
+  private static boolean hasConfiguredNotifier(PipelineIrDocument doc) {
+    if (doc == null || doc.getApp() == null || doc.getApp().getNotifier() == null) {
+      return false;
+    }
+    PipelineNotifierIr notifier = doc.getApp().getNotifier();
+    return notifier.getServer() != null
+        && !notifier.getServer().isBlank()
+        && !PSPipelineNotifierDispatcher.enabledRecipients(notifier).isEmpty();
   }
 
   /** True when the resource has ordered pre/post lifecycle hooks (Java exits) configured. */
