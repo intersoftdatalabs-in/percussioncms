@@ -378,8 +378,8 @@ public class PSAssemblyServlet extends HttpServlet
       // retired with the Dojo runtime; no action bar is injected.
       if(addPageDecoration)
       {
-         builder.append("\n<div class=\"PsAaPage\" psAaLabel=\"" + summary.getName()
-            + "\" id='" + id + "'>\n");
+         builder.append("\n<div class='PsAaPage' psAaLabel='" + summary.getName()
+            + "' id='" + id + "'>\n");
          // #8541: the legacy AA page-icon activate link was retired with
          // the Dojo runtime (its ps.aa.controller handler no longer exists).
       }
