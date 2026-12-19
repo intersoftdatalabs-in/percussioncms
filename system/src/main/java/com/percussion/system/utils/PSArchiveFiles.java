@@ -504,19 +504,28 @@ public class PSArchiveFiles {
     if (extra == null || extra.length == 0) {
       return null;
     }
-    if (extra.length >= 4) {
-      ByteBuffer buffer = ByteBuffer.wrap(extra).order(ByteOrder.LITTLE_ENDIAN);
-      int headerId = Short.toUnsignedInt(buffer.getShort());
-      int size = Short.toUnsignedInt(buffer.getShort());
-      if (headerId == ARCHIVE_TYPE_EXTRA_HEADER_ID) {
-        if (size != extra.length - 4) {
+    int offset = 0;
+    while (offset + 4 <= extra.length) {
+      int headerId = (extra[offset] & 0xFF) | ((extra[offset + 1] & 0xFF) << 8);
+      int size = (extra[offset + 2] & 0xFF) | ((extra[offset + 3] & 0xFF) << 8);
+      int dataStart = offset + 4;
+      long dataEnd = (long) dataStart + size;
+      if (dataEnd > extra.length) {
+        if (headerId == ARCHIVE_TYPE_EXTRA_HEADER_ID) {
           return null;
         }
-        byte[] data = new byte[size];
-        buffer.get(data);
-        return new String(data, StandardCharsets.UTF_8);
+        return new String(extra, StandardCharsets.UTF_8);
       }
+      if (headerId == ARCHIVE_TYPE_EXTRA_HEADER_ID) {
+        return new String(extra, dataStart, size, StandardCharsets.UTF_8);
+      }
+      offset = (int) dataEnd;
     }
+    if (offset == extra.length) {
+      // Valid structured extra records, none of them the archive type.
+      return null;
+    }
+    // Legacy raw extra bytes (pre-#8549) for backward compatibility where readable.
     return new String(extra, StandardCharsets.UTF_8);
   }
 

@@ -73,6 +73,19 @@ class PSArchiveFilesArchiveTypeExtraTest {
   }
 
   @Test
+  void decodeArchiveTypeExtra_findsRecordAmongOtherZipExtraFields() {
+    byte[] ourRecord = PSArchiveFiles.encodeArchiveTypeExtra("sample");
+    // Extended timestamp record (header id 0x5455, size 5) before our record
+    byte[] timestamp = new byte[] {0x55, 0x54, 5, 0, 1, 2, 3, 4, 5};
+    byte[] combined = new byte[timestamp.length + ourRecord.length];
+    System.arraycopy(timestamp, 0, combined, 0, timestamp.length);
+    System.arraycopy(ourRecord, 0, combined, timestamp.length, ourRecord.length);
+
+    assertEquals("sample", PSArchiveFiles.decodeArchiveTypeExtra(combined));
+    assertNull(PSArchiveFiles.decodeArchiveTypeExtra(timestamp));
+  }
+
+  @Test
   void encodeArchiveTypeExtra_rejectsOversizedPayload() {
     char[] huge = new char[0x10001];
     java.util.Arrays.fill(huge, 'a');
