@@ -443,6 +443,90 @@ The editor uses the existing internal CM1 template REST contract:
 `GET /services/pagemanagement/widget` (widget catalog). The template edit
 endpoint is Admin/Designer gated like the rest of Design.
 
+## CM1 page template lifecycle (create/clone, delete, sites, HTML metadata, XML import)
+
+The **Page templates** tab also manages the full template lifecycle. All
+actions run against the existing CM1 template services (plus the site-filed
+save used by XML import).
+
+### Create or clone a page template
+
+1. Choose **Create / clone page template**.
+2. Enter a **New template name** (no spaces, unique on the CMS).
+3. Choose the **Source template** to clone — a system/base template works —
+   and the **Site** the clone is filed under, then choose **Create template**.
+
+The clone is a new, separate template (region tree, widgets, theme, and
+metadata copied from the source) filed under the chosen site, so it appears
+in the list and can be edited on its own. Each row's **Clone** action opens
+the same dialog prefilled with that row as the source and a `.copy` name
+suggestion.
+
+Create uses `GET /services/pagemanagement/template/create/{name}/{srcId}`
+for the clone, followed by the site assignment below so the clone is filed
+in the site's template folder.
+
+### Delete a page template
+
+Choose **Delete** on a row and confirm. Deletion is permanent; pages that
+use the template must be moved to another template first. If the server
+refuses (for example the template is in use), the dialog stays open with the
+server message.
+
+Delete uses `DELETE /services/pagemanagement/template/{id}`.
+
+### Assign a page template to sites
+
+Choose **Sites** on a row, check the sites that may use the template, then
+choose **Save assignment**. Saving replaces the current assignment (checked
+sites are the full new set; unchecking a site removes the template from it).
+
+Assignment uses `GET /sitemanage/sitetemplates/sites/{templateId}` (current
+sites) and `POST /sitemanage/sitetemplates/` with one `assignTemplates` row.
+
+### Edit HTML metadata
+
+Choose **HTML metadata** on a row to edit the template's head/body code
+slots and doc type, independently of the layout editor:
+
+| Field | Meaning |
+|-------|---------|
+| **Additional code in head** | Markup inserted into the page `<head>` (for example meta tags or styles). |
+| **Code after body start** | Markup inserted immediately after the opening `<body>` tag. |
+| **Code before body close** | Markup inserted immediately before the closing `</body>` tag. |
+| **Protected region** / **Protected region text** | The template's protected-region markers used by the classic editor. |
+| **DocType** | `xhtml`, `html5`, or a **Custom DocType** value stored verbatim. |
+
+Choose **Save metadata**; reopening the panel shows the saved values.
+Metadata uses `GET /services/pagemanagement/template/loadTemplateMetadata/{id}`
+and `POST /services/pagemanagement/template/saveTemplateMetadata`.
+
+### Import a page template XML file
+
+1. Choose **Import XML**.
+2. Choose the **Site** the template is created for.
+3. Choose a CM1 page template **XML file** (a template export), then choose
+   **Import template**.
+
+The file is checked client-side before upload; a file that is not a CM1
+template document is rejected with an operator message. On success the
+imported template appears in the list for that site.
+
+Import reuses the compiled template contracts: the file is stripped to
+export shape (template/widget ids removed) and saved as a new template
+directly in the chosen site's template folder via
+`POST /services/pagemanagement/template/site/{siteId}`. (The legacy
+multipart import servlet path `/services/pagemanagement/template/import/*`
+is stubbed in this build.)
+
+### Open in Page Templates (from the Templates tab)
+
+Site (pagemanagement) templates that only exist in the page-template catalog
+— for example templates provisioned for a site — appear in the **Templates**
+tab library as display-only rows. Use **Open in Page Templates** on such a
+row to jump straight to the **Page templates** tab with that template open in
+the layout editor.
+
 ## Related
 
 - [XSL and legacyAssembler support](id:admin-xsl-legacy-assembler) — 8.2 XSL support statement and migration cookbook

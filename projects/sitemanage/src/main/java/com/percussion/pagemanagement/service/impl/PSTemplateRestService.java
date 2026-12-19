@@ -217,6 +217,26 @@ public class PSTemplateRestService {
     }
   }
 
+  /**
+   * Save (or create-on-save, blank id) a template filed under a site folder (issue #8540). The
+   * Design SPA XML import strips ids to export shape and posts here so the imported template is
+   * created directly in the site's Templates folder and is discoverable via the summary list.
+   */
+  @POST
+  @Path("/site/{siteId}")
+  @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  @Consumes({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
+  public PSTemplate saveForSite(PSTemplate object, @PathParam("siteId") String siteId) {
+    try {
+      // JSON/XML DTO via Jackson/JAXB — not HTML body (see suppressions.md #1917/#1918)
+      return templateService.save(object, siteId); // codeql[java/xss]
+    } catch (PSDataServiceException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new WebApplicationException(e.getMessage());
+    }
+  }
+
   @POST
   @Path("/page/{id}")
   @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})

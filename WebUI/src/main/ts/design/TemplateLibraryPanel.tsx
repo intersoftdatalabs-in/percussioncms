@@ -92,10 +92,17 @@ export function TemplateLibraryPanel({
   initialSelected = null,
   initialBlogBaseOpen = false,
   eligibilityCatalogLoader,
+  onOpenPageTemplates,
 }: {
   initialSelected?: string | null;
   initialBlogBaseOpen?: boolean;
   eligibilityCatalogLoader?: () => Promise<Record<string, BlogEligibility>>;
+  /**
+   * Jump target for synthesized pagemanagement rows (issue #8540): opens
+   * the Design shell's Page Templates tab focused on the named template.
+   * When absent, synthesized rows stay display-only.
+   */
+  onOpenPageTemplates?: (templateName: string) => void;
 } = {}): React.ReactElement {
   const [items, setItems] = useState<TemplateSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -484,7 +491,24 @@ export function TemplateLibraryPanel({
                   </span>
                 );
               })(),
-              openKey ? (
+              synthesizedNames.has(t.templateName ?? "") &&
+              onOpenPageTemplates ? (
+                <button
+                  key="open-page-templates"
+                  type="button"
+                  data-testid={`design-tpl-open-page-templates-${index}`}
+                  aria-label={DESIGN_MSG.PT_OPEN_PAGE_TEMPLATES_ARIA.replace(
+                    "{0}",
+                    label,
+                  )}
+                  style={openButtonStyle}
+                  onClick={() =>
+                    onOpenPageTemplates(t.templateName ?? label)
+                  }
+                >
+                  {DESIGN_MSG.PT_OPEN_PAGE_TEMPLATES}
+                </button>
+              ) : openKey ? (
                 <button
                   key="delete"
                   type="button"

@@ -303,6 +303,86 @@ const KEYS = {
   LAYOUT_WIDGET_CURRENT: "perc.ui.design.modern@Current (custom)",
   LAYOUT_WIDGET_CATALOG_EMPTY:
     "perc.ui.design.modern@Widget catalog unavailable — existing widgets can still be edited.",
+  PT_CREATE: "perc.ui.design.modern@Create / clone page template",
+  PT_CREATE_ARIA: "perc.ui.design.modern@Create a new CM1 page template from a source template",
+  PT_CLONE: "perc.ui.design.modern@Clone",
+  PT_CLONE_ARIA: "perc.ui.design.modern@Clone page template {0}",
+  PT_CREATE_TITLE: "perc.ui.design.modern@Create / clone page template",
+  PT_CREATE_HINT:
+    "perc.ui.design.modern@Clones the source page template under the new name you enter. The clone is a new, separate template you can edit on its own.",
+  PT_CREATE_NAME: "perc.ui.design.modern@New template name",
+  PT_CREATE_SOURCE: "perc.ui.design.modern@Source template",
+  PT_CREATE_SUBMIT: "perc.ui.design.modern@Create template",
+  PT_CREATE_CANCEL: "perc.ui.design.modern@Cancel",
+  PT_CREATE_ERROR: "perc.ui.design.modern@Could not create page template.",
+  PT_CREATE_NAME_REQUIRED:
+    "perc.ui.design.modern@New template name is required and cannot contain spaces.",
+  PT_CREATE_SOURCE_REQUIRED: "perc.ui.design.modern@Choose a source template.",
+  PT_CREATE_SITE: "perc.ui.design.modern@Site",
+  PT_CREATE_SITE_REQUIRED: "perc.ui.design.modern@Choose a site.",
+  PT_DELETE: "perc.ui.design.modern@Delete",
+  PT_DELETE_ARIA: "perc.ui.design.modern@Delete page template {0}",
+  PT_DELETE_TITLE: "perc.ui.design.modern@Delete page template",
+  PT_DELETE_HINT:
+    "perc.ui.design.modern@Permanently removes this CM1 page template. Pages that use it must be moved to another template first.",
+  PT_DELETE_CONFIRM: "perc.ui.design.modern@Delete {0}? This cannot be undone.",
+  PT_DELETE_SUBMIT: "perc.ui.design.modern@Delete",
+  PT_DELETE_CANCEL: "perc.ui.design.modern@Cancel",
+  PT_DELETE_ERROR: "perc.ui.design.modern@Could not delete page template.",
+  PT_SITES: "perc.ui.design.modern@Sites",
+  PT_SITES_ARIA: "perc.ui.design.modern@Assign page template {0} to sites",
+  PT_SITES_TITLE: "perc.ui.design.modern@Assign template to sites",
+  PT_SITES_HINT:
+    "perc.ui.design.modern@Checked sites can use this template. Saving replaces the current assignment.",
+  PT_SITES_SAVE: "perc.ui.design.modern@Save assignment",
+  PT_SITES_CANCEL: "perc.ui.design.modern@Cancel",
+  PT_SITES_LOADING: "perc.ui.design.modern@Loading site assignment…",
+  PT_SITES_EMPTY: "perc.ui.design.modern@No sites available for assignment.",
+  PT_SITES_ERROR: "perc.ui.design.modern@Could not save site assignment.",
+  PT_SITES_LOAD_ERROR: "perc.ui.design.modern@Could not load site assignment.",
+  PT_SITES_SAVED: "perc.ui.design.modern@Site assignment saved for {0}.",
+  PT_METADATA: "perc.ui.design.modern@HTML metadata",
+  PT_METADATA_ARIA: "perc.ui.design.modern@Edit HTML metadata for page template {0}",
+  PT_METADATA_TITLE: "perc.ui.design.modern@Template HTML metadata",
+  PT_METADATA_LOADING: "perc.ui.design.modern@Loading template HTML metadata…",
+  PT_METADATA_LOAD_ERROR:
+    "perc.ui.design.modern@Could not load template HTML metadata.",
+  PT_METADATA_SAVE: "perc.ui.design.modern@Save metadata",
+  PT_METADATA_SAVED: "perc.ui.design.modern@Template HTML metadata saved.",
+  PT_METADATA_SAVE_ERROR:
+    "perc.ui.design.modern@Could not save template HTML metadata.",
+  PT_METADATA_BACK: "perc.ui.design.modern@Page templates",
+  PT_METADATA_BACK_ARIA:
+    "perc.ui.design.modern@Back to page templates from HTML metadata",
+  PT_METADATA_HEAD: "perc.ui.design.modern@Additional code in head",
+  PT_METADATA_HEAD_HINT:
+    "perc.ui.design.modern@Markup inserted into the page head (for example meta tags or styles).",
+  PT_METADATA_AFTER_BODY_START:
+    "perc.ui.design.modern@Code after body start",
+  PT_METADATA_BEFORE_BODY_CLOSE:
+    "perc.ui.design.modern@Code before body close",
+  PT_METADATA_PROTECTED_REGION: "perc.ui.design.modern@Protected region",
+  PT_METADATA_PROTECTED_REGION_TEXT:
+    "perc.ui.design.modern@Protected region text",
+  PT_METADATA_DOCTYPE: "perc.ui.design.modern@DocType",
+  PT_METADATA_DOCTYPE_CUSTOM: "perc.ui.design.modern@Custom DocType",
+  PT_IMPORT: "perc.ui.design.modern@Import XML",
+  PT_IMPORT_ARIA:
+    "perc.ui.design.modern@Import a CM1 page template XML file for a site",
+  PT_IMPORT_TITLE: "perc.ui.design.modern@Import page template XML",
+  PT_IMPORT_HINT:
+    "perc.ui.design.modern@Uploads a CM1 page template XML export and creates the template for the chosen site.",
+  PT_IMPORT_SITE: "perc.ui.design.modern@Site",
+  PT_IMPORT_FILE: "perc.ui.design.modern@Template XML file",
+  PT_IMPORT_SUBMIT: "perc.ui.design.modern@Import template",
+  PT_IMPORT_CANCEL: "perc.ui.design.modern@Cancel",
+  PT_IMPORT_ERROR: "perc.ui.design.modern@Could not import page template.",
+  PT_IMPORT_FILE_REQUIRED: "perc.ui.design.modern@Choose a template XML file.",
+  PT_IMPORT_SITE_REQUIRED: "perc.ui.design.modern@Choose a site.",
+  PT_IMPORT_SUCCESS: "perc.ui.design.modern@Imported page template: {0}",
+  PT_OPEN_PAGE_TEMPLATES: "perc.ui.design.modern@Open in Page Templates",
+  PT_OPEN_PAGE_TEMPLATES_ARIA:
+    "perc.ui.design.modern@Open {0} in Page Templates",
 } as const;
 
 export type DesignMsgKey = keyof typeof KEYS;

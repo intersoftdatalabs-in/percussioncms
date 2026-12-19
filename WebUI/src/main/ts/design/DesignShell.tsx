@@ -85,6 +85,20 @@ export const DesignShell: React.FC<DesignShellProps> = ({
   const [active, setActive] = useState<DesignSection>(() =>
     normalizeDesignSection(initialSection),
   );
+  // TemplateLibraryPanel synthesized-row jump (issue #8540): switching to
+  // the Page Templates tab focused on one pagemanagement template. The
+  // jump tick remounts the panel so repeat jumps to the same name still
+  // re-focus the editor after the operator backs out.
+  const [pageTemplateFocus, setPageTemplateFocus] = useState<string | null>(
+    null,
+  );
+  const [pageTemplateJumpTick, setPageTemplateJumpTick] = useState(0);
+
+  const handleOpenPageTemplates = (templateName: string): void => {
+    setPageTemplateFocus(templateName);
+    setPageTemplateJumpTick((n) => n + 1);
+    setActive("page-templates");
+  };
 
   return (
     <div
@@ -150,9 +164,15 @@ export const DesignShell: React.FC<DesignShellProps> = ({
             initialSelected={initialTemplateId}
             initialBlogBaseOpen={initialBlogBaseOpen}
             eligibilityCatalogLoader={loadBlogEligibilityByName}
+            onOpenPageTemplates={handleOpenPageTemplates}
           />
         ) : null}
-        {active === "page-templates" ? <PageTemplateLayoutPanel /> : null}
+        {active === "page-templates" ? (
+          <PageTemplateLayoutPanel
+            key={pageTemplateJumpTick}
+            initialSelectedName={pageTemplateFocus}
+          />
+        ) : null}
       </div>
     </div>
   );

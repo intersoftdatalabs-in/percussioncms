@@ -42,6 +42,17 @@ class PSTemplateCopyHelpersTest {
   }
 
   @Test
+  void firstFolderPathReturnsNullWhenNoFolderPaths() {
+    // Site-less create/clone save (issue #8540): a fresh PSContentItem has
+    // null folder paths until a site assigns one; get(0) NPE'd the save.
+    assertNull(PSTemplateDao.firstFolderPath(null));
+    assertNull(PSTemplateDao.firstFolderPath(Collections.emptyList()));
+    assertEquals(
+        "/Sites/Demo/$System$/Templates",
+        PSTemplateDao.firstFolderPath(List.of("/Sites/Demo/$System$/Templates")));
+  }
+
+  @Test
   void firstCatalogSummaryReturnsNullWhenEmpty() {
     assertNull(PSTemplateDao.firstCatalogSummary(null));
     assertNull(PSTemplateDao.firstCatalogSummary(Collections.emptyList()));

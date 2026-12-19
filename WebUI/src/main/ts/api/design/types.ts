@@ -105,6 +105,45 @@ export interface PageTemplateLayout {
   sourceXml: string;
 }
 
+/**
+ * One doc-type choice carried by {@link PageTemplateHtmlMetadata}
+ * ({@code HtmlMetadata.docType.options[]}): {@code option} is the stable
+ * kind ({@code xhtml} / {@code html5} / {@code custom}) and {@code value}
+ * is the doc-type text stored for that kind.
+ */
+export interface PageTemplateDocTypeOption {
+  option: string;
+  value: string;
+}
+
+/**
+ * Editable HTML metadata for one CM1 page template (issue #8540):
+ * {@code GET /pagemanagement/template/loadTemplateMetadata/{id}} /
+ * {@code POST /pagemanagement/template/saveTemplateMetadata}, the same
+ * {@code PSHtmlMetadata} contract the retired classic metadata dialog
+ * used. {@code docType.selected} is the stored doc-type value for the
+ * chosen kind.
+ */
+export interface PageTemplateHtmlMetadata {
+  id: string;
+  additionalHeadContent: string;
+  afterBodyStartContent: string;
+  beforeBodyCloseContent: string;
+  protectedRegion: string;
+  protectedRegionText: string;
+  description: string;
+  docType: {
+    selected: string;
+    options: PageTemplateDocTypeOption[];
+  };
+}
+
+/** Site row for template assignment pickers (id is the sitemanage site id). */
+export interface PageTemplateSiteOption {
+  id: string;
+  name: string;
+}
+
 /** Theme summary option ({@code GET /pagemanagement/theme/summary/all}). */
 export interface LayoutThemeOption {
   name: string;
