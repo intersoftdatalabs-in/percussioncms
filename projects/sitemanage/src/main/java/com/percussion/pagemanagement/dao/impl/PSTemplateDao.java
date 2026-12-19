@@ -67,7 +67,8 @@ import com.percussion.utils.service.impl.PSSiteConfigUtils;
 import com.percussion.webservices.assembly.IPSAssemblyDesignWs;
 import com.percussion.webservices.content.IPSContentWs;
 import jakarta.annotation.PostConstruct;
-import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -941,15 +942,17 @@ public class PSTemplateDao implements IPSTemplateDao, ApplicationContextAware {
 
       String sumName = summary.getName();
       if (StringUtils.isNotBlank(siteName)) {
-        imgPath = getImgPath(TPL_IMAGES_DIR + '/' + siteName + '/' + sumName);
+        imgPath = getImgPath(joinTemplateImageLogicalPath(TPL_IMAGES_DIR, siteName, sumName));
 
         if (imgPath == null) {
           imgPath =
-              getImgPath(TPL_IMAGES_DIR + '/' + siteName + '/' + summary.getId() + "-template");
+              getImgPath(
+                  joinTemplateImageLogicalPath(
+                      TPL_IMAGES_DIR, siteName, summary.getId() + "-template"));
         }
 
         if (imgPath == null) {
-          imgPath = getImgPath(TPL_IMAGES_DIR + '/' + ANY_SITE + '/' + sumName);
+          imgPath = getImgPath(joinTemplateImageLogicalPath(TPL_IMAGES_DIR, ANY_SITE, sumName));
           PSNotificationEvent notifyEvent =
               new PSNotificationEvent(EventType.TEMPLATE_CHANGED, summary.getId());
           IPSNotificationService srv = PSNotificationServiceLocator.getNotificationService();
@@ -972,6 +975,46 @@ public class PSTemplateDao implements IPSTemplateDao, ApplicationContextAware {
   }
 
   /**
+   * Joins segments of a servlet-root-relative template-image <em>logical</em> path (issue #8555).
+   * The joined path is returned to clients as {@code /Rhythmyx/...} URL text (see {@link
+   * #getImgPath}), so segments are always separated by {@code /} on every OS. This is deliberately
+   * not an OS filesystem join; {@link #resolveTemplateImageFile} converts the logical path for
+   * disk probes. Null and empty segments are skipped.
+   */
+  static String joinTemplateImageLogicalPath(String... segments) {
+    StringBuilder sb = new StringBuilder();
+    for (String segment : segments) {
+      if (segment == null || segment.isEmpty()) {
+        continue;
+      }
+      if (sb.length() > 0) {
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8555,
+        // same as #6325/#5898/#5910/#5927/#8445) — '/' joins the servlet-root-relative
+        // template-image logical path returned to clients, not an OS filesystem path.
+        sb.append('/');
+      }
+      sb.append(segment);
+    }
+    return sb.toString();
+  }
+
+  /**
+   * Resolves a servlet-root-relative template-image logical path under the CMS root directory for
+   * a filesystem existence probe. The logical path uses {@code /} on every OS; each segment is
+   * resolved with NIO {@link Path} so the probe is portable (Windows accepts both separators,
+   * Unix only {@code /}).
+   */
+  static Path resolveTemplateImageFile(Path rootDirectory, String logicalPath) {
+    Path resolved = rootDirectory;
+    for (String segment : logicalPath.split("/")) {
+      if (!segment.isEmpty()) {
+        resolved = resolved.resolve(segment);
+      }
+    }
+    return resolved;
+  }
+
+  /**
    * Generates the absolute path for the template icon image based on image extension sorted
    * alphabetically.
    *
@@ -980,9 +1023,9 @@ public class PSTemplateDao implements IPSTemplateDao, ApplicationContextAware {
    */
   private String getImgPath(String path) {
     for (String ext : m_imgFileExts) {
-      String imgPath = (PSSiteConfigUtils.getRootDirectory() + "/" + path + ext).replace("\\", "/");
-      File imgFile = new File(imgPath);
-      if (imgFile.exists()) {
+      Path imgFile =
+          resolveTemplateImageFile(Path.of(PSSiteConfigUtils.getRootDirectory()), path + ext);
+      if (Files.exists(imgFile)) {
         return SERVLET_ROOT + path + ext;
       }
     }
