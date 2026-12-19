@@ -170,6 +170,8 @@ export function DisplayFormatsPanel(): React.ReactElement {
         onSaved={() => void reload()}
         onDeleted={handleDeleted}
         onColumnsSaved={() => void reload()}
+        onRenamed={handleRenamed}
+        onCopied={handleCopied}
       />
     );
   }

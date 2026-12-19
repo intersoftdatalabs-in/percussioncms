@@ -411,4 +411,75 @@ describe("DisplayFormatsPanel", () => {
       document.querySelectorAll('[data-testid="developer-df-open"][data-df-name="QaRenamed"]'),
     ).toHaveLength(1);
   });
+
+  it("wires copy and rename after create so the panel reselects (#8548)", async () => {
+    const copyMock = displayFormatsApi.copyDisplayFormat as ReturnType<typeof vi.fn>;
+    const renameMock = displayFormatsApi.renameDisplayFormat as ReturnType<typeof vi.fn>;
+    const createdDetail = {
+      name: "QaCreated",
+      label: "Qa Created",
+      columns: [{ source: "sys_title", displayName: "Title", position: 0 }],
+    };
+    const renamedDetail = { ...createdDetail, name: "QaRenamed" };
+    const copiedDetail = { ...createdDetail, name: "QaCopied", label: "Qa Copied" };
+    listDisplayFormats.mockResolvedValue([]);
+    (displayFormatsApi.createDisplayFormat as ReturnType<typeof vi.fn>).mockResolvedValue(
+      createdDetail,
+    );
+    getDisplayFormatDetail.mockImplementation((key: string) =>
+      Promise.resolve(
+        key === "QaRenamed"
+          ? renamedDetail
+          : key === "QaCopied"
+            ? copiedDetail
+            : createdDetail,
+      ),
+    );
+    renameMock.mockResolvedValue(renamedDetail);
+    copyMock.mockResolvedValue(copiedDetail);
+    render(<DisplayFormatsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-new")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-new"));
+    fireEvent.change(screen.getByTestId("developer-df-name"), {
+      target: { value: "QaCreated" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-create-wizard-next"));
+    fireEvent.click(screen.getByTestId("developer-df-save"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-df-name") as HTMLInputElement).value,
+      ).toBe("QaCreated");
+    });
+    // Rename while still in the create-selected branch must notify the panel.
+    fireEvent.change(screen.getByTestId("developer-df-rename-name"), {
+      target: { value: "QaRenamed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-rename-save"));
+    await waitFor(() => {
+      expect(renameMock).toHaveBeenCalledWith("QaCreated", "QaRenamed");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-df-name") as HTMLInputElement).value,
+      ).toBe("QaRenamed");
+    });
+    expect(screen.getByTestId("developer-df-rename-notice")).toBeTruthy();
+    // Copy from the re-keyed panel branch opens the copy too.
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-copy-action")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-df-copy-name"), {
+      target: { value: "QaCopied" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-copy-confirm"));
+    await waitFor(() => {
+      expect(copyMock).toHaveBeenCalledWith("QaRenamed", "QaCopied");
+    });
+    await waitFor(() => {
+      expect(getDisplayFormatDetail).toHaveBeenCalledWith("QaCopied");
+    });
+  });
 });
