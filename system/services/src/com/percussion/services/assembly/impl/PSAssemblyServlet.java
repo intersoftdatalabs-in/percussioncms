@@ -19,7 +19,6 @@ package com.percussion.services.assembly.impl;
 import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.extension.IPSExtension;
-import com.percussion.server.PSServer;
 import com.percussion.error.PSMissingBeanConfigurationException;
 import com.percussion.services.aaclient.PSAAStubUtil;
 import com.percussion.services.assembly.IPSAssemblyResult;
@@ -54,7 +53,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.util.Enumeration;
-import java.util.Properties;
 
 /**
  * The assembly servlet processes all assembly requests and handles the addition
@@ -90,6 +88,7 @@ public class PSAssemblyServlet extends HttpServlet
     * The serial id
     */
    private static final long serialVersionUID = 123192359537611250L;
+
 
    /**
     * The logger for this class
@@ -377,42 +376,14 @@ public class PSAssemblyServlet extends HttpServlet
 
       // #8541: legacy AA action-bar fragment (sys_aaPageActionBar.html)
       // retired with the Dojo runtime; no action bar is injected.
-      boolean isIconAAMode = !getAAMode(request).equals("1");
       if(addPageDecoration)
       {
          builder.append("\n<div class=\"PsAaPage\" psAaLabel=\"" + summary.getName()
             + "\" id='" + id + "'>\n");
-         if(isIconAAMode)
-         {
-            builder.append("<a href='javascript:void(0)' " + "id='img." + id + "'>"
-            + "<img align='absmiddle' border='0' "
-            + "src='../sys_resources/images/aa/page_0.gif' " // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8541, same as #50) — browser URL path, not an OS join.
-            + "title='Activate page'/></a>");
-         }
+         // #8541: the legacy AA page-icon activate link was retired with
+         // the Dojo runtime (its ps.aa.controller handler no longer exists).
       }
    }
-
-   /**
-    * Helper method to return the active assembly mode or the
-    * default if noe was set.
-    * @param request assumed not <code>null</code>
-    * @return active assembly mode, never <code>null</code>.
-    */
-   private String getAAMode(HttpServletRequest request)
-   {
-      String defaultAAMode = IPSHtmlParameters.SYS_AAMODE_ICONS;
-      Properties props = PSServer.getServerProps();
-      if(props != null)
-         defaultAAMode = StringUtils.defaultIfEmpty(
-            (String)props.get("defaultActiveAssemblyMode"),
-               IPSHtmlParameters.SYS_AAMODE_ICONS);
-      return
-         StringUtils.defaultIfEmpty(
-            request.getParameter(IPSHtmlParameters.SYS_ACTIVE_ASSEMBLY_MODE),
-            defaultAAMode
-         );
-   }
-
 
    /**
     * Format an error response for the servlet
