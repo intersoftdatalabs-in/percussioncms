@@ -539,6 +539,26 @@ public final class PSPipelineSqlPlanner {
   private static List<TableTarget> orderedMutationTables(
       List<BackendTableRefIr> rawTables, List<BackendJoinIr> joins, String resourceName)
       throws PSPipelineIrException {
+    List<BackendTableRefIr> nonNull = nonNullBackendTables(rawTables, resourceName);
+    List<TableTarget> out = new ArrayList<>();
+    if (nonNull.size() == 1) {
+      BackendTableRefIr only = nonNull.get(0);
+      out.add(new TableTarget(tableName(only), tableAlias(only)));
+      return out;
+    }
+    Map<String, BackendTableRefIr> byAlias = indexBackendTablesByAlias(rawTables, resourceName);
+    List<ResolvedJoin> resolved = resolveJoinEdges(joins, byAlias, resourceName);
+    Map<String, BackendTableRefIr> ordered =
+        attachTablesInJoinOrder(byAlias, resolved, resourceName);
+    for (BackendTableRefIr ref : ordered.values()) {
+      out.add(new TableTarget(tableName(ref), tableAlias(ref)));
+    }
+    return out;
+  }
+
+  /** Non-null backend table refs; fail-closed when none remain after null filtering. */
+  private static List<BackendTableRefIr> nonNullBackendTables(
+      List<BackendTableRefIr> rawTables, String resourceName) throws PSPipelineIrException {
     List<BackendTableRefIr> nonNull = new ArrayList<>();
     for (BackendTableRefIr t : rawTables) {
       if (t != null) {
@@ -550,14 +570,17 @@ public final class PSPipelineSqlPlanner {
           "Pipeline SQL planner mutations require at least one backend table. Resource: "
               + resourceName);
     }
-    List<TableTarget> out = new ArrayList<>();
-    if (nonNull.size() == 1) {
-      BackendTableRefIr only = nonNull.get(0);
-      out.add(new TableTarget(tableName(only), tableAlias(only)));
-      return out;
-    }
-    Map<String, BackendTableRefIr> byAlias = indexBackendTablesByAlias(rawTables, resourceName);
-    List<ResolvedJoin> resolved = resolveJoinEdges(joins, byAlias, resourceName);
+    return nonNull;
+  }
+
+  /**
+   * Attach every backend table to the join-ordered map by repeatedly sweeping the unresolved join
+   * edges from the root table outward. Fail-closed on a disconnected graph or on tables the join
+   * graph never reaches.
+   */
+  private static Map<String, BackendTableRefIr> attachTablesInJoinOrder(
+      Map<String, BackendTableRefIr> byAlias, List<ResolvedJoin> resolved, String resourceName)
+      throws PSPipelineIrException {
     BackendTableRefIr root = byAlias.values().iterator().next();
     String rootAlias = tableAlias(root);
     Map<String, BackendTableRefIr> ordered = new LinkedHashMap<>();
@@ -567,32 +590,7 @@ public final class PSPipelineSqlPlanner {
     ordered.put(rootKey, root);
     List<ResolvedJoin> remaining = new ArrayList<>(resolved);
     while (!remaining.isEmpty()) {
-      boolean progress = false;
-      Iterator<ResolvedJoin> it = remaining.iterator();
-      while (it.hasNext()) {
-        ResolvedJoin j = it.next();
-        String leftKey = j.leftAlias.toUpperCase(Locale.ROOT);
-        String rightKey = j.rightAlias.toUpperCase(Locale.ROOT);
-        boolean leftIn = included.contains(leftKey);
-        boolean rightIn = included.contains(rightKey);
-        if (leftIn && rightIn) {
-          it.remove();
-          progress = true;
-          continue;
-        }
-        if (leftIn) {
-          included.add(rightKey);
-          ordered.put(rightKey, byAlias.get(rightKey));
-          it.remove();
-          progress = true;
-        } else if (rightIn) {
-          included.add(leftKey);
-          ordered.put(leftKey, byAlias.get(leftKey));
-          it.remove();
-          progress = true;
-        }
-      }
-      if (!progress) {
+      if (!attachReachableJoins(remaining, byAlias, included, ordered)) {
         throw new PSPipelineIrException(
             "Disconnected join graph: cannot attach remaining join edges from root table '"
                 + rootAlias
@@ -604,10 +602,45 @@ public final class PSPipelineSqlPlanner {
       throw new PSPipelineIrException(
           "Join graph does not include all backend tables on resource: " + resourceName);
     }
-    for (BackendTableRefIr ref : ordered.values()) {
-      out.add(new TableTarget(tableName(ref), tableAlias(ref)));
+    return ordered;
+  }
+
+  /**
+   * One attachment sweep over {@code remaining}: edges touching the included set pull their other
+   * endpoint in (in edge order), and edges with both endpoints already included are dropped.
+   * Returns whether any edge was consumed.
+   */
+  private static boolean attachReachableJoins(
+      List<ResolvedJoin> remaining,
+      Map<String, BackendTableRefIr> byAlias,
+      Set<String> included,
+      Map<String, BackendTableRefIr> ordered) {
+    boolean progress = false;
+    Iterator<ResolvedJoin> it = remaining.iterator();
+    while (it.hasNext()) {
+      ResolvedJoin j = it.next();
+      String leftKey = j.leftAlias.toUpperCase(Locale.ROOT);
+      String rightKey = j.rightAlias.toUpperCase(Locale.ROOT);
+      boolean leftIn = included.contains(leftKey);
+      boolean rightIn = included.contains(rightKey);
+      if (leftIn && rightIn) {
+        it.remove();
+        progress = true;
+        continue;
+      }
+      if (leftIn) {
+        included.add(rightKey);
+        ordered.put(rightKey, byAlias.get(rightKey));
+        it.remove();
+        progress = true;
+      } else if (rightIn) {
+        included.add(leftKey);
+        ordered.put(leftKey, byAlias.get(leftKey));
+        it.remove();
+        progress = true;
+      }
     }
-    return out;
+    return progress;
   }
 
   /**
@@ -1218,8 +1251,10 @@ public final class PSPipelineSqlPlanner {
    * Qualified key references try the row under {@code alias.column} first, then the owning
    * mapping's row forms, and only then shared params under the qualified ref — the row always
    * wins over shared params (pre-PR precedence; a shared entry must never retarget a mutation
-   * to a different row). Shared params then fall back by backend column name, then the owning
-   * mapping's json alias.
+   * to a different row). Shared params then fall back by the owning mapping's qualified {@code
+   * alias.column} form (so a key declared by physical table name, e.g. {@code SH_PARENT.ID},
+   * still resolves a value supplied under the table alias, e.g. {@code P.ID}), then by backend
+   * column name, then the owning mapping's json alias.
    */
   private static Object resolveKeyValue(
       Map<String, Object> row,
@@ -1236,6 +1271,10 @@ public final class PSPipelineSqlPlanner {
       return resolved;
     }
     resolved = resolveQualifiedRef(sharedParams, keyRef);
+    if (resolved != NOT_RESOLVED) {
+      return resolved;
+    }
+    resolved = resolveMappingQualifiedSharedParam(sharedParams, keyMapping);
     if (resolved != NOT_RESOLVED) {
       return resolved;
     }
@@ -1270,6 +1309,23 @@ public final class PSPipelineSqlPlanner {
   private static Object findPresentParamIgnoreCase(Map<String, Object> sharedParams, String key) {
     Object value = findParamIgnoreCase(sharedParams, key);
     return value != null || containsKeyIgnoreCase(sharedParams, key) ? value : NOT_RESOLVED;
+  }
+
+  /**
+   * Shared-param fallback through the owning mapping's qualified {@code alias.column} form, or
+   * {@link #NOT_RESOLVED}. Mirrors the row-side qualified lookup in {@link #findValue} so a
+   * physical-table-qualified key ref (e.g. {@code SH_PARENT.ID}) resolves a shared value supplied
+   * under the table alias ({@code P.ID}).
+   */
+  private static Object resolveMappingQualifiedSharedParam(
+      Map<String, Object> sharedParams, ColumnMapping keyMapping) {
+    if (keyMapping == null) {
+      return NOT_RESOLVED;
+    }
+    String qualified = qualifiedMappingKey(keyMapping);
+    return qualified != null
+        ? findPresentParamIgnoreCase(sharedParams, qualified)
+        : NOT_RESOLVED;
   }
 
   /** Shared-param fallback through the owning mapping's json/nested alias, or NOT_RESOLVED. */
@@ -1313,6 +1369,10 @@ public final class PSPipelineSqlPlanner {
       return true;
     }
     if (containsKeyIgnoreCase(sharedParams, keyCol)) {
+      return true;
+    }
+    String qualified = keyMapping != null ? qualifiedMappingKey(keyMapping) : null;
+    if (qualified != null && containsKeyExactOrIgnoreCase(sharedParams, qualified)) {
       return true;
     }
     if (keyMapping != null && containsKeyIgnoreCase(sharedParams, keyMapping.jsonField)) {

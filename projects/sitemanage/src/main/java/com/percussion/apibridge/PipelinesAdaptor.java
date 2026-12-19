@@ -4113,32 +4113,8 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
    * on that table — missing or ambiguous qualifiers fail closed with 400.
    */
   static void requireValidKeyColumns(PipelineResourceIr resource, UpdaterStageIr stage) {
-    List<String> raw = stage.getKeyColumns();
-    List<String> ordered = new ArrayList<>();
-    Set<String> seen = new HashSet<>();
     List<BackendTableRefIr> multiTables = multiTableBackendRefs(resource);
-    for (int i = 0; i < raw.size(); i++) {
-      String entry = raw.get(i) != null ? raw.get(i).trim() : "";
-      if (entry.isEmpty()) {
-        throw new WebApplicationException(
-            "Updater keyColumns entry " + (i + 1) + " is blank", 400);
-      }
-      String dedupeKey;
-      if (multiTables != null) {
-        BackendTableRefIr ref = resolveMultiTableKeyRef(multiTables, entry);
-        dedupeKey =
-            effectiveTableAlias(ref).toUpperCase(Locale.ROOT)
-                + "."
-                + bareColumnName(entry).toUpperCase(Locale.ROOT);
-      } else {
-        dedupeKey = bareColumnName(entry).toUpperCase(Locale.ROOT);
-      }
-      if (!seen.add(dedupeKey)) {
-        throw new WebApplicationException(
-            "Updater keyColumns entry is duplicated: " + entry, 400);
-      }
-      ordered.add(entry);
-    }
+    List<String> ordered = normalizeOrderedKeyColumns(stage.getKeyColumns(), multiTables);
     if (ordered.isEmpty()) {
       stage.setKeyColumns(ordered);
       return;
@@ -4146,27 +4122,67 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (multiTables != null) {
       requireValidMultiTableKeyColumns(resource, multiTables, ordered);
     } else {
-      Set<String> universe = mappedBackendColumns(resource);
-      if (universe.isEmpty()) {
-        throw new WebApplicationException(
-            "Updater keyColumns require mapped backend columns on this resource:"
-                + " persist mapper COLUMN mappings first",
-            400);
-      }
-      List<String> unknown = new ArrayList<>();
-      for (String key : ordered) {
-        if (!universe.contains(bareColumnName(key).toUpperCase(Locale.ROOT))) {
-          unknown.add(key);
-        }
-      }
-      if (!unknown.isEmpty()) {
-        throw new WebApplicationException(
-            "Updater keyColumns do not match mapped backend columns: "
-                + String.join(", ", unknown),
-            400);
-      }
+      requireValidSingleTableKeyColumns(resource, ordered);
     }
     stage.setKeyColumns(ordered);
+  }
+
+  /**
+   * Trim entries, reject blanks, and reject case-insensitive duplicates (resolved-table-scoped
+   * for multi-table tanks, bare-column-scoped otherwise), preserving order.
+   */
+  private static List<String> normalizeOrderedKeyColumns(
+      List<String> raw, List<BackendTableRefIr> multiTables) {
+    List<String> ordered = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (int i = 0; i < raw.size(); i++) {
+      String entry = raw.get(i) != null ? raw.get(i).trim() : "";
+      if (entry.isEmpty()) {
+        throw new WebApplicationException(
+            "Updater keyColumns entry " + (i + 1) + " is blank", 400);
+      }
+      if (!seen.add(keyDedupeKey(multiTables, entry))) {
+        throw new WebApplicationException(
+            "Updater keyColumns entry is duplicated: " + entry, 400);
+      }
+      ordered.add(entry);
+    }
+    return ordered;
+  }
+
+  /** Case-insensitive dedupe identity for one trimmed key entry (see {@link #normalizeOrderedKeyColumns}). */
+  private static String keyDedupeKey(List<BackendTableRefIr> multiTables, String entry) {
+    if (multiTables == null) {
+      return bareColumnName(entry).toUpperCase(Locale.ROOT);
+    }
+    BackendTableRefIr ref = resolveMultiTableKeyRef(multiTables, entry);
+    return effectiveTableAlias(ref).toUpperCase(Locale.ROOT)
+        + "."
+        + bareColumnName(entry).toUpperCase(Locale.ROOT);
+  }
+
+  /** Helper: reject mapped-column mismatches for single-table keys (bare column comparison). */
+  private static void requireValidSingleTableKeyColumns(
+      PipelineResourceIr resource, List<String> ordered) {
+    Set<String> universe = mappedBackendColumns(resource);
+    if (universe.isEmpty()) {
+      throw new WebApplicationException(
+          "Updater keyColumns require mapped backend columns on this resource:"
+              + " persist mapper COLUMN mappings first",
+          400);
+    }
+    List<String> unknown = new ArrayList<>();
+    for (String key : ordered) {
+      if (!universe.contains(bareColumnName(key).toUpperCase(Locale.ROOT))) {
+        unknown.add(key);
+      }
+    }
+    if (!unknown.isEmpty()) {
+      throw new WebApplicationException(
+          "Updater keyColumns do not match mapped backend columns: "
+              + String.join(", ", unknown),
+          400);
+    }
   }
 
   /** Helper: reject mapped-column mismatches for multi-table qualified keys. */
@@ -7272,9 +7288,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     Map<String, List<String>> keysByAlias = new LinkedHashMap<>();
     for (String rawKey : keys) {
       String entry = rawKey.trim();
-      int dot = entry.lastIndexOf('.');
-      String qualifier = dot >= 0 ? entry.substring(0, dot).trim() : "";
-      String bare = dot >= 0 ? entry.substring(dot + 1).trim() : entry;
+      // Same qualifier extraction as multi-table key validation: the segment before the column
+      // (for db.alias.column the alias segment, not the full db.alias prefix).
+      String qualifier = keyQualifierSegment(entry);
+      String bare = bareColumnName(entry);
       BackendTableRefIr ref = resolveKeyTable(tables, qualifier, entry);
       String alias = effectiveTableAlias(ref);
       refByAlias.putIfAbsent(alias, ref);

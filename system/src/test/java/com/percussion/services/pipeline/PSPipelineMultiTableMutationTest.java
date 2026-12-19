@@ -251,6 +251,69 @@ class PSPipelineMultiTableMutationTest {
   }
 
   @Test
+  @DisplayName(
+      "planner: physical-table keys resolve shared params supplied under table aliases (#8500)")
+  void planMutations_physicalKeysResolveAliasSharedParams() throws Exception {
+    // Keys declared by physical table name (MT_PARENT.P_ID / MT_CHILD.C_ID) with values supplied
+    // in shared params under the table-alias forms (P.P_ID / C.C_ID): the alias.column lookup
+    // parity must resolve both WHERE binds instead of failing closed as missing keys.
+    PipelineResourceIr physRes =
+        multiTableResource(
+            "mtPhysAliasShared",
+            false,
+            true,
+            true,
+            "all",
+            List.of("MT_PARENT.P_ID", "MT_CHILD.C_ID"));
+
+    Map<String, Object> deleteRow = new LinkedHashMap<>();
+    deleteRow.put("P.P_NAME", "gone-parent");
+    deleteRow.put("C.C_NAME", "gone-child");
+    PipelineExecuteRequest delReq = new PipelineExecuteRequest();
+    delReq.setOperation(PipelineExecuteRequest.OP_DELETE);
+    delReq.setParams(new LinkedHashMap<>(Map.of("P.P_ID", 2, "C.C_ID", 20)));
+    delReq.setRows(List.of(deleteRow));
+
+    List<PSPipelineSqlPlan> deletePlans = PSPipelineSqlPlanner.planDeletes(physRes, delReq);
+    assertEquals(2, deletePlans.size());
+    assertTrue(
+        deletePlans.get(0).getSql().startsWith("DELETE FROM \"MT_CHILD\""),
+        deletePlans.get(0).getSql());
+    assertEquals(List.of(20), deletePlans.get(0).getParameters());
+    assertEquals(List.of(2), deletePlans.get(1).getParameters());
+
+    Map<String, Object> updateRow = new LinkedHashMap<>();
+    updateRow.put("P_NAME", "renamed-alias-shared");
+    updateRow.put("C_NAME", "child-alias-shared");
+    PipelineExecuteRequest updReq = new PipelineExecuteRequest();
+    updReq.setOperation(PipelineExecuteRequest.OP_UPDATE);
+    updReq.setParams(new LinkedHashMap<>(Map.of("P.P_ID", 3, "C.C_ID", 30)));
+    updReq.setRows(List.of(updateRow));
+
+    List<PSPipelineSqlPlan> updatePlans = PSPipelineSqlPlanner.planUpdates(physRes, updReq);
+    assertEquals(2, updatePlans.size());
+    assertEquals(List.of("renamed-alias-shared", 3), updatePlans.get(0).getParameters());
+    assertEquals(List.of("child-alias-shared", 30), updatePlans.get(1).getParameters());
+
+    // Present-null alias shared params count as present (presence twin parity): the WHERE binds
+    // null instead of failing closed as a missing key.
+    Map<String, Object> nullSharedParams = new LinkedHashMap<>();
+    nullSharedParams.put("P.P_ID", null);
+    nullSharedParams.put("C.C_ID", null);
+    PipelineExecuteRequest nullReq = new PipelineExecuteRequest();
+    nullReq.setOperation(PipelineExecuteRequest.OP_DELETE);
+    nullReq.setParams(nullSharedParams);
+    nullReq.setRows(List.of(deleteRow));
+
+    List<PSPipelineSqlPlan> nullPlans = PSPipelineSqlPlanner.planDeletes(physRes, nullReq);
+    assertEquals(2, nullPlans.size());
+    assertEquals(1, nullPlans.get(0).getParameters().size());
+    assertEquals(null, nullPlans.get(0).getParameters().get(0));
+    assertEquals(1, nullPlans.get(1).getParameters().size());
+    assertEquals(null, nullPlans.get(1).getParameters().get(0));
+  }
+
+  @Test
   @DisplayName("planner: multi-table UPDATE rejects bare and missing per-table keys")
   void planUpdates_multiTableKeyValidationFailsClosed() {
     PipelineResourceIr bareKeyRes =
