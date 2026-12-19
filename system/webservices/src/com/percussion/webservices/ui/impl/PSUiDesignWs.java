@@ -4894,6 +4894,16 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    {
       if (conn == null || df == null || displayId < 0)
          return;
+      List<DisplayFormatPropertySpec> rows = loadDisplayFormatPropertiesFromDb(conn, displayId);
+      if (rows.isEmpty())
+         return;
+      applyDisplayFormatCommunitiesFromDb(df, rows);
+      applyNonCommunityDisplayFormatProperties(df, rows);
+   }
+
+   private static List<DisplayFormatPropertySpec> loadDisplayFormatPropertiesFromDb(
+         Connection conn, int displayId) throws SQLException
+   {
       String sql = "SELECT PROPERTYNAME, PROPERTYVALUE FROM PSX_DISPLAYFORMATPROPERTIES WHERE PROPERTYID = ?";
       List<DisplayFormatPropertySpec> rows = new ArrayList<>();
       try (PreparedStatement ps = conn.prepareStatement(sql))
@@ -4905,14 +4915,17 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
             {
                String name = rs.getString(1);
                String value = rs.getString(2);
-               if (StringUtils.isBlank(name) || StringUtils.isBlank(value))
-                  continue;
-               rows.add(new DisplayFormatPropertySpec(name, value, null));
+               if (!StringUtils.isBlank(name) && !StringUtils.isBlank(value))
+                  rows.add(new DisplayFormatPropertySpec(name, value, null));
             }
          }
       }
-      if (rows.isEmpty())
-         return;
+      return rows;
+   }
+
+   private static void applyDisplayFormatCommunitiesFromDb(
+         PSDisplayFormat df, List<DisplayFormatPropertySpec> rows)
+   {
       boolean hasSpecificCommunity = false;
       boolean hasCommunityAll = false;
       for (DisplayFormatPropertySpec prop : rows)
@@ -4924,30 +4937,31 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
          else
             hasSpecificCommunity = true;
       }
-      if (hasSpecificCommunity || hasCommunityAll)
+      if (!hasSpecificCommunity && !hasCommunityAll)
+         return;
+      df.removeProperty(PSDisplayFormat.PROP_COMMUNITY, null, false);
+      if (!hasSpecificCommunity)
       {
-         df.removeProperty(PSDisplayFormat.PROP_COMMUNITY, null, false);
-         if (hasSpecificCommunity)
-         {
-            for (DisplayFormatPropertySpec prop : rows)
-            {
-               if (PSDisplayFormat.PROP_COMMUNITY.equals(prop.name)
-                     && !PSDisplayFormat.PROP_COMMUNITY_ALL.equals(prop.value))
-               {
-                  df.addCommunity(prop.value);
-               }
-            }
-         }
-         else
-         {
-            df.addCommunity(null);
-         }
+         df.addCommunity(null);
+         return;
       }
       for (DisplayFormatPropertySpec prop : rows)
       {
-         if (PSDisplayFormat.PROP_COMMUNITY.equals(prop.name))
-            continue;
-         df.setProperty(prop.name, prop.value, true);
+         if (PSDisplayFormat.PROP_COMMUNITY.equals(prop.name)
+               && !PSDisplayFormat.PROP_COMMUNITY_ALL.equals(prop.value))
+         {
+            df.addCommunity(prop.value);
+         }
+      }
+   }
+
+   private static void applyNonCommunityDisplayFormatProperties(
+         PSDisplayFormat df, List<DisplayFormatPropertySpec> rows)
+   {
+      for (DisplayFormatPropertySpec prop : rows)
+      {
+         if (!PSDisplayFormat.PROP_COMMUNITY.equals(prop.name))
+            df.setProperty(prop.name, prop.value, true);
       }
    }
 

@@ -1259,6 +1259,8 @@ export function DisplayFormatDetailPanel({
       {!isNew &&
       detail &&
       !heldLock &&
+      !busy &&
+      !anyDirty &&
       !labelEditing &&
       !descriptionEditing &&
       !labelBusy &&
