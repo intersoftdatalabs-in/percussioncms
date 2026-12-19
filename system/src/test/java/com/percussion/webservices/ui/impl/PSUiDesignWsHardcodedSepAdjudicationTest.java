@@ -33,9 +33,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Issue #8583: pins the six preexisting {@code paths.hardcoded_sep} rows in {@link PSUiDesignWs} as
- * adjudicated false positives — three CMS hierarchy logical-path joins in {@code getNodePath} and
- * three escaped-quote literals in exception messages. The hierarchy paths are compared in-memory
+ * Issue #8583: pins the preexisting {@code paths.hardcoded_sep} rows in {@link PSUiDesignWs} as
+ * adjudicated false positives — CMS hierarchy logical-path joins in {@code getNodePath} (three
+ * originally; #8590 removed the duplicate orphan-parent join) and three escaped-quote literals
+ * in exception messages. The hierarchy paths are compared in-memory
  * (see {@code findHierarchyNodes}) and must stay '/'-separated on every OS; an OS separator would
  * corrupt them on Windows.
  */
@@ -63,10 +64,10 @@ class PSUiDesignWsHardcodedSepAdjudicationTest {
     item.setParentId(childGuid);
 
     // Invoke the private getNodePath directly (resetting nodePath per call, exactly as its
-    // sole production caller initializeHierarchyNodes does) instead of going through
-    // initializeHierarchyNodeMaps: that caller currently compares the String getType()
-    // against the NodeType enum, so its maps stay empty — a preexisting defect outside
-    // this slice (filed as a residual of #8583), unrelated to the separator rows.
+    // sole production caller initializeHierarchyNodes does) to isolate the separator pin.
+    // The caller itself was fixed in #8590 (it compared the String getType() against the
+    // NodeType enum, so its maps stayed empty); contents coverage now lives in
+    // PSUiDesignWsHierarchyMapRebuildTest.
     List<PSHierarchyNode> nodes = List.of(root, child, item);
     PSUiDesignWs designWs = new PSUiDesignWs();
 
@@ -107,9 +108,11 @@ class PSUiDesignWsHardcodedSepAdjudicationTest {
       }
     }
     // Issue #8583 rows: PSUiDesignWs getNodePath x3 (713/718/741 pre-fix numbering),
-    // createSearch x2 (1759/1760), getNextId x1 (1843). Pin all six so a portability
-    // sweep cannot strip a marker and silently re-introduce the residual rows.
-    assertEquals(3, logicalMarkers, "all three getNodePath logical-path joins must keep a marker");
+    // createSearch x2 (1759/1760), getNextId x1 (1843). Issue #8590 removed the third
+    // getNodePath join entirely (it duplicated the orphan-parent segment), leaving two.
+    // Pin the remaining five so a portability sweep cannot strip a marker and silently
+    // re-introduce the residual rows.
+    assertEquals(2, logicalMarkers, "both remaining getNodePath logical-path joins must keep a marker");
     assertEquals(
         3, escapedQuoteMarkers, "all three escaped-quote exception messages must keep a marker");
   }
