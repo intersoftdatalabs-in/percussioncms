@@ -16,6 +16,7 @@
  */
 
 import { useCallback, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { isSessionRedirectError } from "../../api/client";
 import {
   createNewCopy,
@@ -61,6 +62,142 @@ export interface UseHomeRowActionsOptions {
   remove?: (item: ContentListItem) => Promise<void>;
 }
 
+interface PendingRowAction {
+  id: string;
+  kind: HomeRowActionKind;
+}
+
+interface RowActionState {
+  options: UseHomeRowActionsOptions;
+  setError: (value: string | null) => void;
+  setNotice: (value: string | null) => void;
+  setPending: Dispatch<SetStateAction<PendingRowAction | null>>;
+}
+
+function pendingKindFor(
+  pending: PendingRowAction | null,
+  item: ContentListItem,
+): HomeRowActionKind | null {
+  const id = contentItemId(item);
+  if (pending && id != null && pending.id === id) {
+    return pending.kind;
+  }
+  return null;
+}
+
+function nextPendingAfter(
+  prev: PendingRowAction | null,
+  kind: HomeRowActionKind,
+  id: string | null,
+): PendingRowAction | null {
+  if (prev && prev.kind === kind && prev.id === id) {
+    return null;
+  }
+  return prev;
+}
+
+function rowActionErrorMessage(err: unknown): string | null {
+  if (isSessionRedirectError(err)) {
+    return null;
+  }
+  return formatApiError(err, message(MSG.ERROR_GENERIC));
+}
+
+async function executeRowAction(
+  state: RowActionState,
+  item: ContentListItem,
+  kind: HomeRowActionKind,
+  action: () => Promise<void>,
+  doneNotice?: string,
+): Promise<void> {
+  const id = contentItemId(item);
+  state.setError(null);
+  state.setNotice(null);
+  if (id != null) {
+    state.setPending({ id, kind });
+  }
+  try {
+    await action();
+    if (doneNotice) {
+      state.setNotice(doneNotice);
+    }
+    if (kind === "copy" || kind === "delete") {
+      await state.options.onRefresh?.();
+    }
+  } catch (err: unknown) {
+    state.setNotice(null);
+    const actionableError = rowActionErrorMessage(err);
+    if (actionableError != null) {
+      state.setError(actionableError);
+    }
+  } finally {
+    state.setPending((prev) => nextPendingAfter(prev, kind, id));
+  }
+}
+
+async function runPreviewAction(
+  state: RowActionState,
+  item: ContentListItem,
+): Promise<void> {
+  await executeRowAction(state, item, "preview", async () => {
+    if (state.options.preview) {
+      await state.options.preview(item);
+      return;
+    }
+    await openPreviewItem(homeItemToPathItem(item));
+  });
+}
+
+async function runCopyAction(
+  state: RowActionState,
+  item: ContentListItem,
+): Promise<void> {
+  const id = contentItemId(item);
+  if (!id && !state.options.copy) {
+    state.setError(message(MSG.ROW_COPY_NEEDS_ID));
+    state.setNotice(null);
+    return;
+  }
+  await executeRowAction(
+    state,
+    item,
+    "copy",
+    async () => {
+      if (state.options.copy) {
+        await state.options.copy(item);
+        return;
+      }
+      await createNewCopy(id as string);
+    },
+    message(MSG.ROW_COPY_DONE),
+  );
+}
+
+async function runDeleteAction(
+  state: RowActionState,
+  item: ContentListItem,
+): Promise<void> {
+  const path = item.path != null ? String(item.path).trim() : "";
+  if (!path && !state.options.remove) {
+    state.setError(message(MSG.ROW_DELETE_NEEDS_PATH));
+    state.setNotice(null);
+    return;
+  }
+  await executeRowAction(
+    state,
+    item,
+    "delete",
+    async () => {
+      if (state.options.remove) {
+        await state.options.remove(item);
+        return;
+      }
+      await deleteFolderItem(path);
+    },
+    message(MSG.ROW_DELETE_DONE),
+  );
+}
+
 /**
  * Shared Preview / Copy / Delete row actions for Home content lists
  * (#8543, capability matrix §2 "Preview / copy / delete / bookmark").
@@ -78,113 +215,30 @@ export function useHomeRowActions(
 ): UseHomeRowActionsResult {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pending, setPending] = useState<{
-    id: string;
-    kind: HomeRowActionKind;
-  } | null>(null);
+  const [pending, setPending] = useState<PendingRowAction | null>(null);
 
   const pendingFor = useCallback(
-    (item: ContentListItem): HomeRowActionKind | null => {
-      const id = contentItemId(item);
-      return pending && id != null && pending.id === id ? pending.kind : null;
-    },
+    (item: ContentListItem): HomeRowActionKind | null =>
+      pendingKindFor(pending, item),
     [pending],
   );
 
-  const run = useCallback(
-    async (
-      item: ContentListItem,
-      kind: HomeRowActionKind,
-      fn: () => Promise<void>,
-      doneNotice?: string,
-    ): Promise<void> => {
-      const id = contentItemId(item);
-      setError(null);
-      setNotice(null);
-      if (id != null) {
-        setPending({ id, kind });
-      }
-      try {
-        await fn();
-        if (doneNotice) {
-          setNotice(doneNotice);
-        }
-        if (kind === "copy" || kind === "delete") {
-          await options.onRefresh?.();
-        }
-      } catch (err: unknown) {
-        setNotice(null);
-        if (!isSessionRedirectError(err)) {
-          setError(formatApiError(err, message(MSG.ERROR_GENERIC)));
-        }
-      } finally {
-        setPending((prev) =>
-          prev && prev.kind === kind && prev.id === id ? null : prev,
-        );
-      }
-    },
-    [options],
-  );
-
   const previewItem = useCallback(
-    async (item: ContentListItem): Promise<void> => {
-      await run(item, "preview", async () => {
-        if (options.preview) {
-          await options.preview(item);
-          return;
-        }
-        await openPreviewItem(homeItemToPathItem(item));
-      });
-    },
-    [options, run],
+    (item: ContentListItem): Promise<void> =>
+      runPreviewAction({ options, setError, setNotice, setPending }, item),
+    [options, setError, setNotice, setPending],
   );
 
   const copyItem = useCallback(
-    async (item: ContentListItem): Promise<void> => {
-      const id = contentItemId(item);
-      if (!id && !options.copy) {
-        setError(message(MSG.ROW_COPY_NEEDS_ID));
-        setNotice(null);
-        return;
-      }
-      await run(
-        item,
-        "copy",
-        async () => {
-          if (options.copy) {
-            await options.copy(item);
-            return;
-          }
-          await createNewCopy(id as string);
-        },
-        message(MSG.ROW_COPY_DONE),
-      );
-    },
-    [options, run],
+    (item: ContentListItem): Promise<void> =>
+      runCopyAction({ options, setError, setNotice, setPending }, item),
+    [options, setError, setNotice, setPending],
   );
 
   const deleteItemByRow = useCallback(
-    async (item: ContentListItem): Promise<void> => {
-      const path = item.path != null ? String(item.path).trim() : "";
-      if (!path && !options.remove) {
-        setError(message(MSG.ROW_DELETE_NEEDS_PATH));
-        setNotice(null);
-        return;
-      }
-      await run(
-        item,
-        "delete",
-        async () => {
-          if (options.remove) {
-            await options.remove(item);
-            return;
-          }
-          await deleteFolderItem(path);
-        },
-        message(MSG.ROW_DELETE_DONE),
-      );
-    },
-    [options, run],
+    (item: ContentListItem): Promise<void> =>
+      runDeleteAction({ options, setError, setNotice, setPending }, item),
+    [options, setError, setNotice, setPending],
   );
 
   return { error, notice, pendingFor, previewItem, copyItem, deleteItemByRow };

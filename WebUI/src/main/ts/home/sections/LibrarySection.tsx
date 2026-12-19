@@ -38,8 +38,11 @@ import {
 } from "../create/filenameUtils";
 import { message, MSG } from "../../i18n/message";
 import { ContentListRow } from "../components/ContentListRow";
-import { useBookmarks } from "../hooks/useBookmarks";
-import { useHomeRowActions } from "../hooks/useHomeRowActions";
+import { useBookmarks, type UseBookmarksResult } from "../hooks/useBookmarks";
+import {
+  useHomeRowActions,
+  type UseHomeRowActionsResult,
+} from "../hooks/useHomeRowActions";
 import {
   actionButtonStyle,
   emptyStateStyle,
@@ -56,6 +59,352 @@ export interface LibrarySectionProps {
   onPreviewItem?: (item: ContentListItem) => Promise<void>;
   onCopyItem?: (item: ContentListItem) => Promise<void>;
   onDeleteItem?: (item: ContentListItem) => Promise<void>;
+}
+
+type PathSetter = React.Dispatch<React.SetStateAction<string | null>>;
+type ChildListSetter = React.Dispatch<React.SetStateAction<ContentListItem[]>>;
+
+function resetLibraryRoot(
+  setPath: PathSetter,
+  setChildren: ChildListSetter,
+  setError: React.Dispatch<React.SetStateAction<string | null>>,
+): void {
+  setPath(null);
+  setChildren([]);
+  setError(null);
+}
+
+/**
+ * Resolve a breadcrumb click to the folder path to load, or null when the
+ * target is the site-list root.
+ */
+function breadcrumbPathFor(segments: string[], index: number): string | null {
+  if (index < 0) {
+    return null;
+  }
+  // index 0 is "Sites" — not a browsable folder alone; require site name
+  if (index === 0 && segments[0]?.toLowerCase() === "sites") {
+    return null;
+  }
+  const next = `/${segments.slice(0, index + 1).join("/")}`;
+  // /Sites alone → site list
+  if (/^\/Sites$/i.test(next)) {
+    return null;
+  }
+  return next;
+}
+
+interface ResolvedChild {
+  childPath: string;
+  isFolder: boolean;
+  id: string | null;
+  rowItem: ContentListItem;
+}
+
+function resolveChild(
+  child: ContentListItem,
+  path: string,
+  index: number,
+): ResolvedChild {
+  const name = child.name || child.title || `item-${index}`;
+  const childPath =
+    (child.path as string) || `${path}/${name}`.replace(/\/+/g, "/");
+  const isFolder =
+    child.folder === true ||
+    child.type === "Folder" ||
+    String(child.type).toLowerCase() === "folder";
+  const id = contentItemId(child);
+  const rowItem: ContentListItem = {
+    ...child,
+    path: child.path ?? childPath,
+  };
+  return { childPath, isFolder, id, rowItem };
+}
+
+function childRowKey(
+  child: ContentListItem,
+  path: string,
+  index: number,
+): string {
+  const { childPath, id } = resolveChild(child, path, index);
+  return String(id ?? childPath);
+}
+
+function siteRowKey(site: SiteSummary): string {
+  return String(site.id ?? site.siteId ?? site.name);
+}
+
+function refreshIfOpen(
+  pathRef: { current: string | null },
+  loadFolder: (folderPath: string) => Promise<void>,
+): () => Promise<void> {
+  return async () => {
+    if (pathRef.current) {
+      await loadFolder(pathRef.current);
+    }
+  };
+}
+
+interface LibraryStatusBannersProps {
+  bookmarksError: string | null;
+  rowActionError: string | null;
+  rowActionNotice: string | null;
+}
+
+function LibraryStatusBanners({
+  bookmarksError,
+  rowActionError,
+  rowActionNotice,
+}: LibraryStatusBannersProps): React.ReactElement {
+  return (
+    <>
+      {bookmarksError && (
+        <p role="alert" style={errorStyle} data-testid="home-library-bookmark-error">
+          {bookmarksError}
+        </p>
+      )}
+      {rowActionError && (
+        <p role="alert" style={errorStyle} data-testid="home-library-row-action-error">
+          {rowActionError}
+        </p>
+      )}
+      {rowActionNotice && (
+        <p role="status" data-testid="home-library-row-action-notice">
+          {rowActionNotice}
+        </p>
+      )}
+    </>
+  );
+}
+
+interface LibrarySitesListProps {
+  sites: SiteSummary[];
+  isAdmin: boolean;
+  onOpenSite: (siteName: string) => void;
+}
+
+function LibrarySitesList({
+  sites,
+  isAdmin,
+  onOpenSite,
+}: LibrarySitesListProps): React.ReactElement {
+  if (sites.length === 0) {
+    return (
+      <p style={emptyStateStyle} data-testid="home-library-empty">
+        {isAdmin ? message(MSG.NO_SITES_ADMIN) : message(MSG.LIBRARY_EMPTY)}
+      </p>
+    );
+  }
+  return (
+    <div data-testid="home-library-sites">
+      <p style={sectionHintStyle}>{message(MSG.LIBRARY_HELP)}</p>
+      <ul
+        style={listStyle}
+        aria-label={message(MSG.SECTION_LIBRARY)}
+        data-testid="home-library-site-list"
+      >
+        {sites.map((site) => (
+          <li key={siteRowKey(site)} style={listItemStyle}>
+            <span style={{ fontWeight: 600 }}>{site.name}</span>
+            <div style={itemActionsStyle}>
+              <button
+                type="button"
+                style={actionButtonStyle("primary")}
+                data-testid="home-library-open-site"
+                onClick={() => onOpenSite(site.name)}
+              >
+                {message(MSG.OPEN_ITEM)}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+interface LibraryBreadcrumbProps {
+  path: string;
+  segments: string[];
+  onUp: () => void;
+  onBack: () => void;
+  onSegment: (index: number) => void;
+}
+
+function LibraryBreadcrumb({
+  path,
+  segments,
+  onUp,
+  onBack,
+  onSegment,
+}: LibraryBreadcrumbProps): React.ReactElement {
+  return (
+    <>
+      <nav
+        style={{
+          ...sectionHintStyle,
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 6,
+        }}
+        aria-label={message(MSG.LIBRARY_BREADCRUMB)}
+        data-testid="home-library-breadcrumb"
+      >
+        <button
+          type="button"
+          style={actionButtonStyle("ghost")}
+          data-testid="home-library-up"
+          onClick={onUp}
+        >
+          ← {message(MSG.LIBRARY_UP)}
+        </button>
+        <button
+          type="button"
+          style={actionButtonStyle("ghost")}
+          data-testid="home-library-back"
+          onClick={onBack}
+        >
+          {message(MSG.SECTION_LIBRARY)}
+        </button>
+        {segments.map((seg, i) => (
+          <React.Fragment key={`${seg}-${i}`}>
+            <span aria-hidden="true">/</span>
+            <button
+              type="button"
+              style={{
+                ...actionButtonStyle("ghost"),
+                fontWeight: i === segments.length - 1 ? 600 : 400,
+              }}
+              data-testid={`home-library-crumb-${i}`}
+              onClick={() => onSegment(i)}
+            >
+              {seg}
+            </button>
+          </React.Fragment>
+        ))}
+      </nav>
+      <p style={{ margin: "0 0 12px", fontSize: "0.8rem", color: "#666" }}>
+        <code data-testid="home-library-path">{path}</code>
+      </p>
+    </>
+  );
+}
+
+interface LibraryChildRowProps {
+  child: ContentListItem;
+  path: string;
+  index: number;
+  onOpenItem?: (item: ContentListItem) => void;
+  bookmarks: UseBookmarksResult;
+  rowActions: UseHomeRowActionsResult;
+  openFolder: (folderPath: string) => void;
+}
+
+function LibraryChildRow({
+  child,
+  path,
+  index,
+  onOpenItem,
+  bookmarks,
+  rowActions,
+  openFolder,
+}: LibraryChildRowProps): React.ReactElement {
+  const { childPath, isFolder, id, rowItem } = resolveChild(
+    child,
+    path,
+    index,
+  );
+  if (isFolder) {
+    return (
+      <ContentListRow
+        item={{ ...rowItem, folder: true }}
+        index={index}
+        testIdPrefix="home-library"
+        primaryAction={
+          <button
+            type="button"
+            style={actionButtonStyle("primary")}
+            data-testid="home-library-open-folder"
+            onClick={() => openFolder(childPath)}
+          >
+            {message(MSG.OPEN_ITEM)}
+          </button>
+        }
+      />
+    );
+  }
+  return (
+    <ContentListRow
+      item={rowItem}
+      index={index}
+      onOpenItem={onOpenItem}
+      bookmarkMode={isBookmarkableItem(rowItem) ? "toggle" : "none"}
+      isBookmarked={bookmarks.isBookmarked(rowItem)}
+      bookmarkPending={id != null && bookmarks.pendingIds.has(id)}
+      onBookmark={(row) => {
+        void bookmarks.toggleBookmark(row);
+      }}
+      onPreview={(row) => {
+        void rowActions.previewItem(row);
+      }}
+      onCopy={(row) => {
+        void rowActions.copyItem(row);
+      }}
+      onDelete={(row) => {
+        void rowActions.deleteItemByRow(row);
+      }}
+      rowActionPending={rowActions.pendingFor(rowItem)}
+      testIdPrefix="home-library"
+    />
+  );
+}
+
+interface LibraryChildrenListProps {
+  loading: boolean;
+  items: ContentListItem[];
+  path: string;
+  onOpenItem?: (item: ContentListItem) => void;
+  bookmarks: UseBookmarksResult;
+  rowActions: UseHomeRowActionsResult;
+  openFolder: (folderPath: string) => void;
+}
+
+function LibraryChildrenList({
+  loading,
+  items,
+  path,
+  onOpenItem,
+  bookmarks,
+  rowActions,
+  openFolder,
+}: LibraryChildrenListProps): React.ReactElement {
+  if (loading) {
+    return <p role="status">{message(MSG.LOADING)}</p>;
+  }
+  if (items.length === 0) {
+    return (
+      <p style={emptyStateStyle} data-testid="home-library-folder-empty">
+        {message(MSG.LIBRARY_FOLDER_EMPTY)}
+      </p>
+    );
+  }
+  return (
+    <ul style={listStyle} data-testid="home-library-children">
+      {items.map((child, index) => (
+        <LibraryChildRow
+          key={childRowKey(child, path, index)}
+          child={child}
+          path={path}
+          index={index}
+          onOpenItem={onOpenItem}
+          bookmarks={bookmarks}
+          rowActions={rowActions}
+          openFolder={openFolder}
+        />
+      ))}
+    </ul>
+  );
 }
 
 export function LibrarySection({
@@ -118,11 +467,7 @@ export function LibrarySection({
   }, [path]);
 
   const rowActions = useHomeRowActions({
-    onRefresh: async () => {
-      if (pathRef.current) {
-        await loadFolder(pathRef.current);
-      }
-    },
+    onRefresh: refreshIfOpen(pathRef, loadFolder),
     preview: onPreviewItem,
     copy: onCopyItem,
     remove: onDeleteItem,
@@ -136,15 +481,17 @@ export function LibrarySection({
     loadFolder(folderPath);
   };
 
+  const resetToRoot = () => {
+    resetLibraryRoot(setPath, setChildren, setError);
+  };
+
   const goUp = () => {
     if (!path) {
       return;
     }
     const parent = parentCmsPath(path);
     if (parent == null) {
-      setPath(null);
-      setChildren([]);
-      setError(null);
+      resetToRoot();
       return;
     }
     loadFolder(parent);
@@ -157,25 +504,9 @@ export function LibrarySection({
 
   /** Navigate to breadcrumb index (0 = Sites root → site list). */
   const goToSegment = (index: number) => {
-    if (index < 0) {
-      setPath(null);
-      setChildren([]);
-      setError(null);
-      return;
-    }
-    // index 0 is "Sites" — not a browsable folder alone; require site name
-    if (index === 0 && segments[0]?.toLowerCase() === "sites") {
-      setPath(null);
-      setChildren([]);
-      setError(null);
-      return;
-    }
-    const next = `/${segments.slice(0, index + 1).join("/")}`;
-    // /Sites alone → site list
-    if (/^\/Sites$/i.test(next)) {
-      setPath(null);
-      setChildren([]);
-      setError(null);
+    const next = breadcrumbPathFor(segments, index);
+    if (next == null) {
+      resetToRoot();
       return;
     }
     loadFolder(next);
@@ -197,186 +528,38 @@ export function LibrarySection({
   }
 
   if (!path) {
-    if (sites.length === 0) {
-      return (
-        <p style={emptyStateStyle} data-testid="home-library-empty">
-          {isAdmin
-            ? message(MSG.NO_SITES_ADMIN)
-            : message(MSG.LIBRARY_EMPTY)}
-        </p>
-      );
-    }
     return (
-      <div data-testid="home-library-sites">
-        <p style={sectionHintStyle}>{message(MSG.LIBRARY_HELP)}</p>
-        <ul
-          style={listStyle}
-          aria-label={message(MSG.SECTION_LIBRARY)}
-          data-testid="home-library-site-list"
-        >
-          {sites.map((site) => (
-            <li
-              key={String(site.id ?? site.siteId ?? site.name)}
-              style={listItemStyle}
-            >
-              <span style={{ fontWeight: 600 }}>{site.name}</span>
-              <div style={itemActionsStyle}>
-                <button
-                  type="button"
-                  style={actionButtonStyle("primary")}
-                  data-testid="home-library-open-site"
-                  onClick={() => openSite(site.name)}
-                >
-                  {message(MSG.OPEN_ITEM)}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </div>
+      <LibrarySitesList
+        sites={sites}
+        isAdmin={isAdmin}
+        onOpenSite={openSite}
+      />
     );
   }
 
   return (
     <div data-testid="home-library-folder">
-      <nav
-        style={{
-          ...sectionHintStyle,
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: 6,
-        }}
-        aria-label={message(MSG.LIBRARY_BREADCRUMB)}
-        data-testid="home-library-breadcrumb"
-      >
-        <button
-          type="button"
-          style={actionButtonStyle("ghost")}
-          data-testid="home-library-up"
-          onClick={goUp}
-        >
-          ← {message(MSG.LIBRARY_UP)}
-        </button>
-        <button
-          type="button"
-          style={actionButtonStyle("ghost")}
-          data-testid="home-library-back"
-          onClick={() => {
-            setPath(null);
-            setChildren([]);
-            setError(null);
-          }}
-        >
-          {message(MSG.SECTION_LIBRARY)}
-        </button>
-        {segments.map((seg, i) => (
-          <React.Fragment key={`${seg}-${i}`}>
-            <span aria-hidden="true">/</span>
-            <button
-              type="button"
-              style={{
-                ...actionButtonStyle("ghost"),
-                fontWeight: i === segments.length - 1 ? 600 : 400,
-              }}
-              data-testid={`home-library-crumb-${i}`}
-              onClick={() => goToSegment(i)}
-            >
-              {seg}
-            </button>
-          </React.Fragment>
-        ))}
-      </nav>
-      <p style={{ margin: "0 0 12px", fontSize: "0.8rem", color: "#666" }}>
-        <code data-testid="home-library-path">{path}</code>
-      </p>
-      {bookmarks.error && (
-        <p role="alert" style={errorStyle} data-testid="home-library-bookmark-error">
-          {bookmarks.error}
-        </p>
-      )}
-      {rowActions.error && (
-        <p role="alert" style={errorStyle} data-testid="home-library-row-action-error">
-          {rowActions.error}
-        </p>
-      )}
-      {rowActions.notice && (
-        <p role="status" data-testid="home-library-row-action-notice">
-          {rowActions.notice}
-        </p>
-      )}
-      {loading ? (
-        <p role="status">{message(MSG.LOADING)}</p>
-      ) : children.length === 0 ? (
-        <p style={emptyStateStyle} data-testid="home-library-folder-empty">
-          {message(MSG.LIBRARY_FOLDER_EMPTY)}
-        </p>
-      ) : (
-        <ul style={listStyle} data-testid="home-library-children">
-          {children.map((child, index) => {
-            const name = child.name || child.title || `item-${index}`;
-            const childPath =
-              (child.path as string) ||
-              `${path}/${name}`.replace(/\/+/g, "/");
-            const isFolder =
-              child.folder === true ||
-              child.type === "Folder" ||
-              String(child.type).toLowerCase() === "folder";
-            const id = contentItemId(child);
-            const rowItem: ContentListItem = {
-              ...child,
-              path: child.path ?? childPath,
-            };
-
-            if (isFolder) {
-              return (
-                <ContentListRow
-                  key={String(id ?? childPath)}
-                  item={{ ...rowItem, folder: true }}
-                  index={index}
-                  testIdPrefix="home-library"
-                  primaryAction={
-                    <button
-                      type="button"
-                      style={actionButtonStyle("primary")}
-                      data-testid="home-library-open-folder"
-                      onClick={() => openFolder(childPath)}
-                    >
-                      {message(MSG.OPEN_ITEM)}
-                    </button>
-                  }
-                />
-              );
-            }
-
-            return (
-              <ContentListRow
-                key={String(id ?? childPath)}
-                item={rowItem}
-                index={index}
-                onOpenItem={onOpenItem}
-                bookmarkMode={isBookmarkableItem(rowItem) ? "toggle" : "none"}
-                isBookmarked={bookmarks.isBookmarked(rowItem)}
-                bookmarkPending={id != null && bookmarks.pendingIds.has(id)}
-                onBookmark={(row) => {
-                  void bookmarks.toggleBookmark(row);
-                }}
-                onPreview={(row) => {
-                  void rowActions.previewItem(row);
-                }}
-                onCopy={(row) => {
-                  void rowActions.copyItem(row);
-                }}
-                onDelete={(row) => {
-                  void rowActions.deleteItemByRow(row);
-                }}
-                rowActionPending={rowActions.pendingFor(rowItem)}
-                testIdPrefix="home-library"
-              />
-            );
-          })}
-        </ul>
-      )}
+      <LibraryBreadcrumb
+        path={path}
+        segments={segments}
+        onUp={goUp}
+        onBack={resetToRoot}
+        onSegment={goToSegment}
+      />
+      <LibraryStatusBanners
+        bookmarksError={bookmarks.error}
+        rowActionError={rowActions.error}
+        rowActionNotice={rowActions.notice}
+      />
+      <LibraryChildrenList
+        loading={loading}
+        items={children}
+        path={path}
+        onOpenItem={onOpenItem}
+        bookmarks={bookmarks}
+        rowActions={rowActions}
+        openFolder={openFolder}
+      />
     </div>
   );
 }

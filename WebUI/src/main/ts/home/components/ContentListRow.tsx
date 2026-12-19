@@ -30,6 +30,7 @@ import {
 } from "../home.styles";
 
 export type BookmarkMode = "add" | "remove" | "toggle" | "none";
+type RowActionPending = "preview" | "copy" | "delete" | null;
 
 export interface ContentListRowProps {
   item: ContentListItem;
@@ -52,7 +53,7 @@ export interface ContentListRowProps {
   /** Delete action (#8543); the row shows an inline confirmation first. */
   onDelete?: (item: ContentListItem) => void;
   /** Row-action kind currently running for this row, if any. */
-  rowActionPending?: "preview" | "copy" | "delete" | null;
+  rowActionPending?: RowActionPending;
 }
 
 function itemLabel(item: ContentListItem, index: number, fallback?: string): string {
@@ -63,6 +64,220 @@ function itemLabel(item: ContentListItem, index: number, fallback?: string): str
     item.id ||
     fallback ||
     `item-${index}`
+  );
+}
+
+function trimmedText(value: string | undefined): string {
+  if (value == null) {
+    return "";
+  }
+  return String(value).trim();
+}
+
+function isFolderRowItem(item: ContentListItem): boolean {
+  return (
+    item.folder === true ||
+    String(item.type ?? "").toLowerCase() === "folder"
+  );
+}
+
+interface RowVisibilityFlags {
+  canBookmark: boolean;
+  showPreview: boolean;
+  showCopy: boolean;
+  showDelete: boolean;
+}
+
+function rowVisibilityFlags(
+  bookmarkMode: BookmarkMode,
+  item: ContentListItem,
+  callbacks: {
+    onBookmark?: (item: ContentListItem) => void;
+    onPreview?: (item: ContentListItem) => void;
+    onCopy?: (item: ContentListItem) => void;
+    onDelete?: (item: ContentListItem) => void;
+  },
+): RowVisibilityFlags {
+  const isFolder = isFolderRowItem(item);
+  return {
+    canBookmark:
+      bookmarkMode !== "none" &&
+      isBookmarkableItem(item) &&
+      callbacks.onBookmark != null,
+    showPreview: !isFolder && callbacks.onPreview != null,
+    showCopy: !isFolder && callbacks.onCopy != null,
+    showDelete: !isFolder && callbacks.onDelete != null,
+  };
+}
+
+interface BookmarkControlState {
+  label: string;
+  title: string;
+  tone: "danger" | "secondary";
+  pressed: boolean | undefined;
+}
+
+function bookmarkControl(
+  bookmarkMode: BookmarkMode,
+  isBookmarked: boolean,
+): BookmarkControlState {
+  const removing =
+    bookmarkMode === "remove" || (bookmarkMode === "toggle" && isBookmarked);
+  return {
+    label: removing ? message(MSG.BOOKMARK_REMOVE) : message(MSG.BOOKMARK_ADD),
+    title: removing ? message(MSG.BOOKMARK_REMOVE) : message(MSG.BOOKMARK_ADD),
+    tone: bookmarkMode === "remove" || isBookmarked ? "danger" : "secondary",
+    pressed: bookmarkMode === "toggle" ? isBookmarked : undefined,
+  };
+}
+
+function shouldCloseDeleteConfirm(
+  deleteSubmitted: boolean,
+  previousPending: RowActionPending,
+  rowActionPending: RowActionPending,
+): boolean {
+  return (
+    deleteSubmitted &&
+    previousPending === "delete" &&
+    rowActionPending == null
+  );
+}
+
+function RowMeta({
+  parts,
+  testIdPrefix,
+}: {
+  parts: string[];
+  testIdPrefix: string;
+}): React.ReactElement | null {
+  if (parts.length === 0) {
+    return null;
+  }
+  return (
+    <span style={itemMetaStyle} data-testid={`${testIdPrefix}-meta`}>
+      {parts.join(" · ")}
+    </span>
+  );
+}
+
+interface BookmarkButtonProps {
+  item: ContentListItem;
+  control: BookmarkControlState;
+  pending: boolean;
+  onBookmark?: (item: ContentListItem) => void;
+  testIdPrefix: string;
+}
+
+function BookmarkButton({
+  item,
+  control,
+  pending,
+  onBookmark,
+  testIdPrefix,
+}: BookmarkButtonProps): React.ReactElement {
+  return (
+    <button
+      type="button"
+      style={actionButtonStyle(control.tone)}
+      data-testid={`${testIdPrefix}-bookmark`}
+      aria-label={control.title}
+      title={control.title}
+      aria-pressed={control.pressed}
+      disabled={pending}
+      onClick={() => onBookmark?.(item)}
+    >
+      {pending ? message(MSG.LOADING) : control.label}
+    </button>
+  );
+}
+
+interface RowActionButtonProps {
+  testId: string;
+  labelKey: string;
+  pending: boolean;
+  disabled: boolean;
+  tone: "secondary" | "danger";
+  onClick: () => void;
+}
+
+function RowActionButton({
+  testId,
+  labelKey,
+  pending,
+  disabled,
+  tone,
+  onClick,
+}: RowActionButtonProps): React.ReactElement {
+  return (
+    <button
+      type="button"
+      style={actionButtonStyle(tone)}
+      data-testid={testId}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {pending ? message(MSG.LOADING) : message(labelKey)}
+    </button>
+  );
+}
+
+interface DeleteConfirmBarProps {
+  testIdPrefix: string;
+  rowActionPending: RowActionPending;
+  pendingRef: { current: RowActionPending };
+  onConfirm: () => void;
+  onClose: () => void;
+  onCancel: () => void;
+}
+
+function DeleteConfirmBar({
+  testIdPrefix,
+  rowActionPending,
+  pendingRef,
+  onConfirm,
+  onClose,
+  onCancel,
+}: DeleteConfirmBarProps): React.ReactElement {
+  return (
+    <div
+      role="alertdialog"
+      aria-label={message(MSG.ROW_DELETE_CONFIRM)}
+      data-testid={`${testIdPrefix}-delete-confirm-bar`}
+      style={{ display: "flex", gap: 8, alignItems: "center" }}
+    >
+      <span>{message(MSG.ROW_DELETE_CONFIRM)}</span>
+      <button
+        type="button"
+        style={actionButtonStyle("danger")}
+        data-testid={`${testIdPrefix}-delete-confirm`}
+        disabled={rowActionPending === "delete"}
+        onClick={() => {
+          onConfirm();
+          // Hosts without a pending transition (plain seams) never flip
+          // rowActionPending; close on the next tick then. Real hosts
+          // pend synchronously, so the effect above closes the bar when
+          // the delete completes instead.
+          window.setTimeout(() => {
+            if (pendingRef.current == null) {
+              onClose();
+            }
+          }, 0);
+        }}
+      >
+        {rowActionPending === "delete"
+          ? message(MSG.LOADING)
+          : message(MSG.ROW_DELETE)}
+      </button>
+      <button
+        type="button"
+        style={actionButtonStyle("ghost")}
+        data-testid={`${testIdPrefix}-delete-cancel`}
+        disabled={rowActionPending != null}
+        onClick={onCancel}
+      >
+        {message(MSG.ROW_DELETE_CANCEL)}
+      </button>
+    </div>
   );
 }
 
@@ -94,9 +309,11 @@ export function ContentListRow({
   useEffect(() => {
     pendingRef.current = rowActionPending;
     if (
-      deleteSubmitted &&
-      prevPendingRef.current === "delete" &&
-      rowActionPending == null
+      shouldCloseDeleteConfirm(
+        deleteSubmitted,
+        prevPendingRef.current,
+        rowActionPending,
+      )
     ) {
       setConfirmingDelete(false);
       setDeleteSubmitted(false);
@@ -104,33 +321,16 @@ export function ContentListRow({
     prevPendingRef.current = rowActionPending;
   }, [rowActionPending, deleteSubmitted]);
   const label = String(itemLabel(item, index, fallbackLabel));
-  const path =
-    item.path != null && String(item.path).trim()
-      ? String(item.path).trim()
-      : "";
-  const status =
-    item.status != null && String(item.status).trim()
-      ? String(item.status).trim()
-      : "";
+  const path = trimmedText(item.path);
+  const status = trimmedText(item.status);
   const metaParts = [path, status].filter(Boolean);
-  const canBookmark =
-    bookmarkMode !== "none" && isBookmarkableItem(item) && onBookmark != null;
-  const isFolderRow =
-    item.folder === true ||
-    String(item.type ?? "").toLowerCase() === "folder";
-  const showPreview = !isFolderRow && onPreview != null;
-  const showCopy = !isFolderRow && onCopy != null;
-  const showDelete = !isFolderRow && onDelete != null;
-
-  let bookmarkLabel = message(MSG.BOOKMARK_ADD);
-  if (bookmarkMode === "remove" || (bookmarkMode === "toggle" && isBookmarked)) {
-    bookmarkLabel = message(MSG.BOOKMARK_REMOVE);
-  }
-
-  const bookmarkTitle =
-    bookmarkMode === "remove" || (bookmarkMode === "toggle" && isBookmarked)
-      ? message(MSG.BOOKMARK_REMOVE)
-      : message(MSG.BOOKMARK_ADD);
+  const flags = rowVisibilityFlags(bookmarkMode, item, {
+    onBookmark,
+    onPreview,
+    onCopy,
+    onDelete,
+  });
+  const bookmark = bookmarkControl(bookmarkMode, isBookmarked);
 
   return (
     <li
@@ -144,67 +344,47 @@ export function ContentListRow({
         {...{ [MKD_LANG_IGNORE_ATTR]: "1" as const }}
       >
         <span style={itemPrimaryStyle}>{label}</span>
-        {metaParts.length > 0 && (
-          <span style={itemMetaStyle} data-testid={`${testIdPrefix}-meta`}>
-            {metaParts.join(" · ")}
-          </span>
-        )}
+        <RowMeta parts={metaParts} testIdPrefix={testIdPrefix} />
       </div>
       <div style={itemActionsStyle}>
-        {canBookmark && (
-          <button
-            type="button"
-            style={actionButtonStyle(
-              bookmarkMode === "remove" || isBookmarked ? "danger" : "secondary",
-            )}
-            data-testid={`${testIdPrefix}-bookmark`}
-            aria-label={bookmarkTitle}
-            title={bookmarkTitle}
-            aria-pressed={
-              bookmarkMode === "toggle" ? isBookmarked : undefined
-            }
-            disabled={bookmarkPending}
-            onClick={() => onBookmark?.(item)}
-          >
-            {bookmarkPending ? message(MSG.LOADING) : bookmarkLabel}
-          </button>
+        {flags.canBookmark && (
+          <BookmarkButton
+            item={item}
+            control={bookmark}
+            pending={bookmarkPending}
+            onBookmark={onBookmark}
+            testIdPrefix={testIdPrefix}
+          />
         )}
-        {showPreview && (
-          <button
-            type="button"
-            style={actionButtonStyle("secondary")}
-            data-testid={`${testIdPrefix}-preview`}
+        {flags.showPreview && (
+          <RowActionButton
+            testId={`${testIdPrefix}-preview`}
+            labelKey={MSG.ROW_PREVIEW}
+            pending={rowActionPending === "preview"}
             disabled={rowActionPending != null}
+            tone="secondary"
             onClick={() => onPreview?.(item)}
-          >
-            {rowActionPending === "preview"
-              ? message(MSG.LOADING)
-              : message(MSG.ROW_PREVIEW)}
-          </button>
+          />
         )}
-        {showCopy && (
-          <button
-            type="button"
-            style={actionButtonStyle("secondary")}
-            data-testid={`${testIdPrefix}-copy`}
+        {flags.showCopy && (
+          <RowActionButton
+            testId={`${testIdPrefix}-copy`}
+            labelKey={MSG.ROW_COPY}
+            pending={rowActionPending === "copy"}
             disabled={rowActionPending != null}
+            tone="secondary"
             onClick={() => onCopy?.(item)}
-          >
-            {rowActionPending === "copy"
-              ? message(MSG.LOADING)
-              : message(MSG.ROW_COPY)}
-          </button>
+          />
         )}
-        {showDelete && (
-          <button
-            type="button"
-            style={actionButtonStyle("danger")}
-            data-testid={`${testIdPrefix}-delete`}
+        {flags.showDelete && (
+          <RowActionButton
+            testId={`${testIdPrefix}-delete`}
+            labelKey={MSG.ROW_DELETE}
+            pending={false}
             disabled={rowActionPending != null}
+            tone="danger"
             onClick={() => setConfirmingDelete(true)}
-          >
-            {message(MSG.ROW_DELETE)}
-          </button>
+          />
         )}
         {primaryAction ?? (
           <button
@@ -217,48 +397,21 @@ export function ContentListRow({
           </button>
         )}
       </div>
-      {showDelete && confirmingDelete && (
-        <div
-          role="alertdialog"
-          aria-label={message(MSG.ROW_DELETE_CONFIRM)}
-          data-testid={`${testIdPrefix}-delete-confirm-bar`}
-          style={{ display: "flex", gap: 8, alignItems: "center" }}
-        >
-          <span>{message(MSG.ROW_DELETE_CONFIRM)}</span>
-          <button
-            type="button"
-            style={actionButtonStyle("danger")}
-            data-testid={`${testIdPrefix}-delete-confirm`}
-            disabled={rowActionPending === "delete"}
-            onClick={() => {
-              setDeleteSubmitted(true);
-              onDelete?.(item);
-              // Hosts without a pending transition (plain seams) never
-              // flip rowActionPending; close on the next tick then. Real
-              // hosts pend synchronously, so the effect above closes the
-              // bar when the delete completes instead.
-              window.setTimeout(() => {
-                if (pendingRef.current == null) {
-                  setConfirmingDelete(false);
-                  setDeleteSubmitted(false);
-                }
-              }, 0);
-            }}
-          >
-            {rowActionPending === "delete"
-              ? message(MSG.LOADING)
-              : message(MSG.ROW_DELETE)}
-          </button>
-          <button
-            type="button"
-            style={actionButtonStyle("ghost")}
-            data-testid={`${testIdPrefix}-delete-cancel`}
-            disabled={rowActionPending != null}
-            onClick={() => setConfirmingDelete(false)}
-          >
-            {message(MSG.ROW_DELETE_CANCEL)}
-          </button>
-        </div>
+      {flags.showDelete && confirmingDelete && (
+        <DeleteConfirmBar
+          testIdPrefix={testIdPrefix}
+          rowActionPending={rowActionPending}
+          pendingRef={pendingRef}
+          onConfirm={() => {
+            setDeleteSubmitted(true);
+            onDelete?.(item);
+          }}
+          onClose={() => {
+            setConfirmingDelete(false);
+            setDeleteSubmitted(false);
+          }}
+          onCancel={() => setConfirmingDelete(false)}
+        />
       )}
     </li>
   );
