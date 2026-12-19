@@ -26,6 +26,24 @@ const K = {
   ADD_FIELD: "perc.ui.widgetbuilder.modern@Add Field",
   LABEL_REQUIRED: "perc.ui.widgetbuilder.modern@Label Required",
   PREFIX_REQUIRED: "perc.ui.widgetbuilder.modern@Prefix Required",
+  LABEL: "perc.ui.widgetbuilder.modern@Label",
+  PREFIX: "perc.ui.widgetbuilder.modern@Prefix",
+  VERSION: "perc.ui.widgetbuilder.modern@Version",
+  AUTHOR: "perc.ui.widgetbuilder.modern@Author",
+  PUBLISHER_URL: "perc.ui.widgetbuilder.modern@Publisher URL",
+  DESCRIPTION: "perc.ui.widgetbuilder.modern@Description",
+  RESPONSIVE: "perc.ui.widgetbuilder.modern@Responsive",
+  WIDGET_HTML: "perc.ui.widgetbuilder.modern@Widget HTML",
+  JS_RESOURCES: "perc.ui.widgetbuilder.modern@JS resources (one per line)",
+  CSS_RESOURCES: "perc.ui.widgetbuilder.modern@CSS resources (one per line)",
+  TOOLTIP_MESSAGE: "perc.ui.widgetbuilder.modern@Tooltip Message",
+  WIDGET_TRAY_ICON: "perc.ui.widgetbuilder.modern@Widget Tray Icon Path",
+  FIELDS: "perc.ui.widgetbuilder.modern@Fields",
+  FIELD_NAME: "perc.ui.widgetbuilder.modern@Field name",
+  FIELD_LABEL: "perc.ui.widgetbuilder.modern@Field label",
+  REMOVE_FIELD: "perc.ui.widgetbuilder.modern@Remove Field",
+  MOVE_UP: "perc.ui.widgetbuilder.modern@Move Up",
+  MOVE_DOWN: "perc.ui.widgetbuilder.modern@Move Down",
 };
 
 export interface DefinitionEditorProps {
@@ -52,6 +70,7 @@ export function DefinitionEditor({
   onCancel,
 }: DefinitionEditorProps): React.ReactElement {
   const [fieldName, setFieldName] = useState("");
+  const [fieldLabel, setFieldLabel] = useState("");
   const [fieldType, setFieldType] = useState(fieldTypes[0]);
   const [clientErrors, setClientErrors] = useState<string[]>([]);
 
@@ -90,16 +109,42 @@ export function DefinitionEditor({
     if (!fieldName.trim()) {
       return;
     }
+    // name and label are distinct (PSWidgetBuilderFieldData): the author may
+    // give a human label different from the storage name; blank label falls
+    // back to the name so simple fields stay one-input.
     const fields: WidgetField[] = [
       ...value.fieldsList.fields,
-      { name: fieldName.trim(), type: fieldType, label: fieldName.trim() },
+      {
+        name: fieldName.trim(),
+        type: fieldType,
+        label: fieldLabel.trim() || fieldName.trim(),
+      },
     ];
     onChange({ ...value, fieldsList: { fields } });
     setFieldName("");
+    setFieldLabel("");
   };
 
   const removeField = (index: number) => {
     const fields = value.fieldsList.fields.filter((_, i) => i !== index);
+    onChange({ ...value, fieldsList: { fields } });
+  };
+
+  const updateField = (index: number, patch: Partial<WidgetField>) => {
+    const fields = value.fieldsList.fields.map((f, i) =>
+      i === index ? { ...f, ...patch } : f,
+    );
+    onChange({ ...value, fieldsList: { fields } });
+  };
+
+  const moveField = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    const fields = [...value.fieldsList.fields];
+    if (target < 0 || target >= fields.length) {
+      return;
+    }
+    const [moved] = fields.splice(index, 1);
+    fields.splice(target, 0, moved);
     onChange({ ...value, fieldsList: { fields } });
   };
 
@@ -116,7 +161,7 @@ export function DefinitionEditor({
   return (
     <div data-testid="wb-definition-editor">
       <div style={row}>
-        <label htmlFor="wb-label">Label</label>
+        <label htmlFor="wb-label">{message(K.LABEL)}</label>
         <input
           id="wb-label"
           value={value.label}
@@ -126,7 +171,7 @@ export function DefinitionEditor({
         />
       </div>
       <div style={row}>
-        <label htmlFor="wb-prefix">Prefix</label>
+        <label htmlFor="wb-prefix">{message(K.PREFIX)}</label>
         <input
           id="wb-prefix"
           value={value.prefix}
@@ -136,7 +181,7 @@ export function DefinitionEditor({
         />
       </div>
       <div style={row}>
-        <label htmlFor="wb-version">Version</label>
+        <label htmlFor="wb-version">{message(K.VERSION)}</label>
         <input
           id="wb-version"
           value={value.version}
@@ -144,7 +189,7 @@ export function DefinitionEditor({
         />
       </div>
       <div style={row}>
-        <label htmlFor="wb-author">Author</label>
+        <label htmlFor="wb-author">{message(K.AUTHOR)}</label>
         <input
           id="wb-author"
           value={value.author}
@@ -152,7 +197,7 @@ export function DefinitionEditor({
         />
       </div>
       <div style={row}>
-        <label htmlFor="wb-url">Publisher URL</label>
+        <label htmlFor="wb-url">{message(K.PUBLISHER_URL)}</label>
         <input
           id="wb-url"
           value={value.publisherUrl}
@@ -160,12 +205,30 @@ export function DefinitionEditor({
         />
       </div>
       <div style={row}>
-        <label htmlFor="wb-desc">Description</label>
+        <label htmlFor="wb-desc">{message(K.DESCRIPTION)}</label>
         <textarea
           id="wb-desc"
           rows={3}
           value={value.description}
           onChange={(e) => set("description", e.target.value)}
+        />
+      </div>
+      <div style={row}>
+        <label htmlFor="wb-tooltip">{message(K.TOOLTIP_MESSAGE)}</label>
+        <input
+          id="wb-tooltip"
+          data-testid="wb-tooltip"
+          value={value.toolTipMessage}
+          onChange={(e) => set("toolTipMessage", e.target.value)}
+        />
+      </div>
+      <div style={row}>
+        <label htmlFor="wb-icon">{message(K.WIDGET_TRAY_ICON)}</label>
+        <input
+          id="wb-icon"
+          data-testid="wb-icon"
+          value={value.widgetTrayCustomizedIconPath}
+          onChange={(e) => set("widgetTrayCustomizedIconPath", e.target.value)}
         />
       </div>
       <div style={row}>
@@ -175,11 +238,11 @@ export function DefinitionEditor({
             checked={value.responsive}
             onChange={(e) => set("responsive", e.target.checked)}
           />{" "}
-          Responsive
+          {message(K.RESPONSIVE)}
         </label>
       </div>
       <div style={row}>
-        <label htmlFor="wb-html">Widget HTML</label>
+        <label htmlFor="wb-html">{message(K.WIDGET_HTML)}</label>
         <textarea
           id="wb-html"
           rows={8}
@@ -189,7 +252,7 @@ export function DefinitionEditor({
         />
       </div>
       <div style={row}>
-        <label htmlFor="wb-js">JS resources (one per line)</label>
+        <label htmlFor="wb-js">{message(K.JS_RESOURCES)}</label>
         <textarea
           id="wb-js"
           rows={3}
@@ -202,7 +265,7 @@ export function DefinitionEditor({
         />
       </div>
       <div style={row}>
-        <label htmlFor="wb-css">CSS resources (one per line)</label>
+        <label htmlFor="wb-css">{message(K.CSS_RESOURCES)}</label>
         <textarea
           id="wb-css"
           rows={3}
@@ -216,12 +279,61 @@ export function DefinitionEditor({
       </div>
 
       <fieldset style={{ marginBottom: 16 }}>
-        <legend>Fields</legend>
+        <legend>{message(K.FIELDS)}</legend>
         <ul>
           {value.fieldsList.fields.map((f, i) => (
-            <li key={`${f.name}-${i}`}>
-              {f.name} ({f.type}){" "}
-              <button type="button" onClick={() => removeField(i)}>
+            <li
+              key={`${f.name}-${i}`}
+              data-testid={`wb-field-row-${i}`}
+              style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 6 }}
+            >
+              <input
+                aria-label={message(K.FIELD_NAME)}
+                data-testid={`wb-field-name-${i}`}
+                value={f.name}
+                onChange={(e) => updateField(i, { name: e.target.value })}
+              />
+              <input
+                aria-label={message(K.FIELD_LABEL)}
+                data-testid={`wb-field-label-${i}`}
+                value={f.label ?? ""}
+                onChange={(e) => updateField(i, { label: e.target.value })}
+              />
+              <select
+                aria-label={f.type}
+                data-testid={`wb-field-type-${i}`}
+                value={f.type}
+                onChange={(e) => updateField(i, { type: e.target.value })}
+              >
+                {fieldTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                data-testid={`wb-field-move-up-${i}`}
+                disabled={i === 0}
+                onClick={() => moveField(i, -1)}
+              >
+                {message(K.MOVE_UP)}
+              </button>
+              <button
+                type="button"
+                data-testid={`wb-field-move-down-${i}`}
+                disabled={i === value.fieldsList.fields.length - 1}
+                onClick={() => moveField(i, 1)}
+              >
+                {message(K.MOVE_DOWN)}
+              </button>
+              <button
+                type="button"
+                data-testid={`wb-field-remove-${i}`}
+                aria-label={message(K.REMOVE_FIELD)}
+                title={message(K.REMOVE_FIELD)}
+                onClick={() => removeField(i)}
+              >
                 ×
               </button>
             </li>
@@ -229,18 +341,36 @@ export function DefinitionEditor({
         </ul>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <input
-            placeholder="field name"
+            data-testid="wb-add-field-name"
+            placeholder={message(K.FIELD_NAME)}
+            aria-label={message(K.FIELD_NAME)}
             value={fieldName}
             onChange={(e) => setFieldName(e.target.value)}
           />
-          <select value={fieldType} onChange={(e) => setFieldType(e.target.value)}>
+          <input
+            data-testid="wb-add-field-label"
+            placeholder={message(K.FIELD_LABEL)}
+            aria-label={message(K.FIELD_LABEL)}
+            value={fieldLabel}
+            onChange={(e) => setFieldLabel(e.target.value)}
+          />
+          <select
+            data-testid="wb-add-field-type"
+            aria-label={fieldType}
+            value={fieldType}
+            onChange={(e) => setFieldType(e.target.value)}
+          >
             {fieldTypes.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>
             ))}
           </select>
-          <button type="button" onClick={addField}>
+          <button
+            type="button"
+            data-testid="wb-add-field-btn"
+            onClick={addField}
+          >
             {message(K.ADD_FIELD)}
           </button>
         </div>

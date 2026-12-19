@@ -25,6 +25,14 @@ const K = {
   EDIT: "perc.ui.widgetbuilder.modern@Edit",
   DELETE: "perc.ui.widgetbuilder.modern@Delete",
   DEPLOY: "perc.ui.widgetbuilder.modern@Deploy",
+  LABEL: "perc.ui.widgetbuilder.modern@Label",
+  PREFIX: "perc.ui.widgetbuilder.modern@Prefix",
+  VERSION: "perc.ui.widgetbuilder.modern@Version",
+  ACTIONS: "perc.ui.widgetbuilder.modern@Actions",
+  DEPLOYED_STATUS: "perc.ui.widgetbuilder.modern@Deployed Status",
+  DEPLOYED: "perc.ui.widgetbuilder.modern@Deployed",
+  NOT_DEPLOYED: "perc.ui.widgetbuilder.modern@Not deployed",
+  UNKNOWN: "perc.ui.widgetbuilder.modern@Unknown",
 };
 
 export interface DefinitionListProps {
@@ -55,10 +63,11 @@ export function DefinitionList({
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead>
             <tr>
-              <th align="left">Label</th>
-              <th align="left">Prefix</th>
-              <th align="left">Version</th>
-              <th align="left">Actions</th>
+              <th align="left">{message(K.LABEL)}</th>
+              <th align="left">{message(K.PREFIX)}</th>
+              <th align="left">{message(K.VERSION)}</th>
+              <th align="left">{message(K.DEPLOYED_STATUS)}</th>
+              <th align="left">{message(K.ACTIONS)}</th>
             </tr>
           </thead>
           <tbody>
@@ -69,6 +78,17 @@ export function DefinitionList({
                   <td style={{ padding: 8 }}>{s.label ?? id}</td>
                   <td style={{ padding: 8 }}>{s.prefix}</td>
                   <td style={{ padding: 8 }}>{s.version}</td>
+                  <td style={{ padding: 8 }}>
+                    {s.deployed === true ? (
+                      <span data-testid="wb-deployed-badge">{message(K.DEPLOYED)}</span>
+                    ) : s.deployed === false ? (
+                      <span data-testid="wb-not-deployed-badge">
+                        {message(K.NOT_DEPLOYED)}
+                      </span>
+                    ) : (
+                      <span data-testid="wb-deployed-unknown">{message(K.UNKNOWN)}</span>
+                    )}
+                  </td>
                   <td style={{ padding: 8, display: "flex", gap: 8 }}>
                     <button type="button" onClick={() => onEdit(id)}>
                       {message(K.EDIT)}

@@ -21,6 +21,7 @@ Extension points, REST, assemblers, Virtual Sites, and building Percussion CMS 8
 - [Pilot product package walkthrough](id:developer-page-package-pilot)
 - [Nav slots manifest authoring](id:developer-nav-slots-manifest)
 - [Form widget rich-text editor](id:developer-widget-editor)
+- [Widget Builder](id:developer-widget-builder)
 - [Calendar 2.0 widget runtime](id:developer-calendar-widget)
 - [Build from source](id:developer-build-source)
 

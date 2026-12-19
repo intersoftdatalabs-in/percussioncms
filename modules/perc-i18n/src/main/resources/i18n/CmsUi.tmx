@@ -25465,6 +25465,72 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="zh-cn"><seg>证实</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>證實</seg></tuv>
     <tuv xml:lang="ru"><seg>Подтвердить</seg></tuv><tuv xml:lang="he"><seg>לְאַמֵת</seg></tuv><tuv xml:lang="uk"><seg>Перевірити</seg></tuv><tuv xml:lang="lou"><seg>Validate</seg></tuv><tuv xml:lang="pl"><seg>Uprawomocnić</seg></tuv><tuv xml:lang="tr"><seg>Doğrula</seg></tuv><tuv xml:lang="nb"><seg>Bekreft</seg></tuv><tuv xml:lang="sv"><seg>Bekräfta</seg></tuv></tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Label">
+      <tuv xml:lang="en-us"><seg>Label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Prefix">
+      <tuv xml:lang="en-us"><seg>Prefix</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Version">
+      <tuv xml:lang="en-us"><seg>Version</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Author">
+      <tuv xml:lang="en-us"><seg>Author</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Publisher URL">
+      <tuv xml:lang="en-us"><seg>Publisher URL</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Description">
+      <tuv xml:lang="en-us"><seg>Description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Responsive">
+      <tuv xml:lang="en-us"><seg>Responsive</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Widget HTML">
+      <tuv xml:lang="en-us"><seg>Widget HTML</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@JS resources (one per line)">
+      <tuv xml:lang="en-us"><seg>JS resources (one per line)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@CSS resources (one per line)">
+      <tuv xml:lang="en-us"><seg>CSS resources (one per line)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Tooltip Message">
+      <tuv xml:lang="en-us"><seg>Tooltip Message</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Widget Tray Icon Path">
+      <tuv xml:lang="en-us"><seg>Widget Tray Icon Path</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Fields">
+      <tuv xml:lang="en-us"><seg>Fields</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Field name">
+      <tuv xml:lang="en-us"><seg>Field name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Field label">
+      <tuv xml:lang="en-us"><seg>Field label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Remove Field">
+      <tuv xml:lang="en-us"><seg>Remove Field</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Move Up">
+      <tuv xml:lang="en-us"><seg>Move Up</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Move Down">
+      <tuv xml:lang="en-us"><seg>Move Down</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Actions">
+      <tuv xml:lang="en-us"><seg>Actions</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Deployed Status">
+      <tuv xml:lang="en-us"><seg>Deployed Status</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Not deployed">
+      <tuv xml:lang="en-us"><seg>Not deployed</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.widgetbuilder.modern@Unknown">
+      <tuv xml:lang="en-us"><seg>Unknown</seg></tuv>
+    </tu>
     <tu tuid="perc.ui.widgetbuilder.modern@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
       <tuv xml:lang="ar"><seg>يلغي</seg></tuv>

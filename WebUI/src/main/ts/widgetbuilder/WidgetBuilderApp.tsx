@@ -20,6 +20,7 @@ import {
   deleteDefinition,
   deployDefinition,
   fetchSummaries,
+  isDefinitionDeployed,
   isWidgetBuilderActive,
   loadDefinition,
   saveDefinition,
@@ -63,6 +64,10 @@ function normalizeSummaries(raw: unknown[]): WidgetSummary[] {
       version: String(o.version ?? ""),
       description: String(o.description ?? ""),
       author: String(o.author ?? ""),
+      toolTipMessage: String(o.toolTipMessage ?? ""),
+      widgetTrayCustomizedIconPath: String(
+        o.widgetTrayCustomizedIconPath ?? "",
+      ),
     };
   });
 }
@@ -91,7 +96,22 @@ export function WidgetBuilderApp(
 
   const reloadList = useCallback(async () => {
     const list = await fetchSummaries();
-    setSummaries(normalizeSummaries(list));
+    const normalized = normalizeSummaries(list);
+    // Best-effort deployed status per row (GET /deployed/{id}); a failed
+    // probe leaves `deployed` unset so the list shows Unknown, not an error.
+    const withStatus = await Promise.all(
+      normalized.map(async (s) => {
+        if (s.widgetId == null || s.widgetId === "") {
+          return s;
+        }
+        try {
+          return { ...s, deployed: await isDefinitionDeployed(s.widgetId) };
+        } catch {
+          return s;
+        }
+      }),
+    );
+    setSummaries(withStatus);
   }, []);
 
   useEffect(() => {
@@ -206,6 +226,7 @@ export function WidgetBuilderApp(
     try {
       await deployDefinition(id);
       setStatus(message(K.DEPLOYED));
+      await reloadList();
     } catch {
       setError(message(K.ERROR));
     } finally {
