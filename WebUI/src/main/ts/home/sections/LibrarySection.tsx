@@ -15,7 +15,13 @@
  * limitations under the License.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { isSessionRedirectError } from "../../api/client";
 import {
   contentItemId,
@@ -104,10 +110,17 @@ export function LibrarySection({
     [onApiError],
   );
 
+  // Refresh the folder current at completion time, not the folder the
+  // row action started from (navigation may have moved on meanwhile).
+  const pathRef = useRef(path);
+  useEffect(() => {
+    pathRef.current = path;
+  }, [path]);
+
   const rowActions = useHomeRowActions({
     onRefresh: async () => {
-      if (path) {
-        await loadFolder(path);
+      if (pathRef.current) {
+        await loadFolder(pathRef.current);
       }
     },
     preview: onPreviewItem,

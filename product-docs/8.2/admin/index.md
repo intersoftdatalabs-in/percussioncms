@@ -99,10 +99,12 @@ and **Library** non-folder items — offer **Preview**, **Copy**, and
   actions; open the folder to work with its contents.
 
 In the **Page** and **Asset** create wizards, the **Recent vs All** toggle
-narrows the Template/Asset Type and Folder choices to the ones linked to
-items you recently worked on (**Recent**), or shows every choice (**All**,
-the default). If no recent item links to a choice, the wizard falls back to
-showing all choices so create is never blocked by an empty recent list.
+narrows the Template/Asset Type and Folder choices to the choices the
+server tracks as recently used for you — recent page templates and site
+folders for the chosen site, recent asset types and asset folders for
+assets (**Recent**) — or shows every choice (**All**, the default). If no
+recent choice matches, the wizard falls back to showing all choices so
+create is never blocked by an empty recent list.
 
 ## Product Admin navigation (SPA)
 

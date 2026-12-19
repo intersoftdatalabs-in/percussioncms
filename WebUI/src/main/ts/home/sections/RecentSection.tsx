@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   contentItemId,
   fetchRecentItems,
@@ -52,18 +52,31 @@ export function RecentSection({
   const [error, setError] = useState<string | null>(null);
   const bookmarks = useBookmarks(true);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const list = await fetchRecentItems("item");
+      if (!mountedRef.current) {
+        return;
+      }
       setItems(list);
       setError(null);
     } catch (err: unknown) {
-      if (!isSessionRedirectError(err)) {
+      if (mountedRef.current && !isSessionRedirectError(err)) {
         setError(formatApiError(err, message(MSG.ERROR_GENERIC)));
       }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 

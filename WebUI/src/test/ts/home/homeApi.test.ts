@@ -30,6 +30,7 @@ import {
   fetchAssetTypes,
   fetchMyContent,
   fetchRecentAssetFolderPaths,
+  fetchRecentAssetTypes,
   fetchRecentSiteFolderPaths,
   fetchRecentTemplates,
   fetchRecentItems,
@@ -192,6 +193,28 @@ describe("homeApi", () => {
     ]);
     const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toContain("/recentmanagement/recent/asset-folder");
+  });
+
+  it("fetchRecentAssetTypes hits the asset-type endpoint (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse({
+        WidgetContentType: [
+          {
+            contentTypeId: 1075,
+            widgetId: "percImage",
+            widgetLabel: "Image",
+            contentTypeName: "percImageAsset",
+          },
+        ],
+      }),
+    );
+    const types = await fetchRecentAssetTypes();
+    expect(types).toEqual([
+      expect.objectContaining({ id: "percImage", label: "Image" }),
+    ]);
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/recentmanagement/recent/asset-type");
   });
 
   it("buildHomeSearchFields maps workflow/state/type and omits blanks (#8543)", () => {
