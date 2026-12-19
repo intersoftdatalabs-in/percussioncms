@@ -1793,6 +1793,7 @@ export function PipelineDetailPanel({
   const resultPageInflight = useRef(false);
   const tracingInflight = useRef(false);
   const securityInflight = useRef(false);
+  const notifierTestSeqRef = useRef(0);
   const mountedRef = useRef(true);
 
   // Live design-time catalog metadata (#8352, CAT-01..CAT-03): Database Explorer
@@ -1995,6 +1996,7 @@ export function PipelineDetailPanel({
     setNotifierTestBusy(false);
     setNotifierTestResult(null);
     setNotifierTestError(null);
+    notifierTestSeqRef.current += 1;
     setOpenApiFormat("yaml");
     setOpenApiText(null);
     setOpenApiError(null);
@@ -4514,18 +4516,23 @@ export function PipelineDetailPanel({
 
   async function onTestNotifier(): Promise<void> {
     if (!detail || notifierTestBusy) return;
+    const seq = ++notifierTestSeqRef.current;
     setNotifierTestBusy(true);
     setNotifierTestError(null);
     setNotifierTestResult(null);
     try {
       const result = await testNotifier(idOrName);
-      if (!mountedRef.current) return;
+      // Discard stale responses: the panel stays mounted across app switches, so a late
+      // result for the previous application must never render under the new one (#8550).
+      if (!mountedRef.current || seq !== notifierTestSeqRef.current) return;
       setNotifierTestResult(result);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== notifierTestSeqRef.current) return;
       setNotifierTestError(securityErrMsg(err, DEV_MSG.PIPE_HTTP_ALLOWLIST_ERROR));
     } finally {
-      if (mountedRef.current) setNotifierTestBusy(false);
+      if (mountedRef.current && seq === notifierTestSeqRef.current) {
+        setNotifierTestBusy(false);
+      }
     }
   }
 

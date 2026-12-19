@@ -3810,6 +3810,50 @@ describe("PipelineDetailPanel", () => {
     });
   });
 
+  it("discards a stale notifier test result after switching applications (#8550)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    let resolveTest!: (value: unknown) => void;
+    testNotifier.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveTest = resolve;
+        }),
+    );
+    const view = renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-notifier-test"));
+    expect(testNotifier).toHaveBeenCalledWith("sys_cmpDocuments");
+
+    // Switch applications while the SMTP test is still in flight.
+    view.rerender(
+      <BootstrapProvider
+        value={{
+          userName: "admin",
+          locale: "en-us",
+          entry: "developer",
+          isAdmin: true,
+          isDesigner: true,
+          isWidgetBuilderActive: false,
+          allowExternalAvatarFetch: true,
+        }}
+      >
+        <PipelineDetailPanel idOrName="otherApp" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    resolveTest({
+      status: "sent",
+      appName: "sys_cmpDocuments",
+      server: "127.0.0.1",
+      recipientCount: 1,
+    });
+    // The stale result must never render under otherApp.
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-pipe-notifier-test-result")).toBeNull();
+    });
+  });
+
   it("loads security settings when admin flips true on the same mount", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     getSecurity.mockResolvedValue({
