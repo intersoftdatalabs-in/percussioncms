@@ -4818,12 +4818,12 @@ class PipelinesAdaptorTest {
   @Test
   void putMapper_validatesDocumentFieldsAgainstJsonSchemaRef(@TempDir Path store) throws Exception {
     Path schemas = Files.createDirectories(store.resolve("schemas"));
-    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8529, precedent
-    // #8484) — JSON Schema payload text and the store-relative jsonSchemaRef logical path
-    // (always '/' by contract), not an OS filesystem join; files are written via Path.resolve.
     Files.writeString(
         schemas.resolve("item.json"),
         "{\"type\":\"object\",\"properties\":{\"name\":{},\"sku\":{},"
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8529,
+            // precedent #8484) — JSON Schema payload text, not an OS filesystem join; the file
+            // is written via Path.resolve and named by the logical jsonSchemaRef further below.
             + "\"address\":{\"type\":\"object\",\"properties\":{\"city\":{}}}}}");
     PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);

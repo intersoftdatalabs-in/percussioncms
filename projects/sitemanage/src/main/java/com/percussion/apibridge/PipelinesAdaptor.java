@@ -2106,30 +2106,19 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (tank == null) {
       throw new WebApplicationException("Page Data Tank body is required", 400);
     }
-    String schemaSource = tank.getSchemaSource();
-    boolean clearSchema = schemaSource != null && schemaSource.isBlank();
-    if (schemaSource != null && !schemaSource.isBlank()) {
-      schemaSource = requireValidSchemaSource(schemaSource.trim());
-    }
-    String actionField = tank.getActionTypeXmlField();
-    boolean clearAction = actionField != null && actionField.isBlank();
-    if (actionField != null && !actionField.isBlank()) {
-      actionField = requireValidActionTypeXmlField(actionField);
-    }
-    // JSON Schema contract (#8405, PDT-03): inline schema is validated fail-closed at save time
-    // (unknown $ref targets and malformed keywords are 400s, not runtime surprises). The ref is
-    // a store-relative path only — absolute paths, URI schemes, and parent traversal are refused
-    // here and re-guarded at execute time.
-    String jsonSchema = tank.getJsonSchema();
-    boolean clearJsonSchema = jsonSchema != null && jsonSchema.isBlank();
-    if (jsonSchema != null && !jsonSchema.isBlank()) {
-      jsonSchema = requireValidInlineJsonSchema(jsonSchema);
-    }
-    String jsonSchemaRef = tank.getJsonSchemaRef();
-    boolean clearJsonSchemaRef = jsonSchemaRef != null && jsonSchemaRef.isBlank();
-    if (jsonSchemaRef != null && !jsonSchemaRef.isBlank()) {
-      jsonSchemaRef = requireValidJsonSchemaRef(jsonSchemaRef.trim());
-    }
+    // Per-field save semantics (null preserves, blank clears): each normalizer validates/trims
+    // a non-blank value fail-closed and maps null/blank to null; the clear flags carry the
+    // blank intent into attachPageTank. JSON Schema contract (#8405, PDT-03): inline schema is
+    // validated at save time and the ref is a store-relative path only — absolute paths, URI
+    // schemes, and parent traversal are refused here and re-guarded at execute time.
+    String schemaSource = normalizeSchemaSource(tank.getSchemaSource());
+    boolean clearSchema = isClearingValue(tank.getSchemaSource());
+    String actionField = normalizeActionTypeXmlField(tank.getActionTypeXmlField());
+    boolean clearAction = isClearingValue(tank.getActionTypeXmlField());
+    String jsonSchema = normalizeInlineJsonSchema(tank.getJsonSchema());
+    boolean clearJsonSchema = isClearingValue(tank.getJsonSchema());
+    String jsonSchemaRef = normalizeJsonSchemaRef(tank.getJsonSchemaRef());
+    boolean clearJsonSchemaRef = isClearingValue(tank.getJsonSchemaRef());
     Boolean jsonSchemaEnabled = tank.getJsonSchemaEnabled();
 
     PSRequest req = PSSecurityFilter.getCurrentRequest();
@@ -2626,6 +2615,39 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       out.setJsonSchemaEnabled(stage.isJsonSchemaEnabled());
     }
     return out;
+  }
+
+  /** True when a page tank field value is the blank "clear this field" sentinel (not null). */
+  private static boolean isClearingValue(String value) {
+    return value != null && value.isBlank();
+  }
+
+  /** Normalize a schema source for save: null/blank → null, otherwise shape-validated (PDT-05). */
+  private static String normalizeSchemaSource(String schemaSource) {
+    return schemaSource == null || schemaSource.isBlank()
+        ? null
+        : requireValidSchemaSource(schemaSource.trim());
+  }
+
+  /** Normalize an action-type XML field for save: null/blank → null, otherwise validated. */
+  private static String normalizeActionTypeXmlField(String actionField) {
+    return actionField == null || actionField.isBlank()
+        ? null
+        : requireValidActionTypeXmlField(actionField);
+  }
+
+  /** Normalize an inline JSON Schema for save: null/blank → null, otherwise validated (PDT-03). */
+  private static String normalizeInlineJsonSchema(String jsonSchema) {
+    return jsonSchema == null || jsonSchema.isBlank()
+        ? null
+        : requireValidInlineJsonSchema(jsonSchema);
+  }
+
+  /** Normalize a {@code jsonSchemaRef} for save: null/blank → null, otherwise validated (#8405). */
+  private static String normalizeJsonSchemaRef(String jsonSchemaRef) {
+    return jsonSchemaRef == null || jsonSchemaRef.isBlank()
+        ? null
+        : requireValidJsonSchemaRef(jsonSchemaRef.trim());
   }
 
   /** Validate/trims a page tank action-type XML field name (PDT-02 length cap, fail-closed). */
