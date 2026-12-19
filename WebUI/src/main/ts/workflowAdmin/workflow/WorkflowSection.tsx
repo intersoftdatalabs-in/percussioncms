@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { formatApiError, get, post, put, del } from "../../api/client";
 import {
   createWorkflowStep,
@@ -117,7 +117,13 @@ export function isWorkflowStepChanged(original: WorkflowStep, updated: WorkflowS
  * steps with 409 after the duplicate create has already persisted.
  * Matched steps are only planned as updates when an editable field actually
  * changed. Creates carry the preceding list step as `afterStep` so
- * insertion order follows the editor order.
+ * insertion order follows the editor order. When the loaded identity has
+ * no match — e.g. a partial-save retry whose baseline already advanced to
+ * the persisted name while the editor step still carries the pre-rename
+ * `originalName` — matching falls back to the step's current name, so an
+ * already-persisted create/rename is recognized (and, its fields being
+ * unchanged, not rewritten) instead of replayed into a duplicate/not-found
+ * rejection (#8544 re-review BLOCK).
  */
 export function planWorkflowStepSync(
   original: WorkflowStep[],
@@ -132,9 +138,15 @@ export function planWorkflowStepSync(
   const updates: { originalName: string; step: WorkflowStep }[] = [];
   updated.forEach((step, i) => {
     const identity = (step.originalName ?? step.name).trim().toLowerCase();
-    const matchIndex = identity
+    let matchIndex = identity
       ? unmatched.findIndex((s) => s.name.trim().toLowerCase() === identity)
       : -1;
+    if (matchIndex < 0) {
+      const currentName = step.name.trim().toLowerCase();
+      matchIndex = currentName
+        ? unmatched.findIndex((s) => s.name.trim().toLowerCase() === currentName)
+        : -1;
+    }
     if (matchIndex >= 0) {
       const [existing] = unmatched.splice(matchIndex, 1);
       if (isWorkflowStepChanged(existing, step)) {
@@ -149,14 +161,54 @@ export function planWorkflowStepSync(
   return { creates, updates, deletes };
 }
 
+/** One step write that the server has accepted, in sync order. */
+export type PersistedStepWrite =
+  | { kind: "update"; originalName: string; step: WorkflowStep }
+  | { kind: "create"; step: WorkflowStep }
+  | { kind: "delete"; name: string };
+
+/**
+ * Advance a persisted-step baseline by one accepted write: an update lands
+ * under its new name with `originalName` reset to that name, a create joins
+ * the baseline under its own name, a delete leaves it. Used after every
+ * successful write so a mid-sync failure leaves the baseline describing
+ * exactly what the server holds (#8544 re-review BLOCK).
+ */
+export function applyPersistedStepWrite(
+  baseline: WorkflowStep[],
+  write: PersistedStepWrite,
+): WorkflowStep[] {
+  if (write.kind === "delete") {
+    const key = write.name.trim().toLowerCase();
+    return baseline.filter((s) => s.name.trim().toLowerCase() !== key);
+  }
+  if (write.kind === "create") {
+    const key = write.step.name.trim().toLowerCase();
+    if (baseline.some((s) => s.name.trim().toLowerCase() === key)) {
+      return baseline;
+    }
+    return [...baseline, { ...write.step, originalName: write.step.name }];
+  }
+  const key = write.originalName.trim().toLowerCase();
+  return baseline.map((s) =>
+    s.name.trim().toLowerCase() === key
+      ? { ...write.step, position: s.position, originalName: write.step.name }
+      : s,
+  );
+}
+
 /**
  * Persist the step sync plan through the per-step endpoints (same backend
  * Developer's WorkflowStepsTabSection uses). Updates and creates run first
- * (creates may anchor on updated steps); deletes run last.
+ * (creates may anchor on updated steps); deletes run last. `onPersisted`
+ * fires immediately after each accepted write — before the next write is
+ * attempted — so the caller can advance its persisted baseline write by
+ * write and a mid-sync failure never leaves it stale.
  */
 export async function syncWorkflowSteps(
   workflowName: string,
   plan: ReturnType<typeof planWorkflowStepSync>,
+  onPersisted?: (write: PersistedStepWrite) => void,
 ): Promise<void> {
   for (const { originalName, step } of plan.updates) {
     await updateWorkflowStep(workflowName, originalName, {
@@ -166,6 +218,7 @@ export async function syncWorkflowSteps(
       contentValidValue: step.contentValidValue ?? "n",
       ...(step.sortOrder !== undefined ? { sortOrder: step.sortOrder } : {}),
     });
+    onPersisted?.({ kind: "update", originalName, step });
   }
   for (const { step, afterStep } of plan.creates) {
     await createWorkflowStep(workflowName, {
@@ -176,9 +229,11 @@ export async function syncWorkflowSteps(
       contentValidValue: step.contentValidValue ?? "n",
       ...(step.sortOrder !== undefined ? { sortOrder: step.sortOrder } : {}),
     });
+    onPersisted?.({ kind: "create", step });
   }
   for (const name of plan.deletes) {
     await deleteWorkflowStep(workflowName, name);
+    onPersisted?.({ kind: "delete", name });
   }
 }
 
@@ -239,6 +294,15 @@ export const WorkflowSection: React.FC = () => {
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>([]);
   const [availableRoles, setAvailableRoles] = useState<string[]>([]);
   const [selectedWorkflow, setSelectedWorkflow] = useState<WorkflowDefinition | null>(null);
+  // Mirror of the persisted baseline for use inside the async save flow,
+  // where React state may not yet have re-rendered between writes. The
+  // baseline advances after every accepted write (see handleSave), so a
+  // retry after a mid-sync failure replans only un-persisted operations.
+  const selectedWorkflowRef = useRef<WorkflowDefinition | null>(null);
+  const setPersistedBaseline = (wf: WorkflowDefinition | null) => {
+    selectedWorkflowRef.current = wf;
+    setSelectedWorkflow(wf);
+  };
   const [isEditing, setIsEditing] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -277,7 +341,7 @@ export const WorkflowSection: React.FC = () => {
   }, []);
 
   const handleCreate = () => {
-    setSelectedWorkflow(null);
+    setPersistedBaseline(null);
     setIsEditing(true);
   };
 
@@ -312,7 +376,7 @@ export const WorkflowSection: React.FC = () => {
     } catch {
       // Fall back to the list row (no steps) rather than blocking the editor.
     }
-    setSelectedWorkflow(detail);
+    setPersistedBaseline(detail);
     setIsEditing(true);
   };
 
@@ -334,21 +398,51 @@ export const WorkflowSection: React.FC = () => {
   };
 
   const handleSave = async (wf: WorkflowDefinition) => {
+    // The baseline tracks exactly what the server has persisted and is
+    // advanced after EVERY accepted write (workflow POST/PUT, then each
+    // step write via syncWorkflowSteps' onPersisted) BEFORE the next write
+    // is attempted. A mid-sync failure therefore leaves the baseline at the
+    // persisted state — created steps present, renamed steps under their
+    // new names, a formerly-new workflow identified — so the retry plan
+    // contains only not-yet-persisted operations instead of replaying
+    // persisted creates/renames/the workflow POST into duplicate/not-found
+    // rejections (Developer peer reloads its detail after each write;
+    // #8544 re-review BLOCK). Only this snapshot moves: the editor keeps
+    // its own form state, so unsaved edits survive a baseline advance.
+    let baseline = selectedWorkflowRef.current;
     try {
       // PSUiWorkflow wire shape ({Workflow:{...}} root wrapper) — the legacy
       // editor shape ({name,isDefault,...}) bound to nothing, so saves never
       // persisted (#8544).
-      const payload = toWorkflowWirePayload(wf, selectedWorkflow?.name ?? wf.name);
-      if (selectedWorkflow) {
+      const payload = toWorkflowWirePayload(wf, baseline?.name ?? wf.name);
+      if (baseline) {
         await put(`${PATHS.WORKFLOWS}${encodeURIComponent(wf.name)}`, payload);
+        baseline = {
+          ...baseline,
+          name: wf.name,
+          isDefault: wf.isDefault,
+          stagingRoleId: wf.stagingRoleId,
+        };
+        setPersistedBaseline(baseline);
       } else {
         await post(`${PATHS.WORKFLOWS}${encodeURIComponent(wf.name)}`, payload);
+        baseline = {
+          name: wf.name,
+          isDefault: wf.isDefault,
+          stagingRoleId: wf.stagingRoleId,
+          steps: [],
+        };
+        setPersistedBaseline(baseline);
       }
       // Step fields (incl. #8401 description/contentValidValue/sortOrder)
       // persist through the per-step endpoints, as in Developer.
-      const plan = planWorkflowStepSync(selectedWorkflow?.steps ?? [], wf.steps);
+      const plan = planWorkflowStepSync(baseline.steps, wf.steps);
       if (plan.creates.length > 0 || plan.updates.length > 0 || plan.deletes.length > 0) {
-        await syncWorkflowSteps(wf.name, plan);
+        await syncWorkflowSteps(wf.name, plan, (write) => {
+          if (!baseline) return;
+          baseline = { ...baseline, steps: applyPersistedStepWrite(baseline.steps, write) };
+          setPersistedBaseline(baseline);
+        });
       }
       setIsEditing(false);
       await loadData();
