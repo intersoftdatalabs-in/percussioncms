@@ -88,11 +88,13 @@ import jakarta.ws.rs.core.Response;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -504,7 +506,14 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     String resolvedName = workflow.getName();
     String current = stepName.trim();
     IPSSteppedWorkflowService stepped = requireSteppedService();
-    PSUiWorkflow payload = buildStepPayload(resolvedName, newName, current, body);
+    // The stepped update replaces the step's whole transition list with the
+    // payload's, so retained roles must carry their existing transitions
+    // (Submit/Reject/custom) forward instead of a Submit-only rebuild —
+    // otherwise any metadata edit destroys the step's transition config
+    // (#8544 Erlang BLOCK). New roles still default to Submit.
+    Map<String, PSUiWorkflowStepRole> preservedRoles =
+        preservedStepRoles(lookupUiWorkflow(resolvedName), current);
+    PSUiWorkflow payload = buildStepPayload(resolvedName, newName, current, body, preservedRoles);
     try {
       PSUiWorkflow saved = stepped.updateStep(resolvedName, current, payload);
       return toWorkflowSummary(saved, resolvedName, null);
@@ -1802,6 +1811,15 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
 
   private static PSUiWorkflow buildStepPayload(
       String workflowName, String stepName, String previousStepName, WorkflowStepWrite body) {
+    return buildStepPayload(workflowName, stepName, previousStepName, body, Map.of());
+  }
+
+  private static PSUiWorkflow buildStepPayload(
+      String workflowName,
+      String stepName,
+      String previousStepName,
+      WorkflowStepWrite body,
+      Map<String, PSUiWorkflowStepRole> preservedRoles) {
     PSUiWorkflow ui = new PSUiWorkflow();
     ui.setWorkflowName(workflowName);
     ui.setPreviousStepName(previousStepName);
@@ -1816,24 +1834,76 @@ public class WorkflowsAdaptor implements IWorkflowsAdaptor {
     step.setSortOrder(body.getSortOrder());
     List<String> roles = body.getRoleNames();
     if (roles == null || roles.isEmpty()) {
-      step.getStepRoles().add(roleWithSubmit("Admin"));
+      step.getStepRoles().add(roleWithSubmit("Admin", preservedRoles));
     } else {
       for (String role : roles) {
         if (role != null && !role.isBlank()) {
-          step.getStepRoles().add(roleWithSubmit(role.trim()));
+          step.getStepRoles().add(roleWithSubmit(role.trim(), preservedRoles));
         }
       }
       if (step.getStepRoles().isEmpty()) {
-        step.getStepRoles().add(roleWithSubmit("Admin"));
+        step.getStepRoles().add(roleWithSubmit("Admin", preservedRoles));
       }
     }
     ui.getWorkflowSteps().add(step);
     return ui;
   }
 
-  private static PSUiWorkflowStepRole roleWithSubmit(String roleName) {
+  /**
+   * Existing role assignments (with their full transition lists and notify
+   * flags) for one step of a loaded {@link PSUiWorkflow}, keyed by lowercase
+   * role name. Empty when the workflow or step cannot be located; callers
+   * then fall back to the Submit-only default per role.
+   */
+  private static Map<String, PSUiWorkflowStepRole> preservedStepRoles(
+      PSUiWorkflow existing, String stepName) {
+    Map<String, PSUiWorkflowStepRole> preserved = new HashMap<>();
+    if (existing == null || existing.getWorkflowSteps() == null || stepName == null) {
+      return preserved;
+    }
+    for (PSUiWorkflowStep step : existing.getWorkflowSteps()) {
+      if (step == null || step.getStepName() == null) {
+        continue;
+      }
+      if (!step.getStepName().trim().equalsIgnoreCase(stepName.trim())) {
+        continue;
+      }
+      if (step.getStepRoles() != null) {
+        for (PSUiWorkflowStepRole role : step.getStepRoles()) {
+          if (role != null && role.getRoleName() != null && !role.getRoleName().isBlank()) {
+            preserved.put(role.getRoleName().trim().toLowerCase(Locale.ROOT), role);
+          }
+        }
+      }
+      break;
+    }
+    return preserved;
+  }
+
+  private static PSUiWorkflowStepRole roleWithSubmit(
+      String roleName, Map<String, PSUiWorkflowStepRole> preservedRoles) {
     PSUiWorkflowStepRole role = new PSUiWorkflowStepRole(roleName, 0);
-    role.getRoleTransitions().add(new PSUiWorkflowStepRoleTransition("Submit"));
+    PSUiWorkflowStepRole preserved =
+        preservedRoles == null
+            ? null
+            : preservedRoles.get(roleName.trim().toLowerCase(Locale.ROOT));
+    if (preserved != null) {
+      // Carry the role's existing transitions (Reject/custom included) and
+      // notify flag into the update payload; a role with no recorded
+      // transitions keeps the Submit default below.
+      for (PSUiWorkflowStepRoleTransition transition : preserved.getRoleTransitions()) {
+        if (transition != null && transition.getTransitionPermission() != null) {
+          role.getRoleTransitions()
+              .add(new PSUiWorkflowStepRoleTransition(transition.getTransitionPermission()));
+        }
+      }
+      if (Boolean.TRUE.equals(preserved.isEnableNotification())) {
+        role.setEnableNotification(Boolean.TRUE);
+      }
+    }
+    if (role.getRoleTransitions().isEmpty()) {
+      role.getRoleTransitions().add(new PSUiWorkflowStepRoleTransition("Submit"));
+    }
     return role;
   }
 

@@ -18,10 +18,15 @@ import React from "react";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
+  applyPersistedStepWrite,
+  planWorkflowStepSync,
   toWorkflowDefinition,
+  toWorkflowWirePayload,
   WorkflowSection,
 } from "../../../main/ts/workflowAdmin/workflow/WorkflowSection";
+import type { WorkflowStep } from "../../../main/ts/workflowAdmin/workflow/WorkflowStepList";
 import * as client from "../../../main/ts/api/client";
+import * as workflowsApi from "../../../main/ts/api/developer/workflowsApi";
 
 vi.mock("../../../main/ts/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof client>();
@@ -31,6 +36,17 @@ vi.mock("../../../main/ts/api/client", async (importOriginal) => {
     post: vi.fn(),
     put: vi.fn(),
     del: vi.fn(),
+  };
+});
+
+vi.mock("../../../main/ts/api/developer/workflowsApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/developer/workflowsApi")>();
+  return {
+    ...actual,
+    createWorkflowStep: vi.fn().mockResolvedValue({}),
+    updateWorkflowStep: vi.fn().mockResolvedValue({}),
+    deleteWorkflowStep: vi.fn().mockResolvedValue({}),
   };
 });
 
@@ -72,7 +88,196 @@ describe("toWorkflowDefinition", () => {
       name: "Default Workflow",
       isDefault: true,
       stagingRoleId: "Editor;Publisher",
-      steps: [{ name: "Draft", roleNames: ["Author"], position: 0 }],
+      steps: [
+        {
+          name: "Draft",
+          originalName: "Draft",
+          roleNames: ["Author"],
+          position: 0,
+          description: "",
+          contentValidValue: "n",
+        },
+      ],
+    });
+  });
+
+  it("maps #8401 step fields (description, contentValidValue, sortOrder) (#8544)", () => {
+    expect(
+      toWorkflowDefinition({
+        workflowName: "Blog Workflow",
+        workflowSteps: [
+          {
+            stepName: "Review",
+            description: "Editor review",
+            contentValidValue: "Y",
+            sortOrder: 42,
+            stepRoles: [{ roleName: "Editor" }],
+          },
+          {
+            stepName: "Archive Step",
+            description: "Old content",
+            contentValidValue: "bogus",
+            sortOrder: -3,
+            stepRoles: [],
+          },
+        ],
+      }),
+    ).toEqual({
+      name: "Blog Workflow",
+      isDefault: false,
+      stagingRoleId: undefined,
+      steps: [
+        {
+          name: "Review",
+          originalName: "Review",
+          roleNames: ["Editor"],
+          position: 0,
+          description: "Editor review",
+          contentValidValue: "y",
+          sortOrder: 42,
+        },
+        {
+          name: "Archive Step",
+          originalName: "Archive Step",
+          roleNames: [],
+          position: 1,
+          description: "Old content",
+          contentValidValue: "n",
+        },
+      ],
+    });
+  });
+
+  it("normalizes legacy admin steps shape with #8401 fields (#8544)", () => {
+    const def = toWorkflowDefinition({
+      name: "Legacy",
+      steps: [
+        { name: "Draft", roleNames: ["Author"], position: 5, description: "Start", contentValidValue: "x", sortOrder: 7 },
+      ],
+    });
+    expect(def.steps).toEqual([
+      {
+        name: "Draft",
+        originalName: "Draft",
+        roleNames: ["Author"],
+        position: 5,
+        description: "Start",
+        contentValidValue: "x",
+        sortOrder: 7,
+      },
+    ]);
+  });
+
+  it("plans step sync: update matched, create new after predecessor, delete removed (#8544)", () => {
+    const original: WorkflowStep[] = [
+      { name: "Draft", roleNames: ["Author"], position: 0, description: "old", contentValidValue: "n", sortOrder: 10 },
+      { name: "Archive Step", roleNames: [], position: 1, description: "", contentValidValue: "x", sortOrder: 20 },
+    ];
+    const updated: WorkflowStep[] = [
+      { name: "Draft", roleNames: ["Author"], position: 0, description: "new", contentValidValue: "y", sortOrder: 42 },
+      { name: "Review", roleNames: ["Editor"], position: 1, description: "Review step", contentValidValue: "n", sortOrder: 50 },
+    ];
+    const plan = planWorkflowStepSync(original, updated);
+    expect(plan.updates).toEqual([{ originalName: "Draft", step: updated[0] }]);
+    expect(plan.creates).toEqual([{ step: updated[1], afterStep: "Draft" }]);
+    expect(plan.deletes).toEqual(["Archive Step"]);
+  });
+
+  it("plans no step writes for a metadata-only save (#8544 Erlang BLOCK)", () => {
+    const original: WorkflowStep[] = [
+      { name: "Draft", originalName: "Draft", roleNames: ["Author"], position: 0, description: "old", contentValidValue: "n", sortOrder: 10 },
+      { name: "Review", originalName: "Review", roleNames: ["Editor"], position: 1, description: "", contentValidValue: "y", sortOrder: 20 },
+    ];
+    // Same editable fields (role order differs only); position moves are not
+    // part of the update payload, so nothing may be written — rewriting an
+    // unchanged step would reset its role transitions to Submit-only.
+    const updated: WorkflowStep[] = [
+      { ...original[1], position: 0 },
+      { ...original[0], position: 1 },
+    ];
+    expect(planWorkflowStepSync(original, updated)).toEqual({
+      creates: [],
+      updates: [],
+      deletes: [],
+    });
+  });
+
+  it("plans a rename as an in-place update under the original identity (#8544 Erlang BLOCK)", () => {
+    const original: WorkflowStep[] = [
+      { name: "Review", originalName: "Review", roleNames: ["Editor"], position: 0, description: "", contentValidValue: "n", sortOrder: 10 },
+    ];
+    const updated: WorkflowStep[] = [{ ...original[0], name: "Legal Review" }];
+    const plan = planWorkflowStepSync(original, updated);
+    expect(plan.updates).toEqual([{ originalName: "Review", step: updated[0] }]);
+    expect(plan.creates).toEqual([]);
+    expect(plan.deletes).toEqual([]);
+  });
+
+  it("advances the persisted baseline per accepted write (#8544 re-review BLOCK)", () => {
+    const baseline: WorkflowStep[] = [
+      { name: "Review", originalName: "Review", roleNames: ["Editor"], position: 0, description: "", contentValidValue: "n", sortOrder: 10 },
+      { name: "Archive Step", originalName: "Archive Step", roleNames: [], position: 1, description: "", contentValidValue: "x", sortOrder: 20 },
+    ];
+    const renamed: WorkflowStep = { ...baseline[0], name: "Legal Review", originalName: "Review" };
+    const afterRename = applyPersistedStepWrite(baseline, {
+      kind: "update",
+      originalName: "Review",
+      step: renamed,
+    });
+    expect(afterRename[0]).toEqual({ ...renamed, originalName: "Legal Review" });
+    const created: WorkflowStep = {
+      name: "Publish",
+      roleNames: ["Publisher"],
+      position: 2,
+      description: "Go live",
+      contentValidValue: "y",
+      sortOrder: 30,
+    };
+    const afterCreate = applyPersistedStepWrite(afterRename, { kind: "create", step: created });
+    expect(afterCreate[2]).toEqual({ ...created, originalName: "Publish" });
+    // Re-applying the same create (a retry) must not duplicate the step.
+    expect(applyPersistedStepWrite(afterCreate, { kind: "create", step: created })).toEqual(afterCreate);
+    expect(
+      applyPersistedStepWrite(afterCreate, { kind: "delete", name: "Archive Step" }).map((s) => s.name),
+    ).toEqual(["Legal Review", "Publish"]);
+  });
+
+  it("recognizes an already-persisted rename by current name on retry (#8544 re-review BLOCK)", () => {
+    // Baseline advanced to the persisted name; the editor step still carries
+    // the pre-rename originalName. The retry plan must be empty — replaying
+    // the rename would 404 (the old name no longer exists server-side).
+    const original: WorkflowStep[] = [
+      { name: "Legal Review", originalName: "Legal Review", roleNames: ["Editor"], position: 0, description: "", contentValidValue: "n", sortOrder: 10 },
+    ];
+    const updated: WorkflowStep[] = [{ ...original[0], originalName: "Review" }];
+    expect(planWorkflowStepSync(original, updated)).toEqual({
+      creates: [],
+      updates: [],
+      deletes: [],
+    });
+  });
+
+  it("builds PSUiWorkflow wire payload for workflowmanagement save (#8544)", () => {
+    const payload = toWorkflowWirePayload(
+      {
+        name: "Blog Workflow",
+        isDefault: false,
+        stagingRoleId: "Editor",
+        steps: [
+          { name: "Review", roleNames: ["Editor"], position: 0, description: "Review step", contentValidValue: "y", sortOrder: 42 },
+        ],
+      },
+      "Blog Workflow",
+    );
+    expect(payload).toEqual({
+      Workflow: {
+        workflowName: "Blog Workflow",
+        previousWorkflowName: "Blog Workflow",
+        previousStepName: "",
+        workflowDescription: "",
+        defaultWorkflow: false,
+        stagingRoleNames: "Editor",
+      },
     });
   });
 
@@ -271,5 +476,356 @@ describe("WorkflowSection", () => {
     await waitFor(() => {
       expect(alertSpy).toHaveBeenCalledWith("Workflow has items still in-flight");
     });
+  });
+
+  it("persists edited step #8401 fields through save via per-step endpoint (#8544)", async () => {
+    mockGets([
+      {
+        workflowName: "Blog Workflow",
+        defaultWorkflow: false,
+        stagingRoleNames: "Editor",
+        workflowSteps: [
+          {
+            stepName: "Draft",
+            description: "old",
+            contentValidValue: "n",
+            sortOrder: 10,
+            stepRoles: [{ roleName: "Author" }],
+          },
+        ],
+      },
+    ]);
+    vi.mocked(workflowsApi.updateWorkflowStep).mockClear();
+
+    render(<WorkflowSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("edit-wf-Blog Workflow")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("edit-wf-Blog Workflow"));
+
+    // Loaded step shows stored #8401 fields in the table.
+    await waitFor(() => {
+      expect(screen.getByTestId("step-desc-0").textContent).toBe("old");
+    });
+    expect(screen.getByTestId("step-cv-0").textContent).toContain("Draft (n)");
+    expect(screen.getByTestId("step-sort-0").textContent).toBe("10");
+
+    // Edit the step: description, publishing eligibility, sort order.
+    fireEvent.click(screen.getByText("Edit", { selector: "button" }));
+    fireEvent.change(screen.getByTestId("step-description-input"), {
+      target: { value: "Start here" },
+    });
+    fireEvent.change(screen.getByTestId("step-content-valid-select"), {
+      target: { value: "y" },
+    });
+    fireEvent.change(screen.getByTestId("step-sort-order-input"), {
+      target: { value: "42" },
+    });
+    fireEvent.click(screen.getByTestId("save-step-button"));
+    expect(screen.getByTestId("step-desc-0").textContent).toBe("Start here");
+
+    // Save the workflow: wire payload + per-step update carry the fields.
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(workflowsApi.updateWorkflowStep).toHaveBeenCalledWith("Blog Workflow", "Draft", {
+        name: "Draft",
+        roleNames: ["Author"],
+        description: "Start here",
+        contentValidValue: "y",
+        sortOrder: 42,
+      });
+    });
+    const putBodies = vi
+      .mocked(client.put)
+      .mock.calls.map((c) => c[1] as { Workflow?: Record<string, unknown> });
+    const wfPut = putBodies.find((b) => b?.Workflow?.workflowName === "Blog Workflow");
+    expect(wfPut).toBeTruthy();
+    expect(wfPut?.Workflow?.previousWorkflowName).toBe("Blog Workflow");
+    expect(wfPut?.Workflow?.stagingRoleNames).toBe("Editor");
+  });
+
+  it("writes no steps on a metadata-only save, preserving their transitions (#8544 Erlang BLOCK)", async () => {
+    mockGets([
+      {
+        workflowName: "Blog Workflow",
+        defaultWorkflow: false,
+        stagingRoleNames: "Editor",
+        workflowSteps: [
+          {
+            stepName: "Draft",
+            description: "old",
+            contentValidValue: "n",
+            sortOrder: 10,
+            stepRoles: [{ roleName: "Author" }],
+          },
+        ],
+      },
+    ]);
+    vi.mocked(workflowsApi.updateWorkflowStep).mockClear();
+    vi.mocked(workflowsApi.createWorkflowStep).mockClear();
+    vi.mocked(workflowsApi.deleteWorkflowStep).mockClear();
+
+    render(<WorkflowSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("edit-wf-Blog Workflow")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("edit-wf-Blog Workflow"));
+    await waitFor(() => {
+      expect(screen.getByTestId("step-desc-0").textContent).toBe("old");
+    });
+
+    // Save without touching any step field: only the workflow metadata PUT
+    // may run. Per-step updates replace a step's whole transition list, so
+    // any write here would destroy Reject/custom transitions.
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-workflow-section")).toBeTruthy();
+    });
+    expect(workflowsApi.updateWorkflowStep).not.toHaveBeenCalled();
+    expect(workflowsApi.createWorkflowStep).not.toHaveBeenCalled();
+    expect(workflowsApi.deleteWorkflowStep).not.toHaveBeenCalled();
+  });
+
+  it("renames a connected step in place via update, never create+delete (#8544 Erlang BLOCK)", async () => {
+    mockGets([
+      {
+        workflowName: "Blog Workflow",
+        defaultWorkflow: false,
+        stagingRoleNames: "Editor",
+        workflowSteps: [
+          {
+            stepName: "Draft",
+            description: "old",
+            contentValidValue: "n",
+            sortOrder: 10,
+            stepRoles: [{ roleName: "Author" }],
+          },
+        ],
+      },
+    ]);
+    vi.mocked(workflowsApi.updateWorkflowStep).mockClear();
+    vi.mocked(workflowsApi.createWorkflowStep).mockClear();
+    vi.mocked(workflowsApi.deleteWorkflowStep).mockClear();
+
+    render(<WorkflowSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("edit-wf-Blog Workflow")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("edit-wf-Blog Workflow"));
+    await waitFor(() => {
+      expect(screen.getByTestId("step-desc-0").textContent).toBe("old");
+    });
+
+    fireEvent.click(screen.getByText("Edit", { selector: "button" }));
+    fireEvent.change(screen.getByTestId("step-name-input"), {
+      target: { value: "Draft Renamed" },
+    });
+    fireEvent.click(screen.getByTestId("save-step-button"));
+
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(workflowsApi.updateWorkflowStep).toHaveBeenCalledWith("Blog Workflow", "Draft", {
+        name: "Draft Renamed",
+        roleNames: ["Author"],
+        description: "old",
+        contentValidValue: "n",
+        sortOrder: 10,
+      });
+    });
+    expect(workflowsApi.createWorkflowStep).not.toHaveBeenCalled();
+    expect(workflowsApi.deleteWorkflowStep).not.toHaveBeenCalled();
+  });
+
+  const blogWithDraft = [
+    {
+      workflowName: "Blog Workflow",
+      defaultWorkflow: false,
+      stagingRoleNames: "Editor",
+      workflowSteps: [
+        {
+          stepName: "Draft",
+          description: "old",
+          contentValidValue: "n",
+          sortOrder: 10,
+          stepRoles: [{ roleName: "Author" }],
+        },
+      ],
+    },
+  ];
+
+  function addStepViaDialog(name: string) {
+    fireEvent.click(screen.getByTestId("add-step-button"));
+    fireEvent.change(screen.getByTestId("step-name-input"), { target: { value: name } });
+    fireEvent.click(screen.getByTestId("save-step-button"));
+  }
+
+  it("retry after a mid-sync create failure does not re-create the persisted step (#8544 re-review BLOCK)", async () => {
+    mockGets(blogWithDraft);
+    const create = vi.mocked(workflowsApi.createWorkflowStep);
+    create.mockReset();
+    create
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error("transient"))
+      .mockResolvedValue({});
+    vi.mocked(workflowsApi.updateWorkflowStep).mockReset();
+    vi.mocked(workflowsApi.updateWorkflowStep).mockResolvedValue({});
+    vi.mocked(client.put).mockResolvedValue({});
+    vi.mocked(client.post).mockResolvedValue({});
+    const alertSpy = vi.fn();
+    window.alert = alertSpy;
+
+    render(<WorkflowSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("edit-wf-Blog Workflow")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("edit-wf-Blog Workflow"));
+    await waitFor(() => {
+      expect(screen.getByTestId("step-desc-0").textContent).toBe("old");
+    });
+    addStepViaDialog("Step A");
+    addStepViaDialog("Step B");
+
+    // Attempt 1: Step A persists, Step B rejects -> save fails, editor stays open.
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(create.mock.calls.map((c) => (c[1] as { name: string }).name)).toEqual([
+      "Step A",
+      "Step B",
+    ]);
+    expect(screen.getByTestId("save-workflow-button")).toBeTruthy();
+
+    // Attempt 2 (retry): only Step B may be sent — Step A already persisted.
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-workflow-section")).toBeTruthy();
+    });
+    expect(create.mock.calls.map((c) => (c[1] as { name: string }).name)).toEqual([
+      "Step A",
+      "Step B",
+      "Step B",
+    ]);
+    expect(create.mock.calls[2][1]).toMatchObject({ name: "Step B", afterStep: "Step A" });
+    expect(workflowsApi.updateWorkflowStep).not.toHaveBeenCalled();
+    expect(workflowsApi.deleteWorkflowStep).not.toHaveBeenCalled();
+  });
+
+  it("retry does not re-rename from the stale name after the rename persisted (#8544 re-review BLOCK)", async () => {
+    mockGets(blogWithDraft);
+    const update = vi.mocked(workflowsApi.updateWorkflowStep);
+    update.mockReset();
+    update.mockResolvedValue({});
+    const create = vi.mocked(workflowsApi.createWorkflowStep);
+    create.mockReset();
+    create.mockRejectedValueOnce(new Error("transient")).mockResolvedValue({});
+    vi.mocked(workflowsApi.deleteWorkflowStep).mockReset();
+    vi.mocked(workflowsApi.deleteWorkflowStep).mockResolvedValue({});
+    vi.mocked(client.put).mockResolvedValue({});
+    vi.mocked(client.post).mockResolvedValue({});
+    const alertSpy = vi.fn();
+    window.alert = alertSpy;
+
+    render(<WorkflowSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("edit-wf-Blog Workflow")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("edit-wf-Blog Workflow"));
+    await waitFor(() => {
+      expect(screen.getByTestId("step-desc-0").textContent).toBe("old");
+    });
+
+    // Rename Draft -> Draft Renamed in the editor, add a step whose create will fail.
+    fireEvent.click(screen.getByText("Edit", { selector: "button" }));
+    fireEvent.change(screen.getByTestId("step-name-input"), {
+      target: { value: "Draft Renamed" },
+    });
+    fireEvent.click(screen.getByTestId("save-step-button"));
+    addStepViaDialog("Step B");
+
+    // Attempt 1: rename persists, create rejects -> save fails, editor stays open.
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(update.mock.calls).toHaveLength(1);
+    expect(update.mock.calls[0][1]).toBe("Draft");
+    expect((update.mock.calls[0][2] as { name: string }).name).toBe("Draft Renamed");
+
+    // The user edits the renamed step again: it must rename from its
+    // PERSISTED name (Draft Renamed), not the stale original (Draft) —
+    // a stale identity would 404 against the server.
+    fireEvent.click(screen.getAllByText("Edit", { selector: "button" })[0]);
+    fireEvent.change(screen.getByTestId("step-name-input"), {
+      target: { value: "Draft Final" },
+    });
+    fireEvent.click(screen.getByTestId("save-step-button"));
+
+    // Attempt 2: exactly one more update (from Draft Renamed), the create
+    // retried once, no create/delete replay of the renamed step.
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-workflow-section")).toBeTruthy();
+    });
+    expect(update.mock.calls.map((c) => [c[1], (c[2] as { name: string }).name])).toEqual([
+      ["Draft", "Draft Renamed"],
+      ["Draft Renamed", "Draft Final"],
+    ]);
+    expect(create.mock.calls.map((c) => (c[1] as { name: string }).name)).toEqual([
+      "Step B",
+      "Step B",
+    ]);
+    expect(workflowsApi.deleteWorkflowStep).not.toHaveBeenCalled();
+  });
+
+  it("retry after a new-workflow POST persisted does not re-POST the workflow (#8544 re-review BLOCK)", async () => {
+    mockGets([]);
+    const create = vi.mocked(workflowsApi.createWorkflowStep);
+    create.mockReset();
+    create.mockRejectedValueOnce(new Error("transient")).mockResolvedValue({});
+    vi.mocked(client.post).mockReset();
+    vi.mocked(client.post).mockResolvedValue({});
+    vi.mocked(client.put).mockReset();
+    vi.mocked(client.put).mockResolvedValue({});
+    const alertSpy = vi.fn();
+    window.alert = alertSpy;
+
+    render(<WorkflowSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("create-workflow-button")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("create-workflow-button"));
+    fireEvent.change(screen.getByTestId("workflow-name-input"), {
+      target: { value: "New WF 8544" },
+    });
+    addStepViaDialog("Step A");
+    addStepViaDialog("Step B");
+
+    // Attempt 1: workflow POST persists, first step create rejects.
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(vi.mocked(client.post)).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("save-workflow-button")).toBeTruthy();
+
+    // Attempt 2: the workflow exists now — PUT, never a second POST — and
+    // both step creates run (Step A retried, Step B first attempted here).
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-workflow-section")).toBeTruthy();
+    });
+    expect(vi.mocked(client.post)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(client.put)).toHaveBeenCalledTimes(1);
+    const putBodies = vi
+      .mocked(client.put)
+      .mock.calls.map((c) => c[1] as { Workflow?: Record<string, unknown> });
+    expect(putBodies[0]?.Workflow?.workflowName).toBe("New WF 8544");
+    expect(putBodies[0]?.Workflow?.previousWorkflowName).toBe("New WF 8544");
+    expect(create.mock.calls.map((c) => (c[1] as { name: string }).name)).toEqual([
+      "Step A",
+      "Step A",
+      "Step B",
+    ]);
   });
 });

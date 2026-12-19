@@ -35,11 +35,14 @@ import com.percussion.utils.request.PSRequestInfoBase;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import com.percussion.workflow.data.PSUiWorkflow;
 import com.percussion.workflow.data.PSUiWorkflowStep;
+import com.percussion.workflow.data.PSUiWorkflowStepRole;
+import com.percussion.workflow.data.PSUiWorkflowStepRoleTransition;
 import com.percussion.workflow.service.IPSSteppedWorkflowService;
 import com.percussion.workflow.service.IPSSteppedWorkflowService.PSWorkflowEditorServiceException;
 import jakarta.ws.rs.WebApplicationException;
 import java.util.HashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -254,6 +257,69 @@ class WorkflowsAdaptorStepWriteTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> adaptor.updateWorkflowStep(null, "Nightly QA", "Review", body));
+  }
+
+  /**
+   * Stub a workflow whose loaded {@code Review} step has an Editor role with
+   * Submit+Reject transitions (notify on) and a Reviewer role with Reject
+   * only — the shape {@code stepped.getWorkflow} returns for a connected
+   * step.
+   */
+  private void stubWorkflowWithReviewStepRoles(String name) throws Exception {
+    PSWorkflow wf = mock(PSWorkflow.class);
+    when(wf.getName()).thenReturn(name);
+    when(workflowService.findWorkflowsByName(name)).thenReturn(List.of(wf));
+    PSUiWorkflow ui = new PSUiWorkflow();
+    ui.setWorkflowName(name);
+    ui.setDefaultWorkflow(false);
+    PSUiWorkflowStep review = new PSUiWorkflowStep();
+    review.setStepName("Review");
+    PSUiWorkflowStepRole editor = new PSUiWorkflowStepRole("Editor", 7, true);
+    editor.getRoleTransitions().add(new PSUiWorkflowStepRoleTransition("Submit"));
+    editor.getRoleTransitions().add(new PSUiWorkflowStepRoleTransition("Reject"));
+    review.getStepRoles().add(editor);
+    PSUiWorkflowStepRole reviewer = new PSUiWorkflowStepRole("Reviewer", 8, false);
+    reviewer.getRoleTransitions().add(new PSUiWorkflowStepRoleTransition("Reject"));
+    review.getStepRoles().add(reviewer);
+    ui.getWorkflowSteps().add(review);
+    when(stepped.getWorkflow(name)).thenReturn(ui);
+  }
+
+  private static List<String> transitionPermissions(PSUiWorkflowStepRole role) {
+    return role.getRoleTransitions().stream()
+        .map(PSUiWorkflowStepRoleTransition::getTransitionPermission)
+        .collect(Collectors.toList());
+  }
+
+  @Test
+  void updateStep_preservesExistingRoleTransitionsOnRename() throws Exception {
+    stubWorkflowWithReviewStepRoles("Nightly QA");
+    WorkflowStepWrite body = body("Legal Review", null);
+    body.setRoleNames(List.of("Editor", "NewRole"));
+    PSUiWorkflow saved = new PSUiWorkflow();
+    saved.setWorkflowName("Nightly QA");
+    when(stepped.updateStep(eq("Nightly QA"), eq("Review"), any())).thenReturn(saved);
+
+    adaptor.updateWorkflowStep(null, "Nightly QA", "Review", body);
+
+    ArgumentCaptor<PSUiWorkflow> captor = ArgumentCaptor.forClass(PSUiWorkflow.class);
+    verify(stepped).updateStep(eq("Nightly QA"), eq("Review"), captor.capture());
+    PSUiWorkflowStep step = captor.getValue().getWorkflowSteps().get(0);
+    // Rename travels in place: previousStepName is the original step, body
+    // name is the new one — no create+delete pair.
+    assertEquals("Review", captor.getValue().getPreviousStepName());
+    assertEquals("Legal Review", step.getStepName());
+    // Retained role keeps its full transition list (Reject included) and
+    // notify flag; a newly added role defaults to Submit only; dropped
+    // roles (Reviewer) are absent.
+    assertEquals(2, step.getStepRoles().size());
+    PSUiWorkflowStepRole editor = step.getStepRoles().get(0);
+    assertEquals("Editor", editor.getRoleName());
+    assertEquals(List.of("Submit", "Reject"), transitionPermissions(editor));
+    assertEquals(Boolean.TRUE, editor.isEnableNotification());
+    PSUiWorkflowStepRole added = step.getStepRoles().get(1);
+    assertEquals("NewRole", added.getRoleName());
+    assertEquals(List.of("Submit"), transitionPermissions(added));
   }
 
   @Test

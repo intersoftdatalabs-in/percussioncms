@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { message } from "../../i18n/message";
 import { WF_ADMIN_MSG } from "../messages";
 import { WorkflowStep, WorkflowStepList } from "./WorkflowStepList";
@@ -44,6 +44,35 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
   const [isDefault, setIsDefault] = useState(workflow?.isDefault || false);
   const [stagingRoleId, setStagingRoleId] = useState(workflow?.stagingRoleId || "");
   const [steps, setSteps] = useState<WorkflowStep[]>(workflow?.steps || []);
+
+  // #8544 re-review BLOCK: WorkflowSection advances its persisted baseline
+  // after every accepted write during save. When that baseline moves under
+  // this mounted editor, sync ONLY each step's loaded identity
+  // (originalName) to the persisted name it now answers to — matched by
+  // current name — so a step edited again after a partial-save failure
+  // renames from its persisted name, never the stale pre-rename one. Every
+  // editable field and any unsaved edits are left exactly as typed.
+  const persistedSteps = workflow?.steps;
+  useEffect(() => {
+    if (!persistedSteps || persistedSteps.length === 0) return;
+    setSteps((prev) => {
+      let changed = false;
+      const next = prev.map((s) => {
+        const persisted = persistedSteps.find(
+          (p) =>
+            p.originalName &&
+            p.name.trim().toLowerCase() === s.name.trim().toLowerCase(),
+        );
+        if (persisted?.originalName && persisted.originalName !== s.originalName) {
+          changed = true;
+          return { ...s, originalName: persisted.originalName };
+        }
+        return s;
+      });
+      return changed ? next : prev;
+    });
+  }, [persistedSteps]);
+
   const [error, setError] = useState<string | null>(null);
   const [assignDialogOpen, setAssignDialogOpen] = useState<boolean>(false);
 

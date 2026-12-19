@@ -140,6 +140,27 @@ body (`name`, optional `afterStep` and `roleNames`, and optional
 /services/workflows/{idOrName}/graph` returns the same three properties on each
 graph node (`description`, `contentValidValue`, `sortOrder`).
 
+## Product path — Admin Workflow step properties (#8544)
+
+The same three step properties are available in the administration UI:
+
+1. Sign in as **Admin** and open **Admin → Workflow** (or deep-link
+   `spa.jsp?entry=admin&section=workflows`).
+2. Create a workflow or click **Edit** on an existing workflow. The Steps
+   table shows each step's **Description**, **Publishing eligibility**
+   (label and code, for example `Public (y)`), and **Sort order** alongside
+   its assigned roles.
+3. Click **Edit** on a step (or **Add New Step**) and set **Step
+   description**, **Publishing eligibility** (`Public`, `Draft`, `Ignore`,
+   `Unpublish`, or `Archive`), and **Sort order**. A sort order that is
+   negative or fractional is rejected in the dialog and the step is not
+   saved.
+4. Click **Save** on the workflow. The workflow and its steps persist
+   together; reopening the workflow shows the same description, eligibility,
+   and sort order values. Deleting a step in the editor and saving removes
+   that step; moving steps with the up/down arrows changes their order in
+   the editor list.
+
 ## Product path — browse the graph
 
 1. Sign in as **Admin**.
