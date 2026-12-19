@@ -79,7 +79,7 @@ describe("SearchSection", () => {
           query: "Page",
           folderPath: "/Sites/Demo",
           searchFields: {
-            sys_workflow: "Default Workflow",
+            sys_workflowname: "Default Workflow",
             sys_statename: "Draft",
             sys_contenttypename: "percPage",
           },

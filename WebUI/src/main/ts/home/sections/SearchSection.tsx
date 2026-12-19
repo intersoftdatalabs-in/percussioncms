@@ -78,14 +78,17 @@ export function SearchSection({
   const [error, setError] = useState<string | null>(null);
   const bookmarks = useBookmarks(true);
 
-  const runSearch = (q: string, nextFilters: HomeSearchFilters) => {
+  const runSearch = (
+    q: string,
+    nextFilters: HomeSearchFilters,
+  ): Promise<void> => {
     setLoading(true);
     setError(null);
     const searchFields = buildHomeSearchFields(nextFilters);
     const folderPath = nextFilters.folderPath?.trim() || undefined;
     // Wire contract: SearchCriteria.query + maxResults + searchFields
     // (workflow/state/type) + folderPath (see searchExtended / US5, #8543).
-    searchContent({
+    return searchContent({
       query: q,
       maxResults: 50,
       startIndex: 1,
@@ -109,7 +112,7 @@ export function SearchSection({
   const rowActions = useHomeRowActions({
     onRefresh: async () => {
       if (lastQuery) {
-        runSearch(lastQuery, lastFilters ?? filters);
+        await runSearch(lastQuery, lastFilters ?? filters);
       }
     },
     preview: onPreviewItem,

@@ -206,18 +206,17 @@ describe("PageWizard templates", () => {
         { folder: true, name: "News", path: "/Sites/B/news" },
       ],
     });
-    const fetchRecent = vi.fn().mockResolvedValue([
-      {
-        id: "r1",
-        name: "Post",
-        path: "/Sites/B/blog/post.html",
-        templateId: "tmpl-article",
-      },
-    ]);
+    const loadRecentTemplates = vi
+      .fn()
+      .mockResolvedValue([{ id: "tmpl-article", name: "Article" }]);
+    const loadRecentFolders = vi
+      .fn()
+      .mockResolvedValue(["/Sites/B/blog"]);
     render(
       <PageWizard
         onBack={() => undefined}
-        fetchRecent={fetchRecent}
+        loadRecentTemplates={loadRecentTemplates}
+        loadRecentFolders={loadRecentFolders}
       />,
     );
     await waitFor(() => screen.getByTestId("page-wizard"));
@@ -228,7 +227,8 @@ describe("PageWizard templates", () => {
       const sel = screen.getByTestId("page-wizard-template") as HTMLSelectElement;
       expect(Array.from(sel.options).map((o) => o.value)).toContain("1-101-7");
     });
-    expect(fetchRecent).toHaveBeenCalledWith("item", "B");
+    expect(loadRecentTemplates).toHaveBeenCalledWith("B");
+    expect(loadRecentFolders).toHaveBeenCalledWith("B");
 
     fireEvent.click(screen.getByTestId("page-wizard-scope-recent"));
     await waitFor(() => {

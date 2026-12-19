@@ -19,17 +19,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   createPageAndItem,
   fetchFolderChildren,
-  fetchRecentItems,
+  fetchRecentSiteFolderPaths,
+  fetchRecentTemplates,
   fetchSites,
   fetchTemplatesForSite,
   formatApiError,
   resolveSiteRootFolderPath,
 } from "../../api/home/homeApi";
-import type {
-  ContentListItem,
-  SiteSummary,
-  TemplateSummary,
-} from "../../api/home/types";
+import type { SiteSummary, TemplateSummary } from "../../api/home/types";
 import { loadPageTemplates } from "../../editor/pageTemplates";
 import { openEditorHost } from "../../editor/openEditorHost";
 import { message, MSG } from "../../i18n/message";
@@ -53,21 +50,25 @@ import { isSessionRedirectError } from "../../api/client";
 export interface PageWizardProps {
   onBack: () => void;
   openCreated?: typeof openEditorHost;
-  /** Recent-items seam (#8543); defaults to {@code fetchRecentItems}. */
-  fetchRecent?: (type: string, site?: string) => Promise<ContentListItem[]>;
+  /** Recent-template seam (#8543); defaults to the recent REST endpoint. */
+  loadRecentTemplates?: (site: string) => Promise<TemplateSummary[]>;
+  /** Recent-folder seam (#8543); defaults to the recent REST endpoint. */
+  loadRecentFolders?: (site: string) => Promise<string[]>;
 }
 
 export function PageWizard({
   onBack,
   openCreated = openEditorHost,
-  fetchRecent = fetchRecentItems,
+  loadRecentTemplates = fetchRecentTemplates,
+  loadRecentFolders = fetchRecentSiteFolderPaths,
 }: PageWizardProps): React.ReactElement {
   const [sites, setSites] = useState<SiteSummary[]>([]);
   const [site, setSite] = useState("");
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [scope, setScope] = useState<CreateScope>("all");
-  const [recentItems, setRecentItems] = useState<ContentListItem[]>([]);
+  const [recentTemplates, setRecentTemplates] = useState<TemplateSummary[]>([]);
+  const [recentFolders, setRecentFolders] = useState<string[]>([]);
   const [folderPath, setFolderPath] = useState("");
   const [folders, setFolders] = useState<string[]>([]);
   const [title, setTitle] = useState("");
@@ -95,7 +96,8 @@ export function PageWizard({
       setFolders([]);
       setFolderPath("");
       setTemplateId("");
-      setRecentItems([]);
+      setRecentTemplates([]);
+      setRecentFolders([]);
       return;
     }
     let cancelled = false;
@@ -107,14 +109,16 @@ export function PageWizard({
         if (cancelled) {
           return;
         }
-        const [tmpls, children, recent] = await Promise.all([
+        const [tmpls, children, recentTmpls, recentFlds] = await Promise.all([
           fetchTemplatesForSite(site),
           fetchFolderChildren(rootHint),
           // Recent-vs-All toggle backing (#8543); failure never blocks create.
-          fetchRecent("item", site).catch(() => [] as ContentListItem[]),
+          loadRecentTemplates(site).catch(() => [] as TemplateSummary[]),
+          loadRecentFolders(site).catch(() => [] as string[]),
         ]);
         if (!cancelled) {
-          setRecentItems(recent);
+          setRecentTemplates(recentTmpls);
+          setRecentFolders(recentFlds);
         }
         let resolved = tmpls;
         if (resolved.length === 0) {
@@ -167,12 +171,12 @@ export function PageWizard({
   }, [site, sites]);
 
   const visibleTemplates = useMemo(
-    () => filterTemplatesByRecent(templates, recentItems, scope),
-    [templates, recentItems, scope],
+    () => filterTemplatesByRecent(templates, recentTemplates, scope),
+    [templates, recentTemplates, scope],
   );
   const visibleFolders = useMemo(
-    () => filterFoldersByRecent(folders, recentItems, scope),
-    [folders, recentItems, scope],
+    () => filterFoldersByRecent(folders, recentFolders, scope),
+    [folders, recentFolders, scope],
   );
 
   // Keep selections inside the visible (Recent/All) lists when scope changes.

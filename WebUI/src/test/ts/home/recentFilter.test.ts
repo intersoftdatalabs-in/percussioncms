@@ -20,25 +20,15 @@ import {
   filterAssetTypesByRecent,
   filterFoldersByRecent,
   filterTemplatesByRecent,
-  recentFolderPaths,
 } from "@/home/create/recentFilter";
 
-const recent = [
-  {
-    id: "r1",
-    name: "Post",
-    path: "/Sites/B/blog/post.html",
-    templateId: "t2",
-    type: "percFileAsset",
-  },
-];
-
 describe("recentFilter (#8543)", () => {
-  it("narrows templates by recent templateId and falls back to all", () => {
+  it("narrows templates by recent template id and falls back to all", () => {
     const templates = [
       { id: "t1", name: "Home" },
       { id: "t2", name: "Article" },
     ];
+    const recent = [{ id: "t2", name: "Article" }];
     expect(filterTemplatesByRecent(templates, recent, "recent")).toEqual([
       templates[1],
     ]);
@@ -46,23 +36,28 @@ describe("recentFilter (#8543)", () => {
     expect(filterTemplatesByRecent(templates, [], "recent")).toEqual(templates);
   });
 
-  it("narrows asset types by recent type token", () => {
+  it("narrows asset types by recent type ids", () => {
     const types = [
       { id: "percImage", name: "Image", contentTypeName: "percImageAsset" },
+      { id: "percFile", name: "File", contentTypeName: "percFileAsset" },
+    ];
+    const recent = [
       { id: "percFile", name: "File", contentTypeName: "percFileAsset" },
     ];
     expect(filterAssetTypesByRecent(types, recent, "recent")).toEqual([
       types[1],
     ]);
+    expect(filterAssetTypesByRecent(types, [], "recent")).toEqual(types);
   });
 
-  it("derives recent parent folders and narrows folder choices", () => {
-    expect(recentFolderPaths(recent)).toEqual(["/Sites/B/blog"]);
+  it("narrows folders to root + recent folder paths, with fallback", () => {
     const folders = ["/Sites/B", "/Sites/B/blog", "/Sites/B/news"];
-    expect(filterFoldersByRecent(folders, recent, "recent")).toEqual([
-      "/Sites/B",
-      "/Sites/B/blog",
-    ]);
+    expect(
+      filterFoldersByRecent(folders, ["/Sites/B/blog"], "recent"),
+    ).toEqual(["/Sites/B", "/Sites/B/blog"]);
     expect(filterFoldersByRecent(folders, [], "recent")).toEqual(folders);
+    expect(filterFoldersByRecent(folders, ["/Sites/B/blog"], "all")).toEqual(
+      folders,
+    );
   });
 });

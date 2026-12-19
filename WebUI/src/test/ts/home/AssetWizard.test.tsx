@@ -37,7 +37,8 @@ vi.mock("@/api/home/homeApi", async (importOriginal) => {
       },
     ]),
     fetchFolderChildren: vi.fn().mockResolvedValue([]),
-    fetchRecentItems: vi.fn().mockResolvedValue([]),
+    fetchRecentAssetTypes: vi.fn().mockResolvedValue([]),
+    fetchRecentAssetFolderPaths: vi.fn().mockResolvedValue([]),
     formatApiError: vi.fn((_e: unknown, fallback: string) => fallback),
   };
 });
@@ -294,19 +295,22 @@ describe("AssetWizard opener", () => {
       { folder: true, name: "Photos", path: "/Assets/photos" },
       { folder: true, name: "Docs", path: "/Assets/docs" },
     ]);
-    const fetchRecent = vi.fn().mockResolvedValue([
-      { id: "a1", name: "Manual", path: "/Assets/photos/manual.pdf", type: "percFileAsset" },
+    const loadRecentTypes = vi.fn().mockResolvedValue([
+      { id: "percFile", name: "File", contentTypeName: "percFileAsset" },
     ]);
+    const loadRecentFolders = vi.fn().mockResolvedValue(["/Assets/photos"]);
     render(
       <AssetWizard
         onBack={() => undefined}
-        fetchRecent={fetchRecent}
+        loadRecentTypes={loadRecentTypes}
+        loadRecentFolders={loadRecentFolders}
         createItem={vi.fn()}
         openCreated={vi.fn()}
       />,
     );
     await waitFor(() => screen.getByTestId("asset-wizard"));
-    expect(fetchRecent).toHaveBeenCalledWith("item");
+    expect(loadRecentTypes).toHaveBeenCalled();
+    expect(loadRecentFolders).toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("asset-wizard-scope-recent"));
     await waitFor(() => {

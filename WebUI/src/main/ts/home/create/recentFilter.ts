@@ -17,119 +17,86 @@
 
 import type {
   AssetTypeSummary,
-  ContentListItem,
   TemplateSummary,
 } from "../../api/home/types";
-import { normalizeCmsPath, parentCmsPath } from "./filenameUtils";
+import { normalizeCmsPath } from "./filenameUtils";
 
-/** Wizard option scope (#8543): recent-linked choices only, or all choices. */
+/** Wizard option scope (#8543): recent choices only, or all choices. */
 export type CreateScope = "recent" | "all";
 
 function lower(value: unknown): string {
   return value == null ? "" : String(value).trim().toLowerCase();
 }
 
-function recentTokenSet(items: readonly ContentListItem[]): Set<string> {
-  const out = new Set<string>();
-  for (const item of items) {
-    const rec = item as ContentListItem & Record<string, unknown>;
-    for (const key of [
-      "templateId",
-      "templateName",
-      "template",
-      "type",
-      "contentType",
-      "contentTypeName",
-      "name",
-      "title",
-    ]) {
-      const v = lower(rec[key] ?? (item as unknown as Record<string, unknown>)[key]);
-      if (v) {
-        out.add(v);
-      }
-    }
-  }
-  return out;
-}
-
 /**
- * Narrow templates to those linked to recent items (template id/name or
- * type token). Falls back to the full list when no recent item links to
- * any template, so create is never blocked by an empty Recent list.
+ * Narrow templates to the server-tracked recent templates for the site
+ * ({@code PSRecentRestService#findRecentTemplate}). Falls back to the
+ * full list when no recent template matches a choice, so create is
+ * never blocked by an empty recent list.
  */
 export function filterTemplatesByRecent(
   templates: readonly TemplateSummary[],
-  recent: readonly ContentListItem[],
+  recentTemplates: readonly TemplateSummary[],
   scope: CreateScope,
 ): TemplateSummary[] {
   if (scope === "all" || templates.length === 0) {
     return [...templates];
   }
-  const tokens = recentTokenSet(recent);
-  const hits = templates.filter(
-    (t) => tokens.has(lower(t.id)) || tokens.has(lower(t.name)),
-  );
+  const recentIds = new Set(recentTemplates.map((t) => lower(t.id)));
+  const hits = templates.filter((t) => recentIds.has(lower(t.id)));
   return hits.length > 0 ? hits : [...templates];
 }
 
 /**
- * Narrow asset types to those linked to recent items (type /
- * content type name / label tokens). Falls back to all types when no
- * recent item links to any type.
+ * Narrow asset types to the server-tracked recent asset types
+ * ({@code PSRecentRestService#findRecentAssetType}). Falls back to all
+ * types when no recent type matches a choice.
  */
 export function filterAssetTypesByRecent(
   types: readonly AssetTypeSummary[],
-  recent: readonly ContentListItem[],
+  recentTypes: readonly AssetTypeSummary[],
   scope: CreateScope,
 ): AssetTypeSummary[] {
   if (scope === "all" || types.length === 0) {
     return [...types];
   }
-  const tokens = recentTokenSet(recent);
+  const recentIds = new Set<string>();
+  for (const t of recentTypes) {
+    for (const token of [t.id, t.contentTypeId, t.contentTypeName]) {
+      const v = lower(token);
+      if (v) {
+        recentIds.add(v);
+      }
+    }
+  }
   const hits = types.filter(
     (t) =>
-      tokens.has(lower(t.id)) ||
-      tokens.has(lower(t.name)) ||
-      tokens.has(lower(t.label)) ||
-      tokens.has(lower(t.contentTypeName)),
+      recentIds.has(lower(t.id)) ||
+      recentIds.has(lower(t.contentTypeId)) ||
+      recentIds.has(lower(t.contentTypeName)),
   );
   return hits.length > 0 ? hits : [...types];
 }
 
-/** Parent folders of recent items (normalized CMS paths). */
-export function recentFolderPaths(
-  recent: readonly ContentListItem[],
-): string[] {
-  const out: string[] = [];
-  for (const item of recent) {
-    const p = item.path != null ? String(item.path) : "";
-    const parent = p ? parentCmsPath(normalizeCmsPath(p)) : null;
-    if (parent && !out.includes(parent)) {
-      out.push(parent);
-    }
-  }
-  return out;
-}
-
 /**
- * Narrow folders to the root plus folders that contain recent items.
- * Falls back to all folders when no recent parent matches a choice.
+ * Narrow folders to the root plus the server-tracked recent folders
+ * (site folders / asset folders). Falls back to all folders when no
+ * recent folder matches a choice.
  */
 export function filterFoldersByRecent(
   folders: readonly string[],
-  recent: readonly ContentListItem[],
+  recentFolderPaths: readonly string[],
   scope: CreateScope,
 ): string[] {
   if (scope === "all" || folders.length === 0) {
     return [...folders];
   }
-  const recentParents = new Set(
-    recentFolderPaths(recent).map((p) => lower(normalizeCmsPath(p))),
+  const recentPaths = new Set(
+    recentFolderPaths.map((p) => lower(normalizeCmsPath(p))),
   );
   const root = folders[0];
   const matched = folders.filter(
-    (f) => f !== root && recentParents.has(lower(normalizeCmsPath(f))),
+    (f) => f !== root && recentPaths.has(lower(normalizeCmsPath(f))),
   );
-  // No recent parent matches a choice -> fall back to all folders.
   return matched.length > 0 ? [root, ...matched] : [...folders];
 }

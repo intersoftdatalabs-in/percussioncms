@@ -89,11 +89,11 @@ export function LibrarySection({
   }, [loadSites]);
 
   const loadFolder = useCallback(
-    (folderPath: string) => {
+    (folderPath: string): Promise<void> => {
       const normalized = normalizeCmsPath(folderPath);
       setPath(normalized);
       setLoading(true);
-      fetchFolderChildren(normalized)
+      return fetchFolderChildren(normalized)
         .then((list) => {
           setChildren(list);
           setError(null);
@@ -107,7 +107,7 @@ export function LibrarySection({
   const rowActions = useHomeRowActions({
     onRefresh: async () => {
       if (path) {
-        loadFolder(path);
+        await loadFolder(path);
       }
     },
     preview: onPreviewItem,

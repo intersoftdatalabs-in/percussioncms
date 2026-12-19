@@ -20,13 +20,11 @@ import { isSessionRedirectError } from "../../api/client";
 import {
   fetchAssetTypes,
   fetchFolderChildren,
-  fetchRecentItems,
+  fetchRecentAssetFolderPaths,
+  fetchRecentAssetTypes,
   formatApiError,
 } from "../../api/home/homeApi";
-import type {
-  AssetTypeSummary,
-  ContentListItem,
-} from "../../api/home/types";
+import type { AssetTypeSummary } from "../../api/home/types";
 import { createEditorItem } from "../../editor/itemCreateApi";
 import {
   closeReservedWindow,
@@ -54,8 +52,10 @@ export interface AssetWizardProps {
   createItem?: typeof createEditorItem;
   /** Opens {@code about:blank} on the submit click so async create is not popup-blocked. */
   reservePopup?: () => Window | null;
-  /** Recent-items seam (#8543); defaults to {@code fetchRecentItems}. */
-  fetchRecent?: (type: string, site?: string) => Promise<ContentListItem[]>;
+  /** Recent asset-type seam (#8543); defaults to the recent REST endpoint. */
+  loadRecentTypes?: () => Promise<AssetTypeSummary[]>;
+  /** Recent asset-folder seam (#8543); defaults to the recent REST endpoint. */
+  loadRecentFolders?: () => Promise<string[]>;
 }
 
 /**
@@ -79,12 +79,14 @@ export function AssetWizard({
   openCreated = openEditorHost,
   createItem = createEditorItem,
   reservePopup = reserveEditorWindow,
-  fetchRecent = fetchRecentItems,
+  loadRecentTypes = fetchRecentAssetTypes,
+  loadRecentFolders = fetchRecentAssetFolderPaths,
 }: AssetWizardProps): React.ReactElement {
   const [types, setTypes] = useState<AssetTypeSummary[]>([]);
   const [typeId, setTypeId] = useState("");
   const [scope, setScope] = useState<CreateScope>("all");
-  const [recentItems, setRecentItems] = useState<ContentListItem[]>([]);
+  const [recentTypes, setRecentTypes] = useState<AssetTypeSummary[]>([]);
+  const [recentFolders, setRecentFolders] = useState<string[]>([]);
   const [folderPath, setFolderPath] = useState("/Assets");
   const [folders, setFolders] = useState<string[]>(["/Assets"]);
   const [error, setError] = useState<string | null>(null);
@@ -99,10 +101,12 @@ export function AssetWizard({
       fetchAssetTypes(true),
       fetchFolderChildren("/Assets").catch(() => []),
       // Recent-vs-All toggle backing (#8543); failure never blocks create.
-      fetchRecent("item").catch(() => [] as ContentListItem[]),
+      loadRecentTypes().catch(() => [] as AssetTypeSummary[]),
+      loadRecentFolders().catch(() => [] as string[]),
     ])
-      .then(([assetTypes, children, recent]) => {
-        setRecentItems(recent);
+      .then(([assetTypes, children, recentT, recentF]) => {
+        setRecentTypes(recentT);
+        setRecentFolders(recentF);
         setTypes(assetTypes);
         if (assetTypes.length === 1) {
           setTypeId(assetTypes[0].id);
@@ -135,12 +139,12 @@ export function AssetWizard({
   }, []);
 
   const visibleTypes = useMemo(
-    () => filterAssetTypesByRecent(types, recentItems, scope),
-    [types, recentItems, scope],
+    () => filterAssetTypesByRecent(types, recentTypes, scope),
+    [types, recentTypes, scope],
   );
   const visibleFolders = useMemo(
-    () => filterFoldersByRecent(folders, recentItems, scope),
-    [folders, recentItems, scope],
+    () => filterFoldersByRecent(folders, recentFolders, scope),
+    [folders, recentFolders, scope],
   );
 
   useEffect(() => {

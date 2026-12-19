@@ -54,6 +54,67 @@ export async function fetchRecentItems(
 }
 
 /**
+ * Server-tracked recent page templates for a site
+ * ({@code GET /recentmanagement/recent/template/{siteName}}, #8543).
+ * Backs the PageWizard Recent-vs-All toggle; the generic
+ * {@code fetchRecentItems("item", site)} form has no server route.
+ */
+export async function fetchRecentTemplates(
+  site: string,
+): Promise<TemplateSummary[]> {
+  const data = await get<unknown>(
+    `${PATHS.RECENT_ROOT}template/${encodeURIComponent(site)}`,
+  );
+  return unwrapTemplateSummaries(data);
+}
+
+/**
+ * Server-tracked recent site folders for a site
+ * ({@code GET /recentmanagement/recent/site-folder/{siteName}}, #8543).
+ */
+export async function fetchRecentSiteFolderPaths(
+  site: string,
+): Promise<string[]> {
+  const data = await get<unknown>(
+    `${PATHS.RECENT_ROOT}site-folder/${encodeURIComponent(site)}`,
+  );
+  return normalizeList(data)
+    .map((row) => normalizeContentItem(row).path)
+    .filter((p): p is string => Boolean(p));
+}
+
+/**
+ * Server-tracked recent asset folders
+ * ({@code GET /recentmanagement/recent/asset-folder}, #8543).
+ */
+export async function fetchRecentAssetFolderPaths(): Promise<string[]> {
+  const data = await get<unknown>(`${PATHS.RECENT_ROOT}asset-folder`);
+  return normalizeList(data)
+    .map((row) => normalizeContentItem(row).path)
+    .filter((p): p is string => Boolean(p));
+}
+
+/**
+ * Server-tracked recent asset types
+ * ({@code GET /recentmanagement/recent/asset-type}, #8543).
+ */
+export async function fetchRecentAssetTypes(): Promise<AssetTypeSummary[]> {
+  const data = await get<unknown>(`${PATHS.RECENT_ROOT}asset-type`);
+  return unwrapWidgetContentTypes(data);
+}
+
+function unwrapWidgetContentTypes(data: unknown): AssetTypeSummary[] {
+  let list: unknown[] = [];
+  if (data && typeof data === "object" && "WidgetContentType" in data) {
+    const w = (data as { WidgetContentType: unknown }).WidgetContentType;
+    list = Array.isArray(w) ? w : w ? [w] : [];
+  } else if (Array.isArray(data)) {
+    list = data;
+  }
+  return list.map(mapAssetType).filter((t) => Boolean(t.id));
+}
+
+/**
  * Bookmarked content (classic CUI "My Bookmarks" via getMyContent).
  */
 export async function fetchMyContent(): Promise<ContentListItem[]> {
@@ -624,14 +685,7 @@ export async function fetchAssetTypes(
     url += "?filterDisabledWidgets=yes";
   }
   const data = await get<unknown>(url);
-  let list: unknown[] = [];
-  if (data && typeof data === "object" && "WidgetContentType" in data) {
-    const w = (data as { WidgetContentType: unknown }).WidgetContentType;
-    list = Array.isArray(w) ? w : w ? [w] : [];
-  } else if (Array.isArray(data)) {
-    list = data;
-  }
-  return list.map(mapAssetType).filter((t) => Boolean(t.id));
+  return unwrapWidgetContentTypes(data);
 }
 
 function mapBlogSummary(
@@ -795,14 +849,16 @@ export async function createPageAndPath(
 /**
  * Server item-field keys for Home Search structured filters (#8543).
  * Each becomes one {@code PSWSSearchField(key, "=", value, AND)} via
- * {@code PSSearchService.searchForIds}: workflow ({@code sys_workflow},
- * the server {@code WORKFLOW_NAME} constant), state
- * ({@code sys_statename}), and content type ({@code sys_contenttypename})
- * mirror the Explorer SearchPanel field keys. The folder filter is the
- * top-level {@code PSSearchCriteria.folderPath} (Explorer precedent),
- * not a {@code searchFields} entry.
+ * {@code PSSearchService.searchForIds}: workflow name
+ * ({@code sys_workflowname}, the {@code userSearchable} system field in
+ * {@code ContentEditorSystemDef.xml}; {@code sys_workflow} is only a
+ * display-format alias and is not indexed), state
+ * ({@code sys_statename}), and content type
+ * ({@code sys_contenttypename}). The folder filter is the top-level
+ * {@code PSSearchCriteria.folderPath} (Explorer precedent), not a
+ * {@code searchFields} entry.
  */
-export const HOME_SEARCH_FIELD_WORKFLOW = "sys_workflow";
+export const HOME_SEARCH_FIELD_WORKFLOW = "sys_workflowname";
 export const HOME_SEARCH_FIELD_STATE = "sys_statename";
 export const HOME_SEARCH_FIELD_CONTENT_TYPE = "sys_contenttypename";
 

@@ -29,6 +29,9 @@ import {
   extractTemplateWidgetDefinitionIds,
   fetchAssetTypes,
   fetchMyContent,
+  fetchRecentAssetFolderPaths,
+  fetchRecentSiteFolderPaths,
+  fetchRecentTemplates,
   fetchRecentItems,
   fetchSites,
   fetchTemplatesForSite,
@@ -153,6 +156,44 @@ describe("homeApi", () => {
     });
   });
 
+  it("fetchRecentTemplates hits the dedicated template endpoint (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse({
+        TemplateSummary: [{ id: "t2", name: "Article" }],
+      }),
+    );
+    const templates = await fetchRecentTemplates("My Site");
+    expect(templates).toEqual([{ id: "t2", name: "Article" }]);
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/recentmanagement/recent/template/");
+    expect(url).toContain(encodeURIComponent("My Site"));
+  });
+
+  it("fetchRecentSiteFolderPaths maps path items to paths (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse([{ path: "/Sites/B/blog", name: "blog" }]),
+    );
+    await expect(fetchRecentSiteFolderPaths("B")).resolves.toEqual([
+      "/Sites/B/blog",
+    ]);
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/recentmanagement/recent/site-folder/B");
+  });
+
+  it("fetchRecentAssetFolderPaths hits the asset-folder endpoint (#8543)", async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(
+      mockJsonResponse([{ path: "/Assets/photos", name: "photos" }]),
+    );
+    await expect(fetchRecentAssetFolderPaths()).resolves.toEqual([
+      "/Assets/photos",
+    ]);
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/recentmanagement/recent/asset-folder");
+  });
+
   it("buildHomeSearchFields maps workflow/state/type and omits blanks (#8543)", () => {
     expect(
       buildHomeSearchFields({
@@ -162,7 +203,7 @@ describe("homeApi", () => {
         folderPath: "/Sites/Demo",
       }),
     ).toEqual({
-      sys_workflow: "Default Workflow",
+      sys_workflowname: "Default Workflow",
       sys_statename: "Draft",
       sys_contenttypename: "percPage",
     });
@@ -182,7 +223,7 @@ describe("homeApi", () => {
       maxResults: 50,
       folderPath: "/Sites/Demo",
       searchFields: {
-        sys_workflow: "Default Workflow",
+        sys_workflowname: "Default Workflow",
         sys_statename: "  ",
         sys_contenttypename: "percPage",
       },
@@ -191,7 +232,7 @@ describe("homeApi", () => {
       String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body),
     );
     expect(body.SearchCriteria.searchFields).toEqual({
-      sys_workflow: "Default Workflow",
+      sys_workflowname: "Default Workflow",
       sys_contenttypename: "percPage",
     });
     expect(body.SearchCriteria.folderPath).toBeDefined();

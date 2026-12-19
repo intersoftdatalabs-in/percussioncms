@@ -20,7 +20,7 @@ import { isSessionRedirectError } from "../../api/client";
 import {
   createNewCopy,
 } from "../../api/contentExplorer/itemCopyApi";
-import { deleteItem } from "../../api/contentExplorer/folderMutations";
+import { deleteFolderItem } from "../../api/contentExplorer/folderMutations";
 import { contentItemId, formatApiError } from "../../api/home/homeApi";
 import type { ContentListItem } from "../../api/home/types";
 import { openPreviewItem } from "../../contentExplorer/previewItem";
@@ -67,8 +67,10 @@ export interface UseHomeRowActionsOptions {
  *
  * Preview reuses Explorer {@link openPreviewItem} (page render / asset
  * view URL); Copy uses itemmanagement new-copy in the same folder;
- * Delete recycles via folderMutations {@code deleteItem} (the Explorer
- * ReducedActions path) and then refreshes the host list. Delete
+ * Delete recycles via folderMutations {@code deleteFolderItem}
+ * ({@code DELETE /rest/folders/item/{path}} — the non-folder branch of
+ * the Explorer ReducedActions delete path; {@code deleteItem} is the
+ * folder endpoint) and then refreshes the host list. Delete
  * confirmation chrome lives in {@code ContentListRow}.
  */
 export function useHomeRowActions(
@@ -111,6 +113,7 @@ export function useHomeRowActions(
           await options.onRefresh?.();
         }
       } catch (err: unknown) {
+        setNotice(null);
         if (!isSessionRedirectError(err)) {
           setError(formatApiError(err, message(MSG.ERROR_GENERIC)));
         }
@@ -176,9 +179,7 @@ export function useHomeRowActions(
             await options.remove(item);
             return;
           }
-          await deleteItem(path, {
-            guid: contentItemId(item) ?? undefined,
-          });
+          await deleteFolderItem(path);
         },
         message(MSG.ROW_DELETE_DONE),
       );

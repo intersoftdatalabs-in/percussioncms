@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { ContentListItem } from "../../api/home/types";
 import { isBookmarkableItem } from "../../api/home/homeApi";
 import { MKD_LANG_IGNORE_ATTR } from "../../i18n/mkdLangIgnore";
@@ -86,6 +86,23 @@ export function ContentListRow({
   rowActionPending = null,
 }: ContentListRowProps): React.ReactElement {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteSubmitted, setDeleteSubmitted] = useState(false);
+  const prevPendingRef = useRef(rowActionPending);
+  const pendingRef = useRef(rowActionPending);
+  // Keep the confirm bar mounted (with its Loading state) while the
+  // delete runs; close it once the pending transition completes.
+  useEffect(() => {
+    pendingRef.current = rowActionPending;
+    if (
+      deleteSubmitted &&
+      prevPendingRef.current === "delete" &&
+      rowActionPending == null
+    ) {
+      setConfirmingDelete(false);
+      setDeleteSubmitted(false);
+    }
+    prevPendingRef.current = rowActionPending;
+  }, [rowActionPending, deleteSubmitted]);
   const label = String(itemLabel(item, index, fallbackLabel));
   const path =
     item.path != null && String(item.path).trim()
@@ -214,8 +231,18 @@ export function ContentListRow({
             data-testid={`${testIdPrefix}-delete-confirm`}
             disabled={rowActionPending === "delete"}
             onClick={() => {
-              setConfirmingDelete(false);
+              setDeleteSubmitted(true);
               onDelete?.(item);
+              // Hosts without a pending transition (plain seams) never
+              // flip rowActionPending; close on the next tick then. Real
+              // hosts pend synchronously, so the effect above closes the
+              // bar when the delete completes instead.
+              window.setTimeout(() => {
+                if (pendingRef.current == null) {
+                  setConfirmingDelete(false);
+                  setDeleteSubmitted(false);
+                }
+              }, 0);
             }}
           >
             {rowActionPending === "delete"
