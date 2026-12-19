@@ -33,7 +33,6 @@ import com.percussion.services.legacy.IPSCmsObjectMgr;
 import com.percussion.services.legacy.PSCmsObjectMgrLocator;
 import com.percussion.servlet_utils.servlet.PSServletUtils;
 import com.percussion.system.utils.IPSHtmlParameters;
-import com.percussion.util.PSStringTemplate.PSStringTemplateException;
 import com.percussion.utils.exceptions.PSExceptionHelper;
 import com.percussion.utils.jexl.IPSScript;
 import com.percussion.utils.jexl.PSJexlEvaluator;
@@ -41,6 +40,7 @@ import com.percussion.utils.string.PSStringUtils;
 import com.percussion.utils.timing.PSStopwatch;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.json.JSONException;
@@ -327,7 +327,7 @@ public class PSAssemblyServlet extends HttpServlet
       // #8541: legacy AA page-header script block retired with the
       // Dojo runtime (sys_aaPageHeader.html); no header is injected.
       builder.append(head);
-      addAATitlebar(result, addPageDecoration, builder, request);
+      addAATitlebar(result, addPageDecoration, builder);
       builder.append(belowbody);
       if(addPageDecoration)
       {
@@ -360,25 +360,25 @@ public class PSAssemblyServlet extends HttpServlet
     * decoration to the rendered content (a snippet or a page without
     * global template; <code>false</code> otherwise.
     * @param builder the builder, assumed never <code>null</code>
-    * @param request request object, assume dnot <code>null</code>
-    * @throws PSStringTemplateException
     * @throws JSONException
     */
    private void addAATitlebar(IPSAssemblyResult result, boolean addPageDecoration,
-      StringBuilder builder, HttpServletRequest request)
-      throws PSStringTemplateException, PSAssemblyException,
-      PSMissingBeanConfigurationException, JSONException
+      StringBuilder builder)
+      throws PSAssemblyException, PSMissingBeanConfigurationException, JSONException
    {
-      IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
-      PSLegacyGuid lg = (PSLegacyGuid) result.getId();
-      PSComponentSummary summary = cms.loadComponentSummary(lg.getContentId());
-      String id = PSAAUtils.getPageObjectId(result);
-
       // #8541: legacy AA action-bar fragment (sys_aaPageActionBar.html)
       // retired with the Dojo runtime; no action bar is injected.
       if(addPageDecoration)
       {
-         builder.append("\n<div class='PsAaPage' psAaLabel='" + summary.getName()
+         IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
+         PSLegacyGuid lg = (PSLegacyGuid) result.getId();
+         PSComponentSummary summary = cms.loadComponentSummary(lg.getContentId());
+         String id = PSAAUtils.getPageObjectId(result);
+         // Single-quoted attributes: escape the label for that context
+         // (& < > " via escapeHtml4, plus ' which escapeHtml4 leaves alone).
+         String label = summary.getName() == null ? ""
+               : StringEscapeUtils.escapeHtml4(summary.getName()).replace("'", "&#39;");
+         builder.append("\n<div class='PsAaPage' psAaLabel='" + label
             + "' id='" + id + "'>\n");
          // #8541: the legacy AA page-icon activate link was retired with
          // the Dojo runtime (its AA controller handler no longer exists).

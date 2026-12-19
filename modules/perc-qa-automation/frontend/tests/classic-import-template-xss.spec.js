@@ -51,7 +51,9 @@ test.describe("importTemplate.jsp reflected message XSS escape (issue #8541)", (
 
       await loginAsAdmin(page);
 
-      const payload = `<script>alert('${XSS_MARKER}')</script>`;
+      // The payload sets the very flag asserted below, so the execution
+      // check is not vacuous: if the script ever runs, the flag flips.
+      const payload = `<script>window.__xss8541_fired=true;/*${XSS_MARKER}*/</script>`;
       const query = new URLSearchParams({
         status: "PERC_ERROR",
         message: payload,
