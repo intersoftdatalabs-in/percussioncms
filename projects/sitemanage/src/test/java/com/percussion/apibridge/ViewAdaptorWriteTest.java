@@ -813,6 +813,30 @@ class ViewAdaptorWriteTest {
   }
 
   @Test
+  void rename_emptyLoad_returnsNull() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+    when(designWs.loadViews(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of());
+
+    assertNull(adaptor.renameView("MyView", "Renamed"));
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void rename_notFoundError_returnsNull() throws Exception {
+    PSSearch existing = stubView("MyView", false);
+    stubCatalogLoad(existing);
+    PSErrorResultsException notFound = new PSErrorResultsException();
+    notFound.addError(guid, new PSErrorException("Object not found"));
+    when(designWs.loadViews(anyList(), eq(true), eq(false), any(), any()))
+        .thenThrow(notFound);
+
+    assertNull(adaptor.renameView("MyView", "Renamed"));
+    verify(designWs, never()).saveViews(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
   void rename_nonAdmin_is403() {
     adaptor =
         new ViewAdaptor(
