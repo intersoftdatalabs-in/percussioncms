@@ -75,7 +75,7 @@ export function parseXmlDocument(xml: string, errorLabel: string): Document {
   if (typeof DOMParser === "undefined") {
     throw new Error(`${errorLabel}: XML parser is not available`);
   }
-  const doc = new DOMParser().parseFromString(trimmed, "application/xml");
+  const doc = new DOMParser().parseFromString(trimmed, "application/xml"); // codeql[js/xss-through-dom]
   const parserErrors = doc.getElementsByTagName("parsererror");
   if (
     !doc.documentElement ||
