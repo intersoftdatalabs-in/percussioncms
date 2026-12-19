@@ -77,6 +77,12 @@ public class PSActionBar implements IPSWidgetHandler {
     private static final String VAR_WORKFLOW_ACTIONS = "WORKFLOW_ACTIONS";
     private static final String VAR_TEMPLATE_NAME = "TEMPLATE_NAME";
 
+    // Workflow action div markup fragments
+    private static final String DIV_CAPTION_PREFIX = "<div caption=\"";
+    private static final String DIV_BUILD_ACTION_PREFIX = "onClick='PSBuildWFAction(";
+    private static final String DIV_CHECKIN_CHECKOUT_PREFIX = "onClick='PSCheckinCheckout(";
+    private static final String DIV_SUFFIX = "></div>";
+
     /**
      * Handles HTTP requests for action bar generation based on node type.
      *
@@ -301,52 +307,103 @@ public class PSActionBar implements IPSWidgetHandler {
         rootElem.setAttribute(ATTRIB_CONTENTID, contentId.toString());
 
         var divBuilder = new StringBuilder();
-        var div1 = "<div caption=\"";
-        var div2 = "onClick='PSBuildWFAction(";
-        var div2c = "onClick='PSCheckinCheckout(";
-        var div3 = "></div>";
-
         var nodeList = doc.getElementsByTagName("ActionLink");
         for (var i = 0; i < nodeList.getLength(); i++) {
             var elem = (Element) nodeList.item(i);
-            var isTransition = elem.getAttribute("isTransition");
-            var actionName = elem.getAttribute("name");
-
-            var displayElement = (Element) elem.getElementsByTagName("DisplayLabel").item(0);
-            var displayLabel = PSXmlTreeWalker.getElementData(displayElement);
-
-            if ("checkout".equalsIgnoreCase(actionName)) {
-                divBuilder.append(div1).append(displayLabel).append("\" ").append(div2c)
-                    .append("\"").append(contentId).append("\",true)' ").append(div3);
-            } else if ("checkin".equalsIgnoreCase(actionName)) {
-                divBuilder.append(div1).append(displayLabel).append("\" ").append(div2c)
-                    .append("\"").append(contentId).append("\",false)' ").append(div3);
-            } else if ("yes".equalsIgnoreCase(isTransition)) {
-                var commentRequired = elem.getAttribute("commentRequired");
-                var transitionId = "";
-                var workflowAction = "";
-
-                var paramList = elem.getElementsByTagName("Param");
-                for (var j = 0; j < paramList.getLength(); j++) {
-                    var paramElem = (Element) paramList.item(j);
-                    var paramName = paramElem.getAttribute("name");
-                    var paramValue = PSXmlTreeWalker.getElementData(paramElem);
-
-                    if ("sys_transitionid".equalsIgnoreCase(paramName)) {
-                        transitionId = paramValue;
-                    } else if ("sys_workflowaction".equalsIgnoreCase(paramName)) {
-                        workflowAction = paramValue;
-                    }
-                }
-
-                divBuilder.append(div1).append(displayLabel).append("\" ").append(div2)
-                    .append("\"").append(displayLabel).append("\",\"").append(commentRequired)
-                    .append("\",\"").append(transitionId).append("\",\"").append(workflowAction)
-                    .append("\")' ").append(div3);
-            }
+            appendActionLinkDiv(divBuilder, elem, contentId);
         }
 
         return divBuilder.toString();
+    }
+
+    /**
+     * Appends the workflow action div for a single {@code ActionLink} element when its
+     * name or transition attribute matches a supported workflow action.
+     *
+     * @param divBuilder the builder collecting the action divs
+     * @param elem the {@code ActionLink} element to render
+     * @param contentId the content ID embedded in the click handlers
+     */
+    static void appendActionLinkDiv(StringBuilder divBuilder, Element elem, Long contentId) {
+        var isTransition = elem.getAttribute("isTransition");
+        var actionName = elem.getAttribute("name");
+
+        var displayElement = (Element) elem.getElementsByTagName("DisplayLabel").item(0);
+        var displayLabel = PSXmlTreeWalker.getElementData(displayElement);
+
+        if ("checkout".equalsIgnoreCase(actionName)) {
+            appendCheckinCheckoutDiv(divBuilder, displayLabel, contentId, true);
+            return;
+        }
+        if ("checkin".equalsIgnoreCase(actionName)) {
+            appendCheckinCheckoutDiv(divBuilder, displayLabel, contentId, false);
+            return;
+        }
+        if ("yes".equalsIgnoreCase(isTransition)) {
+            appendTransitionDiv(divBuilder, elem, displayLabel);
+        }
+    }
+
+    /**
+     * Appends a check-in or check-out action div for the given label.
+     *
+     * @param divBuilder the builder collecting the action divs
+     * @param displayLabel the caption text for the action
+     * @param contentId the content ID embedded in the click handler
+     * @param checkout {@code true} for checkout, {@code false} for check-in
+     */
+    static void appendCheckinCheckoutDiv(
+            StringBuilder divBuilder, String displayLabel, Long contentId, boolean checkout) {
+        divBuilder.append(DIV_CAPTION_PREFIX).append(displayLabel).append("\" ")
+            .append(DIV_CHECKIN_CHECKOUT_PREFIX).append("\"").append(contentId)
+            .append("\",").append(checkout).append(")' ").append(DIV_SUFFIX);
+    }
+
+    /**
+     * Appends a workflow transition action div, reading the transition metadata
+     * from the element's child {@code Param} nodes.
+     *
+     * @param divBuilder the builder collecting the action divs
+     * @param elem the transition {@code ActionLink} element
+     * @param displayLabel the caption text for the transition
+     */
+    static void appendTransitionDiv(StringBuilder divBuilder, Element elem, String displayLabel) {
+        var commentRequired = elem.getAttribute("commentRequired");
+        var params = extractTransitionParams(elem);
+
+        divBuilder.append(DIV_CAPTION_PREFIX).append(displayLabel).append("\" ")
+            .append(DIV_BUILD_ACTION_PREFIX).append("\"").append(displayLabel)
+            .append("\",\"").append(commentRequired).append("\",\"")
+            .append(params[0]).append("\",\"").append(params[1])
+            .append("\")' ").append(DIV_SUFFIX);
+    }
+
+    /**
+     * Extracts the transition ID and workflow action names from an {@code ActionLink}
+     * element's child {@code Param} nodes.
+     *
+     * @param elem the {@code ActionLink} element to read
+     * @return a two-element array: {@code [transitionId, workflowAction]}, each empty
+     *     when the matching param is absent
+     */
+    static String[] extractTransitionParams(Element elem) {
+        var transitionId = "";
+        var workflowAction = "";
+
+        var paramList = elem.getElementsByTagName("Param");
+        for (var j = 0; j < paramList.getLength(); j++) {
+            var paramElem = (Element) paramList.item(j);
+            var paramName = paramElem.getAttribute("name");
+            var paramValue = PSXmlTreeWalker.getElementData(paramElem);
+
+            if ("sys_transitionid".equalsIgnoreCase(paramName)) {
+                transitionId = paramValue;
+            } else if ("sys_workflowaction".equalsIgnoreCase(paramName)) {
+                workflowAction = paramValue;
+            }
+        }
+
+        return new String[] {transitionId, workflowAction};
     }
 
     /**
