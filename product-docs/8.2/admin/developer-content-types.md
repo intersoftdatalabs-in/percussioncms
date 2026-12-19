@@ -583,7 +583,10 @@ next to the existing **Include in multi-field query** checkbox:
 * **User customizable search properties** — `userCustomizable`.
 
 The four checkboxes are **disabled** until you hold the lock (they also apply
-to system and shared fields, like multi-field query participation). Saving the
+to system and shared fields, like multi-field query participation; the full
+Workbench field-property set for shared fields and system-def fields is edited
+in their own catalogs under **Developer → Shared Fields** and **Developer →
+System definition**). Saving the
 content type writes only the flags you changed on
 `PUT /services/contenttypes/{idOrName}` (`fields[].visibleToGlobalQuery` /
 `includeInMultiFieldQuery`, `fields[].enableTransformation`,

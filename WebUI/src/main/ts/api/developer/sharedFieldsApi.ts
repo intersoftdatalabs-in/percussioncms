@@ -33,8 +33,11 @@ import type {
   SharedFieldUsageEntry,
 } from "./types";
 
-/** Writable fields for POST/PUT /services/sharedfields. Fields catalog is not written here. */
-export type SharedFieldGroupWriteBody = Pick<SharedFieldGroupDetail, "name" | "filename">;
+/** Writable fields for POST/PUT /services/sharedfields. Fields patches write field properties. */
+export type SharedFieldGroupWriteBody = Pick<
+  SharedFieldGroupDetail,
+  "name" | "filename" | "fields"
+>;
 
 /**
  * REST field-name rule (SharedFieldsAdaptor.validateFieldName): letter, then
@@ -57,7 +60,25 @@ export const SHARED_FIELD_USAGE_ROOT = "SharedFieldUsage";
 /** Writable add-field body on POST /services/sharedfields/{name}/fields. */
 export type SharedFieldWriteBody = Pick<
   SharedFieldSummary,
-  "name" | "dataType" | "searchable" | "required" | "occurrence"
+  | "name"
+  | "dataType"
+  | "searchable"
+  | "required"
+  | "occurrence"
+  | "label"
+  | "control"
+  | "storageSize"
+  | "defaultValue"
+  | "mimeTypeMode"
+  | "mimeTypeValue"
+  | "mnemonic"
+  | "errorLabel"
+  | "showInPreview"
+  | "showClearBinary"
+  | "includeInMultiFieldQuery"
+  | "visibleToGlobalQuery"
+  | "enableTransformation"
+  | "tokenizeSearchContent"
 >;
 
 export type SharedFieldControlPropertiesBody = {

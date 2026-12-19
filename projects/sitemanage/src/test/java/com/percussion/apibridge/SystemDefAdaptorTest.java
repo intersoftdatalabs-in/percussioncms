@@ -1630,6 +1630,144 @@ class SystemDefAdaptorTest {
    * Mocked system def with a real empty field set and display mapper so persist/remove can run
    * without loading ContentEditorSystemDef XML.
    */
+  @Test
+  void addPersistableField_appliesSuppliedFieldPropertiesAndMapsDetail() {
+    PSContentEditorSystemDef def = newSystemDefWithEmptyFields();
+    SystemDefFieldSummary body = new SystemDefFieldSummary();
+    body.setName("sys_custom");
+    body.setLabel("QA Label");
+    body.setControl("sys_TextArea");
+    body.setStorageSize("255");
+    body.setDefaultValue("hello");
+    body.setMimeTypeMode("fromSelection");
+    body.setMimeTypeValue("text/html");
+    body.setMnemonic("N");
+    body.setErrorLabel("QA Error");
+    body.setShowInPreview(true);
+    body.setShowClearBinary(true);
+    body.setIncludeInMultiFieldQuery(true);
+    body.setEnableTransformation(true);
+    body.setTokenizeSearchContent(true);
+
+    SystemDefAdaptor.addPersistableField(def, body);
+    SystemDefFieldSummary row = SystemDefAdaptor.toDetail(def).getFields().get(0);
+    assertEquals("QA Label:", row.getLabel());
+    assertEquals("sys_TextArea", row.getControl());
+    assertEquals("255", row.getStorageSize());
+    assertEquals("hello", row.getDefaultValue());
+    assertEquals("fromSelection", row.getMimeTypeMode());
+    assertEquals("text/html", row.getMimeTypeValue());
+    assertEquals("N", row.getMnemonic());
+    assertEquals("QA Error", row.getErrorLabel());
+    assertEquals(Boolean.TRUE, row.getShowInPreview());
+    assertEquals(Boolean.TRUE, row.getShowClearBinary());
+    assertEquals(Boolean.TRUE, row.getIncludeInMultiFieldQuery());
+    assertEquals(Boolean.TRUE, row.getVisibleToGlobalQuery());
+    assertEquals(Boolean.TRUE, row.getEnableTransformation());
+    assertEquals(Boolean.TRUE, row.getTokenizeSearchContent());
+  }
+
+  @Test
+  void addPersistableField_omittedPropertiesFallBackToSensibleDefaults() {
+    PSContentEditorSystemDef def = newSystemDefWithEmptyFields();
+    SystemDefFieldSummary body = new SystemDefFieldSummary();
+    body.setName("sys_custom");
+    SystemDefAdaptor.addPersistableField(def, body);
+    SystemDefFieldSummary row = SystemDefAdaptor.toDetail(def).getFields().get(0);
+    assertEquals("sys_custom:", row.getLabel());
+    assertEquals("sys_EditBox", row.getControl());
+    assertEquals("50", row.getStorageSize());
+    assertEquals("sys_custom:", row.getErrorLabel());
+    assertEquals("default", row.getMimeTypeMode());
+    assertEquals(Boolean.TRUE, row.getShowInPreview());
+    assertEquals(Boolean.FALSE, row.getShowClearBinary());
+  }
+
+  @Test
+  void applyFieldPatches_updatesAllFieldPropertiesAndPreservesOmitted() {
+    PSContentEditorSystemDef def = newSystemDefWithEmptyFields();
+    SystemDefFieldSummary body = new SystemDefFieldSummary();
+    body.setName("sys_custom");
+    SystemDefAdaptor.addPersistableField(def, body);
+
+    SystemDefFieldSummary patch = new SystemDefFieldSummary();
+    patch.setName("sys_custom");
+    patch.setLabel("Edited Label");
+    patch.setControl("sys_TextArea");
+    patch.setStorageSize("50");
+    patch.setDefaultValue("fallback");
+    patch.setMimeTypeMode("fromExtField");
+    patch.setMimeTypeValue("sys_title");
+    patch.setMnemonic("T");
+    patch.setErrorLabel("Edit error");
+    patch.setShowInPreview(true);
+    patch.setShowClearBinary(true);
+    patch.setIncludeInMultiFieldQuery(false);
+    patch.setEnableTransformation(false);
+    patch.setTokenizeSearchContent(true);
+    SystemDefAdaptor.applyFieldPatches(def, List.of(patch));
+
+    SystemDefFieldSummary row = SystemDefAdaptor.toDetail(def).getFields().get(0);
+    assertEquals("Edited Label:", row.getLabel());
+    assertEquals("sys_TextArea", row.getControl());
+    assertEquals("fallback", row.getDefaultValue());
+    assertEquals("fromExtField", row.getMimeTypeMode());
+    assertEquals("sys_title", row.getMimeTypeValue());
+    assertEquals("T", row.getMnemonic());
+    assertEquals("Edit error", row.getErrorLabel());
+    assertEquals(Boolean.TRUE, row.getShowInPreview());
+    assertEquals(Boolean.TRUE, row.getShowClearBinary());
+    assertEquals(Boolean.FALSE, row.getIncludeInMultiFieldQuery());
+    assertEquals(Boolean.FALSE, row.getVisibleToGlobalQuery());
+    assertEquals(Boolean.TRUE, row.getTokenizeSearchContent());
+
+    SystemDefFieldSummary labelOnly = new SystemDefFieldSummary();
+    labelOnly.setName("sys_custom");
+    labelOnly.setLabel("Second");
+    SystemDefAdaptor.applyFieldPatches(def, List.of(labelOnly));
+    SystemDefFieldSummary again = SystemDefAdaptor.toDetail(def).getFields().get(0);
+    assertEquals("Second:", again.getLabel());
+    assertEquals("sys_TextArea", again.getControl());
+    assertEquals("fallback", again.getDefaultValue());
+    assertEquals("Edit error", again.getErrorLabel());
+    assertEquals(Boolean.TRUE, again.getShowInPreview());
+  }
+
+  @Test
+  void applyFieldPatches_rejectsStorageSizeChangeMnemonicTooLongAndBlankLabel() {
+    PSContentEditorSystemDef def = newSystemDefWithEmptyFields();
+    SystemDefFieldSummary body = new SystemDefFieldSummary();
+    body.setName("sys_custom");
+    SystemDefAdaptor.addPersistableField(def, body);
+
+    SystemDefFieldSummary storage = new SystemDefFieldSummary();
+    storage.setName("sys_custom");
+    storage.setStorageSize("255");
+    IllegalArgumentException storageEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> SystemDefAdaptor.applyFieldPatches(def, List.of(storage)));
+    assertTrue(storageEx.getMessage().contains("storageSize"));
+
+    SystemDefFieldSummary mnemonic = new SystemDefFieldSummary();
+    mnemonic.setName("sys_custom");
+    mnemonic.setMnemonic("AB");
+    IllegalArgumentException mnemonicEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> SystemDefAdaptor.applyFieldPatches(def, List.of(mnemonic)));
+    assertTrue(mnemonicEx.getMessage().contains("Mnemonic"));
+
+    SystemDefFieldSummary label = new SystemDefFieldSummary();
+    label.setName("sys_custom");
+    label.setLabel(" ");
+    IllegalArgumentException labelEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> SystemDefAdaptor.applyFieldPatches(def, List.of(label)));
+    assertTrue(labelEx.getMessage().contains("label"));
+  }
+
   private static PSContentEditorSystemDef newSystemDefWithEmptyFields() {
     PSFieldSet fieldSet = new PSFieldSet("systemFieldset");
     PSUIDefinition ui = new PSUIDefinition(new PSDisplayMapper("systemFieldset"));

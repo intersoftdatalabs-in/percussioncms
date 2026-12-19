@@ -11,7 +11,8 @@ tags: [admin, developer, system-def]
 
 **Developer → System definition** lists global content-editor system fields
 (name, data type, occurrence, required, searchable, read-only). Admins can
-**save** property patches on existing fields, **add** or **delete** a system
+**save** property patches on existing fields (searchable, occurrence /
+required, and the full field-properties set), **add** or **delete** a system
 field, **view/save control properties** for a selected field, **view/save field
 rule expressions**, **view/save command-handler stylesheet associations**, and
 **view/save application-flow redirects**. Stylesheet and redirect handlers also
@@ -27,14 +28,25 @@ toolbar).
    `spa.jsp?entry=developer&section=system-def`.
 3. To **add** a field, enter a **name** (letter, then letters, digits, or
    underscore; no spaces). Optional: data type (defaults to `text`), searchable,
-   and required. **Add field** stays disabled until the name is valid.
+   required, **label**, **control**, and **storage size**.
+   **Add field** stays disabled until the name is valid.
 4. Click **Add field**. A duplicate name is **409** and the panel shows that
    the field already exists. An invalid name is **400**. If another designer
-   holds the system-definition lock, save/add/delete is **409**.
-5. To **save** searchable/occurrence properties, change **Searchable** or
-   **Occurrence** on a catalog row and click **Save fields**. The request lock
-   is acquired and released on that save. Data type and read-only stay
-   display-only.
+   holds the system-definition lock, save/add/delete is **409**. Omitted label
+   defaults to `name:` and omitted control to `sys_EditBox`.
+5. To **save** field properties, change **Searchable** or **Occurrence** on a
+   catalog row or edit the selected field in **Field properties** (CD-16
+   parity): **label**, **control**, **default value**, **mime type mode** /
+   **mime type value**, **mnemonic** (one ALT key character), **error label**,
+   **show in preview**, **show clear field for binary**, and the full-text
+   search flags (**include in multi-field query** / **visible to global
+   query**, **enable search transformation**, **tokenize search content**), then
+   click **Save fields**. The request lock is acquired and released on that
+   save; omitted properties stay unchanged and reload reads them back.
+   **Storage size** is display-only on an existing field (set at creation;
+   changing it is **400**). Blank label or control, mnemonics longer than one
+   character, a non-default mime type mode without a value, or a changed
+   storage size return **400**. Data type and read-only stay display-only.
 6. To **save control properties**, select a field in **Control property
    values**, change at least one parameter value (or add a name/value pair),
    and click **Save control properties**. GET does not require a lock. PUT
@@ -96,8 +108,8 @@ The chrome calls:
 | Action | Request |
 |--------|---------|
 | Load | `GET /services/systemdef` |
-| Save properties | `PUT /services/systemdef` (patch existing `fields[]`) |
-| Add field | `POST /services/systemdef/fields` (`name` required) |
+| Save properties | `PUT /services/systemdef` (patch existing `fields[]`: searchable, occurrence / required, and field properties — omitted properties stay unchanged; null or empty `fields` leaves the catalog unchanged) |
+| Add field | `POST /services/systemdef/fields` (`name` required; optional `dataType`, `searchable`, occurrence / required, `label`, `control`, `storageSize`, `defaultValue`, `mimeTypeMode`, `mimeTypeValue`, `mnemonic`, `errorLabel`, `showInPreview`, `showClearBinary`, and FTS flags) |
 | Delete field | `DELETE /services/systemdef/fields/{fieldName}` (`204` on success) |
 | Load control properties | `GET /services/systemdef/fields/{fieldName}/controlProperties` (no lock) |
 | Save control properties | `PUT /services/systemdef/fields/{fieldName}/controlProperties` (request lock released on save; wrap root `SystemDefControlProperties`) |

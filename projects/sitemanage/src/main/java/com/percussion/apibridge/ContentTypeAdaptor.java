@@ -3802,7 +3802,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
    * Apply enable-transformation, honoring the data-type lock: a locked flag (binary types) is a
    * 400 when the patch would change it, and a no-op when it already matches.
    */
-  private static void applyEnableTransformation(
+  static void applyEnableTransformation(
       PSField field, PSSearchProperties searchProps, boolean enableTransformation) {
     if (searchProps.isEnableTransformationLocked()) {
       if (searchProps.isEnableTransformation() != enableTransformation) {
@@ -4397,7 +4397,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     }
   }
 
-  private static void applyMimeTypeProperties(
+  static void applyMimeTypeProperties(
       PSField field, String rawMode, String rawValue) {
     String modeStr = StringUtils.trimToEmpty(rawMode);
     if (modeStr.isEmpty()) {

@@ -31,12 +31,10 @@ import com.percussion.design.objectstore.PSExtensionCall;
 import com.percussion.design.objectstore.PSExtensionParamValue;
 import com.percussion.design.objectstore.PSDisplayMapper;
 import com.percussion.design.objectstore.PSDisplayMapping;
-import com.percussion.design.objectstore.PSDisplayText;
 import com.percussion.design.objectstore.PSField;
 import com.percussion.design.objectstore.PSFieldSet;
 import com.percussion.design.objectstore.PSParam;
 import com.percussion.design.objectstore.PSRule;
-import com.percussion.design.objectstore.PSSearchProperties;
 import com.percussion.design.objectstore.PSSingleHtmlParameter;
 import com.percussion.design.objectstore.PSStylesheet;
 import com.percussion.design.objectstore.PSSystemValidationException;
@@ -162,7 +160,6 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
 
   private static final int MAX_CONDITION_TEXT_LENGTH = 500;
 
-  private static final String DEFAULT_TEXT_CONTROL = "sys_EditBox";
 
   private static final String DEFAULT_TABLE_ALIAS = "CONTENTSTATUS";
 
@@ -397,13 +394,29 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
    * IllegalArgumentException}. When they agree, {@code occurrence} is applied. {@code required} is
    * used only when {@code occurrence} is omitted.
    */
+  static void applyFieldPatches(
+      PSContentEditorSystemDef def, List<SystemDefFieldSummary> patches) {
+    applyFieldPatches(def != null ? def.getFieldSet() : null, def, patches);
+  }
+
   static void applyFieldPatches(PSFieldSet fieldSet, List<SystemDefFieldSummary> patches) {
+    applyFieldPatches(fieldSet, null, patches);
+  }
+
+  private static void applyFieldPatches(
+      PSFieldSet fieldSet,
+      PSContentEditorSystemDef def,
+      List<SystemDefFieldSummary> patches) {
     if (patches == null || patches.isEmpty()) {
       return;
     }
     if (fieldSet == null) {
       throw new IllegalArgumentException("System def has no field set");
     }
+    PSDisplayMapper mapper =
+        def != null && def.getUIDefinition() != null
+            ? def.getUIDefinition().getDisplayMapper()
+            : null;
     for (SystemDefFieldSummary patch : patches) {
       if (patch == null || StringUtils.isBlank(patch.getName())) {
         continue;
@@ -415,6 +428,25 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
       if (patch.getSearchable() != null) {
         field.setUserSearchable(patch.getSearchable());
       }
+      DesignFieldPropertySupport.applySearchPropertyFlags(
+          field,
+          patch.getIncludeInMultiFieldQuery(),
+          patch.getVisibleToGlobalQuery(),
+          patch.getEnableTransformation(),
+          patch.getTokenizeSearchContent());
+      DesignFieldPropertySupport.applyPatchProperties(
+          mapper,
+          field,
+          patch.getLabel(),
+          patch.getControl(),
+          patch.getStorageSize(),
+          patch.getDefaultValue(),
+          patch.getMimeTypeMode(),
+          patch.getMimeTypeValue(),
+          patch.getMnemonic(),
+          patch.getErrorLabel(),
+          patch.getShowInPreview(),
+          patch.getShowClearBinary());
       applyOccurrenceOrRequired(field, patch);
     }
   }
@@ -564,7 +596,7 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     PSField field = newPersistableSystemField(def, fieldName, body);
     fieldSet.add(field);
     applyOccurrenceOrRequired(field, body);
-    appendDefaultDisplayMapping(def, fieldName);
+    appendDefaultDisplayMapping(def, fieldName, body);
     return field;
   }
 
@@ -587,11 +619,11 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     }
     if (PSField.DT_TEXT.equals(field.getDataType())) {
       field.setMimeType("text/plain");
-      field.setDataFormat("50");
     }
+    DesignFieldPropertySupport.applySystemAddFieldProperties(field, body);
     boolean searchable =
         body == null || body.getSearchable() == null || Boolean.TRUE.equals(body.getSearchable());
-    field.setSearchProperties(new PSSearchProperties(searchable));
+    DesignFieldPropertySupport.applySystemAddSearchProperties(field, body, searchable);
     try {
       field.setOccurrenceDimension(PSField.OCCURRENCE_DIMENSION_OPTIONAL, null);
     } catch (PSSystemValidationException e) {
@@ -600,7 +632,8 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     return field;
   }
 
-  static void appendDefaultDisplayMapping(PSContentEditorSystemDef def, String fieldName) {
+  static void appendDefaultDisplayMapping(
+      PSContentEditorSystemDef def, String fieldName, SystemDefFieldSummary body) {
     PSUIDefinition ui = def.getUIDefinition();
     if (ui == null) {
       throw new IllegalArgumentException("System def has no UI definition");
@@ -612,10 +645,15 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     if (ui.getMapping(fieldName) != null) {
       return;
     }
-    PSUISet uiSet = new PSUISet();
-    uiSet.setLabel(new PSDisplayText(fieldName + ":"));
-    uiSet.setErrorLabel(new PSDisplayText(fieldName + ":"));
-    uiSet.setControl(new PSControlRef(DEFAULT_TEXT_CONTROL));
+    PSUISet uiSet =
+        DesignFieldPropertySupport.createDefaultUiSet(
+            fieldName,
+            body != null ? body.getLabel() : null,
+            body != null ? body.getControl() : null);
+    if (body != null) {
+      DesignFieldPropertySupport.applyAddDisplayText(
+          uiSet, fieldName, body.getMnemonic(), body.getErrorLabel());
+    }
     ui.appendMapping(mapper, new PSDisplayMapping(fieldName, uiSet));
   }
 
@@ -705,7 +743,7 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     String session = currentSession();
     String user = currentUser();
     PSContentEditorSystemDef def = loadSystemDefLocked(session, user);
-    applyFieldPatches(def.getFieldSet(), body.getFields());
+    applyFieldPatches(def, body.getFields());
     saveSystemDef(def, session, user);
     return toDetail(def);
   }
@@ -1871,7 +1909,9 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     SystemDefDetail d = new SystemDefDetail();
     if (def != null) {
       d.setCacheTimeoutMinutes(def.getCacheTimeout());
-      d.setFields(mapFields(def.getFieldSet()));
+      PSDisplayMapper mapper =
+          def.getUIDefinition() != null ? def.getUIDefinition().getDisplayMapper() : null;
+      d.setFields(mapFields(def.getFieldSet(), mapper));
     } else {
       d.setFields(List.of());
     }
@@ -1881,6 +1921,10 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
   }
 
   static List<SystemDefFieldSummary> mapFields(PSFieldSet fieldSet) {
+    return mapFields(fieldSet, null);
+  }
+
+  static List<SystemDefFieldSummary> mapFields(PSFieldSet fieldSet, PSDisplayMapper mapper) {
     List<SystemDefFieldSummary> out = new ArrayList<>();
     if (fieldSet == null) {
       return out;
@@ -1903,6 +1947,7 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
           occurrence == PSField.OCCURRENCE_DIMENSION_REQUIRED
               || occurrence == PSField.OCCURRENCE_DIMENSION_ONE_OR_MORE);
       f.setOccurrence(mapOccurrence(occurrence));
+      DesignFieldPropertySupport.populateSystem(f, field, mapper);
       out.add(f);
     }
     out.sort(

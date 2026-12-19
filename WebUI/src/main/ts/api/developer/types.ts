@@ -1212,6 +1212,34 @@ export interface SharedFieldSummary {
   required?: boolean;
   readOnly?: boolean;
   occurrence?: string;
+  /** Display label when resolved from the display mapping. */
+  label?: string;
+  /** Control name when resolved from the display mapping. */
+  control?: string;
+  /** Backend storage size / data format (set on add; unchanged on PUT). */
+  storageSize?: string;
+  /** Default value literal text. */
+  defaultValue?: string;
+  /** Mime type mode: default | fromSelection | fromExtField | fromMimeTypeField. */
+  mimeTypeMode?: string;
+  /** Mime type value or referenced field name. */
+  mimeTypeValue?: string;
+  /** Single-character ALT shortcut mnemonic. */
+  mnemonic?: string;
+  /** Validation error label text. */
+  errorLabel?: string;
+  /** True when the field is shown in preview. */
+  showInPreview?: boolean;
+  /** True when binary field shows clear-field checkbox. */
+  showClearBinary?: boolean;
+  /** True when field is included in full-text multi-field query. */
+  includeInMultiFieldQuery?: boolean;
+  /** Visible to global query — explicit alias of includeInMultiFieldQuery. */
+  visibleToGlobalQuery?: boolean;
+  /** Search transformation enabled for the field. */
+  enableTransformation?: boolean;
+  /** Content tokenized as a single search token. */
+  tokenizeSearchContent?: boolean;
 }
 
 /** Shared field group detail (GET catalog; POST/PUT group write). */
@@ -1250,7 +1278,7 @@ export interface SharedFieldControlProperties {
   designGaps?: DesignGapWire[];
 }
 
-/** Field row from GET /services/systemdef (PUT patches searchable / occurrence). */
+/** Field row from GET /services/systemdef (PUT patches field properties). */
 export interface SystemDefFieldSummary {
   name?: string;
   dataType?: string;
@@ -1258,6 +1286,34 @@ export interface SystemDefFieldSummary {
   required?: boolean;
   readOnly?: boolean;
   occurrence?: string;
+  /** Display label when resolved from the display mapping. */
+  label?: string;
+  /** Control name when resolved from the display mapping. */
+  control?: string;
+  /** Backend storage size / data format (set on add; unchanged on PUT). */
+  storageSize?: string;
+  /** Default value literal text. */
+  defaultValue?: string;
+  /** Mime type mode: default | fromSelection | fromExtField | fromMimeTypeField. */
+  mimeTypeMode?: string;
+  /** Mime type value or referenced field name. */
+  mimeTypeValue?: string;
+  /** Single-character ALT shortcut mnemonic. */
+  mnemonic?: string;
+  /** Validation error label text. */
+  errorLabel?: string;
+  /** True when the field is shown in preview. */
+  showInPreview?: boolean;
+  /** True when binary field shows clear-field checkbox. */
+  showClearBinary?: boolean;
+  /** True when field is included in full-text multi-field query. */
+  includeInMultiFieldQuery?: boolean;
+  /** Visible to global query — explicit alias of includeInMultiFieldQuery. */
+  visibleToGlobalQuery?: boolean;
+  /** Search transformation enabled for the field. */
+  enableTransformation?: boolean;
+  /** Content tokenized as a single search token. */
+  tokenizeSearchContent?: boolean;
 }
 
 /** Content-editor system definition catalog (GET/PUT /services/systemdef). */

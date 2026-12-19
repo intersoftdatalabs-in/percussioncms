@@ -980,4 +980,157 @@ describe("SystemDefPanel", () => {
     expect(save.disabled).toBe(false);
     expect(screen.getByTestId("developer-sys-af-href-1")).toBeTruthy();
   });
+
+  it("edits and saves system field properties with storage size read-only", async () => {
+    const initialDetail = {
+      fieldCount: 1,
+      cacheTimeoutMinutes: 15,
+      fields: [
+        {
+          ...sampleDetail.fields[0],
+          label: "sys_title:",
+          control: "sys_EditBox",
+          storageSize: "50",
+          mimeTypeMode: "default",
+        },
+      ],
+      designGaps: [],
+    };
+    const savedDetail = {
+      fieldCount: 1,
+      cacheTimeoutMinutes: 15,
+      fields: [
+        {
+          ...initialDetail.fields[0],
+          label: "QA Label:",
+          control: "sys_TextArea",
+          defaultValue: "hello",
+          mimeTypeMode: "fromSelection",
+          mimeTypeValue: "text/html",
+          mnemonic: "N",
+          errorLabel: "QA Error",
+          showInPreview: true,
+          showClearBinary: true,
+          includeInMultiFieldQuery: true,
+          visibleToGlobalQuery: true,
+          enableTransformation: true,
+          tokenizeSearchContent: true,
+        },
+      ],
+      designGaps: [],
+    };
+    getMock.mockResolvedValue(initialDetail);
+    updateMock.mockResolvedValue(savedDetail);
+    render(<SystemDefPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-fp-label")).toBeTruthy();
+    });
+    const storage = screen.getByTestId("developer-sys-fp-storage-size") as HTMLInputElement;
+    expect(storage.value).toBe("50");
+    expect(storage.disabled).toBe(true);
+
+    fireEvent.change(screen.getByTestId("developer-sys-fp-label"), {
+      target: { value: "QA Label" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-fp-control"), {
+      target: { value: "sys_TextArea" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-fp-default-value"), {
+      target: { value: "hello" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-fp-mime-mode"), {
+      target: { value: "fromSelection" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-fp-mime-value"), {
+      target: { value: "text/html" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-fp-mnemonic"), {
+      target: { value: "N" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-fp-error-label"), {
+      target: { value: "QA Error" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-fp-show-preview"));
+    fireEvent.click(screen.getByTestId("developer-sys-fp-show-clear-binary"));
+    fireEvent.click(screen.getByTestId("developer-sys-fp-multi-field-query"));
+    fireEvent.click(screen.getByTestId("developer-sys-fp-enable-transformation"));
+    fireEvent.click(screen.getByTestId("developer-sys-fp-tokenize-search"));
+    const save = screen.getByTestId("developer-sys-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(updateMock).toHaveBeenCalledWith({
+        fields: [
+          {
+            name: "sys_title",
+            searchable: true,
+            occurrence: "required",
+            label: "QA Label",
+            control: "sys_TextArea",
+            defaultValue: "hello",
+            mimeTypeMode: "fromSelection",
+            mimeTypeValue: "text/html",
+            mnemonic: "N",
+            errorLabel: "QA Error",
+            showInPreview: true,
+            showClearBinary: true,
+            includeInMultiFieldQuery: true,
+            visibleToGlobalQuery: true,
+            enableTransformation: true,
+            tokenizeSearchContent: true,
+          },
+        ],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-notice").textContent).toBe(DEV_MSG.SYS_SAVED);
+    });
+  });
+
+  it("sends supplied label, control, and storage size when adding a system field", async () => {
+    getMock.mockResolvedValue(sampleDetail);
+    addMock.mockResolvedValue({
+      ...sampleDetail,
+      fields: [
+        ...sampleDetail.fields,
+        {
+          name: "qa_note",
+          dataType: "text",
+          searchable: true,
+          required: false,
+          label: "Note:",
+          control: "sys_TextArea",
+          storageSize: "255",
+        },
+      ],
+    });
+    render(<SystemDefPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sys-new-name")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-new-name"), {
+      target: { value: "qa_note" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-new-label"), {
+      target: { value: "Note" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-new-control"), {
+      target: { value: "sys_TextArea" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sys-new-storage-size"), {
+      target: { value: "255" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sys-add-btn"));
+    await waitFor(() => {
+      expect(addMock).toHaveBeenCalledWith({
+        name: "qa_note",
+        dataType: "text",
+        searchable: true,
+        required: false,
+        label: "Note",
+        control: "sys_TextArea",
+        storageSize: "255",
+      });
+    });
+  });
 });

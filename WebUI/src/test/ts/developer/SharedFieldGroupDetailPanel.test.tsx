@@ -894,4 +894,163 @@ describe("SharedFieldGroupDetailPanel", () => {
       expect.objectContaining({ name: "shared_renamed" }),
     );
   });
+
+  it("edits and saves shared field properties with the lock Save and reloads", async () => {
+    const initialDetail = {
+      ...sampleDetail,
+      fields: [
+        {
+          ...sampleDetail.fields[0],
+          label: "rx_title:",
+          control: "sys_EditBox",
+          storageSize: "50",
+          mimeTypeMode: "default",
+        },
+      ],
+    };
+    const savedDetail = {
+      ...sampleDetail,
+      fields: [
+        {
+          ...sampleDetail.fields[0],
+          label: "QA Label:",
+          control: "sys_TextArea",
+          storageSize: "50",
+          defaultValue: "hello",
+          mimeTypeMode: "fromSelection",
+          mimeTypeValue: "text/html",
+          mnemonic: "N",
+          errorLabel: "QA Error",
+          showInPreview: true,
+          showClearBinary: true,
+          includeInMultiFieldQuery: true,
+          visibleToGlobalQuery: true,
+          enableTransformation: true,
+          tokenizeSearchContent: true,
+        },
+      ],
+    };
+    getSharedFieldGroupDetail
+      .mockResolvedValueOnce(initialDetail)
+      .mockResolvedValueOnce(savedDetail);
+    updateSharedFieldGroup.mockResolvedValue(savedDetail);
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-fp-label")).toBeTruthy();
+    });
+    expect((screen.getByTestId("developer-sf-fp-label") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("developer-sf-fp-storage-size") as HTMLInputElement).value).toBe(
+      "50",
+    );
+
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    expect((screen.getByTestId("developer-sf-fp-label") as HTMLInputElement).disabled).toBe(false);
+    fireEvent.change(screen.getByTestId("developer-sf-fp-label"), {
+      target: { value: "QA Label" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-fp-control"), {
+      target: { value: "sys_TextArea" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-fp-default-value"), {
+      target: { value: "hello" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-fp-mime-mode"), {
+      target: { value: "fromSelection" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-fp-mime-value"), {
+      target: { value: "text/html" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-fp-mnemonic"), {
+      target: { value: "N" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-fp-error-label"), {
+      target: { value: "QA Error" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-fp-show-preview"));
+    fireEvent.click(screen.getByTestId("developer-sf-fp-show-clear-binary"));
+    fireEvent.click(screen.getByTestId("developer-sf-fp-multi-field-query"));
+    fireEvent.click(screen.getByTestId("developer-sf-fp-enable-transformation"));
+    fireEvent.click(screen.getByTestId("developer-sf-fp-tokenize-search"));
+    const save = screen.getByTestId("developer-sf-lock-save") as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(updateSharedFieldGroup).toHaveBeenCalledWith(
+        "shared",
+        expect.objectContaining({
+          name: "shared",
+          filename: "shared.xml",
+          fields: [
+            {
+              name: "rx_title",
+              label: "QA Label",
+              control: "sys_TextArea",
+              defaultValue: "hello",
+              mimeTypeMode: "fromSelection",
+              mimeTypeValue: "text/html",
+              mnemonic: "N",
+              errorLabel: "QA Error",
+              showInPreview: true,
+              showClearBinary: true,
+              includeInMultiFieldQuery: true,
+              visibleToGlobalQuery: true,
+              enableTransformation: true,
+              tokenizeSearchContent: true,
+            },
+          ],
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-editor-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_LOCAL,
+      );
+    });
+  });
+
+  it("sends supplied label, control, and storage size when adding a shared field", async () => {
+    getSharedFieldGroupDetail.mockResolvedValue(sampleDetail);
+    addSharedField.mockResolvedValue({
+      ...sampleDetail,
+      fields: [
+        ...sampleDetail.fields,
+        {
+          name: "rx_note",
+          dataType: "text",
+          occurrence: "optional",
+          label: "Note:",
+          control: "sys_TextArea",
+          storageSize: "255",
+        },
+      ],
+    });
+    render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sf-new-name")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-sf-new-name"), {
+      target: { value: "rx_note" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-new-label"), {
+      target: { value: "Note" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-new-control"), {
+      target: { value: "sys_TextArea" },
+    });
+    fireEvent.change(screen.getByTestId("developer-sf-new-storage-size"), {
+      target: { value: "255" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sf-add-btn"));
+    await waitFor(() => {
+      expect(addSharedField).toHaveBeenCalledWith("shared", {
+        name: "rx_note",
+        dataType: "text",
+        occurrence: "optional",
+        label: "Note",
+        control: "sys_TextArea",
+        storageSize: "255",
+      });
+    });
+  });
 });
