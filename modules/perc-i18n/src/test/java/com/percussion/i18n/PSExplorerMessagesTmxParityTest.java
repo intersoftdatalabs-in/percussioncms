@@ -642,6 +642,120 @@ public class PSExplorerMessagesTmxParityTest {
         "i18n_translate.json cache disagrees with #8514 copy-edit: " + offenders);
   }
 
+  /**
+   * Copy-edit for issue #8601 (follow-up to the #8486 batch-A slice-2 agy review nit): the
+   * machine translations for {@code perc.ui.explorer@Cut}, {@code perc.ui.explorer@Paste}, {@code
+   * perc.ui.explorer@Run} (the wizard submit button, {@code WIZARD_SUBMIT}) and {@code
+   * perc.ui.explorer@Could not delete the item (in use, locked, or not a recyclable item)} used
+   * noun-form, untranslated, or wrong-sense renderings in the locales below (e.g. {@code it}
+   * Taglio, {@code de} Paste, {@code de} Laufen). Each corrected segment uses the faithful
+   * UI-verb form already established by sibling keys in this file: Paste stems from {@code Paste
+   * as Link} / {@code Select a destination folder before pasting}; Run uses the execute sense
+   * (de Ausführen, es Ejecutar, fr Exécuter, it Esegui, nl Uitvoeren, pt Executar, sv Kör, nb
+   * Kjør, tr Çalıştır; pl Uruchomić was already faithful); the de delete sentence uses Element
+   * like its Could-not-restore / Could-not-purge siblings instead of Artikel.
+   */
+  private static final Map<String, Map<String, String>> SLICE2_COPY_EDIT_8601 =
+      Map.of(
+          "Cut",
+          Map.of(
+              "it", "Taglia",
+              "nl", "Knippen",
+              "pt", "Recortar",
+              "nb", "Klipp",
+              "pl", "Wytnij"),
+          "Paste",
+          Map.of(
+              "de", "Einfügen",
+              "es", "Pegar",
+              "it", "Incolla",
+              "pl", "Wklej"),
+          "Run",
+          Map.of(
+              "de", "Ausführen",
+              "es", "Ejecutar",
+              "fr", "Exécuter",
+              "it", "Esegui",
+              "nl", "Uitvoeren",
+              "pt", "Executar",
+              "sv", "Kör",
+              "nb", "Kjør",
+              "tr", "Çalıştır"),
+          "Could not delete the item (in use, locked, or not a recyclable item)",
+          Map.of(
+              "de",
+              "Das Element konnte nicht gelöscht werden (in Verwendung, gesperrt oder kein"
+                  + " recycelbares Element)"));
+
+  @Test
+  public void slice2CopyEdit8601_usesFaithfulUiWording() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : SLICE2_COPY_EDIT_8601.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(), offenders, "CmsUi.tmx #8601 copy-edit wording regressed: " + offenders);
+  }
+
+  private static void collectCopyEditWordingOffenders(
+      Map.Entry<String, Map<String, String>> bySource,
+      Map<String, String> actual,
+      List<String> offenders) {
+    for (Map.Entry<String, String> entry : bySource.getValue().entrySet()) {
+      String actualSeg = actual.get(entry.getKey());
+      if (!entry.getValue().equals(actualSeg)) {
+        offenders.add(
+            bySource.getKey() + " [" + entry.getKey() + "] actual=" + actualSeg);
+      }
+    }
+  }
+
+  /**
+   * Guards the #7116 invariant for the #8601 copy-edit: each corrected segment's shared-cache
+   * entry ({@code sha256(target + "\0" + source)}) must match the shipped TMX, otherwise a
+   * pipeline re-run would write the noun-form machine rendering back over the copy-edit.
+   */
+  @Test
+  public void slice2CopyEdit8601Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : SLICE2_COPY_EDIT_8601.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8601 copy-edit: " + offenders);
+  }
+
+  private static void collectCopyEditCacheOffenders(
+      Map.Entry<String, Map<String, String>> bySource,
+      Map<String, String> cached,
+      List<String> offenders)
+      throws Exception {
+    for (Map.Entry<String, String> entry : bySource.getValue().entrySet()) {
+      String cachedValue = cached.get(translateCacheKey(bySource.getKey(), entry.getKey()));
+      if (!entry.getValue().equals(cachedValue)) {
+        offenders.add(
+            bySource.getKey()
+                + " ["
+                + entry.getKey()
+                + "] cache="
+                + cachedValue
+                + " expected="
+                + entry.getValue());
+      }
+    }
+  }
+
   /** Mirror of {@code i18n_translate.cache_key}: {@code sha256(target + "\0" + text)}. */
   private static String translateCacheKey(String text, String target) throws Exception {
     MessageDigest digest = MessageDigest.getInstance("SHA-256");
