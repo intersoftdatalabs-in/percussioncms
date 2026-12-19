@@ -585,14 +585,16 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
 
           if (!dependency.supportsParentId()
               && !dependency.getObjectType().equals(PSAclDefDependencyHandler.DEPENDENCY_TYPE)) {
-            // Save package element data to database
+            // Save package element data to database unless the object is already recorded
+            // (for example re-importing a package containing an existing shared design object)
             IPSPkgInfoService pkgService = PSPkgInfoServiceLocator.getPkgInfoService();
-            PSPkgElement pkgElem = pkgService.createPkgElement(ctx.getPkgGuid());
-
             IPSGuid pkgElemGuid =
                 PSIdNameHelper.getGuid(depId, getGuidType(dependency.getObjectType()));
-            pkgElem.setObjectGuid(pkgElemGuid);
-            pkgService.savePkgElement(pkgElem);
+            if (shouldCreatePkgElement(pkgService, pkgElemGuid)) {
+              PSPkgElement pkgElem = pkgService.createPkgElement(ctx.getPkgGuid());
+              pkgElem.setObjectGuid(pkgElemGuid);
+              pkgService.savePkgElement(pkgElem);
+            }
           }
 
           // now save id types if we have them - they should be transformed
@@ -626,6 +628,20 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
       // mark as installed for this package
       ctx.addInstalledDependency(dependency, root);
     }
+  }
+
+  /**
+   * Determines whether an installing dependency needs a new package element row for its object.
+   * Objects already recorded to a package (for example an existing shared design object included as
+   * an auto dependency when re-importing a package) must not create a duplicate package element
+   * row, which would violate the object GUID unique constraint (#8549).
+   *
+   * @param pkgService the package info service, never {@code null}.
+   * @param pkgElemGuid the design object GUID, never {@code null}.
+   * @return {@code true} when no existing package element maps this object.
+   */
+  static boolean shouldCreatePkgElement(IPSPkgInfoService pkgService, IPSGuid pkgElemGuid) {
+    return pkgService.findPkgElementByObject(pkgElemGuid) == null;
   }
 
   /**
@@ -1370,7 +1386,7 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
      */
     boolean recurseLocal = (dep.getDependencyType() == PSDependency.TYPE_LOCAL && !checkElements);
 
-    if (deps == null
+    if (!dep.isDependenciesSet()
         && (depCtx.isIncluded()
             || isParentType
             || (dep instanceof PSDeployableElement && checkElements)

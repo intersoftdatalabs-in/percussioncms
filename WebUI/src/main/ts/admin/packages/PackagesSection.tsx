@@ -35,10 +35,11 @@ import {
 } from "../../api/packages";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
+import { PackageBuilderView } from "./PackageBuilderView";
 import { PackageVisibilityView } from "./PackageVisibilityView";
 import styles from "./PackagesSection.module.css";
 
-type PackagesSubView = "packages" | "visibility";
+type PackagesSubView = "packages" | "visibility" | "builder";
 
 type SortKey =
   | "name"
@@ -152,6 +153,7 @@ function statusBadgeClass(status: string): string {
 export const PackagesSection: React.FC = () => {
   const [subView, setSubView] = useState<PackagesSubView>("packages");
   const [hasOpenedVisibility, setHasOpenedVisibility] = useState<boolean>(false);
+  const [hasOpenedBuilder, setHasOpenedBuilder] = useState<boolean>(false);
   const [visibilityRefreshKey, setVisibilityRefreshKey] = useState<number>(0);
   const [packages, setPackages] = useState<PackageInfo[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -843,11 +845,29 @@ export const PackagesSection: React.FC = () => {
         >
           {message(ADMIN_MSG.PKG_SUBTAB_VISIBILITY)}
         </button>
+        <button
+          type="button"
+          className={`${styles.subViewBtn} ${subView === "builder" ? styles.subViewBtnActive : ""}`}
+          aria-pressed={subView === "builder"}
+          onClick={() => {
+            setHasOpenedBuilder(true);
+            setSubView("builder");
+          }}
+          data-testid="packages-subtab-builder"
+        >
+          {message(ADMIN_MSG.PKG_SUBTAB_BUILDER)}
+        </button>
       </div>
 
       {hasOpenedVisibility && (
         <div hidden={subView !== "visibility"}>
           <PackageVisibilityView refreshKey={visibilityRefreshKey} />
+        </div>
+      )}
+
+      {hasOpenedBuilder && (
+        <div hidden={subView !== "builder"}>
+          <PackageBuilderView />
         </div>
       )}
 

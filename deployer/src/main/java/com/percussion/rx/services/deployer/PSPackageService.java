@@ -441,20 +441,7 @@ public class PSPackageService {
         return failureResponse(Response.Status.BAD_REQUEST, "packageName is required.");
       }
       PSPackageExport.ExportResult result = getPackageExporter().export(packageName.trim());
-      File archive = result.getArchiveFile();
-      StreamingOutput stream =
-          output -> {
-            try (InputStream in = Files.newInputStream(archive.toPath())) {
-              in.transferTo(output);
-            } finally {
-              deleteTempFile(archive.toPath());
-            }
-          };
-      String disposition = "attachment; filename=" + '"' + result.getFilename() + '"';
-      return Response.ok(stream, MediaType.APPLICATION_OCTET_STREAM_TYPE)
-          .header("Content-Disposition", disposition)
-          .header("Content-Length", archive.length())
-          .build();
+      return archiveDownloadResponse(result);
     } catch (PSPackageExport.PSPackageNotFoundException e) {
       return failureResponse(Response.Status.NOT_FOUND, e.getMessage());
     } catch (IllegalArgumentException e) {
@@ -471,6 +458,142 @@ public class PSPackageService {
           Response.Status.INTERNAL_SERVER_ERROR,
           "Failed to export package: "
               + StringUtils.defaultString(e.getLocalizedMessage(), e.getClass().getSimpleName()));
+    }
+  }
+
+  /**
+   * REST endpoint: lists the deployable design-object types selectable in the Package Builder
+   * (#8549).
+   *
+   * @return HTTP 200 with a JSON array of design-object types, 403 without Admin role, or 500 when
+   *     the catalog lookup fails.
+   */
+  @GET
+  @Path("/builderTypes")
+  @Produces(MediaType.APPLICATION_JSON)
+  public Response getBuilderTypes() {
+    try {
+      verifyAdmin();
+      var types = getPackageBuilder().listTypes();
+      return Response.ok(PSPackageBuilder.toJson(types), MediaType.APPLICATION_JSON_TYPE).build();
+    } catch (SecurityException e) {
+      return failureResponse(
+          Response.Status.FORBIDDEN, "Admin role is required to build packages.");
+    } catch (Exception e) {
+      ms_logger.error("Failed to list package builder design object types", e);
+      return failureResponse(
+          Response.Status.INTERNAL_SERVER_ERROR,
+          "Failed to list design object types: " + errorMessage(e));
+    }
+  }
+
+  /**
+   * REST endpoint: lists existing design objects of one deployable type for the Package Builder
+   * (#8549).
+   *
+   * @param type the dependency object type, may not be blank.
+   * @return HTTP 200 with a JSON array of design objects, 400 when missing, 403 without Admin
+   *     role, 404 for an unknown type, or 500 when cataloging fails.
+   */
+  @GET
+  @Path("/builderObjects")
+  @Produces(MediaType.APPLICATION_JSON)
+  public Response getBuilderObjects(@QueryParam("type") String type) {
+    try {
+      verifyAdmin();
+      if (StringUtils.isBlank(type)) {
+        return failureResponse(Response.Status.BAD_REQUEST, "Design object type is required.");
+      }
+      String trimmed = type.trim();
+      var objects = getPackageBuilder().listObjects(currentRequest(), trimmed);
+      return Response.ok(PSPackageBuilder.toJson(objects), MediaType.APPLICATION_JSON_TYPE).build();
+    } catch (SecurityException e) {
+      return failureResponse(
+          Response.Status.FORBIDDEN, "Admin role is required to build packages.");
+    } catch (PSPackageBuilder.PSPackageBuilderValidationException e) {
+      return failureResponse(Response.Status.BAD_REQUEST, e.getMessage());
+    } catch (PSPackageBuilder.PSPackageBuilderNotFoundException e) {
+      return failureResponse(Response.Status.NOT_FOUND, e.getMessage());
+    } catch (Exception e) {
+      ms_logger.error("Failed to list package builder design objects for type {}", type, e);
+      return failureResponse(
+          Response.Status.INTERNAL_SERVER_ERROR,
+          "Failed to list design objects: " + errorMessage(e));
+    }
+  }
+
+  /**
+   * REST endpoint: resolves the dependency tree for selected design objects without writing an
+   * archive (#8549).
+   *
+   * @param body JSON request body {@code {"objects":[{"type":"..","id":".."}]}}, may not be blank.
+   * @return HTTP 200 with {@link PSPackageBuilderDependencyPreview}, 400 for invalid selection,
+   *     403 without Admin role, or 500 when dependency resolution fails.
+   */
+  @POST
+  @Path("/resolveBuilderDependencies")
+  @Consumes(MediaType.TEXT_PLAIN)
+  @Produces(MediaType.APPLICATION_JSON)
+  public Response postResolveBuilderDependencies(String body) {
+    try {
+      verifyAdmin();
+      if (body != null && body.length() > PSPackageBuilder.MAX_REQUEST_CHARS) {
+        return failureResponse(
+            Response.Status.BAD_REQUEST, "Package builder request is too large.");
+      }
+      var selections = PSPackageBuilder.parseSelectionsRequest(body);
+      var preview =
+          getPackageBuilder().previewDependencies(currentRequest(), selections);
+      return Response.ok(PSPackageBuilder.toJson(preview), MediaType.APPLICATION_JSON_TYPE).build();
+    } catch (SecurityException e) {
+      return failureResponse(
+          Response.Status.FORBIDDEN, "Admin role is required to build packages.");
+    } catch (PSPackageBuilder.PSPackageBuilderValidationException e) {
+      return failureResponse(Response.Status.BAD_REQUEST, e.getMessage());
+    } catch (Exception e) {
+      ms_logger.error("Failed to resolve package builder dependencies", e);
+      return failureResponse(
+          Response.Status.INTERNAL_SERVER_ERROR,
+          "Failed to resolve package dependencies: " + errorMessage(e));
+    }
+  }
+
+  /**
+   * REST endpoint: builds a new {@code .ppkg} package archive from selected design objects and
+   * metadata (#8549). The archive is streamed as an {@code application/octet-stream} attachment.
+   *
+   * @param body JSON request body with package metadata and {@code objects}, may not be blank.
+   * @return HTTP 200 octet-stream with {@code Content-Disposition}, 400 for invalid metadata or
+   *     selection, 403 without Admin role, or 500 when the export job fails.
+   */
+  @POST
+  @Path("/buildPackage")
+  @Consumes(MediaType.TEXT_PLAIN)
+  @Produces(MediaType.APPLICATION_OCTET_STREAM)
+  public Response postBuildPackage(String body) {
+    try {
+      verifyAdmin();
+      if (body != null && body.length() > PSPackageBuilder.MAX_REQUEST_CHARS) {
+        return failureResponse(
+            Response.Status.BAD_REQUEST, "Package build request is too large.");
+      }
+      var spec = PSPackageBuilder.parseBuildRequest(body);
+      PSPackageExport.ExportResult result =
+          getPackageBuilder().buildPackage(currentRequest(), spec);
+      return archiveDownloadResponse(result);
+    } catch (SecurityException e) {
+      return failureResponse(
+          Response.Status.FORBIDDEN, "Admin role is required to build packages.");
+    } catch (PSPackageBuilder.PSPackageBuilderValidationException e) {
+      return failureResponse(Response.Status.BAD_REQUEST, e.getMessage());
+    } catch (PSPackageBuilder.PSPackageBuilderException e) {
+      ms_logger.error("Failed to build package from design objects", e);
+      return failureResponse(Response.Status.INTERNAL_SERVER_ERROR, e.getMessage());
+    } catch (Exception e) {
+      ms_logger.error("Unexpected error building package from design objects", e);
+      return failureResponse(
+          Response.Status.INTERNAL_SERVER_ERROR,
+          "Failed to build package: " + errorMessage(e));
     }
   }
 
@@ -589,6 +712,48 @@ public class PSPackageService {
   }
 
   /**
+   * Streams a generated package archive and deletes the temp file after the response is written.
+   *
+   * @param result the export result, never {@code null}.
+   * @return the octet-stream download response, never {@code null}.
+   */
+  private static Response archiveDownloadResponse(PSPackageExport.ExportResult result) {
+    File archive = result.getArchiveFile();
+    StreamingOutput stream =
+        output -> {
+          try (InputStream in = Files.newInputStream(archive.toPath())) {
+            in.transferTo(output);
+          } finally {
+            deleteTempFile(archive.toPath());
+          }
+        };
+    String disposition = "attachment; filename=" + '"' + result.getFilename() + '"';
+    return Response.ok(stream, MediaType.APPLICATION_OCTET_STREAM_TYPE)
+        .header("Content-Disposition", disposition)
+        .header("Content-Length", archive.length())
+        .build();
+  }
+
+  /**
+   * Formats an exception message for fail-closed API error responses.
+   *
+   * @param e the exception, never {@code null}.
+   * @return the operator-readable message, never {@code null}.
+   */
+  private static String errorMessage(Throwable e) {
+    return StringUtils.defaultString(e.getLocalizedMessage(), e.getClass().getSimpleName());
+  }
+
+  /**
+   * Returns the active CMS request when present, or {@code null} outside a request context.
+   *
+   * @return the active request or {@code null}.
+   */
+  private static PSRequest currentRequest() {
+    return (PSRequest) PSRequestInfo.getRequestInfo(PSRequestInfo.KEY_PSREQUEST);
+  }
+
+  /**
    * Deletes a temp file if present, ignoring I/O failures.
    *
    * @param tempFile the file to delete, may be {@code null}.
@@ -649,6 +814,18 @@ public class PSPackageService {
   }
 
   /**
+   * Returns the Package Builder used for authoring and dependency preview.
+   *
+   * @return the builder, never {@code null}.
+   */
+  private PSPackageBuilder getPackageBuilder() {
+    if (packageBuilder == null) {
+      packageBuilder = new PSPackageBuilder();
+    }
+    return packageBuilder;
+  }
+
+  /**
    * Resolves the temp directory used for uploaded archives.
    *
    * @return the temp directory, never {@code null}.
@@ -685,10 +862,15 @@ public class PSPackageService {
     this.packageTempDirSupplier = packageTempDirSupplier;
   }
 
+  void setPackageBuilderForTest(PSPackageBuilder packageBuilder) {
+    this.packageBuilder = packageBuilder;
+  }
+
   private Runnable adminVerifier = this::verifyAdminAccess;
   private IPSPkgInfoService pkgInfoServiceOverride;
   private IPSPackageInstaller packageInstaller;
   private PSPackageExport packageExporter;
+  private PSPackageBuilder packageBuilder;
   private Supplier<java.nio.file.Path> packageTempDirSupplier;
 
   /**

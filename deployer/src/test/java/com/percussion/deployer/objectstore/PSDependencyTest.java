@@ -18,6 +18,7 @@
 package com.percussion.deployer.objectstore;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -43,6 +44,30 @@ public class PSDependencyTest {
   @TempDir Path tempFolder;
 
   public PSDependencyTest() {}
+
+  /**
+   * Tracks whether child dependencies were loaded separately from an explicitly empty list so
+   * dependency managers can tell unset trees from leaf nodes (#8549).
+   */
+  @Test
+  public void testIsDependenciesSetDistinguishesUnsetFromEmpty() {
+    PSDeployableObject dep =
+        new PSDeployableObject(
+            PSDependency.TYPE_SHARED,
+            "id-1",
+            "TypeA",
+            "Type A",
+            "alpha",
+            true,
+            false,
+            false);
+    assertFalse(dep.isDependenciesSet());
+    assertFalse(dep.getDependencies().hasNext());
+
+    dep.setDependencies(Collections.<PSDependency>emptyList().iterator());
+    assertTrue(dep.isDependenciesSet());
+    assertFalse(dep.getDependencies().hasNext());
+  }
 
   /**
    * Behavioral coverage for {@link PSDependency#compareTo(PSDependency)} after

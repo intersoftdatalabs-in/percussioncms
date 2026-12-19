@@ -431,7 +431,7 @@ public class PSPackageExport {
    * @return the generated archive file.
    * @throws Exception if the request, job initialization, or export fails.
    */
-  private static synchronized File runExportJob(PSExportDescriptor descriptor) throws Exception {
+  static synchronized File runExportJob(PSExportDescriptor descriptor) throws Exception {
     PSRequest request = (PSRequest) PSRequestInfo.getRequestInfo(PSRequestInfo.KEY_PSREQUEST);
     if (request == null) {
       throw new IllegalStateException("No active request is available to run the export job.");

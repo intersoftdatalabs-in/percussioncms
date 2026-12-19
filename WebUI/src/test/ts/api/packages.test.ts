@@ -17,15 +17,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../main/ts/api/client";
 import {
+  buildPackageArchive,
   checkPackageDependencies,
   convertPackageToSource,
   exportPackageArchive,
+  fetchBuilderObjectTypes,
+  fetchBuilderObjects,
   fetchCommunityPackages,
   fetchPackageCommunities,
   fetchPackageElements,
   fetchPackages,
   getPackageValidationResults,
   packageExportFilename,
+  parseBuilderDependencyPreview,
+  parseBuilderObjectsPayload,
+  parseBuilderTypesPayload,
   parseCommunityPackagesPayload,
   parsePackageCommunitiesPayload,
   parsePackageElementsPayload,
@@ -35,6 +41,7 @@ import {
   parseUninstallMessages,
   reapplyPackageConfig,
   reapplyPackageVisibility,
+  resolveBuilderDependencies,
   uninstallPackage,
   updateCommunityPackages,
   updatePackageCommunities,
@@ -46,6 +53,8 @@ vi.mock("../../../main/ts/api/client", () => ({
   getBinary: vi.fn(),
   postForm: vi.fn(),
   postMultipart: vi.fn(),
+  postText: vi.fn(),
+  postTextBinary: vi.fn(),
 }));
 
 describe("api/packages", () => {
@@ -301,5 +310,133 @@ describe("api/packages", () => {
     );
     expect(packageExportFilename("a/b:c")).toBe("a_b_c.ppkg");
     expect(packageExportFilename("already.ppkg")).toBe("already.ppkg");
+  });
+
+  it("parses Package Builder type, object, and dependency preview payloads", () => {
+    expect(
+      parseBuilderTypesPayload({
+        PackageBuilderTypes: {
+          type: [
+            { objectType: "Workflow", objectTypeName: "Workflow" },
+            { objectType: "ContentEditor", objectTypeName: "Content Type" },
+          ],
+        },
+      }),
+    ).toEqual([
+      { objectType: "Workflow", objectTypeName: "Workflow" },
+      { objectType: "ContentEditor", objectTypeName: "Content Type" },
+    ]);
+    expect(
+      parseBuilderTypesPayload({ type: { objectType: "Slot", objectTypeName: "Slot" } }),
+    ).toEqual([{ objectType: "Slot", objectTypeName: "Slot" }]);
+
+    expect(
+      parseBuilderObjectsPayload({
+        PackageBuilderObjects: {
+          objectType: "Workflow",
+          object: { objectId: "1", displayName: "Default Workflow" },
+        },
+      }),
+    ).toEqual([
+      {
+        objectType: "",
+        objectTypeName: "",
+        objectId: "1",
+        displayName: "Default Workflow",
+      },
+    ]);
+    expect(
+      parseBuilderObjectsPayload([
+        { objectType: "Workflow", objectTypeName: "Workflow", objectId: "1", displayName: "W" },
+      ])[0].objectType,
+    ).toBe("Workflow");
+
+    const preview = parseBuilderDependencyPreview({
+      PackageBuilderDependencyPreview: {
+        requested: [
+          { objectType: "Workflow", objectTypeName: "Workflow", objectId: "1", displayName: "W" },
+        ],
+        resolved: [
+          {
+            objectType: "WorkflowDef",
+            objectTypeName: "Workflow Definition",
+            dependencyId: "def-1",
+            displayName: "W Definition",
+            dependencyType: "Local",
+            included: true,
+          },
+          {
+            objectType: "RoleDef",
+            objectTypeName: "Role Definition",
+            dependencyId: "role-1",
+            displayName: "Admin",
+            dependencyType: "Shared",
+            included: "false",
+          },
+        ],
+        missing: [],
+        warning: "Preview truncated",
+      },
+    });
+    expect(preview.requested).toHaveLength(1);
+    expect(preview.resolved[0].included).toBe(true);
+    expect(preview.resolved[1].included).toBe(false);
+    expect(preview.warnings).toEqual(["Preview truncated"]);
+  });
+
+  it("fetches builder types/objects, resolves dependencies, and builds archives", async () => {
+    vi.mocked(client.get).mockResolvedValueOnce({
+      PackageBuilderTypes: { type: [{ objectType: "Workflow", objectTypeName: "Workflow" }] },
+    });
+    expect(await fetchBuilderObjectTypes()).toHaveLength(1);
+    expect(client.get).toHaveBeenCalledWith("/services/pkgmgt/builderTypes.json");
+
+    vi.mocked(client.get).mockResolvedValueOnce({
+      PackageBuilderObjects: { object: [] },
+    });
+    await fetchBuilderObjects("Work flow");
+    expect(client.get).toHaveBeenCalledWith(
+      "/services/pkgmgt/builderObjects.json?type=Work%20flow",
+    );
+
+    vi.mocked(client.postText).mockResolvedValueOnce({
+      PackageBuilderDependencyPreview: { resolved: [], missing: [], warning: [] },
+    });
+    const preview = await resolveBuilderDependencies([{ type: "Workflow", id: "1" }]);
+    expect(preview.resolved).toEqual([]);
+    expect(client.postText).toHaveBeenCalledWith(
+      "/services/pkgmgt/resolveBuilderDependencies.json",
+      JSON.stringify({ objects: [{ type: "Workflow", id: "1" }] }),
+    );
+
+    const bytes = new Uint8Array([0x50, 0x4b, 3, 4]);
+    vi.mocked(client.postTextBinary).mockResolvedValueOnce({
+      bytes,
+      contentType: "application/octet-stream",
+      contentDisposition: 'attachment; filename="qa.builder.ppkg"',
+      status: 200,
+    });
+    const built = await buildPackageArchive({
+      name: "qa.builder",
+      publisher: "QA",
+      version: "1.0.0",
+      description: "Proof",
+      objects: [{ type: "Workflow", id: "1" }],
+    });
+    expect(built).toEqual({
+      bytes,
+      filename: "qa.builder.ppkg",
+      contentType: "application/octet-stream",
+    });
+    expect(client.postTextBinary).toHaveBeenCalledWith(
+      "/services/pkgmgt/buildPackage",
+      JSON.stringify({
+        name: "qa.builder",
+        publisher: "QA",
+        version: "1.0.0",
+        description: "Proof",
+        objects: [{ type: "Workflow", id: "1" }],
+      }),
+    );
   });
 });

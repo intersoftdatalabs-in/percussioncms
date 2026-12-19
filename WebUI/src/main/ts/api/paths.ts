@@ -1219,6 +1219,18 @@ export const PATHS = {
   get PKGMGT_EXPORT_PACKAGE() {
     return `${SERVICES_ROOT}/pkgmgt/exportPackage`;
   },
+  get PKGMGT_BUILDER_TYPES() {
+    return `${SERVICES_ROOT}/pkgmgt/builderTypes.json`;
+  },
+  get PKGMGT_BUILDER_OBJECTS() {
+    return `${SERVICES_ROOT}/pkgmgt/builderObjects.json`;
+  },
+  get PKGMGT_RESOLVE_BUILDER_DEPENDENCIES() {
+    return `${SERVICES_ROOT}/pkgmgt/resolveBuilderDependencies.json`;
+  },
+  get PKGMGT_BUILD_PACKAGE() {
+    return `${SERVICES_ROOT}/pkgmgt/buildPackage`;
+  },
   get PKGMGT_PACKAGE_COMMUNITIES() {
     return `${SERVICES_ROOT}/pkgmgt/packageCommunities.json`;
   },

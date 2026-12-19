@@ -301,6 +301,91 @@ test.describe("Admin Package Manager @packages @admin", () => {
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
   });
 
+  test("Admin can build and download a new .ppkg archive from design objects (#8549)", async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      consoleErrors.push(String(err));
+    });
+
+    await loginAsAdmin(page);
+    await openPackagesTab(page);
+
+    // Switch to Package Builder subtab
+    await page.getByTestId("packages-subtab-builder").click();
+    await expect(page.getByTestId("perc-package-builder")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("builder-type-select")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // Pick a baseline design object type and an object
+    await page.getByTestId("builder-type-select").selectOption("Workflow");
+    const firstObject = page
+      .locator('[data-testid^="builder-object-checkbox-"]')
+      .first();
+    await expect(firstObject).toBeVisible({ timeout: 30_000 });
+    const checkboxTestId = await firstObject.getAttribute("data-testid");
+    const objectId = checkboxTestId.replace(
+      /^builder-object-checkbox-/,
+      "",
+    );
+    await firstObject.check();
+    await expect(
+      page.getByTestId(`builder-selected-Workflow-${objectId}`),
+    ).toBeVisible();
+
+    // Metadata form
+    await page.getByTestId("builder-name-input").fill("qa.builder.proof");
+    await page.getByTestId("builder-publisher-input").fill("QA Automation");
+    await page.getByTestId("builder-version-input").fill("1.0.0");
+    await page
+      .getByTestId("builder-description-input")
+      .fill("Playwright Package Builder proof archive");
+
+    // Dependency preview before building
+    await page.getByTestId("builder-preview-btn").click();
+    await expect(page.getByTestId("builder-preview-table")).toBeVisible({
+      timeout: 120_000,
+    });
+    await expect(page.getByTestId("builder-preview-summary")).toContainText(
+      "resolved design objects",
+      { timeout: 15_000 },
+    );
+    await expect(page.getByTestId("builder-preview-error")).toHaveCount(0);
+
+    // Build and download the .ppkg archive
+    const buildDownload = page.waitForEvent("download", {
+      timeout: 180_000,
+    });
+    await page.getByTestId("builder-build-btn").click();
+    const download = await buildDownload;
+    expect(download.suggestedFilename()).toMatch(/qa\.builder\.proof\.ppkg$/i);
+    const archivePath = await download.path();
+    expect(archivePath).toBeTruthy();
+    const archiveBuffer = fs.readFileSync(archivePath);
+    expect(archiveBuffer.length).toBeGreaterThan(0);
+    // ZIP-compatible .ppkg archive signature ("PK")
+    expect(archiveBuffer[0]).toBe(0x50);
+    expect(archiveBuffer[1]).toBe(0x4b);
+    await expect(page.getByTestId("builder-feedback")).toContainText(
+      "qa.builder.proof.ppkg",
+      { timeout: 30_000 },
+    );
+    await proofScreenshot(page, "issue-8549-package-builder.png");
+
+    expect(consoleErrors).toEqual([]);
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
+
   test("non-Admin cannot access Admin Packages tab", async ({ page }) => {
     await loginAsEditor(page);
     await page.goto(adminPackagesUrl(), { waitUntil: "domcontentloaded" });

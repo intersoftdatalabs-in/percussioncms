@@ -304,17 +304,36 @@ public class PSTransitionDefDependencyHandler extends PSDataObjectDependencyHand
 
     if (data != null && data.getRows().hasNext()) {
       Iterator<PSJdbcRowData> rows = data.getRows();
-      String id;
-      PSJdbcRowData row;
       while (rows.hasNext()) {
-        row = rows.next();
+        PSJdbcRowData row = rows.next();
 
-        // this is a nullable column
-        id = getColumnValueNullable(TRANSITIONS_TABLE, TRANSITION_ACTION, row);
-        if (id != null && id.trim().length() != 0) ids.add(id);
+        // this is a nullable comma-separated column of extension refs
+        ids.addAll(parseActionRefs(getColumnValueNullable(TRANSITIONS_TABLE, TRANSITION_ACTION, row)));
       }
     }
     return ids.iterator();
+  }
+
+  /**
+   * Parses the comma-separated {@code TRANSITIONACTIONS} column into individual extension references.
+   * Workflow transitions can trigger more than one extension action; passing the raw comma-delimited
+   * value to {@link com.percussion.extension.PSExtensionRef} fails context validation (#8549).
+   *
+   * @param actionList the raw column value, may be {@code null} or blank.
+   * @return the trimmed, non-blank extension references in column order, never {@code null}.
+   */
+  static Set<String> parseActionRefs(String actionList) {
+    Set<String> refs = new java.util.LinkedHashSet<>();
+    if (actionList == null || actionList.trim().isEmpty()) {
+      return refs;
+    }
+    for (String part : actionList.split(",")) {
+      String ref = part.trim();
+      if (!ref.isEmpty()) {
+        refs.add(ref);
+      }
+    }
+    return refs;
   }
 
   /** Constant for this handler's supported type */

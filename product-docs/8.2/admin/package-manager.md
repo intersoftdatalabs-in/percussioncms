@@ -59,6 +59,18 @@ Select one installed package in the **Packages** table and select **View Element
 
 Select one installed package and select **Export .ppkg**. The server builds an export archive with the deployment export job and streams it back as an `application/octet-stream` attachment; the browser downloads it as `<package-name>.ppkg`. A success banner reports the exported filename, and export failures appear as an error banner.
 
+## Create a Package with Package Builder
+
+Switch to the **Package Builder** sub-tab under **Admin → Packages** to author a new `.ppkg` archive directly from existing CMS design objects. Creating a package requires the **Admin** role.
+
+1. Enter the package **Package Name** (letters, digits, dots, underscores, and hyphens; for example `acme.my.package`), **Publisher**, **Version** (defaults to `1.0.0`), and **Description**.
+2. Under **Design Objects**, choose a **Design Object Type** (such as Content Type, Template, Slot, Workflow, Content List, Display Format, Filter, Site, Folder, or Component) and select one or more objects from the picker. Use the filter box to narrow by name or ID.
+3. Select **Preview Dependencies** to resolve the dependency tree before exporting. The **Dependency Preview** table lists every resolved design object, its dependency relationship (`Shared`, `Local`, `System`), and whether it is included. Missing objects and preview truncation warnings appear above the table.
+4. Select **Build & Download .ppkg**. The server builds a `PSExportDescriptor` from the selected design objects and metadata, runs the deployment export job, and streams back a downloadable `<package-name>.ppkg` archive. A success banner reports the exported filename.
+5. Upload the downloaded archive with **Upload & Install .ppkg** to install it on this or another server (see **Upload & Install a `.ppkg` Package**).
+
+Changing the selected design objects clears any stale dependency preview so it always reflects the current selection. Package Builder requires the **Admin** server access level; validation failures (invalid name or version, empty selection, or missing design objects) are reported as inline errors without producing an archive.
+
 ## Package Visibility
 
 Switch to the **Visibility** sub-tab under **Admin → Packages** to manage community visibility assignments for installed packages:
