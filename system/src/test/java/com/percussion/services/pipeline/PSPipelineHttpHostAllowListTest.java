@@ -131,6 +131,22 @@ class PSPipelineHttpHostAllowListTest {
   }
 
   @Test
+  @DisplayName("single-label internal hostnames accepted (bare and scheme-pinned)")
+  void singleLabelHosts_accepted() throws Exception {
+    stubAllowedHosts("erp,intranet-api");
+    assertTrue(PSPipelineHttpUrl.requireSafe("https://erp/api") != null);
+    assertTrue(PSPipelineHttpUrl.requireSafe("https://intranet-api/api") != null);
+    assertThrows(
+        PSPipelineIrException.class, () -> PSPipelineHttpUrl.requireSafe("http://erp/api"));
+
+    stubAllowedHosts("http://erp");
+    assertTrue(PSPipelineHttpUrl.requireSafe("http://erp/api") != null);
+
+    PSPipelineHttpHostAllowList list = PSPipelineHttpHostAllowList.parse("erp");
+    assertTrue(list.getInvalidEntries().isEmpty(), list.getInvalidEntries().toString());
+  }
+
+  @Test
   @DisplayName("wildcard suffix matches subdomains only")
   void wildcard_subdomainsOnly() {
     PSPipelineHttpHostAllowList list = PSPipelineHttpHostAllowList.parse("*.corp.example");

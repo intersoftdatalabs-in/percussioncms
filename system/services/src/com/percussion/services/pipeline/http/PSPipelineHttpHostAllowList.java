@@ -51,7 +51,7 @@ public final class PSPipelineHttpHostAllowList {
   public static final String PROP_ALLOWED_HOSTS = "pipeline.http.allowedHosts";
 
   private static final Pattern HOSTNAME =
-      Pattern.compile("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+");
+      Pattern.compile("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*");
   private static final Pattern IPV4 = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}");
 
   private static final java.util.Set<String> HARD_BLOCKED =
