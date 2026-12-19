@@ -12,7 +12,7 @@ Machine analysis found **2** finding(s) (1 suppressed), **0** blocking bug(s). L
 
 - Base: origin/main
 - Head: HEAD
-- Files: 20 analyzed
+- Files: 21 analyzed
 - In-diff: 0 finding(s); preexisting: 2
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
@@ -53,13 +53,13 @@ approve
 
 Command: `agy --mode plan --model gemini-pro-orchestrator-neon --print-timeout 15m --output-format text --disable-slash-commands`
 
-Reviewed `git diff origin/main...HEAD` (21 files, commit `51da2dbe26`) against `AGENTS.md`:
-
-- **REST & sitemanage**: `ContentTypeFieldSet`, `ContentTypeDetail.fieldSets`, `ContentTypesResource`, `IContentTypesAdaptor`, `ContentTypeAdaptor`, and both REST test adaptors (`ContentTypesTestAdaptor`, `TestContentTypeAdaptor`) are in lockstep; lock/admin checks, validation-before-mutation, repeatability/count invariants, container-mapping sequence reordering, rename ref updates, and delete cleanup are solid and covered by `ContentTypesResourceFieldSetTest` and `ContentTypeAdaptorFieldSetTest`.
-- **WebUI, i18n, QA & product docs**: API wrappers, Jackson/JAXB list normalization, `ContentTypeDetailPanel` Child sets tab + Fields tab child-set picker, `DeveloperUi.tmx` keys (verified by `PSDeveloperContentTypeFieldSetKeysTmxTest` with XXE protection and portable `Paths.get`), Vitest unit tests, Playwright E2E spec, `product-docs/8.2/` updates, and 2026 Intersoft Data Labs Apache-2.0 headers on all new files are all present.
+Reviewed `git diff origin/main...HEAD` (23 files across `rest`, `projects/sitemanage`, `WebUI`, `modules/perc-i18n`, `modules/perc-qa-automation`, `product-docs/8.2`, and `docs/ai-generated`) against `AGENTS.md` and module `AGENTS.md` rules.
 
 ### Findings
 
-- **[NON-BLOCKING]** [ContentTypeDetailPanel.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/WebUI/src/main/ts/developer/ContentTypeDetailPanel.tsx#L4498-L4568): The existing child-set row `onChange` handlers (`label`, `errorLabel`, `repeatability`, `count`) omit the defensive `if (!canEdit) return;` guard used in the add-form and rename `onChange` handlers (no functional impact since `disabled={!canEdit}` / `readOnly={!canEdit}` are set and `handleUpdateFieldSet` checks `heldLockRef.current`).
+- **[NON-BLOCKING]** [developer-content-types.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/product-docs/8.2/admin/developer-content-types.md#L616-L642): Minor prose polish — line 618 is missing a conjunction before `"parent mapper order"`, and step 2 (lines 639–641, *"The first field in a set provisions its child backend table"*) slightly lags step 1 and lines 438–440, which already explain that `POST .../fieldSets` provisions the child table via its seeded initial field.
+- **[NON-BLOCKING]** [issue-8545-erlang.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/docs/ai-generated/code-reviews/issue-8545-erlang.md#L56-L63): Reflects commit `51da2dbe26` (21 files) prior to follow-up commits `bfdf97e194` and `fd54ca2518`, which added seeded initial-field validation and already resolved the `onChange` `!canEdit` guard note in `ContentTypeDetailPanel.tsx`.
 
-**Verdict:** no actionable regressions.
+### Verdict
+
+**no actionable regressions** (0 `[BLOCK]` findings). All change-class companions are in lockstep: REST DTO/resource/interface + both Spring test adaptors, `ContentTypeAdaptor` lock/admin/validation-before-mutation/seed-field/DDL/metadata/rename/delete logic + `ContentTypeAdaptorFieldSetTest` & `ContentTypesResourceFieldSetTest`, WebUI API/normalization/panel + Vitest tests, `DeveloperUi.tmx` + portable `PSDeveloperContentTypeFieldSetKeysTmxTest`, Playwright E2E spec, `product-docs/8.2/` updates, and 2026 Intersoft Data Labs Apache-2.0 headers on all new files.
