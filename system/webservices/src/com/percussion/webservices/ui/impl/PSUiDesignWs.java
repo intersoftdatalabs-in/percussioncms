@@ -709,12 +709,15 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
 
       if (node.getParentId() == null)
       {
-
+         // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8583, same as
+         // #8582/#5978/#6145) — CMS hierarchy logical path segment, not an OS path; consumers
+         // compare it in-memory against '/'-separated hierarchy paths (findHierarchyNodes).
          nodePath.insert(0, "/" + node.getName());
       }
       else
       {
-
+         // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8583, same as
+         // #8582/#5978/#6145) — CMS hierarchy logical path segment, not an OS path.
          nodePath.insert(0, "/" + node.getName());
 
          for (PSHierarchyNode pNode : nodes)
@@ -738,6 +741,8 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
             node.setParentId(null);
             IPSUiService service = PSUiServiceLocator.getUiService();
             try { service.saveHierarchyNode(node); } catch (PSUiException e) { throw new RuntimeException(e); }
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8583, same as
+            // #8582/#5978/#6145) — CMS hierarchy logical path segment, not an OS path.
             nodePath.insert(0, "/" + node.getName());
          }
       }
@@ -1756,7 +1761,11 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
       catch (PSCmsException e)
       {
          log.error(PSExceptionUtils.getMessageForLog(e));
+         // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8583, same as #6730/#8445)
+         // — escaped double quotes in the exception message, not a path separator.
          throw new RuntimeException("Failed creating PSSearch with \"" + name + "\" and \"" + type
+               // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8583, same as #6730/#8445)
+               // — escaped double quote in the exception message, not a path separator.
                + "\" type, due to exception: " + e);
       }
       source.setType(type);
@@ -1840,6 +1849,8 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
       catch (SQLException e)
       {
          log.error(PSExceptionUtils.getMessageForLog(e));
+         // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8583, same as #6730/#8445)
+         // — escaped double quotes in the exception message, not a path separator.
          throw new RuntimeException("Failed to get next id for \"" + key + "\", due to exception.", e);
       }
    }
