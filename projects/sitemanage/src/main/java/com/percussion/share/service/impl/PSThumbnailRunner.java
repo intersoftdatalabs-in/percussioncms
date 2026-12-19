@@ -37,9 +37,10 @@ import com.percussion.thumbnail.PSScreenCapture;
 import com.percussion.thumbnail.PSThumbnailImageUtils;
 import com.percussion.utils.request.PSRequestInfo;
 import com.percussion.utils.service.impl.PSSiteConfigUtils;
-import java.io.File;
+import java.io.IOException;
 import java.net.MalformedURLException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -61,7 +62,10 @@ public class PSThumbnailRunner implements Runnable {
   private static final ConcurrentHashMap<String, Function> inProcess = new ConcurrentHashMap<>();
   private static final String PAGE_STRING = "-page.jpg";
   private static final String TEMPLATE_STRING = "-template.jpg";
-  private static final String TPL_IMAGES_DIR = "rx_resources/images/TemplateImages";
+  // Filesystem segments under the CMS root (issue #8558); joined with NIO Path APIs so the
+  // probes/writes below are portable (Windows accepts both separators, Unix only '/').
+  private static final Path TPL_IMAGES_DIR =
+      Path.of("rx_resources", "images", "TemplateImages");
   private static final Logger log = LogManager.getLogger(PSThumbnailRunner.class);
 
   private final IPSSiteTemplateService siteTemplateService;
@@ -92,6 +96,26 @@ public class PSThumbnailRunner implements Runnable {
     this.pageService = pageService;
     this.waitForCompletion = waitForCompletion;
     this.requestInfoMap = requestInfoMap;
+  }
+
+  /** Resolves the template-images directory under {@code rootDirectory} (issue #8558). */
+  static Path resolveTemplateImagesDir(Path rootDirectory) {
+    return rootDirectory.resolve(TPL_IMAGES_DIR);
+  }
+
+  /** Resolves the template-images directory under the CMS root directory. */
+  static Path resolveTemplateImagesDir() {
+    return resolveTemplateImagesDir(Path.of(PSSiteConfigUtils.getRootDirectory()));
+  }
+
+  /** Resolves one site's thumbnail directory under {@code rootDirectory}. */
+  static Path resolveSiteThumbnailDir(Path rootDirectory, String siteName) {
+    return resolveTemplateImagesDir(rootDirectory).resolve(siteName);
+  }
+
+  /** Resolves one page thumbnail file ({@code <id>-page.jpg}) under {@code rootDirectory}. */
+  static Path resolvePageThumbnailFile(Path rootDirectory, String siteName, String id) {
+    return resolveSiteThumbnailDir(rootDirectory, siteName).resolve(id + PAGE_STRING);
   }
 
   public static void setActiveWorkerLimit(Integer limit) {
@@ -203,12 +227,11 @@ public class PSThumbnailRunner implements Runnable {
     // Not implemented yet
   }
 
-  private void delete(PSWorkPackage workPackage) {
+  // Package-private for behavioral tests (issue #8558, @TempDir-based).
+  void delete(PSWorkPackage workPackage) {
     try {
-      var root =
-          new File(
-              (PSSiteConfigUtils.getRootDirectory() + "/" + TPL_IMAGES_DIR).replace("\\", "/"));
-      var files = FileUtils.listFiles(root, null, true);
+      var root = resolveTemplateImagesDir();
+      var files = FileUtils.listFiles(root.toFile(), null, true);
       for (var file : files) {
         if (file.getName().contains(workPackage.getId() + TEMPLATE_STRING)
             || file.getName().contains(workPackage.getId() + PAGE_STRING)) {
@@ -224,20 +247,14 @@ public class PSThumbnailRunner implements Runnable {
     }
   }
 
-  private void checkForPageThumbnail(PSWorkPackage workPackage) {
+  // Package-private for behavioral tests (issue #8558, @TempDir-based).
+  void checkForPageThumbnail(PSWorkPackage workPackage) {
     var imgPath =
-        (PSSiteConfigUtils.getRootDirectory()
-                + "/"
-                + TPL_IMAGES_DIR
-                + '/'
-                + workPackage.getSite().getName()
-                + '/'
-                + workPackage.getId()
-                + PAGE_STRING)
-            .replace("\\", "/")
-            .replace("//", "/");
-    var f = new File(imgPath);
-    if (!f.exists()) {
+        resolvePageThumbnailFile(
+            Path.of(PSSiteConfigUtils.getRootDirectory()),
+            workPackage.getSite().getName(),
+            workPackage.getId());
+    if (!Files.exists(imgPath)) {
       workPackage.setFunction(Function.GENERATE_PAGE_THUMBNAIL);
       scheduleThumbnailJob(workPackage.getId(), workPackage.getFunction());
     }
@@ -284,7 +301,11 @@ public class PSThumbnailRunner implements Runnable {
       String id, Function function, String fileSuffix, String siteFolder, PSPage page)
       throws MalformedURLException {
     if (page == null) return;
-    var thumbnailFilePath = new File(siteFolder + id + fileSuffix).getAbsolutePath();
+    var thumbnailPath = Path.of(siteFolder).resolve(id + fileSuffix).toAbsolutePath();
+    var thumbnailFilePath = thumbnailPath.toString();
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8558,
+    // same as #8555/#6325/#5898/#5910) — '/' joins the page URL path passed to
+    // PSUrlUtils.createUrl, not an OS filesystem path.
     var path = (page.getFolderPath() + "/" + page.getName()).replace("//", "/");
     var url =
         PSUrlUtils.createUrl(
@@ -296,8 +317,7 @@ public class PSThumbnailRunner implements Runnable {
       log.error("Thumbnail Exception: {}", PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
     }
-    var thumbNail = new File(thumbnailFilePath);
-    if (!thumbNail.exists()) {
+    if (!Files.exists(thumbnailPath)) {
       try {
         PSScreenCapture.generateEmptyThumb(thumbnailFilePath);
       } catch (Exception e1) {
@@ -328,11 +348,11 @@ public class PSThumbnailRunner implements Runnable {
               pagePath.getId(),
               e.getLocalizedMessage(),
               e);
-          var imagePath = workPackage.getSiteFolderPath() + pagePath.getId() + PAGE_STRING;
-          var thumbNail = new File(imagePath);
-          if (!thumbNail.exists()) {
+          var imagePath =
+              Path.of(workPackage.getSiteFolderPath()).resolve(pagePath.getId() + PAGE_STRING);
+          if (!Files.exists(imagePath)) {
             try {
-              PSScreenCapture.generateEmptyThumb(imagePath);
+              PSScreenCapture.generateEmptyThumb(imagePath.toString());
             } catch (Exception e1) {
               log.error(ExceptionUtils.getStackFrames(e1));
             }
@@ -369,21 +389,29 @@ public class PSThumbnailRunner implements Runnable {
     sessionParameterMap = paramMap.entrySet();
   }
 
-  private String getSiteFolder(PSWorkPackage work)
+  // Package-private for behavioral tests (issue #8558, @TempDir-based).
+  // Returns a portable filesystem path string (see Path#toString); consumers resolve child
+  // thumbnail files against it with Path.of(...).resolve(...), never string concatenation.
+  String getSiteFolder(PSWorkPackage work)
       throws IPSDataService.DataServiceLoadException,
           IPSDataService.DataServiceNotFoundException,
           PSValidationException {
     if (work.getSite() == null) work.setSite(getSite(work.getId(), work.getFunction()));
     var siteFolder =
-        PSSiteConfigUtils.getRootDirectory()
-            + "/rx_resources/images/TemplateImages/"
-            + work.getSite().getName()
-            + "/";
-    var f = new File(siteFolder);
-    if (!f.exists()) {
-      f.mkdir();
+        resolveSiteThumbnailDir(
+            Path.of(PSSiteConfigUtils.getRootDirectory()), work.getSite().getName());
+    if (!Files.exists(siteFolder)) {
+      try {
+        Files.createDirectories(siteFolder);
+      } catch (IOException e) {
+        log.debug(
+            "Failed to create thumbnail directory {}: {}",
+            siteFolder,
+            e.getLocalizedMessage(),
+            e);
+      }
     }
-    return siteFolder;
+    return siteFolder.toString();
   }
 
   private void initializeRequest() {
