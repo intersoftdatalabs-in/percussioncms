@@ -860,7 +860,7 @@ Example create body:
 | Create | `POST /services/contenttypes` | **Admin.** Creates and **saves** a content type (`IPSContentDesignWs.createContentTypes` then `saveContentTypes` — Workbench Finish, not an unsaved stub). JSON body requires `name` (unique, case-insensitive; no spaces). Optional `label`, `description`, and `enabled` are applied before save. Omitted `enabled` **defaults to true** so the new type is usable. Create also adds a local content table and a text field named `title` so the editor application can start. `200` + `ContentTypeDetail`. The new type is then `GET /services/contenttypes/{name}` **200**. Create locks the new type with the same packed NODEDEF design GUID that save looks up (the default editor template's `contentType="0"` is replaced with the assigned type id; the create lock is not stolen from an existing type). Duplicate name is **409** (catalog check and persist-time unique-name failure), including reserved system types such as **Folder**. Blank / whitespace / wildcard names are **400**. Missing request session/user is **403**. Non-Admin is **403**. Rename uses `PUT .../name`. Delete uses `DELETE .../{idOrName}`. |
 | Copy | `POST /services/contenttypes/{idOrName}/copy` | **Admin.** Copies one content type to a new unique name, including design fields (same `ItemDefData` document as export/import). Does **not** lock or modify the source. Body is Jackson root `ContentTypeName` (`name`). Duplicate name is **409**. Illegal name is **400**. **Folder** and Managed Navigation system types cannot be copied (**400**, message states the system content type cannot be copied). Unknown source is **404**. Non-Admin is **403**. The copy is then `GET /services/contenttypes/{name}` **200**. |
 | Import design XML | `POST /services/contenttypes/import` | **Admin** (CD-14). Create-only import of one Workbench-equivalent `ItemDefData` content-type design XML (`application/xml` or `text/xml`). Same document as Workbench export and as `GET /services/contenttypes/{idOrName}/export`. Persist via `IPSContentDesignWs.createContentTypes` then `saveContentTypes` with `release=true`. Duplicate name is **409** (no replace). Invalid XML is **400**. Non-Admin is **403**. Does **not** steal locks on existing types. The imported type is then `GET /services/contenttypes/{name}` **200**. |
-| Detail | `GET /services/contenttypes/{idOrName}` | Field catalog, associations, `enabled`, `designGaps` |
+| Detail | `GET /services/contenttypes/{idOrName}` | Field catalog, associations, `enabled`, `designGaps`, `childFieldSets` (names), and `fieldSets` (child set display metadata, repeatability/count, parent-mapper sequence) |
 | Export | `GET /services/contenttypes/{idOrName}/export` | **Admin.** CD-14 export of Workbench-equivalent design XML (`IPSContentDesignWs.loadContentTypes` with `lock=false`, `overrideLock=false` — the lock is **not** stolen). `Content-Type: application/xml` and `Content-Disposition: attachment` with a filename derived from the **type name** (for example `percPage.xml`). Path separators and Windows-invalid characters (`* ? < > \| :`) are replaced with `_`. The header includes an ASCII `filename` fallback and RFC 5987 `filename*` for non-ASCII names. Unknown id/name is **404**. Non-Admin is **403**. Import is a separate `POST /services/contenttypes/import`. Developer **Content types** detail chrome exposes **Export XML** for this path. |
 | Allowed templates | `GET /services/contenttypes/{idOrName}/allowedTemplates` | Read-only list of associated templates (CD-12). No lock required. Empty list means none. Same set as `ContentTypeDetail.allowedTemplates`. |
 | Item-level exits | `GET /services/contenttypes/{idOrName}/itemExits` | Item-level input/output translations, validations, and pipe pre/post exits (CD-09). No lock required. Empty lists mean none. Apply-when rules on translations/validations are in `applyWhen` (`condition` is a GET summary). Jackson root wrap is `ContentTypeItemExits`. |
@@ -877,6 +877,10 @@ Example create body:
 | Add local field | `POST /services/contenttypes/{idOrName}/fields` | **Admin** (CD-03). Requires a **held** design-session lock. Adds a persistable **local** field (backend column + display mapping). The backend column is created (`ALTER TABLE … ADD COLUMN`) **before** `IPSContentDesignWs.saveContentTypes` re-inits the content editor application. Body `name` is required (letter, then letters/digits/underscore; unique case-insensitive on the type). Optional `dataType` defaults to `text`. Optional `searchable` and `occurrence`/`required` use the same rules as PUT field patches. Optional `fieldSet` names an existing child field set, or **creates** a named complex child when missing. Duplicate field is **409**. Unlocked (or locked by another session) is **409**. Include an existing system or shared field with `POST .../fields/include` (CD-04). Does not acquire or release the lock. |
 | Include system/shared field | `POST /services/contenttypes/{idOrName}/fields/include` | **Admin** (CD-04). Requires a **held** design-session lock (`POST .../lock` first; the lock is not stolen). Includes an existing **system** or **shared** field by `name` and `fieldType` (`system` or `shared`). Origin stays system/shared (not copied as local). Persist via `IPSContentDesignWs.loadContentTypes` / `saveContentTypes`. Duplicate include is **409**. Unknown catalog field is **404**. Invalid `fieldType` (including `local`) is **400**. Does not acquire or release the lock. The Developer SPA Content types detail chrome exposes this picker after **Lock**. |
 | Delete local field | `DELETE /services/contenttypes/{idOrName}/fields/{fieldName}` | **Admin** (CD-03). Requires a **held** design-session lock. Removes a **local** field and its display mapping. System/shared fields are **400**. Missing type or field is **404**. Does not acquire or release the lock. `204` on success (lock still held). |
+| Create child field set | `POST /services/contenttypes/{idOrName}/fieldSets` | **Admin** (CD-03). Requires a **held** design-session lock. Creates an empty complex-child `PSFieldSet` with a parent display-mapper container and persists via `IPSContentDesignWs.saveContentTypes`. Body is Jackson root `ContentTypeFieldSet`: `name` required (valid field name; unique case-insensitive on the type). Optional `label` (stored with trailing colon), `errorLabel` (blank clears), `repeatability` (`zeroOrMore` \| `oneOrMore` \| `count`), `count` (> 0; required when repeatability is `count`), and `sequence` (zero-based among the parent mapper's child-set containers). Duplicate name is **409**; invalid input is **400**; unknown type is **404**; lock not held is **409**. Returns `ContentTypeDetail` (lock still held). |
+| Update child field set | `PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}` | **Admin** (CD-03). Requires a **held** design-session lock. Patches child-set display metadata: `label`, `errorLabel`, `repeatability`, `count`, and parent-mapper `sequence` (the order among child-set container mappings). Omitted properties leave stored values unchanged; blank label is **400**; invalid repeatability/count/sequence is **400**; unknown type or set is **404**. Returns `ContentTypeDetail` (lock still held). |
+| Rename child field set | `PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}/name` | **Admin** (CD-03). Requires a **held** design-session lock. Body is Jackson root `ContentTypeFieldSet` with `name` required. Renames the `PSFieldSet`, updates the parent display-mapper container ref and nested mapper ref, and follows default `<name>:` labels; member fields and backend tables stay. Duplicate name is **409**; invalid name is **400**; unknown type or set is **404**. Returns `ContentTypeDetail` (lock still held). |
+| Delete child field set | `DELETE /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}` | **Admin** (CD-03). Requires a **held** design-session lock. Removes the complex child `PSFieldSet`, its member fields and display mappings, and the parent container mapping via `IPSContentDesignWs.saveContentTypes`. Backend tables are not dropped. Unknown type or set is **404**; lock not held is **409**. **204** on success (lock still held). |
 | Field control properties | `GET /services/contenttypes/{idOrName}/fields/{fieldName}/controlProperties` | Control parameter **name/value** pairs and the choice catalog for one field (CD-07). No lock required. Empty `properties` means none. `choices` omitted when none. GET round-trips `filter`, `nullEntry`, and `defaultSelected` when present. |
 | Replace field control properties | `PUT /services/contenttypes/{idOrName}/fields/{fieldName}/controlProperties` | **Admin** (CD-07). Requires a **held** design-session lock. Full replace of `properties` (empty clears). `choices` omitted leaves the catalog unchanged; present replaces including choice filter, null-entry, and default-selected; `type: none` clears. **409** if unlocked or locked by another user. Does not acquire or release the lock. |
 | Field rule expressions | `GET /services/contenttypes/{idOrName}/fields/{fieldName}/ruleExpressions` | Field-level validation, visibility, input/output translation expressions, field-validation **apply-when**, and **read-only (editability)** rules (CD-05–07). No lock required. Empty lists mean none. Unknown field is **404**. Jackson root wrap is `ContentTypeFieldRuleExpressions`. |
@@ -1025,7 +1029,8 @@ Add-field body is a `ContentTypeField`:
 ```
 
 Optional `fieldSet` names an existing child field set, or creates a named
-complex child when missing. Duplicate field names on the type are **409**.
+complex child when missing. The Developer SPA Fields tab exposes **Add to
+child set** for the same target. Duplicate field names on the type are **409**.
 POST without a held lock is **409**. The server **ALTERs** the content type's
 backend table to add the field's column **before** the content editor
 application is saved and re-initialized, so a following `GET` catalog includes
@@ -1035,7 +1040,54 @@ system or shared field is **400**.
 Parent field **order** is `fields[].sequence` on the same PUT (zero-based among
 parent display mappings). Omit `sequence` to leave order unchanged. A sequence
 on a child field set is **400**. GET detail returns `sequence` and lists parent
-fields in that order. Child field-set order remains Workbench-only.
+fields in that order. Child field-set container order uses the dedicated
+`PUT .../fieldSets/{fieldSetName}` `sequence` (see **Child field sets** below).
+
+### Child field sets (CD-03)
+
+Child field sets are complex-child `PSFieldSet` definitions on a content type.
+`GET /services/contenttypes/{idOrName}` returns both the legacy name list
+`childFieldSets` and `fieldSets` rows with `name`, `label`, `errorLabel`,
+`repeatability` (`zeroOrMore` / `oneOrMore` / `count`), `count`, and
+`sequence` (zero-based order among the parent display mapper's child-set
+container mappings). All mutations require a **held** design-session lock.
+Create, update, and rename return the updated `ContentTypeDetail` without
+releasing the lock; delete returns **204 No Content** (lock still held). Body is
+Jackson root `ContentTypeFieldSet`.
+
+```json
+{
+  "ContentTypeFieldSet": {
+    "name": "kid",
+    "label": "Kids",
+    "errorLabel": "Kids error",
+    "repeatability": "count",
+    "count": 2
+  }
+}
+```
+
+Typical flow: `POST .../lock` → `POST .../fieldSets` (or metadata PUT / rename /
+delete) → (optional add local fields with `fieldSet`) → `POST .../unlock`.
+
+- **Create** `POST /services/contenttypes/{idOrName}/fieldSets`: `name`
+  required; `label` stored with trailing colon; `errorLabel`; `repeatability`
+  and `count`; `sequence`. Duplicate name (against parent set, child sets, or
+  field names, case-insensitive) is **409**.
+- **Update metadata** `PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}`:
+  patch `label`, `errorLabel`, `repeatability`, `count`, `sequence`; omitted
+  properties keep stored values. Blank label is **400**; blank `errorLabel`
+  clears it; invalid repeatability/count/sequence is **400**.
+- **Rename** `PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}/name`:
+  body `{"ContentTypeFieldSet":{"name":"newName"}}`. Container ref and nested
+  mapper ref follow the new name; default labels derived from the old name (for
+  example `kid:`) follow; member fields and backend tables stay. Duplicate name
+  is **409**.
+- **Delete** `DELETE /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}`:
+  removes the set, member fields/display mappings, and container mapping;
+  backend tables are not dropped. **204**.
+- **Add fields into a set** with `fieldSet` on `POST .../fields` (above). The
+  first field in a new set provisions the child table `<PARENT>_<SET>`.
 
 To change a **local** field display label after the field exists, send
 `fields[].label` on `PUT /services/contenttypes/{idOrName}` while the lock is
@@ -1183,8 +1235,8 @@ Types** catalog unwraps those shapes so the table loads (and the first row can
 open Object ACL). Clients must not assume a bare array or call `.map` on the
 raw object.
 
-List and detail JSON list fields (`fields`, `childFieldSets`, `allowedWorkflows`,
-`allowedTemplates`, `designGaps`) are arrays. GET detail lists each field
+List and detail JSON list fields (`fields`, `childFieldSets`, `fieldSets`,
+`allowedWorkflows`, `allowedTemplates`, `designGaps`) are arrays. GET detail lists each field
 exactly once: parent rows carry no `fieldSet`, complex-child rows carry their
 set name (and the set is named in `childFieldSets`). Some Jackson/JAXB envelopes
 historically serialize a one-item list as a single object, a

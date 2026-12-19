@@ -212,6 +212,22 @@ export interface NamedObjectRef {
   isDefault?: boolean;
 }
 
+/** Child field-set definition with display metadata (CD-03, #8545). */
+export interface ContentTypeFieldSetDetail {
+  /** Child field-set name (unique on the type, case-insensitive). */
+  name?: string;
+  /** Container display label on the parent mapper. */
+  label?: string;
+  /** Container validation error label on the parent mapper. */
+  errorLabel?: string;
+  /** Repeatability: zeroOrMore | oneOrMore | count. */
+  repeatability?: string;
+  /** Row count when repeatability is count. */
+  count?: number;
+  /** Zero-based parent-mapper order among child field-set containers. */
+  sequence?: number;
+}
+
 /** Read-only design detail for one content type. */
 export interface ContentTypeDetail {
   guid?: RestGuid;
@@ -226,6 +242,8 @@ export interface ContentTypeDetail {
   editorUrl?: string;
   fields?: ContentTypeFieldSummary[];
   childFieldSets?: string[];
+  /** Detailed child field-set definitions (display metadata and parent-mapper order). */
+  fieldSets?: ContentTypeFieldSetDetail[];
   allowedWorkflows?: NamedObjectRef[];
   defaultWorkflow?: NamedObjectRef | null;
   allowedTemplates?: NamedObjectRef[];

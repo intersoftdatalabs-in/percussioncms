@@ -91,6 +91,7 @@ import com.percussion.rest.contenttypes.ContentTypeFieldConditional;
 import com.percussion.rest.contenttypes.ContentTypeFieldControlProperties;
 import com.percussion.rest.contenttypes.ContentTypeFieldRule;
 import com.percussion.rest.contenttypes.ContentTypeFieldRuleExpressions;
+import com.percussion.rest.contenttypes.ContentTypeFieldSet;
 import com.percussion.rest.contenttypes.ContentTypeFilter;
 import com.percussion.rest.contenttypes.ContentTypeIcon;
 import com.percussion.rest.contenttypes.ContentTypeItemExit;
@@ -764,7 +765,6 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     Map<String, List<ContentTypeControlProperty>> controlPropsByField = new HashMap<>();
     boolean controlsResolved = mapControls(def, controlByField, controlPropsByField);
     List<ContentTypeField> fields = new ArrayList<>();
-    List<String> childSets = new ArrayList<>();
 
     PSFieldSet parentFs = def.getFieldSet();
     if (parentFs != null) {
@@ -772,7 +772,6 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       addNestedSimpleChildFields(def, parentFs, controlByField, controlPropsByField, fields);
       for (PSFieldSet child : def.getComplexChildren()) {
         if (child != null && StringUtils.isNotBlank(child.getName())) {
-          childSets.add(child.getName());
           addFieldsFromSet(child, child.getName(), controlByField, controlPropsByField, fields);
         }
       }
@@ -786,7 +785,9 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     assignParentFieldSequences(displayMapperOfStatic(def), fields);
     assignChildFieldSequences(def, fields);
     detail.setFields(fields);
-    detail.setChildFieldSets(childSets);
+    List<ContentTypeFieldSet> fieldSetDetails = toFieldSets(def);
+    detail.setFieldSets(fieldSetDetails);
+    detail.setChildFieldSets(fieldSetNames(fieldSetDetails));
 
     IPSGuid ctGuid = new PSGuid(PSTypeEnum.NODEDEF, def.getTypeId());
     int defaultWfId = def.getContentEditor() != null ? def.getContentEditor().getWorkflowId() : -1;
@@ -2275,6 +2276,760 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     } catch (Exception e) {
       log.error("Failed to delete local field for {}: {}", idOrName, e.getMessage(), e);
       throw new IllegalStateException("Failed to delete local field", e);
+    }
+  }
+
+  @Override
+  public ContentTypeDetail createChildFieldSet(
+      URI baseUri, String idOrName, ContentTypeFieldSet body) {
+    requireAdmin();
+    String trimmed = requireDeleteTarget(idOrName);
+    if (body == null) {
+      throw new IllegalArgumentException("body is required");
+    }
+    requireSessionUserForLock();
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      PSItemDefinition def =
+          loadLockedDefinitionOrNull(
+              trimmed, "Could not create child field set", session, user);
+      if (def == null) {
+        return null;
+      }
+      createChildFieldSetOnDef(def, body);
+      try {
+        saveLockedDefinition(def, "Could not create child field set", session, user);
+      } catch (PSErrorsException e) {
+        throwChildFieldSetSaveFailure(e, idOrName, "create");
+      }
+      PSItemDefinition reloaded = reloadItemDef(trimmed);
+      return reloaded != null ? toDetail(reloaded) : toDetail(def);
+    } catch (ContentTypeDesignLockException
+        | IllegalArgumentException
+        | WebApplicationException e) {
+      throw e;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to create child field set for {}: {}", idOrName, e.getMessage(), e);
+      throw new IllegalStateException("Failed to create child field set", e);
+    }
+  }
+
+  @Override
+  public ContentTypeDetail updateChildFieldSet(
+      URI baseUri, String idOrName, String fieldSetName, ContentTypeFieldSet body) {
+    requireAdmin();
+    String trimmed = requireDeleteTarget(idOrName);
+    String setName = requireChildFieldSetName(fieldSetName);
+    if (body == null) {
+      throw new IllegalArgumentException("body is required");
+    }
+    requireSessionUserForLock();
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      PSItemDefinition def =
+          loadLockedDefinitionOrNull(
+              trimmed, "Could not update child field set", session, user);
+      if (def == null) {
+        return null;
+      }
+      PSFieldSet child = resolveComplexChild(def, setName);
+      if (child == null) {
+        throw new WebApplicationException("Unknown child field set: " + setName, 404);
+      }
+      applyChildFieldSetMetadata(def, child, body);
+      try {
+        saveLockedDefinition(def, "Could not update child field set", session, user);
+      } catch (PSErrorsException e) {
+        throwChildFieldSetSaveFailure(e, idOrName, "update");
+      }
+      PSItemDefinition reloaded = reloadItemDef(trimmed);
+      return reloaded != null ? toDetail(reloaded) : toDetail(def);
+    } catch (ContentTypeDesignLockException
+        | IllegalArgumentException
+        | WebApplicationException e) {
+      throw e;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to update child field set for {}: {}", idOrName, e.getMessage(), e);
+      throw new IllegalStateException("Failed to update child field set", e);
+    }
+  }
+
+  @Override
+  public ContentTypeDetail renameChildFieldSet(
+      URI baseUri, String idOrName, String fieldSetName, String newName) {
+    requireAdmin();
+    String trimmed = requireDeleteTarget(idOrName);
+    String setName = requireChildFieldSetName(fieldSetName);
+    String validatedNew = validateFieldName(newName);
+    requireSessionUserForLock();
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      PSItemDefinition def =
+          loadLockedDefinitionOrNull(
+              trimmed, "Could not rename child field set", session, user);
+      if (def == null) {
+        return null;
+      }
+      renameChildFieldSetOnDef(def, setName, validatedNew);
+      try {
+        saveLockedDefinition(def, "Could not rename child field set", session, user);
+      } catch (PSErrorsException e) {
+        throwChildFieldSetSaveFailure(e, idOrName, "rename");
+      }
+      PSItemDefinition reloaded = reloadItemDef(trimmed);
+      return reloaded != null ? toDetail(reloaded) : toDetail(def);
+    } catch (ContentTypeDesignLockException
+        | IllegalArgumentException
+        | WebApplicationException e) {
+      throw e;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to rename child field set for {}: {}", idOrName, e.getMessage(), e);
+      throw new IllegalStateException("Failed to rename child field set", e);
+    }
+  }
+
+  @Override
+  public Boolean deleteChildFieldSet(URI baseUri, String idOrName, String fieldSetName) {
+    requireAdmin();
+    String trimmed = requireDeleteTarget(idOrName);
+    String setName = requireChildFieldSetName(fieldSetName);
+    requireSessionUserForLock();
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      PSItemDefinition def =
+          loadLockedDefinitionOrNull(
+              trimmed, "Could not delete child field set", session, user);
+      if (def == null) {
+        return null;
+      }
+      if (!deleteChildFieldSetOnDef(def, setName)) {
+        throw new WebApplicationException("Unknown child field set: " + setName, 404);
+      }
+      try {
+        saveLockedDefinition(def, "Could not delete child field set", session, user);
+      } catch (PSErrorsException e) {
+        throwChildFieldSetSaveFailure(e, idOrName, "delete");
+      }
+      return Boolean.TRUE;
+    } catch (ContentTypeDesignLockException
+        | IllegalArgumentException
+        | WebApplicationException e) {
+      throw e;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to delete child field set for {}: {}", idOrName, e.getMessage(), e);
+      throw new IllegalStateException("Failed to delete child field set", e);
+    }
+  }
+
+  private static String requireChildFieldSetName(String fieldSetName) {
+    if (StringUtils.isBlank(fieldSetName)) {
+      throw new IllegalArgumentException("fieldSetName is required");
+    }
+    String name = fieldSetName.trim();
+    if (name.contains("..") || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+      throw new WebApplicationException("Unknown child field set: " + name, 404);
+    }
+    return name;
+  }
+
+  private void throwChildFieldSetSaveFailure(
+      PSErrorsException e, String idOrName, String action) {
+    String details = formatSaveErrors(e);
+    log.error("Failed to {} child field set for {}: {}", action, idOrName, details, e);
+    if (isValidationSaveFailure(e)) {
+      throw new IllegalArgumentException("Could not " + action + " child field set: " + details, e);
+    }
+    throw new IllegalStateException("Failed to " + action + " child field set: " + details, e);
+  }
+
+  /** Package-visible for unit tests: create one complex child set on a locked definition. */
+  static PSFieldSet createChildFieldSetOnDef(PSItemDefinition def, ContentTypeFieldSet body) {
+    if (def == null || def.getFieldSet() == null) {
+      throw new IllegalArgumentException("Content type has no field set");
+    }
+    if (body == null) {
+      throw new IllegalArgumentException("body is required");
+    }
+    String name = validateFieldName(body.getName());
+    if (fieldSetNameConflict(def, name, null)) {
+      throw new WebApplicationException("Child field set already exists: " + name, 409);
+    }
+    PSDisplayMapper parentMapper = displayMapperOfStatic(def);
+    if (parentMapper == null) {
+      throw new IllegalArgumentException("Content type has no display mapper");
+    }
+    validateChildFieldSetCreate(def, body, parentMapper);
+    PSFieldSet child = new PSFieldSet(name);
+    child.setType(PSFieldSet.TYPE_COMPLEX_CHILD);
+    child.setSourceType(PSField.TYPE_LOCAL);
+    def.getFieldSet().add(child);
+    appendChildDisplayMapper(parentMapper, name);
+    applyChildFieldSetMetadata(def, child, body);
+    return child;
+  }
+
+  private static void validateChildFieldSetCreate(
+      PSItemDefinition def, ContentTypeFieldSet body, PSDisplayMapper parentMapper) {
+    if (body.getLabel() != null) {
+      normalizeChildFieldSetLabel(body.getLabel());
+    }
+    validateRepeatabilityInput(body, null);
+    if (body.getSequence() != null) {
+      if (body.getSequence() < 0) {
+        throw new IllegalArgumentException("Field set sequence must be >= 0");
+      }
+      int afterAddCount = childSetContainers(def, parentMapper).size() + 1;
+      if (body.getSequence() >= afterAddCount) {
+        throw new IllegalArgumentException("Field set sequence out of range: " + body.getSequence());
+      }
+    }
+  }
+
+  /** Package-visible for unit tests: apply label/error/repeatability/sequence metadata. */
+  static void applyChildFieldSetMetadata(
+      PSItemDefinition def, PSFieldSet child, ContentTypeFieldSet body) {
+    if (child == null || body == null) {
+      return;
+    }
+    PSDisplayMapper parentMapper = displayMapperOfStatic(def);
+    PSDisplayMapping container =
+        parentMapper != null
+            ? findParentContainerMapping(parentMapper, child.getName())
+            : null;
+    boolean touchesContainer = body.getLabel() != null || body.getErrorLabel() != null;
+    if (touchesContainer && container == null) {
+      throw new IllegalArgumentException(
+          "Child field set has no container mapping: " + child.getName());
+    }
+    String normalizedLabel =
+        body.getLabel() != null ? normalizeChildFieldSetLabel(body.getLabel()) : null;
+    validateRepeatabilityInput(body, child);
+    if (body.getSequence() != null) {
+      validateChildFieldSetSequence(def, child, body.getSequence());
+    }
+    if (normalizedLabel != null) {
+      ensureDisplayUiSet(container).setLabel(new PSDisplayText(normalizedLabel));
+    }
+    if (body.getErrorLabel() != null) {
+      applyChildFieldSetErrorLabel(container, body.getErrorLabel());
+    }
+    applyChildFieldSetRepeatability(child, body);
+    if (body.getSequence() != null) {
+      applyChildFieldSetSequence(def, child, body.getSequence());
+    }
+  }
+
+  static String normalizeChildFieldSetLabel(String rawLabel) {
+    String label = rawLabel == null ? "" : rawLabel.replaceAll("[\\r\\n]+", " ").trim();
+    if (label.isEmpty()) {
+      throw new IllegalArgumentException("label cannot be blank");
+    }
+    return label.endsWith(":") ? label : label + ":";
+  }
+
+  static void applyChildFieldSetLabel(PSDisplayMapping container, String rawLabel) {
+    PSUISet ui = ensureDisplayUiSet(container);
+    ui.setLabel(new PSDisplayText(normalizeChildFieldSetLabel(rawLabel)));
+  }
+
+  static void applyChildFieldSetErrorLabel(PSDisplayMapping container, String rawErrorLabel) {
+    String trimmed = rawErrorLabel == null ? "" : rawErrorLabel.trim();
+    PSUISet ui = ensureDisplayUiSet(container);
+    ui.setErrorLabel(trimmed.isEmpty() ? null : new PSDisplayText(trimmed));
+  }
+
+  private static PSUISet ensureDisplayUiSet(PSDisplayMapping mapping) {
+    PSUISet ui = mapping.getUISet();
+    if (ui == null) {
+      ui = new PSUISet();
+      mapping.setUISet(ui);
+    }
+    return ui;
+  }
+
+  private static void validateRepeatabilityInput(ContentTypeFieldSet body, PSFieldSet existing) {
+    if (body.getRepeatability() != null) {
+      int repeatability = parseFieldSetRepeatability(body.getRepeatability());
+      if (repeatability == PSFieldSet.REPEATABILITY_COUNT && body.getCount() == null) {
+        boolean alreadyCount =
+            existing != null && existing.getRepeatability() == PSFieldSet.REPEATABILITY_COUNT;
+        if (!alreadyCount) {
+          throw new IllegalArgumentException("count is required when repeatability is count");
+        }
+      }
+    }
+    if (body.getCount() != null && body.getCount() <= 0) {
+      throw new IllegalArgumentException("count must be greater than 0");
+    }
+  }
+
+  private static void validateChildFieldSetSequence(
+      PSItemDefinition def, PSFieldSet child, int rawSequence) {
+    if (rawSequence < 0) {
+      throw new IllegalArgumentException("Field set sequence must be >= 0");
+    }
+    PSDisplayMapper parentMapper = displayMapperOfStatic(def);
+    if (parentMapper == null) {
+      throw new IllegalArgumentException("Content type has no display mapper");
+    }
+    List<PSDisplayMapping> containers = childSetContainers(def, parentMapper);
+    int fromIndex = indexOfContainer(containers, child.getName());
+    if (fromIndex < 0) {
+      throw new IllegalArgumentException(
+          "Child field set has no container mapping: " + child.getName());
+    }
+    if (rawSequence >= containers.size()) {
+      throw new IllegalArgumentException("Field set sequence out of range: " + rawSequence);
+    }
+  }
+
+  static void applyChildFieldSetRepeatability(PSFieldSet child, ContentTypeFieldSet body) {
+    if (body.getRepeatability() != null) {
+      int repeatability = parseFieldSetRepeatability(body.getRepeatability());
+      if (repeatability == PSFieldSet.REPEATABILITY_COUNT) {
+        applyCountRepeatability(child, body.getCount());
+        return;
+      }
+      child.setRepeatability(repeatability);
+      return;
+    }
+    if (body.getCount() != null) {
+      applyCountRepeatability(child, body.getCount());
+    }
+  }
+
+  private static void applyCountRepeatability(PSFieldSet child, Integer count) {
+    if (count == null) {
+      if (child.getRepeatability() == PSFieldSet.REPEATABILITY_COUNT) {
+        return;
+      }
+      throw new IllegalArgumentException("count is required when repeatability is count");
+    }
+    if (count <= 0) {
+      throw new IllegalArgumentException("count must be greater than 0");
+    }
+    child.setCount(count);
+  }
+
+  static int parseFieldSetRepeatability(String raw) {
+    String value = raw == null ? "" : raw.trim();
+    if ("zeroOrMore".equalsIgnoreCase(value)) {
+      return PSFieldSet.REPEATABILITY_ZERO_OR_MORE;
+    }
+    if ("oneOrMore".equalsIgnoreCase(value)) {
+      return PSFieldSet.REPEATABILITY_ONE_OR_MORE;
+    }
+    if ("count".equalsIgnoreCase(value)) {
+      return PSFieldSet.REPEATABILITY_COUNT;
+    }
+    throw new IllegalArgumentException("Invalid repeatability: " + raw);
+  }
+
+  static String mapFieldSetRepeatability(int repeatability) {
+    return switch (repeatability) {
+      case PSFieldSet.REPEATABILITY_ONE_OR_MORE -> "oneOrMore";
+      case PSFieldSet.REPEATABILITY_COUNT -> "count";
+      default -> "zeroOrMore";
+    };
+  }
+
+  static void applyChildFieldSetSequence(
+      PSItemDefinition def, PSFieldSet child, int rawSequence) {
+    if (rawSequence < 0) {
+      throw new IllegalArgumentException("Field set sequence must be >= 0");
+    }
+    PSDisplayMapper parentMapper = displayMapperOfStatic(def);
+    if (parentMapper == null) {
+      throw new IllegalArgumentException("Content type has no display mapper");
+    }
+    List<PSDisplayMapping> containers = childSetContainers(def, parentMapper);
+    int fromIndex = indexOfContainer(containers, child.getName());
+    if (fromIndex < 0) {
+      throw new IllegalArgumentException(
+          "Child field set has no container mapping: " + child.getName());
+    }
+    if (rawSequence >= containers.size()) {
+      throw new IllegalArgumentException("Field set sequence out of range: " + rawSequence);
+    }
+    if (fromIndex == rawSequence) {
+      return;
+    }
+    List<Integer> slots = containerSlots(parentMapper, containers);
+    PSDisplayMapping moved = containers.remove(fromIndex);
+    containers.add(rawSequence, moved);
+    for (int i = 0; i < slots.size(); i++) {
+      parentMapper.setElementAt(containers.get(i), slots.get(i));
+    }
+  }
+
+  private static int indexOfContainer(List<PSDisplayMapping> containers, String name) {
+    for (int i = 0; i < containers.size(); i++) {
+      if (name.equalsIgnoreCase(containers.get(i).getFieldRef())) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private static List<Integer> containerSlots(
+      PSDisplayMapper parentMapper, List<PSDisplayMapping> containers) {
+    List<Integer> slots = new ArrayList<>();
+    for (int i = 0; i < parentMapper.size(); i++) {
+      Object entry = parentMapper.get(i);
+      if (entry instanceof PSDisplayMapping mapping && containsSameInstance(containers, mapping)) {
+        slots.add(i);
+      }
+    }
+    return slots;
+  }
+
+  private static boolean containsSameInstance(
+      List<PSDisplayMapping> mappings, PSDisplayMapping target) {
+    for (PSDisplayMapping mapping : mappings) {
+      if (mapping == target) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static List<PSDisplayMapping> childSetContainers(
+      PSItemDefinition def, PSDisplayMapper parentMapper) {
+    List<PSDisplayMapping> out = new ArrayList<>();
+    if (def == null || parentMapper == null) {
+      return out;
+    }
+    for (int i = 0; i < parentMapper.size(); i++) {
+      Object entry = parentMapper.get(i);
+      if (!(entry instanceof PSDisplayMapping mapping) || mapping.getDisplayMapper() == null) {
+        continue;
+      }
+      if (resolveComplexChild(def, mapping.getFieldRef()) != null) {
+        out.add(mapping);
+      }
+    }
+    return out;
+  }
+
+  static PSDisplayMapping findParentContainerMapping(
+      PSDisplayMapper mapper, String fieldRef) {
+    if (mapper == null || StringUtils.isBlank(fieldRef)) {
+      return null;
+    }
+    for (int i = 0; i < mapper.size(); i++) {
+      Object entry = mapper.get(i);
+      if (entry instanceof PSDisplayMapping mapping
+          && fieldRef.equalsIgnoreCase(mapping.getFieldRef())) {
+        return mapping;
+      }
+    }
+    return null;
+  }
+
+  /** Package-visible for unit tests: rename one complex child set and its mapper refs. */
+  static void renameChildFieldSetOnDef(PSItemDefinition def, String oldName, String newName) {
+    if (def == null || def.getFieldSet() == null) {
+      throw new IllegalArgumentException("Content type has no field set");
+    }
+    PSFieldSet child = resolveComplexChild(def, StringUtils.trimToEmpty(oldName));
+    if (child == null) {
+      throw new WebApplicationException("Unknown child field set: " + oldName, 404);
+    }
+    String canonicalOld = child.getName();
+    String validatedNew = validateFieldName(newName);
+    if (validatedNew.equals(canonicalOld)) {
+      return;
+    }
+    if (fieldSetNameConflict(def, validatedNew, canonicalOld)) {
+      throw new WebApplicationException(
+          "Child field set already exists: " + validatedNew, 409);
+    }
+    PSFieldSet parent = def.getFieldSet();
+    parent.remove(canonicalOld);
+    child.setName(validatedNew);
+    parent.add(child);
+    PSDisplayMapper parentMapper = displayMapperOfStatic(def);
+    if (parentMapper == null) {
+      return;
+    }
+    PSDisplayMapping container = findParentContainerMapping(parentMapper, canonicalOld);
+    if (container == null) {
+      appendChildDisplayMapper(parentMapper, validatedNew);
+      return;
+    }
+    container.setFieldRef(validatedNew);
+    PSDisplayMapper nested = container.getDisplayMapper();
+    if (nested != null) {
+      nested.setFieldSetRef(validatedNew);
+    }
+    applyDefaultChildLabelRename(container, canonicalOld, validatedNew);
+  }
+
+  private static void applyDefaultChildLabelRename(
+      PSDisplayMapping container, String oldName, String newName) {
+    PSUISet ui = container.getUISet();
+    if (ui == null) {
+      return;
+    }
+    String oldDefault = oldName + ":";
+    if (ui.getLabel() != null && oldDefault.equals(ui.getLabel().getText())) {
+      ui.setLabel(new PSDisplayText(newName + ":"));
+    }
+    if (ui.getErrorLabel() != null && oldDefault.equals(ui.getErrorLabel().getText())) {
+      ui.setErrorLabel(new PSDisplayText(newName + ":"));
+    }
+  }
+
+  /** Package-visible for unit tests: delete one complex child set and its member mappings. */
+  static boolean deleteChildFieldSetOnDef(PSItemDefinition def, String fieldSetName) {
+    if (def == null
+        || def.getFieldSet() == null
+        || StringUtils.isBlank(fieldSetName)) {
+      return false;
+    }
+    PSFieldSet child = resolveComplexChild(def, fieldSetName.trim());
+    if (child == null) {
+      return false;
+    }
+    String canonical = child.getName();
+    List<String> memberNames = new ArrayList<>();
+    PSField[] members = child.getAllFields();
+    if (members != null) {
+      for (PSField field : members) {
+        if (field != null && StringUtils.isNotBlank(field.getSubmitName())) {
+          memberNames.add(field.getSubmitName());
+        }
+      }
+    }
+    PSDisplayMapper parentMapper = displayMapperOfStatic(def);
+    if (parentMapper != null) {
+      removeTopLevelDisplayMapping(parentMapper, canonical);
+      for (String memberName : memberNames) {
+        removeTopLevelDisplayMapping(parentMapper, memberName);
+      }
+    }
+    def.getFieldSet().remove(canonical);
+    return true;
+  }
+
+  static boolean removeTopLevelDisplayMapping(PSDisplayMapper mapper, String fieldRef) {
+    if (mapper == null || StringUtils.isBlank(fieldRef)) {
+      return false;
+    }
+    for (int i = 0; i < mapper.size(); i++) {
+      Object entry = mapper.get(i);
+      if (entry instanceof PSDisplayMapping mapping
+          && fieldRef.equalsIgnoreCase(mapping.getFieldRef())) {
+        mapper.remove(i);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Package-visible for unit tests: detailed child field sets ordered by parent mapper. */
+  static List<ContentTypeFieldSet> toFieldSets(PSItemDefinition def) {
+    List<ContentTypeFieldSet> out = new ArrayList<>();
+    if (def == null || def.getFieldSet() == null) {
+      return out;
+    }
+    PSDisplayMapper parentMapper = displayMapperOfStatic(def);
+    Set<String> seen = new HashSet<>();
+    appendMapperFieldSets(def, parentMapper, seen, out);
+    appendRemainingFieldSets(def, parentMapper, seen, out);
+    return out;
+  }
+
+  /** Ordered child field-set names matching {@code fieldSets}. */
+  static List<String> toChildFieldSetNames(PSItemDefinition def) {
+    return fieldSetNames(toFieldSets(def));
+  }
+
+  private static List<String> fieldSetNames(List<ContentTypeFieldSet> fieldSets) {
+    List<String> names = new ArrayList<>();
+    for (ContentTypeFieldSet fieldSet : fieldSets) {
+      if (fieldSet != null && StringUtils.isNotBlank(fieldSet.getName())) {
+        names.add(fieldSet.getName());
+      }
+    }
+    return names;
+  }
+
+  private static void appendMapperFieldSets(
+      PSItemDefinition def,
+      PSDisplayMapper parentMapper,
+      Set<String> seen,
+      List<ContentTypeFieldSet> out) {
+    if (parentMapper == null) {
+      return;
+    }
+    for (int i = 0; i < parentMapper.size(); i++) {
+      Object entry = parentMapper.get(i);
+      if (!(entry instanceof PSDisplayMapping mapping) || mapping.getDisplayMapper() == null) {
+        continue;
+      }
+      PSFieldSet child = resolveComplexChild(def, mapping.getFieldRef());
+      if (!markSeenChild(child, seen)) {
+        continue;
+      }
+      out.add(toFieldSet(child, mapping, out.size()));
+    }
+  }
+
+  private static void appendRemainingFieldSets(
+      PSItemDefinition def,
+      PSDisplayMapper parentMapper,
+      Set<String> seen,
+      List<ContentTypeFieldSet> out) {
+    List<PSFieldSet> children = def.getComplexChildren();
+    if (children == null) {
+      return;
+    }
+    for (PSFieldSet child : children) {
+      if (!markSeenChild(child, seen)) {
+        continue;
+      }
+      out.add(
+          toFieldSet(
+              child, findParentContainerMapping(parentMapper, child.getName()), out.size()));
+    }
+  }
+
+  private static boolean markSeenChild(PSFieldSet child, Set<String> seen) {
+    if (child == null || StringUtils.isBlank(child.getName())) {
+      return false;
+    }
+    return seen.add(child.getName().toLowerCase(Locale.ROOT));
+  }
+
+  static ContentTypeFieldSet toFieldSet(
+      PSFieldSet child, PSDisplayMapping container, int sequence) {
+    ContentTypeFieldSet out = new ContentTypeFieldSet();
+    out.setName(child.getName());
+    out.setRepeatability(mapFieldSetRepeatability(child.getRepeatability()));
+    if (child.getRepeatability() == PSFieldSet.REPEATABILITY_COUNT) {
+      out.setCount(child.getCount());
+    }
+    out.setSequence(sequence);
+    if (container != null && container.getUISet() != null) {
+      PSUISet ui = container.getUISet();
+      if (ui.getLabel() != null) {
+        out.setLabel(ui.getLabel().getText());
+      }
+      if (ui.getErrorLabel() != null) {
+        out.setErrorLabel(ui.getErrorLabel().getText());
+      }
+    }
+    return out;
+  }
+
+  /** Complex child set lookup from the parent map first, then the content-editor mapper. */
+  static PSFieldSet resolveComplexChild(PSItemDefinition def, String name) {
+    if (def == null || StringUtils.isBlank(name)) {
+      return null;
+    }
+    PSFieldSet parent = def.getFieldSet();
+    if (parent != null) {
+      PSFieldSet direct = directComplexChild(parent, name);
+      if (direct != null) {
+        return direct;
+      }
+    }
+    return findComplexChild(def, name);
+  }
+
+  private static PSFieldSet directComplexChild(PSFieldSet parent, String name) {
+    Object exact = parent.get(name);
+    if (exact instanceof PSFieldSet fs && fs.getType() == PSFieldSet.TYPE_COMPLEX_CHILD) {
+      return fs;
+    }
+    Iterator<?> members = parent.getAll();
+    while (members != null && members.hasNext()) {
+      Object member = members.next();
+      if (member instanceof PSFieldSet fs
+          && fs.getType() == PSFieldSet.TYPE_COMPLEX_CHILD
+          && name.equalsIgnoreCase(fs.getName())) {
+        return fs;
+      }
+    }
+    return null;
+  }
+
+  /** True when the candidate name collides with any parent/child/field name on the type. */
+  static boolean fieldSetNameConflict(
+      PSItemDefinition def, String candidate, String exceptName) {
+    if (def == null || StringUtils.isBlank(candidate)) {
+      return false;
+    }
+    for (String existing : collectInUseFieldSetNames(def)) {
+      if (!candidate.equalsIgnoreCase(existing)) {
+        continue;
+      }
+      if (exceptName != null && existing.equalsIgnoreCase(exceptName)) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private static List<String> collectInUseFieldSetNames(PSItemDefinition def) {
+    List<String> names = new ArrayList<>();
+    PSFieldSet parent = def.getFieldSet();
+    if (parent != null) {
+      addIfNotBlank(names, parent.getName());
+      addParentMemberNames(parent, names);
+    }
+    List<PSFieldSet> children = def.getComplexChildren();
+    if (children != null) {
+      for (PSFieldSet child : children) {
+        if (child != null) {
+          addIfNotBlank(names, child.getName());
+        }
+      }
+    }
+    return names;
+  }
+
+  /**
+   * Direct parent members (fields and nested sets) plus recursive member fields. Avoids {@link
+   * PSFieldSet#getNames()} which casts nested field sets to {@code PSField} and throws.
+   */
+  private static void addParentMemberNames(PSFieldSet parent, List<String> names) {
+    Iterator<?> members = parent.getAll();
+    while (members != null && members.hasNext()) {
+      Object member = members.next();
+      if (member instanceof PSField fs) {
+        addIfNotBlank(names, fs.getSubmitName());
+      } else if (member instanceof PSFieldSet set) {
+        addIfNotBlank(names, set.getName());
+      }
+    }
+    PSField[] all = parent.getAllFields();
+    if (all != null) {
+      for (PSField field : all) {
+        if (field != null) {
+          addIfNotBlank(names, field.getSubmitName());
+        }
+      }
+    }
+  }
+
+  private static void addIfNotBlank(List<String> names, String name) {
+    if (StringUtils.isNotBlank(name)) {
+      names.add(name);
     }
   }
 

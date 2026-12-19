@@ -21,6 +21,8 @@ import { resolveContentTypeObjectGuid } from "../api/displayFormatGuid";
 import {
   addLocalContentTypeField,
   asContentTypeText,
+  createContentTypeFieldSet,
+  deleteContentTypeFieldSet,
   CONTENT_TYPE_ICON_FROM_FILE_FIELD,
   CONTENT_TYPE_ICON_NONE,
   CONTENT_TYPE_ICON_SPECIFIED,
@@ -37,6 +39,7 @@ import {
   isContentTypeRenameReady,
   lockContentType,
   normalizeContentTypeIconSource,
+  renameContentTypeFieldSet,
   normalizeContentTypeName,
   renameContentType,
   replaceContentTypeAllowedTemplates,
@@ -50,6 +53,7 @@ import {
   setContentTypeSearchIndexing,
   unlockContentType,
   updateContentTypeDetail,
+  updateContentTypeFieldSet,
   uploadContentTypeIcon,
   unwrapContentTypeIcon,
   type ContentTypeIconSource,
@@ -68,6 +72,7 @@ import {
 import { ContentTypeItemExitsSection } from "./ContentTypeItemExitsSection";
 import {
   normalizeContentTypeDesignGaps,
+  normalizeContentTypeFieldSets,
   normalizeContentTypeFields,
   normalizeContentTypeStringList,
   normalizeNamedObjectRefs,
@@ -76,6 +81,7 @@ import type {
   ContentTypeChoiceCatalog,
   ContentTypeControlProperty,
   ContentTypeDetail,
+  ContentTypeFieldSetDetail,
   ContentTypeFieldSummary,
   ContentTypeIcon,
   ContentTypeItemExits,
@@ -575,10 +581,6 @@ function childFieldOrdersFromDetail(
   return out;
 }
 
-function contentTypeChildSets(detail: ContentTypeDetail | null | undefined): string[] {
-  return normalizeContentTypeStringList(detail?.childFieldSets);
-}
-
 function contentTypeDesignGaps(detail: ContentTypeDetail | null | undefined): DesignGapWire[] {
   return normalizeContentTypeDesignGaps(detail?.designGaps);
 }
@@ -693,10 +695,53 @@ function normalizeDetailLists(d: ContentTypeDetail): ContentTypeDetail {
     ...d,
     fields: normalizeContentTypeFields(d.fields),
     childFieldSets: normalizeContentTypeStringList(d.childFieldSets),
+    fieldSets: normalizeContentTypeFieldSets(d.fieldSets),
     allowedWorkflows: normalizeNamedObjectRefs(d.allowedWorkflows),
     allowedTemplates: normalizeNamedObjectRefs(d.allowedTemplates),
     designGaps: normalizeContentTypeDesignGaps(d.designGaps),
   };
+}
+
+type FieldSetDraft = {
+  label: string;
+  errorLabel: string;
+  repeatability: string;
+  count: string;
+};
+
+const FIELDSET_REPEATABILITY_OPTIONS = ["zeroOrMore", "oneOrMore", "count"] as const;
+
+/** Child field-set rows: detailed rows when the server supplies them, else names. */
+function contentTypeFieldSets(
+  detail: ContentTypeDetail | null | undefined,
+): ContentTypeFieldSetDetail[] {
+  const detailed = normalizeContentTypeFieldSets(detail?.fieldSets);
+  if (detailed.length > 0) {
+    return detailed;
+  }
+  return normalizeContentTypeStringList(detail?.childFieldSets).map((name) => ({
+    name,
+    label: `${name}:`,
+    errorLabel: `${name}:`,
+    repeatability: "zeroOrMore",
+  }));
+}
+
+function fieldSetDraftsFromDetail(
+  detail: ContentTypeDetail | null | undefined,
+): Record<string, FieldSetDraft> {
+  const out: Record<string, FieldSetDraft> = {};
+  for (const set of contentTypeFieldSets(detail)) {
+    const name = (set.name || "").trim();
+    if (!name) continue;
+    out[name] = {
+      label: set.label || `${name}:`,
+      errorLabel: set.errorLabel || "",
+      repeatability: set.repeatability || "zeroOrMore",
+      count: set.count != null ? String(set.count) : "1",
+    };
+  }
+  return out;
 }
 
 function emptyIcon(): ContentTypeIcon {
@@ -770,7 +815,11 @@ export function ContentTypeDetailPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<
-    { kind: "type" } | { kind: "field"; name: string } | { kind: "sharedField"; name: string } | null
+    | { kind: "type" }
+    | { kind: "field"; name: string }
+    | { kind: "sharedField"; name: string }
+    | { kind: "fieldSet"; name: string }
+    | null
   >(null);
   const [label, setLabel] = useState("");
   const [labelShown, setLabelShown] = useState("");
@@ -845,6 +894,14 @@ export function ContentTypeDetailPanel({
   const [newFieldLabel, setNewFieldLabel] = useState("");
   const [newFieldDataType, setNewFieldDataType] = useState<string>("text");
   const [newFieldControl, setNewFieldControl] = useState(DEFAULT_LOCAL_FIELD_CONTROL);
+  const [newFieldFieldSet, setNewFieldFieldSet] = useState("");
+  const [newFieldSetName, setNewFieldSetName] = useState("");
+  const [newFieldSetLabel, setNewFieldSetLabel] = useState("");
+  const [newFieldSetErrorLabel, setNewFieldSetErrorLabel] = useState("");
+  const [newFieldSetRepeatability, setNewFieldSetRepeatability] = useState("zeroOrMore");
+  const [newFieldSetCount, setNewFieldSetCount] = useState("1");
+  const [fieldSetDrafts, setFieldSetDrafts] = useState<Record<string, FieldSetDraft>>({});
+  const [fieldSetRenameDrafts, setFieldSetRenameDrafts] = useState<Record<string, string>>({});
   const [heldLock, setHeldLock] = useState(false);
   const heldLockRef = useRef(false);
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
@@ -992,6 +1049,14 @@ export function ContentTypeDetailPanel({
     setNewFieldLabel("");
     setNewFieldDataType("text");
     setNewFieldControl(DEFAULT_LOCAL_FIELD_CONTROL);
+    setNewFieldFieldSet("");
+    setNewFieldSetName("");
+    setNewFieldSetLabel("");
+    setNewFieldSetErrorLabel("");
+    setNewFieldSetRepeatability("zeroOrMore");
+    setNewFieldSetCount("1");
+    setFieldSetDrafts({});
+    setFieldSetRenameDrafts({});
     setFieldRulesDirty(false);
     setIconSource(CONTENT_TYPE_ICON_NONE);
     setIconValue("");
@@ -1205,8 +1270,10 @@ export function ContentTypeDetailPanel({
   useEffect(() => {
     setFieldOrder(parentFieldOrder(contentTypeFields(detail)));
     setChildFieldOrders(childFieldOrdersFromDetail(contentTypeFields(detail)));
+    setFieldSetDrafts(fieldSetDraftsFromDetail(detail));
+    setFieldSetRenameDrafts({});
   }, [detail]);
-  const childSets = contentTypeChildSets(detail);
+  const fieldSets = contentTypeFieldSets(detail);
   const gapRows = withoutRetiredContentTypeDesignGaps(contentTypeDesignGaps(detail));
   const canEdit = heldLock && !busy && detail != null;
   const canEditItemExits = canEdit && itemExitsLoaded;
@@ -1449,6 +1516,193 @@ export function ContentTypeDetailPanel({
     return normalized;
   }
 
+  function handleFieldSetError(err: unknown, fallback: string): void {
+    if (isApiError(err) && err.status === 409 && !isDuplicateFieldConflict(err)) {
+      heldLockRef.current = false;
+      setHeldLock(false);
+    }
+    setError(panelErrMsg(err, fallback));
+  }
+
+  function setFieldSetDraft(
+    name: string,
+    base: FieldSetDraft,
+    patch: Partial<FieldSetDraft>,
+  ): void {
+    setFieldSetDrafts((prev) => ({ ...prev, [name]: { ...(prev[name] ?? base), ...patch } }));
+    setNotice(null);
+  }
+
+  async function handleAddFieldSet(): Promise<void> {
+    if (!heldLockRef.current) {
+      setError(DEV_MSG.CT_LOCK_REQUIRED);
+      return;
+    }
+    const name = newFieldSetName.trim();
+    if (!name) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const count = Number.parseInt(newFieldSetCount, 10);
+      const saved = await createContentTypeFieldSet(activeKeyRef.current, {
+        name,
+        label: newFieldSetLabel.trim() || undefined,
+        errorLabel: newFieldSetErrorLabel.trim() || undefined,
+        repeatability: newFieldSetRepeatability,
+        count:
+          newFieldSetRepeatability === "count"
+            ? Number.isFinite(count)
+              ? count
+              : 0
+            : undefined,
+      });
+      applyLoadedDetail(saved);
+      setNewFieldSetName("");
+      setNewFieldSetLabel("");
+      setNewFieldSetErrorLabel("");
+      setNewFieldSetRepeatability("zeroOrMore");
+      setNewFieldSetCount("1");
+      setNotice(DEV_MSG.CT_FIELDSET_ADDED);
+    } catch (err: unknown) {
+      handleFieldSetError(err, DEV_MSG.CT_FIELDSET_ADD_ERROR);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateFieldSet(name: string, draft: FieldSetDraft): Promise<void> {
+    if (!heldLockRef.current) {
+      setError(DEV_MSG.CT_LOCK_REQUIRED);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const count = Number.parseInt(draft.count, 10);
+      const saved = await updateContentTypeFieldSet(activeKeyRef.current, name, {
+        label: draft.label.trim(),
+        errorLabel: draft.errorLabel.trim(),
+        repeatability: draft.repeatability,
+        count:
+          draft.repeatability === "count"
+            ? Number.isFinite(count)
+              ? count
+              : 0
+            : undefined,
+      });
+      applyLoadedDetail(saved);
+      setNotice(DEV_MSG.CT_FIELDSET_UPDATED);
+    } catch (err: unknown) {
+      handleFieldSetError(err, DEV_MSG.CT_FIELDSET_UPDATE_ERROR);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleMoveFieldSet(name: string, targetSequence: number): Promise<void> {
+    if (!heldLockRef.current) {
+      setError(DEV_MSG.CT_LOCK_REQUIRED);
+      return;
+    }
+    if (targetSequence < 0 || targetSequence >= fieldSets.length) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await updateContentTypeFieldSet(activeKeyRef.current, name, {
+        sequence: targetSequence,
+      });
+      applyLoadedDetail(saved);
+      setNotice(DEV_MSG.CT_FIELDSET_UPDATED);
+    } catch (err: unknown) {
+      handleFieldSetError(err, DEV_MSG.CT_FIELDSET_UPDATE_ERROR);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRenameFieldSet(oldName: string): Promise<void> {
+    if (!heldLockRef.current) {
+      setError(DEV_MSG.CT_LOCK_REQUIRED);
+      return;
+    }
+    const newName = (fieldSetRenameDrafts[oldName] || "").trim();
+    if (!newName || newName === oldName) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await renameContentTypeFieldSet(activeKeyRef.current, oldName, newName);
+      applyLoadedDetail(saved);
+      setFieldSetRenameDrafts((prev) => {
+        const next = { ...prev };
+        delete next[oldName];
+        return next;
+      });
+      setNewFieldFieldSet((prev) => (prev === oldName ? newName : prev));
+      setNotice(DEV_MSG.CT_FIELDSET_RENAMED);
+    } catch (err: unknown) {
+      handleFieldSetError(err, DEV_MSG.CT_FIELDSET_RENAME_ERROR);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function requestDeleteFieldSet(
+    ev: React.MouseEvent<HTMLElement>,
+    fieldSetName: string,
+  ): void {
+    if (!heldLockRef.current) {
+      setError(DEV_MSG.CT_LOCK_REQUIRED);
+      return;
+    }
+    const name = fieldSetName.trim();
+    if (!name) {
+      return;
+    }
+    captureDialogOpener(ev.currentTarget);
+    setPendingDelete({ kind: "fieldSet", name });
+  }
+
+  async function handleDeleteFieldSet(fieldSetName: string): Promise<void> {
+    setPendingDelete(null);
+    if (!heldLockRef.current) {
+      setError(DEV_MSG.CT_LOCK_REQUIRED);
+      return;
+    }
+    const name = fieldSetName.trim();
+    if (!name) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteContentTypeFieldSet(activeKeyRef.current, name);
+      const refreshed = applyLoadedDetail(
+        await getContentTypeDetail(activeKeyRef.current),
+      );
+      const remaining = normalizeContentTypeFields(refreshed.fields);
+      if (selectedFieldName && !remaining.some((f) => f.name === selectedFieldName)) {
+        setSelectedFieldName(remaining.find((f) => !!f.name)?.name || "");
+      }
+      setNewFieldFieldSet((prev) => (prev === name ? "" : prev));
+      setNotice(DEV_MSG.CT_FIELDSET_DELETED);
+    } catch (err: unknown) {
+      handleFieldSetError(err, DEV_MSG.CT_FIELDSET_DELETE_ERROR);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleAddLocalField() {
     if (!heldLockRef.current) {
       setError(DEV_MSG.CT_LOCK_REQUIRED);
@@ -1467,6 +1721,7 @@ export function ContentTypeDetailPanel({
         label: newFieldLabel.trim() || undefined,
         dataType: newFieldDataType.trim() || "text",
         control: newFieldControl.trim() || DEFAULT_LOCAL_FIELD_CONTROL,
+        fieldSet: newFieldFieldSet || undefined,
       });
       const normalized = applyLoadedDetail(saved);
       const firstField =
@@ -1478,6 +1733,7 @@ export function ContentTypeDetailPanel({
       setNewFieldLabel("");
       setNewFieldDataType("text");
       setNewFieldControl(DEFAULT_LOCAL_FIELD_CONTROL);
+      setNewFieldFieldSet("");
       setNotice(DEV_MSG.CT_FIELD_ADDED);
     } catch (err: unknown) {
       if (isApiError(err) && err.status === 409 && !isDuplicateFieldConflict(err)) {
@@ -2991,7 +3247,7 @@ export function ContentTypeDetailPanel({
               style={{
                 marginBottom: "12px",
                 display: "grid",
-                gridTemplateColumns: "1.2fr 1fr auto auto auto",
+                gridTemplateColumns: "1.2fr 1fr auto auto auto auto",
                 gap: "8px",
                 alignItems: "end",
               }}
@@ -3101,6 +3357,36 @@ export function ContentTypeDetailPanel({
                     setNotice(null);
                   }}
                 />
+              </div>
+              <div>
+                <label htmlFor="ct-field-add-fieldset" style={{ display: "block", marginBottom: 4 }}>
+                  {DEV_MSG.CT_FIELD_FIELDSET}
+                </label>
+                <select
+                  id="ct-field-add-fieldset"
+                  data-testid="developer-ct-field-add-fieldset"
+                  aria-label={DEV_MSG.CT_FIELD_FIELDSET}
+                  style={inputStyle}
+                  value={newFieldFieldSet}
+                  disabled={!canEdit}
+                  onChange={(e) => {
+                    if (!canEdit) {
+                      return;
+                    }
+                    setNewFieldFieldSet(e.target.value);
+                    setNotice(null);
+                  }}
+                >
+                  <option value="">{DEV_MSG.CT_FIELD_FIELDSET_PARENT}</option>
+                  {fieldSets
+                    .map((fs) => fs.name || "")
+                    .filter((name) => !!name)
+                    .map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                </select>
               </div>
               <button
                 type="button"
@@ -4142,21 +4428,421 @@ export function ContentTypeDetailPanel({
     {
       id: "child-sets",
       label: DEV_MSG.CT_TAB_CHILD_SETS,
-      count: detail ? childSets.length : undefined,
+      count: detail ? fieldSets.length : undefined,
       content: detail ? (
-        <section style={{ ...detailSectionGroup, padding: "16px" }}>
+        <section
+          style={{ ...detailSectionGroup, padding: "16px" }}
+          data-testid="developer-ct-fieldset-section"
+        >
           <h3 style={{ fontSize: "1rem", marginTop: 0 }}>{DEV_MSG.CT_CHILD_SETS}</h3>
-          {childSets.length === 0 ? (
-            <p style={{ color: catalogColors.empty, margin: 0 }}>{DEV_MSG.CT_NONE}</p>
+          <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
+            {DEV_MSG.CT_FIELDSET_HINT}
+          </p>
+          {fieldSets.length === 0 ? (
+            <p style={{ color: catalogColors.empty, margin: 0 }}>{DEV_MSG.CT_FIELDSET_NONE}</p>
           ) : (
-            <ul data-testid="developer-ct-child-sets" style={{ margin: 0 }}>
-              {childSets.map((n) => (
-                <li key={n} style={{ fontFamily: "monospace" }}>
-                  {n}
-                </li>
-              ))}
+            <ul
+              data-testid="developer-ct-child-sets"
+              style={{ listStyle: "none", padding: 0, margin: 0 }}
+            >
+              {fieldSets.map((fs, index) => {
+                const name = fs.name || "";
+                const draft: FieldSetDraft = fieldSetDrafts[name] ?? {
+                  label: fs.label || `${name}:`,
+                  errorLabel: fs.errorLabel || "",
+                  repeatability: fs.repeatability || "zeroOrMore",
+                  count: fs.count != null ? String(fs.count) : "1",
+                };
+                return (
+                  <li
+                    key={name}
+                    data-testid={`developer-ct-fieldset-row-${name}`}
+                    data-fieldset-name={name}
+                    style={{ ...tableRow, padding: "8px 0" }}
+                  >
+                    <div
+                      style={{
+                        fontFamily: "monospace",
+                        fontWeight: 600,
+                        marginBottom: "6px",
+                      }}
+                    >
+                      {name}
+                    </div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                        gap: "8px",
+                        alignItems: "end",
+                      }}
+                    >
+                      <div>
+                        <label
+                          htmlFor={`ct-fieldset-label-${name}`}
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DEV_MSG.CT_FIELDSET_LABEL}
+                        </label>
+                        <input
+                          id={`ct-fieldset-label-${name}`}
+                          type="text"
+                          autoComplete="off"
+                          data-testid={`developer-ct-fieldset-label-${name}`}
+                          style={inputStyle}
+                          value={draft.label}
+                          disabled={!canEdit}
+                          readOnly={!canEdit}
+                          aria-disabled={canEdit ? undefined : true}
+                          onChange={(e) =>
+                            setFieldSetDraft(name, draft, { label: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`ct-fieldset-error-${name}`}
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DEV_MSG.CT_FIELDSET_ERROR_LABEL}
+                        </label>
+                        <input
+                          id={`ct-fieldset-error-${name}`}
+                          type="text"
+                          autoComplete="off"
+                          data-testid={`developer-ct-fieldset-error-${name}`}
+                          style={inputStyle}
+                          value={draft.errorLabel}
+                          disabled={!canEdit}
+                          readOnly={!canEdit}
+                          aria-disabled={canEdit ? undefined : true}
+                          onChange={(e) =>
+                            setFieldSetDraft(name, draft, { errorLabel: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`ct-fieldset-repeat-${name}`}
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DEV_MSG.CT_FIELDSET_REPEATABILITY}
+                        </label>
+                        <select
+                          id={`ct-fieldset-repeat-${name}`}
+                          data-testid={`developer-ct-fieldset-repeatability-${name}`}
+                          aria-label={DEV_MSG.CT_FIELDSET_REPEATABILITY}
+                          style={inputStyle}
+                          value={draft.repeatability}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            setFieldSetDraft(name, draft, {
+                              repeatability: e.target.value,
+                            })
+                          }
+                        >
+                          {FIELDSET_REPEATABILITY_OPTIONS.map((option) => (
+                            <option key={option} value={option}>
+                              {option}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {draft.repeatability === "count" ? (
+                        <div>
+                          <label
+                            htmlFor={`ct-fieldset-count-${name}`}
+                            style={{ display: "block", marginBottom: 4 }}
+                          >
+                            {DEV_MSG.CT_FIELDSET_COUNT}
+                          </label>
+                          <input
+                            id={`ct-fieldset-count-${name}`}
+                            type="number"
+                            min={1}
+                            data-testid={`developer-ct-fieldset-count-${name}`}
+                            style={inputStyle}
+                            value={draft.count}
+                            disabled={!canEdit}
+                            readOnly={!canEdit}
+                            aria-disabled={canEdit ? undefined : true}
+                            onChange={(e) =>
+                              setFieldSetDraft(name, draft, { count: e.target.value })
+                            }
+                          />
+                        </div>
+                      ) : null}
+                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          data-testid={`developer-ct-fieldset-save-${name}`}
+                          disabled={!canEdit || busy}
+                          onClick={() => void handleUpdateFieldSet(name, draft)}
+                          style={{
+                            ...smallBtnStyle,
+                            cursor: canEdit && !busy ? "pointer" : "not-allowed",
+                          }}
+                        >
+                          {DEV_MSG.CT_FIELDSET_UPDATE}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`developer-ct-fieldset-up-${name}`}
+                          aria-label={`${DEV_MSG.CT_FIELDSET_MOVE_UP} ${name}`}
+                          disabled={!canEdit || busy || index <= 0}
+                          onClick={() => void handleMoveFieldSet(name, index - 1)}
+                          style={{
+                            ...smallBtnStyle,
+                            cursor: canEdit && !busy && index > 0 ? "pointer" : "not-allowed",
+                          }}
+                        >
+                          {DEV_MSG.CT_FIELDSET_MOVE_UP}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`developer-ct-fieldset-down-${name}`}
+                          aria-label={`${DEV_MSG.CT_FIELDSET_MOVE_DOWN} ${name}`}
+                          disabled={!canEdit || busy || index >= fieldSets.length - 1}
+                          onClick={() => void handleMoveFieldSet(name, index + 1)}
+                          style={{
+                            ...smallBtnStyle,
+                            cursor:
+                              canEdit && !busy && index < fieldSets.length - 1
+                                ? "pointer"
+                                : "not-allowed",
+                          }}
+                        >
+                          {DEV_MSG.CT_FIELDSET_MOVE_DOWN}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`developer-ct-fieldset-delete-${name}`}
+                          disabled={!canEdit || busy}
+                          onClick={(ev) => requestDeleteFieldSet(ev, name)}
+                          style={{
+                            ...smallBtnStyle,
+                            cursor: canEdit && !busy ? "pointer" : "not-allowed",
+                          }}
+                        >
+                          {DEV_MSG.CT_FIELD_DELETE}
+                        </button>
+                      </div>
+                      <div style={{ display: "flex", gap: "6px", alignItems: "end" }}>
+                        <div style={{ flex: 1 }}>
+                          <label
+                            htmlFor={`ct-fieldset-rename-${name}`}
+                            style={{ display: "block", marginBottom: 4 }}
+                          >
+                            {DEV_MSG.CT_FIELDSET_RENAME_PLACEHOLDER}
+                          </label>
+                          <input
+                            id={`ct-fieldset-rename-${name}`}
+                            type="text"
+                            autoComplete="off"
+                            data-testid={`developer-ct-fieldset-rename-input-${name}`}
+                            style={inputStyle}
+                            placeholder={DEV_MSG.CT_FIELDSET_RENAME_PLACEHOLDER}
+                            value={fieldSetRenameDrafts[name] ?? ""}
+                            disabled={!canEdit}
+                            readOnly={!canEdit}
+                            aria-disabled={canEdit ? undefined : true}
+                            onChange={(e) => {
+                              if (!canEdit) {
+                                return;
+                              }
+                              const value = e.target.value;
+                              setFieldSetRenameDrafts((prev) => ({ ...prev, [name]: value }));
+                              setNotice(null);
+                            }}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          data-testid={`developer-ct-fieldset-rename-${name}`}
+                          disabled={
+                            !canEdit ||
+                            busy ||
+                            !(fieldSetRenameDrafts[name] || "").trim() ||
+                            (fieldSetRenameDrafts[name] || "").trim() === name
+                          }
+                          onClick={() => void handleRenameFieldSet(name)}
+                          style={{
+                            ...smallBtnStyle,
+                            cursor: canEdit && !busy ? "pointer" : "not-allowed",
+                          }}
+                        >
+                          {DEV_MSG.CT_FIELDSET_RENAME}
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
+          <div
+            style={{
+              marginTop: "16px",
+              paddingTop: "12px",
+              borderTop: `1px solid ${catalogColors.rowBorder}`,
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+              gap: "8px",
+              alignItems: "end",
+            }}
+            data-testid="developer-ct-fieldset-add-form"
+          >
+            <div>
+              <label
+                htmlFor="ct-fieldset-add-name"
+                style={{ display: "block", marginBottom: 4 }}
+              >
+                {DEV_MSG.CT_FIELDSET_NAME}
+              </label>
+              <input
+                id="ct-fieldset-add-name"
+                type="text"
+                autoComplete="off"
+                data-testid="developer-ct-fieldset-add-name"
+                style={inputStyle}
+                placeholder={DEV_MSG.CT_FIELDSET_NAME_PLACEHOLDER}
+                value={newFieldSetName}
+                disabled={!canEdit}
+                readOnly={!canEdit}
+                aria-disabled={canEdit ? undefined : true}
+                onChange={(e) => {
+                  if (!canEdit) {
+                    return;
+                  }
+                  setNewFieldSetName(e.target.value);
+                  setNotice(null);
+                }}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="ct-fieldset-add-label"
+                style={{ display: "block", marginBottom: 4 }}
+              >
+                {DEV_MSG.CT_FIELDSET_LABEL}
+              </label>
+              <input
+                id="ct-fieldset-add-label"
+                type="text"
+                autoComplete="off"
+                data-testid="developer-ct-fieldset-add-label"
+                style={inputStyle}
+                value={newFieldSetLabel}
+                disabled={!canEdit}
+                readOnly={!canEdit}
+                aria-disabled={canEdit ? undefined : true}
+                onChange={(e) => {
+                  if (!canEdit) {
+                    return;
+                  }
+                  setNewFieldSetLabel(e.target.value);
+                  setNotice(null);
+                }}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="ct-fieldset-add-error"
+                style={{ display: "block", marginBottom: 4 }}
+              >
+                {DEV_MSG.CT_FIELDSET_ERROR_LABEL}
+              </label>
+              <input
+                id="ct-fieldset-add-error"
+                type="text"
+                autoComplete="off"
+                data-testid="developer-ct-fieldset-add-error"
+                style={inputStyle}
+                value={newFieldSetErrorLabel}
+                disabled={!canEdit}
+                readOnly={!canEdit}
+                aria-disabled={canEdit ? undefined : true}
+                onChange={(e) => {
+                  if (!canEdit) {
+                    return;
+                  }
+                  setNewFieldSetErrorLabel(e.target.value);
+                  setNotice(null);
+                }}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="ct-fieldset-add-repeat"
+                style={{ display: "block", marginBottom: 4 }}
+              >
+                {DEV_MSG.CT_FIELDSET_REPEATABILITY}
+              </label>
+              <select
+                id="ct-fieldset-add-repeat"
+                data-testid="developer-ct-fieldset-add-repeatability"
+                aria-label={DEV_MSG.CT_FIELDSET_REPEATABILITY}
+                style={inputStyle}
+                value={newFieldSetRepeatability}
+                disabled={!canEdit}
+                onChange={(e) => {
+                  if (!canEdit) {
+                    return;
+                  }
+                  setNewFieldSetRepeatability(e.target.value);
+                  setNotice(null);
+                }}
+              >
+                {FIELDSET_REPEATABILITY_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {newFieldSetRepeatability === "count" ? (
+              <div>
+                <label
+                  htmlFor="ct-fieldset-add-count"
+                  style={{ display: "block", marginBottom: 4 }}
+                >
+                  {DEV_MSG.CT_FIELDSET_COUNT}
+                </label>
+                <input
+                  id="ct-fieldset-add-count"
+                  type="number"
+                  min={1}
+                  data-testid="developer-ct-fieldset-add-count"
+                  style={inputStyle}
+                  value={newFieldSetCount}
+                  disabled={!canEdit}
+                  readOnly={!canEdit}
+                  aria-disabled={canEdit ? undefined : true}
+                  onChange={(e) => {
+                    if (!canEdit) {
+                      return;
+                    }
+                    setNewFieldSetCount(e.target.value);
+                    setNotice(null);
+                  }}
+                />
+              </div>
+            ) : null}
+            <button
+              type="button"
+              data-testid="developer-ct-fieldset-add"
+              disabled={!canEdit || busy || !newFieldSetName.trim()}
+              onClick={() => void handleAddFieldSet()}
+              style={{
+                ...smallBtnStyle,
+                padding: "8px 12px",
+                cursor:
+                  canEdit && !busy && newFieldSetName.trim() ? "pointer" : "not-allowed",
+              }}
+            >
+              {DEV_MSG.CT_FIELDSET_ADD}
+            </button>
+          </div>
         </section>
       ) : null,
     },
@@ -5053,7 +5739,9 @@ export function ContentTypeDetailPanel({
             ? DEV_MSG.CT_FIELD_DELETE_CONFIRM
             : pendingDelete?.kind === "sharedField"
               ? DEV_MSG.CT_FIELD_DETACH_CONFIRM
-              : DEV_MSG.CT_DELETE_CONFIRM
+              : pendingDelete?.kind === "fieldSet"
+                ? DEV_MSG.CT_FIELDSET_DELETE_CONFIRM
+                : DEV_MSG.CT_DELETE_CONFIRM
         }
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
@@ -5061,6 +5749,8 @@ export function ContentTypeDetailPanel({
             void handleDeleteLocalField(pendingDelete.name);
           } else if (pendingDelete?.kind === "sharedField") {
             void handleDetachSharedField(pendingDelete.name);
+          } else if (pendingDelete?.kind === "fieldSet") {
+            void handleDeleteFieldSet(pendingDelete.name);
           } else {
             void handleDelete();
           }

@@ -1,7 +1,7 @@
 ---
 id: admin-developer-content-types
 title: Developer Content Types
-description: Create, rename, or delete a content type from Developer chrome, edit (design lock), set a label, set or clear the description, mark or clear required on one local field, mark or clear searchable on one field, enable or disable, toggle type-level search indexing, set icon strategy, add or delete local fields from Developer Content Type detail, include system or shared fields from Developer detail, detach one shared field from Developer detail, export or import design XML from Developer Content Types chrome, save allowed workflows, templates, item-level exits, control property values, field choice catalogs, and field-rule expressions, and save or cancel a content type edit from Developer detail chrome
+description: Create, rename, or delete a content type from Developer chrome, edit (design lock), set a label, set or clear the description, mark or clear required on one local field, mark or clear searchable on one field, enable or disable, toggle type-level search indexing, set icon strategy, add or delete local fields from Developer Content Type detail, create, update, rename, or delete child field sets and target one when adding local fields, include system or shared fields from Developer detail, detach one shared field from Developer detail, export or import design XML from Developer Content Types chrome, save allowed workflows, templates, item-level exits, control property values, field choice catalogs, and field-rule expressions, and save or cancel a content type edit from Developer detail chrome
 version: "8.2"
 order: 42
 tags: [admin, developer, content-types]
@@ -18,7 +18,7 @@ and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's
 |-----|----------|
 | **Fields** | Default tab: local fields table and add form, **Include system or shared field**, and inline **Field required** / **Field searchable** quick-save controls. The fields table scrolls horizontally when needed and its scroll region can be focused with the keyboard (arrow keys scroll it). |
 | **Field config** | **Field properties** (storage size, default value, mime type mode/value, mnemonic, error label, summary/preview/clear-binary flags, and full-text search flags: multi-field query, enable search transformation, tokenize search content, user customizable), **Control properties**, **Field choices** (including lookup URL parameters), and **Field rules**. |
-| **Child sets** | Child field sets associated with the content type. |
+| **Child sets** | Child field sets associated with the content type: create, edit display metadata (label, error label, repeatability / row count, parent-mapper order), rename, and delete sets. |
 | **Templates & Workflows** | **Allowed templates** and **Allowed workflows** associations. |
 | **Properties** | **Enabled**, **Hidden from menu**, and **Search indexing** toggles, **Icon strategy**, **Name** / **Label** / **Description** (plus inline **Set label** / **Set description**), and any design gaps. |
 | **Exits & Security** | **Item-level exits** and **Object ACL** permissions. |
@@ -427,11 +427,16 @@ integrators as `POST .../fields/include`.
 After **Edit**:
 
 1. Enter a unique field **name** (letter, then letters, digits, or underscore),
-   optional **label**, **data type** (default `text`), and **control** (default
-   `sys_EditBox`), then click **Add local field**. The product POSTs
+   optional **label**, **data type** (default `text`), **control** (default
+   `sys_EditBox`), and optional **Add to child set** target (default
+   **Parent field set (no child set)**; the picker lists the type's child field
+   sets), then click **Add local field**. The product POSTs
    `POST /services/contenttypes/{idOrName}/fields` while the lock is still
    held and does **not** unlock. The field catalog shows the new row. A
-   following `GET /services/contenttypes/{idOrName}` includes it.
+   following `GET /services/contenttypes/{idOrName}` includes it; when a child
+   set is targeted the row carries `fieldSet` and the field joins that child
+   table. A brand-new child set provisions its own child table on the first
+   field.
 2. Duplicate names return **409**. The lock is still held. Fix the name and
    retry (re-acquire with **Edit**), or **Cancel**.
 3. Click **Delete** on a **local** field and confirm in the in-app dialog
@@ -604,12 +609,65 @@ reorder parent fields only. Child field-set rows have per-set move controls
    cleared by that error.
 5. Without a lock, Move up / Move down / Reset order stay **disabled**.
 
+### Child field sets (create / edit / rename / delete after Edit)
+
+The **Child sets** tab lists each complex child field set with its container
+**Display label**, **Error label**, **Repeatability** (`zeroOrMore` /
+`oneOrMore` / `count`), **Row count** (when repeatability is `count`), parent
+mapper order. Creating or changing a set is a
+lock-held design write like field add/delete; **Save** on the lock toolbar is
+not required for these calls, and they do **not** unlock.
+
+After **Edit**:
+
+1. **Create** a set: enter a unique field-set **name** (letter, then letters,
+   digits, or underscore), optional **Display label** / **Error label**, and
+   **Repeatability** (with **Row count** when `count`), then click **Add child
+   field set**. The product POSTs
+   `POST /services/contenttypes/{idOrName}/fieldSets`. The new set appears in
+   the tab and in the **Add to child set** picker on the Fields tab. A
+   duplicate name (against the parent set, existing child sets, or field
+   names, case-insensitive) is **409**; an invalid name/repeatability/count is
+   **400**. A failed create leaves the type unchanged.
+2. **Add local fields** into the set from the **Fields** tab by choosing it in
+   **Add to child set** (see **Local fields** above). The first field in a
+   set provisions its child backend table (`<PARENT>_<SET>`).
+3. **Edit metadata**: change **Display label**, **Error label**,
+   **Repeatability** / **Row count**, then click **Save metadata**. The
+   product PUTs `PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}`
+   (omitted properties keep their stored value). Labels are stored with a
+   trailing colon; a blank display label is **400**; a blank error label
+   clears the error label. Invalid repeatability or a non-positive count is
+   **400**.
+4. **Reorder sets**: **Move set up** / **Move set down** writes the parent
+   display-mapper `sequence` (zero-based among the child-set container
+   mappings) through the same metadata PUT. The new order persists on `GET`
+   (`fieldSets[].sequence`) and in `childFieldSets` order.
+5. **Rename**: enter a new name and click **Rename set**. The product PUTs
+   `PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}/name`. The
+   parent container mapping and nested mapper follow the new name, default
+   labels derived from the old name (for example `kid:`) are updated to the new
+   name, member fields stay in the set, and backend tables are unchanged. A
+   duplicate name is **409**; an unknown set is **404**.
+6. **Delete**: click **Delete** and confirm in the in-app dialog. The product
+   DELETEs `DELETE /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}`
+   (`204`). The set, its member local fields and display mappings, and its
+   parent container mapping are removed from the design; backend tables are not
+   dropped. A following `GET` omits the set from `fieldSets` and
+   `childFieldSets`.
+7. Without a lock, all child-set inputs and buttons stay **disabled**. The
+   product does **not** steal another user's lock (lock failure is **409**);
+   a **409** from another user's lock drops the panel back to read-only. The
+   detail `GET` returns each set's metadata under `fieldSets` (and the names
+   under `childFieldSets` for compatibility).
+
 ### Child field-set order (after Edit)
 
 Fields that belong to a named complex child set render under that set in the
 Fields table in display order (`sequence` on GET within the set). **Move up** /
 **Move down** on a child row reorder that field inside its own set only; other
-sets and parent fields are untouched.
+sets and parent fields are untouched. The **Child sets** tab reorders the
+container mappings themselves (see **Child field sets** above).
 
 1. Click **Edit**.
 2. Move a child field within its set. **Reset order** restores the last loaded
@@ -895,6 +953,10 @@ The chrome calls:
 | Detach one shared field | `DELETE /services/contenttypes/{idOrName}/fields/include/{fieldName}` (CD-04; held lock; **204**; group stays included; local/system **400**; unknown field **404**; lock lost **409**) |
 | Add local field | `POST /services/contenttypes/{idOrName}/fields` (CD-03; held lock; origin always `local`; duplicate name **409**) |
 | Delete local field | `DELETE /services/contenttypes/{idOrName}/fields/{fieldName}` (CD-03; held lock; **204**; system/shared **400**) |
+| Create child field set | `POST /services/contenttypes/{idOrName}/fieldSets` (CD-03; held lock; optional `label`, `errorLabel`, `repeatability`, `count`, `sequence`; duplicate name **409**) |
+| Update child field-set metadata | `PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}` (CD-03; held lock; `label`, `errorLabel`, `repeatability`, `count`, parent-mapper `sequence`) |
+| Rename child field set | `PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}/name` (CD-03; held lock; body `name`; duplicate **409**) |
+| Delete child field set | `DELETE /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}` (CD-03; held lock; **204**; removes set, member fields, container mapping; backend tables not dropped) |
 | Unlock | `POST /services/contenttypes/{idOrName}/unlock` |
 | Export design XML | `GET /services/contenttypes/{idOrName}/export` (Admin; no lock; `application/xml` attachment) |
 | Import design XML | `POST /services/contenttypes/import` (Admin; create-only ItemDefData XML; file picker or drag-drop; cataloged names pre-checked client-side; 400 invalid; 403 non-Admin; 409 duplicate) |
