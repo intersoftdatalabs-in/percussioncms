@@ -226,8 +226,14 @@ describe("DefinitionEditor", () => {
         fieldsList: { fields: [fields[1], fields[0]] },
       }),
     );
+    // Last row cannot move down.
+    expect(
+      (screen.getByTestId("wb-field-move-down-1") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    onChange.mockClear();
     fireEvent.click(screen.getByTestId("wb-field-move-down-0"));
-    expect(onChange).toHaveBeenCalledWith(
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({
         fieldsList: { fields: [fields[1], fields[0]] },
       }),

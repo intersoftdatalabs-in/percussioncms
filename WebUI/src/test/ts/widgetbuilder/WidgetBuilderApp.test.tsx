@@ -92,6 +92,10 @@ describe("WidgetBuilderApp deployed status (#8542)", () => {
     await waitFor(() => {
       expect(screen.getAllByTestId("wb-not-deployed-badge")).toHaveLength(2);
     });
+    // After deploy, the probe flips to deployed for the refreshed list.
+    vi.mocked(isDefinitionDeployed).mockImplementation(async (id) =>
+      String(id) === "1" ? true : false,
+    );
     const fetchCallsBefore = vi.mocked(fetchSummaries).mock.calls.length;
     fireEvent.click(screen.getAllByText("Deploy")[0]);
     await waitFor(() => {
@@ -101,6 +105,9 @@ describe("WidgetBuilderApp deployed status (#8542)", () => {
       expect(vi.mocked(fetchSummaries).mock.calls.length).toBeGreaterThan(
         fetchCallsBefore,
       );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("wb-deployed-badge")).toBeDefined();
     });
   });
 });
