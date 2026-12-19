@@ -60,8 +60,12 @@ export function normalizeWorkflowStep(
     row.sortOrder >= 0
       ? row.sortOrder
       : undefined;
+  const name = String(row.name ?? row.stepName ?? "").trim();
   return {
-    name: String(row.name ?? row.stepName ?? "").trim(),
+    name,
+    // Loaded steps keep their server name as identity so an editor rename
+    // syncs as an in-place update (Developer peer), never create+delete.
+    ...(name ? { originalName: name } : {}),
     roleNames,
     position: typeof row.position === "number" ? row.position : index,
     description: typeof row.description === "string" ? row.description : "",
@@ -70,12 +74,50 @@ export function normalizeWorkflowStep(
   };
 }
 
+function normalizedRoleKey(roleNames: string[] | undefined): string {
+  return (roleNames ?? [])
+    .map((r) => r.trim().toLowerCase())
+    .filter((r) => r.length > 0)
+    .sort()
+    .join("\n");
+}
+
+/**
+ * True when any Admin-editable step field differs between the loaded step
+ * and its edited counterpart. Only these payload fields count — list
+ * position is not sent on update — so a metadata-only workflow save plans
+ * no step writes at all. That matters: the per-step update endpoint
+ * replaces a step's role-transition configuration, so rewriting unchanged
+ * steps would destroy Reject/custom transitions (#8544 Erlang BLOCK).
+ */
+export function isWorkflowStepChanged(original: WorkflowStep, updated: WorkflowStep): boolean {
+  if (original.name.trim() !== updated.name.trim()) {
+    return true;
+  }
+  if (normalizedRoleKey(original.roleNames) !== normalizedRoleKey(updated.roleNames)) {
+    return true;
+  }
+  if ((original.description ?? "") !== (updated.description ?? "")) {
+    return true;
+  }
+  const originalCv = (original.contentValidValue ?? "n").trim().toLowerCase();
+  const updatedCv = (updated.contentValidValue ?? "n").trim().toLowerCase();
+  if (originalCv !== updatedCv) {
+    return true;
+  }
+  return original.sortOrder !== updated.sortOrder;
+}
+
 /**
  * Diff the editor's step list against the originally loaded list into
- * per-step writes for the #8401 step endpoints. Steps match by name
- * (case-insensitive); a rename therefore surfaces as delete + create.
- * Creates carry the preceding list step as `afterStep` so insertion order
- * follows the editor order.
+ * per-step writes for the #8401 step endpoints. Steps match by their loaded
+ * identity (`originalName`, falling back to name; case-insensitive), so a
+ * rename stays an in-place update under the original name — the Developer
+ * peer behavior — instead of create+delete, whose delete rejects connected
+ * steps with 409 after the duplicate create has already persisted.
+ * Matched steps are only planned as updates when an editable field actually
+ * changed. Creates carry the preceding list step as `afterStep` so
+ * insertion order follows the editor order.
  */
 export function planWorkflowStepSync(
   original: WorkflowStep[],
@@ -85,30 +127,25 @@ export function planWorkflowStepSync(
   updates: { originalName: string; step: WorkflowStep }[];
   deletes: string[];
 } {
-  const originalByLowerName = new Map<string, WorkflowStep>();
-  for (const step of original) {
-    const key = step.name.trim().toLowerCase();
-    if (key && !originalByLowerName.has(key)) {
-      originalByLowerName.set(key, step);
-    }
-  }
+  const unmatched = [...original];
   const creates: { step: WorkflowStep; afterStep?: string }[] = [];
   const updates: { originalName: string; step: WorkflowStep }[] = [];
-  const matched = new Set<string>();
   updated.forEach((step, i) => {
-    const key = step.name.trim().toLowerCase();
-    const existing = key ? originalByLowerName.get(key) : undefined;
-    if (existing) {
-      updates.push({ originalName: existing.name, step });
-      matched.add(key);
+    const identity = (step.originalName ?? step.name).trim().toLowerCase();
+    const matchIndex = identity
+      ? unmatched.findIndex((s) => s.name.trim().toLowerCase() === identity)
+      : -1;
+    if (matchIndex >= 0) {
+      const [existing] = unmatched.splice(matchIndex, 1);
+      if (isWorkflowStepChanged(existing, step)) {
+        updates.push({ originalName: existing.name, step });
+      }
     } else {
       const afterStep = i > 0 ? updated[i - 1].name : undefined;
       creates.push(afterStep ? { step, afterStep } : { step });
     }
   });
-  const deletes = original
-    .filter((s) => !matched.has(s.name.trim().toLowerCase()))
-    .map((s) => s.name);
+  const deletes = unmatched.map((s) => s.name);
   return { creates, updates, deletes };
 }
 

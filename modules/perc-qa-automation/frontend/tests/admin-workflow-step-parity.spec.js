@@ -35,7 +35,7 @@
  */
 
 const { test, expect } = require("@playwright/test");
-const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { loginAsAdmin, adminBasicAuthHeaders, BASE_URL } = require("./helpers/auth");
 
 function uniqueWorkflowName(prefix) {
   return `${prefix} ${Date.now()}`.slice(0, 50);
@@ -104,6 +104,42 @@ test.describe("Admin Workflow step publishing eligibility / description / sort o
         );
         await expect(page.getByTestId("step-content-valid-select")).toHaveValue("y");
         await expect(page.getByTestId("step-sort-order-input")).toHaveValue("42");
+
+        // Erlang BLOCK regression (#8544): renaming a step must persist as
+        // an in-place update. The old create+delete plan persisted a
+        // duplicate step, then the delete of the connected original 409'd.
+        const renamedStepName = "RenamedStep8544";
+        await page.getByTestId("step-name-input").fill(renamedStepName);
+        await page.getByTestId("save-step-button").click();
+        await page.getByTestId("save-workflow-button").click();
+        await expect(page.getByTestId("perc-workflow-section")).toBeVisible({
+          timeout: 30_000,
+        });
+        await page.getByTestId(`edit-wf-${workflowName}`).click();
+        await expect(page.getByTestId("perc-workflow-editor")).toBeVisible();
+        const renamedRow = page.locator("tr").filter({ hasText: renamedStepName });
+        await expect(renamedRow).toContainText("Parity review step");
+        await expect(renamedRow).toContainText("Public");
+        await expect(
+          page.locator("tr").filter({ hasText: stepName }),
+        ).toHaveCount(0);
+
+        // Erlang BLOCK regression (#8544): the saves above must not have
+        // destroyed the template's transition configuration. The graph
+        // still carries Reject (and Submit) edges after metadata saves,
+        // the field edit, and the rename.
+        const graphRes = await page.request.get(
+          `${BASE_URL}/services/workflows/${encodeURIComponent(workflowName)}/graph`,
+          { headers: adminBasicAuthHeaders() },
+        );
+        expect(graphRes.ok(), `graph GET status ${graphRes.status()}`).toBeTruthy();
+        const graphPayload = await graphRes.json();
+        const graph = graphPayload.WorkflowGraph ?? graphPayload;
+        const labels = (graph.edges ?? []).map((e) =>
+          String(e.label ?? "").toLowerCase(),
+        );
+        expect(labels).toContain("reject");
+        expect(labels).toContain("submit");
       } finally {
         // Best-effort cleanup: delete the scratch workflow via the public
         // REST association root, ignoring cleanup failures.

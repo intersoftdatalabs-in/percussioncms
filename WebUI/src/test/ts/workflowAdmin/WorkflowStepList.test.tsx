@@ -89,11 +89,44 @@ describe("WorkflowStepList #8401 fields (#8544)", () => {
     expect(onChange).toHaveBeenCalledWith([
       {
         name: "Review",
+        originalName: "Review",
         roleNames: ["Editor"],
         position: 0,
         description: "Final review",
         contentValidValue: "x",
         sortOrder: 7,
+      },
+    ]);
+  });
+
+  it("retains the loaded step identity when the edit renames the step (#8544 Erlang BLOCK)", () => {
+    const onChange = renderList([
+      {
+        name: "Review",
+        originalName: "Review",
+        roleNames: ["Editor"],
+        position: 0,
+        description: "Editor review",
+        contentValidValue: "y",
+        sortOrder: 42,
+      },
+    ]);
+
+    fireEvent.click(screen.getByText("Edit", { selector: "button" }));
+    fireEvent.change(screen.getByTestId("step-name-input"), {
+      target: { value: "Legal Review" },
+    });
+    fireEvent.click(screen.getByTestId("save-step-button"));
+
+    expect(onChange).toHaveBeenCalledWith([
+      {
+        name: "Legal Review",
+        originalName: "Review",
+        roleNames: ["Editor"],
+        position: 0,
+        description: "Editor review",
+        contentValidValue: "y",
+        sortOrder: 42,
       },
     ]);
   });

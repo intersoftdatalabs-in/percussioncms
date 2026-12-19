@@ -88,7 +88,14 @@ describe("toWorkflowDefinition", () => {
       isDefault: true,
       stagingRoleId: "Editor;Publisher",
       steps: [
-        { name: "Draft", roleNames: ["Author"], position: 0, description: "", contentValidValue: "n" },
+        {
+          name: "Draft",
+          originalName: "Draft",
+          roleNames: ["Author"],
+          position: 0,
+          description: "",
+          contentValidValue: "n",
+        },
       ],
     });
   });
@@ -121,6 +128,7 @@ describe("toWorkflowDefinition", () => {
       steps: [
         {
           name: "Review",
+          originalName: "Review",
           roleNames: ["Editor"],
           position: 0,
           description: "Editor review",
@@ -129,6 +137,7 @@ describe("toWorkflowDefinition", () => {
         },
         {
           name: "Archive Step",
+          originalName: "Archive Step",
           roleNames: [],
           position: 1,
           description: "Old content",
@@ -146,7 +155,15 @@ describe("toWorkflowDefinition", () => {
       ],
     });
     expect(def.steps).toEqual([
-      { name: "Draft", roleNames: ["Author"], position: 5, description: "Start", contentValidValue: "x", sortOrder: 7 },
+      {
+        name: "Draft",
+        originalName: "Draft",
+        roleNames: ["Author"],
+        position: 5,
+        description: "Start",
+        contentValidValue: "x",
+        sortOrder: 7,
+      },
     ]);
   });
 
@@ -163,6 +180,36 @@ describe("toWorkflowDefinition", () => {
     expect(plan.updates).toEqual([{ originalName: "Draft", step: updated[0] }]);
     expect(plan.creates).toEqual([{ step: updated[1], afterStep: "Draft" }]);
     expect(plan.deletes).toEqual(["Archive Step"]);
+  });
+
+  it("plans no step writes for a metadata-only save (#8544 Erlang BLOCK)", () => {
+    const original: WorkflowStep[] = [
+      { name: "Draft", originalName: "Draft", roleNames: ["Author"], position: 0, description: "old", contentValidValue: "n", sortOrder: 10 },
+      { name: "Review", originalName: "Review", roleNames: ["Editor"], position: 1, description: "", contentValidValue: "y", sortOrder: 20 },
+    ];
+    // Same editable fields (role order differs only); position moves are not
+    // part of the update payload, so nothing may be written — rewriting an
+    // unchanged step would reset its role transitions to Submit-only.
+    const updated: WorkflowStep[] = [
+      { ...original[1], position: 0 },
+      { ...original[0], position: 1 },
+    ];
+    expect(planWorkflowStepSync(original, updated)).toEqual({
+      creates: [],
+      updates: [],
+      deletes: [],
+    });
+  });
+
+  it("plans a rename as an in-place update under the original identity (#8544 Erlang BLOCK)", () => {
+    const original: WorkflowStep[] = [
+      { name: "Review", originalName: "Review", roleNames: ["Editor"], position: 0, description: "", contentValidValue: "n", sortOrder: 10 },
+    ];
+    const updated: WorkflowStep[] = [{ ...original[0], name: "Legal Review" }];
+    const plan = planWorkflowStepSync(original, updated);
+    expect(plan.updates).toEqual([{ originalName: "Review", step: updated[0] }]);
+    expect(plan.creates).toEqual([]);
+    expect(plan.deletes).toEqual([]);
   });
 
   it("builds PSUiWorkflow wire payload for workflowmanagement save (#8544)", () => {
@@ -450,5 +497,97 @@ describe("WorkflowSection", () => {
     expect(wfPut).toBeTruthy();
     expect(wfPut?.Workflow?.previousWorkflowName).toBe("Blog Workflow");
     expect(wfPut?.Workflow?.stagingRoleNames).toBe("Editor");
+  });
+
+  it("writes no steps on a metadata-only save, preserving their transitions (#8544 Erlang BLOCK)", async () => {
+    mockGets([
+      {
+        workflowName: "Blog Workflow",
+        defaultWorkflow: false,
+        stagingRoleNames: "Editor",
+        workflowSteps: [
+          {
+            stepName: "Draft",
+            description: "old",
+            contentValidValue: "n",
+            sortOrder: 10,
+            stepRoles: [{ roleName: "Author" }],
+          },
+        ],
+      },
+    ]);
+    vi.mocked(workflowsApi.updateWorkflowStep).mockClear();
+    vi.mocked(workflowsApi.createWorkflowStep).mockClear();
+    vi.mocked(workflowsApi.deleteWorkflowStep).mockClear();
+
+    render(<WorkflowSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("edit-wf-Blog Workflow")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("edit-wf-Blog Workflow"));
+    await waitFor(() => {
+      expect(screen.getByTestId("step-desc-0").textContent).toBe("old");
+    });
+
+    // Save without touching any step field: only the workflow metadata PUT
+    // may run. Per-step updates replace a step's whole transition list, so
+    // any write here would destroy Reject/custom transitions.
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("perc-workflow-section")).toBeTruthy();
+    });
+    expect(workflowsApi.updateWorkflowStep).not.toHaveBeenCalled();
+    expect(workflowsApi.createWorkflowStep).not.toHaveBeenCalled();
+    expect(workflowsApi.deleteWorkflowStep).not.toHaveBeenCalled();
+  });
+
+  it("renames a connected step in place via update, never create+delete (#8544 Erlang BLOCK)", async () => {
+    mockGets([
+      {
+        workflowName: "Blog Workflow",
+        defaultWorkflow: false,
+        stagingRoleNames: "Editor",
+        workflowSteps: [
+          {
+            stepName: "Draft",
+            description: "old",
+            contentValidValue: "n",
+            sortOrder: 10,
+            stepRoles: [{ roleName: "Author" }],
+          },
+        ],
+      },
+    ]);
+    vi.mocked(workflowsApi.updateWorkflowStep).mockClear();
+    vi.mocked(workflowsApi.createWorkflowStep).mockClear();
+    vi.mocked(workflowsApi.deleteWorkflowStep).mockClear();
+
+    render(<WorkflowSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("edit-wf-Blog Workflow")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("edit-wf-Blog Workflow"));
+    await waitFor(() => {
+      expect(screen.getByTestId("step-desc-0").textContent).toBe("old");
+    });
+
+    fireEvent.click(screen.getByText("Edit", { selector: "button" }));
+    fireEvent.change(screen.getByTestId("step-name-input"), {
+      target: { value: "Draft Renamed" },
+    });
+    fireEvent.click(screen.getByTestId("save-step-button"));
+
+    fireEvent.click(screen.getByTestId("save-workflow-button"));
+    await waitFor(() => {
+      expect(workflowsApi.updateWorkflowStep).toHaveBeenCalledWith("Blog Workflow", "Draft", {
+        name: "Draft Renamed",
+        roleNames: ["Author"],
+        description: "old",
+        contentValidValue: "n",
+        sortOrder: 10,
+      });
+    });
+    expect(workflowsApi.createWorkflowStep).not.toHaveBeenCalled();
+    expect(workflowsApi.deleteWorkflowStep).not.toHaveBeenCalled();
   });
 });

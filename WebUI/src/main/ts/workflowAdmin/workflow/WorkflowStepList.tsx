@@ -24,6 +24,13 @@ import { WF_ADMIN_MSG } from "../messages";
 
 export interface WorkflowStep {
   name: string;
+  /**
+   * Name the step carried when loaded from the server (or when its edit
+   * dialog was opened). Lets the save sync match a renamed step to its
+   * original identity and persist the rename via the step-update endpoint
+   * (Developer peer `editingStep`), instead of create+delete (#8544 fix).
+   */
+  originalName?: string;
   roleNames: string[];
   position: number;
   /** PSState.description mirrored on PSUiWorkflowStep (#8401 / #8544). */
@@ -74,6 +81,7 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
   onChange,
 }) => {
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editingOriginalName, setEditingOriginalName] = useState<string | undefined>(undefined);
   const [stepName, setStepName] = useState("");
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [stepDescription, setStepDescription] = useState("");
@@ -83,6 +91,7 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
 
   const handleOpenAdd = () => {
     setEditingIndex(-1);
+    setEditingOriginalName(undefined);
     setStepName("");
     setSelectedRoles([]);
     setStepDescription("");
@@ -94,6 +103,9 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
   const handleOpenEdit = (index: number) => {
     const s = steps[index];
     setEditingIndex(index);
+    // Retain the step's loaded identity (Developer peer `editingStep`) so a
+    // rename saves as an in-place update, not create+delete (#8544 fix).
+    setEditingOriginalName(s.originalName ?? s.name);
     setStepName(s.name);
     setSelectedRoles([...s.roleNames]);
     setStepDescription(typeof s.description === "string" ? s.description : "");
@@ -126,6 +138,10 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
     } else if (editingIndex !== null && editingIndex >= 0) {
       updated[editingIndex] = {
         ...updated[editingIndex],
+        originalName:
+          editingOriginalName ??
+          updated[editingIndex].originalName ??
+          updated[editingIndex].name,
         name: stepName.trim(),
         roleNames: selectedRoles,
         description: stepDescription,
