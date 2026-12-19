@@ -401,6 +401,80 @@ class PSUiDesignWsDisplayFormatPersistTest {
   }
 
   @Test
+  void loadDisplayFormatFromDb_skipsBlankSourceAndHonorsSortWidthAndNameMatch() throws Exception {
+    String url = "jdbc:h2:mem:seededRefactorFmt" + System.nanoTime();
+    try (Connection conn = DriverManager.getConnection(url);
+        Statement st = conn.createStatement()) {
+      st.execute(
+          "CREATE TABLE PSX_DISPLAYFORMATS ("
+              + "DISPLAYID INTEGER NOT NULL PRIMARY KEY,"
+              + "INTERNALNAME VARCHAR(255) NOT NULL,"
+              + "DISPLAYNAME VARCHAR(255) NOT NULL,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "VERSION INTEGER NOT NULL)");
+      st.execute(
+          "CREATE TABLE PSX_DISPLAYFORMATCOLUMNS ("
+              + "DISPLAYID INTEGER NOT NULL,"
+              + "SOURCE VARCHAR(50) NOT NULL,"
+              + "DISPLAYNAME VARCHAR(255) NOT NULL,"
+              + "TYPE INTEGER,"
+              + "RENDERTYPE VARCHAR(50),"
+              + "SORTORDER CHAR(1),"
+              + "SEQUENCE INTEGER,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "WIDTH INTEGER,"
+              + "PRIMARY KEY (DISPLAYID, SOURCE))");
+      st.execute(
+          "CREATE TABLE PSX_DISPLAYFORMATPROPERTIES ("
+              + "PROPERTYID INTEGER NOT NULL,"
+              + "PROPERTYNAME VARCHAR(50) NOT NULL,"
+              + "PROPERTYVALUE VARCHAR(100) NOT NULL,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "PRIMARY KEY (PROPERTYID, PROPERTYNAME, PROPERTYVALUE))");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATS (DISPLAYID, INTERNALNAME, DISPLAYNAME, DESCRIPTION, VERSION) "
+              + "VALUES (77, 'RefactorFmt', 'Refactor Fmt', NULL, 0)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATCOLUMNS (DISPLAYID, SOURCE, DISPLAYNAME, TYPE, RENDERTYPE, SORTORDER, SEQUENCE, DESCRIPTION, WIDTH) "
+              + "VALUES (77, 'sys_title', 'Content Title', 1, 'Text', 'D', 0, 'title desc', 42)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATCOLUMNS (DISPLAYID, SOURCE, DISPLAYNAME, TYPE, RENDERTYPE, SORTORDER, SEQUENCE, DESCRIPTION, WIDTH) "
+              + "VALUES (77, '', 'Blank source', 0, 'Text', 'A', 1, NULL, NULL)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATCOLUMNS (DISPLAYID, SOURCE, DISPLAYNAME, TYPE, RENDERTYPE, SORTORDER, SEQUENCE, DESCRIPTION, WIDTH) "
+              + "VALUES (77, 'sys_body', '', 0, NULL, NULL, 2, NULL, NULL)");
+
+      PSDisplayFormat loaded = PSUiDesignWs.loadDisplayFormatFromDb(conn, 77, "RefactorFmt");
+
+      assertTrue(loaded != null);
+      assertEquals("RefactorFmt", loaded.getName());
+      assertEquals(2, loaded.getColumnContainer().size());
+      PSDisplayColumn first = (PSDisplayColumn) loaded.getColumnContainer().get(0);
+      assertEquals("sys_title", first.getSource());
+      assertTrue(first.isCategorized());
+      assertTrue(first.isDescendingSort());
+      assertFalse(first.isAscendingSort());
+      assertEquals(42, first.getWidth());
+      PSDisplayColumn second = (PSDisplayColumn) loaded.getColumnContainer().get(1);
+      assertEquals("sys_body", second.getSource());
+      assertEquals("sys_body", second.getDisplayName());
+      assertFalse(second.isCategorized());
+      assertTrue(second.isAscendingSort());
+      // Case-insensitive internal-name match when found by id (#8585 preserves this check);
+      // the name-only SQL equality itself is case-sensitive in H2.
+      PSDisplayFormat byName = PSUiDesignWs.loadDisplayFormatFromDb(conn, 77, "refactorfmt");
+      assertTrue(byName != null);
+      assertEquals("RefactorFmt", byName.getName());
+      // Id row found by OR, but requested name does not match the row name.
+      assertNull(PSUiDesignWs.loadDisplayFormatFromDb(conn, 77, "OtherName"));
+      // No positive id and blank name: nothing to look up.
+      assertNull(PSUiDesignWs.loadDisplayFormatFromDb(conn, -1, " "));
+      assertThrows(
+          IllegalArgumentException.class, () -> PSUiDesignWs.loadDisplayFormatFromDb(null, 77, "x"));
+    }
+  }
+
+  @Test
   void tryLoadDisplayFormatsFromDb_requiresPersistedUuid() {
     assertNull(PSUiDesignWs.tryLoadDisplayFormatsFromDb(null));
     assertNull(PSUiDesignWs.tryLoadDisplayFormatsFromDb(List.of()));
