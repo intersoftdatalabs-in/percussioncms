@@ -4694,7 +4694,7 @@ class PipelinesAdaptorTest {
       assertTrue(multiply.getAdapters().contains("HTTP"));
 
       com.percussion.rest.pipelines.PipelineFunctionDescriptor udf =
-          byName.get("UDF:dateadjust");
+          byName.get("UDF:udf:dateadjust");
       assertNotNull(udf, "extension UDF catalog includes dateAdjust: " + byName.keySet());
       assertEquals("Java/global/percussion/udf/dateAdjust", udf.getExtensionName());
       assertEquals("Adjust a date", udf.getDescription());

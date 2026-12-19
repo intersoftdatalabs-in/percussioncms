@@ -41,7 +41,7 @@ const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { catalogOpenByExactName } = require("./helpers/developer-catalog-selectors");
 
 const BUNDLED_HTTP = "http://127.0.0.1/pipeline-http-fixture";
-const PACKAGED_UDF = "add";
+const PACKAGED_UDF = "udf:add";
 
 function developerPipelinesUrl() {
   const q = new URLSearchParams({

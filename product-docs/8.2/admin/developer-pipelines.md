@@ -723,9 +723,11 @@ Each mapping row may carry a **Transform** with **Transform arguments**:
   `total` field computed with `multiply` over `field:qty` and `field:price`)
   are authored directly on a mapping row.
 - Custom UDFs: deployed `IPSUdfProcessor` extensions appear in the transform
-  picker under **UDFs** by extension name (for example the packaged `add`
-  UDF). The backend value is passed as the first UDF parameter and the
-  transform arguments follow. Unknown names and wrong arity fail closed with
+  picker under **UDFs** as `udf:<extensionName>` (for example the packaged
+  `udf:add` UDF; the prefix keeps names like `add`, `concat`, and `multiply`
+  distinct from built-in transforms). The backend value is passed as the first
+  UDF parameter and the transform arguments follow; omitted optional
+  parameters are passed as `null` slots. Unknown names and wrong arity fail closed with
   **400** at save and fail at execute on direct IR edits. In-code
   integrations may register custom UDFs through the pipeline UDF registry.
 - **Value-system operands** in transform arguments: use the search **Add

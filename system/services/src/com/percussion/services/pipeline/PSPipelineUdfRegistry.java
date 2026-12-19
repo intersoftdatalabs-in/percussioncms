@@ -132,9 +132,23 @@ public final class PSPipelineUdfRegistry {
     }
   }
 
-  /** Normalized logical UDF name (trimmed, lower case). */
+  /** Transform-name prefix that unambiguously selects a custom UDF over built-in names. */
+  public static final String PREFIX = "udf:";
+
+  /**
+   * Normalized logical UDF name (trimmed, lower case, optional {@code udf:} prefix removed). The
+   * prefix lets custom UDFs whose names collide with built-in transforms (for example the classic
+   * {@code add} UDF) stay addressable as {@code udf:add}.
+   */
   public static String normalizeName(String name) {
-    return name != null ? name.trim().toLowerCase(Locale.ROOT) : "";
+    if (name == null) {
+      return "";
+    }
+    String normalized = name.trim().toLowerCase(Locale.ROOT);
+    if (normalized.startsWith(PREFIX)) {
+      normalized = normalized.substring(PREFIX.length()).trim();
+    }
+    return normalized;
   }
 
   /** True when a built-in transform already owns this name (UDFs may not shadow built-ins). */
@@ -297,7 +311,7 @@ public final class PSPipelineUdfRegistry {
           continue;
         }
         String key = normalizeName(ref.getExtensionName());
-        if (key.isEmpty() || !key.matches("^[a-z_][a-z0-9_]*$") || reservedName(key)) {
+        if (key.isEmpty() || !key.matches("^[a-z_][a-z0-9_]*$")) {
           continue;
         }
         present.add(key);

@@ -203,6 +203,40 @@ class PSPipelineUdfRegistryTest {
   }
 
   @Test
+  @DisplayName("udf: prefix addresses extension UDFs that collide with built-in transform names")
+  void udfPrefix_addressesCollidingExtensionUdf() throws Exception {
+    IPSExtensionManager manager = mock(IPSExtensionManager.class);
+    PSExtensionRef ref = mock(PSExtensionRef.class);
+    when(ref.getExtensionName()).thenReturn("add");
+    when(ref.getFQN()).thenReturn("Java/global/percussion/udf/add");
+    IPSExtensionDef def = mock(IPSExtensionDef.class);
+    when(def.getInitParameter("com.percussion.user.description")).thenReturn("Adds operands");
+    when(def.getRuntimeParameterNames()).thenReturn(List.of("left", "right").iterator());
+    IPSUdfProcessor processor = mock(IPSUdfProcessor.class);
+    when(manager.getExtensionNames(eq(null), eq(null), eq(IPSUdfProcessor.class.getName()), eq(null)))
+        .thenReturn(List.<PSExtensionRef>of(ref).iterator());
+    when(manager.getExtensionDef(ref)).thenReturn(def);
+    when(manager.prepareExtension(eq(ref), eq(null))).thenReturn(processor);
+    when(processor.processUdf(any(Object[].class), any(IPSRequestContext.class))).thenReturn(5.0);
+
+    PSPipelineUdfRegistry.discover(manager);
+
+    assertNotNull(PSPipelineUdfRegistry.find("udf:add"));
+    assertTrue(PSPipelineUdfRegistry.find("udf:add").extensionBacked());
+    PSPipelineMappingEvaluator.validateTransform("udf:add", List.of("param:rate"));
+    assertTrue(PSPipelineMappingEvaluator.isSupportedTransform("udf:add"));
+    // Built-in arithmetic transform "add" still resolves to the built-in multi-arg form.
+    assertEquals(
+        0,
+        new java.math.BigDecimal("6")
+            .compareTo(
+                (java.math.BigDecimal)
+                    PSPipelineMappingEvaluator.applyTransform("add", List.of("2", "4"), null)));
+    // The prefixed name invokes the extension with value + resolved arg.
+    assertEquals(5.0, PSPipelineMappingEvaluator.applyTransform("udf:add", List.of("2"), 3, null, null));
+  }
+
+  @Test
   @DisplayName("discover keeps in-code registrations and ignores null manager")
   void discover_preservesInCodeRegistrations() throws Exception {
     PSPipelineUdfRegistry.register(

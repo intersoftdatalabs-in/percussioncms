@@ -2331,7 +2331,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     for (PSPipelineUdfRegistry.UdfDescriptor udf : PSPipelineUdfRegistry.list()) {
       PipelineFunctionDescriptor dto = new PipelineFunctionDescriptor();
-      dto.setName(udf.name());
+      dto.setName(PSPipelineUdfRegistry.PREFIX + udf.name());
       dto.setKind(PipelineFunctionDescriptor.KIND_UDF);
       dto.setCategory(udf.extensionBacked() ? "UDF (extension)" : "UDF");
       dto.setDescription(udf.description());
