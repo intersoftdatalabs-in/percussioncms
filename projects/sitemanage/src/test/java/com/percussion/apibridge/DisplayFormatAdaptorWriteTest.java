@@ -917,6 +917,38 @@ class DisplayFormatAdaptorWriteTest {
   }
 
   @Test
+  void update_emptyLoad_is409() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of());
+
+    DisplayFormat body = new DisplayFormat();
+    body.setLabel("Updated");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.updateDisplayFormat("MyFmt", body));
+    assertEquals(409, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("design lock required"), ex.getMessage());
+    verify(designWs, never()).saveDisplayFormats(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
+  void update_notFoundError_returnsNull() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    PSErrorResultsException notFound = new PSErrorResultsException();
+    notFound.addError(guid, new PSErrorException("Object not found"));
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenThrow(notFound);
+
+    DisplayFormat body = new DisplayFormat();
+    body.setLabel("Updated");
+    assertNull(adaptor.updateDisplayFormat("MyFmt", body));
+    verify(designWs, never()).saveDisplayFormats(anyList(), anyBoolean(), any(), any());
+  }
+
+  @Test
   void update_rejectsByAuthorReplayLoad() throws Exception {
     PSDisplayFormat catalog = nativeDisplayFormat(1031, "MyFmt");
     PSDisplayFormat replayed = nativeDisplayFormat(5, "By_Author");

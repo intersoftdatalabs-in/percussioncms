@@ -240,21 +240,17 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     if (id == null) {
       return null;
     }
+    return persistDisplayFormatUpdate(existing, id, idOrName, body);
+  }
+
+  /** Lock-load, apply writable fields, save, and reload the updated display format. */
+  private DisplayFormat persistDisplayFormatUpdate(
+      DisplayFormat existing, IPSGuid id, String idOrName, DisplayFormat body) {
     String session = currentSession();
     String user = currentUser();
     try {
-      List<PSDisplayFormat> loaded =
-          designWs.loadDisplayFormats(List.of(id), true, false, session, user);
-      if (loaded == null || loaded.isEmpty() || loaded.get(0) == null) {
-        throw new WebApplicationException(
-            "Could not update display format; design lock required or held by another user", 409);
-      }
-      PSDisplayFormat nativeDf = loaded.get(0);
-      if (!namesMatchIgnoreCase(existing.getName(), nativeDf.getName())
-          && nativeDf.getDisplayId() != existing.getDisplayId()) {
-        throw new WebApplicationException(
-            "Could not update display format; loaded identity did not match " + idOrName, 409);
-      }
+      PSDisplayFormat nativeDf =
+          loadDisplayFormatForUpdate(existing, id, idOrName, session, user);
       applyWritableFields(nativeDf, body);
       designWs.saveDisplayFormats(List.of(nativeDf), true, session, user);
       return reload(nativeDf, nativeDf.getName());
@@ -275,6 +271,25 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     } catch (PSCmsException | PSUnknownNodeTypeException e) {
       throw new IllegalStateException("Failed to map display format", e);
     }
+  }
+
+  /** Load a locked native format for update and reject an empty replay/mismatched identity. */
+  private PSDisplayFormat loadDisplayFormatForUpdate(
+      DisplayFormat existing, IPSGuid id, String idOrName, String session, String user)
+      throws PSErrorResultsException {
+    List<PSDisplayFormat> loaded =
+        designWs.loadDisplayFormats(List.of(id), true, false, session, user);
+    if (loaded == null || loaded.isEmpty() || loaded.get(0) == null) {
+      throw new WebApplicationException(
+          "Could not update display format; design lock required or held by another user", 409);
+    }
+    PSDisplayFormat nativeDf = loaded.get(0);
+    if (!namesMatchIgnoreCase(existing.getName(), nativeDf.getName())
+        && nativeDf.getDisplayId() != existing.getDisplayId()) {
+      throw new WebApplicationException(
+          "Could not update display format; loaded identity did not match " + idOrName, 409);
+    }
+    return nativeDf;
   }
 
   @Override

@@ -378,14 +378,29 @@ public class ViewAdaptor implements IViewAdaptor {
     if (existing == null) {
       return null;
     }
+    String current = requireRenamableView(existing);
+    if (name.equals(current)) {
+      return toDef(existing, true);
+    }
+    validateViewRenameTarget(name, current);
+    IPSGuid id = safeGuid(existing);
+    if (id == null) {
+      return null;
+    }
+    return persistViewRename(id, name);
+  }
+
+  /** Reject packaged/protected rename sources (403) and return the current trimmed name. */
+  private static String requireRenamableView(PSSearch existing) {
     if (isPackagedCxViewName(existing.getName()) || isPackagedCxViewUrl(existing.getUrl())) {
       throw new WebApplicationException(
           "Packaged/system views cannot be renamed", Response.Status.FORBIDDEN);
     }
-    String current = StringUtils.defaultString(existing.getName()).trim();
-    if (name.equals(current)) {
-      return toDef(existing, true);
-    }
+    return StringUtils.defaultString(existing.getName()).trim();
+  }
+
+  /** Reject packaged target names (403); assert uniqueness when casing changes. */
+  private void validateViewRenameTarget(String name, String current) {
     if (isPackagedCxViewName(name)) {
       throw new WebApplicationException(
           "Packaged/system views cannot be renamed", Response.Status.FORBIDDEN);
@@ -393,10 +408,10 @@ public class ViewAdaptor implements IViewAdaptor {
     if (!name.equalsIgnoreCase(current)) {
       assertNameUnique(name);
     }
-    IPSGuid id = safeGuid(existing);
-    if (id == null) {
-      return null;
-    }
+  }
+
+  /** Lock-load the view, rename it, save, and reload (fallback to the in-hand row). */
+  private ViewDef persistViewRename(IPSGuid id, String name) {
     String session = currentSession();
     String user = currentUser();
     try {
@@ -407,12 +422,7 @@ public class ViewAdaptor implements IViewAdaptor {
       PSSearch domain = loaded.get(0);
       domain.setName(name);
       designWs.saveViews(List.of(domain), true, session, user);
-      try {
-        return toDef(reloadAfterWrite(domain, name, session, user, false), true);
-      } catch (IllegalStateException e) {
-        log.warn("View {} renamed; catalog reload missed the row: {}", name, e.toString());
-        return toDef(domain, true);
-      }
+      return reloadRenamedView(domain, name, session, user);
     } catch (WebApplicationException | IllegalArgumentException e) {
       throw e;
     } catch (PSErrorResultsException e) {
@@ -423,6 +433,16 @@ public class ViewAdaptor implements IViewAdaptor {
           "Could not rename view; design lock required or held by another user", 409);
     } catch (PSErrorsException e) {
       throw mapSaveOrDeleteFailure("rename", e);
+    }
+  }
+
+  /** Reload after rename; fall back to the in-hand row when the catalog reload misses. */
+  private ViewDef reloadRenamedView(PSSearch domain, String name, String session, String user) {
+    try {
+      return toDef(reloadAfterWrite(domain, name, session, user, false), true);
+    } catch (IllegalStateException e) {
+      log.warn("View {} renamed; catalog reload missed the row: {}", name, e.toString());
+      return toDef(domain, true);
     }
   }
 
