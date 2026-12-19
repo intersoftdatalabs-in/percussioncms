@@ -4500,9 +4500,12 @@ export function ContentTypeDetailPanel({
                           disabled={!canEdit}
                           readOnly={!canEdit}
                           aria-disabled={canEdit ? undefined : true}
-                          onChange={(e) =>
-                            setFieldSetDraft(name, draft, { label: e.target.value })
-                          }
+                          onChange={(e) => {
+                            if (!canEdit) {
+                              return;
+                            }
+                            setFieldSetDraft(name, draft, { label: e.target.value });
+                          }}
                         />
                       </div>
                       <div>
@@ -4522,9 +4525,12 @@ export function ContentTypeDetailPanel({
                           disabled={!canEdit}
                           readOnly={!canEdit}
                           aria-disabled={canEdit ? undefined : true}
-                          onChange={(e) =>
-                            setFieldSetDraft(name, draft, { errorLabel: e.target.value })
-                          }
+                          onChange={(e) => {
+                            if (!canEdit) {
+                              return;
+                            }
+                            setFieldSetDraft(name, draft, { errorLabel: e.target.value });
+                          }}
                         />
                       </div>
                       <div>
@@ -4541,11 +4547,14 @@ export function ContentTypeDetailPanel({
                           style={inputStyle}
                           value={draft.repeatability}
                           disabled={!canEdit}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            if (!canEdit) {
+                              return;
+                            }
                             setFieldSetDraft(name, draft, {
                               repeatability: e.target.value,
-                            })
-                          }
+                            });
+                          }}
                         >
                           {FIELDSET_REPEATABILITY_OPTIONS.map((option) => (
                             <option key={option} value={option}>
@@ -4572,9 +4581,12 @@ export function ContentTypeDetailPanel({
                             disabled={!canEdit}
                             readOnly={!canEdit}
                             aria-disabled={canEdit ? undefined : true}
-                            onChange={(e) =>
-                              setFieldSetDraft(name, draft, { count: e.target.value })
-                            }
+                            onChange={(e) => {
+                              if (!canEdit) {
+                                return;
+                              }
+                              setFieldSetDraft(name, draft, { count: e.target.value });
+                            }}
                           />
                         </div>
                       ) : null}

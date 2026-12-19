@@ -405,14 +405,16 @@ public interface IContentTypesAdaptor {
   /**
    * Create a complex child field set on a content type with optional display metadata (CD-03).
    * Requires a design-session lock already held by the current user. Does not acquire or release
-   * the lock. The new set starts empty (no backend table is provisioned until the first local
-   * field is added). Duplicate name (case-insensitive against the parent set, existing child
-   * sets, and fields) is {@code 409}. Invalid name, repeatability, count, or sequence is {@code
-   * 400}.
+   * the lock. Because the CMS rejects a mapped child set with zero field mappings, creation seeds
+   * one persistable local text field (display mapping + child backend table): explicit {@code
+   * initialFieldName} when supplied, otherwise a collision-safe {@code rx_<setName>}. Duplicate
+   * set name or explicit seed field name (case-insensitive against the parent set, existing child
+   * sets, and fields) is {@code 409}. Invalid name, initial field name, repeatability, count, or
+   * sequence is {@code 400}.
    *
    * @param body {@code name} required; optional {@code label}, {@code errorLabel}, {@code
-   *     repeatability} ({@code zeroOrMore} | {@code oneOrMore} | {@code count}), {@code count},
-   *     and parent-mapper {@code sequence}
+   *     initialFieldName}, {@code repeatability} ({@code zeroOrMore} | {@code oneOrMore} | {@code
+   *     count}), {@code count}, and parent-mapper {@code sequence}
    * @return updated detail, or {@code null} when the content type is not found
    * @throws ContentTypeDesignLockException when no lock is held or another user owns the lock
    * @throws IllegalArgumentException when input is invalid

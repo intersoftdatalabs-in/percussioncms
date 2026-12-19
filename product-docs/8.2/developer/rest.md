@@ -1090,8 +1090,10 @@ delete) → (optional add local fields with `fieldSet`) → `POST .../unlock`.
 - **Delete** `DELETE /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}`:
   removes the set, member fields/display mappings, and container mapping;
   backend tables are not dropped. **204**.
-- **Add fields into a set** with `fieldSet` on `POST .../fields` (above). The
-  first field in a new set provisions the child table `<PARENT>_<SET>`.
+- **Add fields into a set** with `fieldSet` on `POST .../fields` (above). A set
+  created through `POST .../fieldSets` already provisioned its child table
+  `<PARENT>_<SET>` via the seeded initial field; only an implicit set created
+  by `POST .../fields` provisions the table on that first field.
 
 To change a **local** field display label after the field exists, send
 `fields[].label` on `PUT /services/contenttypes/{idOrName}` while the lock is

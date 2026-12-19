@@ -2536,6 +2536,7 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
     if (body.getLabel() != null) {
       normalizeChildFieldSetLabel(body.getLabel());
     }
+    validateInitialFieldNameForCreate(def, body);
     validateRepeatabilityInput(body, null);
     if (body.getSequence() != null) {
       if (body.getSequence() < 0) {
@@ -2545,6 +2546,22 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
       if (body.getSequence() >= afterAddCount) {
         throw new IllegalArgumentException("Field set sequence out of range: " + body.getSequence());
       }
+    }
+  }
+
+  private static void validateInitialFieldNameForCreate(
+      PSItemDefinition def, ContentTypeFieldSet body) {
+    if (body == null || StringUtils.isBlank(body.getInitialFieldName())) {
+      return;
+    }
+    String explicit = validateFieldName(body.getInitialFieldName());
+    String setName = validateFieldName(body.getName());
+    if (explicit.equalsIgnoreCase(setName)) {
+      throw new IllegalArgumentException(
+          "initialFieldName must differ from field set name: " + explicit);
+    }
+    if (fieldSetNameConflict(def, explicit, null)) {
+      throw new WebApplicationException("Field or field set already exists: " + explicit, 409);
     }
   }
 

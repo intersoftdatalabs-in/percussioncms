@@ -2052,15 +2052,18 @@ public class ContentTypesResource {
   @Operation(
       summary = "Create a child field set on a content type",
       description =
-          "CD-03. Admin. Creates an empty complex-child PSFieldSet with a parent display-mapper"
-              + " container via IPSContentDesignWs.saveContentTypes. Requires a held"
+          "CD-03. Admin. Creates a complex-child PSFieldSet with a parent display-mapper"
+              + " container via IPSContentDesignWs.saveContentTypes and seeds one persistable"
+              + " local text field (the CMS cannot render a mapped child set with zero field"
+              + " mappings) with its display mapping and child backend table. Requires a held"
               + " design-session lock (POST .../lock). Does not acquire or release the lock."
               + " Body name is required (letter, then letters/digits/underscore; unique"
               + " case-insensitive on the type). Optional label (stored with a trailing colon),"
-              + " errorLabel, repeatability (zeroOrMore | oneOrMore | count), count (> 0), and"
-              + " parent-mapper sequence (zero-based among child field-set container mappings)."
-              + " Duplicate name is 409. Missing type is 404. Jackson root wrap is"
-              + " ContentTypeFieldSet.",
+              + " errorLabel, repeatability (zeroOrMore | oneOrMore | count), count (> 0),"
+              + " parent-mapper sequence (zero-based among child field-set container mappings),"
+              + " and initialFieldName (seed field name; defaults to a collision-safe"
+              + " rx_<setName>). Duplicate set or explicit seed field name is 409. Missing type"
+              + " is 404. Jackson root wrap is ContentTypeFieldSet.",
       responses = {
         @ApiResponse(
             responseCode = "200",

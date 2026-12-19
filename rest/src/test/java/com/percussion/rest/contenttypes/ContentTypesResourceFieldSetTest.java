@@ -283,6 +283,7 @@ public class ContentTypesResourceFieldSetTest {
                 setRepeatability("count");
                 setCount(2);
                 setSequence(0);
+                setInitialFieldName("rx_kid");
               }
             });
     assertTrue(json.contains("\"name\":\"kid\""), json);
@@ -291,6 +292,7 @@ public class ContentTypesResourceFieldSetTest {
     assertTrue(json.contains("\"repeatability\":\"count\""), json);
     assertTrue(json.contains("\"count\":2"), json);
     assertTrue(json.contains("\"sequence\":0"), json);
+    assertTrue(json.contains("\"initialFieldName\":\"rx_kid\""), json);
   }
 
   @Test

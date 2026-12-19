@@ -72,6 +72,7 @@ class ContentTypeAdaptorFieldSetTest {
   private IPSSystemDesignWs systemDesign;
   private PSItemDefManager itemDefManager;
   private ContentTypeAdaptor adaptor;
+  private ContentTypeLocalFieldColumnSchema columnSchema;
   private IPSGuid guid;
 
   @BeforeEach
@@ -82,7 +83,9 @@ class ContentTypeAdaptorFieldSetTest {
     designWs = mock(IPSContentDesignWs.class);
     systemDesign = mock(IPSSystemDesignWs.class);
     itemDefManager = mock(PSItemDefManager.class);
-    adaptor = new ContentTypeAdaptor(designWs, itemDefManager, systemDesign, () -> true);
+    columnSchema = mock(ContentTypeLocalFieldColumnSchema.class);
+    adaptor =
+        new ContentTypeAdaptor(designWs, itemDefManager, systemDesign, () -> true, columnSchema);
     guid = new PSGuid(PSTypeEnum.NODEDEF, 311L);
   }
 
@@ -152,6 +155,47 @@ class ContentTypeAdaptorFieldSetTest {
             WebApplicationException.class,
             () -> ContentTypeAdaptor.createChildFieldSetOnDef(def, duplicateSeed));
     assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void createChildFieldSet_invalidOrConflictingInitialFieldLeavesDefUntouched() {
+    PSItemDefinition def = stubDefinition();
+    PSDisplayMapper parentMapper = def.getDisplayMapper("percPage");
+    ContentTypeField existing = new ContentTypeField();
+    existing.setName("rx_taken");
+    ContentTypeAdaptor.addPersistableLocalField(def, existing);
+    int parentSizeBefore = def.getFieldSet().getAllFields().length;
+    int mapperSizeBefore = parentMapper.size();
+
+    ContentTypeFieldSet invalid = new ContentTypeFieldSet();
+    invalid.setName("kid");
+    invalid.setInitialFieldName("bad name");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ContentTypeAdaptor.createChildFieldSetOnDef(def, invalid));
+    assertNull(def.getFieldSet().get("kid"));
+    assertEquals(parentSizeBefore, def.getFieldSet().getAllFields().length);
+    assertEquals(mapperSizeBefore, parentMapper.size());
+
+    ContentTypeFieldSet conflict = new ContentTypeFieldSet();
+    conflict.setName("kid");
+    conflict.setInitialFieldName("rx_taken");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> ContentTypeAdaptor.createChildFieldSetOnDef(def, conflict));
+    assertEquals(409, ex.getResponse().getStatus());
+    assertNull(def.getFieldSet().get("kid"));
+    assertEquals(parentSizeBefore, def.getFieldSet().getAllFields().length);
+    assertEquals(mapperSizeBefore, parentMapper.size());
+
+    ContentTypeFieldSet sameAsSet = new ContentTypeFieldSet();
+    sameAsSet.setName("kid");
+    sameAsSet.setInitialFieldName("kid");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ContentTypeAdaptor.createChildFieldSetOnDef(def, sameAsSet));
+    assertNull(def.getFieldSet().get("kid"));
   }
 
   @Test
@@ -476,6 +520,8 @@ class ContentTypeAdaptorFieldSetTest {
     body.setLabel("Kids");
     ContentTypeDetail out = adaptor.createChildFieldSet(null, "311", body);
     assertNotNull(out);
+    verify(columnSchema)
+        .ensureChildTable(eq("PERCPAGE_KID"), eq("RX_KID"), eq("text"), eq("50"));
     verify(designWs).saveContentTypes(anyList(), eq(false), eq("test-session"), eq("Admin"));
     assertNotNull(def.getFieldSet().get("kid"));
   }

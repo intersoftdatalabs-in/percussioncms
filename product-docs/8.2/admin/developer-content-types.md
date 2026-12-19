@@ -435,8 +435,9 @@ After **Edit**:
    held and does **not** unlock. The field catalog shows the new row. A
    following `GET /services/contenttypes/{idOrName}` includes it; when a child
    set is targeted the row carries `fieldSet` and the field joins that child
-   table. A brand-new child set provisions its own child table on the first
-   field.
+   table. A child set created on the **Child sets** tab already provisioned its
+   own child table (and seed field); an implicit set created by adding a field
+   with a new `fieldSet` provisions its child table on that first field.
 2. Duplicate names return **409**. The lock is still held. Fix the name and
    retry (re-acquire with **Edit**), or **Cancel**.
 3. Click **Delete** on a **local** field and confirm in the in-app dialog
