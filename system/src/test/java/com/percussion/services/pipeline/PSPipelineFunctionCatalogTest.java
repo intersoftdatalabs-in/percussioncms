@@ -74,6 +74,10 @@ class PSPipelineFunctionCatalogTest {
         PSPipelineFunctionCatalog.parseExpression("COALESCE(nickname, NULL)");
     assertTrue(nullArg.args().get(0).isNull());
 
+    PSPipelineFunctionCatalog.SqlFunctionCall parenLiteral =
+        PSPipelineFunctionCatalog.parseExpression("COALESCE(name, 'Unknown (legacy)')");
+    assertEquals("Unknown (legacy)", parenLiteral.args().get(0).text());
+
     assertEquals(
         "-10",
         PSPipelineFunctionCatalog.parseExpression("ROUND(amount, -10)").args().get(0).textValue());
@@ -109,6 +113,8 @@ class PSPipelineFunctionCatalogTest {
             "ROUND(amount, -11)",
             "ROUND(amount, 1, 2)",
             "COALESCE(nickname)",
+            "COALESCE(name, UPPER('x'))",
+            "LOWER(name) OR (1=1)",
             "LENGTH(name)",
             "CEIL(price)",
             "SUBSTRING(code, 1, 3)",

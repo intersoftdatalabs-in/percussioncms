@@ -209,10 +209,9 @@ public final class PSPipelineFunctionCatalog {
               + String.join(", ", FUNCTIONS.keySet())
               + ")");
     }
-    if (inner.indexOf('(') >= 0 || inner.indexOf(')') >= 0) {
-      throw new IllegalArgumentException(
-          "Nested SQL function expressions are not supported: " + text);
-    }
+    // Nested calls are rejected below by the column/literal grammar (identifiers and literals
+    // cannot contain unquoted parentheses); quoted literals may contain '(' or ')'
+    // (e.g. COALESCE(name, 'Unknown (legacy)')).
     List<String> tokens = splitArguments(inner, text);
     if (tokens.isEmpty()) {
       throw new IllegalArgumentException("SQL function '" + name + "' requires a column operand");

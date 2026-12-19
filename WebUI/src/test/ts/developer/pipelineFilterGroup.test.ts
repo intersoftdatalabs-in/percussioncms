@@ -240,6 +240,8 @@ describe("pipelineFilterGroup", () => {
       "ROUND(amount, -11)",
       "SUBSTRING(code, 1, 3)",
       "LOWER(1+1)",
+      "COALESCE(name, UPPER('x'))",
+      "LOWER(name) OR (1=1)",
       "",
     ]) {
       const g = defaultNestedFilterGroup();
@@ -271,6 +273,11 @@ describe("pipelineFilterGroup", () => {
       name: "ROUND",
       column: "amount",
       args: ["2"],
+    });
+    expect(parseSqlFunctionExpression("COALESCE(name, 'Unknown (legacy)')")).toEqual({
+      name: "COALESCE",
+      column: "name",
+      args: ["'Unknown (legacy)'"],
     });
     expect(parseSqlFunctionExpression("ROUND(amount)")).toBeNull();
     expect(parseSqlFunctionExpression("ROUND(amount, 11)")).toBeNull();

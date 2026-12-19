@@ -105,7 +105,7 @@ export interface ParsedSqlFunctionExpression {
 export function parseSqlFunctionExpression(expression: unknown): ParsedSqlFunctionExpression | null {
   const text = String(expression ?? "").trim();
   if (!text || text.length > 200) return null;
-  const match = /^([A-Za-z_][A-Za-z0-9_]*)\(([^()]*)\)$/.exec(text);
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)\(([\s\S]*)\)$/.exec(text);
   if (!match) return null;
   const entry = sqlFunctionCatalogEntry(match[1]);
   if (!entry) return null;
