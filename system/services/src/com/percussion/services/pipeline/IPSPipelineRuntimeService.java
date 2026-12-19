@@ -21,6 +21,7 @@ import com.percussion.services.pipeline.model.PipelineBinaryPayload;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.services.pipeline.model.PipelineIrDocument;
+import com.percussion.services.pipeline.model.PipelineNotifierDelivery;
 import com.percussion.services.pipeline.model.PipelineRequestTrace;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 
@@ -94,4 +95,15 @@ public interface IPSPipelineRuntimeService {
    * @param appName native IR application name
    */
   void clearLastTrace(String appName);
+
+  /**
+   * Last structured notifier delivery for a native application (parent #1690 §5.11), recorded on
+   * execute success/error when the application configures a notifier and a dispatcher is wired.
+   *
+   * @param appName native IR application name
+   * @return last delivery, or {@code null} when none
+   */
+  default PipelineNotifierDelivery getLastNotifierDelivery(String appName) {
+    return null;
+  }
 }

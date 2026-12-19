@@ -75,6 +75,9 @@ import com.percussion.rest.pipelines.PipelineMapperEntry;
 import com.percussion.rest.pipelines.PipelineMapperGuessRequest;
 import com.percussion.rest.pipelines.PipelinePager;
 import com.percussion.rest.pipelines.PipelineNotifierRecipient;
+import com.percussion.server.PSServer;
+import com.percussion.rest.pipelines.PipelineHttpDiagnostics;
+import com.percussion.rest.pipelines.PipelineNotifierTestResult;
 import com.percussion.rest.pipelines.PipelineSecuritySettings;
 import com.percussion.rest.pipelines.PipelineResourceFromTableRequest;
 import com.percussion.rest.pipelines.PipelineOpenApiPublishResult;
@@ -91,6 +94,7 @@ import com.percussion.services.pipeline.IPSPipelineRuntimeService;
 import java.util.Optional;
 import com.percussion.services.pipeline.binary.PSPipelineBinaryPath;
 import com.percussion.services.pipeline.xsl.PSPipelineResultPagePath;
+import com.percussion.services.pipeline.http.PSPipelineHttpHostAllowList;
 import com.percussion.services.pipeline.http.PSPipelineHttpUrl;
 import com.percussion.services.pipeline.model.BackendJoinIr;
 import com.percussion.services.pipeline.model.BackendTableRefIr;
@@ -120,11 +124,14 @@ import com.percussion.services.pipeline.model.PipelineAclEntryIr;
 import com.percussion.services.pipeline.model.PipelineAppMeta;
 import com.percussion.services.pipeline.model.PipelineEncryptorIr;
 import com.percussion.services.pipeline.model.PipelineNotifierIr;
+import com.percussion.services.pipeline.notify.IPSPipelineMailSender;
+import com.percussion.services.pipeline.notify.PSPipelineNotifierDispatcher;
 import com.percussion.services.pipeline.model.PipelineRecipientIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineExecuteResult;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.util.PSCollection;
+import com.percussion.util.PSProperties;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -7305,6 +7312,117 @@ class PipelinesAdaptorTest {
       assertEquals(
           saved.getNotifierRecipients().get(0).getName(),
           loaded.getNotifierRecipients().get(0).getName());
+    }
+  }
+
+  @Test
+  void httpDiagnostics_requiresAdmin() {
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> false,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.getHttpDiagnostics(URI.create("http://localhost/"), "erp.example"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void httpDiagnostics_evaluatesAgainstServerPropertiesAllowList() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    // Stub server.properties with the exact PSProperties production type; restore after.
+    Field propsField = PSServer.class.getDeclaredField("ms_serverProps");
+    propsField.setAccessible(true);
+    Object previous = propsField.get(null);
+    try {
+      PSProperties props = new PSProperties();
+      props.put(PSPipelineHttpHostAllowList.PROP_ALLOWED_HOSTS, "erp.example,0.0.0.0/0");
+      propsField.set(null, props);
+
+      PipelineHttpDiagnostics https =
+          adaptor.getHttpDiagnostics(URI.create("http://localhost/"), "https://erp.example/api");
+      assertEquals(Boolean.TRUE, https.getConfigured());
+      assertEquals(Boolean.FALSE, https.getLoopbackOnly());
+      assertEquals(List.of("erp.example"), https.getAllowedHosts());
+      assertEquals(List.of("0.0.0.0/0"), https.getInvalidEntries());
+      assertEquals(Boolean.TRUE, https.getEvaluatedAllowed());
+
+      PipelineHttpDiagnostics http =
+          adaptor.getHttpDiagnostics(URI.create("http://localhost/"), "http://erp.example/api");
+      assertEquals(Boolean.FALSE, http.getEvaluatedAllowed());
+      assertTrue(http.getEvaluatedReason().contains("https"), http.getEvaluatedReason());
+
+      PipelineHttpDiagnostics loopback =
+          adaptor.getHttpDiagnostics(URI.create("http://localhost/"), "127.0.0.1");
+      assertEquals(Boolean.TRUE, loopback.getEvaluatedAllowed());
+    } finally {
+      propsField.set(null, previous);
+    }
+  }
+
+  @Test
+  void testNotifier_sendsThroughInjectedDispatcherAndSkipsWhenUnconfigured() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineNotifierIr notifier = new PipelineNotifierIr();
+    notifier.setServer("smtp.example.test");
+    notifier.setFrom("pipe@example.test");
+    PipelineRecipientIr recipient = new PipelineRecipientIr();
+    recipient.setName("ops@example.test");
+    notifier.setRecipients(List.of(recipient));
+    doc.getApp().setNotifier(notifier);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+
+    java.util.List<String> sentTo = new java.util.ArrayList<>();
+    IPSPipelineMailSender recording =
+        (server, from, recipients, subject, body) -> sentTo.addAll(recipients);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    adaptor.setNotifierDispatcherForTest(new PSPipelineNotifierDispatcher(recording));
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineNotifierTestResult sent =
+          adaptor.testNotifier(URI.create("http://localhost/"), "sys_cmpDocuments");
+      assertEquals("sent", sent.getStatus());
+      assertEquals("sys_cmpDocuments", sent.getAppName());
+      assertEquals("smtp.example.test", sent.getServer());
+      assertEquals(Integer.valueOf(1), sent.getRecipientCount());
+      assertEquals(List.of("ops@example.test"), sentTo);
+
+      doc.getApp().setNotifier(null);
+      PipelineNotifierTestResult skipped =
+          adaptor.testNotifier(URI.create("http://localhost/"), "sys_cmpDocuments");
+      assertEquals("skipped", skipped.getStatus());
+      assertTrue(skipped.getReason().contains("not configured"), skipped.getReason());
     }
   }
 

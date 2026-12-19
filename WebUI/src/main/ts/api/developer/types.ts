@@ -891,6 +891,28 @@ export interface PipelineSecuritySettings {
   notifierRecipients?: PipelineNotifierRecipient[];
 }
 
+/** Effective pipeline HTTP host allow-list diagnostics (server.properties pipeline.http.allowedHosts). */
+export interface PipelineHttpDiagnostics {
+  configured?: boolean;
+  loopbackOnly?: boolean;
+  allowedHosts?: string[];
+  invalidEntries?: string[];
+  evaluatedTarget?: string;
+  evaluatedAllowed?: boolean;
+  evaluatedReason?: string;
+}
+
+/** Structured result of POST /services/pipelines/{idOrName}/security/notifier-test. */
+export interface PipelineNotifierTestResult {
+  /** sent | failed | skipped */
+  status?: string;
+  appName?: string;
+  server?: string;
+  recipientCount?: number;
+  reason?: string;
+  testedAt?: string;
+}
+
 /** Body for PUT /services/pipelines/{idOrName}/enabled (Admin classic enable/disable). */
 export interface PipelineEnabledState {
   enabled?: boolean;

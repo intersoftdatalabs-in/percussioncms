@@ -35,7 +35,9 @@ import {
   getPager,
   getPipelineIr,
   getPipelineOpenApi,
+  getHttpDiagnostics,
   getSecurity,
+  testNotifier,
   guessPipelineMapper,
   normalizePipelineFilterGroupWire,
   normalizeStylesheetUriInput,
@@ -98,6 +100,8 @@ import type {
   PipelinePagingMeta,
   PipelineRequestTrace,
   PipelineResultPage,
+  PipelineHttpDiagnostics,
+  PipelineNotifierTestResult,
   PipelineSecuritySettings,
   PipelineSelector,
   PipelineSqlBackendJoin,
@@ -1751,6 +1755,16 @@ export function PipelineDetailPanel({
   const [securityBusy, setSecurityBusy] = useState(false);
   const [securitySaveError, setSecuritySaveError] = useState<string | null>(null);
   const [securityNotice, setSecurityNotice] = useState<string | null>(null);
+  const [httpDiagnostics, setHttpDiagnostics] =
+    useState<PipelineHttpDiagnostics | null>(null);
+  const [httpDiagLoading, setHttpDiagLoading] = useState(false);
+  const [httpDiagError, setHttpDiagError] = useState<string | null>(null);
+  const [httpTarget, setHttpTarget] = useState("");
+  const [httpDiagBusy, setHttpDiagBusy] = useState(false);
+  const [notifierTestBusy, setNotifierTestBusy] = useState(false);
+  const [notifierTestResult, setNotifierTestResult] =
+    useState<PipelineNotifierTestResult | null>(null);
+  const [notifierTestError, setNotifierTestError] = useState<string | null>(null);
   const [openApiFormat, setOpenApiFormat] = useState<PipelineOpenApiFormat>("yaml");
   const [openApiText, setOpenApiText] = useState<string | null>(null);
   const [openApiError, setOpenApiError] = useState<string | null>(null);
@@ -1973,6 +1987,14 @@ export function PipelineDetailPanel({
     setSecurityBusy(false);
     setSecuritySaveError(null);
     setSecurityNotice(null);
+    setHttpDiagnostics(null);
+    setHttpDiagLoading(false);
+    setHttpDiagError(null);
+    setHttpTarget("");
+    setHttpDiagBusy(false);
+    setNotifierTestBusy(false);
+    setNotifierTestResult(null);
+    setNotifierTestError(null);
     setOpenApiFormat("yaml");
     setOpenApiText(null);
     setOpenApiError(null);
@@ -2068,6 +2090,19 @@ export function PipelineDetailPanel({
     if (isAdmin) {
       setSecurityLoading(true);
       setSecurityError(null);
+      setHttpDiagLoading(true);
+      setHttpDiagError(null);
+      getHttpDiagnostics()
+        .then((diag) => {
+          if (cancelled) return;
+          setHttpDiagnostics(diag);
+          setHttpDiagLoading(false);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setHttpDiagError(securityErrMsg(err, DEV_MSG.PIPE_HTTP_ALLOWLIST_ERROR));
+          setHttpDiagLoading(false);
+        });
       getSecurity(idOrName)
         .then((settings) => {
           if (cancelled) return;
@@ -4456,6 +4491,41 @@ export function PipelineDetailPanel({
     } finally {
       securityInflight.current = false;
       if (mountedRef.current) setSecurityBusy(false);
+    }
+  }
+
+  async function onCheckHttpTarget(): Promise<void> {
+    if (httpDiagBusy) return;
+    const target = httpTarget.trim();
+    if (!target) return;
+    setHttpDiagBusy(true);
+    setHttpDiagError(null);
+    try {
+      const diag = await getHttpDiagnostics(target);
+      if (!mountedRef.current) return;
+      setHttpDiagnostics(diag);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setHttpDiagError(securityErrMsg(err, DEV_MSG.PIPE_HTTP_ALLOWLIST_ERROR));
+    } finally {
+      if (mountedRef.current) setHttpDiagBusy(false);
+    }
+  }
+
+  async function onTestNotifier(): Promise<void> {
+    if (!detail || notifierTestBusy) return;
+    setNotifierTestBusy(true);
+    setNotifierTestError(null);
+    setNotifierTestResult(null);
+    try {
+      const result = await testNotifier(idOrName);
+      if (!mountedRef.current) return;
+      setNotifierTestResult(result);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setNotifierTestError(securityErrMsg(err, DEV_MSG.PIPE_HTTP_ALLOWLIST_ERROR));
+    } finally {
+      if (mountedRef.current) setNotifierTestBusy(false);
     }
   }
 
@@ -7939,6 +8009,140 @@ export function PipelineDetailPanel({
                   >
                     {DEV_MSG.PIPE_SECURITY_NOTIFIER_ADD}
                   </button>
+
+                  <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                    {DEV_MSG.PIPE_NOTIFIER_RUNTIME_HINT}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="developer-pipe-notifier-test"
+                    aria-label={DEV_MSG.PIPE_NOTIFIER_TEST}
+                    disabled={notifierTestBusy}
+                    onClick={() => void onTestNotifier()}
+                    style={notifierTestBusy ? disabledSecondary : secondaryButton}
+                  >
+                    {notifierTestBusy
+                      ? DEV_MSG.PIPE_NOTIFIER_TESTING
+                      : DEV_MSG.PIPE_NOTIFIER_TEST}
+                  </button>
+                  {notifierTestResult ? (
+                    <div
+                      role="status"
+                      data-testid="developer-pipe-notifier-test-result"
+                      style={{ marginTop: "8px", fontSize: "0.9rem" }}
+                    >
+                      {DEV_MSG.PIPE_NOTIFIER_TEST_STATUS}: {notifierTestResult.status || ""}
+                      {notifierTestResult.server
+                        ? ` (${notifierTestResult.server}, ${notifierTestResult.recipientCount ?? 0})`
+                        : ""}
+                      {notifierTestResult.reason ? ` — ${notifierTestResult.reason}` : ""}
+                    </div>
+                  ) : null}
+                  {notifierTestError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-pipe-notifier-test-error"
+                      style={{ ...errorAlert, marginTop: "8px" }}
+                    >
+                      {notifierTestError}
+                    </div>
+                  ) : null}
+
+                  <h4 style={{ fontSize: "0.95rem", marginTop: "16px" }}>
+                    {DEV_MSG.PIPE_HTTP_ALLOWLIST}
+                  </h4>
+                  <p style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+                    {DEV_MSG.PIPE_HTTP_ALLOWLIST_HINT}
+                  </p>
+                  {httpDiagLoading ? (
+                    <div
+                      role="status"
+                      data-testid="developer-pipe-http-allowlist-loading"
+                      style={{ fontSize: "0.9rem" }}
+                    >
+                      {DEV_MSG.PIPE_HTTP_ALLOWLIST_LOADING}
+                    </div>
+                  ) : null}
+                  {httpDiagError ? (
+                    <div
+                      role="alert"
+                      data-testid="developer-pipe-http-allowlist-error"
+                      style={{ ...errorAlert, marginTop: "8px" }}
+                    >
+                      {httpDiagError}
+                    </div>
+                  ) : null}
+                  {httpDiagnostics ? (
+                    <div
+                      data-testid="developer-pipe-http-allowlist"
+                      style={{ fontSize: "0.9rem" }}
+                    >
+                      <div data-testid="developer-pipe-http-allowlist-mode">
+                        {httpDiagnostics.loopbackOnly
+                          ? DEV_MSG.PIPE_HTTP_ALLOWLIST_LOOPBACK
+                          : DEV_MSG.PIPE_HTTP_ALLOWLIST_CONFIGURED}
+                      </div>
+                      <div
+                        data-testid="developer-pipe-http-allowlist-entries"
+                        style={{ marginTop: "4px" }}
+                      >
+                        {DEV_MSG.PIPE_HTTP_ALLOWLIST_ENTRIES}:{" "}
+                        {(httpDiagnostics.allowedHosts || []).length > 0
+                          ? (httpDiagnostics.allowedHosts || []).join(", ")
+                          : "—"}
+                      </div>
+                      {(httpDiagnostics.invalidEntries || []).length > 0 ? (
+                        <div
+                          data-testid="developer-pipe-http-allowlist-invalid"
+                          style={{ marginTop: "4px" }}
+                        >
+                          {DEV_MSG.PIPE_HTTP_ALLOWLIST_INVALID}:{" "}
+                          {(httpDiagnostics.invalidEntries || []).join(", ")}
+                        </div>
+                      ) : null}
+                      <div style={{ marginTop: "8px" }}>
+                        <label
+                          htmlFor="developer-pipe-http-allowlist-target"
+                          style={fieldLabel}
+                        >
+                          {DEV_MSG.PIPE_HTTP_ALLOWLIST_TARGET}
+                        </label>
+                        <input
+                          id="developer-pipe-http-allowlist-target"
+                          type="text"
+                          data-testid="developer-pipe-http-allowlist-target"
+                          value={httpTarget}
+                          disabled={httpDiagBusy}
+                          onChange={(e) => setHttpTarget(e.target.value)}
+                          style={{ ...textInput, maxWidth: "340px" }}
+                        />
+                        <button
+                          type="button"
+                          data-testid="developer-pipe-http-allowlist-check"
+                          disabled={httpDiagBusy || !httpTarget.trim()}
+                          onClick={() => void onCheckHttpTarget()}
+                          style={httpDiagBusy ? disabledSecondary : secondaryButton}
+                        >
+                          {DEV_MSG.PIPE_HTTP_ALLOWLIST_CHECK}
+                        </button>
+                      </div>
+                      {httpDiagnostics.evaluatedTarget ? (
+                        <div
+                          role="status"
+                          data-testid="developer-pipe-http-allowlist-result"
+                          style={{ marginTop: "6px" }}
+                        >
+                          {httpDiagnostics.evaluatedAllowed
+                            ? DEV_MSG.PIPE_HTTP_ALLOWLIST_ALLOWED
+                            : DEV_MSG.PIPE_HTTP_ALLOWLIST_BLOCKED}
+                          {`: ${httpDiagnostics.evaluatedTarget}`}
+                          {httpDiagnostics.evaluatedReason
+                            ? ` — ${httpDiagnostics.evaluatedReason}`
+                            : ""}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
 
                   <div style={{ marginTop: "12px" }}>
                     <button

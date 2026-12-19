@@ -18,6 +18,7 @@
 package com.percussion.services.pipeline;
 
 import com.percussion.services.pipeline.http.PSPipelineHttpAdapter;
+import com.percussion.services.pipeline.notify.PSPipelineNotifierDispatcher;
 import com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter;
 import com.percussion.services.pipeline.sql.PSPipelineSqlPlan;
 import java.util.List;
@@ -52,7 +53,8 @@ public final class PSPipelineRuntimeServiceLocator {
                   PSPipelineIrServiceLocator.getPipelineIrService(),
                   new UnconfiguredSqlAdapter(),
                   new PSPipelineHttpAdapter(),
-                  (Function<String, IPSPipelineSqlAdapter>) null);
+                  (Function<String, IPSPipelineSqlAdapter>) null,
+                  new PSPipelineNotifierDispatcher());
           SERVICE.set(svc);
         }
       }
@@ -81,7 +83,8 @@ public final class PSPipelineRuntimeServiceLocator {
         PSPipelineIrServiceLocator.getPipelineIrService(),
         new UnconfiguredSqlAdapter(),
         new PSPipelineHttpAdapter(),
-        datasourceAdapterResolver);
+        datasourceAdapterResolver,
+        new PSPipelineNotifierDispatcher());
   }
 
   /**

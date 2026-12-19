@@ -98,6 +98,8 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   getTracing: vi.fn(),
   getSecurity: vi.fn(),
   putSecurity: vi.fn(),
+  getHttpDiagnostics: vi.fn(),
+  testNotifier: vi.fn(),
   getPager: vi.fn(),
   putPager: vi.fn(),
   getCacheConfig: vi.fn().mockResolvedValue({ present: false, enabled: false, additionalKeys: [], dependencies: [] }),
@@ -167,6 +169,8 @@ const putResultPage = pipelinesApi.putResultPage as ReturnType<typeof vi.fn>;
 const putTracing = pipelinesApi.putTracing as ReturnType<typeof vi.fn>;
 const getSecurity = pipelinesApi.getSecurity as ReturnType<typeof vi.fn>;
 const putSecurity = pipelinesApi.putSecurity as ReturnType<typeof vi.fn>;
+const getHttpDiagnostics = pipelinesApi.getHttpDiagnostics as ReturnType<typeof vi.fn>;
+const testNotifier = pipelinesApi.testNotifier as ReturnType<typeof vi.fn>;
 const getPager = pipelinesApi.getPager as ReturnType<typeof vi.fn>;
 const getLastTrace = pipelinesApi.getLastTrace as ReturnType<typeof vi.fn>;
 const deletePipelineApplication = pipelinesApi.deletePipelineApplication as ReturnType<
@@ -314,6 +318,21 @@ describe("PipelineDetailPanel", () => {
     putTracing.mockReset();
     getSecurity.mockReset();
     getSecurity.mockResolvedValue({ acl: [], notifierRecipients: [] });
+    getHttpDiagnostics.mockReset();
+    getHttpDiagnostics.mockResolvedValue({
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: [],
+    });
+    testNotifier.mockReset();
+    testNotifier.mockResolvedValue({
+      status: "skipped",
+      appName: "sys_cmpDocuments",
+      server: "",
+      recipientCount: 0,
+      reason: "notifier not configured",
+    });
     putSecurity.mockReset();
     putSecurity.mockResolvedValue({ acl: [], notifierRecipients: [] });
     getPager.mockReset();
@@ -3734,6 +3753,60 @@ describe("PipelineDetailPanel", () => {
       expect(screen.getByTestId("developer-pipe-security-notice").textContent).toBe(
         DEV_MSG.PIPE_SECURITY_SAVED,
       );
+    });
+  });
+
+  it("shows HTTP allow-list diagnostics and sends a notifier test (#8550)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getHttpDiagnostics.mockResolvedValueOnce({
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: ["0.0.0.0/0"],
+    });
+    getHttpDiagnostics.mockResolvedValue({
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: ["0.0.0.0/0"],
+      evaluatedTarget: "https://erp.example/api",
+      evaluatedAllowed: false,
+      evaluatedReason: "loopback only (pipeline.http.allowedHosts unconfigured)",
+    });
+    testNotifier.mockResolvedValue({
+      status: "failed",
+      appName: "sys_cmpDocuments",
+      server: "127.0.0.1",
+      recipientCount: 1,
+      reason: "connect refused",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("developer-pipe-http-allowlist-mode").textContent,
+    ).toContain("Loopback only");
+    expect(
+      screen.getByTestId("developer-pipe-http-allowlist-invalid").textContent,
+    ).toContain("0.0.0.0/0");
+
+    fireEvent.change(screen.getByTestId("developer-pipe-http-allowlist-target"), {
+      target: { value: "https://erp.example/api" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-http-allowlist-check"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-pipe-http-allowlist-result").textContent,
+      ).toContain("Blocked");
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-notifier-test"));
+    await waitFor(() => {
+      expect(testNotifier).toHaveBeenCalledWith("sys_cmpDocuments");
+      expect(
+        screen.getByTestId("developer-pipe-notifier-test-result").textContent,
+      ).toContain("failed");
     });
   });
 

@@ -36,6 +36,8 @@ import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineResultPage;
 import com.percussion.rest.pipelines.PipelineSchemaCatalogEntry;
 import com.percussion.rest.pipelines.PipelineHttpBackendTank;
+import com.percussion.rest.pipelines.PipelineHttpDiagnostics;
+import com.percussion.rest.pipelines.PipelineNotifierTestResult;
 import com.percussion.rest.pipelines.PipelineHook;
 import com.percussion.rest.pipelines.PipelineHooks;
 import com.percussion.rest.pipelines.PipelineHookParam;
@@ -411,6 +413,29 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
   @Override
   public PipelineSecuritySettings getSecurity(URI baseUri, String idOrName) {
     return new PipelineSecuritySettings();
+  }
+
+  @Override
+  public PipelineHttpDiagnostics getHttpDiagnostics(URI baseUri, String target) {
+    PipelineHttpDiagnostics out = new PipelineHttpDiagnostics();
+    out.setConfigured(false);
+    out.setLoopbackOnly(true);
+    if (target != null && !target.isBlank()) {
+      out.setEvaluatedTarget(target);
+      out.setEvaluatedAllowed(target.contains("127.0.0.1") || target.contains("localhost"));
+      out.setEvaluatedReason("loopback only (test stub)");
+    }
+    return out;
+  }
+
+  @Override
+  public PipelineNotifierTestResult testNotifier(URI baseUri, String idOrName) {
+    PipelineNotifierTestResult out = new PipelineNotifierTestResult();
+    out.setStatus("skipped");
+    out.setAppName(idOrName);
+    out.setRecipientCount(0);
+    out.setReason("notifier not configured (test stub)");
+    return out;
   }
 
   @Override
