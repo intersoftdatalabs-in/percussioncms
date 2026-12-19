@@ -662,15 +662,18 @@ Each predicate row also carries a **Left operand kind** picker (`#8551`):
 
   | Function | Literal arguments after the column | Notes |
   | --- | --- | --- |
-  | `LOWER`, `UPPER`, `TRIM`, `LENGTH` | 0 | String transforms |
-  | `CONCAT` | 1–8 | Concatenate the column value with literal arguments |
-  | `SUBSTRING` | 1–2 | `SUBSTRING(column, start [, length])`; numeric arguments only |
-  | `ABS`, `CEIL`, `FLOOR` | 0 | Numeric functions |
-  | `ROUND` | 0–1 | Optional numeric decimal count |
+  | `LOWER`, `UPPER`, `TRIM` | 0 | String transforms |
+  | `ABS` | 0 | Absolute numeric value |
+  | `ROUND` | 1 | Explicit decimal count: `ROUND(column, digits)` |
   | `COALESCE` | 1–8 | First non-null value: the column, then literals |
-  | `YEAR`, `MONTH`, `DAY` | 0 | Calendar parts of a date/timestamp column |
 
-  Examples: `LOWER(sku) = 'sku-1'`, `COALESCE(nickname, 'unknown') = ?`.
+  The catalog is restricted to calls that plan unchanged across H2, MySQL,
+  SQL Server, and Oracle (`LENGTH`/`CEIL`/variadic `CONCAT`/`SUBSTRING`/date
+  part functions are intentionally excluded until dialect-aware rendering
+  exists).
+
+  Examples: `LOWER(sku) = 'sku-1'`, `COALESCE(nickname, 'unknown') = ?`,
+  `ROUND(amount, 2) > 10`.
   The expression grammar is a single `NAME(column[, literal…])` call with
   signed decimal numbers, single-quoted strings (`''` escapes a quote), or
   `NULL`; nested calls, arithmetic, operators, comments, semicolons, and

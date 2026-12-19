@@ -222,7 +222,7 @@ describe("pipelineFilterGroup", () => {
     expect(clientFilterGroupError(g)).toBeNull();
     if (pred) pred.left = "COALESCE(nickname, 'unknown')";
     expect(clientFilterGroupError(g)).toBeNull();
-    if (pred) pred.left = "SUBSTRING(code, 1, 3)";
+    if (pred) pred.left = "ROUND(amount, 2)";
     expect(clientFilterGroupError(g)).toBeNull();
   });
 
@@ -233,7 +233,9 @@ describe("pipelineFilterGroup", () => {
       "LOWER(name); DROP TABLE x",
       "LOWER(name, 'extra')",
       "COALESCE(name)",
-      "SUBSTRING(code, 'x')",
+      "ROUND(amount)",
+      "ROUND(amount, 'x')",
+      "SUBSTRING(code, 1, 3)",
       "LOWER(1+1)",
       "",
     ]) {
@@ -267,6 +269,8 @@ describe("pipelineFilterGroup", () => {
       column: "amount",
       args: ["2"],
     });
+    expect(parseSqlFunctionExpression("ROUND(amount)")).toBeNull();
+    expect(parseSqlFunctionExpression("LENGTH(name)")).toBeNull();
     expect(parseSqlFunctionExpression("LOWER(name) OR 1=1")).toBeNull();
     expect(SQL_FUNCTION_CATALOG.map((f) => f.name)).toContain("COALESCE");
     expect(buildSqlFunctionExpression("lower", "name")).toBe("LOWER(name)");

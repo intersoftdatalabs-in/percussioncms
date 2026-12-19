@@ -72,19 +72,10 @@ export const SQL_FUNCTION_CATALOG: readonly SqlFunctionCatalogEntry[] = [
   { name: "LOWER", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Lower-case the column value" },
   { name: "UPPER", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Upper-case the column value" },
   { name: "TRIM", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Trim whitespace" },
-  { name: "LENGTH", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Character length" },
-  { name: "CONCAT", minArgs: 1, maxArgs: 8, numericArgs: false, description: "Concatenate column with literal arguments" },
-  { name: "SUBSTRING", minArgs: 1, maxArgs: 2, numericArgs: true, description: "1-based substring: SUBSTRING(column, start [, length])" },
   { name: "ABS", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Absolute numeric value" },
-  { name: "CEIL", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Round up to a whole number" },
-  { name: "FLOOR", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Round down to a whole number" },
-  { name: "ROUND", minArgs: 0, maxArgs: 1, numericArgs: true, description: "Round to a number of decimals" },
+  { name: "ROUND", minArgs: 1, maxArgs: 1, numericArgs: true, description: "Round to a decimal count: ROUND(column, digits)" },
   { name: "COALESCE", minArgs: 1, maxArgs: 8, numericArgs: false, description: "First non-null value: column then literal arguments" },
-  { name: "YEAR", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Calendar year" },
-  { name: "MONTH", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Calendar month (1-12)" },
-  { name: "DAY", minArgs: 0, maxArgs: 0, numericArgs: false, description: "Day of month" },
 ];
-
 /**
  * Value-system operand prefixes accepted in mapper transform args (#8551, FN-03/VAL-07). Mirrors
  * PSPipelineMappingEvaluator.ARG_OPERAND_PREFIXES.

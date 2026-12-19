@@ -19,8 +19,6 @@ package com.percussion.services.pipeline;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,8 +39,16 @@ import java.util.regex.Pattern;
  *   LOWER(name)
  *   UPPER(T.SKU)
  *   COALESCE(nickname, 'unknown')
- *   SUBSTRING(code, 1, 3)
+ *   ROUND(amount, 2)
  * </pre>
+ *
+ * <p>The catalog is restricted to ANSI/SQL-standard calls that plan unchanged on H2, MySQL,
+ * Microsoft SQL Server, and Oracle: {@code LOWER}, {@code UPPER}, {@code TRIM}, {@code ABS},
+ * {@code COALESCE} (column plus at least one literal), and {@code ROUND} (always with an
+ * explicit decimal count, which SQL Server requires). Functions whose names or signatures differ
+ * per database ({@code LENGTH}/{@code LEN}, {@code CEIL}/{@code CEILING}, variadic
+ * {@code CONCAT}, {@code SUBSTRING}/{@code SUBSTR}, {@code YEAR}/{@code MONTH}/{@code DAY})
+ * stay out of the allow-list until dialect-aware rendering exists.
  *
  * <p>Nested calls, arithmetic, operators, comments, semicolons and every identifier outside the
  * catalog are rejected. The expression is rendered to SQL only from the allow-listed function
@@ -133,27 +139,16 @@ public final class PSPipelineFunctionCatalog {
     add(map, new SqlFunction("LOWER", 0, 0, "String", "Lower-case the column value", false));
     add(map, new SqlFunction("UPPER", 0, 0, "String", "Upper-case the column value", false));
     add(map, new SqlFunction("TRIM", 0, 0, "String", "Trim leading/trailing whitespace", false));
-    add(map, new SqlFunction("LENGTH", 0, 0, "String", "Character length of the column value", false));
-    add(
-        map,
-        new SqlFunction(
-            "CONCAT", 1, 8, "String", "Concatenate the column value with literal arguments", false));
-    add(
-        map,
-        new SqlFunction(
-            "SUBSTRING",
-            1,
-            2,
-            "String",
-            "1-based substring: SUBSTRING(column, start [, length])",
-            true));
     add(map, new SqlFunction("ABS", 0, 0, "Numeric", "Absolute numeric value", false));
-    add(map, new SqlFunction("CEIL", 0, 0, "Numeric", "Round up to the next whole number", false));
-    add(map, new SqlFunction("FLOOR", 0, 0, "Numeric", "Round down to the previous whole number", false));
     add(
         map,
         new SqlFunction(
-            "ROUND", 0, 1, "Numeric", "Round to zero or the given number of decimals", true));
+            "ROUND",
+            1,
+            1,
+            "Numeric",
+            "Round to the given decimal count: ROUND(column, digits)",
+            true));
     add(
         map,
         new SqlFunction(
@@ -163,9 +158,6 @@ public final class PSPipelineFunctionCatalog {
             "Null handling",
             "First non-null value: the column, then the literal arguments",
             false));
-    add(map, new SqlFunction("YEAR", 0, 0, "Date", "Calendar year of a date/timestamp value", false));
-    add(map, new SqlFunction("MONTH", 0, 0, "Date", "Calendar month (1-12) of a date value", false));
-    add(map, new SqlFunction("DAY", 0, 0, "Date", "Day of month of a date value", false));
     return map;
   }
 
@@ -359,59 +351,21 @@ public final class PSPipelineFunctionCatalog {
       case "LOWER" -> value == null ? null : String.valueOf(value).toLowerCase(Locale.ROOT);
       case "UPPER" -> value == null ? null : String.valueOf(value).toUpperCase(Locale.ROOT);
       case "TRIM" -> value == null ? null : String.valueOf(value).trim();
-      case "LENGTH" -> value == null ? null : String.valueOf(value).length();
-      case "CONCAT" -> concat(call, value);
-      case "SUBSTRING" -> substring(call, value);
       case "ABS" -> value == null ? null : toDecimal(value, "ABS").abs();
-      case "CEIL" -> value == null ? null : toDecimal(value, "CEIL").setScale(0, RoundingMode.CEILING);
-      case "FLOOR" -> value == null ? null : toDecimal(value, "FLOOR").setScale(0, RoundingMode.FLOOR);
       case "ROUND" -> round(call, value);
       case "COALESCE" -> coalesce(call, value);
-      case "YEAR" -> datePart(value, "YEAR");
-      case "MONTH" -> datePart(value, "MONTH");
-      case "DAY" -> datePart(value, "DAY");
       default ->
           throw new IllegalArgumentException(
               "Unsupported SQL function '" + call.function().name() + "'");
     };
   }
 
-  private static String concat(SqlFunctionCall call, Object value) {
-    StringBuilder out = new StringBuilder();
-    if (value != null) {
-      out.append(value);
-    }
-    for (SqlLiteral arg : call.args()) {
-      if (!arg.isNull() && arg.text() != null) {
-        out.append(arg.text());
-      }
-    }
-    return out.toString();
-  }
-
-  private static Object substring(SqlFunctionCall call, Object value) {
-    if (value == null) {
-      return null;
-    }
-    String text = String.valueOf(value);
-    int start = intArg(call.args().get(0), "SUBSTRING");
-    Integer length = call.args().size() > 1 ? intArg(call.args().get(1), "SUBSTRING") : null;
-    int from = Math.max(0, Math.min(text.length(), start - 1));
-    if (length == null) {
-      return text.substring(from);
-    }
-    if (length < 0) {
-      throw new IllegalArgumentException("SUBSTRING length must not be negative");
-    }
-    int to = Math.min(text.length(), from + length);
-    return text.substring(from, Math.max(from, to));
-  }
-
   private static Object round(SqlFunctionCall call, Object value) {
-    if (value == null) {
+    if (value == null || call.args().isEmpty() || call.args().get(0).isNull()) {
+      // SQL ROUND(x, NULL) yields NULL; a null column yields NULL.
       return null;
     }
-    int scale = call.args().isEmpty() ? 0 : intArg(call.args().get(0), "ROUND");
+    int scale = intArg(call.args().get(0), "ROUND");
     if (scale < 0) {
       throw new IllegalArgumentException("ROUND scale must not be negative");
     }
@@ -429,49 +383,6 @@ public final class PSPipelineFunctionCatalog {
       }
     }
     return null;
-  }
-
-  private static Object datePart(Object value, String part) {
-    if (value == null) {
-      return null;
-    }
-    LocalDate date = toLocalDate(value, part);
-    return switch (part) {
-      case "YEAR" -> date.getYear();
-      case "MONTH" -> date.getMonthValue();
-      case "DAY" -> date.getDayOfMonth();
-      default -> throw new IllegalArgumentException("Unsupported date part " + part);
-    };
-  }
-
-  private static LocalDate toLocalDate(Object value, String function) {
-    if (value instanceof java.sql.Timestamp ts) {
-      return ts.toLocalDateTime().toLocalDate();
-    }
-    if (value instanceof java.sql.Date sqlDate) {
-      return sqlDate.toLocalDate();
-    }
-    if (value instanceof LocalDate ld) {
-      return ld;
-    }
-    if (value instanceof LocalDateTime ldt) {
-      return ldt.toLocalDate();
-    }
-    if (value instanceof java.util.Date d) {
-      return new java.sql.Timestamp(d.getTime()).toLocalDateTime().toLocalDate();
-    }
-    String text = String.valueOf(value).trim();
-    try {
-      return LocalDateTime.parse(text).toLocalDate();
-    } catch (RuntimeException ignored) {
-      // fall through to ISO local date
-    }
-    try {
-      return LocalDate.parse(text);
-    } catch (RuntimeException e) {
-      throw new IllegalArgumentException(
-          "Value '" + value + "' is not a date for SQL function " + function, e);
-    }
   }
 
   private static int intArg(SqlLiteral literal, String function) {
