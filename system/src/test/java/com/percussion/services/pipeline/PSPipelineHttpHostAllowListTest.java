@@ -114,6 +114,23 @@ class PSPipelineHttpHostAllowListTest {
   }
 
   @Test
+  @DisplayName("later matching entry permits scheme despite earlier mismatch (Codex P2)")
+  void schemeMismatch_doesNotShadowLaterEntry() throws Exception {
+    stubAllowedHosts("https://erp.example,http://erp.example");
+    assertTrue(PSPipelineHttpUrl.requireSafe("http://erp.example/api") != null);
+    assertTrue(PSPipelineHttpUrl.requireSafe("https://erp.example/api") != null);
+
+    stubAllowedHosts("*.corp.example,http://api.corp.example");
+    assertTrue(PSPipelineHttpUrl.requireSafe("http://api.corp.example/x") != null);
+    // https still permitted by the bare wildcard entry.
+    assertTrue(PSPipelineHttpUrl.requireSafe("https://other.corp.example/x") != null);
+    // http to a host only matched by the bare wildcard stays blocked.
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineHttpUrl.requireSafe("http://other.corp.example/x"));
+  }
+
+  @Test
   @DisplayName("wildcard suffix matches subdomains only")
   void wildcard_subdomainsOnly() {
     PSPipelineHttpHostAllowList list = PSPipelineHttpHostAllowList.parse("*.corp.example");

@@ -221,6 +221,9 @@ public final class PSPipelineHttpHostAllowList {
     if (PSPipelineHttpUrl.isLiteralLoopback(host)) {
       return new Evaluation(true, host, scheme != null ? scheme : "", "loopback host");
     }
+    // Scan every matching entry: a scheme mismatch on one entry must not shadow a later entry
+    // that permits this scheme (declaration order must not change the verdict).
+    String schemeMismatchReason = null;
     for (Entry entry : entries) {
       if (!matchesHost(entry, host)) {
         continue;
@@ -233,20 +236,29 @@ public final class PSPipelineHttpHostAllowList {
         if ("https".equals(scheme)) {
           return new Evaluation(true, host, scheme, "allow-listed by " + entry.describe());
         }
-        return new Evaluation(
-            false,
-            host,
-            scheme,
-            "non-loopback host " + entry.describe() + " requires https (pin http:// in the allow-list to allow http)");
+        if (schemeMismatchReason == null) {
+          schemeMismatchReason =
+              "non-loopback host "
+                  + entry.describe()
+                  + " requires https (pin http:// in the allow-list to allow http)";
+        }
+        continue;
       }
       if (entry.scheme().equals(scheme)) {
         return new Evaluation(true, host, scheme, "allow-listed by " + entry.describe());
       }
-      return new Evaluation(
-          false,
-          host,
-          scheme,
-          "allow-list entry " + entry.describe() + " pins scheme " + entry.scheme() + " but URL uses " + scheme);
+      if (schemeMismatchReason == null) {
+        schemeMismatchReason =
+            "allow-list entry "
+                + entry.describe()
+                + " pins scheme "
+                + entry.scheme()
+                + " but URL uses "
+                + scheme;
+      }
+    }
+    if (schemeMismatchReason != null) {
+      return new Evaluation(false, host, scheme, schemeMismatchReason);
     }
     if (isConfigured()) {
       return new Evaluation(false, host, scheme != null ? scheme : "", "host is not in pipeline.http.allowedHosts");
