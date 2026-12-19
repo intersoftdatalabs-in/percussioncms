@@ -461,6 +461,289 @@ function isAllowedSiteInput(raw: string): boolean {
   return isValidSiteName(raw) || PERC_GUID_RE.test(raw);
 }
 
+function textOrBlank(value: string | undefined): string {
+  return value || "";
+}
+
+/** Scalar values restored when template drafts are discarded (#8575). */
+export interface TemplateDraftResetValues {
+  label: string;
+  labelShown: string;
+  description: string;
+  descriptionShown: string;
+  source: string;
+  assembler: string;
+  assemblyUrl: string;
+  styleSheet: string;
+  templateType: string;
+  outputFormat: string;
+  aaType: string;
+  mimeType: string;
+  charset: string;
+  locationPrefix: string;
+  locationSuffix: string;
+  publishWhen: string;
+  globalTemplateUsage: string;
+  globalTemplate: string;
+  slotKeys: Set<string>;
+  contentTypes: NamedObjectRef[];
+  sites: NamedObjectRef[];
+}
+
+/** Pure snapshot of the editable values for a template detail response. */
+export function templateDraftResetValues(
+  next: TemplateDetail,
+): TemplateDraftResetValues {
+  return {
+    label: textOrBlank(next.label),
+    labelShown: storedTemplateLabel(next.label),
+    description: textOrBlank(next.description),
+    descriptionShown: storedTemplateDescription(next.description),
+    source: asSourceText(next.templateSource),
+    assembler: textOrBlank(next.assembler),
+    assemblyUrl: textOrBlank(next.assemblyUrl),
+    styleSheet: textOrBlank(next.styleSheet),
+    templateType: textOrBlank(next.templateType),
+    outputFormat: textOrBlank(next.outputFormat),
+    aaType: textOrBlank(next.aaType),
+    mimeType: textOrBlank(next.mimeType),
+    charset: textOrBlank(next.charset),
+    locationPrefix: textOrBlank(next.locationPrefix),
+    locationSuffix: textOrBlank(next.locationSuffix),
+    publishWhen: textOrBlank(next.publishWhen),
+    globalTemplateUsage: textOrBlank(next.globalTemplateUsage),
+    globalTemplate: globalTemplateValue(next),
+    slotKeys: new Set(
+      asSlotList(next.slots)
+        .map((s) => slotKey(s))
+        .filter((k) => k.length > 0),
+    ),
+    contentTypes: cloneNamedObjectRefs(next.associatedContentTypes),
+    sites: cloneNamedObjectRefs(next.associatedSites),
+  };
+}
+
+type TemplateSaveStringField =
+  | "assembler"
+  | "assemblyUrl"
+  | "styleSheet"
+  | "templateType"
+  | "outputFormat"
+  | "aaType"
+  | "mimeType"
+  | "charset"
+  | "locationPrefix"
+  | "locationSuffix"
+  | "publishWhen"
+  | "globalTemplateUsage";
+
+interface TemplateSaveStringFieldInput {
+  field: TemplateSaveStringField;
+  current: string;
+  baseline: string | undefined;
+  trim: boolean;
+}
+
+function applyChangedTemplateStrings(
+  body: TemplateUpdateBody,
+  fields: readonly TemplateSaveStringFieldInput[],
+): void {
+  for (const field of fields) {
+    if (field.current === (field.baseline || "")) {
+      continue;
+    }
+    body[field.field] = field.trim ? field.current.trim() : field.current;
+  }
+}
+
+function applyChangedGlobalTemplate(
+  body: TemplateUpdateBody,
+  globalTemplate: string,
+  detail: TemplateDetail | null,
+): void {
+  if (globalTemplate !== globalTemplateValue(detail)) {
+    body.globalTemplate = { stringValue: globalTemplate.trim() };
+  }
+}
+
+function applyChangedBindings(
+  body: TemplateUpdateBody,
+  bindings: TemplateBindingSummary[],
+  initialBindings: TemplateBindingSummary[],
+): void {
+  if (bindingsEqual(bindings, initialBindings)) {
+    return;
+  }
+  body.bindings = bindings.map((b, i) => ({
+    executionOrder:
+      b.executionOrder != null && b.executionOrder > 0 ? b.executionOrder : i + 1,
+    variable: (b.variable || "").trim(),
+    expression: (b.expression || "").trim(),
+  }));
+}
+
+function applyChangedSlots(
+  body: TemplateUpdateBody,
+  slotKeys: Set<string>,
+  initialSlotKeys: Set<string>,
+  slotPayloadFor: (keys: Set<string>) => TemplateSlotSummary[],
+): void {
+  if (!slotsEqual(slotKeys, initialSlotKeys)) {
+    body.slots = slotPayloadFor(slotKeys);
+  }
+}
+
+function applyChangedNamedRefs(
+  body: TemplateUpdateBody,
+  field: "associatedContentTypes" | "associatedSites",
+  current: NamedObjectRef[],
+  initial: NamedObjectRef[],
+  skip = false,
+): void {
+  if (skip || namedObjectRefsEqual(current, initial)) {
+    return;
+  }
+  body[field] = toNamedObjectRefPayload(current);
+}
+
+/** State and baselines required to build the template PUT body (#8575). */
+export interface TemplateSavePayloadInput {
+  detail: TemplateDetail | null;
+  label: string;
+  description: string;
+  source: string;
+  assembler: string;
+  assemblyUrl: string;
+  styleSheet: string;
+  templateType: string;
+  outputFormat: string;
+  aaType: string;
+  mimeType: string;
+  charset: string;
+  locationPrefix: string;
+  locationSuffix: string;
+  publishWhen: string;
+  globalTemplateUsage: string;
+  globalTemplate: string;
+  bindings: TemplateBindingSummary[];
+  initialBindings: TemplateBindingSummary[];
+  slotKeys: Set<string>;
+  initialSlotKeys: Set<string>;
+  slotPayloadFor: (keys: Set<string>) => TemplateSlotSummary[];
+  contentTypes: NamedObjectRef[];
+  initialContentTypes: NamedObjectRef[];
+  sites: NamedObjectRef[];
+  initialSites: NamedObjectRef[];
+  sitesLoadFailed: boolean;
+}
+
+/** Build the partial template PUT body from dirty state only. */
+export function buildTemplateSavePayload(
+  input: TemplateSavePayloadInput,
+): TemplateUpdateBody {
+  const body: TemplateUpdateBody = {
+    label: input.label,
+    description: input.description,
+    templateSource: input.source,
+  };
+  applyChangedTemplateStrings(body, [
+    {
+      field: "assembler",
+      current: input.assembler,
+      baseline: input.detail?.assembler,
+      trim: true,
+    },
+    {
+      field: "assemblyUrl",
+      current: input.assemblyUrl,
+      baseline: input.detail?.assemblyUrl,
+      trim: true,
+    },
+    {
+      field: "styleSheet",
+      current: input.styleSheet,
+      baseline: input.detail?.styleSheet,
+      trim: true,
+    },
+    {
+      field: "templateType",
+      current: input.templateType,
+      baseline: input.detail?.templateType,
+      trim: false,
+    },
+    {
+      field: "outputFormat",
+      current: input.outputFormat,
+      baseline: input.detail?.outputFormat,
+      trim: false,
+    },
+    {
+      field: "aaType",
+      current: input.aaType,
+      baseline: input.detail?.aaType,
+      trim: false,
+    },
+    {
+      field: "mimeType",
+      current: input.mimeType,
+      baseline: input.detail?.mimeType,
+      trim: true,
+    },
+    {
+      field: "charset",
+      current: input.charset,
+      baseline: input.detail?.charset,
+      trim: true,
+    },
+    {
+      field: "locationPrefix",
+      current: input.locationPrefix,
+      baseline: input.detail?.locationPrefix,
+      trim: true,
+    },
+    {
+      field: "locationSuffix",
+      current: input.locationSuffix,
+      baseline: input.detail?.locationSuffix,
+      trim: true,
+    },
+    {
+      field: "publishWhen",
+      current: input.publishWhen,
+      baseline: input.detail?.publishWhen,
+      trim: false,
+    },
+    {
+      field: "globalTemplateUsage",
+      current: input.globalTemplateUsage,
+      baseline: input.detail?.globalTemplateUsage,
+      trim: false,
+    },
+  ]);
+  applyChangedGlobalTemplate(body, input.globalTemplate, input.detail);
+  applyChangedBindings(body, input.bindings, input.initialBindings);
+  applyChangedSlots(
+    body,
+    input.slotKeys,
+    input.initialSlotKeys,
+    input.slotPayloadFor,
+  );
+  applyChangedNamedRefs(
+    body,
+    "associatedContentTypes",
+    input.contentTypes,
+    input.initialContentTypes,
+  );
+  applyChangedNamedRefs(
+    body,
+    "associatedSites",
+    input.sites,
+    input.initialSites,
+    input.sitesLoadFailed,
+  );
+  return body;
+}
+
 export function TemplateDetailPanel({
   idOrName,
   catalogGuid,
@@ -1066,45 +1349,40 @@ export function TemplateDetailPanel({
     if (next == null) {
       return;
     }
-    setLabel(next.label || "");
-    setLabelShown(storedTemplateLabel(next.label));
+    const drafts = templateDraftResetValues(next);
+    setLabel(drafts.label);
+    setLabelShown(drafts.labelShown);
     setLabelEditing(false);
     setLabelDraft("");
     setLabelError(null);
     setLabelNotice(null);
-    setDescription(next.description || "");
-    setDescriptionShown(storedTemplateDescription(next.description));
+    setDescription(drafts.description);
+    setDescriptionShown(drafts.descriptionShown);
     setDescriptionEditing(false);
     setDescriptionDraft("");
     setDescriptionError(null);
     setDescriptionNotice(null);
-    setSource(asSourceText(next.templateSource));
-    setAssembler(next.assembler || "");
-    setAssemblyUrl(next.assemblyUrl || "");
-    setStyleSheet(next.styleSheet || "");
-    setTemplateType(next.templateType || "");
-    setOutputFormat(next.outputFormat || "");
-    setAaType(next.aaType || "");
-    setMimeType(next.mimeType || "");
-    setCharset(next.charset || "");
-    setLocationPrefix(next.locationPrefix || "");
-    setLocationSuffix(next.locationSuffix || "");
-    setPublishWhen(next.publishWhen || "");
-    setGlobalTemplateUsage(next.globalTemplateUsage || "");
-    setGlobalTemplate(globalTemplateValue(next));
+    setSource(drafts.source);
+    setAssembler(drafts.assembler);
+    setAssemblyUrl(drafts.assemblyUrl);
+    setStyleSheet(drafts.styleSheet);
+    setTemplateType(drafts.templateType);
+    setOutputFormat(drafts.outputFormat);
+    setAaType(drafts.aaType);
+    setMimeType(drafts.mimeType);
+    setCharset(drafts.charset);
+    setLocationPrefix(drafts.locationPrefix);
+    setLocationSuffix(drafts.locationSuffix);
+    setPublishWhen(drafts.publishWhen);
+    setGlobalTemplateUsage(drafts.globalTemplateUsage);
+    setGlobalTemplate(drafts.globalTemplate);
     setBindings(baselineBindingRows(next.bindings));
     setExpandedExprRows(new Set());
-    setSlotKeys(
-      new Set(
-        asSlotList(next.slots)
-          .map((s) => slotKey(s))
-          .filter((x) => x.length > 0),
-      ),
-    );
-    setContentTypes(cloneNamedObjectRefs(next.associatedContentTypes));
+    setSlotKeys(drafts.slotKeys);
+    setContentTypes(drafts.contentTypes);
     setNewCtName("");
     setCtError(null);
-    setSites(cloneNamedObjectRefs(next.associatedSites));
+    setSites(drafts.sites);
     setNewSiteName("");
     setSiteError(null);
     setPendingUnassign(null);
@@ -1466,63 +1744,35 @@ export function TemplateDetailPanel({
   }
 
   function templateSavePayload(keys: Set<string>): TemplateUpdateBody {
-    return {
+    return buildTemplateSavePayload({
+      detail,
       label,
       description,
-      templateSource: source,
-      ...(assembler !== (detail?.assembler || "")
-        ? { assembler: assembler.trim() }
-        : {}),
-      ...(assemblyUrl !== (detail?.assemblyUrl || "")
-        ? { assemblyUrl: assemblyUrl.trim() }
-        : {}),
-      ...(styleSheet !== (detail?.styleSheet || "")
-        ? { styleSheet: styleSheet.trim() }
-        : {}),
-      ...(templateType !== (detail?.templateType || "")
-        ? { templateType }
-        : {}),
-      ...(outputFormat !== (detail?.outputFormat || "")
-        ? { outputFormat }
-        : {}),
-      ...(aaType !== (detail?.aaType || "") ? { aaType } : {}),
-      ...(mimeType !== (detail?.mimeType || "")
-        ? { mimeType: mimeType.trim() }
-        : {}),
-      ...(charset !== (detail?.charset || "")
-        ? { charset: charset.trim() }
-        : {}),
-      ...(locationPrefix !== (detail?.locationPrefix || "")
-        ? { locationPrefix: locationPrefix.trim() }
-        : {}),
-      ...(locationSuffix !== (detail?.locationSuffix || "")
-        ? { locationSuffix: locationSuffix.trim() }
-        : {}),
-      ...(publishWhen !== (detail?.publishWhen || "") ? { publishWhen } : {}),
-      ...(globalTemplateUsage !== (detail?.globalTemplateUsage || "")
-        ? { globalTemplateUsage }
-        : {}),
-      ...(globalTemplate !== globalTemplateValue(detail)
-        ? { globalTemplate: { stringValue: globalTemplate.trim() } }
-        : {}),
-      ...(bindingsEqual(bindings, initialBindings)
-        ? {}
-        : {
-            bindings: bindings.map((b, i) => ({
-              executionOrder:
-                b.executionOrder != null && b.executionOrder > 0 ? b.executionOrder : i + 1,
-              variable: (b.variable || "").trim(),
-              expression: (b.expression || "").trim(),
-            })),
-          }),
-      ...(slotsEqual(keys, initialSlotKeys) ? {} : { slots: slotPayloadFor(keys) }),
-      ...(namedObjectRefsEqual(contentTypes, initialContentTypes)
-        ? {}
-        : { associatedContentTypes: toNamedObjectRefPayload(contentTypes) }),
-      ...(namedObjectRefsEqual(sites, initialSites) || sitesLoadFailed
-        ? {}
-        : { associatedSites: toNamedObjectRefPayload(sites) }),
-    };
+      source,
+      assembler,
+      assemblyUrl,
+      styleSheet,
+      templateType,
+      outputFormat,
+      aaType,
+      mimeType,
+      charset,
+      locationPrefix,
+      locationSuffix,
+      publishWhen,
+      globalTemplateUsage,
+      globalTemplate,
+      bindings,
+      initialBindings,
+      slotKeys: keys,
+      initialSlotKeys,
+      slotPayloadFor,
+      contentTypes,
+      initialContentTypes,
+      sites,
+      initialSites,
+      sitesLoadFailed,
+    });
   }
 
   function applySavedTemplate(saved: TemplateDetail) {
