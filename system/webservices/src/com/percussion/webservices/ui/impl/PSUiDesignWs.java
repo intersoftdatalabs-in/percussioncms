@@ -4892,7 +4892,7 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    static void applyDisplayFormatPropertiesFromDb(Connection conn, PSDisplayFormat df, int displayId)
          throws SQLException
    {
-      if (conn == null || df == null || displayId <= 0)
+      if (conn == null || df == null || displayId < 0)
          return;
       String sql = "SELECT PROPERTYNAME, PROPERTYVALUE FROM PSX_DISPLAYFORMATPROPERTIES WHERE PROPERTYID = ?";
       List<DisplayFormatPropertySpec> rows = new ArrayList<>();

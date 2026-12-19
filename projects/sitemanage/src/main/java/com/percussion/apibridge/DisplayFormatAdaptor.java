@@ -416,6 +416,19 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     if (isCompleteCopySource(existing)) {
       return existing;
     }
+    PSDisplayFormat nativeDf = loadCompleteNativeForCopy(key, existing);
+    if (nativeDf == null) {
+      nativeDf = loadCompleteNativeByGuid(existing, key, session, user);
+    }
+    if (nativeDf != null) {
+      return copyDisplayFormat(nativeDf);
+    }
+    throw new WebApplicationException(
+        "Could not load complete display format source for copy: " + key, 409);
+  }
+
+  private PSDisplayFormat loadCompleteNativeForCopy(String key, DisplayFormat existing)
+      throws PSCmsException, PSUnknownNodeTypeException {
     PSDisplayFormat nativeDf = loadCompleteNativeForCopy(key);
     if (nativeDf == null
         && existing != null
@@ -423,29 +436,37 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
         && !key.equalsIgnoreCase(existing.getName())) {
       nativeDf = loadCompleteNativeForCopy(existing.getName());
     }
-    if (nativeDf != null) {
-      return copyDisplayFormat(nativeDf);
-    }
+    return nativeDf;
+  }
+
+  private PSDisplayFormat loadCompleteNativeByGuid(
+      DisplayFormat existing, String key, String session, String user)
+      throws PSCmsException, PSUnknownNodeTypeException {
     IPSGuid id = resolveGuid(existing);
-    if (id != null) {
-      try {
-        List<PSDisplayFormat> loaded =
-            designWs.loadDisplayFormats(List.of(id), false, false, session, user);
-        if (loaded != null && !loaded.isEmpty() && loaded.get(0) != null) {
-          PSDisplayFormat candidate = loaded.get(0);
-          if ((namesMatchIgnoreCase(existing.getName(), candidate.getName())
-                  || candidate.getDisplayId() == existing.getDisplayId())
-              && candidate.getColumnContainer() != null
-              && candidate.getColumnContainer().size() > 0) {
-            return copyDisplayFormat(candidate);
-          }
-        }
-      } catch (PSErrorResultsException e) {
-        log.debug("Display format copy source load failed for {}: {}", key, e.toString());
-      }
+    if (id == null || existing == null) {
+      return null;
     }
-    throw new WebApplicationException(
-        "Could not load complete display format source for copy: " + key, 409);
+    try {
+      List<PSDisplayFormat> loaded =
+          designWs.loadDisplayFormats(List.of(id), false, false, session, user);
+      if (loaded == null || loaded.isEmpty() || loaded.get(0) == null) {
+        return null;
+      }
+      PSDisplayFormat candidate = loaded.get(0);
+      boolean identityMatches =
+          namesMatchIgnoreCase(existing.getName(), candidate.getName())
+              || candidate.getDisplayId() == existing.getDisplayId();
+      return identityMatches && hasNativeColumns(candidate) ? candidate : null;
+    } catch (PSErrorResultsException e) {
+      log.debug("Display format copy source load failed for {}: {}", key, e.toString());
+      return null;
+    }
+  }
+
+  private static boolean hasNativeColumns(PSDisplayFormat df) {
+    return df != null
+        && df.getColumnContainer() != null
+        && df.getColumnContainer().size() > 0;
   }
 
   private static boolean isCompleteCopySource(DisplayFormat existing) {

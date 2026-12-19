@@ -378,6 +378,15 @@ class PSUiDesignWsDisplayFormatPersistTest {
       st.execute(
           "INSERT INTO PSX_DISPLAYFORMATCOLUMNS (DISPLAYID, SOURCE, DISPLAYNAME, TYPE, RENDERTYPE, SORTORDER, SEQUENCE, DESCRIPTION, WIDTH) "
               + "VALUES (0, 'sys_statename', 'State', 0, 'Text', 'A', 1, NULL, NULL)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATPROPERTIES (PROPERTYID, PROPERTYNAME, PROPERTYVALUE, DESCRIPTION) "
+              + "VALUES (0, 'sortColumn', 'sys_title', NULL)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATPROPERTIES (PROPERTYID, PROPERTYNAME, PROPERTYVALUE, DESCRIPTION) "
+              + "VALUES (0, 'sys_community', '55', NULL)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATPROPERTIES (PROPERTYID, PROPERTYNAME, PROPERTYVALUE, DESCRIPTION) "
+              + "VALUES (0, 'folders', 'yes', NULL)");
 
       PSDisplayFormat loaded = PSUiDesignWs.loadDisplayFormatFromDb(conn, -1, "Default");
 
@@ -385,6 +394,9 @@ class PSUiDesignWsDisplayFormatPersistTest {
       assertEquals(0, loaded.getDisplayId());
       assertEquals("Default", loaded.getName());
       assertEquals(2, loaded.getColumnContainer().size());
+      assertEquals("sys_title", loaded.getSortedColumnName());
+      assertTrue(loaded.doesPropertyHaveValue(PSDisplayFormat.PROP_COMMUNITY, "55"));
+      assertTrue(loaded.isValidForFolder());
     }
   }
 
