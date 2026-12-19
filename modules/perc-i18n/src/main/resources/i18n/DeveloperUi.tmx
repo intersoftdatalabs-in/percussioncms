@@ -5427,5 +5427,80 @@
     <tu tuid="perc.ui.developer@Legacy variant properties. Edit the assembly URL and style sheet path with the design lock held, then save.">
       <tuv xml:lang="en-us"><seg>Legacy variant properties. Edit the assembly URL and style sheet path with the design lock held, then save.</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@Name is the catalog key. Use Rename display format to change the name.">
+      <tuv xml:lang="en-us"><seg>Name is the catalog key. Use Rename display format to change the name.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy display format">
+      <tuv xml:lang="en-us"><seg>Copy display format</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy label, description, columns, default sort, allowed communities, and usage flags from">
+      <tuv xml:lang="en-us"><seg>Copy label, description, columns, default sort, allowed communities, and usage flags from</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@The source is not locked or modified. Packaged/system formats can be copied into editable formats.">
+      <tuv xml:lang="en-us"><seg>The source is not locked or modified. Packaged/system formats can be copied into editable formats.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New display format name">
+      <tuv xml:lang="en-us"><seg>New display format name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not copy display format.">
+      <tuv xml:lang="en-us"><seg>Could not copy display format.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Display format copied.">
+      <tuv xml:lang="en-us"><seg>Display format copied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename display format">
+      <tuv xml:lang="en-us"><seg>Rename display format</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename this display format. The catalog and title show the new name only after the server accepts it. Label, description, columns, default sort, allowed communities, and usage flags stay as they are.">
+      <tuv xml:lang="en-us"><seg>Rename this display format. The catalog and title show the new name only after the server accepts it. Label, description, columns, default sort, allowed communities, and usage flags stay as they are.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename">
+      <tuv xml:lang="en-us"><seg>Rename</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Renaming...">
+      <tuv xml:lang="en-us"><seg>Renaming...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Display format renamed.">
+      <tuv xml:lang="en-us"><seg>Display format renamed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not rename display format.">
+      <tuv xml:lang="en-us"><seg>Could not rename display format.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Packaged/system display formats cannot be renamed.">
+      <tuv xml:lang="en-us"><seg>Packaged/system display formats cannot be renamed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy search">
+      <tuv xml:lang="en-us"><seg>Copy search</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy type, label, description, display format, custom URL, options, and field criteria from">
+      <tuv xml:lang="en-us"><seg>Copy type, label, description, display format, custom URL, options, and field criteria from</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@The source is not locked or modified. Packaged/system searches can be copied into editable user searches.">
+      <tuv xml:lang="en-us"><seg>The source is not locked or modified. Packaged/system searches can be copied into editable user searches.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New search name">
+      <tuv xml:lang="en-us"><seg>New search name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not copy search.">
+      <tuv xml:lang="en-us"><seg>Could not copy search.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search copied.">
+      <tuv xml:lang="en-us"><seg>Search copied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy view">
+      <tuv xml:lang="en-us"><seg>Copy view</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@The source is not locked or modified. Packaged/system standard views can be copied; Inbox-family views cannot be copied.">
+      <tuv xml:lang="en-us"><seg>The source is not locked or modified. Packaged/system standard views can be copied; Inbox-family views cannot be copied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New view name">
+      <tuv xml:lang="en-us"><seg>New view name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not copy view.">
+      <tuv xml:lang="en-us"><seg>Could not copy view.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@View copied.">
+      <tuv xml:lang="en-us"><seg>View copied.</seg></tuv>
+    </tu>
   </body>
 </tmx>

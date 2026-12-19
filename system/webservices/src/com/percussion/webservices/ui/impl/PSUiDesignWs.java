@@ -965,19 +965,67 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
     */
    private PSDisplayFormat loadDisplayFormat(String name)
    {
+      // DB row is authoritative for columns/properties; XML catalog loads can
+      // return a default-column placeholder for seeded DISPLAYID 0 (Default).
+      PSDisplayFormat fromDb = loadDisplayFormatFromDb(-1, name);
+      if (fromDb != null && hasDisplayFormatColumns(fromDb))
+         return fromDb;
+
       List<IPSCatalogSummary> results = findDisplayFormats(name, null);
       for (IPSCatalogSummary summary : results)
       {
          if (summary.getName() != null && summary.getName().equalsIgnoreCase(name))
          {
             PSDisplayFormat loaded = loadDisplayFormat(summary.getGUID());
-            if (loaded != null && name.equalsIgnoreCase(loaded.getName()))
+            if (loaded != null
+                  && name.equalsIgnoreCase(loaded.getName())
+                  && hasDisplayFormatColumns(loaded))
             {
                return loaded;
             }
          }
       }
-      return loadDisplayFormatFromDb(-1, name);
+      return fromDb;
+   }
+
+   /** True when a loaded display format carries at least one usable column (DB/XML complete). */
+   private static boolean hasDisplayFormatColumns(PSDisplayFormat df)
+   {
+      return df != null
+            && df.getColumnContainer() != null
+            && df.getColumnContainer().size() > 0;
+   }
+
+   /**
+    * Fallback DB load for a requested GUID. DISPLAYID 0 is a valid seeded format
+    * (Default), so resolve its catalog name when the uuid is non-positive.
+    */
+   private PSDisplayFormat loadDisplayFormatFromDbForId(IPSGuid id)
+   {
+      if (id == null)
+         return null;
+      if (id.getUUID() > 0)
+         return loadDisplayFormatFromDb(id.getUUID(), null);
+      try
+      {
+         List<IPSCatalogSummary> summaries = findDisplayFormats(null, null);
+         if (summaries != null)
+         {
+            for (IPSCatalogSummary summary : summaries)
+            {
+               if (summary == null || summary.getGUID() == null)
+                  continue;
+               if (summary.getGUID().equals(id))
+                  return loadDisplayFormatFromDb(-1, summary.getName());
+            }
+         }
+      }
+      catch (PSErrorException e)
+      {
+         ms_log.debug("Could not resolve display format catalog for id {}: {}", id,
+               e.toString());
+      }
+      return null;
    }
 
    /**
@@ -995,14 +1043,22 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    {
       try
       {
+         // DISPLAYID 0 (seeded Default) is a valid persisted row; load from DB by
+         // catalog name instead of returning an empty-column XML placeholder.
+         if (id != null && id.getUUID() <= 0)
+         {
+            PSDisplayFormat fromDb = loadDisplayFormatFromDbForId(id);
+            if (fromDb != null && hasDisplayFormatColumns(fromDb))
+               return fromDb;
+         }
          String session = (String) PSRequestInfo.getRequestInfo(PSRequestInfo.KEY_JSESSIONID);
          String user = (String) PSRequestInfo.getRequestInfo(PSRequestInfo.KEY_USER);
          List<PSDisplayFormat> dispList =
                loadDisplayFormats(Collections.singletonList(id), false, false, session, user);
          if (dispList.isEmpty() || dispList.get(0) == null)
-            return id == null ? null : loadDisplayFormatFromDb(id.getUUID(), null);
+            return id == null ? null : loadDisplayFormatFromDbForId(id);
          PSDisplayFormat loaded = dispList.get(0);
-         if (id != null && loaded.getDisplayId() == id.getUUID())
+         if (id != null && loaded.getDisplayId() == id.getUUID() && hasDisplayFormatColumns(loaded))
             return loaded;
          ms_log.debug("Rejecting display format replay name={} displayId={} for requested {}",
                loaded.getName(), loaded.getDisplayId(), id);
@@ -1012,7 +1068,7 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
          ms_log.error("Failed to load display format with id = {}. Error: {}" , id,
                  PSExceptionUtils.getMessageForLog(e));
       }
-      return id == null ? null : loadDisplayFormatFromDb(id.getUUID(), null);
+      return id == null ? null : loadDisplayFormatFromDbForId(id);
    }
 
    /*
@@ -4268,11 +4324,11 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
     * the name and community visibility. Catalog query inner-joins columns, so
     * sys_title is required. Properties are replaced (not insert-only) so
     * {@code sys_community=-1} does not linger after a restricted PUT.
-    * An existing row keeps its {@code INTERNALNAME}. {@code DISPLAYNAME} is updated
-    * so a later label-only save is what the catalog lists. A blank label is the
-    * internal name, not an empty name. {@code DESCRIPTION} is updated so a later
-    * description-only save is what the catalog lists. A blank description is
-    * stored as null and loads as empty.
+    * An existing row has its {@code INTERNALNAME} updated so a rename persists.
+    * {@code DISPLAYNAME} is updated so a later label-only save is what the catalog
+    * lists. A blank label is the internal name, not an empty name. {@code DESCRIPTION}
+    * is updated so a later description-only save is what the catalog lists. A blank
+    * description is stored as null and loads as empty.
     */
    static void ensureDisplayFormatRowPersisted(PSDisplayFormat df)
    {
@@ -4293,6 +4349,7 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
                   throw insertEx;
             }
          }
+         updateDisplayFormatInternalName(conn, spec);
          updateDisplayFormatDescription(conn, spec);
          updateDisplayFormatLabel(conn, spec);
          ensureDisplayFormatColumns(conn, spec);
@@ -4475,10 +4532,28 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    }
 
    /**
+    * Write {@code INTERNALNAME} on an existing {@code PSX_DISPLAYFORMATS} row so
+    * a REST rename persists (case-only changes included).
+    */
+   static void updateDisplayFormatInternalName(Connection conn, DisplayFormatRowSpec spec)
+         throws SQLException
+   {
+      if (spec == null || StringUtils.isBlank(spec.internalName))
+         throw new IllegalArgumentException("internal name is required");
+      String sql = "UPDATE PSX_DISPLAYFORMATS SET INTERNALNAME = ? WHERE DISPLAYID = ?";
+      try (PreparedStatement ps = conn.prepareStatement(sql))
+      {
+         ps.setString(1, spec.internalName);
+         ps.setInt(2, spec.displayId);
+         ps.executeUpdate();
+      }
+   }
+
+   /**
     * Write {@code DISPLAYNAME} on an existing {@code PSX_DISPLAYFORMATS} row.
-    * {@code INTERNALNAME} stays. A blank display name is refused so a label
-    * clear cannot wipe the catalog name. The caller stores the internal name
-    * when the requested label is blank.
+    * {@code INTERNALNAME} is handled by {@link #updateDisplayFormatInternalName}.
+    * A blank display name is refused so a label clear cannot wipe the catalog
+    * name. The caller stores the internal name when the requested label is blank.
     */
    static void updateDisplayFormatLabel(Connection conn, DisplayFormatRowSpec spec) throws SQLException
    {
@@ -4754,7 +4829,7 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
             description = rs.getString(4);
          }
       }
-      if (id <= 0 || StringUtils.isBlank(internal))
+      if (id < 0 || StringUtils.isBlank(internal))
          return null;
       if (StringUtils.isNotBlank(internalName) && !internal.equalsIgnoreCase(internalName))
          return null;
@@ -4817,8 +4892,18 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    static void applyDisplayFormatPropertiesFromDb(Connection conn, PSDisplayFormat df, int displayId)
          throws SQLException
    {
-      if (conn == null || df == null || displayId <= 0)
+      if (conn == null || df == null || displayId < 0)
          return;
+      List<DisplayFormatPropertySpec> rows = loadDisplayFormatPropertiesFromDb(conn, displayId);
+      if (rows.isEmpty())
+         return;
+      applyDisplayFormatCommunitiesFromDb(df, rows);
+      applyNonCommunityDisplayFormatProperties(df, rows);
+   }
+
+   private static List<DisplayFormatPropertySpec> loadDisplayFormatPropertiesFromDb(
+         Connection conn, int displayId) throws SQLException
+   {
       String sql = "SELECT PROPERTYNAME, PROPERTYVALUE FROM PSX_DISPLAYFORMATPROPERTIES WHERE PROPERTYID = ?";
       List<DisplayFormatPropertySpec> rows = new ArrayList<>();
       try (PreparedStatement ps = conn.prepareStatement(sql))
@@ -4830,14 +4915,17 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
             {
                String name = rs.getString(1);
                String value = rs.getString(2);
-               if (StringUtils.isBlank(name) || StringUtils.isBlank(value))
-                  continue;
-               rows.add(new DisplayFormatPropertySpec(name, value, null));
+               if (!StringUtils.isBlank(name) && !StringUtils.isBlank(value))
+                  rows.add(new DisplayFormatPropertySpec(name, value, null));
             }
          }
       }
-      if (rows.isEmpty())
-         return;
+      return rows;
+   }
+
+   private static void applyDisplayFormatCommunitiesFromDb(
+         PSDisplayFormat df, List<DisplayFormatPropertySpec> rows)
+   {
       boolean hasSpecificCommunity = false;
       boolean hasCommunityAll = false;
       for (DisplayFormatPropertySpec prop : rows)
@@ -4849,30 +4937,31 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
          else
             hasSpecificCommunity = true;
       }
-      if (hasSpecificCommunity || hasCommunityAll)
+      if (!hasSpecificCommunity && !hasCommunityAll)
+         return;
+      df.removeProperty(PSDisplayFormat.PROP_COMMUNITY, null, false);
+      if (!hasSpecificCommunity)
       {
-         df.removeProperty(PSDisplayFormat.PROP_COMMUNITY, null, false);
-         if (hasSpecificCommunity)
-         {
-            for (DisplayFormatPropertySpec prop : rows)
-            {
-               if (PSDisplayFormat.PROP_COMMUNITY.equals(prop.name)
-                     && !PSDisplayFormat.PROP_COMMUNITY_ALL.equals(prop.value))
-               {
-                  df.addCommunity(prop.value);
-               }
-            }
-         }
-         else
-         {
-            df.addCommunity(null);
-         }
+         df.addCommunity(null);
+         return;
       }
       for (DisplayFormatPropertySpec prop : rows)
       {
-         if (PSDisplayFormat.PROP_COMMUNITY.equals(prop.name))
-            continue;
-         df.setProperty(prop.name, prop.value, true);
+         if (PSDisplayFormat.PROP_COMMUNITY.equals(prop.name)
+               && !PSDisplayFormat.PROP_COMMUNITY_ALL.equals(prop.value))
+         {
+            df.addCommunity(prop.value);
+         }
+      }
+   }
+
+   private static void applyNonCommunityDisplayFormatProperties(
+         PSDisplayFormat df, List<DisplayFormatPropertySpec> rows)
+   {
+      for (DisplayFormatPropertySpec prop : rows)
+      {
+         if (!PSDisplayFormat.PROP_COMMUNITY.equals(prop.name))
+            df.setProperty(prop.name, prop.value, true);
       }
    }
 

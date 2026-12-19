@@ -935,7 +935,8 @@ public final class PSDisplayFormat extends PSVersionableDbComponent
     if (str == null || str.trim().length() == 0)
       throw new IllegalArgumentException("display name must be null or empty");
 
-    if (str.equalsIgnoreCase(m_strInternalName)) return;
+    // Case-only rename is a real name change (parity with PSSearch#setInternalName).
+    if (str.equals(m_strInternalName)) return;
     if (str.length() > INTERNALNAME_LENGTH)
       throw new IllegalArgumentException(
           "internal name must not exceed " + INTERNALNAME_LENGTH + " characeters");

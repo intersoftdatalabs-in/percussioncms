@@ -2087,6 +2087,8 @@ clients can load **Object ACL** via `GET /services/acls/object/{guid}`.
 | `GET` | `/services/displayformats/{idOrName}` | Load one format by internal name or GUID string |
 | `POST` | `/services/displayformats` | **Admin.** Create a format (`createDisplayFormats` then `saveDisplayFormats`) |
 | `PUT` | `/services/displayformats/{idOrName}` | **Admin.** Update `label`/`displayName` and/or `description`; `columns` replaces the column list when present; `sortedColumnNames` persists default sort (with `columns` uses that column's `ascendingSort`; without `columns` matches the stored list and keeps existing direction); `allowedCommunities` replaces community visibility when present |
+| `POST` | `/services/displayformats/{idOrName}/copy` | **Admin.** Copy a format to the new `name` in the `DisplayFormatCopy` body (label, description, columns, default sort, allowed communities, usage flags; source not locked or modified; packaged sources allowed) |
+| `POST` | `/services/displayformats/{idOrName}/rename` | **Admin.** Rename a user format via design-WS lock/load/save (new `name` in the `DisplayFormatRename` body; packaged/system is **403**) |
 | `DELETE` | `/services/displayformats/{idOrName}` | **Admin.** Delete a user format (loaded component XML persist; dependents `ignoreDependencies=false`) |
 
 JSON wraps the list as `DisplayFormatList` (`{"DisplayFormatList":[…]}`) including the empty
@@ -2132,6 +2134,8 @@ and the restricted rows when it is not. The Developer SPA edits columns, default
 (`validForFolder`, `validForViewsAndSearches`, `validForRelatedContent`) are **derived
 from columns** the same way Workbench computes them — they are not independently
 persisted on PUT.
+
+Copy (`POST /services/displayformats/{idOrName}/copy`, body `{ "DisplayFormatCopy": { "name": "newName" } }`) clones label (or uses the new name when the source label equals its name), description, columns and per-column properties, default sort, allowed communities, and usage flags into a new unique format. The source is neither locked nor modified; packaged/system formats can be copied. If only catalog-summary metadata can be resolved (full columns/communities cannot be loaded), copy fails with **409** and creates nothing. Invalid name is **400**, duplicate name is **409**, missing source is **404**, and non-Admin is **403**. Rename (`POST /services/displayformats/{idOrName}/rename`, body `{ "DisplayFormatRename": { "name": "newName" } }`) loads with a design lock and changes only the internal name (case-only changes persist). Label, description, columns, default sort, allowed communities, and usage flags stay unchanged. Packaged/system source or target names are **403**; duplicate name or lock conflict is **409**; invalid name is **400**; missing source is **404**; non-Admin is **403**.
 
 Delete (`DELETE /services/displayformats/{idOrName}`) returns **204** when the format is
 removed from the catalog; a following `GET` is **404**. The REST adaptor loads the format
@@ -2321,6 +2325,8 @@ created name (durable persist; a second POST of that name is **409**).
 | `GET` | `/services/views/{idOrName}` | Load one view by name, numeric id, or GUID string (includes `guid` for Object ACL) |
 | `POST` | `/services/views` | **Admin.** Create a standard (field-criteria) view or a **user** custom URL view (`createViews` then `saveViews`) |
 | `PUT` | `/services/views/{idOrName}` | **Admin.** Update label, description, type, display format, `url` (user custom URL views), and/or `fields` (omit to leave criteria unchanged; empty array clears; unknown field is 400) |
+| `POST` | `/services/views/{idOrName}/rename` | **Admin.** Rename a custom view (`ViewRename` body; packaged/system is **403**) |
+| `POST` | `/services/views/{idOrName}/copy` | **Admin.** Copy a view to the new `name` in the `ViewCopy` body (type, label, description, display format, custom URL, FTS/folder-scope options, field criteria; packaged standard sources allowed; protected Inbox-family views **409**; source not locked or modified) |
 | `DELETE` | `/services/views/{idOrName}` | **Admin.** Delete a user/standard view (`deleteViews`, `ignoreDependencies=false`) |
 | `POST` | `/services/views/{idOrName}/execute` | Execute a **standard** (field-criteria) view or a **custom URL** view (path-safe classic `app/page`; **Admin** required for user custom URL views; Inbox-family stays operator-executable) |
 
@@ -2425,6 +2431,8 @@ display format / `url` leave stored values unchanged. A user custom URL view may
 packaged `sys_cxViews` catalog keys (`Inbox`, `Outbox`, `Recent`, `Session`,
 `Checked_Out_By_Me`, `DuplicateFolderPaths`) are **409** (not mutated; the lock is
 not stolen). Locked-by-another-user is **409**. Non-Admin is **403**.
+
+Copy (`POST /services/views/{idOrName}/copy`, body `{ "ViewCopy": { "name": "newName" } }`) clones type, label, description, display format, custom URL, FTS/folder-scope options, execution properties (including external-engine properties), native field criteria (multi-value IN/BETWEEN and external operators preserved), case sensitivity, maximum result size, parent category, and the user-customizable flag into a new unique view (community visibility and community new-search defaults are not inherited); packaged standard sources (`View_All`) are allowed and the source is neither locked nor modified. Protected Inbox-family custom URL sources and packaged target names are **409**. Invalid name is **400**, duplicate name is **409**, missing source is **404**, and non-Admin is **403**. Rename (`POST /services/views/{idOrName}/rename`, body `{ "ViewRename": { "name": "newName" } }`) changes only the internal name; packaged/system sources or targets are **403**, duplicate name or lock conflict is **409**, invalid name is **400**, missing source is **404**, non-Admin is **403**.
 
 Delete (`DELETE /services/views/{idOrName}`) returns **204** when removed; a following
 `GET` is **404**. Unknown id/name is **404**. Inbox-family and packaged `sys_cxViews`
@@ -3744,6 +3752,8 @@ custom `url`) and field criteria on user/standard searches — see
 | `GET` | `/services/searches/{idOrName}` | Load one search or view by name, label, GUID, or numeric id |
 | `POST` | `/services/searches` | **Admin.** Create a search (`createSearches` then `saveSearches`) |
 | `PUT` | `/services/searches/{idOrName}` | **Admin.** Update label, description, type, display format, custom `url`, and/or field criteria |
+| `POST` | `/services/searches/{idOrName}/rename` | **Admin.** Rename a custom search (`SearchRename` body; packaged/system is **403**) |
+| `POST` | `/services/searches/{idOrName}/copy` | **Admin.** Copy a search to the new `name` in the `SearchCopy` body (type, label, description, display format, custom URL, FTS/folder-scope options, field criteria; packaged sources allowed; source not locked or modified) |
 | `DELETE` | `/services/searches/{idOrName}` | **Admin.** Delete a search (`deleteSearches`, `ignoreDependencies=false`) |
 | `POST` | `/services/searches/{idOrName}/execute` | Execute a standard/user search or view (not a custom URL) |
 
@@ -3787,6 +3797,8 @@ field criteria in order (`fieldName`, `operator`, `fieldValue`, `position`). Omi
 field name is **400**. Packaged/system searches (`Default_Search`, `RC_Search`) reject
 field mutation with **409** (the lock is not stolen). Unknown id/name is
 **404**. A view key is **400**. Locked-by-another-user is **409**. Non-Admin is **403**.
+
+Copy (`POST /services/searches/{idOrName}/copy`, body `{ "SearchCopy": { "name": "newName" } }`) clones type, label, description, display format, custom URL, FTS/folder-scope options, execution properties (including external-engine properties), native field criteria (multi-value IN/BETWEEN and external operators preserved), case sensitivity, maximum result size, parent category, and the user-customizable flag into a new unique search (community visibility and community new-search defaults are not inherited); packaged/system sources (`Default_Search`, `RC_Search`) are allowed and the source is neither locked nor modified. Invalid name is **400**, a view source is **400**, duplicate name is **409**, missing source is **404**, and non-Admin is **403**. Rename (`POST /services/searches/{idOrName}/rename`, body `{ "SearchRename": { "name": "newName" } }`) changes only the internal name; packaged/system sources or targets are **403**, duplicate name or lock conflict is **409**, invalid name is **400**, missing source is **404**, non-Admin is **403**.
 
 Delete (`DELETE /services/searches/{idOrName}`) returns **204** when removed; a following
 `GET` is **404**. Unknown id/name is **404**. Dependents or a lock held by another user are

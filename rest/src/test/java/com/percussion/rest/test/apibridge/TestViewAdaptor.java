@@ -76,6 +76,16 @@ public class TestViewAdaptor implements IViewAdaptor {
   }
 
   @Override
+  public ViewDef copyView(String idOrName, String newName) {
+    ViewDef copied = findViewByKey(idOrName);
+    if (copied == null) {
+      copied = new ViewDef();
+    }
+    copied.setName(newName);
+    return copied;
+  }
+
+  @Override
   public boolean deleteView(String idOrName) {
     return false;
   }

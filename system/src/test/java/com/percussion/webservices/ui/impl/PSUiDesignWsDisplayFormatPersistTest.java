@@ -296,6 +296,29 @@ class PSUiDesignWsDisplayFormatPersistTest {
       assertEquals("QaH2Df", echoed.getName());
       assertEquals("", echoed.getDescription());
 
+      // Rename updates INTERNALNAME on the existing row and leaves label/columns.
+      source.setInternalName("QaH2DfRenamed");
+      PSUiDesignWs.DisplayFormatRowSpec renamedSpec =
+          PSUiDesignWs.displayFormatRowSpec(source);
+      PSUiDesignWs.updateDisplayFormatInternalName(conn, renamedSpec);
+      PSDisplayFormat renamedRow =
+          PSUiDesignWs.loadDisplayFormatFromDb(conn, spec.displayId, "QaH2DfRenamed");
+      assertEquals("QaH2DfRenamed", renamedRow.getName());
+      assertEquals("QaH2Df", renamedRow.getDisplayName());
+      assertTrue(renamedRow.getColumnContainer().size() >= 1);
+      assertThrows(
+          IllegalArgumentException.class,
+          () ->
+              PSUiDesignWs.updateDisplayFormatInternalName(
+                  conn,
+                  new PSUiDesignWs.DisplayFormatRowSpec(
+                      spec.displayId, " ", "QaH2Df", null, 0, List.of(), List.of())));
+      // Restore the original internal name for the remaining assertions.
+      PSUiDesignWs.updateDisplayFormatInternalName(conn, spec);
+      PSDisplayFormat restoredRow =
+          PSUiDesignWs.loadDisplayFormatFromDb(conn, spec.displayId, spec.internalName);
+      assertEquals("QaH2Df", restoredRow.getName());
+
       assertThrows(
           IllegalArgumentException.class,
           () ->
@@ -312,6 +335,68 @@ class PSUiDesignWsDisplayFormatPersistTest {
       assertFalse(PSUiDesignWs.displayFormatRowExists(conn, spec.displayId, spec.internalName));
       assertFalse(PSUiDesignWs.displayFormatColumnExists(conn, spec.displayId, "sys_title"));
       assertNull(PSUiDesignWs.loadDisplayFormatFromDb(conn, spec.displayId, spec.internalName));
+    }
+  }
+
+  @Test
+  void loadDisplayFormatFromDb_acceptsSeededDisplayIdZero() throws Exception {
+    String url = "jdbc:h2:mem:seededDisplayZero" + System.nanoTime();
+    try (Connection conn = DriverManager.getConnection(url);
+        Statement st = conn.createStatement()) {
+      st.execute(
+          "CREATE TABLE PSX_DISPLAYFORMATS ("
+              + "DISPLAYID INTEGER NOT NULL PRIMARY KEY,"
+              + "INTERNALNAME VARCHAR(255) NOT NULL,"
+              + "DISPLAYNAME VARCHAR(255) NOT NULL,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "VERSION INTEGER NOT NULL)");
+      st.execute(
+          "CREATE TABLE PSX_DISPLAYFORMATCOLUMNS ("
+              + "DISPLAYID INTEGER NOT NULL,"
+              + "SOURCE VARCHAR(50) NOT NULL,"
+              + "DISPLAYNAME VARCHAR(255) NOT NULL,"
+              + "TYPE INTEGER,"
+              + "RENDERTYPE VARCHAR(50),"
+              + "SORTORDER CHAR(1),"
+              + "SEQUENCE INTEGER,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "WIDTH INTEGER,"
+              + "PRIMARY KEY (DISPLAYID, SOURCE))");
+      st.execute(
+          "CREATE TABLE PSX_DISPLAYFORMATPROPERTIES ("
+              + "PROPERTYID INTEGER NOT NULL,"
+              + "PROPERTYNAME VARCHAR(50) NOT NULL,"
+              + "PROPERTYVALUE VARCHAR(100) NOT NULL,"
+              + "DESCRIPTION VARCHAR(255),"
+              + "PRIMARY KEY (PROPERTYID, PROPERTYNAME, PROPERTYVALUE))");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATS (DISPLAYID, INTERNALNAME, DISPLAYNAME, DESCRIPTION, VERSION) "
+              + "VALUES (0, 'Default', 'Default', 'Default display format.', 0)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATCOLUMNS (DISPLAYID, SOURCE, DISPLAYNAME, TYPE, RENDERTYPE, SORTORDER, SEQUENCE, DESCRIPTION, WIDTH) "
+              + "VALUES (0, 'sys_title', 'Content Title', 0, 'Text', 'A', 0, 'The title of the item.', NULL)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATCOLUMNS (DISPLAYID, SOURCE, DISPLAYNAME, TYPE, RENDERTYPE, SORTORDER, SEQUENCE, DESCRIPTION, WIDTH) "
+              + "VALUES (0, 'sys_statename', 'State', 0, 'Text', 'A', 1, NULL, NULL)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATPROPERTIES (PROPERTYID, PROPERTYNAME, PROPERTYVALUE, DESCRIPTION) "
+              + "VALUES (0, 'sortColumn', 'sys_title', NULL)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATPROPERTIES (PROPERTYID, PROPERTYNAME, PROPERTYVALUE, DESCRIPTION) "
+              + "VALUES (0, 'sys_community', '55', NULL)");
+      st.execute(
+          "INSERT INTO PSX_DISPLAYFORMATPROPERTIES (PROPERTYID, PROPERTYNAME, PROPERTYVALUE, DESCRIPTION) "
+              + "VALUES (0, 'folders', 'yes', NULL)");
+
+      PSDisplayFormat loaded = PSUiDesignWs.loadDisplayFormatFromDb(conn, -1, "Default");
+
+      assertTrue(loaded != null);
+      assertEquals(0, loaded.getDisplayId());
+      assertEquals("Default", loaded.getName());
+      assertEquals(2, loaded.getColumnContainer().size());
+      assertEquals("sys_title", loaded.getSortedColumnName());
+      assertTrue(loaded.doesPropertyHaveValue(PSDisplayFormat.PROP_COMMUNITY, "55"));
+      assertTrue(loaded.isValidForFolder());
     }
   }
 

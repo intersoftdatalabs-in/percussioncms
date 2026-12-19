@@ -427,6 +427,77 @@ public class ViewAdaptor implements IViewAdaptor {
   }
 
   @Override
+  public ViewDef copyView(String idOrName, String newName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (!isSafeViewKey(idOrName)) {
+      return null;
+    }
+    String name = requireValidName(newName);
+    PSSearch existing = findPsViewByKey(idOrName.trim());
+    if (existing == null) {
+      return null;
+    }
+    validateViewCopyTarget(existing, name);
+    assertNameUnique(name);
+    ViewDef sourceDto = toDef(existing, true);
+    // Fields are cloned from the native container below; the summary DTO only carries the first
+    // value and would lose multi-value IN/BETWEEN/external criteria.
+    sourceDto.setFields(null);
+    return persistCopiedView(existing, sourceDto, name);
+  }
+
+  /** Reject packaged/protected view copy sources and packaged target names (409). */
+  private static void validateViewCopyTarget(PSSearch existing, String name) {
+    if (isPackagedCxViewName(name)) {
+      throw new WebApplicationException(PROTECTED_VIEW_WRITE, 409);
+    }
+    if (isPackagedCxViewName(existing.getName()) || isPackagedCxViewUrl(existing.getUrl())) {
+      throw new WebApplicationException(
+          "Packaged/system views cannot be copied", Response.Status.CONFLICT);
+    }
+  }
+
+  /** Create the view, apply cloned fields, save, and reload (fallback to in-hand copy). */
+  private ViewDef persistCopiedView(PSSearch existing, ViewDef sourceDto, String name) {
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      List<PSSearch> created = designWs.createViews(List.of(name), session, user);
+      if (created == null || created.isEmpty() || created.get(0) == null) {
+        throw new IllegalStateException("Design WS createViews returned empty");
+      }
+      PSSearch domain = created.get(0);
+      applyWritableFields(domain, sourceDto);
+      SearchAdaptor.applyCopiedSearchSettings(existing, domain);
+      SearchAdaptor.copyNativeSearchProperties(existing, domain);
+      SearchAdaptor.copyNativeSearchFields(existing, domain);
+      designWs.saveViews(List.of(domain), true, session, user);
+      try {
+        return toDef(reloadAfterWrite(domain, name, session, user, false), true);
+      } catch (IllegalStateException e) {
+        log.warn("View {} copied; catalog reload missed the row: {}", name, e.toString());
+        return toDef(domain, true);
+      }
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      if (isAlreadyExistsFailure(e)) {
+        throw new WebApplicationException("View already exists: " + name, 409);
+      }
+      throw e;
+    } catch (PSLockErrorException e) {
+      throw new WebApplicationException(
+          "Could not copy view; design lock required or held by another user", 409);
+    } catch (PSErrorsException e) {
+      throw mapSaveOrDeleteFailure("copy", e);
+    } catch (PSErrorException e) {
+      log.error("Failed to copy view {} to {}", existing.getName(), name, e);
+      throw new IllegalStateException("Failed to copy view", e);
+    }
+  }
+
+  @Override
   public boolean deleteView(String idOrName) {
     requireAdmin();
     requireSessionUserForWrite();

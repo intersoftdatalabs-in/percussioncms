@@ -290,6 +290,56 @@ public class SearchResource {
     }
   }
 
+  /**
+   * Copies one CX search into a new unique editable search. Admin only. Packaged/system searches
+   * can be cloned into editable user copies; the source is not locked or modified.
+   */
+  @POST
+  @Path("/{idOrName}/copy")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Copy a search",
+      description =
+          "Admin. Copies one CX search by name or GUID into a new unique editable search via"
+              + " IPSUiDesignWs create/saveSearches (held design lock, released on save). Clones"
+              + " type, label, description, display format, custom URL, FTS/folder-scope"
+              + " options, and field criteria. Packaged/system searches (for example"
+              + " Default_Search) can be cloned into editable user copies; the source is not"
+              + " locked or modified. Duplicate target name is 409. Invalid target name is 400."
+              + " Missing source is 404. Views are not copied here (use /services/views). Jackson"
+              + " root wrap is SearchCopy.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Copied",
+            content = @Content(schema = @Schema(implementation = SearchDef.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid new name or source is a view"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin role required, or request has no session/user"),
+        @ApiResponse(responseCode = "404", description = "Source search not found"),
+        @ApiResponse(responseCode = "409", description = "Target name already used or design locked"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SearchDef copySearch(@PathParam("idOrName") String idOrName, SearchCopy body) {
+    if (body == null || body.getName() == null || body.getName().isBlank()) {
+      throw new WebApplicationException("name is required", 400);
+    }
+    try {
+      SearchDef copied = requireAdaptor().copySearch(idOrName, body.getName());
+      if (copied == null) {
+        throw new WebApplicationException("Search not found", 404);
+      }
+      return copied;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @DELETE
   @Path("/{idOrName}")
   @Operation(

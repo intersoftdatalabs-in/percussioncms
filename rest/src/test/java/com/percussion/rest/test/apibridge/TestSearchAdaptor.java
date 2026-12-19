@@ -93,6 +93,16 @@ public class TestSearchAdaptor implements ISearchAdaptor {
   }
 
   @Override
+  public SearchDef copySearch(String idOrName, String newName) {
+    SearchDef copied = findSearchByKey(idOrName);
+    if (copied == null) {
+      copied = new SearchDef();
+    }
+    copied.setName(newName);
+    return copied;
+  }
+
+  @Override
   public boolean deleteSearch(String idOrName) {
     return false;
   }

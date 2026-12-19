@@ -45,6 +45,16 @@ public class DisplayFormatTestAdaptor implements IDisplayFormatAdaptor {
   }
 
   @Override
+  public DisplayFormat copyDisplayFormat(String idOrName, String targetName) {
+    return null;
+  }
+
+  @Override
+  public DisplayFormat renameDisplayFormat(String idOrName, String newName) {
+    return null;
+  }
+
+  @Override
   public boolean deleteDisplayFormat(String idOrName) {
     return false;
   }

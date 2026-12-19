@@ -22,6 +22,7 @@ vi.mock("../../../main/ts/api/developer/searchesApi", async (importOriginal) => 
     saveSearch: vi.fn(),
     deleteSearch: vi.fn(),
     renameSearch: vi.fn(),
+    copySearch: vi.fn(),
   };
 });
 
@@ -44,6 +45,7 @@ const createSearch = searchesApi.createSearch as ReturnType<typeof vi.fn>;
 const saveSearch = searchesApi.saveSearch as ReturnType<typeof vi.fn>;
 const deleteSearch = searchesApi.deleteSearch as ReturnType<typeof vi.fn>;
 const renameSearch = searchesApi.renameSearch as ReturnType<typeof vi.fn>;
+const copySearch = searchesApi.copySearch as ReturnType<typeof vi.fn>;
 
 const sampleDetail = {
   name: "All Content",
@@ -68,6 +70,7 @@ describe("SearchDetailPanel", () => {
     saveSearch.mockReset();
     deleteSearch.mockReset();
     renameSearch.mockReset();
+    copySearch.mockReset();
   });
 
   it("loads detail on success and supports back", async () => {
@@ -971,5 +974,84 @@ describe("SearchDetailPanel", () => {
     });
     expect(screen.queryByTestId("developer-sr-rename-name")).toBeNull();
     expect(renameSearch).not.toHaveBeenCalled();
+  });
+
+  it("copies a search after confirm and allows copying packaged searches (#8548)", async () => {
+    getSearchDetail.mockResolvedValue({ ...sampleDetail, name: "Default_Search" });
+    copySearch.mockResolvedValue({
+      ...sampleDetail,
+      name: "Default_Search_Copy",
+      label: "Default CX New Search",
+    });
+    const onCopied = vi.fn();
+    render(
+      <SearchDetailPanel
+        idOrName="Default_Search"
+        onBack={() => undefined}
+        onCopied={onCopied}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-copy-action")).toBeTruthy();
+    });
+    // Packaged rename is withheld, but copy into an editable user search is offered.
+    expect(screen.getByTestId("developer-sr-rename-unavailable")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-sr-copy-action"));
+    expect(screen.getByTestId("developer-sr-copy-dialog")).toBeTruthy();
+    const confirm = screen.getByTestId(
+      "developer-sr-copy-confirm",
+    ) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-sr-copy-name"), {
+      target: { value: "Default_Search" },
+    });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-sr-copy-name"), {
+      target: { value: "Default_Search_Copy" },
+    });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(copySearch).toHaveBeenCalledWith("Default_Search", "Default_Search_Copy");
+    });
+    await waitFor(() => {
+      expect(onCopied).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "Default_Search_Copy" }),
+      );
+    });
+    expect(screen.queryByTestId("developer-sr-copy-dialog")).toBeNull();
+  });
+
+  it("keeps search copy cancel and 409 error inside the dialog (#8548)", async () => {
+    getSearchDetail.mockResolvedValue(sampleDetail);
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-copy-action")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-sr-copy-name"), {
+      target: { value: "NeverCopied" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-copy-cancel"));
+    expect(screen.queryByTestId("developer-sr-copy-dialog")).toBeNull();
+    expect(copySearch).not.toHaveBeenCalled();
+
+    copySearch.mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: { message: "Search already exists: Taken" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-sr-copy-name"), {
+      target: { value: "Taken" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-copy-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-copy-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-sr-copy-error").textContent).toContain(
+      DEV_MSG.SR_DUPLICATE,
+    );
+    expect(screen.getByTestId("developer-sr-copy-dialog")).toBeTruthy();
   });
 });

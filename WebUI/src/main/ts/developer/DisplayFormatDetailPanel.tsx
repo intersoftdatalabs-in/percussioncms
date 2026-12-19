@@ -31,9 +31,12 @@ import { isApiError } from "../api/client";
 import { listCommunities } from "../api/developer/assemblyApi";
 import {
   createDisplayFormat,
+  copyDisplayFormat,
   deleteDisplayFormat,
+  DISPLAY_FORMAT_NAME_MAX,
   getDisplayFormatDetail,
   isDisplayFormatWriteReady,
+  isValidDisplayFormatName,
   normalizeColumns,
   normalizeDisplayFormatName,
   resolveDisplayFormatObjectGuid,
@@ -105,6 +108,8 @@ import {
 } from "./displayFormatLabel";
 import { DF_LABEL_MSG } from "./displayFormatLabelMessages";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import { DeveloperNameCopyDialog } from "./DeveloperNameCopyDialog";
+import { DisplayFormatRenameSection } from "./DisplayFormatRenameSection";
 import { panelErrMsg } from "./errors";
 import { FieldSourcePicker } from "./FieldSourcePicker";
 import { DEV_MSG } from "./messages";
@@ -149,6 +154,8 @@ export function DisplayFormatDetailPanel({
   onSaved,
   onDeleted,
   onColumnsSaved,
+  onRenamed,
+  onCopied,
 }: {
   /** null = create mode */
   idOrName: string | null;
@@ -158,6 +165,10 @@ export function DisplayFormatDetailPanel({
   onSaved?: (detail: DisplayFormat) => void;
   onDeleted?: () => void;
   onColumnsSaved?: (detail: DisplayFormat) => void;
+  /** Fired only after a rename POST succeeds. */
+  onRenamed?: (previousName: string, renamed: DisplayFormat) => void;
+  /** Open the newly copied format after POST /displayformats/{idOrName}/copy succeeds. */
+  onCopied?: (detail: DisplayFormat) => void;
 }): React.ReactElement {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const isNew = idOrName == null && createdKey == null;
@@ -182,6 +193,9 @@ export function DisplayFormatDetailPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>("general");
   const bootstrap = useSpaBootstrap();
   const [loading, setLoading] = useState(idOrName != null);
@@ -209,11 +223,25 @@ export function DisplayFormatDetailPanel({
   const descriptionEditButtonRef = useRef<HTMLButtonElement | null>(null);
   const labelWasEditingRef = useRef(false);
   const descriptionWasEditingRef = useRef(false);
+  /** Set on rename success so the parent's reselect under the new key skips refetch. */
+  const renamedToRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (
+      idOrName != null &&
+      renamedToRef.current != null &&
+      normalizeDisplayFormatName(renamedToRef.current).toLowerCase() ===
+        normalizeDisplayFormatName(idOrName).toLowerCase()
+    ) {
+      renamedToRef.current = null;
+      setLoading(false);
+      return;
+    }
     setHeldLock(false);
     setLockInfo(null);
     setLockConflict(null);
+    setCopyOpen(false);
+    setCopyError(null);
     if (idOrName == null) {
       return;
     }
@@ -895,6 +923,61 @@ export function DisplayFormatDetailPanel({
     }
   }
 
+  function copyFallback(err: unknown): string {
+    if (isApiError(err) && err.status === 409) return DEV_MSG.DF_DUPLICATE;
+    if (isApiError(err) && err.status === 400) return DEV_MSG.DF_INVALID_NAME;
+    if (isApiError(err) && err.status === 403) return DEV_MSG.DF_FORBIDDEN;
+    if (isApiError(err) && err.status === 404) return DEV_MSG.DF_NOT_FOUND;
+    return DEV_MSG.DF_COPY_ERROR;
+  }
+
+  function requestCopy(ev: React.MouseEvent<HTMLElement>): void {
+    if (!detail || busy || heldLock || inflight.current) return;
+    captureDialogOpener(ev.currentTarget);
+    setCopyError(null);
+    setCopyOpen(true);
+  }
+
+  function closeCopyDialog(): void {
+    if (copyBusy) return;
+    setCopyOpen(false);
+    setCopyError(null);
+  }
+
+  async function handleCopyDisplayFormat(targetName: string): Promise<void> {
+    if (!detail || copyBusy || inflight.current) return;
+    inflight.current = true;
+    setCopyBusy(true);
+    setCopyError(null);
+    try {
+      const copied = await copyDisplayFormat(writeKey || detail.name || "", targetName);
+      setCopyOpen(false);
+      if (onCopied) {
+        onCopied(copied);
+      } else {
+        setNotice(DEV_MSG.DF_COPIED);
+      }
+    } catch (err: unknown) {
+      setCopyError(panelErrMsg(err, copyFallback(err)));
+    } finally {
+      inflight.current = false;
+      setCopyBusy(false);
+    }
+  }
+
+  function handleRenamedSuccess(previousName: string, renamed: DisplayFormat): void {
+    applySavedMetaState(renamed);
+    applySavedColumnsState(renamed);
+    applySavedCommunitiesState(renamed);
+    const renamedName = normalizeDisplayFormatName(renamed.name || renamed.internalName);
+    if (createdKey != null && renamedName) {
+      setCreatedKey(renamedName);
+    }
+    renamedToRef.current = renamedName || null;
+    setNotice(DEV_MSG.DF_RENAMED);
+    onRenamed?.(previousName, { ...renamed, name: renamedName });
+  }
+
   function requestDelete(ev: React.MouseEvent<HTMLElement>): void {
     if (isNew || !writeKey || inflight.current) return;
     captureDialogOpener(ev.currentTarget);
@@ -1173,6 +1256,23 @@ export function DisplayFormatDetailPanel({
   );
   const editOnlySections = (
     <>
+      {!isNew &&
+      detail &&
+      !heldLock &&
+      !busy &&
+      !anyDirty &&
+      !labelEditing &&
+      !descriptionEditing &&
+      !labelBusy &&
+      !descriptionBusy ? (
+        <DisplayFormatRenameSection
+          name={writeKey}
+          detailName={detail.name || detail.internalName || name}
+          packaged={packaged}
+          inflight={inflight}
+          onRenamedSuccess={handleRenamedSuccess}
+        />
+      ) : null}
       {!isNew && detail ? (
         <section
           data-testid="developer-df-set-label"
@@ -1978,24 +2078,43 @@ export function DisplayFormatDetailPanel({
 
   const deleteExtra =
     !isNew && !loading && detail != null && writeKey ? (
-      <button
-        type="button"
-        data-testid="developer-df-delete"
-        aria-label={DEV_MSG.DF_DELETE}
-        disabled={busy}
-        onClick={requestDelete}
-        style={{
-          padding: "8px 16px",
-          background: "#c53030",
-          color: "#fff",
-          border: "none",
-          borderRadius: "4px",
-          cursor: busy ? "wait" : "pointer",
-          marginLeft: "auto",
-        }}
-      >
-        {DEV_MSG.DF_DELETE}
-      </button>
+      <>
+        <button
+          type="button"
+          data-testid="developer-df-copy-action"
+          aria-label={DEV_MSG.DF_COPY}
+          disabled={busy || heldLock}
+          onClick={requestCopy}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            color: "inherit",
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: busy || heldLock ? "not-allowed" : "pointer",
+            marginLeft: "auto",
+          }}
+        >
+          {DEV_MSG.DF_COPY}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-df-delete"
+          aria-label={DEV_MSG.DF_DELETE}
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+          }}
+        >
+          {DEV_MSG.DF_DELETE}
+        </button>
+      </>
     ) : null;
 
   const lockToolbar =
@@ -2049,13 +2168,36 @@ export function DisplayFormatDetailPanel({
       tabListLabel={DEV_MSG.DF_TABS_LABEL}
       extra={
         <>
-      <CatalogConfirmDialog
-        open={confirmOpen}
-        busy={busy}
-        message={DEV_MSG.DF_DELETE_CONFIRM}
-        onCancel={() => setConfirmOpen(false)}
-        onConfirm={() => void handleDelete()}
-      />
+          <CatalogConfirmDialog
+            open={confirmOpen}
+            busy={busy}
+            message={DEV_MSG.DF_DELETE_CONFIRM}
+            onCancel={() => setConfirmOpen(false)}
+            onConfirm={() => void handleDelete()}
+          />
+          {copyOpen ? (
+            <DeveloperNameCopyDialog
+              testIdPrefix="developer-df-copy"
+              title={DEV_MSG.DF_COPY_TITLE}
+              hint={DEV_MSG.DF_COPY_HINT}
+              scope={DEV_MSG.DF_COPY_SCOPE}
+              sourceName={detail?.name || detail?.internalName || writeKey || ""}
+              nameLabel={DEV_MSG.DF_COPY_NAME}
+              nameHint={DEV_MSG.DF_NAME_HINT}
+              confirmLabel={DEV_MSG.DF_COPY_CONFIRM}
+              busyLabel={DEV_MSG.DF_COPYING}
+              cancelLabel={DEV_MSG.DF_CANCEL}
+              busy={copyBusy}
+              error={copyError}
+              isValidName={(n) =>
+                isValidDisplayFormatName(n) &&
+                n.length <= DISPLAY_FORMAT_NAME_MAX &&
+                !isPackagedDisplayFormat(n)
+              }
+              onCancel={closeCopyDialog}
+              onConfirm={(targetName) => void handleCopyDisplayFormat(targetName)}
+            />
+          ) : null}
         </>
       }
     />

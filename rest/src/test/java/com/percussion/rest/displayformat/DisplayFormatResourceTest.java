@@ -349,6 +349,180 @@ public class DisplayFormatResourceTest {
   }
 
   @Test
+  public void copyDisplayFormatDelegates() {
+    DisplayFormat copied = new DisplayFormat();
+    copied.setName("CopyFmt");
+    when(adaptor.copyDisplayFormat(eq("MyFmt"), eq("CopyFmt"))).thenReturn(copied);
+    DisplayFormatCopy body = new DisplayFormatCopy();
+    body.setName("CopyFmt");
+
+    DisplayFormat out = resource.copyDisplayFormat("MyFmt", body);
+
+    assertEquals("CopyFmt", out.getName());
+    verify(adaptor).copyDisplayFormat("MyFmt", "CopyFmt");
+  }
+
+  @Test
+  public void copyDisplayFormatNullOrBlankNameIs400() {
+    WebApplicationException nullEx =
+        assertThrows(
+            WebApplicationException.class, () -> resource.copyDisplayFormat("MyFmt", null));
+    assertEquals(400, nullEx.getResponse().getStatus());
+    DisplayFormatCopy blank = new DisplayFormatCopy();
+    blank.setName("  ");
+    WebApplicationException blankEx =
+        assertThrows(
+            WebApplicationException.class, () -> resource.copyDisplayFormat("MyFmt", blank));
+    assertEquals(400, blankEx.getResponse().getStatus());
+    verify(adaptor, never()).copyDisplayFormat(any(), any());
+  }
+
+  @Test
+  public void copyDisplayFormatUnknownIs404() {
+    when(adaptor.copyDisplayFormat(eq("missing"), eq("CopyFmt"))).thenReturn(null);
+    DisplayFormatCopy body = new DisplayFormatCopy();
+    body.setName("CopyFmt");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.copyDisplayFormat("missing", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copyDisplayFormatMapsAdaptorFailures() {
+    DisplayFormatCopy body = new DisplayFormatCopy();
+    body.setName("Taken");
+    when(adaptor.copyDisplayFormat(eq("MyFmt"), eq("Taken")))
+        .thenThrow(new IllegalArgumentException("name is invalid"));
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class, () -> resource.copyDisplayFormat("MyFmt", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.copyDisplayFormat(eq("MyFmt"), eq("Taken")))
+        .thenThrow(new WebApplicationException("Display format already exists", 409));
+    assertEquals(
+        409,
+        assertThrows(
+                WebApplicationException.class, () -> resource.copyDisplayFormat("MyFmt", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.copyDisplayFormat(eq("MyFmt"), eq("Taken")))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> resource.copyDisplayFormat("MyFmt", body))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  public void copyDisplayFormatWrapsUnexpectedAs500() {
+    DisplayFormatCopy body = new DisplayFormatCopy();
+    body.setName("CopyFmt");
+    IllegalStateException boom = new IllegalStateException("down");
+    when(adaptor.copyDisplayFormat(eq("MyFmt"), eq("CopyFmt"))).thenThrow(boom);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.copyDisplayFormat("MyFmt", body));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void renameDisplayFormatDelegates() {
+    DisplayFormat renamed = new DisplayFormat();
+    renamed.setName("Renamed");
+    when(adaptor.renameDisplayFormat(eq("MyFmt"), eq("Renamed"))).thenReturn(renamed);
+    DisplayFormatRename body = new DisplayFormatRename();
+    body.setName("Renamed");
+
+    DisplayFormat out = resource.renameDisplayFormat("MyFmt", body);
+
+    assertEquals("Renamed", out.getName());
+    verify(adaptor).renameDisplayFormat("MyFmt", "Renamed");
+  }
+
+  @Test
+  public void renameDisplayFormatNullOrBlankNameIs400() {
+    WebApplicationException nullEx =
+        assertThrows(
+            WebApplicationException.class, () -> resource.renameDisplayFormat("MyFmt", null));
+    assertEquals(400, nullEx.getResponse().getStatus());
+    DisplayFormatRename blank = new DisplayFormatRename();
+    blank.setName("  ");
+    WebApplicationException blankEx =
+        assertThrows(
+            WebApplicationException.class, () -> resource.renameDisplayFormat("MyFmt", blank));
+    assertEquals(400, blankEx.getResponse().getStatus());
+    verify(adaptor, never()).renameDisplayFormat(any(), any());
+  }
+
+  @Test
+  public void renameDisplayFormatUnknownIs404() {
+    when(adaptor.renameDisplayFormat(eq("missing"), eq("Renamed"))).thenReturn(null);
+    DisplayFormatRename body = new DisplayFormatRename();
+    body.setName("Renamed");
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.renameDisplayFormat("missing", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void renameDisplayFormatMapsPackagedDuplicateAndLockFailures() {
+    DisplayFormatRename body = new DisplayFormatRename();
+    body.setName("Renamed");
+    when(adaptor.renameDisplayFormat(eq("Default"), eq("Renamed")))
+        .thenThrow(
+            new WebApplicationException("Packaged/system display formats cannot be renamed", 403));
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> resource.renameDisplayFormat("Default", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.renameDisplayFormat(eq("MyFmt"), eq("Renamed")))
+        .thenThrow(new WebApplicationException("Display format already exists", 409));
+    assertEquals(
+        409,
+        assertThrows(
+                WebApplicationException.class, () -> resource.renameDisplayFormat("MyFmt", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.renameDisplayFormat(eq("MyFmt"), eq("Renamed")))
+        .thenThrow(
+            new WebApplicationException("Could not rename display format; lock held", 409));
+    assertEquals(
+        409,
+        assertThrows(
+                WebApplicationException.class, () -> resource.renameDisplayFormat("MyFmt", body))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  public void copyAndRenameWithoutInjectionFailAs500() {
+    DisplayFormatResource bare = new DisplayFormatResource();
+    DisplayFormatCopy copy = new DisplayFormatCopy();
+    copy.setName("CopyFmt");
+    WebApplicationException copyEx =
+        assertThrows(WebApplicationException.class, () -> bare.copyDisplayFormat("MyFmt", copy));
+    assertEquals(500, copyEx.getResponse().getStatus());
+    DisplayFormatRename rename = new DisplayFormatRename();
+    rename.setName("Renamed");
+    WebApplicationException renameEx =
+        assertThrows(
+            WebApplicationException.class, () -> bare.renameDisplayFormat("MyFmt", rename));
+    assertEquals(500, renameEx.getResponse().getStatus());
+  }
+
+  @Test
   public void mapWriteFailurePreservesAdaptorWebApplicationException() {
     WebApplicationException lock =
         new WebApplicationException(

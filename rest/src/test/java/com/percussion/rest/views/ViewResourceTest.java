@@ -503,6 +503,101 @@ public class ViewResourceTest {
   }
 
   @Test
+  public void copyViewDelegates() {
+    ViewDef copied = new ViewDef();
+    copied.setName("CopyView");
+    when(adaptor.copyView(eq("MyView"), eq("CopyView"))).thenReturn(copied);
+    ViewCopy body = new ViewCopy();
+    body.setName("CopyView");
+
+    ViewDef out = resource.copyView("MyView", body);
+
+    assertEquals("CopyView", out.getName());
+    verify(adaptor).copyView("MyView", "CopyView");
+  }
+
+  @Test
+  public void copyViewNullOrBlankNameIs400() {
+    WebApplicationException nullEx =
+        assertThrows(WebApplicationException.class, () -> resource.copyView("MyView", null));
+    assertEquals(400, nullEx.getResponse().getStatus());
+    ViewCopy blank = new ViewCopy();
+    blank.setName("  ");
+    WebApplicationException blankEx =
+        assertThrows(WebApplicationException.class, () -> resource.copyView("MyView", blank));
+    assertEquals(400, blankEx.getResponse().getStatus());
+    verify(adaptor, never()).copyView(any(), any());
+  }
+
+  @Test
+  public void copyViewUnknownIs404() {
+    when(adaptor.copyView(eq("missing"), eq("CopyView"))).thenReturn(null);
+    ViewCopy body = new ViewCopy();
+    body.setName("CopyView");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copyView("missing", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copyViewMapsAdaptorFailures() {
+    ViewCopy body = new ViewCopy();
+    body.setName("CopyView");
+    when(adaptor.copyView(eq("MyView"), eq("CopyView")))
+        .thenThrow(new IllegalArgumentException("name cannot contain whitespace"));
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.copyView("MyView", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.copyView(eq("MyView"), eq("CopyView")))
+        .thenThrow(new WebApplicationException("View already exists: CopyView", 409));
+    assertEquals(
+        409,
+        assertThrows(WebApplicationException.class, () -> resource.copyView("MyView", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.copyView(eq("MyView"), eq("CopyView")))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> resource.copyView("MyView", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.copyView(eq("MyView"), eq("CopyView")))
+        .thenThrow(new IllegalStateException("lock held"));
+    assertEquals(
+        409,
+        assertThrows(WebApplicationException.class, () -> resource.copyView("MyView", body))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  public void copyViewWrapsUnexpectedAs500() {
+    ViewCopy body = new ViewCopy();
+    body.setName("CopyView");
+    IllegalStateException boom = new IllegalStateException("down");
+    when(adaptor.copyView(eq("MyView"), eq("CopyView"))).thenThrow(boom);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copyView("MyView", body));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void missingAdaptorReturnsServiceUnavailableOnCopy() {
+    ViewResource bare = new ViewResource();
+    ViewCopy body = new ViewCopy();
+    body.setName("CopyView");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> bare.copyView("any", body));
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void missingAdaptorReturnsServiceUnavailableOnCreate() {
     ViewResource bare = new ViewResource();
     WebApplicationException ex =

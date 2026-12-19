@@ -1,7 +1,7 @@
 ---
 id: admin-developer-views
 title: Developer Views
-description: Create, delete, edit field criteria or custom URLs, and execute user custom URL views from Developer Views chrome
+description: Create, copy, rename, delete, edit field criteria or custom URLs, and execute user custom URL views from Developer Views chrome
 version: "8.2"
 order: 47
 tags: [admin, developer, views]
@@ -98,6 +98,8 @@ stored value. The REST payload carries the same names (`searchEngineType`,
    views have no Delete control. A view still used as a dependent, or locked
    by another user, is **409**.
 
+Copy a view (including packaged/system standard views such as `View_All`) from the detail toolbar with **Copy view** (`POST /services/views/{idOrName}/copy`, Jackson root `ViewCopy`). Enter a unique new name with no spaces, wildcards, or path characters and confirm. The copy opens immediately and carries type, label, description, display format, custom URL, FTS/folder-scope options, execution properties (including external-engine properties), field criteria (including multi-value IN/BETWEEN and external-operator criteria), case sensitivity, maximum result size, parent category, and the user-customizable flag. Community visibility and community new-search defaults are not inherited. The source is neither locked nor modified. Protected Inbox-family custom URL views cannot be copied (**409**); duplicate name is **409**, invalid name is **400**, missing source is **404**, and a non-Admin session is **403**. **Cancel** (or **Escape**) posts nothing.
+
 Rename a custom view from the **General** tab **Rename view** section:
 enter the new name and **Rename**. The catalog and the detail title show the
 new name only after the server accepts it (`200`); a duplicate name is
@@ -184,6 +186,7 @@ The chrome calls:
 | Create | `POST /services/views` (`name` required; unique, no spaces; CustomView requires `url`) |
 | Save | `PUT /services/views/{idOrName}` (label, description, type, display format, `url` for user custom URL views; optional `fields`; FTS/folder-scope options: `searchEngineType`, `useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`, `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`) |
 | Rename | `POST /services/views/{idOrName}/rename` (new `name` only; packaged/system is `403`; duplicate is `409`) |
+| Copy | `POST /services/views/{idOrName}/copy` (Jackson root `ViewCopy` with the new `name`; `200` with copied view, `400` invalid name, `403` non-Admin, `404` missing source, `409` duplicate or protected Inbox-family view) |
 | Delete | `DELETE /services/views/{idOrName}` (`204` on success) |
 | Execute | `POST /services/views/{idOrName}/execute` (**Admin** for user custom URL views; Inbox-family stays operator-executable) |
 

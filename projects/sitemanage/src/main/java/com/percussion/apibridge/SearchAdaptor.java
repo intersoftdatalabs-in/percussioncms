@@ -4,6 +4,7 @@
 
 package com.percussion.apibridge;
 
+import com.percussion.cms.PSDisplayChoices;
 import com.percussion.cms.objectstore.PSSFields;
 import com.percussion.cms.objectstore.PSSearch;
 import com.percussion.cms.objectstore.PSSearchField;
@@ -311,6 +312,173 @@ public class SearchAdaptor implements ISearchAdaptor {
           "Could not rename search; design lock required or held by another user", 409);
     } catch (PSErrorsException e) {
       throw mapSaveOrDeleteFailure("rename", e);
+    }
+  }
+
+  @Override
+  public SearchDef copySearch(String idOrName, String newName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (!isSafeSearchKey(idOrName)) {
+      return null;
+    }
+    String name = requireValidName(newName);
+    PSSearch existing = findPsSearchByKey(idOrName.trim());
+    if (existing == null) {
+      return null;
+    }
+    rejectViewWrite(existing);
+    if (isPackagedSearch(name)) {
+      throw new WebApplicationException("Search already exists: " + name, 409);
+    }
+    assertNameUnique(name);
+    SearchDef sourceDto = toDef(existing, true);
+    // Fields are cloned from the native container below; the summary DTO only carries the first
+    // value and would lose multi-value IN/BETWEEN/external criteria.
+    sourceDto.setFields(null);
+    String type = resolveSearchType(sourceDto.getType(), true);
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      List<PSSearch> created = designWs.createSearches(List.of(name), List.of(type), session, user);
+      if (created == null || created.isEmpty() || created.get(0) == null) {
+        throw new IllegalStateException("Design WS createSearches returned empty");
+      }
+      PSSearch domain = created.get(0);
+      applyWritableFields(domain, sourceDto);
+      applyCopiedSearchSettings(existing, domain);
+      copyNativeSearchProperties(existing, domain);
+      copyNativeSearchFields(existing, domain);
+      designWs.saveSearches(List.of(domain), true, session, user);
+      return toDef(reloadAfterWrite(domain, name, session, user), true);
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      if (isAlreadyExistsFailure(e)) {
+        throw new WebApplicationException("Search already exists: " + name, 409);
+      }
+      throw e;
+    } catch (PSLockErrorException e) {
+      throw new WebApplicationException(
+          "Could not copy search; design lock required or held by another user", 409);
+    } catch (PSErrorsException e) {
+      throw mapSaveOrDeleteFailure("copy", e);
+    } catch (PSErrorException e) {
+      log.error("Failed to copy search {} to {}", existing.getName(), name, e);
+      throw new IllegalStateException("Failed to copy search", e);
+    }
+  }
+
+  /**
+   * Copy execution/listing settings that {@link #applyWritableFields} does not mutate:
+   * case-sensitive matching, maximum result size, parent category, and user-customizable flag.
+   */
+  static void applyCopiedSearchSettings(PSSearch source, PSSearch target) {
+    if (source == null || target == null) {
+      return;
+    }
+    target.setCaseSensitive(source.isCaseSensitive());
+    target.setMaximumNumber(source.getMaximumResultSize());
+    target.setParentCategory(source.getParentCategory());
+    target.setUserCustomizable(source.isUserCustomizable());
+  }
+
+  /** Identity/visibility/community-default properties that must not be inherited by a copy. */
+  private static final List<String> COPY_EXCLUDED_PROPERTIES =
+      List.of(
+          PSSearch.PROP_COMMUNITY,
+          PSSearch.PROP_COMMUNITY_ALL,
+          PSSearch.PROP_USERNAME,
+          PSSearch.PROP_CX_NEWSEARCH,
+          PSSearch.PROP_AAD_NEWSEARCH,
+          PSSearch.PROP_CUSTOMAPP);
+
+  /**
+   * Copy execution-related native search properties (including external-engine and
+   * override-global-max properties not modeled on the wire DTO) while excluding identity,
+   * visibility, and community new-search default properties that must not be inherited.
+   */
+  static void copyNativeSearchProperties(PSSearch source, PSSearch target) {
+    if (source == null || target == null) {
+      return;
+    }
+    var props = source.getProperties();
+    if (props == null) {
+      return;
+    }
+    while (props.hasNext()) {
+      var mp = props.next();
+      if (mp == null || StringUtils.isBlank(mp.getName())) {
+        continue;
+      }
+      String name = mp.getName();
+      if (isCopyExcludedProperty(name)) {
+        continue;
+      }
+      boolean first = true;
+      var values = mp.iterator();
+      while (values.hasNext()) {
+        String value = values.next();
+        if (StringUtils.isBlank(value)) {
+          continue;
+        }
+        target.setProperty(name, value, !first);
+        first = false;
+      }
+    }
+  }
+
+  private static boolean isCopyExcludedProperty(String name) {
+    for (String excluded : COPY_EXCLUDED_PROPERTIES) {
+      if (excluded.equalsIgnoreCase(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Clone the native field criteria from {@code source} onto {@code target}, preserving
+   * multi-value IN/NOT-IN/BETWEEN values, external operators, descriptions, mnemonics, and
+   * positions instead of round-tripping through the single-value summary DTO.
+   */
+  static void copyNativeSearchFields(PSSearch source, PSSearch target) {
+    if (source == null || target == null) {
+      return;
+    }
+    List<PSSearchField> copies = new ArrayList<>();
+    PSSFields container = source.getFieldContainer();
+    if (container != null) {
+      for (int i = 0; i < container.size(); i++) {
+        Object raw = container.get(i);
+        if (!(raw instanceof PSSearchField sf) || sf == null) {
+          continue;
+        }
+        PSSearchField copy =
+            new PSSearchField(
+                sf.getFieldName(),
+                sf.getDisplayName(),
+                sf.getMnemonic(),
+                sf.getFieldType(),
+                sf.getFieldDescription());
+        copy.copyFrom(sf);
+        copy.setMnemonic(sf.getMnemonic());
+        PSDisplayChoices choices = sf.getDisplayChoices();
+        copy.setDisplayChoices(choices == null ? null : (PSDisplayChoices) choices.clone());
+        copy.setPosition(sf.getPosition());
+        copies.add(copy);
+      }
+    }
+    PSSFields targetFields = target.getFieldContainer();
+    if (targetFields != null) {
+      targetFields.clear();
+    }
+    for (PSSearchField copy : copies) {
+      if (targetFields != null) {
+        targetFields.add(copy);
+      } else {
+        target.addField(copy);
+      }
     }
   }
 

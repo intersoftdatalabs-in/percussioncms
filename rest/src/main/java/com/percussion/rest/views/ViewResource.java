@@ -304,6 +304,59 @@ public class ViewResource {
     }
   }
 
+  /**
+   * Copies one CX view into a new unique editable view. Admin only. Packaged/system standard
+   * views can be cloned into editable user copies; the source is not locked or modified.
+   */
+  @POST
+  @Path("/{idOrName}/copy")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Copy a view",
+      description =
+          "Admin. Copies one CX view by name or GUID into a new unique editable view via"
+              + " IPSUiDesignWs create/saveViews (held design lock, released on save). Clones"
+              + " type, label, description, display format, custom URL, FTS/folder-scope"
+              + " options, and field criteria. Packaged/system standard views can be cloned into"
+              + " editable user copies; protected Inbox-family custom URL views cannot (409)."
+              + " The source is not locked or modified. Duplicate target name is 409. Invalid"
+              + " target name is 400. Missing source is 404. Searches are not copied here (use"
+              + " /services/searches). Jackson root wrap is ViewCopy.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Copied",
+            content = @Content(schema = @Schema(implementation = ViewDef.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid new name"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin role required, or request has no session/user"),
+        @ApiResponse(responseCode = "404", description = "Source view not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Target name already used, packaged/protected view, or design locked"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ViewDef copyView(@PathParam("idOrName") String idOrName, ViewCopy body) {
+    if (body == null || body.getName() == null || body.getName().isBlank()) {
+      throw new WebApplicationException("name is required", 400);
+    }
+    try {
+      ViewDef copied = requireAdaptor().copyView(idOrName, body.getName());
+      if (copied == null) {
+        throw new WebApplicationException("View not found", 404);
+      }
+      return copied;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @DELETE
   @Path("/{idOrName}")
   @Operation(

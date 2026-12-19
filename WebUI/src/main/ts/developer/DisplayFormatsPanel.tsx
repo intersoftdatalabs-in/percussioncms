@@ -16,7 +16,10 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { listDisplayFormats } from "../api/developer/displayFormatsApi";
+import {
+  listDisplayFormats,
+  normalizeDisplayFormatName,
+} from "../api/developer/displayFormatsApi";
 import type { DisplayFormat } from "../api/developer/types";
 import { CatalogHint, CatalogStatus } from "./CatalogTable";
 import { CatalogSearchFilter } from "./CatalogSearchFilter";
@@ -108,6 +111,57 @@ export function DisplayFormatsPanel(): React.ReactElement {
     void reload();
   }
 
+  /** Open the newly copied display format after a 2xx copy response. */
+  function handleCopied(detail: DisplayFormat): void {
+    const name = normalizeDisplayFormatName(detail.name || detail.internalName);
+    if (!name) {
+      setSelected(null);
+      return;
+    }
+    const next = { ...detail, name, internalName: name };
+    setItems((prev) => {
+      const list = (prev ?? []).filter(
+        (f) =>
+          normalizeDisplayFormatName(f.name || f.internalName).toLowerCase() !==
+          name.toLowerCase(),
+      );
+      return [...list, next];
+    });
+    const selection = displayFormatSelection(next);
+    setSelected(selection ?? { idOrName: name });
+    void reload();
+  }
+
+  /**
+   * Rename changes the catalog key: drop the previous-name row, merge the
+   * renamed row, reselect under the new name, then reconcile with GET list.
+   */
+  function handleRenamed(previousName: string, detail: DisplayFormat): void {
+    const nextName =
+      normalizeDisplayFormatName(detail.name || detail.internalName) ||
+      normalizeDisplayFormatName(previousName);
+    const prevKey = normalizeDisplayFormatName(previousName).toLowerCase();
+    const next = { ...detail, name: nextName, internalName: nextName };
+    setItems((prev) => {
+      const base = (prev ?? []).filter(
+        (f) =>
+          normalizeDisplayFormatName(f.name || f.internalName).toLowerCase() !== prevKey,
+      );
+      const idx = base.findIndex(
+        (f) =>
+          normalizeDisplayFormatName(f.name || f.internalName).toLowerCase() ===
+          nextName.toLowerCase(),
+      );
+      if (idx >= 0) {
+        return base.map((f, i) => (i === idx ? { ...f, ...next } : f));
+      }
+      return [...base, next];
+    });
+    const selection = displayFormatSelection(next);
+    setSelected(selection ?? { idOrName: nextName });
+    void reload();
+  }
+
   if (selected?.idOrName === "new") {
     return (
       <DisplayFormatDetailPanel
@@ -116,6 +170,8 @@ export function DisplayFormatsPanel(): React.ReactElement {
         onSaved={() => void reload()}
         onDeleted={handleDeleted}
         onColumnsSaved={() => void reload()}
+        onRenamed={handleRenamed}
+        onCopied={handleCopied}
       />
     );
   }
@@ -129,6 +185,8 @@ export function DisplayFormatsPanel(): React.ReactElement {
         onSaved={() => void reload()}
         onDeleted={handleDeleted}
         onColumnsSaved={() => void reload()}
+        onRenamed={handleRenamed}
+        onCopied={handleCopied}
       />
     );
   }

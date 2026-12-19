@@ -217,6 +217,115 @@ public class DisplayFormatResource {
     }
   }
 
+  /**
+   * Copies one display format into a new unique editable format. Admin only. The source is not
+   * locked or modified and may be a packaged/system format.
+   */
+  @POST
+  @Path("/{idOrName}/copy")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Copy display format",
+      description =
+          "Admin. Copies one display format by name or GUID into a new unique editable format."
+              + " Clones label, description, columns (including per-column properties and default"
+              + " sort), allowed communities, and usage flags. The source is not locked or"
+              + " modified and may be a packaged/system format. Duplicate target name is 409."
+              + " Invalid or blank name is 400. Missing source is 404. Non-Admin is 403. Jackson"
+              + " root wrap is DisplayFormatCopy.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Copied",
+            content = @Content(schema = @Schema(implementation = DisplayFormat.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid target name"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin role required, or request has no session/user"),
+        @ApiResponse(responseCode = "404", description = "Source display format not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "A display format with that name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public DisplayFormat copyDisplayFormat(
+      @PathParam("idOrName") String idOrName, DisplayFormatCopy body) {
+    if (body == null || body.getName() == null || body.getName().isBlank()) {
+      throw new WebApplicationException("name is required", 400);
+    }
+    try {
+      DisplayFormat copied = requireAdaptor().copyDisplayFormat(idOrName, body.getName());
+      if (copied == null) {
+        throw new WebApplicationException("Display format not found", 404);
+      }
+      return copied;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to copy display format {} ({}): {}",
+          idOrName,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Renames one display format through design-WS lock/load/save. Label, description, columns,
+   * default sort, allowed communities, and usage flags stay unchanged.
+   */
+  @POST
+  @Path("/{idOrName}/rename")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Rename display format",
+      description =
+          "Admin. Renames one display format by name or GUID via IPSUiDesignWs load/save (held"
+              + " design lock, released on save). Label, description, columns, default sort,"
+              + " allowed communities, and usage flags are unchanged. Packaged/system display"
+              + " formats are 403 and are not renamed. Duplicate name is 409. Invalid name is"
+              + " 400. Missing source is 404. Jackson root wrap is DisplayFormatRename.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Renamed",
+            content = @Content(schema = @Schema(implementation = DisplayFormat.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid new name"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Admin role required, or packaged/system display format"),
+        @ApiResponse(responseCode = "404", description = "Display format not found"),
+        @ApiResponse(responseCode = "409", description = "Name already used or design locked"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public DisplayFormat renameDisplayFormat(
+      @PathParam("idOrName") String idOrName, DisplayFormatRename body) {
+    if (body == null || body.getName() == null || body.getName().isBlank()) {
+      throw new WebApplicationException("name is required", 400);
+    }
+    try {
+      DisplayFormat renamed = requireAdaptor().renameDisplayFormat(idOrName, body.getName());
+      if (renamed == null) {
+        throw new WebApplicationException("Display format not found", 404);
+      }
+      return renamed;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      log.error(
+          "Failed to rename display format {} ({}): {}",
+          idOrName,
+          e.getClass().getName(),
+          e.getMessage(),
+          e);
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @PUT
   @Path("/{idOrName}")
   @Consumes({MediaType.APPLICATION_JSON})

@@ -496,3 +496,39 @@ export async function renameView(
   );
   return withGaps(unwrapViewDef(payload));
 }
+
+/** New name for {@code POST /services/views/{idOrName}/copy} (#8548). */
+export type ViewCopyBody = {
+  name: string;
+};
+
+/** Jackson {@code WRAP_ROOT_VALUE} root for {@code ViewCopy}. */
+export const VIEW_COPY_ROOT = "ViewCopy";
+
+/**
+ * Build the wire JSON body for the views copy endpoint under
+ * {@link VIEW_COPY_ROOT}. A flat body fails server UNWRAP_ROOT_VALUE.
+ */
+export function wrapViewCopyForWire(body: ViewCopyBody): Record<string, ViewCopyBody> {
+  return { [VIEW_COPY_ROOT]: { name: body.name.trim() } };
+}
+
+/**
+ * POST /services/views/{idOrName}/copy — Admin. Copies type, label,
+ * description, display format, custom URL, FTS/folder-scope options, and field
+ * criteria into a new unique view. Packaged/system standard views can be cloned
+ * into editable user copies; protected Inbox-family views cannot (409). The
+ * source is not locked or modified. Duplicate name is 409; invalid name is 400;
+ * missing source is 404. Empty {@code idOrName} rejects client-side.
+ */
+export async function copyView(idOrName: string, newName: string): Promise<ViewDef> {
+  const key = (idOrName ?? "").trim();
+  if (!key) {
+    throw new Error("View id or name is required");
+  }
+  const payload = await post<unknown>(
+    `${PATHS.VIEWS}/${encodeURIComponent(key)}/copy`,
+    wrapViewCopyForWire({ name: newName }),
+  );
+  return withGaps(unwrapViewDef(payload));
+}

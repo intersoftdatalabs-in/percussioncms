@@ -21,6 +21,7 @@ vi.mock("../../../main/ts/api/developer/viewsApi", async (importOriginal) => {
     deleteView: vi.fn(),
     executeView: vi.fn(),
     renameView: vi.fn(),
+    copyView: vi.fn(),
   };
 });
 
@@ -44,6 +45,7 @@ const saveView = viewsApi.saveView as ReturnType<typeof vi.fn>;
 const deleteView = viewsApi.deleteView as ReturnType<typeof vi.fn>;
 const executeView = viewsApi.executeView as ReturnType<typeof vi.fn>;
 const renameView = viewsApi.renameView as ReturnType<typeof vi.fn>;
+const copyView = viewsApi.copyView as ReturnType<typeof vi.fn>;
 
 const sampleDetail = {
   name: "My View",
@@ -69,6 +71,7 @@ describe("ViewDetailPanel", () => {
     deleteView.mockReset();
     executeView.mockReset();
     renameView.mockReset();
+    copyView.mockReset();
   });
 
   it("loads detail on success and supports back", async () => {
@@ -1120,5 +1123,129 @@ describe("ViewDetailPanel", () => {
     });
     expect(screen.queryByTestId("developer-vw-rename-name")).toBeNull();
     expect(renameView).not.toHaveBeenCalled();
+  });
+
+  it("copies a standard view after confirm and reports the copy (#8548)", async () => {
+    getViewDetail.mockResolvedValue(sampleDetail);
+    copyView.mockResolvedValue({
+      ...sampleDetail,
+      name: "MyViewCopy",
+      label: "Copied View",
+    });
+    const onCopied = vi.fn();
+    render(
+      <ViewDetailPanel
+        idOrName="My View"
+        onBack={() => undefined}
+        onCopied={onCopied}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-copy-action")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-copy-action"));
+    expect(screen.getByTestId("developer-vw-copy-dialog")).toBeTruthy();
+    const confirm = screen.getByTestId(
+      "developer-vw-copy-confirm",
+    ) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-vw-copy-name"), {
+      target: { value: "My View" },
+    });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-vw-copy-name"), {
+      target: { value: "MyViewCopy" },
+    });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(copyView).toHaveBeenCalledWith("My View", "MyViewCopy");
+    });
+    await waitFor(() => {
+      expect(onCopied).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "MyViewCopy" }),
+      );
+    });
+    expect(screen.queryByTestId("developer-vw-copy-dialog")).toBeNull();
+  });
+
+  it("allows copying a packaged standard view and keeps protected copy errors in the dialog (#8548)", async () => {
+    getViewDetail.mockResolvedValue({
+      ...sampleDetail,
+      name: "View_All",
+      label: "All",
+    });
+    copyView.mockResolvedValueOnce({
+      ...sampleDetail,
+      name: "View_All_Copy",
+      label: "All Copy",
+    });
+    const onCopied = vi.fn();
+    const { unmount } = render(
+      <ViewDetailPanel
+        idOrName="View_All"
+        onBack={() => undefined}
+        onCopied={onCopied}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-copy-action")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-vw-copy-name"), {
+      target: { value: "View_All_Copy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-copy-confirm"));
+    await waitFor(() => {
+      expect(copyView).toHaveBeenCalledWith("View_All", "View_All_Copy");
+    });
+    await waitFor(() => {
+      expect(onCopied).toHaveBeenCalled();
+    });
+    unmount();
+
+    getViewDetail.mockResolvedValue({
+      ...sampleDetail,
+      name: "Inbox",
+      label: "Inbox",
+      customView: true,
+      url: "../sys_cxViews/inbox.xml",
+    });
+    copyView.mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: { message: "Packaged/system views cannot be copied" },
+    });
+    render(<ViewDetailPanel idOrName="Inbox" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-rename-unavailable")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-vw-copy-name"), {
+      target: { value: "MyInboxCopy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-copy-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-copy-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-vw-copy-error").textContent).toContain(
+      "Packaged/system views cannot be copied",
+    );
+    expect(screen.getByTestId("developer-vw-copy-dialog")).toBeTruthy();
+  });
+
+  it("cancels view copy without a network call (#8548)", async () => {
+    getViewDetail.mockResolvedValue(sampleDetail);
+    render(<ViewDetailPanel idOrName="My View" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-copy-action")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-vw-copy-name"), {
+      target: { value: "NeverCopied" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-copy-cancel"));
+    expect(screen.queryByTestId("developer-vw-copy-dialog")).toBeNull();
+    expect(copyView).not.toHaveBeenCalled();
   });
 });

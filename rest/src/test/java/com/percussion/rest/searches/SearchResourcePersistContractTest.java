@@ -137,6 +137,39 @@ public class SearchResourcePersistContractTest {
   }
 
   @Test
+  public void copyThenGetUsesNewNameAndDuplicateIs409() {
+    SearchDef body = new SearchDef();
+    body.setName("qa8548source");
+    body.setLabel("QA Source");
+    body.setDescription("source description");
+    resource.createSearch(body);
+
+    SearchCopy copy = new SearchCopy();
+    copy.setName("qa8548copy");
+    SearchDef copied = resource.copySearch("qa8548source", copy);
+
+    assertEquals("qa8548copy", copied.getName());
+    assertEquals("QA Source", copied.getLabel());
+    assertEquals("source description", copied.getDescription());
+    assertEquals("qa8548copy", resource.getSearch("qa8548copy").getName());
+    // Source stays in the catalog.
+    assertEquals("qa8548source", resource.getSearch("qa8548source").getName());
+
+    WebApplicationException conflict =
+        assertThrows(WebApplicationException.class, () -> resource.copySearch("qa8548source", copy));
+    assertEquals(409, conflict.getResponse().getStatus());
+    WebApplicationException blank =
+        assertThrows(
+            WebApplicationException.class,
+            () -> {
+              SearchCopy blankCopy = new SearchCopy();
+              blankCopy.setName("  ");
+              resource.copySearch("qa8548source", blankCopy);
+            });
+    assertEquals(400, blank.getResponse().getStatus());
+  }
+
+  @Test
   public void deleteThenGetIs404() {
     SearchDef body = new SearchDef();
     body.setName("qa4081todelete");
@@ -254,6 +287,24 @@ public class SearchResourcePersistContractTest {
       }
       byName.remove(stored.getName().toLowerCase(Locale.ROOT));
       return true;
+    }
+
+    @Override
+    public SearchDef copySearch(String idOrName, String newName) {
+      SearchDef stored = storedByKey(idOrName);
+      if (stored == null) {
+        return null;
+      }
+      String name = requireValidName(newName);
+      String key = name.toLowerCase(Locale.ROOT);
+      if (byName.containsKey(key)) {
+        throw new WebApplicationException("Search already exists: " + name, 409);
+      }
+      SearchDef copied = copy(stored);
+      copied.setName(name);
+      copied.setId(nextId++);
+      byName.put(key, copied);
+      return copy(copied);
     }
 
     @Override

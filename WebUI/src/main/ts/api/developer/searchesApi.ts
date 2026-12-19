@@ -505,3 +505,41 @@ export async function renameSearch(
   );
   return withGaps(unwrapSearchDef(payload));
 }
+
+/** New name for {@code POST /services/searches/{idOrName}/copy} (#8548). */
+export type SearchCopyBody = {
+  name: string;
+};
+
+/** Jackson {@code WRAP_ROOT_VALUE} root for {@code SearchCopy}. */
+export const SEARCH_COPY_ROOT = "SearchCopy";
+
+/**
+ * Build the wire JSON body for the searches copy endpoint under
+ * {@link SEARCH_COPY_ROOT}. A flat body fails server UNWRAP_ROOT_VALUE.
+ */
+export function wrapSearchCopyForWire(
+  body: SearchCopyBody,
+): Record<string, SearchCopyBody> {
+  return { [SEARCH_COPY_ROOT]: { name: body.name.trim() } };
+}
+
+/**
+ * POST /services/searches/{idOrName}/copy — Admin. Copies type, label,
+ * description, display format, custom URL, FTS/folder-scope options, and field
+ * criteria into a new unique search. Packaged/system searches can be cloned
+ * into editable user copies; the source is not locked or modified. Duplicate
+ * name is 409; invalid name is 400; missing source is 404; a view source is
+ * 400. Empty {@code idOrName} rejects client-side.
+ */
+export async function copySearch(idOrName: string, newName: string): Promise<SearchDef> {
+  const key = (idOrName ?? "").trim();
+  if (!key) {
+    throw new Error("Search id or name is required");
+  }
+  const payload = await post<unknown>(
+    `${PATHS.SEARCHES}/${encodeURIComponent(key)}/copy`,
+    wrapSearchCopyForWire({ name: newName }),
+  );
+  return withGaps(unwrapSearchDef(payload));
+}

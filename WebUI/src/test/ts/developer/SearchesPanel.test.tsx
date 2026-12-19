@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
 import {
+  copySearch,
   createSearch,
   getSearchDetail,
   listSearches,
@@ -25,6 +26,7 @@ vi.mock("../../../main/ts/api/developer/searchesApi", async (importOriginal) => 
     createSearch: vi.fn(),
     saveSearch: vi.fn(),
     deleteSearch: vi.fn(),
+    copySearch: vi.fn(),
   };
 });
 
@@ -68,6 +70,7 @@ describe("SearchesPanel", () => {
     listMock.mockReset();
     detailMock.mockReset();
     createMock.mockReset();
+    vi.mocked(copySearch).mockReset();
   });
 
   afterEach(() => {
@@ -233,5 +236,38 @@ describe("SearchesPanel", () => {
     expect(screen.queryByTestId("developer-sr-error")).toBeNull();
     expect(screen.queryByTestId("developer-sr-empty")).toBeNull();
     expect(screen.getByTestId("developer-sr-table").textContent).toContain("All Content");
+  });
+
+  it("opens the copied search after copy succeeds (#8548)", async () => {
+    const copyMock = vi.mocked(copySearch);
+    listMock.mockResolvedValue([sampleSearch]);
+    detailMock.mockImplementation((key: string) =>
+      Promise.resolve(key === "CopiedSearch" ? { ...sampleDetail, name: "CopiedSearch" } : sampleDetail),
+    );
+    copyMock.mockResolvedValue({ ...sampleDetail, name: "CopiedSearch" });
+    render(<SearchesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-copy-action")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-sr-copy-name"), {
+      target: { value: "CopiedSearch" },
+    });
+    fireEvent.click(screen.getByTestId("developer-sr-copy-confirm"));
+    await waitFor(() => {
+      expect(copyMock).toHaveBeenCalledWith("All Content", "CopiedSearch");
+    });
+    await waitFor(() => {
+      expect(detailMock).toHaveBeenCalledWith("CopiedSearch");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-sr-name") as HTMLInputElement).value,
+      ).toBe("CopiedSearch");
+    });
   });
 });

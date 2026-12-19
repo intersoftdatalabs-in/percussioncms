@@ -1,7 +1,7 @@
 ---
 id: admin-developer-display-formats
 title: Developer Display Formats
-description: Create, delete, edit columns, set default sort, set a label, set a description, and set allowed communities on Content Explorer display formats from Developer Display Formats chrome
+description: Create, copy, rename, delete, edit columns, set default sort, set a label, set a description, and set allowed communities on Content Explorer display formats from Developer Display Formats chrome
 version: "8.2"
 order: 47
 tags: [admin, developer, display-formats]
@@ -17,7 +17,11 @@ selected user format, **add**, **remove**, and **reorder columns**, edit each co
 **default sort column and direction**, **set a label**, **set or clear the description**, edit
 **usage flags**, and set **allowed communities** on a **user** format from this chrome. The **name** is required, must be unique
 (case-insensitive), and must not contain spaces, wildcards (`*` / `%`), or path
-characters. Name cannot be renamed after create.
+characters. Name changes only through the **Rename display format** section on the
+General tab (`POST /services/displayformats/{idOrName}/rename`); PUT never renames.
+Packaged/system formats show rename as unavailable instead of calling the server
+(**403** if forced). Copy a system or user format to a new editable user format
+with **Copy display format** (`POST /services/displayformats/{idOrName}/copy`).
 
 **Packaged/system** formats (`Default`, `By_Author`, `CM1_Default`, and the
 other installer catalog names) stay **read-only** for columns, default sort, and
@@ -77,6 +81,31 @@ match the current filter"; clearing the box restores the full list.
    or locked by another user, is **409**. Packaged system formats that REST
    rejects stay locked; the chrome surfaces that conflict and does not steal
    locks.
+
+## Product path — copy and rename
+
+1. Open any display format (including a packaged/system format such as **Default**
+   or **By_Author**) and click **Copy display format** in the detail toolbar.
+2. In the **Copy display format** dialog, type a unique new name with no spaces,
+   wildcards, or path characters. **Copy display format** stays disabled until the
+   name is valid and differs from the source. **Cancel** (or **Escape**) posts
+   nothing.
+3. Confirm. The copy opens in the detail editor immediately. The copy carries the
+   source label (or the new name when the source label equals its name), description,
+   columns and per-column properties, default sort, allowed communities, and usage
+   flags. The source is neither locked nor modified. Duplicate name is **409**
+   (shown in the dialog), invalid name is **400**, missing source is **404**, and a
+   non-Admin session is **403**.
+4. On the **General** tab, **Rename display format** changes a **user** format's
+   catalog name. Rename stays hidden while an edit lock is active, an inline label or
+   description editor is open (or saving), or any draft change is unsaved so
+   drafts cannot be discarded.
+   Label, description, columns, default sort, allowed communities,
+   and usage flags stay as they are. The catalog and title show the new name only
+   after the server accepts the request (`200`); a duplicate name is **409**, an
+   invalid name is **400**, a missing source is **404**, and packaged/system formats
+   are **403** and show "Packaged/system display formats cannot be renamed." A
+   case-only rename still persists.
 
 ## Product path — edit columns on a user format
 
@@ -211,7 +240,7 @@ unchanged. See [Users, roles & security](id:admin-users-roles).
 
 ## Limits
 
-- Name is immutable after create.
+- Name is the catalog key; change it only through **Rename display format** (`POST /services/displayformats/{idOrName}/rename`). Packaged/system formats cannot be renamed.
 - **Save label** writes the label only. A blank label does not clear the name; the catalog shows the name. Omitting the description, columns, or allowed communities on that update does not remove them.
 - **Save description** writes the description only. A blank description clears it. Omitting columns or allowed communities on that update does not remove them.
 - Packaged/system formats cannot be column-edited, sort-edited, or community-edited from this catalog.
@@ -238,6 +267,8 @@ The chrome calls:
 | Save columns | `PUT /services/displayformats/{idOrName}` (`columns` replaces the list including `displayName`, `renderType`, `width`, and `categorized`; `sortedColumnNames` persists default sort — with `columns` uses that column's `ascendingSort`; without `columns` matches the stored list) |
 | Save usage flags | `PUT /services/displayformats/{idOrName}` (`validForFolder`, `validForViewsAndSearches`, `validForRelatedContent`; omit a flag to leave its stored state unchanged) |
 | Save communities | `PUT /services/displayformats/{idOrName}` (`allowedCommunities` array; empty array is all communities) |
+| Copy | `POST /services/displayformats/{idOrName}/copy` (Jackson root `DisplayFormatCopy` with the new `name`; `200` with created copy, `400` invalid name, `403` non-Admin, `404` missing source, `409` duplicate) |
+| Rename | `POST /services/displayformats/{idOrName}/rename` (Jackson root `DisplayFormatRename` with the new `name`; `200` with renamed format, `400` invalid name, `403` non-Admin or packaged/system format, `404` missing source, `409` duplicate or design lock) |
 | Delete | `DELETE /services/displayformats/{idOrName}` (`204` on success) |
 
 Writes lock the format for the request and release it on save.

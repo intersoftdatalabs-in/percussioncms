@@ -497,6 +497,101 @@ public class SearchResourceTest {
   }
 
   @Test
+  public void copySearchDelegates() {
+    SearchDef copied = new SearchDef();
+    copied.setName("CopyMe");
+    when(adaptor.copySearch(eq("MySearch"), eq("CopyMe"))).thenReturn(copied);
+    SearchCopy body = new SearchCopy();
+    body.setName("CopyMe");
+
+    SearchDef out = resource.copySearch("MySearch", body);
+
+    assertEquals("CopyMe", out.getName());
+    verify(adaptor).copySearch("MySearch", "CopyMe");
+  }
+
+  @Test
+  public void copySearchNullOrBlankNameIs400() {
+    WebApplicationException nullEx =
+        assertThrows(WebApplicationException.class, () -> resource.copySearch("MySearch", null));
+    assertEquals(400, nullEx.getResponse().getStatus());
+    SearchCopy blank = new SearchCopy();
+    blank.setName("  ");
+    WebApplicationException blankEx =
+        assertThrows(WebApplicationException.class, () -> resource.copySearch("MySearch", blank));
+    assertEquals(400, blankEx.getResponse().getStatus());
+    verify(adaptor, never()).copySearch(any(), any());
+  }
+
+  @Test
+  public void copySearchUnknownIs404() {
+    when(adaptor.copySearch(eq("missing"), eq("CopyMe"))).thenReturn(null);
+    SearchCopy body = new SearchCopy();
+    body.setName("CopyMe");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copySearch("missing", body));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void copySearchMapsAdaptorFailures() {
+    SearchCopy body = new SearchCopy();
+    body.setName("CopyMe");
+    when(adaptor.copySearch(eq("MySearch"), eq("CopyMe")))
+        .thenThrow(new IllegalArgumentException("name cannot contain whitespace"));
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.copySearch("MySearch", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.copySearch(eq("MySearch"), eq("CopyMe")))
+        .thenThrow(new WebApplicationException("Search already exists: CopyMe", 409));
+    assertEquals(
+        409,
+        assertThrows(WebApplicationException.class, () -> resource.copySearch("MySearch", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.copySearch(eq("MySearch"), eq("CopyMe")))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> resource.copySearch("MySearch", body))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.copySearch(eq("MySearch"), eq("CopyMe")))
+        .thenThrow(new IllegalStateException("lock held"));
+    assertEquals(
+        409,
+        assertThrows(WebApplicationException.class, () -> resource.copySearch("MySearch", body))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  public void copySearchWrapsUnexpectedAs500() {
+    SearchCopy body = new SearchCopy();
+    body.setName("CopyMe");
+    IllegalStateException boom = new IllegalStateException("down");
+    when(adaptor.copySearch(eq("MySearch"), eq("CopyMe"))).thenThrow(boom);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.copySearch("MySearch", body));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void missingAdaptorReturnsServiceUnavailableOnCopy() {
+    SearchResource bare = new SearchResource();
+    SearchCopy body = new SearchCopy();
+    body.setName("CopyMe");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> bare.copySearch("any", body));
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void missingAdaptorReturnsServiceUnavailableOnDelete() {
     SearchResource bare = new SearchResource();
     WebApplicationException ex =
