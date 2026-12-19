@@ -4800,6 +4800,122 @@ class PipelinesAdaptorTest {
     }
   }
 
+  /** Enabled page tank backed only by a {@code jsonSchemaRef} file under the IR store (#8529). */
+  private static PipelineIrDocument refBackedDoc(String ref) {
+    PipelineIrDocument nativeDoc = new PipelineIrDocument();
+    nativeDoc.getApp().setName("sys_cmpDocuments");
+    PipelineStagesIr stages = new PipelineStagesIr();
+    PageTankStageIr pageTank = new PageTankStageIr();
+    pageTank.setPresent(true);
+    pageTank.setJsonSchemaEnabled(true);
+    pageTank.setJsonSchema(null);
+    pageTank.setJsonSchemaRef(ref);
+    stages.setPageTank(pageTank);
+    nativeDoc.getResources().add(itemsResource(stages));
+    return nativeDoc;
+  }
+
+  @Test
+  void putMapper_validatesDocumentFieldsAgainstJsonSchemaRef(@TempDir Path store) throws Exception {
+    Path schemas = Files.createDirectories(store.resolve("schemas"));
+    Files.writeString(
+        schemas.resolve("item.json"),
+        "{\"type\":\"object\",\"properties\":{\"name\":{},\"sku\":{},"
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8529,
+            // precedent #8484) — JSON Schema payload text, not an OS filesystem join; the file
+            // is written via Path.resolve and named by the logical jsonSchemaRef further below.
+            + "\"address\":{\"type\":\"object\",\"properties\":{\"city\":{}}}}}");
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(refBackedDoc("schemas/item.json")));
+    when(ir.getStoreBaseDir()).thenReturn(store);
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      // Ref-backed contract: a document field absent from the referenced schema fails closed.
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putMapper(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      mapperBody(mapperRow("bogus", "name", "OTHER"))));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(
+          ex.getMessage().contains("not in the page tank JSON Schema"), ex.getMessage());
+      verify(ir, never()).save(any());
+
+      // Nested-path and flat-leaf spellings resolve against the referenced schema, like inline.
+      PipelineMapper saved =
+          adaptor.putMapper(
+              URI.create("http://localhost/"),
+              "sys_cmpDocuments",
+              "items",
+              mapperBody(
+                  mapperRow("address/city", "CITY", "OTHER"),
+                  mapperRow("name", "name", "OTHER"),
+                  mapperRow("sku", "SKU", "OTHER")));
+      assertEquals(3, saved.getMappings().size());
+    }
+  }
+
+  @Test
+  void putMapper_rejectsWhenJsonSchemaRefFileIsMissing(@TempDir Path store) throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments"))
+        .thenReturn(Optional.of(refBackedDoc("schemas/missing.json")));
+    when(ir.getStoreBaseDir()).thenReturn(store);
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      // Fail closed at save: an enabled ref-backed contract that cannot be loaded must not
+      // silently skip document-field validation (the pre-#8529 inline-only gap).
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putMapper(
+                      URI.create("http://localhost/"),
+                      "sys_cmpDocuments",
+                      "items",
+                      mapperBody(mapperRow("name", "name", "OTHER"))));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("not found"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
+  void putMapper_inlineSchemaWinsOverDanglingJsonSchemaRef() throws Exception {
+    // Runtime parity: a present inline schema is authoritative; a dangling ref beside it is
+    // not loaded at save either (mirrors PSPipelineJsonSchemaContractRuntimeTest).
+    PipelineIrDocument doc = refBackedDoc("schemas/missing.json");
+    doc.findResource("items")
+        .getStages()
+        .getPageTank()
+        .setJsonSchema("{\"type\":\"object\",\"properties\":{\"name\":{}}}");
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, ir);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineMapper saved =
+          adaptor.putMapper(
+              URI.create("http://localhost/"),
+              "sys_cmpDocuments",
+              "items",
+              mapperBody(mapperRow("name", "name", "OTHER")));
+      assertEquals(1, saved.getMappings().size());
+    }
+  }
+
   @Test
   void putMapper_validatesColumnBackendsAgainstTankAndLiveMetadata() throws Exception {
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);

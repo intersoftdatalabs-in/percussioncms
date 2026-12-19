@@ -297,6 +297,33 @@ function useCatalogDatasources(
   return { datasources, error };
 }
 
+/**
+ * Load schema picker options for one app (PDT-05): prefer the server schema catalog (app schema
+ * files + server DTDs, save-ready file URLs); fall back to the application-files listing
+ * (schema-filtered) when the catalog endpoint is unavailable or empty, so older servers still
+ * offer picker choices. The fallback runs at most once — catalog errors funnel into the same
+ * single attempt — and is skipped entirely once `isCancelled` reports effect cleanup.
+ */
+async function loadCatalogSchemaFiles(
+  appKey: string,
+  isCancelled: () => boolean,
+): Promise<CatalogPickerOption[]> {
+  let options: CatalogPickerOption[] = [];
+  try {
+    options = schemaCatalogPickerOptions(await listPipelineSchemas(appKey));
+  } catch {
+    options = [];
+  }
+  if (!isCancelled() && options.length === 0) {
+    try {
+      options = schemaFilePickerOptions(await listApplicationFiles(appKey));
+    } catch {
+      options = [];
+    }
+  }
+  return options;
+}
+
 function useCatalogSchemaFiles(
   enabled: boolean,
   appKey: string,
@@ -309,28 +336,11 @@ function useCatalogSchemaFiles(
       return;
     }
     let cancelled = false;
-    // PDT-05: prefer the server schema catalog (app schema files + server DTDs, save-ready
-    // file URLs). Fall back to the application-files listing (schema-filtered) when the
-    // catalog endpoint is unavailable or empty, so older servers still offer picker choices.
-    // The fallback runs at most once: catalog errors funnel into the same single attempt.
-    void (async () => {
-      let options: CatalogPickerOption[] = [];
-      try {
-        options = schemaCatalogPickerOptions(await listPipelineSchemas(appKey));
-      } catch {
-        options = [];
-      }
-      if (!cancelled && options.length === 0) {
-        try {
-          options = schemaFilePickerOptions(await listApplicationFiles(appKey));
-        } catch {
-          options = [];
-        }
-      }
+    void loadCatalogSchemaFiles(appKey, () => cancelled).then((options) => {
       if (!cancelled) {
         setSchemaFiles(options);
       }
-    })();
+    });
     return () => {
       cancelled = true;
     };

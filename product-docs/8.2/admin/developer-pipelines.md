@@ -661,7 +661,10 @@ Notes for operators and integrators:
    inspect table lists the saved rows. A row with a blank document or backend
    field fails closed in the chrome (or **400** from REST); an unknown kind is
    **400**. Saving also validates rows against the resource's current backend
-   tank and enabled inline JSON Schema contract (**400** naming the offending row):
+   tank and enabled JSON Schema contract (**400** naming the offending row) — the inline
+   schema, or the `jsonSchemaRef`-referenced schema file loaded from the pipeline store when
+   only a reference is configured (a missing, escaping, or oversized reference file is also
+   **400** at save, never a silent skip):
    duplicate document fields, document fields absent from the schema, tank
    qualifiers that do not resolve, and — for datasource-bound SQL tanks —
    columns missing from the live table are rejected before anything is
@@ -1111,7 +1114,7 @@ The chrome calls:
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
 | Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params, condition, `onError` FAIL\|CONTINUE) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**) |
-| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform`, `transformArgs`; stage carries `allowEmptyDocReturn`; rows validated against the current backend tank + enabled JSON Schema, **400** per offending row) |
+| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform`, `transformArgs`; stage carries `allowEmptyDocReturn`; rows validated against the current backend tank + enabled JSON Schema — inline or `jsonSchemaRef`-backed, loaded fail-closed from the pipeline store — **400** per offending row) |
 | Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**; datasource-bound SQL tanks validate `keyColumns` against live primary-key/unique-index metadata; multi-table tanks require table-qualified `alias.column` keys) |
 | Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only; `all` makes multi-table fan-out atomic) |
 | Edit metadata | `PUT /services/pipelines/{idOrName}` (**Admin**; `{description?, requestRoot?}`; null preserves, blank description clears; locked design **409**) |
