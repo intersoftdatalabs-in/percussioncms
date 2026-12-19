@@ -756,6 +756,73 @@ public class PSExplorerMessagesTmxParityTest {
     }
   }
 
+  /**
+   * Copy-edit for issue #8611 (remaining batch-A explorer wording backlog from #8486, following
+   * the #8491/#8514/#8601 pattern): {@code perc.ui.explorer@Copy} used noun forms in de/fr/it/pt/pl
+   * while es/nl/sv/nb/tr already shipped verb forms; each corrected segment uses the verb stem
+   * already established by sibling keys in this file ({@code Copy to folder}: de kopieren, fr
+   * Copier, pt Copiar, pl Skopiuj). {@code perc.ui.explorer@Clear clipboard} nl "Duidelijk
+   * klembord" (adverb "clearly clipboard") now uses the verb-led form of sibling {@code Empty
+   * recycle bin} nl (...leegmaken). {@code perc.ui.explorer@Item} (standalone kind label): sv/nb
+   * Punkt means point/dot, not a CMS item; sv uses Objekt and nb uses Element, the terms their
+   * batch-A sentence keys already use (e.g. sv "Objektet hittades inte", nb element sentences),
+   * and de uses Element like its #8601-aligned Could-not-delete/restore/purge siblings instead of
+   * Artikel. The nl/pt loanword "Item" is intentional and stays, as do the faithful es/fr/it/pl/tr
+   * standalone renderings.
+   */
+  private static final Map<String, Map<String, String>> BATCH_A_COPY_EDIT_8611 =
+      Map.of(
+          "Copy",
+          Map.of(
+              "de", "Kopieren",
+              "fr", "Copier",
+              "it", "Copiare",
+              "pt", "Copiar",
+              "pl", "Skopiuj"),
+          "Clear clipboard", Map.of("nl", "Klembord leegmaken"),
+          "Item",
+          Map.of(
+              "de", "Element",
+              "sv", "Objekt",
+              "nb", "Element"));
+
+  @Test
+  public void batchACopyEdit8611_usesFaithfulUiWording() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : BATCH_A_COPY_EDIT_8611.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(), offenders, "CmsUi.tmx #8611 copy-edit wording regressed: " + offenders);
+  }
+
+  /**
+   * Guards the #7116 invariant for the #8611 copy-edit: each corrected segment's shared-cache
+   * entry ({@code sha256(target + "\0" + source)}) must match the shipped TMX, otherwise a
+   * pipeline re-run would write the noun-form / wrong-sense machine rendering back over the
+   * copy-edit.
+   */
+  @Test
+  public void batchACopyEdit8611Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : BATCH_A_COPY_EDIT_8611.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8611 copy-edit: " + offenders);
+  }
+
   /** Mirror of {@code i18n_translate.cache_key}: {@code sha256(target + "\0" + text)}. */
   private static String translateCacheKey(String text, String target) throws Exception {
     MessageDigest digest = MessageDigest.getInstance("SHA-256");
