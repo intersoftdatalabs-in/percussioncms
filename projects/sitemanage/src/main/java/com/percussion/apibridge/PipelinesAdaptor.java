@@ -2149,23 +2149,19 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       requireCatalogSchemaFileIfFileUrl(schemaSource, summaries, name);
     }
     try {
-      IPSPipelineIrService ir = irSupplier.get();
-      PipelineIrDocument doc = loadPipelineDocumentForWrite(ir, name, tok);
-      PipelineResourceIr resourceIr = findOrCreatePipelineResource(doc, resource);
-      PageTankStageIr stage =
-          attachPageTank(
-              resourceIr,
-              schemaSource,
-              clearSchema,
-              actionField,
-              clearAction,
-              jsonSchema,
-              clearJsonSchema,
-              jsonSchemaRef,
-              clearJsonSchemaRef,
-              jsonSchemaEnabled);
-      ir.save(doc);
-      return toPageTankResponse(stage);
+      return persistPageTank(
+          name,
+          resource,
+          tok,
+          schemaSource,
+          clearSchema,
+          actionField,
+          clearAction,
+          jsonSchema,
+          clearJsonSchema,
+          jsonSchemaRef,
+          clearJsonSchemaRef,
+          jsonSchemaEnabled);
     } catch (PSPipelineIrException e) {
       String msg = e.getMessage() != null ? e.getMessage() : "Failed to persist page tank";
       if (isNotFoundMessage(msg)) {
@@ -2173,6 +2169,40 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
       throw new WebApplicationException(msg, 400);
     }
+  }
+
+  /** Load the application IR, attach the page tank authoring, save, and echo the saved stage. */
+  private PipelinePageDataTank persistPageTank(
+      String name,
+      String resource,
+      PSSecurityToken tok,
+      String schemaSource,
+      boolean clearSchema,
+      String actionField,
+      boolean clearAction,
+      String jsonSchema,
+      boolean clearJsonSchema,
+      String jsonSchemaRef,
+      boolean clearJsonSchemaRef,
+      Boolean jsonSchemaEnabled)
+      throws PSPipelineIrException {
+    IPSPipelineIrService ir = irSupplier.get();
+    PipelineIrDocument doc = loadPipelineDocumentForWrite(ir, name, tok);
+    PipelineResourceIr resourceIr = findOrCreatePipelineResource(doc, resource);
+    PageTankStageIr stage =
+        attachPageTank(
+            resourceIr,
+            schemaSource,
+            clearSchema,
+            actionField,
+            clearAction,
+            jsonSchema,
+            clearJsonSchema,
+            jsonSchemaRef,
+            clearJsonSchemaRef,
+            jsonSchemaEnabled);
+    ir.save(doc);
+    return toPageTankResponse(stage);
   }
 
   /**

@@ -4818,6 +4818,9 @@ class PipelinesAdaptorTest {
   @Test
   void putMapper_validatesDocumentFieldsAgainstJsonSchemaRef(@TempDir Path store) throws Exception {
     Path schemas = Files.createDirectories(store.resolve("schemas"));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8529, precedent
+    // #8484) — JSON Schema payload text and the store-relative jsonSchemaRef logical path
+    // (always '/' by contract), not an OS filesystem join; files are written via Path.resolve.
     Files.writeString(
         schemas.resolve("item.json"),
         "{\"type\":\"object\",\"properties\":{\"name\":{},\"sku\":{},"
