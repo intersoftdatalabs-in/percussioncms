@@ -1794,6 +1794,7 @@ export function PipelineDetailPanel({
   const tracingInflight = useRef(false);
   const securityInflight = useRef(false);
   const notifierTestSeqRef = useRef(0);
+  const httpDiagCheckSeqRef = useRef(0);
   const mountedRef = useRef(true);
 
   // Live design-time catalog metadata (#8352, CAT-01..CAT-03): Database Explorer
@@ -1997,6 +1998,7 @@ export function PipelineDetailPanel({
     setNotifierTestResult(null);
     setNotifierTestError(null);
     notifierTestSeqRef.current += 1;
+    httpDiagCheckSeqRef.current += 1;
     setOpenApiFormat("yaml");
     setOpenApiText(null);
     setOpenApiError(null);
@@ -4500,17 +4502,22 @@ export function PipelineDetailPanel({
     if (httpDiagBusy) return;
     const target = httpTarget.trim();
     if (!target) return;
+    const seq = ++httpDiagCheckSeqRef.current;
     setHttpDiagBusy(true);
     setHttpDiagError(null);
     try {
       const diag = await getHttpDiagnostics(target);
-      if (!mountedRef.current) return;
+      // Discard stale responses: the panel stays mounted across app switches, so a late
+      // verdict for the previous application's target must never render under the new one (#8550).
+      if (!mountedRef.current || seq !== httpDiagCheckSeqRef.current) return;
       setHttpDiagnostics(diag);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || seq !== httpDiagCheckSeqRef.current) return;
       setHttpDiagError(securityErrMsg(err, DEV_MSG.PIPE_HTTP_ALLOWLIST_ERROR));
     } finally {
-      if (mountedRef.current) setHttpDiagBusy(false);
+      if (mountedRef.current && seq === httpDiagCheckSeqRef.current) {
+        setHttpDiagBusy(false);
+      }
     }
   }
 

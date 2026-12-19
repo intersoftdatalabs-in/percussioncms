@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Intersoft Data Labs, Inc.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
@@ -3852,6 +3852,128 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("developer-pipe-notifier-test-result")).toBeNull();
     });
+  });
+
+  it("discards a stale HTTP target check after switching applications (#8550)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    const baseline = {
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: [],
+    };
+    let resolveCheck!: (value: unknown) => void;
+    getHttpDiagnostics.mockImplementation((target?: string) =>
+      target
+        ? new Promise((resolve) => {
+            resolveCheck = resolve;
+          })
+        : Promise.resolve(baseline),
+    );
+    const view = renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-http-allowlist-target"), {
+      target: { value: "https://erp.example/api" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-http-allowlist-check"));
+    expect(getHttpDiagnostics).toHaveBeenCalledWith("https://erp.example/api");
+
+    // Switch applications while the host check is still in flight. The new
+    // application's baseline diagnostics load first (no evaluated verdict).
+    view.rerender(
+      <BootstrapProvider
+        value={{
+          userName: "admin",
+          locale: "en-us",
+          entry: "developer",
+          isAdmin: true,
+          isDesigner: true,
+          isWidgetBuilderActive: false,
+          allowExternalAvatarFetch: true,
+        }}
+      >
+        <PipelineDetailPanel idOrName="otherApp" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+      expect(
+        (screen.getByTestId("developer-pipe-http-allowlist-target") as HTMLInputElement).value,
+      ).toBe("");
+      expect(screen.queryByTestId("developer-pipe-http-allowlist-result")).toBeNull();
+    });
+
+    // The stale verdict for the previous application's target resolves late.
+    // Flush it through act so a buggy render would be committed before asserting.
+    await act(async () => {
+      resolveCheck({
+        ...baseline,
+        evaluatedTarget: "https://erp.example/api",
+        evaluatedAllowed: false,
+        evaluatedReason: "loopback only (pipeline.http.allowedHosts unconfigured)",
+      });
+    });
+    // It must never repopulate cleared state under otherApp.
+    expect(screen.queryByTestId("developer-pipe-http-allowlist-result")).toBeNull();
+    expect(
+      (screen.getByTestId("developer-pipe-http-allowlist-target") as HTMLInputElement).value,
+    ).toBe("");
+  });
+
+  it("discards a stale HTTP target check error after switching applications (#8550)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    const baseline = {
+      configured: false,
+      loopbackOnly: true,
+      allowedHosts: [],
+      invalidEntries: [],
+    };
+    let rejectCheck!: (err: unknown) => void;
+    getHttpDiagnostics.mockImplementation((target?: string) =>
+      target
+        ? new Promise((_resolve, reject) => {
+            rejectCheck = reject;
+          })
+        : Promise.resolve(baseline),
+    );
+    const view = renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-http-allowlist-target"), {
+      target: { value: "https://erp.example/api" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-http-allowlist-check"));
+    expect(getHttpDiagnostics).toHaveBeenCalledWith("https://erp.example/api");
+
+    view.rerender(
+      <BootstrapProvider
+        value={{
+          userName: "admin",
+          locale: "en-us",
+          entry: "developer",
+          isAdmin: true,
+          isDesigner: true,
+          isWidgetBuilderActive: false,
+          allowExternalAvatarFetch: true,
+        }}
+      >
+        <PipelineDetailPanel idOrName="otherApp" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-http-allowlist")).toBeTruthy();
+    });
+
+    // The stale check fails late; its error must not render under otherApp.
+    // Flush it through act so a buggy render would be committed before asserting.
+    await act(async () => {
+      rejectCheck({ status: 500, statusText: "Internal Server Error", body: null });
+    });
+    expect(screen.queryByTestId("developer-pipe-http-allowlist-error")).toBeNull();
+    expect(screen.queryByTestId("developer-pipe-http-allowlist-result")).toBeNull();
   });
 
   it("loads security settings when admin flips true on the same mount", async () => {
