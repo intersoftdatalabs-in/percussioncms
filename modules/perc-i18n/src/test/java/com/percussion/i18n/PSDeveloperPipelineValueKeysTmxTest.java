@@ -51,7 +51,9 @@ public class PSDeveloperPipelineValueKeysTmxTest {
           "Pick SQL function",
           "Operand kind",
           "Operand name",
-          "Add operand");
+          "Add operand",
+          "Transforms",
+          "UDFs");
 
   @Test
   public void valueSelectorKeys_areRegisteredWithEnglishFallback() throws Exception {

@@ -4998,6 +4998,10 @@
       <tuv xml:lang="en-us"><seg>Operand name</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Add operand">
       <tuv xml:lang="en-us"><seg>Add operand</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Transforms">
+      <tuv xml:lang="en-us"><seg>Transforms</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@UDFs">
+      <tuv xml:lang="en-us"><seg>UDFs</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Refresh catalog">
       <tuv xml:lang="en-us"><seg>Refresh catalog</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Could not load the live catalog; manual entry still works.">

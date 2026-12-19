@@ -1827,6 +1827,8 @@ export const DEV_MSG_KEYS = {
   PIPE_MAPPER_ARG_KIND: "perc.ui.developer@Operand kind",
   PIPE_MAPPER_ARG_NAME: "perc.ui.developer@Operand name",
   PIPE_MAPPER_ARG_ADD: "perc.ui.developer@Add operand",
+  PIPE_MAPPER_TRANSFORM_GROUP: "perc.ui.developer@Transforms",
+  PIPE_MAPPER_UDF_GROUP: "perc.ui.developer@UDFs",
   PIPE_CATALOG_REFRESH: "perc.ui.developer@Refresh catalog",
   PIPE_CATALOG_ERROR:
     "perc.ui.developer@Could not load the live catalog; manual entry still works.",

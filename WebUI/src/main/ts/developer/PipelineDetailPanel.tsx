@@ -7039,7 +7039,7 @@ export function PipelineDetailPanel({
                     style={{ ...textInput, maxWidth: "140px" }}
                   >
                     <option value="">identity</option>
-                    <optgroup label="Transforms">
+                    <optgroup label={DEV_MSG.PIPE_MAPPER_TRANSFORM_GROUP}>
                       {transformOptions.map((t) => (
                         <option key={t} value={t}>
                           {t}
@@ -7047,7 +7047,7 @@ export function PipelineDetailPanel({
                       ))}
                     </optgroup>
                     {catalogUdfOptions.length > 0 ? (
-                      <optgroup label="UDFs">
+                      <optgroup label={DEV_MSG.PIPE_MAPPER_UDF_GROUP}>
                         {catalogUdfOptions.map((u) => (
                           <option key={u} value={u}>
                             {u}
