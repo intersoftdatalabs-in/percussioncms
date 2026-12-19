@@ -32,6 +32,8 @@ import com.percussion.share.dao.IPSFolderHelper;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.webservices.ui.IPSUiDesignWs;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -119,6 +121,47 @@ class SearchAdaptorExecuteTest {
     assertNull(SearchAdaptor.normalizeFolderPath("/"));
     assertNull(SearchAdaptor.normalizeFolderPath("//"));
     assertNull(SearchAdaptor.normalizeFolderPath("///"));
+  }
+
+  @Test
+  void normalizationSourceKeepsHardcodedSepAdjudicationMarkers() throws Exception {
+    // Issue #8582: the two "/" + p joins are CMS logical repository folder paths, not OS paths;
+    // pin the in-source suppression markers next to their sinks so a portability sweep cannot
+    // strip them and re-introduce the preexisting paths.hardcoded_sep rows.
+    List<String> lines = Files.readAllLines(locateAdaptorSource());
+    int markers = 0;
+    for (int i = 0; i < lines.size(); i++) {
+      if (!lines.get(i).contains("mkd-code-review[paths.hardcoded_sep]")) {
+        continue;
+      }
+      markers++;
+      int end = Math.min(i + 4, lines.size());
+      String window = String.join("\n", lines.subList(i, end));
+      assertTrue(
+          window.contains("p = \"/\" + p;") || window.contains("return \"/\" + p;"),
+          "marker at line " + (i + 1) + " is not adjacent to a logical-path sink: " + window);
+    }
+    assertEquals(2, markers, "both normalizeFolderPath logical-path joins must keep the marker");
+  }
+
+  private static Path locateAdaptorSource() {
+    Path moduleRel =
+        Path.of(
+            "src", "main", "java", "com", "percussion", "apibridge", "SearchAdaptor.java");
+    Path rootRel = Path.of("projects", "sitemanage").resolve(moduleRel);
+    Path dir = Path.of(System.getProperty("user.dir")).toAbsolutePath();
+    while (dir != null) {
+      Path moduleCandidate = dir.resolve(moduleRel);
+      if (Files.isRegularFile(moduleCandidate)) {
+        return moduleCandidate;
+      }
+      Path rootCandidate = dir.resolve(rootRel);
+      if (Files.isRegularFile(rootCandidate)) {
+        return rootCandidate;
+      }
+      dir = dir.getParent();
+    }
+    throw new IllegalStateException("SearchAdaptor.java not found under user.dir");
   }
 
   @Test
