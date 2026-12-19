@@ -232,14 +232,14 @@ this step. Nested headless runs can die on the first shell permission
    `## Pre-push local code review`.
 6. If the gate BLOCKs: fix the findings, re-run the CLI, and do not open the
    PR until it is clean.
-6a. **Independent LLM review — `agy` primary (`gemini-pro-orchestrator-neon`), `codex` fallback (after the Erlang static gate).**
+6a. **Independent LLM review — `agy` primary (`gemini-helium-low`), `codex` fallback (after the Erlang static gate).**
     Only once the `mkd-code-review --machine-only` gate is clean (fix static
     BLOCKs first; don't spend LLM tokens on a diff that fails them), run `agy`
     in read-only plan mode from the same checkout:
 
     ```bash
     mkdir -p scratch
-    timeout 900 agy --mode plan --model gemini-pro-orchestrator-neon \
+    timeout 900 agy --mode plan --model gemini-helium-low \
       --print-timeout 15m --output-format text --disable-slash-commands \
       --print="Review the diff against origin/${NIGHT_BASE_BRANCH} (run git diff origin/${NIGHT_BASE_BRANCH}...HEAD) per repo AGENTS.md. Report each in-diff finding with file:line as either [BLOCK] (any real in-diff bug, data loss, security/path portability defect, broken contract, or missing/vacuous behavioral test) or [NON-BLOCKING] (pure style/naming nit or preexisting/out-of-scope issue), or 'no actionable regressions'." \
       > scratch/agy-review-<N>.md 2> scratch/agy-review-<N>.log
@@ -271,7 +271,7 @@ this step. Nested headless runs can die on the first shell permission
       auth/token file, and never run `agy login` or `codex login`.
     - Never start or call a local Ollama server for this step.
     - Pipe the LLM review stdout through `python3 scripts/sanitize-erlang-review.py`
-      and append it under a `### LLM review (agy / gemini-pro-orchestrator-neon)`
+      and append it under a `### LLM review (agy / gemini-helium-low)`
       subsection (or `### Codex review` on fallback) of the same
       `## Pre-push local code review` PR-body section and to `docs/ai-generated/code-reviews/issue-<N>-erlang.md`.
 7. If `mkd-code-review` is not on `PATH`, stop with `status=failed` and

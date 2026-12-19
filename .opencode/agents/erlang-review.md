@@ -52,14 +52,14 @@ Read the canonical spec at:
    (`models.openrouter-free.toml`) is an opt-in alternative only when its
    provider key is already present; never require it.
 4. Enforce the strict gate from the persona spec.
-4a. **Independent LLM review — `agy` primary (`gemini-pro-orchestrator-neon`), `codex` fallback (after the Erlang static gate).**
+4a. **Independent LLM review — `agy` primary (`gemini-helium-low`), `codex` fallback (after the Erlang static gate).**
     Only once the `mkd-code-review --machine-only` gate is clean (fix static
     BLOCKs first; don't spend LLM tokens on a diff that fails them), run `agy`
     in read-only plan mode from the same checkout:
 
     ```bash
     mkdir -p scratch
-    timeout 900 agy --mode plan --model gemini-pro-orchestrator-neon \
+    timeout 900 agy --mode plan --model gemini-helium-low \
       --print-timeout 15m --output-format text --disable-slash-commands \
       --print="Review the diff against origin/main (run git diff origin/main...HEAD) per repo AGENTS.md. Report each in-diff finding with file:line as either [BLOCK] (any real in-diff bug, data loss, security/path portability defect, broken contract, or missing/vacuous behavioral test) or [NON-BLOCKING] (pure style/naming nit or preexisting/out-of-scope issue), or 'no actionable regressions'." \
       > scratch/agy-review-<N>.md 2> scratch/agy-review-<N>.log
@@ -91,14 +91,14 @@ Read the canonical spec at:
       auth/token file, and never run `agy login` or `codex login`.
     - Never start or call a local Ollama server for this step.
     - Pipe the LLM review stdout through `python3 scripts/sanitize-erlang-review.py`
-      and append it under a `### LLM review (agy / gemini-pro-orchestrator-neon)`
+      and append it under a `### LLM review (agy / gemini-helium-low)`
       subsection (or `### Codex review` on fallback) of the same
       `## Pre-push local code review` PR-body section and to
       `docs/ai-generated/code-reviews/pr-<N>-erlang.md`.
     Any `[BLOCK]` finding from `agy` (or `codex` fallback) is a BLOCK verdict
     (hand the findings to `erlang-fix` like any hard-gate bug); do not approve
     or merge over it.
-    Conversely, a recorded `agy` (`gemini-pro-orchestrator-neon`) or `codex`
+    Conversely, a recorded `agy` (`gemini-helium-low`) or `codex`
     review with zero in-diff `[BLOCK]` findings IS the independent LLM approval:
     it runs as its own CLI session handed the PR diff (operator direction
     2026-12-02 — separate models is the requirement; separate human operators
@@ -121,7 +121,7 @@ Read the canonical spec at:
 ## Open PR + LGTM + checks green
 
 Precondition for own-model Work PRs: recorded dual-model approval
-(Erlang LGTM + `agy` `gemini-pro-orchestrator-neon` / `codex` fallback zero in-diff `[BLOCK]` findings, §4a) plus green checks.
+(Erlang LGTM + `agy` `gemini-helium-low` / `codex` fallback zero in-diff `[BLOCK]` findings, §4a) plus green checks.
 Other-model PRs follow peer-review rules.
 
 ```bash
