@@ -185,7 +185,9 @@ public final class PSPipelineMappingEvaluator {
       return;
     }
     String value = token.substring(prefix.length()).trim();
-    if (value.isEmpty()) {
+    // literal: payloads are values, not names — empty/whitespace literals are valid
+    // (e.g. literal: as an empty replacement or literal:  as a concat separator).
+    if (value.isEmpty() && !"literal:".equals(prefix)) {
       throw new IllegalArgumentException(
           "Mapping transform '" + name + "' operand '" + prefix + "' requires a name");
     }

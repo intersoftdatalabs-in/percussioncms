@@ -279,6 +279,16 @@ class PSPipelineMappingEvaluatorTest {
         "  -",
         PSPipelineMappingEvaluator.applyTransform(
             "concat", List.of("literal:  -"), null, Map.of(), PipelineExecuteRequest.empty()));
+    // Empty / whitespace-only literal payloads are valid values (not missing operand names).
+    PSPipelineMappingEvaluator.validateTransform("concat", List.of("literal:", "literal: "));
+    assertEquals(
+        " ",
+        PSPipelineMappingEvaluator.applyTransform(
+            "concat", List.of("literal:", "literal: "), null, Map.of(), PipelineExecuteRequest.empty()));
+    assertEquals(
+        "ab",
+        PSPipelineMappingEvaluator.applyTransform(
+            "replace", List.of("x", "literal:"), "axb", Map.of(), PipelineExecuteRequest.empty()));
   }
 
   @Test
