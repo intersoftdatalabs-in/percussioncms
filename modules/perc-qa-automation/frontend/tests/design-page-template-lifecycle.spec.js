@@ -129,9 +129,17 @@ async function deleteTemplateQuietly(page, templateId) {
 }
 
 async function rowIndexForTemplateName(page, name) {
-  const names = await page
-    .locator('[data-testid^="design-layout-row-name-"]')
-    .allTextContents();
+  // The list reloads asynchronously after create/back/delete flows; poll
+  // until the named row renders instead of reading a transient empty list.
+  let names = [];
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    names = await page
+      .locator('[data-testid^="design-layout-row-name-"]')
+      .allTextContents()
+      .catch(() => []);
+    if (names.some((text) => text.trim() === name)) break;
+    await page.waitForTimeout(500);
+  }
   const index = names.findIndex((text) => text.trim() === name);
   if (index < 0) {
     throw new Error(

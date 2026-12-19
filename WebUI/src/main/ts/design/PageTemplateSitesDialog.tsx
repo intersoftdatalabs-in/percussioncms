@@ -156,7 +156,9 @@ export function PageTemplateSitesDialog({
           <button
             type="button"
             data-testid="design-layout-sites-save"
-            disabled={disabled}
+            // Never save with an empty site catalog: a failed/empty load
+            // would post siteIds=[] and wipe every existing assignment.
+            disabled={disabled || sites.length === 0}
             onClick={onSave}
           >
             {DESIGN_MSG.PT_SITES_SAVE}

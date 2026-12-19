@@ -18,6 +18,7 @@ package com.percussion.pagemanagement.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -82,5 +83,38 @@ class PSTemplateServiceCreateOnSaveTest {
     assertEquals("qa.import", saved.getName());
     verify(templateDao, never()).find(anyString());
     verify(templateDao).save(any(PSTemplate.class), any());
+  }
+
+  @Test
+  void saveWithBlankStringIdNormalizesAndCreates() throws Exception {
+    IPSTemplateDao templateDao = mock(IPSTemplateDao.class);
+    when(templateDao.save(any(PSTemplate.class), any()))
+        .thenAnswer(
+            inv -> {
+              PSTemplate t = inv.getArgument(0);
+              t.setId("16777215-101-1000");
+              return t;
+            });
+    PSTemplateService service = newService(templateDao);
+
+    for (String blankId : new String[] {"", "   "}) {
+      PSTemplate imported = new PSTemplate();
+      imported.setId(blankId);
+      imported.setName("qa.import.blank");
+      PSTemplate saved = service.save(imported, null, null);
+      assertEquals("16777215-101-1000", saved.getId());
+    }
+    verify(templateDao, never()).find(anyString());
+  }
+
+  @Test
+  void saveWithBlankIdStillRejectsBlankName() throws Exception {
+    IPSTemplateDao templateDao = mock(IPSTemplateDao.class);
+    PSTemplateService service = newService(templateDao);
+
+    PSTemplate invalid = new PSTemplate();
+    invalid.setName("");
+    assertThrows(Exception.class, () -> service.save(invalid, null, null));
+    verify(templateDao, never()).save(any(PSTemplate.class), any());
   }
 }

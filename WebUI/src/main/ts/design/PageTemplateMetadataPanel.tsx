@@ -71,16 +71,40 @@ const hintStyle: React.CSSProperties = {
   margin: "0 0 6px",
 };
 
-/** DocType kind whose stored value matches {@code selected}, else custom/first. */
+/**
+ * DocType kind to preselect. The server contract stores the option KEY in
+ * {@code docType.selected} ({@code xhtml} / {@code html5} / {@code custom},
+ * see {@code PSMetadataDocTypeUtils}) while {@code options[].value} carries
+ * the doctype markup — match by key, with legacy {@code PERC_*} token and
+ * value fallbacks for older payloads.
+ */
 function initialDocTypeKind(metadata: PageTemplateHtmlMetadata): string {
-  const byValue = metadata.docType.options.find(
+  const options = metadata.docType.options;
+  const selectedKey = (metadata.docType.selected ?? "").trim().toLowerCase();
+  const byKey = options.find(
+    (option) => option.option.toLowerCase() === selectedKey,
+  );
+  if (byKey) return byKey.option;
+  const legacyTokenKind =
+    selectedKey === "perc_html5"
+      ? "html5"
+      : selectedKey === "perc_xhtml"
+        ? "xhtml"
+        : null;
+  if (legacyTokenKind) {
+    const byToken = options.find(
+      (option) => option.option.toLowerCase() === legacyTokenKind,
+    );
+    if (byToken) return byToken.option;
+  }
+  const byValue = options.find(
     (option) => option.value === metadata.docType.selected,
   );
   if (byValue) return byValue.option;
-  if (metadata.docType.options.some((option) => option.option === "custom")) {
+  if (options.some((option) => option.option.toLowerCase() === "custom")) {
     return "custom";
   }
-  return metadata.docType.options[0]?.option ?? "custom";
+  return options[0]?.option ?? "custom";
 }
 
 function initialCustomDocType(metadata: PageTemplateHtmlMetadata): string {
@@ -160,11 +184,9 @@ export function PageTemplateMetadataPanel({
     if (!options.some((option) => option.option === "custom")) {
       options.push({ option: "custom", value: customDocType });
     }
-    const chosen = options.find((option) => option.option === docTypeKind);
-    const selected =
-      docTypeKind === "custom"
-        ? customDocType
-        : (chosen?.value ?? metadata.docType.selected);
+    // Server contract: selected is the option KEY; the markup travels in
+    // options[].value (custom's value is the operator's custom doctype).
+    const selected = docTypeKind;
     const toSave: PageTemplateHtmlMetadata = {
       ...metadata,
       docType: { selected, options },

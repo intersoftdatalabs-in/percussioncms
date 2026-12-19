@@ -163,7 +163,7 @@ export function PageTemplateLayoutPanel({
   }, [initialSelectedName, items]);
 
   const loadSites = useCallback(
-    async (templateId: string | null): Promise<void> => {
+    async (templateId: string | null): Promise<boolean> => {
       setSitesLoading(true);
       setSitesError(null);
       try {
@@ -175,10 +175,12 @@ export function PageTemplateLayoutPanel({
         ]);
         setSites(allSites);
         setSelectedSiteIds(assignedIds);
+        return true;
       } catch (e: unknown) {
         setSitesError(listErrMsg(e, DESIGN_MSG.PT_SITES_LOAD_ERROR));
         setSites([]);
         setSelectedSiteIds([]);
+        return false;
       } finally {
         setSitesLoading(false);
       }
@@ -234,7 +236,10 @@ export function PageTemplateLayoutPanel({
           setCreateError(null);
           // Load sites before opening so the dialog's site picker has its
           // default ready (a fast submit must not race the site list).
-          void loadSites(null).then(() => setCreateOpen(true));
+          void loadSites(null).then((ok) => {
+            if (!ok) setCreateError(DESIGN_MSG.PT_SITES_LOAD_ERROR);
+            setCreateOpen(true);
+          });
         }}
       >
         {DESIGN_MSG.PT_CREATE}
@@ -246,7 +251,10 @@ export function PageTemplateLayoutPanel({
         style={actionButtonStyle}
         onClick={() => {
           setImportError(null);
-          void loadSites(null).then(() => setImportOpen(true));
+          void loadSites(null).then((ok) => {
+            if (!ok) setImportError(DESIGN_MSG.PT_SITES_LOAD_ERROR);
+            setImportOpen(true);
+          });
         }}
       >
         {DESIGN_MSG.PT_IMPORT}
@@ -550,9 +558,12 @@ export function PageTemplateLayoutPanel({
                             sourceId: item.id,
                           });
                           setCreateError(null);
-                          void loadSites(null).then(() =>
-                            setCreateOpen(true),
-                          );
+                          void loadSites(null).then((ok) => {
+                            if (!ok) {
+                              setCreateError(DESIGN_MSG.PT_SITES_LOAD_ERROR);
+                            }
+                            setCreateOpen(true);
+                          });
                         }}
                         style={actionButtonStyle}
                       >

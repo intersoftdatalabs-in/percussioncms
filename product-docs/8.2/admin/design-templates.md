@@ -446,8 +446,8 @@ endpoint is Admin/Designer gated like the rest of Design.
 ## CM1 page template lifecycle (create/clone, delete, sites, HTML metadata, XML import)
 
 The **Page templates** tab also manages the full template lifecycle. All
-actions run against the existing CM1 template services — the SPA adds no new
-server contract.
+actions run against the existing CM1 template services (plus the site-filed
+save used by XML import).
 
 ### Create or clone a page template
 

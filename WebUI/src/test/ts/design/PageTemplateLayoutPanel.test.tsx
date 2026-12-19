@@ -112,11 +112,16 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
       protectedRegion: "",
       protectedRegionText: "",
       description: "",
+      // Real server shape (PSMetadataDocTypeUtils): selected is the option
+      // KEY; option values carry the doctype markup.
       docType: {
-        selected: "PERC_HTML5",
+        selected: "html5",
         options: [
-          { option: "xhtml", value: "PERC_XHTML" },
-          { option: "html5", value: "PERC_HTML5" },
+          {
+            option: "xhtml",
+            value: '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0">',
+          },
+          { option: "html5", value: "<!DOCTYPE html>" },
           { option: "custom", value: "" },
         ],
       },
@@ -309,6 +314,23 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
     });
   });
 
+  it("disables site-assignment save when no sites loaded (no accidental wipe)", async () => {
+    listPageTemplateSites.mockReset().mockResolvedValue([]);
+    listPageTemplateSiteIds.mockReset().mockResolvedValue(["Demo"]);
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-sites-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-sites-0"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-sites-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
+    expect(assignPageTemplateToSites).not.toHaveBeenCalled();
+  });
+
   it("edits and saves HTML metadata from the metadata panel", async () => {
     render(<PageTemplateLayoutPanel />);
     await waitFor(() => {
@@ -321,6 +343,11 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
         screen.getByTestId("design-layout-metadata-head"),
       ).toBeTruthy();
     });
+    // Server selected="html5" (key) preselects the html5 kind, not custom.
+    expect(
+      (screen.getByTestId("design-layout-metadata-doctype") as HTMLSelectElement)
+        .value,
+    ).toBe("html5");
     const headMarker = "<meta name=\"qa-8540\">";
     fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
       target: { value: headMarker },
@@ -331,6 +358,17 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
         expect.objectContaining({
           id: "src-1",
           additionalHeadContent: headMarker,
+          docType: {
+            selected: "html5",
+            options: [
+              {
+                option: "xhtml",
+                value: '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0">',
+              },
+              { option: "html5", value: "<!DOCTYPE html>" },
+              { option: "custom", value: "" },
+            ],
+          },
         }),
       );
     });

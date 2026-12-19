@@ -63,7 +63,10 @@ const fieldStyle: React.CSSProperties = {
 
 /**
  * Import a CM1 page template XML file for a site (issue #8540). Persists
- * via multipart {@code POST /pagemanagement/template/import/{siteId}}.
+ * via the site-filed save
+ * {@code POST /pagemanagement/template/site/{siteId}} (see
+ * {@code importPageTemplateXml} — the legacy multipart import servlet is
+ * stubbed in this build).
  */
 export function PageTemplateImportDialog({
   open,

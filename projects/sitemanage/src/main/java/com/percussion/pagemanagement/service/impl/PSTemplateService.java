@@ -506,29 +506,18 @@ public class PSTemplateService implements IPSTemplateService {
   }
 
   /**
-   * Validate for save. Updates (non-blank id) get the full {@link #validate}.
-   * Creates (blank id — XML import, issue #8540) skip only the {@code id}
-   * bean constraint: the id is server-assigned by the DAO on save, and
-   * every other constraint still applies.
+   * Validate for save. Creates (blank id — XML import, issue #8540)
+   * normalize a blank id to {@code null} first: {@code null} passes the
+   * {@code id} bean constraint (the DAO assigns the id on save) while
+   * {@code ""}/{@code "   "} would fail it. Every other constraint still
+   * applies via the full {@link #validate}.
    */
   private void validateForSave(PSTemplate object)
       throws PSSpringValidationException, DataServiceSaveException {
-    if (isNotBlank(object.getId())) {
-      validate(object);
-      return;
+    if (isBlank(object.getId())) {
+      object.setId(null);
     }
-    var e = PSBeanValidationUtils.validate(object);
-    var validationErrors = e.getValidationErrors();
-    validationErrors.setFieldErrors(
-        validationErrors.getFieldErrors().stream()
-            .filter(f -> !"id".equals(f.getField()))
-            .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new)));
-    regionWidgetAssocationsValidator.validate(object, e);
-    e.throwIfInvalid();
-    if (object.getRegionTree() != null
-        && object.getRegionTree().getRegionWidgetAssociations() != null) {
-      checkDuplicatedNames(object.getRegionTree());
-    }
+    validate(object);
   }
 
   private PSRegionWidgetAssociationsValidator<PSTemplate> regionWidgetAssocationsValidator;
