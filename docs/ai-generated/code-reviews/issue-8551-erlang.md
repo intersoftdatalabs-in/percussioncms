@@ -6,14 +6,14 @@ Command: `mkd-code-review analyze --pack percussion --format markdown --gate adv
 
 ## Summary
 
-Machine analysis found **17** finding(s) (6 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
+Machine analysis found **16** finding(s) (6 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
 
 ## Scope
 
 - Base: origin/main
 - Head: HEAD
-- Files: 34 analyzed
-- In-diff: 8 finding(s); preexisting: 9
+- Files: 35 analyzed
+- In-diff: 7 finding(s); preexisting: 9
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -93,7 +93,7 @@ approve
 
 ### Issue 8 -- Severity: suggestion
 
-- File: system/services/src/com/percussion/services/pipeline/PSPipelineUdfRegistry.java:402 (in-diff)
+- File: system/services/src/com/percussion/services/pipeline/PSPipelineUdfRegistry.java:416 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `requestContextProxy` cognitive=6 (max 15), cyclomatic=20 (max 15)
@@ -102,15 +102,6 @@ approve
 
 ### Issue 9 -- Severity: suggestion
 
-- File: system/services/src/com/percussion/services/pipeline/http/PSPipelineHttpAdapter.java:542 (in-diff)
-- Rule: `complexity.cognitive`
-- Tool: `arborist-metrics`
-- Description: Function `mapRows` cognitive=26 (max 15), cyclomatic=21 (max 15)
-- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
-- Status: open
-
-### Issue 10 -- Severity: suggestion
-
 - File: system/services/src/com/percussion/services/pipeline/sql/PSPipelineSqlPlanner.java:1773 (in-diff)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
@@ -118,7 +109,7 @@ approve
 - Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
 - Status: open
 
-### Issue 11 -- Severity: suggestion
+### Issue 10 -- Severity: suggestion
 
 - File: system/services/src/com/percussion/services/pipeline/sql/PSPipelineSqlPlanner.java:3045 (in-diff)
 - Rule: `complexity.cognitive`
@@ -146,8 +137,8 @@ approve
 
 ### LLM review (agy / gemini-helium-low)
 
-agy unavailable: quota exhausted (`RESOURCE_EXHAUSTED` 429, individual quota reached). Fallback per workflow: `codex review --base origin/main -c model_reasoning_effort=medium`.
+agy unavailable: quota exhausted (`RESOURCE_EXHAUSTED` 429, individual quota reached). Fallback per workflow: `codex review --base origin/main -c model_reasoning_effort=medium`. Codex rounds 1-16 found in-diff issues that were fixed with regression tests; the final round is recorded below.
 
 ### Codex review
 
-No concrete, actionable regressions were identified in the reviewed changes. Tests were not executed, so runtime correctness remains unverified.
+No actionable defects were identified in the changes relative to the supplied merge base. Build and test execution were not independently verified.
