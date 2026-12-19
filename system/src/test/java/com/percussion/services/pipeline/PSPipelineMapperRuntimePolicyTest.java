@@ -18,6 +18,7 @@ package com.percussion.services.pipeline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -404,6 +405,38 @@ class PSPipelineMapperRuntimePolicyTest {
         0,
         new java.math.BigDecimal("14")
             .compareTo((java.math.BigDecimal) result.getRows().get(1).get("total")));
+  }
+
+  @Test
+  @DisplayName("HTTP: transform returning null keeps the mapped document instead of raw rows (#8551)")
+  void http_nullTransformResultDoesNotFallBackToRawRows() throws Exception {
+    PSPipelineUdfRegistry.register(
+        new PSPipelineUdfRegistry.UdfDescriptor("returnnull", null, "null", 0, 0, false),
+        (value, args, context, request) -> null);
+    try {
+      PipelineIrDocument doc = httpDoc("udfNull", bundledUrl());
+      MappingEntryIr only = new MappingEntryIr();
+      only.setDocumentField("total");
+      only.setBackend("qty");
+      only.setBackendKind(MappingEntryIr.BACKEND_KIND_OTHER);
+      only.setTransform("returnnull");
+      doc.findResource("items").getStages().getMapper().setMappings(
+          new java.util.ArrayList<>(List.of(only)));
+
+      IPSPipelineRuntimeService runtime =
+          new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+      PipelineExecuteResult result =
+          runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
+
+      assertEquals(2, result.getRowCount());
+      assertTrue(result.getRows().get(0).containsKey("total"));
+      assertNull(result.getRows().get(0).get("total"));
+      assertFalse(
+          result.getRows().get(0).containsKey("sku"),
+          "unmapped raw backend fields must not leak: " + result.getRows().get(0));
+    } finally {
+      PSPipelineUdfRegistry.unregister("returnnull");
+    }
   }
 
   @Test

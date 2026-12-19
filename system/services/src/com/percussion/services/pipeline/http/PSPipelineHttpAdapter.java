@@ -554,6 +554,7 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     List<Map<String, Object>> out = new ArrayList<>();
     boolean anyValue = false;
     boolean conditionSuppressed = false;
+    boolean transformApplied = false;
     for (Map<String, Object> src : raw) {
       Map<String, Object> dest = new LinkedHashMap<>();
       Map<String, Object> context = conditionContext(src, mappings);
@@ -578,6 +579,9 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
           value =
               PSPipelineMappingEvaluator.applyTransform(
                   m.getTransform(), m.getTransformArgs(), value, context, req);
+          if (m.getTransform() != null && !m.getTransform().isBlank()) {
+            transformApplied = true;
+          }
         } catch (IllegalArgumentException e) {
           throw new PSPipelineIrException(
               "Invalid mapper condition/transform on resource " + resource.getName() + ": "
@@ -602,7 +606,10 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     if (conditionSuppressed) {
       return out;
     }
-    return !anyValue || out.isEmpty() ? raw : out;
+    // A successful transform whose result is null is still an intentional document value (new
+    // UDF/arithmetic transforms can yield null); only fall back to raw backend rows for the
+    // classic XML-mapping key mismatch where nothing was transformed.
+    return (!anyValue && !transformApplied) || out.isEmpty() ? raw : out;
   }
 
   /**
