@@ -88,17 +88,6 @@ public final class PSPipelineFunctionCatalog {
       return !quoted && text == null;
     }
 
-    /** Canonical SQL rendering; quoted strings double any embedded single quote. */
-    public String sql() {
-      if (isNull()) {
-        return "NULL";
-      }
-      if (quoted) {
-        return "'" + text.replace("'", "''") + "'";
-      }
-      return text;
-    }
-
     /** Typed Java value used by the in-memory evaluator. */
     public Object value() {
       if (isNull()) {
@@ -324,15 +313,25 @@ public final class PSPipelineFunctionCatalog {
   }
 
   /**
-   * Render a parsed call to SQL. The column SQL fragment must already be a validated/quoted
-   * identifier produced by the caller (for example the planner's {@code backendColumnSql}), and
-   * literal arguments are rendered canonically by {@link SqlLiteral#sql()}.
+   * Render a parsed call to SQL, binding every literal argument as a JDBC parameter (appended to
+   * {@code binds} in placeholder order) so no authored literal text is ever rendered inline —
+   * portable across databases with differing string-escaping rules (for example MySQL backslash
+   * escapes). SQL {@code NULL} literals stay inline as the keyword; the column SQL fragment must
+   * already be a validated/quoted identifier produced by the caller (for example the planner's
+   * {@code backendColumnSql}).
    */
-  public static String toSql(SqlFunctionCall call, String columnSql) {
+  public static String toSql(SqlFunctionCall call, String columnSql, List<Object> binds) {
     StringBuilder out = new StringBuilder();
     out.append(call.function().name()).append('(').append(columnSql);
     for (SqlLiteral arg : call.args()) {
-      out.append(", ").append(arg.sql());
+      if (arg.isNull()) {
+        out.append(", NULL");
+      } else {
+        out.append(", ?");
+        if (binds != null) {
+          binds.add(arg.value());
+        }
+      }
     }
     out.append(')');
     return out.toString();
@@ -366,9 +365,7 @@ public final class PSPipelineFunctionCatalog {
       return null;
     }
     int scale = intArg(call.args().get(0), "ROUND");
-    if (scale < 0) {
-      throw new IllegalArgumentException("ROUND scale must not be negative");
-    }
+    // Negative scales are valid (round to tens/hundreds); BigDecimal.setScale supports them.
     return toDecimal(value, "ROUND").setScale(scale, RoundingMode.HALF_UP);
   }
 

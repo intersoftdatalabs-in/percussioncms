@@ -2345,11 +2345,11 @@ public final class PSPipelineSqlPlanner {
       boolean multiTable)
       throws PSPipelineIrException {
     String op = requireClauseOperator(clause, resourceName);
-    String leftSql = leftOperandSql(clause, multiTable, resourceName);
+    LeftOperand left = leftOperand(clause, multiTable, resourceName);
     String bool = normalizedBooleanOp(clause, resourceName);
 
     if (UNARY_OPS.contains(op)) {
-      return new PredicateFrag(leftSql + " " + op, List.of(), bool);
+      return new PredicateFrag(left.sql() + " " + op, left.binds(), bool);
     }
 
     boolean collectionOp = PSPipelineValueCoercion.isCollectionOperator(op);
@@ -2360,9 +2360,10 @@ public final class PSPipelineSqlPlanner {
 
     String rightKind = predicateRightKind(clause);
     PredicateFrag columnFrag =
-        compileColumnRightPredicate(clause, rightKind, collectionOp, sqlOp, leftSql, bool, multiTable, resourceName);
+        compileColumnRightPredicate(
+            clause, rightKind, collectionOp, sqlOp, left.sql(), bool, multiTable, resourceName);
     if (columnFrag != null) {
-      return columnFrag;
+      return withLeftBinds(columnFrag, left.binds());
     }
     if (WhereClauseIr.KIND_COLLECTION.equals(rightKind)
         && !collectionOp) {
@@ -2371,8 +2372,10 @@ public final class PSPipelineSqlPlanner {
               + resourceName);
     }
     if (isBindableValueKind(rightKind)) {
-      return compileBindablePredicate(
-          clause, request, rightKind, collectionOp, sqlOp, leftSql, bool, resourceName);
+      return withLeftBinds(
+          compileBindablePredicate(
+              clause, request, rightKind, collectionOp, sqlOp, left.sql(), bool, resourceName),
+          left.binds());
     }
     throw new PSPipelineIrException(
         "Where-clause IR right side kind not executable ("
@@ -2392,13 +2395,28 @@ public final class PSPipelineSqlPlanner {
     return normalizeOperator(opRaw);
   }
 
+  /** Compiled predicate left operand with any leading JDBC binds (function literal arguments). */
+  private record LeftOperand(String sql, List<Object> binds) {}
+
+  /** Prepend left-operand binds ahead of a predicate's right-hand binds. */
+  private static PredicateFrag withLeftBinds(PredicateFrag frag, List<Object> leftBinds) {
+    if (leftBinds == null || leftBinds.isEmpty()) {
+      return frag;
+    }
+    List<Object> combined = new ArrayList<>(leftBinds.size() + frag.binds.size());
+    combined.addAll(leftBinds);
+    combined.addAll(frag.binds);
+    return new PredicateFrag(frag.sql, combined, frag.booleanOpAfter);
+  }
+
   /**
    * Compile the predicate left operand: a backend column, or an allow-listed SQL function
-   * expression over a column (SEL-07/FN-01). The function name comes from the allow-list and the
-   * column is quoted through {@link #backendColumnSql}; literal arguments are rendered canonically
-   * by {@link PSPipelineFunctionCatalog}, so no raw authored text reaches SQL.
+   * expression over a column (SEL-07/FN-01). The function name comes from the allow-list, the
+   * column is quoted through {@link #backendColumnSql}, and literal arguments are bound as JDBC
+   * parameters by {@link PSPipelineFunctionCatalog#toSql(SqlFunctionCall, String, List)}, so no
+   * raw authored text reaches SQL.
    */
-  private static String leftOperandSql(
+  private static LeftOperand leftOperand(
       WhereClauseIr clause, boolean multiTable, String resourceName)
       throws PSPipelineIrException {
     String leftKind =
@@ -2406,7 +2424,9 @@ public final class PSPipelineSqlPlanner {
             ? clause.getLeftKind().trim().toUpperCase(Locale.ROOT)
             : "";
     if (WhereClauseIr.KIND_COLUMN.equals(leftKind)) {
-      return backendColumnSql(clause.getLeft() != null ? clause.getLeft() : "", multiTable);
+      return new LeftOperand(
+          backendColumnSql(clause.getLeft() != null ? clause.getLeft() : "", multiTable),
+          List.of());
     }
     if (WhereClauseIr.KIND_FUNCTION.equals(leftKind)) {
       PSPipelineFunctionCatalog.SqlFunctionCall call;
@@ -2420,7 +2440,11 @@ public final class PSPipelineSqlPlanner {
                 + e.getMessage(),
             e);
       }
-      return PSPipelineFunctionCatalog.toSql(call, backendColumnSql(call.column(), multiTable));
+      List<Object> binds = new ArrayList<>();
+      String sql =
+          PSPipelineFunctionCatalog.toSql(
+              call, backendColumnSql(call.column(), multiTable), binds);
+      return new LeftOperand(sql, binds);
     }
     throw new PSPipelineIrException(
         "Where-clause IR left side must be COLUMN or FUNCTION (got "

@@ -72,8 +72,8 @@ class PSPipelineSqlPlannerFunctionLeftTest {
     PipelineExecuteRequest req = PipelineExecuteRequest.ofParams(java.util.Map.of("type", "x"));
     PSPipelineSqlPlan plan = PSPipelineSqlPlanner.planQuery(res, req);
 
-    assertTrue(plan.getSql().contains("COALESCE(\"TYPE\", 'o''brien') = ?"), plan.getSql());
-    assertEquals(List.of("x"), plan.getParameters());
+    assertTrue(plan.getSql().contains("COALESCE(\"TYPE\", ?) = ?"), plan.getSql());
+    assertEquals(List.of("o'brien", "x"), plan.getParameters());
   }
 
   @Test

@@ -115,15 +115,23 @@ class PSPipelineFunctionCatalogTest {
   }
 
   @Test
-  @DisplayName("SQL rendering quotes literals canonically and never echoes raw text")
-  void toSql_rendersCanonicalSql() {
+  @DisplayName("SQL rendering binds literal arguments as JDBC parameters (#8551)")
+  void toSql_bindsLiteralArguments() {
     PSPipelineFunctionCatalog.SqlFunctionCall call =
-        PSPipelineFunctionCatalog.parseExpression("COALESCE(nickname, 'o''brien')");
-    assertEquals("COALESCE(\"nickname\", 'o''brien')", PSPipelineFunctionCatalog.toSql(call, "\"nickname\""));
+        PSPipelineFunctionCatalog.parseExpression("COALESCE(nickname, 'o''brien', NULL)");
+    java.util.List<Object> binds = new java.util.ArrayList<>();
+    assertEquals(
+        "COALESCE(\"nickname\", ?, NULL)",
+        PSPipelineFunctionCatalog.toSql(call, "\"nickname\"", binds));
+    assertEquals(List.of("o'brien"), binds);
+    java.util.List<Object> lowerBinds = new java.util.ArrayList<>();
     assertEquals(
         "LOWER(\"T\".\"NAME\")",
         PSPipelineFunctionCatalog.toSql(
-            PSPipelineFunctionCatalog.parseExpression("LOWER(T.NAME)"), "\"T\".\"NAME\""));
+            PSPipelineFunctionCatalog.parseExpression("LOWER(T.NAME)"),
+            "\"T\".\"NAME\"",
+            lowerBinds));
+    assertTrue(lowerBinds.isEmpty());
   }
 
   @Test
@@ -139,6 +147,9 @@ class PSPipelineFunctionCatalogTest {
         0,
         new BigDecimal("3.14").compareTo((BigDecimal) eval("ROUND(amount, 2)", 3.14159)));
     assertNull(eval("ROUND(amount, NULL)", 3.14159));
+    assertEquals(
+        0,
+        new BigDecimal("120").compareTo((BigDecimal) eval("ROUND(amount, -1)", 123.45)));
     assertNull(eval("LOWER(name)", null));
     assertNull(eval("ROUND(amount, 2)", null));
   }
