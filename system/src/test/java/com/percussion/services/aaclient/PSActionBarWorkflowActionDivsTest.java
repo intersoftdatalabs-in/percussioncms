@@ -22,7 +22,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import java.lang.reflect.Method;
 import org.junit.jupiter.api.Test;
-import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
 /**
@@ -123,7 +122,7 @@ class PSActionBarWorkflowActionDivsTest {
     }
 
     @Test
-    void checkoutTakesPrecedenceOverTransitionFlag() {
+    void checkinTakesPrecedenceOverTransitionFlag() {
         var doc = PSXmlDocumentBuilder.createXmlDocument();
         var actionLink = PSXmlDocumentBuilder.createRoot(doc, "ActionLink");
         actionLink.setAttribute("name", "checkin");
