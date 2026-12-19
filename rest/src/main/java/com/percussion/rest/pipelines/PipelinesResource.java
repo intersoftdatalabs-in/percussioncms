@@ -1649,6 +1649,48 @@ public class PipelinesResource {
     }
   }
 
+  /**
+   * Admin: list the pipeline function catalog (SEL-07, FN-01, FN-02; parent #1690): allow-listed
+   * SQL functions for selector predicate {@code leftKind=FUNCTION} expressions, built-in mapper
+   * transforms, and registered custom UDFs (extension-backed {@code IPSUdfProcessor} extensions
+   * plus in-code registrations).
+   */
+  @GET
+  @Path("/functions")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List pipeline SQL function, transform, and UDF catalog",
+      description =
+          "Admin only. Returns allow-listed SQL functions usable in selector predicate left"
+              + " operands (leftKind=FUNCTION), built-in mapper transforms, and registered custom"
+              + " mapper UDFs (extension-backed IPSUdfProcessor extensions and in-code"
+              + " registrations).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array =
+                        @ArraySchema(
+                            schema = @Schema(implementation = PipelineFunctionDescriptor.class)))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public List<PipelineFunctionDescriptor> listFunctions() {
+    try {
+      List<PipelineFunctionDescriptor> out =
+          requireAdaptor().listFunctionCatalog(uriInfo.getBaseUri());
+      return out != null ? out : List.of();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   /** Admin: send a test notification through the application's persisted notifier (#8550). */
   @POST
   @Path("/{idOrName}/security/notifier-test")

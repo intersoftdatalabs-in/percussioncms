@@ -28,6 +28,7 @@ import com.percussion.services.pipeline.model.MappingEntryIr;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.PSPipelineFilterGroup;
+import com.percussion.services.pipeline.PSPipelineFunctionCatalog;
 import com.percussion.services.pipeline.PSPipelineValueCoercion;
 import com.percussion.services.pipeline.model.FilterGroupIr;
 import com.percussion.services.pipeline.model.SelectorStageIr;
@@ -161,15 +162,20 @@ public final class PSPipelineSqlPlanner {
 
     SelectorStageIr selector =
         resource.getStages() != null ? resource.getStages().getSelector() : null;
-    if (selector != null
-        && selector.isPresent()
-        && SelectorStageIr.METHOD_NATIVE.equals(selector.getMethod())
-        && selector.getNativeStatement() != null
-        && !selector.getNativeStatement().isBlank()) {
+    if (isNativeSelector(selector)) {
       return planNativeSelect(selector.getNativeStatement(), request);
     }
 
     return planGeneratedSelect(resource, request);
+  }
+
+  /** True when the selector uses the nativeStatement escape hatch instead of generated SQL. */
+  private static boolean isNativeSelector(SelectorStageIr selector) {
+    return selector != null
+        && selector.isPresent()
+        && SelectorStageIr.METHOD_NATIVE.equals(selector.getMethod())
+        && selector.getNativeStatement() != null
+        && !selector.getNativeStatement().isBlank();
   }
 
   /**
@@ -1671,6 +1677,7 @@ public final class PSPipelineSqlPlanner {
 
     List<ColumnMapping> mappings = columnMappings(resource);
     requireColumnMappings(mappings, resource);
+    List<TransformFieldDependency> dependencies = collectTransformFieldDependencies(mappings);
 
     SelectorStageIr selector =
         resource.getStages() != null ? resource.getStages().getSelector() : null;
@@ -1678,10 +1685,12 @@ public final class PSPipelineSqlPlanner {
     boolean multiTable = !joins.isEmpty();
 
     StringBuilder sql = new StringBuilder("SELECT ");
-    if (distinct) {
+    // Hidden transform dependency columns would change SQL DISTINCT cardinality; when they
+    // exist, distinctness is applied to the final document rows in post-projection instead.
+    if (distinct && dependencies.isEmpty()) {
       sql.append("DISTINCT ");
     }
-    appendProjection(sql, mappings, multiTable);
+    appendProjection(sql, mappings, multiTable, dependencies);
 
     FromClause from = appendFromClause(sql, tables, joins, multiTable, resource.getName());
 
@@ -1747,15 +1756,117 @@ public final class PSPipelineSqlPlanner {
     }
   }
 
+  /**
+   * Hidden alias prefix for backend columns projected only to satisfy {@code field:} transform
+   * operands (#8551). Post-projection strips these keys before returning document rows.
+   */
+  static final String TRANSFORM_FIELD_ALIAS_PREFIX = "__pf_";
+
+  /** One hidden projection required by a mapper transform's {@code field:} operand. */
+  private record TransformFieldDependency(QualifiedColumn column, String alias, String fieldName) {}
+
+  /**
+   * Collect backend columns referenced by transform {@code field:} operands that are not already
+   * mapped columns, so generated SELECTs project them for in-memory transform evaluation without
+   * exposing them as document fields (#8551 codex review round 1).
+   */
+  private static List<TransformFieldDependency> collectTransformFieldDependencies(
+      List<ColumnMapping> mappings) throws PSPipelineIrException {
+    if (mappings == null || mappings.isEmpty()) {
+      return List.of();
+    }
+    Set<String> taken = new HashSet<>();
+    Set<String> mappedAliases = new HashSet<>();
+    for (ColumnMapping m : mappings) {
+      taken.add(m.jsonField.toLowerCase(Locale.ROOT));
+      addMappingAliases(mappedAliases, m);
+    }
+    Map<String, TransformFieldDependency> byKey = new LinkedHashMap<>();
+    for (ColumnMapping m : mappings) {
+      if (m.entry == null || m.entry.getTransformArgs() == null) {
+        continue;
+      }
+      for (String arg : m.entry.getTransformArgs()) {
+        String field = transformFieldOperand(arg);
+        if (field == null) {
+          continue;
+        }
+        // A field: operand may name an existing mapping alias (document field, JSON field, bare
+        // column, qualified backend) — that mapping already projects the value and the
+        // post-projection context binds the alias, so no hidden column is needed.
+        if (mappedAliases.contains(field.toLowerCase(Locale.ROOT))) {
+          continue;
+        }
+        QualifiedColumn qc = parseBackendColumn(field);
+        String key =
+            (qc.tableAlias != null ? qc.tableAlias.toLowerCase(Locale.ROOT) + "." : "")
+                + qc.column.toLowerCase(Locale.ROOT);
+        if (byKey.containsKey(key)) {
+          continue;
+        }
+        String base =
+            TRANSFORM_FIELD_ALIAS_PREFIX
+                + (qc.tableAlias != null ? qc.tableAlias.toLowerCase(Locale.ROOT) + "_" : "")
+                + qc.column.toLowerCase(Locale.ROOT);
+        String alias = base;
+        int suffix = 2;
+        while (taken.contains(alias.toLowerCase(Locale.ROOT))) {
+          alias = base + "_" + suffix++;
+        }
+        taken.add(alias.toLowerCase(Locale.ROOT));
+        byKey.put(key, new TransformFieldDependency(qc, alias, field));
+      }
+    }
+    return new ArrayList<>(byKey.values());
+  }
+
+  /** Record every alias that resolves an existing mapping in the post-projection context. */
+  private static void addMappingAliases(Set<String> aliases, ColumnMapping m) {
+    String dotJoined = PSPipelineNestedJson.dotJoinedPath(m.documentField);
+    for (String alias : new String[] {m.jsonField, m.column, m.entry.getBackend(), m.documentField, dotJoined}) {
+      if (alias != null && !alias.isBlank()) {
+        aliases.add(alias.trim().toLowerCase(Locale.ROOT));
+      }
+    }
+  }
+
+  /** Extract the field name from a {@code field:NAME} transform argument token, else null. */
+  private static String transformFieldOperand(String arg) {
+    if (arg == null) {
+      return null;
+    }
+    String token = arg.trim();
+    if (token.length() > 6 && token.regionMatches(true, 0, "field:", 0, 6)) {
+      String field = token.substring(6).trim();
+      return field.isEmpty() ? null : field;
+    }
+    return null;
+  }
+
   private static void appendProjection(
-      StringBuilder sql, List<ColumnMapping> mappings, boolean multiTable)
+      StringBuilder sql,
+      List<ColumnMapping> mappings,
+      boolean multiTable,
+      List<TransformFieldDependency> dependencies)
       throws PSPipelineIrException {
-    for (int i = 0; i < mappings.size(); i++) {
-      ColumnMapping m = mappings.get(i);
-      if (i > 0) {
+    boolean first = true;
+    for (ColumnMapping m : mappings) {
+      if (!first) {
         sql.append(", ");
       }
+      first = false;
       sql.append(columnSql(m, multiTable)).append(" AS ").append(quoteIdent(m.jsonField));
+    }
+    for (TransformFieldDependency dep : dependencies) {
+      if (!first) {
+        sql.append(", ");
+      }
+      first = false;
+      String colSql =
+          multiTable && dep.column().tableAlias != null
+              ? qualifiedColumnSql(dep.column())
+              : quoteIdent(dep.column().column);
+      sql.append(colSql).append(" AS ").append(quoteIdent(dep.alias()));
     }
   }
 
@@ -2241,13 +2352,11 @@ public final class PSPipelineSqlPlanner {
       boolean multiTable)
       throws PSPipelineIrException {
     String op = requireClauseOperator(clause, resourceName);
-    requireLeftColumn(clause, resourceName);
-    String leftSql =
-        backendColumnSql(clause.getLeft() != null ? clause.getLeft() : "", multiTable);
+    LeftOperand left = leftOperand(clause, multiTable, resourceName);
     String bool = normalizedBooleanOp(clause, resourceName);
 
     if (UNARY_OPS.contains(op)) {
-      return new PredicateFrag(leftSql + " " + op, List.of(), bool);
+      return new PredicateFrag(left.sql() + " " + op, left.binds(), bool);
     }
 
     boolean collectionOp = PSPipelineValueCoercion.isCollectionOperator(op);
@@ -2258,9 +2367,10 @@ public final class PSPipelineSqlPlanner {
 
     String rightKind = predicateRightKind(clause);
     PredicateFrag columnFrag =
-        compileColumnRightPredicate(clause, rightKind, collectionOp, sqlOp, leftSql, bool, multiTable, resourceName);
+        compileColumnRightPredicate(
+            clause, rightKind, collectionOp, sqlOp, left.sql(), bool, multiTable, resourceName);
     if (columnFrag != null) {
-      return columnFrag;
+      return withLeftBinds(columnFrag, left.binds());
     }
     if (WhereClauseIr.KIND_COLLECTION.equals(rightKind)
         && !collectionOp) {
@@ -2269,8 +2379,10 @@ public final class PSPipelineSqlPlanner {
               + resourceName);
     }
     if (isBindableValueKind(rightKind)) {
-      return compileBindablePredicate(
-          clause, request, rightKind, collectionOp, sqlOp, leftSql, bool, resourceName);
+      return withLeftBinds(
+          compileBindablePredicate(
+              clause, request, rightKind, collectionOp, sqlOp, left.sql(), bool, resourceName),
+          left.binds());
     }
     throw new PSPipelineIrException(
         "Where-clause IR right side kind not executable ("
@@ -2290,16 +2402,63 @@ public final class PSPipelineSqlPlanner {
     return normalizeOperator(opRaw);
   }
 
-  private static void requireLeftColumn(WhereClauseIr clause, String resourceName)
-      throws PSPipelineIrException {
-    if (!WhereClauseIr.KIND_COLUMN.equals(clause.getLeftKind())) {
-      throw new PSPipelineIrException(
-          "Where-clause IR left side must be COLUMN (got "
-              + clause.getLeftKind()
-              + ") on resource: "
-              + resourceName
-              + " — use nativeStatement for non-column predicates");
+  /** Compiled predicate left operand with any leading JDBC binds (function literal arguments). */
+  private record LeftOperand(String sql, List<Object> binds) {}
+
+  /** Prepend left-operand binds ahead of a predicate's right-hand binds. */
+  private static PredicateFrag withLeftBinds(PredicateFrag frag, List<Object> leftBinds) {
+    if (frag == null || leftBinds == null || leftBinds.isEmpty()) {
+      return frag;
     }
+    List<Object> combined = new ArrayList<>(leftBinds.size() + frag.binds.size());
+    combined.addAll(leftBinds);
+    combined.addAll(frag.binds);
+    return new PredicateFrag(frag.sql, combined, frag.booleanOpAfter);
+  }
+
+  /**
+   * Compile the predicate left operand: a backend column, or an allow-listed SQL function
+   * expression over a column (SEL-07/FN-01). The function name comes from the allow-list, the
+   * column is quoted through {@link #backendColumnSql}, and literal arguments are bound as JDBC
+   * parameters by {@link PSPipelineFunctionCatalog#toSql(SqlFunctionCall, String, List)}, so no
+   * raw authored text reaches SQL.
+   */
+  private static LeftOperand leftOperand(
+      WhereClauseIr clause, boolean multiTable, String resourceName)
+      throws PSPipelineIrException {
+    String leftKind =
+        clause.getLeftKind() != null
+            ? clause.getLeftKind().trim().toUpperCase(Locale.ROOT)
+            : "";
+    if (WhereClauseIr.KIND_COLUMN.equals(leftKind)) {
+      return new LeftOperand(
+          backendColumnSql(clause.getLeft() != null ? clause.getLeft() : "", multiTable),
+          List.of());
+    }
+    if (WhereClauseIr.KIND_FUNCTION.equals(leftKind)) {
+      PSPipelineFunctionCatalog.SqlFunctionCall call;
+      try {
+        call = PSPipelineFunctionCatalog.parseExpression(clause.getLeft());
+      } catch (IllegalArgumentException e) {
+        throw new PSPipelineIrException(
+            "Where-clause SQL function is invalid on resource: "
+                + resourceName
+                + ": "
+                + e.getMessage(),
+            e);
+      }
+      List<Object> binds = new ArrayList<>();
+      String sql =
+          PSPipelineFunctionCatalog.toSql(
+              call, backendColumnSql(call.column(), multiTable), binds);
+      return new LeftOperand(sql, binds);
+    }
+    throw new PSPipelineIrException(
+        "Where-clause IR left side must be COLUMN or FUNCTION (got "
+            + clause.getLeftKind()
+            + ") on resource: "
+            + resourceName
+            + " — use nativeStatement for non-column predicates");
   }
 
   private static String normalizedBooleanOp(WhereClauseIr clause, String resourceName)
@@ -2876,30 +3035,62 @@ public final class PSPipelineSqlPlanner {
    */
   public static List<Map<String, Object>> applyMapperPostProjection(
       PipelineResourceIr resource, List<Map<String, Object>> rows) throws PSPipelineIrException {
+    return applyMapperPostProjection(resource, rows, PipelineExecuteRequest.empty());
+  }
+
+  /**
+   * Request-aware post-projection (#8551): mapper transform arguments may reference request
+   * parameters and server-trusted context (Value-system operands, FN-03/VAL-07).
+   */
+  public static List<Map<String, Object>> applyMapperPostProjection(
+      PipelineResourceIr resource,
+      List<Map<String, Object>> rows,
+      PipelineExecuteRequest request)
+      throws PSPipelineIrException {
     Objects.requireNonNull(resource, "resource");
     if (rows == null || rows.isEmpty()) {
       return rows;
     }
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     List<ColumnMapping> mappings = columnMappings(resource);
     boolean anyConditionOrTransform =
         mappings.stream().anyMatch(m -> hasConditionOrTransform(m.entry));
     if (!anyConditionOrTransform) {
       return rows;
     }
+    SelectorStageIr selector =
+        resource.getStages() != null ? resource.getStages().getSelector() : null;
+    // Native SQL was not modified to project hidden dependencies: never interpret or strip
+    // synthetic aliases there, and resolve field: operands from the real native row keys.
+    List<TransformFieldDependency> dependencies =
+        isNativeSelector(selector) ? List.of() : collectTransformFieldDependencies(mappings);
+    Map<String, String> syntheticAliases = new LinkedHashMap<>();
+    for (TransformFieldDependency dep : dependencies) {
+      syntheticAliases.put(dep.alias().toLowerCase(Locale.ROOT), dep.fieldName());
+    }
+    boolean distinctDocuments =
+        selector != null && selector.isUnique() && !dependencies.isEmpty();
+    Set<Map<String, Object>> seenDocuments = new LinkedHashSet<>();
     List<Map<String, Object>> out = new ArrayList<>(rows.size());
     for (Map<String, Object> row : rows) {
       Map<String, Object> dest = new LinkedHashMap<>(row);
-      Map<String, Object> context = conditionContext(row, mappings);
+      Map<String, Object> context = conditionContext(row, mappings, syntheticAliases);
       for (ColumnMapping m : mappings) {
         if (hasConditionOrTransform(m.entry)) {
-          applyConditionedMapping(resource, row, dest, context, m);
+          applyConditionedMapping(resource, row, dest, context, m, req);
         }
+      }
+      // Hidden dependency projections never leak into the document (exact generated aliases
+      // only — authored fields that happen to share the prefix are preserved).
+      if (!syntheticAliases.isEmpty()) {
+        dest.keySet().removeIf(
+            k -> k != null && syntheticAliases.containsKey(k.toLowerCase(Locale.ROOT)));
       }
       // A row whose every field was condition-suppressed carries no document
       // fields: drop it (mirroring HTTP mapRows) so an all-suppressed result
       // is truly empty and the allowEmptyDocReturn policy applies upstream.
       // Passthrough native columns keep dest non-empty and the row survives.
-      if (!dest.isEmpty()) {
+      if (!dest.isEmpty() && (!distinctDocuments || seenDocuments.add(dest))) {
         out.add(dest);
       }
     }
@@ -2917,7 +3108,8 @@ public final class PSPipelineSqlPlanner {
       Map<String, Object> row,
       Map<String, Object> dest,
       Map<String, Object> context,
-      ColumnMapping m)
+      ColumnMapping m,
+      PipelineExecuteRequest request)
       throws PSPipelineIrException {
     String actualKey = findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
     if (actualKey == null) {
@@ -2931,7 +3123,7 @@ public final class PSPipelineSqlPlanner {
       if (applies) {
         transformed =
             PSPipelineMappingEvaluator.applyTransform(
-                m.entry.getTransform(), m.entry.getTransformArgs(), value);
+                m.entry.getTransform(), m.entry.getTransformArgs(), value, context, request);
       } else {
         // Fail closed on tampered transforms even for suppressed rows.
         PSPipelineMappingEvaluator.validateTransform(
@@ -2971,7 +3163,15 @@ public final class PSPipelineSqlPlanner {
    */
   public static Map<String, Object> forcedEmptyRow(PipelineResourceIr resource)
       throws PSPipelineIrException {
+    return forcedEmptyRow(resource, PipelineExecuteRequest.empty());
+  }
+
+  /** Request-aware forced-null row (#8551): transform args may reference request context. */
+  public static Map<String, Object> forcedEmptyRow(
+      PipelineResourceIr resource, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
     Objects.requireNonNull(resource, "resource");
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     List<ColumnMapping> mappings = columnMappings(resource);
     if (mappings.isEmpty()) {
       return null;
@@ -2987,7 +3187,7 @@ public final class PSPipelineSqlPlanner {
         }
         Object transformed =
             PSPipelineMappingEvaluator.applyTransform(
-                m.entry.getTransform(), m.entry.getTransformArgs(), null);
+                m.entry.getTransform(), m.entry.getTransformArgs(), null, Map.of(), req);
         if (m.nestedJson) {
           PSPipelineNestedJson.putNested(dest, m.documentPath, transformed);
         } else {
@@ -3130,7 +3330,9 @@ public final class PSPipelineSqlPlanner {
    * correct when the SELECT aliases a column as the JSON field and the backend name is absent.
    */
   private static Map<String, Object> conditionContext(
-      Map<String, Object> row, List<ColumnMapping> mappings) {
+      Map<String, Object> row,
+      List<ColumnMapping> mappings,
+      Map<String, String> syntheticAliases) {
     Map<String, Object> context = new LinkedHashMap<>(row);
     for (Map.Entry<String, Object> e : row.entrySet()) {
       if (e.getKey() == null) {
@@ -3138,6 +3340,12 @@ public final class PSPipelineSqlPlanner {
       }
       context.putIfAbsent(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
       context.putIfAbsent(e.getKey().toUpperCase(Locale.ROOT), e.getValue());
+      String fieldName = syntheticAliases.get(e.getKey().toLowerCase(Locale.ROOT));
+      if (fieldName != null) {
+        context.putIfAbsent(fieldName, e.getValue());
+        context.putIfAbsent(fieldName.toLowerCase(Locale.ROOT), e.getValue());
+        context.putIfAbsent(fieldName.toUpperCase(Locale.ROOT), e.getValue());
+      }
     }
     for (ColumnMapping m : mappings) {
       String actualKey = findRowKey(row, m.jsonField, m.column, m.entry.getBackend());

@@ -18,6 +18,7 @@ package com.percussion.services.pipeline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,6 +33,7 @@ import com.percussion.services.pipeline.model.PipelineResourceIr;
 import com.percussion.services.pipeline.model.PipelineStagesIr;
 import com.percussion.services.pipeline.sql.IPSPipelineSqlAdapter;
 import com.percussion.services.pipeline.sql.PSPipelineSqlPlan;
+import com.percussion.services.pipeline.sql.PSPipelineSqlPlanner;
 import com.sun.net.httpserver.HttpServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -374,6 +376,165 @@ class PSPipelineMapperRuntimePolicyTest {
     PipelineExecuteResult forcedResult =
         runtimeForced.execute(forced, forced.findResource("Q"), PipelineExecuteRequest.empty());
     assertEquals(1, forcedResult.getRowCount(), "forced policy contributes exactly one mimicked row");
+  }
+
+  @Test
+  @DisplayName("HTTP: multi-field computed transform + Value-system request arg (#8551)")
+  void http_multiFieldComputedTransformWithValueSystemArg() throws Exception {
+    PipelineIrDocument doc = httpDoc("httpComputed", bundledUrl());
+    MappingEntryIr total = new MappingEntryIr();
+    total.setDocumentField("total");
+    total.setBackend("qty");
+    total.setBackendKind(MappingEntryIr.BACKEND_KIND_OTHER);
+    total.setTransform("multiply");
+    total.setTransformArgs(List.of("field:qty", "param:rate"));
+    doc.findResource("items").getStages().getMapper().getMappings().add(total);
+
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setParams(Map.of("rate", "2"));
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteResult result = runtime.execute(doc, doc.findResource("items"), req);
+
+    assertEquals(2, result.getRowCount());
+    assertEquals(
+        0,
+        new java.math.BigDecimal("6")
+            .compareTo((java.math.BigDecimal) result.getRows().get(0).get("total")));
+    assertEquals(
+        0,
+        new java.math.BigDecimal("14")
+            .compareTo((java.math.BigDecimal) result.getRows().get(1).get("total")));
+  }
+
+  @Test
+  @DisplayName("HTTP: transform returning null keeps the mapped document instead of raw rows (#8551)")
+  void http_nullTransformResultDoesNotFallBackToRawRows() throws Exception {
+    PSPipelineUdfRegistry.register(
+        new PSPipelineUdfRegistry.UdfDescriptor("returnnull", null, "null", 0, 0, false),
+        (value, args, context, request) -> null);
+    try {
+      PipelineIrDocument doc = httpDoc("udfNull", bundledUrl());
+      MappingEntryIr only = new MappingEntryIr();
+      only.setDocumentField("total");
+      only.setBackend("qty");
+      only.setBackendKind(MappingEntryIr.BACKEND_KIND_OTHER);
+      only.setTransform("returnnull");
+      doc.findResource("items").getStages().getMapper().setMappings(
+          new java.util.ArrayList<>(List.of(only)));
+
+      IPSPipelineRuntimeService runtime =
+          new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+      PipelineExecuteResult result =
+          runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
+
+      assertEquals(2, result.getRowCount());
+      assertTrue(result.getRows().get(0).containsKey("total"));
+      assertNull(result.getRows().get(0).get("total"));
+      assertFalse(
+          result.getRows().get(0).containsKey("sku"),
+          "unmapped raw backend fields must not leak: " + result.getRows().get(0));
+    } finally {
+      PSPipelineUdfRegistry.unregister("returnnull");
+    }
+  }
+
+  @Test
+  @DisplayName("HTTP: explicit identity transform still allows raw-row fallback (#8551)")
+  void http_explicitIdentityTransformKeepsClassicFallback() throws Exception {
+    PipelineIrDocument doc = httpDoc("identityFallback", bundledUrl());
+    MappingEntryIr mismatch = new MappingEntryIr();
+    mismatch.setDocumentField("legacyField");
+    mismatch.setBackend("classic/path/@missing");
+    mismatch.setBackendKind(MappingEntryIr.BACKEND_KIND_OTHER);
+    mismatch.setTransform("identity");
+    doc.findResource("items").getStages().getMapper().setMappings(
+        new java.util.ArrayList<>(List.of(mismatch)));
+
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteResult result =
+        runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
+
+    assertEquals(2, result.getRowCount());
+    assertEquals("SKU-1", result.getRows().get(0).get("sku"));
+    assertTrue(result.getRows().get(0).containsKey("qty"));
+  }
+
+  @Test
+  @DisplayName("HTTP: registered UDF receives backend value and resolved request operand (#8551)")
+  void http_udfTransformReceivesValueAndRequestOperand() throws Exception {
+    PSPipelineUdfRegistry.register(
+        new PSPipelineUdfRegistry.UdfDescriptor("testadd", null, "adds", 1, 1, false),
+        (value, args, context, request) ->
+            ((Number) value).doubleValue() + Double.parseDouble(String.valueOf(args.get(0))));
+    try {
+      PipelineIrDocument doc = httpDoc("udfHttp", bundledUrl());
+      MappingEntryIr total = new MappingEntryIr();
+      total.setDocumentField("total");
+      total.setBackend("qty");
+      total.setBackendKind(MappingEntryIr.BACKEND_KIND_OTHER);
+      total.setTransform("testadd");
+      total.setTransformArgs(List.of("param:rate"));
+      doc.findResource("items").getStages().getMapper().getMappings().add(total);
+
+      PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+      req.setParams(Map.of("rate", "2"));
+      IPSPipelineRuntimeService runtime =
+          new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+      PipelineExecuteResult result = runtime.execute(doc, doc.findResource("items"), req);
+
+      assertEquals(2, result.getRowCount());
+      assertEquals(5.0, result.getRows().get(0).get("total"));
+      assertEquals(9.0, result.getRows().get(1).get("total"));
+    } finally {
+      PSPipelineUdfRegistry.unregister("testadd");
+    }
+  }
+
+  @Test
+  @DisplayName("SQL: post-projection computed transform + Value-system request arg + UDF (#8551)")
+  void sql_postProjectionComputedTransformAndUdf() throws Exception {
+    PSPipelineUdfRegistry.register(
+        new PSPipelineUdfRegistry.UdfDescriptor(
+            "decorate", null, "prefix with param", 1, 1, false),
+        (value, args, context, request) ->
+            args.get(0) + ":" + String.valueOf(value).toUpperCase());
+    try {
+      PipelineIrDocument doc = sqlDoc("sqlComputed", true);
+      PipelineResourceIr res = doc.findResource("Q");
+      MappingEntryIr total = new MappingEntryIr();
+      total.setDocumentField("total");
+      total.setBackend("QTY");
+      total.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+      total.setTransform("multiply");
+      total.setTransformArgs(List.of("field:qty", "param:rate"));
+      res.getStages().getMapper().getMappings().add(total);
+      MappingEntryIr decorated = new MappingEntryIr();
+      decorated.setDocumentField("decorated");
+      decorated.setBackend("SKU");
+      decorated.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+      decorated.setTransform("decorate");
+      decorated.setTransformArgs(List.of("param:tag"));
+      res.getStages().getMapper().getMappings().add(decorated);
+
+      PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+      req.setParams(Map.of("rate", "2", "tag", "PROD"));
+      List<Map<String, Object>> rows =
+          List.of(
+              new LinkedHashMap<>(Map.of("itemSku", "sku-1", "QTY", 3, "SKU", "sku-1")),
+              new LinkedHashMap<>(Map.of("itemSku", "sku-2", "QTY", 7, "SKU", "sku-2")));
+      List<Map<String, Object>> out = PSPipelineSqlPlanner.applyMapperPostProjection(res, rows, req);
+
+      assertEquals(2, out.size());
+      assertEquals(
+          0,
+          new java.math.BigDecimal("6")
+              .compareTo((java.math.BigDecimal) out.get(0).get("total")));
+      assertEquals("PROD:SKU-2", out.get(1).get("decorated"));
+    } finally {
+      PSPipelineUdfRegistry.unregister("decorate");
+    }
   }
 
   // ---- fixtures ----

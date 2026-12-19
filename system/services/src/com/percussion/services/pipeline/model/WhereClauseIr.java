@@ -25,7 +25,8 @@ import java.util.Objects;
  * One selector WHERE predicate in pipeline IR (classic {@code PSWhereClause} / {@code
  * PSConditional}).
  *
- * <p>Executable planner path supports column left-hand side with relational operators and
+ * <p>Executable planner path supports column or allow-listed SQL function left-hand sides
+ * ({@link #KIND_FUNCTION}, SEL-07/FN-01) with relational operators and
  * PARAM/LITERAL/COLUMN/USER_CONTEXT/HEADER/COOKIE/CMS_ITEM_STATUS/COLLECTION right-hand sides
  * (#8351, VAL-01..VAL-08). Request-context kinds resolve from the server-trusted context maps on
  * {@code PipelineExecuteRequest} (never from client-supplied body fields); {@code COLLECTION}
@@ -38,6 +39,13 @@ public class WhereClauseIr {
 
   /** Left/right operand is a backend column ({@code alias.col} or {@code col}). */
   public static final String KIND_COLUMN = "COLUMN";
+
+  /**
+   * Left operand is an allow-listed SQL function expression over a backend column (SEL-07,
+   * FN-01), e.g. {@code LOWER(name)} or {@code COALESCE(nickname, 'unknown')}. Parsed and
+   * validated by {@code PSPipelineFunctionCatalog}; only available on {@link #leftKind}.
+   */
+  public static final String KIND_FUNCTION = "FUNCTION";
 
   /** Right (or left) operand is a request/HTML parameter name. */
   public static final String KIND_PARAM = "PARAM";

@@ -10,6 +10,7 @@ import {
   defaultNestedFilterGroup,
   isFilterUnaryOperator,
   nestedFilterGroup,
+  parseSqlFunctionExpression,
   patchNestedFilterPredicate,
   patchRootFilterPredicate,
   removeNestedFilterPredicate,
@@ -17,6 +18,9 @@ import {
   rootFilterPredicates,
   setNestedFilterOp,
   setRootFilterOp,
+  SQL_FUNCTION_CATALOG,
+  sqlFunctionLeft,
+  buildSqlFunctionExpression,
 } from "../../../main/ts/developer/pipelineFilterGroup";
 
 describe("pipelineFilterGroup", () => {
@@ -203,5 +207,91 @@ describe("pipelineFilterGroup", () => {
       pred.valueType = "NUMBER";
     }
     expect(clientFilterGroupError(g)).toMatch(/NUMBER/i);
+  });
+
+  it("accepts FUNCTION leftKind with allow-listed SQL function expressions (#8551)", () => {
+    const g = defaultNestedFilterGroup();
+    const pred = g.children?.[0];
+    if (pred) {
+      pred.leftKind = "FUNCTION";
+      pred.left = "LOWER(name)";
+      pred.operator = "=";
+      pred.rightKind = "LITERAL";
+      pred.right = "loopback widget";
+    }
+    expect(clientFilterGroupError(g)).toBeNull();
+    if (pred) pred.left = "COALESCE(nickname, 'unknown')";
+    expect(clientFilterGroupError(g)).toBeNull();
+    if (pred) pred.left = "ROUND(amount, 2)";
+    expect(clientFilterGroupError(g)).toBeNull();
+  });
+
+  it("rejects FUNCTION leftKind with injection, unknown functions, or bad arity (#8551)", () => {
+    for (const bad of [
+      "LOWER(name) OR 1=1",
+      "EVIL(name)",
+      "LOWER(name); DROP TABLE x",
+      "LOWER(name, 'extra')",
+      "COALESCE(name)",
+      "ROUND(amount)",
+      "ROUND(amount, 'x')",
+      "ROUND(amount, 1.5)",
+      "ROUND(amount, 11)",
+      "ROUND(amount, -11)",
+      "SUBSTRING(code, 1, 3)",
+      "LOWER(1+1)",
+      "COALESCE(name, UPPER('x'))",
+      "LOWER(name) OR (1=1)",
+      "",
+    ]) {
+      const g = defaultNestedFilterGroup();
+      const pred = g.children?.[0];
+      if (pred) {
+        pred.leftKind = "FUNCTION";
+        pred.left = bad;
+      }
+      expect(clientFilterGroupError(g), bad).toMatch(/SQL function/i);
+    }
+    const g = defaultNestedFilterGroup();
+    const pred = g.children?.[0];
+    if (pred) pred.leftKind = "PARAM";
+    expect(clientFilterGroupError(g)).toMatch(/COLUMN or FUNCTION/i);
+  });
+
+  it("parses and builds SQL function expressions like the server catalog (#8551)", () => {
+    expect(parseSqlFunctionExpression("lower(T.SKU)")).toEqual({
+      name: "LOWER",
+      column: "T.SKU",
+      args: [],
+    });
+    expect(parseSqlFunctionExpression("COALESCE(nickname, 'o''brien')")).toEqual({
+      name: "COALESCE",
+      column: "nickname",
+      args: ["'o''brien'"],
+    });
+    expect(parseSqlFunctionExpression("ROUND(amount, 2)")).toEqual({
+      name: "ROUND",
+      column: "amount",
+      args: ["2"],
+    });
+    expect(parseSqlFunctionExpression("COALESCE(name, 'Unknown (legacy)')")).toEqual({
+      name: "COALESCE",
+      column: "name",
+      args: ["'Unknown (legacy)'"],
+    });
+    expect(parseSqlFunctionExpression("ROUND(amount)")).toBeNull();
+    expect(parseSqlFunctionExpression("ROUND(amount, 11)")).toBeNull();
+    expect(parseSqlFunctionExpression("ROUND(amount, -10)")).toEqual({
+      name: "ROUND",
+      column: "amount",
+      args: ["-10"],
+    });
+    expect(parseSqlFunctionExpression("LENGTH(name)")).toBeNull();
+    expect(parseSqlFunctionExpression("LOWER(name) OR 1=1")).toBeNull();
+    expect(SQL_FUNCTION_CATALOG.map((f) => f.name)).toContain("COALESCE");
+    expect(buildSqlFunctionExpression("lower", "name")).toBe("LOWER(name)");
+    expect(sqlFunctionLeft("sku", "LOWER")).toBe("LOWER(sku)");
+    expect(sqlFunctionLeft("LOWER(sku)", "COALESCE")).toBe("COALESCE(sku, 'value')");
+    expect(sqlFunctionLeft("UPPER(name)", "TRIM")).toBe("TRIM(name)");
   });
 });

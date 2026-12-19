@@ -4644,6 +4644,109 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void listFunctionCatalog_exposesSqlTransformsAndExtensionUdfs() throws Exception {
+    PSApplicationSummary sum =
+        summary(7, "sys_cmpDocuments", "docs", true, "sys_cmpDocuments", false, false);
+    PipelinesAdaptor adaptor = selectorAdaptor(sum, mock(IPSPipelineIrService.class));
+
+    com.percussion.extension.IPSExtensionManager manager =
+        mock(com.percussion.extension.IPSExtensionManager.class);
+    com.percussion.extension.PSExtensionRef ref =
+        mock(com.percussion.extension.PSExtensionRef.class);
+    when(ref.getExtensionName()).thenReturn("dateAdjust");
+    when(ref.getFQN()).thenReturn("Java/global/percussion/udf/dateAdjust");
+    com.percussion.extension.IPSExtensionDef def =
+        mock(com.percussion.extension.IPSExtensionDef.class);
+    when(def.getInitParameter("com.percussion.user.description")).thenReturn("Adjust a date");
+    java.util.Iterator<String> params = java.util.List.of("date", "years").iterator();
+    when(def.getRuntimeParameterNames()).thenReturn(params);
+    when(manager.getExtensionNames(
+            eq(null), eq(null), eq(com.percussion.extension.IPSUdfProcessor.class.getName()), eq(null)))
+        .thenReturn(java.util.List.<com.percussion.extension.PSExtensionRef>of(ref).iterator());
+    when(manager.getExtensionDef(ref)).thenReturn(def);
+    adaptor.setExtensionManagerSupplierForTest(() -> manager);
+
+    try {
+      List<com.percussion.rest.pipelines.PipelineFunctionDescriptor> catalog =
+          adaptor.listFunctionCatalog(URI.create("http://localhost/"));
+      Map<String, com.percussion.rest.pipelines.PipelineFunctionDescriptor> byName =
+          new HashMap<>();
+      for (com.percussion.rest.pipelines.PipelineFunctionDescriptor d : catalog) {
+        byName.put(d.getKind() + ":" + d.getName(), d);
+      }
+      com.percussion.rest.pipelines.PipelineFunctionDescriptor lower =
+          byName.get("SQL_FUNCTION:LOWER");
+      assertNotNull(lower, "SQL function catalog includes LOWER: " + byName.keySet());
+      assertEquals(0, lower.getMinArgs());
+      assertEquals(0, lower.getMaxArgs());
+      assertTrue(lower.getAdapters().contains("SQL"));
+
+      com.percussion.rest.pipelines.PipelineFunctionDescriptor coalesce =
+          byName.get("SQL_FUNCTION:COALESCE");
+      assertNotNull(coalesce, "SQL function catalog includes COALESCE: " + byName.keySet());
+      assertEquals(1, coalesce.getMinArgs());
+      assertEquals(8, coalesce.getMaxArgs());
+
+      com.percussion.rest.pipelines.PipelineFunctionDescriptor multiply =
+          byName.get("TRANSFORM:multiply");
+      assertNotNull(multiply, "transform catalog includes multiply: " + byName.keySet());
+      assertEquals(2, multiply.getMinArgs());
+      assertTrue(multiply.getAdapters().contains("HTTP"));
+
+      com.percussion.rest.pipelines.PipelineFunctionDescriptor udf =
+          byName.get("UDF:udf:dateadjust");
+      assertNotNull(udf, "extension UDF catalog includes dateAdjust: " + byName.keySet());
+      assertEquals("Java/global/percussion/udf/dateAdjust", udf.getExtensionName());
+      assertEquals("Adjust a date", udf.getDescription());
+      assertEquals(1, udf.getMaxArgs(), "value occupies param 0; one declared param remains");
+    } finally {
+      com.percussion.services.pipeline.PSPipelineUdfRegistry.clear();
+    }
+  }
+
+  @Test
+  void mapperValidation_acceptsRegisteredUdfTransform() throws Exception {
+    com.percussion.services.pipeline.PSPipelineUdfRegistry.register(
+        new com.percussion.services.pipeline.PSPipelineUdfRegistry.UdfDescriptor(
+            "decorate", null, "prefix", 1, 1, false),
+        (value, args, context, request) -> args.get(0) + ":" + value);
+    try {
+      PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+      IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+      when(ir.load("sys_cmpDocuments")).thenReturn(Optional.empty());
+      PipelineIrDocument imported = new PipelineIrDocument();
+      imported.setSource(PipelineIrDocument.SOURCE_CLASSIC_IMPORT);
+      imported.getApp().setName("sys_cmpDocuments");
+      PSApplication app = mock(PSApplication.class);
+      when(ir.importClassicApplication(app)).thenReturn(imported);
+      PipelinesAdaptor adaptor =
+          new PipelinesAdaptor(
+              tok -> new PSApplicationSummary[] {sum},
+              () -> mock(IPSPipelineRuntimeService.class),
+              () -> ir,
+              (name, tok) -> app,
+              () -> true,
+              noopLifecycle(),
+              (name, tok) -> detailNamed(name, true),
+              null);
+      try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+        stubCurrentRequest(security);
+        PipelineMapperEntry row = mapperRow("itemSku", "sku", "COLUMN");
+        row.setTransform("decorate");
+        row.setTransformArgs(List.of("param:tag"));
+        PipelineMapper saved =
+            adaptor.putMapper(
+                URI.create("http://localhost/"), "sys_cmpDocuments", "items", mapperBody(row));
+        assertEquals("decorate", saved.getMappings().get(0).getTransform());
+        assertEquals(List.of("param:tag"), saved.getMappings().get(0).getTransformArgs());
+        verify(ir).save(any());
+      }
+    } finally {
+      com.percussion.services.pipeline.PSPipelineUdfRegistry.unregister("decorate");
+    }
+  }
+
+  @Test
   void putPageTank_fileUrlMustBeInSchemaCatalog(@TempDir Path rxTmp) throws Exception {
     Path appDir = rxTmp.resolve("sys_cmpDocuments");
     Files.createDirectories(appDir.resolve("schemas"));

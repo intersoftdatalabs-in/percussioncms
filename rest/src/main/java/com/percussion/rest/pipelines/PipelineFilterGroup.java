@@ -39,7 +39,13 @@ public class PipelineFilterGroup {
 
   private List<PipelineFilterGroup> children;
 
+  /**
+   * Left operand kind: {@code COLUMN} (default) or {@code FUNCTION} (allow-listed SQL function
+   * expression over a column, SEL-07/FN-01, e.g. {@code LOWER(name)}; #8551).
+   */
   private String leftKind;
+
+  /** Column name ({@code COLUMN}) or allow-listed SQL function expression ({@code FUNCTION}). */
   private String left;
   private String operator;
 

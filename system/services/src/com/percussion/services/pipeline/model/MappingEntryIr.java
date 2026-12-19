@@ -26,10 +26,13 @@ import java.util.Objects;
  *
  * <p>Conditional mappings (MAP-05 / CND-01..02, parent #1690): {@link #condition} is a
  * single-predicate expression over the source row (same grammar as hook conditions); blank
- * means the mapping always applies. Mapper transforms (MAP-04 / FN-01..03): {@link #transform}
- * names a safe built-in function from the registry in {@code PSPipelineMappingEvaluator} and
- * {@link #transformArgs} carries its ordered literal arguments. Both are executed at runtime:
- * in the HTTP adapter's row mapping and in the SQL post-projection step.
+ * means the mapping always applies. Mapper transforms (MAP-04 / FN-01..03, VAL-07): {@link
+ * #transform} names a safe built-in function from {@code PSPipelineMappingEvaluator}, a
+ * registered custom UDF from {@code PSPipelineUdfRegistry} (extension-backed or in-code), or
+ * identity; {@link #transformArgs} carries ordered literal or Value-system operand tokens
+ * ({@code field:}, {@code param:}, {@code user:}, {@code header:}, {@code cookie:}, {@code
+ * cms:}, {@code literal:}). Both are executed at runtime: in the HTTP adapter's row mapping and
+ * in the SQL post-projection step.
  */
 public class MappingEntryIr {
 

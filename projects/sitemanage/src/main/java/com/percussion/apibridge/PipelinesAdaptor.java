@@ -54,7 +54,9 @@ import com.percussion.rest.pipelines.PipelineBinaryResource;
 import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
+import com.percussion.extension.IPSExtensionManager;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
+import com.percussion.rest.pipelines.PipelineFunctionDescriptor;
 import com.percussion.rest.pipelines.PipelinePageDataTank;
 import com.percussion.rest.pipelines.PipelineResourceFromTableRequest;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
@@ -101,6 +103,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import com.percussion.services.pipeline.IPSPipelineIrService;
 import com.percussion.services.pipeline.IPSPipelineRuntimeService;
 import com.percussion.services.pipeline.PSPipelineFilterGroup;
+import com.percussion.services.pipeline.PSPipelineFunctionCatalog;
+import com.percussion.services.pipeline.PSPipelineUdfRegistry;
 import com.percussion.services.pipeline.PSPipelineIrException;
 import com.percussion.services.pipeline.PSPipelineJsonSchemaRefLoader;
 import com.percussion.services.pipeline.PSPipelineJsonSchemaValidator;
@@ -285,6 +289,20 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   void setNotifierDispatcherForTest(PSPipelineNotifierDispatcher dispatcher) {
     this.notifierDispatcher =
         dispatcher != null ? dispatcher : new PSPipelineNotifierDispatcher();
+  }
+
+  /**
+   * Extension manager lookup for pipeline UDF discovery (#8551, FN-02). Production uses the
+   * running server's manager (null in headless test JVMs); tests inject a fake via {@link
+   * #setExtensionManagerSupplierForTest}.
+   */
+  private Supplier<IPSExtensionManager> extensionManagerSupplier =
+      () -> PSServer.getExtensionManager(null);
+
+  /** Package-visible for unit tests. */
+  void setExtensionManagerSupplierForTest(Supplier<IPSExtensionManager> supplier) {
+    this.extensionManagerSupplier =
+        supplier != null ? supplier : () -> PSServer.getExtensionManager(null);
   }
 
   /** Injected by Spring in production; unused when {@link #adminChecker} is overridden in tests. */
@@ -2277,6 +2295,106 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         Comparator.comparing(
             PipelineSchemaCatalogEntry::getPath, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
     return out;
+  }
+
+  /**
+   * Admin: pipeline function catalog (#8551, SEL-07, FN-01, FN-02): allow-listed SQL functions
+   * for selector predicate left operands, built-in mapper transforms, and registered custom UDFs.
+   * Extension-backed UDFs are discovered from the server extension manager on each call
+   * (extension discovery is a no-op when no manager is available in headless tests).
+   */
+  @Override
+  public List<PipelineFunctionDescriptor> listFunctionCatalog(URI baseUri) {
+    requireAdmin();
+    List<PipelineFunctionDescriptor> out = new ArrayList<>();
+    for (PSPipelineFunctionCatalog.SqlFunction fn : PSPipelineFunctionCatalog.sqlFunctions()) {
+      PipelineFunctionDescriptor dto = new PipelineFunctionDescriptor();
+      dto.setName(fn.name());
+      dto.setKind(PipelineFunctionDescriptor.KIND_SQL_FUNCTION);
+      dto.setCategory(fn.category());
+      dto.setDescription(fn.description());
+      dto.setMinArgs(fn.minArgs());
+      dto.setMaxArgs(fn.maxArgs());
+      dto.setAdapters(List.of("SQL"));
+      out.add(dto);
+    }
+    for (String transform : PSPipelineMappingEvaluator.SUPPORTED_TRANSFORMS) {
+      out.add(transformDescriptor(transform));
+    }
+    IPSExtensionManager manager = extensionManagerSupplier.get();
+    if (manager != null) {
+      try {
+        PSPipelineUdfRegistry.discover(manager);
+      } catch (IllegalArgumentException e) {
+        log.warn("Pipeline UDF extension discovery failed: {}", e.getMessage());
+      }
+    }
+    for (PSPipelineUdfRegistry.UdfDescriptor udf : PSPipelineUdfRegistry.list()) {
+      PipelineFunctionDescriptor dto = new PipelineFunctionDescriptor();
+      dto.setName(PSPipelineUdfRegistry.PREFIX + udf.name());
+      dto.setKind(PipelineFunctionDescriptor.KIND_UDF);
+      dto.setCategory(udf.extensionBacked() ? "UDF (extension)" : "UDF");
+      dto.setDescription(udf.description());
+      dto.setMinArgs(udf.minArgs());
+      dto.setMaxArgs(udf.maxArgs());
+      dto.setExtensionName(udf.extensionName());
+      dto.setAdapters(List.of("SQL", "HTTP"));
+      out.add(dto);
+    }
+    return out;
+  }
+
+  /** Build one catalog entry for a built-in mapper transform (FN-01). */
+  private static PipelineFunctionDescriptor transformDescriptor(String transform) {
+    PipelineFunctionDescriptor dto = new PipelineFunctionDescriptor();
+    dto.setName(transform);
+    dto.setKind(PipelineFunctionDescriptor.KIND_TRANSFORM);
+    dto.setCategory("Transform");
+    dto.setAdapters(List.of("SQL", "HTTP"));
+    switch (transform) {
+      case "identity" -> buildTransformDto(dto, 0, 0, "Pass the backend value through unchanged");
+      case "upper" -> buildTransformDto(dto, 0, 0, "Upper-case the backend value");
+      case "lower" -> buildTransformDto(dto, 0, 0, "Lower-case the backend value");
+      case "trim" -> buildTransformDto(dto, 0, 0, "Trim surrounding whitespace");
+      case "title" -> buildTransformDto(dto, 0, 0, "Title-case words");
+      case "slug" -> buildTransformDto(dto, 0, 0, "Lower-case slug with hyphen separators");
+      case "length" -> buildTransformDto(dto, 0, 0, "Character length of the value");
+      case "default" ->
+          buildTransformDto(dto, 1, 1, "Substitute the argument when the value is null or blank");
+      case "prefix" -> buildTransformDto(dto, 1, 1, "Prefix the value with the argument");
+      case "suffix" -> buildTransformDto(dto, 1, 1, "Suffix the value with the argument");
+      case "replace" ->
+          buildTransformDto(dto, 2, 2, "Replace the search argument with the replacement");
+      case "coalesce" ->
+          buildTransformDto(
+              dto, 1, PSPipelineMappingEvaluator.MAX_TRANSFORM_ARGS,
+              "First non-null/non-blank argument, else the backend value");
+      case "concat" ->
+          buildTransformDto(
+              dto, 1, PSPipelineMappingEvaluator.MAX_TRANSFORM_ARGS,
+              "Concatenate resolved arguments (use field: operands for multi-field text)");
+      case "multiply" ->
+          buildTransformDto(
+              dto, 2, PSPipelineMappingEvaluator.MAX_TRANSFORM_ARGS,
+              "Multiply numeric arguments (use field: operands for computed fields)");
+      case "add" ->
+          buildTransformDto(
+              dto, 2, PSPipelineMappingEvaluator.MAX_TRANSFORM_ARGS,
+              "Sum numeric arguments (use field: operands for computed fields)");
+      case "subtract" ->
+          buildTransformDto(dto, 2, 2, "Subtract the second numeric argument from the first");
+      case "divide" ->
+          buildTransformDto(dto, 2, 2, "Divide the first numeric argument by the second");
+      default -> buildTransformDto(dto, 0, PSPipelineMappingEvaluator.MAX_TRANSFORM_ARGS, "Transform");
+    }
+    return dto;
+  }
+
+  private static void buildTransformDto(
+      PipelineFunctionDescriptor dto, int minArgs, int maxArgs, String description) {
+    dto.setMinArgs(minArgs);
+    dto.setMaxArgs(maxArgs);
+    dto.setDescription(description);
   }
 
   /** Catalog app-root directory name for a trusted application name, or {@code null}. */

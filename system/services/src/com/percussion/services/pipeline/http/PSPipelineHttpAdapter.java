@@ -99,9 +99,9 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
     if (raw.isEmpty()) {
       // MAP-07 empty-document policy (classic PSDataMapper semantics): return the empty
       // document when allowed; otherwise mimic one row of mapped nulls for processing.
-      return emptyDocReturnRows(resource);
+      return emptyDocReturnRows(resource, request);
     }
-    return mapRows(resource, raw);
+    return mapRows(resource, raw, request);
   }
 
   /**
@@ -442,6 +442,17 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
    */
   public static List<Map<String, Object>> emptyDocReturnRows(PipelineResourceIr resource)
       throws PSPipelineIrException {
+    return emptyDocReturnRows(resource, PipelineExecuteRequest.empty());
+  }
+
+  /**
+   * Request-aware empty-document policy (#8551): transform arguments may reference Value-system
+   * request context operands (FN-03/VAL-07).
+   */
+  public static List<Map<String, Object>> emptyDocReturnRows(
+      PipelineResourceIr resource, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     MapperStageIr mapper =
         resource.getStages() != null ? resource.getStages().getMapper() : null;
     if (mapper == null || !mapper.isPresent() || mapper.isAllowEmptyDocReturn()) {
@@ -463,7 +474,7 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
             forced,
             m.getDocumentField().trim(),
             PSPipelineMappingEvaluator.applyTransform(
-                m.getTransform(), m.getTransformArgs(), null));
+                m.getTransform(), m.getTransformArgs(), null, Map.of(), req));
       } catch (IllegalArgumentException e) {
         throw new PSPipelineIrException(
             "Invalid mapper condition/transform on resource " + resource.getName()
@@ -521,6 +532,17 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
 
   static List<Map<String, Object>> mapRows(PipelineResourceIr resource, List<Map<String, Object>> raw)
       throws PSPipelineIrException {
+    return mapRows(resource, raw, PipelineExecuteRequest.empty());
+  }
+
+  /**
+   * Request-aware row mapping (#8551): transform arguments may reference Value-system request
+   * context operands (FN-03/VAL-07) alongside source-row {@code field:} operands.
+   */
+  static List<Map<String, Object>> mapRows(
+      PipelineResourceIr resource, List<Map<String, Object>> raw, PipelineExecuteRequest request)
+      throws PSPipelineIrException {
+    PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     MapperStageIr mapper = resource.getStages() != null ? resource.getStages().getMapper() : null;
     List<MappingEntryIr> mappings =
         mapper != null && mapper.isPresent() && mapper.getMappings() != null
@@ -530,57 +552,116 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
       return raw;
     }
     List<Map<String, Object>> out = new ArrayList<>();
+    MapperSummary summary = new MapperSummary();
+    for (Map<String, Object> src : raw) {
+      MapperRowResult rowResult = mapRow(resource, src, mappings, req);
+      summary.merge(rowResult);
+      if (!rowResult.dest().isEmpty()) {
+        out.add(rowResult.dest());
+      }
+    }
+    return resolveMappedRows(raw, out, summary);
+  }
+
+  /** Aggregate per-row mapper flags used to decide the classic raw-row fallback. */
+  private static final class MapperSummary {
+    boolean anyValue;
+    boolean conditionSuppressed;
+    boolean transformApplied;
+
+    void merge(MapperRowResult row) {
+      anyValue = anyValue || row.anyValue();
+      conditionSuppressed = conditionSuppressed || row.conditionSuppressed();
+      transformApplied = transformApplied || row.transformApplied();
+    }
+  }
+
+  private record MapperRowResult(
+      Map<String, Object> dest,
+      boolean anyValue,
+      boolean conditionSuppressed,
+      boolean transformApplied) {}
+
+  private record MappingResult(
+      Object value, boolean conditionSuppressed, boolean transformApplied) {}
+
+  /** Map one source row through every mapping row. */
+  private static MapperRowResult mapRow(
+      PipelineResourceIr resource,
+      Map<String, Object> src,
+      List<MappingEntryIr> mappings,
+      PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    Map<String, Object> dest = new LinkedHashMap<>();
+    Map<String, Object> context = conditionContext(src, mappings);
     boolean anyValue = false;
     boolean conditionSuppressed = false;
-    for (Map<String, Object> src : raw) {
-      Map<String, Object> dest = new LinkedHashMap<>();
-      Map<String, Object> context = conditionContext(src, mappings);
-      for (MappingEntryIr m : mappings) {
-        if (m == null || m.getDocumentField() == null || m.getDocumentField().isBlank()) {
-          continue;
-        }
-        Object value = lookupBackend(src, m.getBackend());
-        // Per-mapping condition (MAP-05/CND-02) over the source row: a false condition omits
-        // the document field for this row. The transform (MAP-04) then runs on the value.
-        try {
-          if (!PSPipelineMappingEvaluator.matchesCondition(m.getCondition(), context)) {
-            // Blank conditions always match, so reaching here means a real
-            // condition suppressed this field — even when the backend value is
-            // null/absent (e.g. a "field exists" condition). Never fall back
-            // to raw backend rows for intentionally suppressed fields.
-            conditionSuppressed = true;
-            // Fail closed on tampered transforms even for suppressed rows.
-            PSPipelineMappingEvaluator.validateTransform(m.getTransform(), m.getTransformArgs());
-            continue;
-          }
-          value =
-              PSPipelineMappingEvaluator.applyTransform(
-                  m.getTransform(), m.getTransformArgs(), value);
-        } catch (IllegalArgumentException e) {
-          throw new PSPipelineIrException(
-              "Invalid mapper condition/transform on resource " + resource.getName() + ": "
-                  + e.getMessage(),
-              e);
-        }
-        putDocumentValue(dest, m.getDocumentField().trim(), value);
-        if (value != null && !(value instanceof String s && s.isBlank())) {
-          anyValue = true;
-        }
+    boolean transformApplied = false;
+    for (MappingEntryIr m : mappings) {
+      if (m == null || m.getDocumentField() == null || m.getDocumentField().isBlank()) {
+        continue;
       }
-      if (!dest.isEmpty()) {
-        out.add(dest);
+      MappingResult result = applyOneMapping(resource, m, src, context, req);
+      conditionSuppressed = conditionSuppressed || result.conditionSuppressed();
+      transformApplied = transformApplied || result.transformApplied();
+      if (result.conditionSuppressed()) {
+        continue;
+      }
+      putDocumentValue(dest, m.getDocumentField().trim(), result.value());
+      if (result.value() != null
+          && !(result.value() instanceof String s && s.isBlank())) {
+        anyValue = true;
       }
     }
-    // Classic XML mapper columns (e.g. link/@url) do not match HTTP JSON keys —
-    // keep the fetched document fields instead of an all-null mapped document.
-    // Fields intentionally omitted by a false condition (backend value present)
-    // are NOT that classic mismatch: never fall back to the raw backend rows,
-    // which would leak unmapped fields and bypass the allowEmptyDocReturn
-    // policy the caller applies to an empty result.
-    if (conditionSuppressed) {
+    return new MapperRowResult(dest, anyValue, conditionSuppressed, transformApplied);
+  }
+
+  /** Apply one mapping row's condition + transform to its backend value. */
+  private static MappingResult applyOneMapping(
+      PipelineResourceIr resource,
+      MappingEntryIr m,
+      Map<String, Object> src,
+      Map<String, Object> context,
+      PipelineExecuteRequest req)
+      throws PSPipelineIrException {
+    Object value = lookupBackend(src, m.getBackend());
+    try {
+      if (!PSPipelineMappingEvaluator.matchesCondition(m.getCondition(), context)) {
+        // Blank conditions always match, so reaching here means a real condition suppressed this
+        // field — even when the backend value is null/absent (e.g. a "field exists" condition).
+        // Fail closed on tampered transforms even for suppressed rows.
+        PSPipelineMappingEvaluator.validateTransform(m.getTransform(), m.getTransformArgs());
+        return new MappingResult(value, true, false);
+      }
+      value =
+          PSPipelineMappingEvaluator.applyTransform(
+              m.getTransform(), m.getTransformArgs(), value, context, req);
+      String normalized = PSPipelineMappingEvaluator.normalizeTransform(m.getTransform());
+      boolean applied =
+          !normalized.isEmpty() && !"none".equals(normalized) && !"identity".equals(normalized);
+      return new MappingResult(value, false, applied);
+    } catch (IllegalArgumentException e) {
+      throw new PSPipelineIrException(
+          "Invalid mapper condition/transform on resource " + resource.getName() + ": "
+              + e.getMessage(),
+          e);
+    }
+  }
+
+  /**
+   * Final row shaping: a condition-suppressed result never falls back to raw rows. Classic XML
+   * mapper columns (e.g. link/@url) that do not match HTTP JSON keys keep the fetched document
+   * fields instead of an all-null mapped document; a successful non-identity transform whose
+   * result is null is still an intentional mapped value and suppresses the raw fallback.
+   */
+  private static List<Map<String, Object>> resolveMappedRows(
+      List<Map<String, Object>> raw,
+      List<Map<String, Object>> out,
+      MapperSummary summary) {
+    if (summary.conditionSuppressed) {
       return out;
     }
-    return !anyValue || out.isEmpty() ? raw : out;
+    return (!summary.anyValue && !summary.transformApplied) || out.isEmpty() ? raw : out;
   }
 
   /**

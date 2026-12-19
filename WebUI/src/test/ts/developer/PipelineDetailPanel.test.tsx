@@ -2557,6 +2557,50 @@ describe("PipelineDetailPanel", () => {
     ).toBeNull();
   });
 
+  it("clientMapperRowError mirrors argument-driven transforms and passes registered UDF names (#8551)", () => {
+    expect(
+      clientMapperRowError([
+        {
+          documentField: "total",
+          backend: "qty",
+          transform: "multiply",
+          transformArgs: ["field:qty", "field:price"],
+        },
+      ]),
+    ).toBeNull();
+    expect(
+      clientMapperRowError([
+        { documentField: "total", backend: "qty", transform: "multiply", transformArgs: ["field:qty"] },
+      ]),
+    ).toBe(DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED);
+    expect(
+      clientMapperRowError([
+        { documentField: "sku", backend: "sku", transform: "concat", transformArgs: [] },
+      ]),
+    ).toBe(DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED);
+    expect(
+      clientMapperRowError([
+        {
+          documentField: "sku",
+          backend: "sku",
+          transform: "concat",
+          transformArgs: ["field:sku", "literal:-", "param:code"],
+        },
+      ]),
+    ).toBeNull();
+    // UDF names are validated against the server registry, not the built-in arity table.
+    expect(
+      clientMapperRowError([
+        {
+          documentField: "sku",
+          backend: "sku",
+          transform: "dateadjust",
+          transformArgs: ["param:offset"],
+        },
+      ]),
+    ).toBeNull();
+  });
+
   it("savedMapperRows preserves condition/transform/args incl. singular collapse", () => {
     expect(
       savedMapperRows({

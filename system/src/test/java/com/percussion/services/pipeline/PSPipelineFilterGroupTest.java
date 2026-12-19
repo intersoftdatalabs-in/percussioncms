@@ -385,6 +385,87 @@ class PSPipelineFilterGroupTest {
     PSPipelineFilterGroup.validate(group(FilterGroupIr.OP_AND, cmsOperand));
   }
 
+  @Test
+  void validate_functionLeftKindAcceptsAllowListedExpressionAndFiltersRows_SEL07() throws Exception {
+    FilterGroupIr lower =
+        functionPredicate("LOWER(name)", "=", "loopback widget");
+    FilterGroupIr root = group(FilterGroupIr.OP_AND, lower);
+    PSPipelineFilterGroup.validate(root);
+    List<Map<String, Object>> rows =
+        List.of(
+            Map.of("sku", "SKU-1", "name", "Loopback Widget", "qty", 3),
+            Map.of("sku", "SKU-2", "name", "Local Gadget", "qty", 7));
+    List<Map<String, Object>> out =
+        PSPipelineFilterGroup.filterRows(root, rows, PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("SKU-1", out.get(0).get("sku"));
+
+    // COALESCE skips a null column value and compares the literal fallback.
+    FilterGroupIr coalesce =
+        functionPredicate("COALESCE(sku, 'MISSING')", "=", "MISSING");
+    List<Map<String, Object>> withNull = new java.util.ArrayList<>();
+    java.util.Map<String, Object> nullRow = new java.util.HashMap<>();
+    nullRow.put("name", "No Sku");
+    withNull.add(nullRow);
+    withNull.add(Map.of("sku", "SKU-9", "name", "Has Sku"));
+    List<Map<String, Object>> coalesced =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, coalesce), withNull, PipelineExecuteRequest.empty());
+    assertEquals(1, coalesced.size());
+    assertEquals("No Sku", coalesced.get(0).get("name"));
+
+    // Function left operand also works with unary operators (applied to the computed value).
+    FilterGroupIr isNull = functionPredicate("TRIM(name)", "IS NULL", null);
+    List<Map<String, Object>> nullComputed =
+        new java.util.ArrayList<>();
+    java.util.Map<String, Object> nullName = new java.util.HashMap<>();
+    nullName.put("sku", "SKU-3");
+    nullComputed.add(nullName);
+    nullComputed.add(Map.of("sku", "SKU-4", "name", " "));
+    List<Map<String, Object>> matched =
+        PSPipelineFilterGroup.filterRows(
+            group(FilterGroupIr.OP_AND, isNull), nullComputed, PipelineExecuteRequest.empty());
+    assertEquals(1, matched.size());
+    assertEquals("SKU-3", matched.get(0).get("sku"));
+  }
+
+  @Test
+  void validate_functionLeftKindRejectsInjectionAndUnknownLeftKind_SEL07() {
+    FilterGroupIr injected = functionPredicate("LOWER(name) OR 1=1", "=", "x");
+    PSPipelineIrException bad =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineFilterGroup.validate(group(FilterGroupIr.OP_AND, injected)));
+    assertTrue(bad.getMessage().contains("SQL function"), bad.getMessage());
+
+    FilterGroupIr unknownKind = functionPredicate("name", "=", "SKU-1");
+    unknownKind.setLeftKind("PARAM");
+    PSPipelineIrException kind =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineFilterGroup.validate(group(FilterGroupIr.OP_AND, unknownKind)));
+    assertTrue(kind.getMessage().contains("COLUMN or FUNCTION"), kind.getMessage());
+
+    FilterGroupIr blankFunction = functionPredicate("  ", "=", "SKU-1");
+    PSPipelineIrException blank =
+        assertThrows(
+            PSPipelineIrException.class,
+            () -> PSPipelineFilterGroup.validate(group(FilterGroupIr.OP_AND, blankFunction)));
+    assertTrue(blank.getMessage().contains("SQL function expression is required"), blank.getMessage());
+  }
+
+  private static FilterGroupIr functionPredicate(String left, String operator, String right) {
+    FilterGroupIr p = new FilterGroupIr();
+    p.setType(FilterGroupIr.TYPE_PREDICATE);
+    p.setLeftKind(WhereClauseIr.KIND_FUNCTION);
+    p.setLeft(left);
+    p.setOperator(operator);
+    p.setRightKind("LITERAL");
+    p.setRight(right);
+    p.setOmitWhenNull(false);
+    return p;
+  }
+
   private static List<Map<String, Object>> fixtureRows() {
     return List.of(
         Map.of("sku", "SKU-1", "name", "Loopback Widget", "qty", 3),
