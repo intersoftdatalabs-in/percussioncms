@@ -1672,6 +1672,7 @@ public final class PSPipelineSqlPlanner {
 
     List<ColumnMapping> mappings = columnMappings(resource);
     requireColumnMappings(mappings, resource);
+    List<TransformFieldDependency> dependencies = collectTransformFieldDependencies(mappings);
 
     SelectorStageIr selector =
         resource.getStages() != null ? resource.getStages().getSelector() : null;
@@ -1682,7 +1683,7 @@ public final class PSPipelineSqlPlanner {
     if (distinct) {
       sql.append("DISTINCT ");
     }
-    appendProjection(sql, mappings, multiTable);
+    appendProjection(sql, mappings, multiTable, dependencies);
 
     FromClause from = appendFromClause(sql, tables, joins, multiTable, resource.getName());
 
@@ -1748,15 +1749,99 @@ public final class PSPipelineSqlPlanner {
     }
   }
 
+  /**
+   * Hidden alias prefix for backend columns projected only to satisfy {@code field:} transform
+   * operands (#8551). Post-projection strips these keys before returning document rows.
+   */
+  static final String TRANSFORM_FIELD_ALIAS_PREFIX = "__pf_";
+
+  /** One hidden projection required by a mapper transform's {@code field:} operand. */
+  private record TransformFieldDependency(QualifiedColumn column, String alias, String fieldName) {}
+
+  /**
+   * Collect backend columns referenced by transform {@code field:} operands that are not already
+   * mapped columns, so generated SELECTs project them for in-memory transform evaluation without
+   * exposing them as document fields (#8551 codex review round 1).
+   */
+  private static List<TransformFieldDependency> collectTransformFieldDependencies(
+      List<ColumnMapping> mappings) throws PSPipelineIrException {
+    if (mappings == null || mappings.isEmpty()) {
+      return List.of();
+    }
+    Set<String> taken = new HashSet<>();
+    for (ColumnMapping m : mappings) {
+      taken.add(m.jsonField.toLowerCase(Locale.ROOT));
+    }
+    Map<String, TransformFieldDependency> byKey = new LinkedHashMap<>();
+    for (ColumnMapping m : mappings) {
+      if (m.entry == null || m.entry.getTransformArgs() == null) {
+        continue;
+      }
+      for (String arg : m.entry.getTransformArgs()) {
+        String field = transformFieldOperand(arg);
+        if (field == null) {
+          continue;
+        }
+        QualifiedColumn qc = parseBackendColumn(field);
+        String key =
+            (qc.tableAlias != null ? qc.tableAlias.toLowerCase(Locale.ROOT) + "." : "")
+                + qc.column.toLowerCase(Locale.ROOT);
+        if (byKey.containsKey(key)) {
+          continue;
+        }
+        String base =
+            TRANSFORM_FIELD_ALIAS_PREFIX
+                + (qc.tableAlias != null ? qc.tableAlias.toLowerCase(Locale.ROOT) + "_" : "")
+                + qc.column.toLowerCase(Locale.ROOT);
+        String alias = base;
+        int suffix = 2;
+        while (taken.contains(alias.toLowerCase(Locale.ROOT))) {
+          alias = base + "_" + suffix++;
+        }
+        taken.add(alias.toLowerCase(Locale.ROOT));
+        byKey.put(key, new TransformFieldDependency(qc, alias, field));
+      }
+    }
+    return new ArrayList<>(byKey.values());
+  }
+
+  /** Extract the field name from a {@code field:NAME} transform argument token, else null. */
+  private static String transformFieldOperand(String arg) {
+    if (arg == null) {
+      return null;
+    }
+    String token = arg.trim();
+    if (token.length() > 6 && token.regionMatches(true, 0, "field:", 0, 6)) {
+      String field = token.substring(6).trim();
+      return field.isEmpty() ? null : field;
+    }
+    return null;
+  }
+
   private static void appendProjection(
-      StringBuilder sql, List<ColumnMapping> mappings, boolean multiTable)
+      StringBuilder sql,
+      List<ColumnMapping> mappings,
+      boolean multiTable,
+      List<TransformFieldDependency> dependencies)
       throws PSPipelineIrException {
-    for (int i = 0; i < mappings.size(); i++) {
-      ColumnMapping m = mappings.get(i);
-      if (i > 0) {
+    boolean first = true;
+    for (ColumnMapping m : mappings) {
+      if (!first) {
         sql.append(", ");
       }
+      first = false;
       sql.append(columnSql(m, multiTable)).append(" AS ").append(quoteIdent(m.jsonField));
+    }
+    for (TransformFieldDependency dep : dependencies) {
+      if (!first) {
+        sql.append(", ");
+      }
+      first = false;
+      String colSql =
+          multiTable && dep.column().tableAlias != null
+              ? qualifiedColumnSql(dep.column())
+              : quoteIdent(dep.column().column);
+      sql.append(colSql).append(" AS ").append(quoteIdent(dep.alias()));
     }
   }
 
@@ -2924,15 +3009,22 @@ public final class PSPipelineSqlPlanner {
     if (!anyConditionOrTransform) {
       return rows;
     }
+    Map<String, String> syntheticAliases = new LinkedHashMap<>();
+    for (TransformFieldDependency dep : collectTransformFieldDependencies(mappings)) {
+      syntheticAliases.put(dep.alias().toLowerCase(Locale.ROOT), dep.fieldName());
+    }
     List<Map<String, Object>> out = new ArrayList<>(rows.size());
     for (Map<String, Object> row : rows) {
       Map<String, Object> dest = new LinkedHashMap<>(row);
-      Map<String, Object> context = conditionContext(row, mappings);
+      Map<String, Object> context = conditionContext(row, mappings, syntheticAliases);
       for (ColumnMapping m : mappings) {
         if (hasConditionOrTransform(m.entry)) {
           applyConditionedMapping(resource, row, dest, context, m, req);
         }
       }
+      // Hidden dependency projections never leak into the document.
+      dest.keySet().removeIf(
+          k -> k != null && k.toLowerCase(Locale.ROOT).startsWith(TRANSFORM_FIELD_ALIAS_PREFIX));
       // A row whose every field was condition-suppressed carries no document
       // fields: drop it (mirroring HTTP mapRows) so an all-suppressed result
       // is truly empty and the allowEmptyDocReturn policy applies upstream.
@@ -3177,7 +3269,9 @@ public final class PSPipelineSqlPlanner {
    * correct when the SELECT aliases a column as the JSON field and the backend name is absent.
    */
   private static Map<String, Object> conditionContext(
-      Map<String, Object> row, List<ColumnMapping> mappings) {
+      Map<String, Object> row,
+      List<ColumnMapping> mappings,
+      Map<String, String> syntheticAliases) {
     Map<String, Object> context = new LinkedHashMap<>(row);
     for (Map.Entry<String, Object> e : row.entrySet()) {
       if (e.getKey() == null) {
@@ -3185,6 +3279,12 @@ public final class PSPipelineSqlPlanner {
       }
       context.putIfAbsent(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
       context.putIfAbsent(e.getKey().toUpperCase(Locale.ROOT), e.getValue());
+      String fieldName = syntheticAliases.get(e.getKey().toLowerCase(Locale.ROOT));
+      if (fieldName != null) {
+        context.putIfAbsent(fieldName, e.getValue());
+        context.putIfAbsent(fieldName.toLowerCase(Locale.ROOT), e.getValue());
+        context.putIfAbsent(fieldName.toUpperCase(Locale.ROOT), e.getValue());
+      }
     }
     for (ColumnMapping m : mappings) {
       String actualKey = findRowKey(row, m.jsonField, m.column, m.entry.getBackend());

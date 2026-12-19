@@ -453,10 +453,16 @@ public final class PSPipelineMappingEvaluator {
         out.add(raw);
         continue;
       }
+      if ("literal:".equals(prefix)) {
+        // Preserve the literal payload verbatim (including trailing/leading spaces) so callers
+        // can escape reserved-prefix text such as "literal:field: " (#8551 codex round 1).
+        int start = leadingWhitespaceLength(raw);
+        out.add(raw.substring(start + prefix.length()));
+        continue;
+      }
       String name = token.substring(prefix.length()).trim();
       out.add(
           switch (prefix) {
-            case "literal:" -> name;
             case "field:" -> lookupRow(row, name);
             case "param:" -> PSPipelineValueCoercion.lookupIgnoreCase(req.getParams(), name);
             case "user:" -> PSPipelineValueCoercion.lookupIgnoreCase(req.getUserContext(), name);
@@ -467,6 +473,14 @@ public final class PSPipelineMappingEvaluator {
           });
     }
     return out;
+  }
+
+  private static int leadingWhitespaceLength(String text) {
+    int i = 0;
+    while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
+      i++;
+    }
+    return i;
   }
 
   /** Row lookup mirrored from the filter-group evaluator (case-insensitive + last-dot alias). */

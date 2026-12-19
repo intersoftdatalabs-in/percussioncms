@@ -141,6 +141,34 @@ class PSPipelineUdfRegistryTest {
   }
 
   @Test
+  @DisplayName("discover never overwrites an explicitly registered in-code UDF")
+  void discover_retainsExplicitRegistrationOnNameCollision() throws Exception {
+    PSPipelineUdfRegistry.register(
+        new PSPipelineUdfRegistry.UdfDescriptor("dateAdjust", null, "in-code adjust", 0, 1, false),
+        (value, args, context, request) -> "in-code");
+    IPSExtensionManager manager = mock(IPSExtensionManager.class);
+    PSExtensionRef ref = mock(PSExtensionRef.class);
+    when(ref.getExtensionName()).thenReturn("dateAdjust");
+    when(ref.getFQN()).thenReturn("Java/global/percussion/udf/dateAdjust");
+    IPSExtensionDef def = mock(IPSExtensionDef.class);
+    when(def.getInitParameter("com.percussion.user.description")).thenReturn("extension adjust");
+    when(def.getRuntimeParameterNames()).thenReturn(List.<String>of().iterator());
+    when(manager.getExtensionNames(eq(null), eq(null), eq(IPSUdfProcessor.class.getName()), eq(null)))
+        .thenReturn(List.<PSExtensionRef>of(ref).iterator());
+    when(manager.getExtensionDef(ref)).thenReturn(def);
+
+    PSPipelineUdfRegistry.discover(manager);
+
+    PSPipelineUdfRegistry.UdfDescriptor kept = PSPipelineUdfRegistry.find("dateAdjust");
+    assertNotNull(kept);
+    assertTrue(!kept.extensionBacked(), "explicit registration must be retained");
+    assertEquals("in-code adjust", kept.description());
+    assertEquals(
+        "in-code",
+        PSPipelineUdfRegistry.invoke("dateAdjust", null, List.of(), Map.of(), null));
+  }
+
+  @Test
   @DisplayName("discover keeps in-code registrations and ignores null manager")
   void discover_preservesInCodeRegistrations() throws Exception {
     PSPipelineUdfRegistry.register(

@@ -302,6 +302,11 @@ public final class PSPipelineUdfRegistry {
         }
         present.add(key);
         count++;
+        Registered existing = REGISTRY.get(key);
+        if (existing != null && !existing.descriptor().extensionBacked()) {
+          // Never overwrite an explicitly registered (in-code) UDF with an extension entry.
+          continue;
+        }
         registerExtensionEntry(manager, ref, key);
       }
     } catch (PSExtensionException e) {

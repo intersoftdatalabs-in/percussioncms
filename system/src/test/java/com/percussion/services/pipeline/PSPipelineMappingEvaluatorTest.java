@@ -269,6 +269,19 @@ class PSPipelineMappingEvaluatorTest {
   }
 
   @Test
+  @DisplayName("literal: operand payload preserves whitespace (#8551)")
+  void literalOperand_preservesWhitespace() {
+    assertEquals(
+        "field: ",
+        PSPipelineMappingEvaluator.applyTransform(
+            "concat", List.of("literal:field: "), null, Map.of(), PipelineExecuteRequest.empty()));
+    assertEquals(
+        "  -",
+        PSPipelineMappingEvaluator.applyTransform(
+            "concat", List.of("literal:  -"), null, Map.of(), PipelineExecuteRequest.empty()));
+  }
+
+  @Test
   @DisplayName("validation rejects empty operand names, bad CMS refs, and unknown UDFs")
   void validateTransform_operandAndUdfValidation() {
     assertThrows(

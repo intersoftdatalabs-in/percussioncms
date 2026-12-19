@@ -111,6 +111,45 @@ class PSPipelineSqlPlannerFunctionLeftTest {
     assertTrue(ex.getMessage().contains("COLUMN or FUNCTION"), ex.getMessage());
   }
 
+  @Test
+  @DisplayName("transform field: dependencies are projected hidden and stripped from documents (#8551)")
+  void transformFieldDependencyProjectedHiddenAndStripped() throws Exception {
+    PipelineResourceIr res = queryResource();
+    MappingEntryIr total = new MappingEntryIr();
+    total.setDocumentField("total");
+    total.setBackend("TYPE");
+    total.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    total.setTransform("concat");
+    total.setTransformArgs(
+        List.of(
+            "field:PSX_ADMINLOOKUP.LOOKUPVALUE",
+            "literal:-",
+            "field:PSX_ADMINLOOKUP.TYPE"));
+    List<MappingEntryIr> mappings =
+        new java.util.ArrayList<>(res.getStages().getMapper().getMappings());
+    mappings.add(total);
+    res.getStages().getMapper().setMappings(mappings);
+
+    PSPipelineSqlPlan plan =
+        PSPipelineSqlPlanner.planQuery(res, PipelineExecuteRequest.empty());
+    assertTrue(
+        plan.getSql().contains("\"LOOKUPVALUE\" AS \"__pf_psx_adminlookup_lookupvalue\""),
+        "unmapped field: dependency must be projected hidden: " + plan.getSql());
+
+    java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+    row.put("Type", "wf-type");
+    row.put("Name", "n1");
+    row.put("total", "wf-type");
+    row.put("__pf_psx_adminlookup_lookupvalue", 42);
+    List<java.util.Map<String, Object>> out =
+        PSPipelineSqlPlanner.applyMapperPostProjection(res, List.of(row), PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("42-wf-type", out.get(0).get("total"));
+    assertTrue(
+        out.get(0).keySet().stream().noneMatch(k -> k.toLowerCase().startsWith("__pf_")),
+        "hidden dependency alias must never leak into the document: " + out.get(0));
+  }
+
   private static FilterGroupIr functionPredicate(String left, String operator, String right) {
     FilterGroupIr p = new FilterGroupIr();
     p.setType(FilterGroupIr.TYPE_PREDICATE);
