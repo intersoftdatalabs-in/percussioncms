@@ -5484,6 +5484,85 @@ class PSPublishingDesignRestServiceTest {
   }
 
   @Test
+  void associateContentList_withAssemblyContext_setsAssemblyAndDeliveryContexts() throws Exception {
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSGuid deliveryCtx = mock(IPSGuid.class);
+    IPSGuid assemblyCtx = mock(IPSGuid.class);
+    when(deliveryCtx.getUUID()).thenReturn(9);
+    when(assemblyCtx.getUUID()).thenReturn(10);
+    when(guidManager.makeGuid(eq("9"), eq(PSTypeEnum.CONTEXT))).thenReturn(deliveryCtx);
+    when(guidManager.makeGuid(eq("10"), eq(PSTypeEnum.CONTEXT))).thenReturn(assemblyCtx);
+    when(publisherService.loadEdition(editionGuid)).thenReturn(mock(IPSEdition.class));
+
+    IPSContentList cl = mock(IPSContentList.class);
+    when(cl.getGUID()).thenReturn(contentListGuid);
+    when(contentListGuid.getUUID()).thenReturn(5);
+    when(cl.getName()).thenReturn("Press");
+    when(publisherService.loadContentList(contentListGuid)).thenReturn(cl);
+
+    IPSGuid linkId = mock(IPSGuid.class);
+    when(linkId.longValue()).thenReturn(99L);
+    com.percussion.services.publisher.data.PSEditionContentList link =
+        new com.percussion.services.publisher.data.PSEditionContentList(linkId);
+    when(publisherService.createEditionContentList()).thenReturn(link);
+    when(editionGuid.longValue()).thenReturn(1L);
+    when(contentListGuid.longValue()).thenReturn(5L);
+    when(publisherService.loadEditionContentLists(editionGuid)).thenReturn(List.of());
+
+    com.percussion.publishingdesign.data.PSEditionContentListAssoc body =
+        new com.percussion.publishingdesign.data.PSEditionContentListAssoc();
+    body.setContentListId("5");
+    body.setDeliveryContextId("9");
+    body.setAssemblyContextId("10");
+
+    PSContentListSummary result = service.associateContentList("1", body);
+    assertEquals(9, link.getDeliveryContextId().getUUID());
+    assertEquals(10, link.getAssemblyContextId().getUUID());
+    assertEquals(1, link.getSequence());
+    assertEquals("Press", result.getName());
+    verify(publisherService).saveEditionContentList(link);
+  }
+
+  @Test
+  void associateContentList_unexpectedLinkType_500() throws Exception {
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    when(publisherService.loadEdition(editionGuid)).thenReturn(mock(IPSEdition.class));
+    when(publisherService.loadContentList(contentListGuid)).thenReturn(mock(IPSContentList.class));
+    when(publisherService.loadEditionContentLists(editionGuid)).thenReturn(List.of());
+    when(publisherService.createEditionContentList())
+        .thenReturn(mock(IPSEditionContentList.class));
+
+    com.percussion.publishingdesign.data.PSEditionContentListAssoc body =
+        new com.percussion.publishingdesign.data.PSEditionContentListAssoc();
+    body.setContentListId("5");
+    body.setDeliveryContextId("9");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.associateContentList("1", body));
+    assertEquals(500, ex.getResponse().getStatus());
+    verify(publisherService, never()).saveEditionContentList(any());
+  }
+
+  @Test
+  void associateContentList_missingEdition_404() throws Exception {
+    when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    when(publisherService.loadEdition(editionGuid)).thenThrow(new PSNotFoundException("missing"));
+
+    com.percussion.publishingdesign.data.PSEditionContentListAssoc body =
+        new com.percussion.publishingdesign.data.PSEditionContentListAssoc();
+    body.setContentListId("5");
+    body.setDeliveryContextId("9");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.associateContentList("1", body));
+    assertEquals(404, ex.getResponse().getStatus());
+    verify(publisherService, never()).createEditionContentList();
+    verify(publisherService, never()).saveEditionContentList(any());
+  }
+
+  @Test
   void listEditionContentLists_ordersBySequenceThenId() throws Exception {
     when(guidManager.makeGuid(eq("1"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
     IPSEditionContentList later = association(5L, 2);
@@ -6496,6 +6575,32 @@ class PSPublishingDesignRestServiceTest {
     assertNull(saved.getPubServerId());
     verify(edition).setPubServerId(null);
     verify(edition, never()).setEditionType(any(PSEditionType.class));
+    verify(publisherService).saveEdition(edition);
+  }
+
+  @Test
+  void updateEdition_blankNameAndSiteId_leavesStoredValues() throws Exception {
+    IPSEdition edition = mock(IPSEdition.class);
+    when(guidManager.makeGuid(eq("11"), eq(PSTypeEnum.EDITION))).thenReturn(editionGuid);
+    when(publisherService.loadEditionModifiable(editionGuid)).thenReturn(edition);
+    when(edition.getGUID()).thenReturn(editionGuid);
+    when(editionGuid.getUUID()).thenReturn(11);
+    when(edition.getName()).thenReturn("Kept");
+    when(edition.getComment()).thenReturn("updated");
+    when(edition.getPriority()).thenReturn(IPSEdition.Priority.MEDIUM);
+    when(edition.getSiteId()).thenReturn(null);
+
+    PSEditionSummary body = new PSEditionSummary();
+    body.setName("   ");
+    body.setSiteId("   ");
+    body.setComment("updated");
+
+    PSEditionSummary saved = service.updateEdition("11", body);
+    assertEquals("Kept", saved.getName());
+    assertEquals("updated", saved.getComment());
+    verify(edition, never()).setName(any());
+    verify(edition, never()).setSiteId(any());
+    verify(edition).setComment("updated");
     verify(publisherService).saveEdition(edition);
   }
 
