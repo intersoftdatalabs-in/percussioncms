@@ -4350,32 +4350,55 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
    */
   static void applyLocalFieldWorkbenchProperties(
       PSItemDefinition def, PSField field, ContentTypeField patch) {
-    boolean hasLocalEdit =
-        patch.getStorageSize() != null
-            || patch.getDefaultValue() != null
-            || patch.getMimeTypeMode() != null
-            || patch.getMimeTypeValue() != null
-            || patch.getMnemonic() != null
-            || patch.getErrorLabel() != null
-            || patch.getShowInSummary() != null
-            || patch.getShowInPreview() != null
-            || patch.getShowClearBinary() != null;
-    if (!hasLocalEdit) {
+    if (!hasLocalFieldWorkbenchEdit(patch)) {
       return;
     }
+    requireLocalFieldForWorkbenchProperties(field);
+    validateStorageSizeUnchanged(field, patch);
+    applyLocalFieldWorkbenchValues(def, field, patch);
+  }
+
+  /** True when the patch sets any CD-05 local-only Workbench property. */
+  private static boolean hasLocalFieldWorkbenchEdit(ContentTypeField patch) {
+    return patch.getStorageSize() != null
+        || patch.getDefaultValue() != null
+        || patch.getMimeTypeMode() != null
+        || patch.getMimeTypeValue() != null
+        || patch.getMnemonic() != null
+        || patch.getErrorLabel() != null
+        || patch.getShowInSummary() != null
+        || patch.getShowInPreview() != null
+        || patch.getShowClearBinary() != null;
+  }
+
+  /** CD-05 Workbench properties are writable only on local fields. */
+  private static void requireLocalFieldForWorkbenchProperties(PSField field) {
     if (field.getType() != PSField.TYPE_LOCAL) {
       throw new IllegalArgumentException(
           "Field properties are writable only for local fields: " + field.getSubmitName());
     }
-    if (patch.getStorageSize() != null) {
-      String currentSize = StringUtils.trimToNull(field.getDataFormat());
-      String requestedSize = StringUtils.trimToNull(patch.getStorageSize());
-      if (!Objects.equals(currentSize, requestedSize)) {
-        throw new IllegalArgumentException(
-            "storageSize cannot be modified on an existing field without schema migration: "
-                + field.getSubmitName());
-      }
+  }
+
+  /**
+   * Reject a storage-size change on an existing field (schema migration owns resizing). Runs
+   * before any other property is applied, so a rejected patch leaves the field untouched.
+   */
+  private static void validateStorageSizeUnchanged(PSField field, ContentTypeField patch) {
+    if (patch.getStorageSize() == null) {
+      return;
     }
+    String currentSize = StringUtils.trimToNull(field.getDataFormat());
+    String requestedSize = StringUtils.trimToNull(patch.getStorageSize());
+    if (!Objects.equals(currentSize, requestedSize)) {
+      throw new IllegalArgumentException(
+          "storageSize cannot be modified on an existing field without schema migration: "
+              + field.getSubmitName());
+    }
+  }
+
+  /** Apply the CD-05 values (default, mime type, display flags, UI mnemonic/error label). */
+  private static void applyLocalFieldWorkbenchValues(
+      PSItemDefinition def, PSField field, ContentTypeField patch) {
     if (patch.getDefaultValue() != null) {
       String dv = patch.getDefaultValue();
       field.setDefault(dv.isEmpty() ? null : new PSTextLiteral(dv));
