@@ -427,6 +427,7 @@ public class PSPackageBuilder {
         // mkd-code-review[paths.hardcoded_sep]: display label separator between type and id, not an OS path (#8549).
         addWarning(warnings, "Design object not found: " + selection.getType() + "/" + selection.getId());
       } else {
+        includeSelectedElement(element);
         elements.add(element);
         requested.add(
             new PSPackageBuilderObject(
@@ -481,6 +482,7 @@ public class PSPackageBuilder {
         // mkd-code-review[paths.hardcoded_sep]: error label separator between type and id, not an OS path (#8549).
         missing.add(selection.getType() + "/" + selection.getId());
       } else {
+        includeSelectedElement(element);
         elements.add(element);
       }
     }
@@ -808,6 +810,21 @@ public class PSPackageBuilder {
               + ": "
               + StringUtils.defaultString(e.getLocalizedMessage(), e.getClass().getSimpleName()));
       return null;
+    }
+  }
+
+  /**
+   * Marks an explicitly selected design object as included before dependency resolution so the
+   * preview and export tree agree with {@link PSExportDescriptor#setPackages(java.util.Iterator)}.
+   *
+   * @param element the selected deployable element, may be {@code null}.
+   */
+  private static void includeSelectedElement(PSDeployableElement element) {
+    if (element == null) {
+      return;
+    }
+    if (!element.isIncluded() && element.canBeIncludedExcluded()) {
+      element.setIsIncluded(true);
     }
   }
 

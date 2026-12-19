@@ -118,6 +118,10 @@ class PSPackageBuilderTest {
     assertTrue(preview.getResolved().size() >= 3);
     assertEquals("Workflow", preview.getResolved().get(0).getObjectType());
     assertTrue(
+        preview.getResolved().get(0).isIncluded(),
+        "selected design object is included before dependency resolution");
+    assertTrue(catalog.lastPopulatedIncluded, "catalog sees selected root included");
+    assertTrue(
         preview.getResolved().stream()
             .anyMatch(d -> d.getObjectType().equals("RoleDef") && !d.isIncluded()),
         "excluded shared dependency is reported as not included");
@@ -172,6 +176,7 @@ class PSPackageBuilderTest {
     assertEquals("qa.builder.ppkg", result.getFilename());
     assertEquals(archive, result.getArchiveFile());
     assertTrue(catalog.populated, "build must resolve dependencies before export");
+    assertTrue(catalog.lastPopulatedIncluded, "build resolves dependencies with root included");
     PSExportDescriptor descriptor = captured.get();
     assertNotNull(descriptor);
     assertEquals("qa.builder", descriptor.getName());
@@ -372,6 +377,7 @@ class PSPackageBuilderTest {
     final Map<String, List<PSPackageBuilderObject>> objectsByType = new LinkedHashMap<>();
     final Map<String, PSDeployableElement> elements = new LinkedHashMap<>();
     boolean populated;
+    boolean lastPopulatedIncluded;
 
     @Override
     public List<PSPackageBuilderObjectType> listTypes() {
@@ -401,6 +407,7 @@ class PSPackageBuilderTest {
     public void populateDependencies(PSRequest request, List<PSDeployableElement> elements) {
       populated = true;
       assertFalse(elements.isEmpty());
+      lastPopulatedIncluded = elements.stream().allMatch(PSDeployableElement::isIncluded);
     }
   }
 }
