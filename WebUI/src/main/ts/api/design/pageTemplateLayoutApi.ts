@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { get, postText } from "../client";
+import { del, get, post, postText } from "../client";
 import { PATHS } from "../paths";
 import {
   directChildren,
@@ -28,7 +28,10 @@ import {
 import type {
   LayoutThemeOption,
   LayoutWidgetOption,
+  PageTemplateDocTypeOption,
+  PageTemplateHtmlMetadata,
   PageTemplateLayout,
+  PageTemplateSiteOption,
   PageTemplateSummary,
 } from "./types";
 
@@ -44,7 +47,10 @@ export type {
   LayoutValidationResult,
   LayoutWidgetItem,
   LayoutWidgetOption,
+  PageTemplateDocTypeOption,
+  PageTemplateHtmlMetadata,
   PageTemplateLayout,
+  PageTemplateSiteOption,
   PageTemplateSummary,
 } from "./types";
 export { parsePageTemplateXml, serializePageTemplateXml } from "./pageTemplateXml";
@@ -275,3 +281,389 @@ export async function listLayoutWidgets(): Promise<LayoutWidgetOption[]> {
 }
 
 export { parseThemeSummaryXml } from "./pageTemplateXml";
+
+/** Parse one {@code TemplateSummary} row out of an XML payload (single or list root). */
+function pageTemplateSummaryFromXml(xml: string): PageTemplateSummary | null {
+  const doc = parseXmlDocument(xml, "Template summary");
+  const root = doc.documentElement;
+  const rows =
+    root.tagName === "TemplateSummary"
+      ? [root]
+      : directChildren(root, "TemplateSummary");
+  for (const el of rows) {
+    const rec: Record<string, unknown> = {
+      id: directChildText(el, "id").trim(),
+      name: directChildText(el, "name").trim(),
+      label: directChildText(el, "label").trim(),
+      description: directChildText(el, "description").trim(),
+      readOnly: directChildText(el, "readOnly").trim(),
+    };
+    const summary = normalizePageTemplateSummary(rec);
+    if (summary) return summary;
+  }
+  return null;
+}
+
+/** Normalize summary rows from a JSON or XML payload; empty when none parse. */
+function pageTemplateSummariesFromPayload(
+  payload: unknown,
+): PageTemplateSummary[] {
+  if (typeof payload === "string" && payload.trimStart().startsWith("<")) {
+    const one = pageTemplateSummaryFromXml(payload);
+    return one ? [one] : [];
+  }
+  const rows = unwrapRows(payload, [
+    "TemplateSummary",
+    "TemplateSummaryList",
+    "templateSummaryList",
+    "templateSummary",
+  ]);
+  const out: PageTemplateSummary[] = [];
+  for (const row of rows) {
+    const summary = normalizePageTemplateSummary(row);
+    if (summary) out.push(summary);
+  }
+  return out;
+}
+
+/**
+ * Create/clone a CM1 page template from a source template (issue #8540):
+ * {@code GET /pagemanagement/template/create/{name}/{srcId}}. The server
+ * contract is a GET (existing {@code PSTemplateRestService}), so this
+ * wrapper deliberately sends no POST body.
+ */
+export async function createPageTemplateFromSource(
+  name: string,
+  sourceTemplateId: string,
+): Promise<PageTemplateSummary> {
+  const cleanName = (name ?? "").trim();
+  const cleanSource = (sourceTemplateId ?? "").trim();
+  if (!cleanName) {
+    throw new Error("Page template name is required");
+  }
+  if (!cleanSource) {
+    throw new Error("Source page template is required");
+  }
+  const payload = await get<unknown>(
+    `${PATHS.PAGE_TEMPLATE_CREATE}/${encodeURIComponent(cleanName)}/${encodeURIComponent(cleanSource)}`,
+  );
+  const summaries = pageTemplateSummariesFromPayload(payload);
+  if (summaries.length === 0) {
+    throw new Error("Page template create did not return a template summary");
+  }
+  return summaries[0];
+}
+
+/**
+ * Delete a CM1 page template (issue #8540):
+ * {@code DELETE /pagemanagement/template/{id}}.
+ */
+export async function deletePageTemplate(id: string): Promise<void> {
+  const cleanId = (id ?? "").trim();
+  if (!cleanId) {
+    throw new Error("Page template id is required");
+  }
+  await del<unknown>(
+    `${PATHS.TEMPLATE_LOAD}/${encodeURIComponent(cleanId)}`,
+  );
+}
+
+function normalizeDocTypeOptions(
+  rawDocType: unknown,
+): PageTemplateHtmlMetadata["docType"] {
+  const rec = asRecord(rawDocType);
+  if (!rec) {
+    return { selected: "", options: [] };
+  }
+  const selected = nonBlank(rec.selected);
+  const rawOptions = rec.options ?? rec.Options;
+  const options: PageTemplateDocTypeOption[] = [];
+  if (Array.isArray(rawOptions)) {
+    for (const entry of rawOptions) {
+      const opt = asRecord(entry);
+      if (!opt) continue;
+      const option = nonBlank(opt.option);
+      if (!option) continue;
+      options.push({ option, value: nonBlank(opt.value) });
+    }
+  } else {
+    const optRecord = asRecord(rawOptions);
+    if (optRecord) {
+      for (const [option, value] of Object.entries(optRecord)) {
+        options.push({ option, value: nonBlank(value) });
+      }
+    }
+  }
+  return { selected, options };
+}
+
+function htmlMetadataFromRecord(
+  rec: Record<string, unknown>,
+  fallbackId: string,
+): PageTemplateHtmlMetadata {
+  return {
+    id: nonBlank(rec.id) || fallbackId,
+    additionalHeadContent: nonBlank(rec.additionalHeadContent),
+    afterBodyStartContent: nonBlank(rec.afterBodyStartContent),
+    beforeBodyCloseContent: nonBlank(rec.beforeBodyCloseContent),
+    protectedRegion: nonBlank(rec.protectedRegion),
+    protectedRegionText: nonBlank(rec.protectedRegionText),
+    description: nonBlank(rec.description),
+    docType: normalizeDocTypeOptions(rec.docType ?? rec.DocType),
+  };
+}
+
+function htmlMetadataFromXml(
+  xml: string,
+  fallbackId: string,
+): PageTemplateHtmlMetadata {
+  const doc = parseXmlDocument(xml, "Template metadata");
+  const root = doc.documentElement;
+  const text = (tag: string): string => directChildText(root, tag).trim();
+  const docTypeEl = directChildren(root, "docType")[0];
+  const options: PageTemplateDocTypeOption[] = [];
+  if (docTypeEl) {
+    for (const containerTag of ["options", "Options"]) {
+      const container = directChildren(docTypeEl, containerTag)[0];
+      if (!container) continue;
+      for (const el of directChildren(container, "entry")) {
+        const option = directChildText(el, "option").trim();
+        if (!option) continue;
+        options.push({
+          option,
+          value: directChildText(el, "value").trim(),
+        });
+      }
+    }
+  }
+  return {
+    id: text("id") || fallbackId,
+    additionalHeadContent: text("additionalHeadContent"),
+    afterBodyStartContent: text("afterBodyStartContent"),
+    beforeBodyCloseContent: text("beforeBodyCloseContent"),
+    protectedRegion: text("protectedRegion"),
+    protectedRegionText: text("protectedRegionText"),
+    description: text("description"),
+    docType: {
+      selected: docTypeEl ? directChildText(docTypeEl, "selected").trim() : "",
+      options,
+    },
+  };
+}
+
+/**
+ * Load template HTML metadata (issue #8540):
+ * {@code GET /pagemanagement/template/loadTemplateMetadata/{id}}. Handles
+ * the root-wrapped {@code HtmlMetadata} JSON the legacy dialog consumed,
+ * an unwrapped document, and an XML payload.
+ */
+export async function loadPageTemplateHtmlMetadata(
+  id: string,
+): Promise<PageTemplateHtmlMetadata> {
+  const cleanId = (id ?? "").trim();
+  if (!cleanId) {
+    throw new Error("Page template id is required");
+  }
+  const payload = await get<unknown>(
+    `${PATHS.PAGE_TEMPLATE_METADATA_LOAD}/${encodeURIComponent(cleanId)}`,
+  );
+  if (typeof payload === "string" && payload.trimStart().startsWith("<")) {
+    return htmlMetadataFromXml(payload, cleanId);
+  }
+  const rec =
+    asRecord(payload)?.HtmlMetadata != null
+      ? asRecord(asRecord(payload)?.HtmlMetadata)
+      : asRecord(payload);
+  if (!rec) {
+    throw new Error("Page template metadata load returned no metadata");
+  }
+  return htmlMetadataFromRecord(rec, cleanId);
+}
+
+/**
+ * Save template HTML metadata (issue #8540):
+ * {@code POST /pagemanagement/template/saveTemplateMetadata} with the
+ * root-wrapped {@code HtmlMetadata} JSON body the server unmarshals.
+ */
+export async function savePageTemplateHtmlMetadata(
+  metadata: PageTemplateHtmlMetadata,
+): Promise<void> {
+  if (!(metadata.id ?? "").trim()) {
+    throw new Error("Page template id is required");
+  }
+  await post<unknown>(PATHS.PAGE_TEMPLATE_METADATA_SAVE, {
+    HtmlMetadata: {
+      id: metadata.id,
+      additionalHeadContent: metadata.additionalHeadContent ?? "",
+      afterBodyStartContent: metadata.afterBodyStartContent ?? "",
+      beforeBodyCloseContent: metadata.beforeBodyCloseContent ?? "",
+      protectedRegion: metadata.protectedRegion ?? "",
+      protectedRegionText: metadata.protectedRegionText ?? "",
+      description: metadata.description ?? "",
+      docType: {
+        selected: metadata.docType?.selected ?? "",
+        options: (metadata.docType?.options ?? []).map((option) => ({
+          option: option.option,
+          value: option.value ?? "",
+        })),
+      },
+    },
+  });
+}
+
+function normalizeSiteOptions(
+  payload: unknown,
+  rootKeys: string[],
+): PageTemplateSiteOption[] {
+  const rows = unwrapRows(payload, rootKeys);
+  const seen = new Set<string>();
+  const out: PageTemplateSiteOption[] = [];
+  for (const row of rows) {
+    const name = nonBlank(row.name) || nonBlank(row.Name);
+    const rawId = row.id ?? row.Id ?? row.siteId ?? row.SiteId;
+    const id = rawId != null && String(rawId).trim() ? String(rawId).trim() : name;
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name });
+  }
+  return out;
+}
+
+/**
+ * All sites available for template assignment (issue #8540):
+ * {@code GET /sitemanage/site/} (the same catalog Home uses).
+ */
+export async function listPageTemplateSites(): Promise<
+  PageTemplateSiteOption[]
+> {
+  const payload = await get<unknown>(`${PATHS.SITES_ALL}/`);
+  return normalizeSiteOptions(payload, ["SiteSummary", "siteSummary"]);
+}
+
+/**
+ * Site ids a page template is currently assigned to (issue #8540):
+ * {@code GET /sitemanage/sitetemplates/sites/{templateId}}.
+ */
+export async function listPageTemplateSiteIds(
+  templateId: string,
+): Promise<string[]> {
+  const cleanId = (templateId ?? "").trim();
+  if (!cleanId) {
+    throw new Error("Page template id is required");
+  }
+  const payload = await get<unknown>(
+    `${PATHS.SITE_TEMPLATES_SITES}/${encodeURIComponent(cleanId)}`,
+  );
+  return normalizeSiteOptions(payload, [
+    "SiteSummary",
+    "SiteSummaryList",
+    "siteSummary",
+  ]).map((site) => site.id);
+}
+
+/**
+ * Assign a page template to sites (issue #8540):
+ * {@code POST /sitemanage/sitetemplates/} with one {@code assignTemplates}
+ * row ({@code templateId} + current {@code name} + full replacement
+ * {@code siteIds}); the server diffs against current assignments.
+ */
+export async function assignPageTemplateToSites(
+  templateId: string,
+  templateName: string,
+  siteIds: readonly string[],
+): Promise<PageTemplateSummary[]> {
+  const cleanId = (templateId ?? "").trim();
+  const cleanName = (templateName ?? "").trim();
+  if (!cleanId) {
+    throw new Error("Page template id is required");
+  }
+  if (!cleanName) {
+    throw new Error("Page template name is required");
+  }
+  const payload = await post<unknown>(PATHS.SITE_TEMPLATES, {
+    SiteTemplates: {
+      assignTemplates: [
+        {
+          templateId: cleanId,
+          name: cleanName,
+          siteIds: [...siteIds],
+        },
+      ],
+      createTemplates: [],
+    },
+  });
+  return pageTemplateSummariesFromPayload(payload);
+}
+
+/**
+ * Strip a parsed template document to export shape for import (issue
+ * #8540): remove every {@code <id>} element (template id + widget
+ * instance ids — the server regenerates both on save, exactly like
+ * {@code PSTemplateDao.generateTemplateToExport}) and force
+ * {@code <readOnly>false</readOnly>} so a base-template export imports as
+ * an editable user template.
+ */
+function stripTemplateXmlForImport(xml: string): string {
+  const doc = parseXmlDocument(xml, "Template import");
+  const ids = doc.getElementsByTagName("id");
+  while (ids.length > 0) {
+    const el = ids[0];
+    el.parentNode?.removeChild(el);
+  }
+  const readOnlyEls = doc.getElementsByTagName("readOnly");
+  if (readOnlyEls.length > 0) {
+    readOnlyEls[0].textContent = "false";
+  } else {
+    const el = doc.createElement("readOnly");
+    el.textContent = "false";
+    doc.documentElement.appendChild(el);
+  }
+  return new XMLSerializer().serializeToString(doc);
+}
+
+/**
+ * Import a CM1 page-template XML file for a site (issue #8540).
+ *
+ * <p>The legacy multipart servlet ({@code /pagemanagement/template/import/*})
+ * maps to a stub in this build ("actual import/export logic is not compiled
+ * in"), so import reuses the compiled contracts instead: validate the file
+ * client-side, strip it to export shape (no ids), {@code POST} it to the
+ * site-filed save endpoint ({@code /template/site/{siteId}}), which creates
+ * the template directly in the site's Templates folder.</p>
+ */
+export async function importPageTemplateXml(
+  siteId: string,
+  file: File,
+): Promise<string> {
+  const cleanSiteId = (siteId ?? "").trim();
+  if (!cleanSiteId) {
+    throw new Error("Import site is required");
+  }
+  const xml = new TextDecoder("utf-8").decode(await file.arrayBuffer());
+  // Throws "invalid XML" / root errors for non-template files.
+  parsePageTemplateXml(xml);
+  const payload = await postText<unknown>(
+    `${PATHS.PAGE_TEMPLATE_SAVE_FOR_SITE}/${encodeURIComponent(cleanSiteId)}`,
+    stripTemplateXmlForImport(xml),
+    {
+      "Content-Type": "application/xml",
+      Accept: "application/xml",
+    },
+  );
+  if (typeof payload !== "string" || !payload.trimStart().startsWith("<")) {
+    throw new Error("Page template import did not return XML");
+  }
+  const imported = parsePageTemplateXml(payload);
+  if (!imported.name) {
+    throw new Error("Page template import did not return a template");
+  }
+  // The save XML omits <id> (same quirk as load — see
+  // loadPageTemplateLayout), so confirm the filed import by its unique
+  // name in the summary list (the site save files it under the site).
+  const summaries = await listPageTemplates();
+  const created = summaries.find((summary) => summary.name === imported.name);
+  if (!created) {
+    throw new Error("Imported page template was not found in the template list");
+  }
+  return created.name;
+}

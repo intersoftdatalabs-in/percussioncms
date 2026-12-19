@@ -347,7 +347,8 @@ public class PSTemplateDao implements IPSTemplateDao, ApplicationContextAware {
 
     var templateName = template.getName();
     templateName =
-        processTemplateNameForSpecialCharacters(templateName, contentItem.getFolderPaths().get(0));
+        processTemplateNameForSpecialCharacters(
+            templateName, firstFolderPath(contentItem.getFolderPaths()));
     template.setName(templateName);
 
     var f = contentItem.getFields();
@@ -399,12 +400,16 @@ public class PSTemplateDao implements IPSTemplateDao, ApplicationContextAware {
         // the base name for copied template
         templateName = templateName.substring(0, templateName.length() - 1);
       }
-      // Unique name using the base name in template folder for given site path
-      try {
-        templateName = folderHelper.getUniqueNameInFolder(path, templateName, "", 2, false);
-      } catch (IPSPathService.PSPathNotFoundServiceException e) {
-        log.error(PSExceptionUtils.getMessageForLog(e));
-        log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      // Unique name using the base name in template folder for given site path.
+      // Site-less creates (path null, issue #8540) skip the folder unique-name
+      // pass: there is no template folder to uniquify against.
+      if (path != null) {
+        try {
+          templateName = folderHelper.getUniqueNameInFolder(path, templateName, "", 2, false);
+        } catch (IPSPathService.PSPathNotFoundServiceException e) {
+          log.error(PSExceptionUtils.getMessageForLog(e));
+          log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+        }
       }
     }
     return templateName;
@@ -519,6 +524,18 @@ public class PSTemplateDao implements IPSTemplateDao, ApplicationContextAware {
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       ensureAssemblyTemplateStub(srcId, templateName);
     }
+  }
+
+  /**
+   * First folder path, or {@code null} when the item has none. Site-less saves (create/clone
+   * without a site, issue #8540) carry no folder paths — dereferencing {@code get(0)} NPE'd the
+   * {@code PSTemplateRestService#createTemplate} endpoint.
+   */
+  static String firstFolderPath(List<String> folderPaths) {
+    if (folderPaths == null || folderPaths.isEmpty()) {
+      return null;
+    }
+    return folderPaths.get(0);
   }
 
   /**

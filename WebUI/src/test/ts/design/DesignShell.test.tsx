@@ -131,6 +131,30 @@ describe("DesignShell (#2808)", () => {
     expect(listPageTemplates).toHaveBeenCalled();
   });
 
+  it("jump action switches to the Page Templates tab (#8540)", async () => {
+    fetchBlogEligibilityCatalog.mockResolvedValue([
+      { templateName: "BlogIndexBase", blogList: true, blogPost: false },
+    ]);
+    render(<DesignShell embedded />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-open-page-templates-0"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-tpl-open-page-templates-0"));
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("tab-design-page-templates")
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+      expect(screen.getByTestId("panel-design-page-templates")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(listPageTemplates).toHaveBeenCalled();
+    });
+  });
+
   it("opens the blog base dialog from the BlogsWidget deep link (#8343)", async () => {
     render(<DesignShell embedded initialBlogBaseOpen />);
     await waitFor(() => {

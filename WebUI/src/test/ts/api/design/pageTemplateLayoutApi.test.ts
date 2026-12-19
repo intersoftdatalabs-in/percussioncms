@@ -18,12 +18,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  assignPageTemplateToSites,
+  createPageTemplateFromSource,
+  deletePageTemplate,
+  importPageTemplateXml,
   listLayoutThemes,
   listLayoutWidgets,
+  listPageTemplateSiteIds,
+  listPageTemplateSites,
   listPageTemplates,
+  loadPageTemplateHtmlMetadata,
   loadPageTemplateLayout,
   parsePageTemplateXml,
   parseThemeSummaryXml,
+  savePageTemplateHtmlMetadata,
   savePageTemplateLayout,
   serializePageTemplateXml,
 } from "../../../../main/ts/api/design/pageTemplateLayoutApi";
@@ -38,11 +46,17 @@ vi.mock("../../../../main/ts/api/client", async (importOriginal) => {
     ...actual,
     get: vi.fn(),
     postText: vi.fn(),
+    post: vi.fn(),
+    del: vi.fn(),
+    postMultipart: vi.fn(),
   };
 });
 
 const get = client.get as ReturnType<typeof vi.fn>;
 const postText = client.postText as ReturnType<typeof vi.fn>;
+const post = client.post as ReturnType<typeof vi.fn>;
+const del = client.del as ReturnType<typeof vi.fn>;
+const postMultipart = client.postMultipart as ReturnType<typeof vi.fn>;
 
 describe("CM1 page template layout XML codec (#8395)", () => {
   it("parses template fields, region tree, region widgets, and properties", () => {
@@ -162,6 +176,9 @@ describe("pageTemplateLayoutApi", () => {
   beforeEach(() => {
     get.mockReset();
     postText.mockReset();
+    post.mockReset();
+    del.mockReset();
+    postMultipart.mockReset();
   });
 
   it("listPageTemplates unwraps TemplateSummary envelope and normalizes rows", async () => {
@@ -325,5 +342,249 @@ describe("pageTemplateLayoutApi", () => {
         type: undefined,
       },
     ]);
+  });
+});
+
+describe("page template lifecycle API (#8540)", () => {
+  beforeEach(() => {
+    get.mockReset();
+    postText.mockReset();
+    post.mockReset();
+    del.mockReset();
+    postMultipart.mockReset();
+  });
+
+  it("createPageTemplateFromSource GETs create/{name}/{srcId} and unwraps the summary", async () => {
+    get.mockResolvedValue({
+      TemplateSummary: {
+        id: "16777215-101-200",
+        name: "qa.clone",
+        label: "QA Clone",
+        readOnly: false,
+      },
+    });
+    const created = await createPageTemplateFromSource("qa.clone", "0-4-563");
+    expect(get).toHaveBeenCalledWith(
+      `${PATHS.PAGE_TEMPLATE_CREATE}/qa.clone/0-4-563`,
+    );
+    expect(created).toEqual({
+      id: "16777215-101-200",
+      name: "qa.clone",
+      label: "QA Clone",
+      description: undefined,
+      readOnly: false,
+    });
+  });
+
+  it("createPageTemplateFromSource parses a single-row XML summary", async () => {
+    get.mockResolvedValue(
+      "<TemplateSummary><id>42</id><name>xml.clone</name><readOnly>true</readOnly></TemplateSummary>",
+    );
+    const created = await createPageTemplateFromSource("xml.clone", "src-1");
+    expect(created.id).toBe("42");
+    expect(created.name).toBe("xml.clone");
+    expect(created.readOnly).toBe(true);
+  });
+
+  it("createPageTemplateFromSource rejects blank name/source without a request", async () => {
+    await expect(createPageTemplateFromSource("  ", "src")).rejects.toThrow(
+      /name is required/i,
+    );
+    await expect(createPageTemplateFromSource("n", "")).rejects.toThrow(
+      /source/i,
+    );
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("deletePageTemplate DELETEs template/{id} and rejects blank id", async () => {
+    del.mockResolvedValue(undefined);
+    await deletePageTemplate("1-101-7");
+    expect(del).toHaveBeenCalledWith(`${PATHS.TEMPLATE_LOAD}/1-101-7`);
+    await expect(deletePageTemplate(" ")).rejects.toThrow(/id is required/i);
+    expect(del).toHaveBeenCalledTimes(1);
+  });
+
+  it("loadPageTemplateHtmlMetadata unwraps HtmlMetadata and normalizes docType", async () => {
+    get.mockResolvedValue({
+      HtmlMetadata: {
+        id: "7",
+        additionalHeadContent: "<meta name=\"x\">",
+        afterBodyStartContent: "after",
+        beforeBodyCloseContent: "before",
+        protectedRegion: "header",
+        protectedRegionText: "protected",
+        docType: {
+          selected: "PERC_HTML5",
+          options: [
+            { option: "html5", value: "PERC_HTML5" },
+            { option: "custom", value: "<!DOCTYPE html>" },
+          ],
+        },
+      },
+    });
+    const metadata = await loadPageTemplateHtmlMetadata("7");
+    expect(get).toHaveBeenCalledWith(
+      `${PATHS.PAGE_TEMPLATE_METADATA_LOAD}/7`,
+    );
+    expect(metadata).toEqual({
+      id: "7",
+      additionalHeadContent: "<meta name=\"x\">",
+      afterBodyStartContent: "after",
+      beforeBodyCloseContent: "before",
+      protectedRegion: "header",
+      protectedRegionText: "protected",
+      description: "",
+      docType: {
+        selected: "PERC_HTML5",
+        options: [
+          { option: "html5", value: "PERC_HTML5" },
+          { option: "custom", value: "<!DOCTYPE html>" },
+        ],
+      },
+    });
+  });
+
+  it("loadPageTemplateHtmlMetadata parses the XML fallback shape", async () => {
+    get.mockResolvedValue(
+      "<HtmlMetadata><id>9</id><additionalHeadContent>head-xml</additionalHeadContent>" +
+        "<docType><selected>PERC_HTML5</selected><options>" +
+        "<entry><option>html5</option><value>PERC_HTML5</value></entry>" +
+        "</options></docType></HtmlMetadata>",
+    );
+    const metadata = await loadPageTemplateHtmlMetadata("9");
+    expect(metadata.additionalHeadContent).toBe("head-xml");
+    expect(metadata.docType.selected).toBe("PERC_HTML5");
+    expect(metadata.docType.options).toEqual([
+      { option: "html5", value: "PERC_HTML5" },
+    ]);
+  });
+
+  it("savePageTemplateHtmlMetadata posts the root-wrapped HtmlMetadata body", async () => {
+    post.mockResolvedValue(undefined);
+    await savePageTemplateHtmlMetadata({
+      id: "7",
+      additionalHeadContent: "head",
+      afterBodyStartContent: "",
+      beforeBodyCloseContent: "",
+      protectedRegion: "p",
+      protectedRegionText: "",
+      description: "",
+      docType: {
+        selected: "PERC_HTML5",
+        options: [{ option: "html5", value: "PERC_HTML5" }],
+      },
+    });
+    expect(post).toHaveBeenCalledWith(PATHS.PAGE_TEMPLATE_METADATA_SAVE, {
+      HtmlMetadata: {
+        id: "7",
+        additionalHeadContent: "head",
+        afterBodyStartContent: "",
+        beforeBodyCloseContent: "",
+        protectedRegion: "p",
+        protectedRegionText: "",
+        description: "",
+        docType: {
+          selected: "PERC_HTML5",
+          options: [{ option: "html5", value: "PERC_HTML5" }],
+        },
+      },
+    });
+  });
+
+  it("listPageTemplateSites maps id/name rows and falls back to name as id", async () => {
+    get.mockResolvedValue({
+      SiteSummary: [
+        { id: "Demo", name: "Demo" },
+        { name: "NoIdSite" },
+        { id: "Demo", name: "Demo duplicate" },
+      ],
+    });
+    await expect(listPageTemplateSites()).resolves.toEqual([
+      { id: "Demo", name: "Demo" },
+      { id: "NoIdSite", name: "NoIdSite" },
+    ]);
+    expect(get).toHaveBeenCalledWith(`${PATHS.SITES_ALL}/`);
+  });
+
+  it("listPageTemplateSiteIds returns only assigned site ids", async () => {
+    get.mockResolvedValue({
+      SiteSummary: [{ id: "Demo", name: "Demo" }],
+    });
+    await expect(listPageTemplateSiteIds("tpl-1")).resolves.toEqual(["Demo"]);
+    expect(get).toHaveBeenCalledWith(
+      `${PATHS.SITE_TEMPLATES_SITES}/tpl-1`,
+    );
+  });
+
+  it("assignPageTemplateToSites posts one assignTemplates row and returns summaries", async () => {
+    post.mockResolvedValue({
+      TemplateSummary: [{ id: "tpl-1", name: "qa.clone", readOnly: false }],
+    });
+    const rows = await assignPageTemplateToSites("tpl-1", "qa.clone", [
+      "Demo",
+      "Other",
+    ]);
+    expect(post).toHaveBeenCalledWith(PATHS.SITE_TEMPLATES, {
+      SiteTemplates: {
+        assignTemplates: [
+          { templateId: "tpl-1", name: "qa.clone", siteIds: ["Demo", "Other"] },
+        ],
+        createTemplates: [],
+      },
+    });
+    expect(rows).toEqual([
+      {
+        id: "tpl-1",
+        name: "qa.clone",
+        label: undefined,
+        description: undefined,
+        readOnly: false,
+      },
+    ]);
+  });
+
+  it("importPageTemplateXml strips ids, site-saves as new, returns the filed name", async () => {
+    postText.mockResolvedValue(SAMPLE_TEMPLATE_XML);
+    get.mockResolvedValue({
+      TemplateSummary: [
+        { id: "1-101-7", name: "sample.layout", readOnly: false },
+      ],
+    });
+    post.mockResolvedValue({
+      TemplateSummary: [{ id: "1-101-7", name: "sample.layout", readOnly: false }],
+    });
+    const file = new File([SAMPLE_TEMPLATE_XML], "qa-import.xml", {
+      type: "application/xml",
+    });
+    await expect(importPageTemplateXml("Demo", file)).resolves.toBe(
+      "sample.layout",
+    );
+    expect(postText).toHaveBeenCalledTimes(1);
+    const [url, body] = postText.mock.calls[0] as [string, string];
+    expect(url).toBe(`${PATHS.PAGE_TEMPLATE_SAVE_FOR_SITE}/Demo`);
+    // Export shape: no template/widget <id> elements survive the strip.
+    expect(body).not.toContain("<id>");
+    expect(body).toContain("<readOnly>false</readOnly>");
+  });
+
+  it("importPageTemplateXml rejects a non-template file before saving", async () => {
+    const file = new File(["<NotTemplate/>"], "bad.xml", {
+      type: "application/xml",
+    });
+    await expect(importPageTemplateXml("Demo", file)).rejects.toThrow(
+      /<Template>/,
+    );
+    expect(postText).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("importPageTemplateXml rejects a blank site without saving", async () => {
+    const file = new File([SAMPLE_TEMPLATE_XML], "qa-import.xml", {
+      type: "application/xml",
+    });
+    await expect(importPageTemplateXml(" ", file)).rejects.toThrow(
+      /site is required/i,
+    );
+    expect(postText).not.toHaveBeenCalled();
   });
 });

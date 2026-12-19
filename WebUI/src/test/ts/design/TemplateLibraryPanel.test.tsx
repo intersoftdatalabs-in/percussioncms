@@ -196,6 +196,37 @@ describe("TemplateLibraryPanel (#2808)", () => {
     });
   });
 
+  it("synthesized rows expose Open in Page Templates jump (#8540)", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 2,
+        templateName: "plain.page",
+        templateLabel: "Plain",
+        templateDescription: "page",
+      },
+    ]);
+    const eligibilityCatalogLoader = vi.fn(async () => ({
+      BlogIndexBase: { blogList: true, blogPost: false },
+    }));
+    const onOpenPageTemplates = vi.fn();
+    render(
+      <TemplateLibraryPanel
+        eligibilityCatalogLoader={eligibilityCatalogLoader}
+        onOpenPageTemplates={onOpenPageTemplates}
+      />,
+    );
+    // Sorted rows: BlogIndexBase (synthesized) first, Plain second.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-tpl-open-page-templates-0"),
+      ).toBeTruthy();
+    });
+    // Assembly rows do not get the jump action.
+    expect(screen.queryByTestId("design-tpl-open-page-templates-1")).toBeNull();
+    fireEvent.click(screen.getByTestId("design-tpl-open-page-templates-0"));
+    expect(onOpenPageTemplates).toHaveBeenCalledWith("BlogIndexBase");
+  });
+
   it("provisions blog base templates from the guided dialog (#8343)", async () => {
     listTemplates
       .mockResolvedValueOnce([])

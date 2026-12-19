@@ -207,6 +207,57 @@ export const PATHS = {
   get PAGE_TEMPLATE_SAVE() {
     return `${SERVICES_ROOT}/pagemanagement/template/`;
   },
+  /**
+   * CM1 page-template site-filed save (issue #8540):
+   * {@code POST /pagemanagement/template/site/{siteId}} — creates/saves the
+   * template directly in the site's Templates folder (XML import path), so
+   * the result is discoverable via the summary list.
+   */
+  get PAGE_TEMPLATE_SAVE_FOR_SITE() {
+    return `${SERVICES_ROOT}/pagemanagement/template/site`;
+  },
+  /**
+   * CM1 page-template create/clone (issue #8540):
+   * {@code GET /pagemanagement/template/create/{name}/{srcId}} — the
+   * existing {@code PSTemplateRestService#createTemplate} contract clones
+   * a source template under a new name and returns its summary.
+   */
+  get PAGE_TEMPLATE_CREATE() {
+    return `${SERVICES_ROOT}/pagemanagement/template/create`;
+  },
+  /**
+   * CM1 page-template HTML metadata load (issue #8540):
+   * {@code GET /pagemanagement/template/loadTemplateMetadata/{id}} returns
+   * the {@code HtmlMetadata} document (head/body code slots, protected
+   * regions, doc type).
+   */
+  get PAGE_TEMPLATE_METADATA_LOAD() {
+    return `${SERVICES_ROOT}/pagemanagement/template/loadTemplateMetadata`;
+  },
+  /**
+   * CM1 page-template HTML metadata save (issue #8540):
+   * {@code POST /pagemanagement/template/saveTemplateMetadata} with a
+   * root-wrapped {@code HtmlMetadata} JSON body.
+   */
+  get PAGE_TEMPLATE_METADATA_SAVE() {
+    return `${SERVICES_ROOT}/pagemanagement/template/saveTemplateMetadata`;
+  },
+  /**
+   * Site-template assignment root (issue #8540):
+   * {@code POST /sitemanage/sitetemplates/} with a root-wrapped
+   * {@code SiteTemplates} body ({@code assignTemplates} /
+   * {@code createTemplates}).
+   */
+  get SITE_TEMPLATES() {
+    return `${SERVICES_ROOT}/sitemanage/sitetemplates/`;
+  },
+  /**
+   * Sites a CM1 page template is assigned to (issue #8540):
+   * {@code GET /sitemanage/sitetemplates/sites/{templateId}}.
+   */
+  get SITE_TEMPLATES_SITES() {
+    return `${SERVICES_ROOT}/sitemanage/sitetemplates/sites`;
+  },
   /** Widget definition summaries (GET pagemanagement/widget). */
   get WIDGET_SUMMARIES() {
     return `${SERVICES_ROOT}/pagemanagement/widget`;

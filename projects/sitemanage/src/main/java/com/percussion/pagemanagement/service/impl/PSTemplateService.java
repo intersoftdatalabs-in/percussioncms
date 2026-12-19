@@ -315,7 +315,7 @@ public class PSTemplateService implements IPSTemplateService {
   public PSTemplate save(PSTemplate object, String siteId, String pageId)
       throws PSDataServiceException {
     log.debug("Saving template");
-    validate(object);
+    validateForSave(object);
 
     // If valid page id is supplied, then we'll bump the template's content migration revision
     var incrementRevision = false;
@@ -327,9 +327,13 @@ public class PSTemplateService implements IPSTemplateService {
     }
 
     updateBodyMarkupOrRegionTree(object);
-    updateMetaData(object);
+    // Create-on-save (blank id, issue #8540): there is no stored template
+    // to inherit metadata from — the object's own fields are the metadata.
+    if (isNotBlank(object.getId())) {
+      updateMetaData(object);
+    }
 
-    var template = templateDao.find(object.getId());
+    var template = isBlank(object.getId()) ? null : templateDao.find(object.getId());
     updateRevision(template, object, incrementRevision);
 
     var savedTemplate = templateDao.save(object, siteId);
@@ -343,7 +347,8 @@ public class PSTemplateService implements IPSTemplateService {
     workflowHelper.transitionToPending(widgetAssetRelationshipService.getSharedAssets(id));
 
     // Update widget names (only if there was a change)
-    var changedWidgets = getWidgetNamesChanged(template, savedTemplate);
+    var changedWidgets =
+        template == null ? Map.<String, PSPair<String, String>>of() : getWidgetNamesChanged(template, savedTemplate);
     if (!changedWidgets.isEmpty()) {
       widgetAssetRelationshipService.updateWidgetsNames(id, changedWidgets);
     }
@@ -352,8 +357,9 @@ public class PSTemplateService implements IPSTemplateService {
   }
 
   private void updateRevision(PSTemplate current, PSTemplate toSave, boolean increment) {
-    // No version or bad version interpreted as 0
-    var version = toInt(current.getContentMigrationVersion(), 0);
+    // No version or bad version interpreted as 0. A null current is a
+    // create-on-save (blank id, issue #8540) — version starts at 0.
+    var version = current == null ? 0 : toInt(current.getContentMigrationVersion(), 0);
     if (increment) version++;
     toSave.setContentMigrationVersion(String.valueOf(version));
   }
@@ -497,6 +503,32 @@ public class PSTemplateService implements IPSTemplateService {
       checkDuplicatedNames(object.getRegionTree());
     }
     return errors;
+  }
+
+  /**
+   * Validate for save. Updates (non-blank id) get the full {@link #validate}.
+   * Creates (blank id — XML import, issue #8540) skip only the {@code id}
+   * bean constraint: the id is server-assigned by the DAO on save, and
+   * every other constraint still applies.
+   */
+  private void validateForSave(PSTemplate object)
+      throws PSSpringValidationException, DataServiceSaveException {
+    if (isNotBlank(object.getId())) {
+      validate(object);
+      return;
+    }
+    var e = PSBeanValidationUtils.validate(object);
+    var validationErrors = e.getValidationErrors();
+    validationErrors.setFieldErrors(
+        validationErrors.getFieldErrors().stream()
+            .filter(f -> !"id".equals(f.getField()))
+            .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new)));
+    regionWidgetAssocationsValidator.validate(object, e);
+    e.throwIfInvalid();
+    if (object.getRegionTree() != null
+        && object.getRegionTree().getRegionWidgetAssociations() != null) {
+      checkDuplicatedNames(object.getRegionTree());
+    }
   }
 
   private PSRegionWidgetAssociationsValidator<PSTemplate> regionWidgetAssocationsValidator;

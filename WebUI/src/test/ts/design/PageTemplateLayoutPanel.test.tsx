@@ -1,0 +1,382 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as layoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
+import { PageTemplateLayoutPanel } from "../../../main/ts/design/PageTemplateLayoutPanel";
+import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
+
+vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../main/ts/api/design/pageTemplateLayoutApi")
+    >();
+  return {
+    ...actual,
+    listPageTemplates: vi.fn(),
+    createPageTemplateFromSource: vi.fn(),
+    deletePageTemplate: vi.fn(),
+    listPageTemplateSites: vi.fn(),
+    listPageTemplateSiteIds: vi.fn(),
+    assignPageTemplateToSites: vi.fn(),
+    importPageTemplateXml: vi.fn(),
+    loadPageTemplateHtmlMetadata: vi.fn(),
+    savePageTemplateHtmlMetadata: vi.fn(),
+    loadPageTemplateLayout: vi.fn(),
+    listLayoutThemes: vi.fn(),
+    listLayoutWidgets: vi.fn(),
+  };
+});
+
+const listPageTemplates = layoutApi.listPageTemplates as ReturnType<typeof vi.fn>;
+const createPageTemplateFromSource =
+  layoutApi.createPageTemplateFromSource as ReturnType<typeof vi.fn>;
+const deletePageTemplate = layoutApi.deletePageTemplate as ReturnType<
+  typeof vi.fn
+>;
+const listPageTemplateSites = layoutApi.listPageTemplateSites as ReturnType<
+  typeof vi.fn
+>;
+const listPageTemplateSiteIds = layoutApi.listPageTemplateSiteIds as ReturnType<
+  typeof vi.fn
+>;
+const assignPageTemplateToSites =
+  layoutApi.assignPageTemplateToSites as ReturnType<typeof vi.fn>;
+const importPageTemplateXml = layoutApi.importPageTemplateXml as ReturnType<
+  typeof vi.fn
+>;
+const loadPageTemplateHtmlMetadata =
+  layoutApi.loadPageTemplateHtmlMetadata as ReturnType<typeof vi.fn>;
+const savePageTemplateHtmlMetadata =
+  layoutApi.savePageTemplateHtmlMetadata as ReturnType<typeof vi.fn>;
+const loadPageTemplateLayout = layoutApi.loadPageTemplateLayout as ReturnType<
+  typeof vi.fn
+>;
+const listLayoutThemes = layoutApi.listLayoutThemes as ReturnType<typeof vi.fn>;
+const listLayoutWidgets = layoutApi.listLayoutWidgets as ReturnType<
+  typeof vi.fn
+>;
+
+const SOURCE_ROW = {
+  id: "src-1",
+  name: "perc.base.Box",
+  label: "Box",
+  description: "base",
+  readOnly: true,
+};
+
+describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
+  beforeEach(() => {
+    (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
+      message: (key: string) => key,
+    };
+    listPageTemplates.mockReset().mockResolvedValue([SOURCE_ROW]);
+    createPageTemplateFromSource.mockReset().mockResolvedValue({
+      id: "new-1",
+      name: "qa.clone",
+      readOnly: false,
+    });
+    deletePageTemplate.mockReset().mockResolvedValue(undefined);
+    listPageTemplateSites
+      .mockReset()
+      .mockResolvedValue([
+        { id: "Demo", name: "Demo" },
+        { id: "Other", name: "Other" },
+      ]);
+    listPageTemplateSiteIds.mockReset().mockResolvedValue(["Demo"]);
+    assignPageTemplateToSites
+      .mockReset()
+      .mockResolvedValue([{ id: "src-1", name: "perc.base.Box" }]);
+    importPageTemplateXml.mockReset().mockResolvedValue("qa.imported");
+    loadPageTemplateHtmlMetadata.mockReset().mockResolvedValue({
+      id: "src-1",
+      additionalHeadContent: "",
+      afterBodyStartContent: "",
+      beforeBodyCloseContent: "",
+      protectedRegion: "",
+      protectedRegionText: "",
+      description: "",
+      docType: {
+        selected: "PERC_HTML5",
+        options: [
+          { option: "xhtml", value: "PERC_XHTML" },
+          { option: "html5", value: "PERC_HTML5" },
+          { option: "custom", value: "" },
+        ],
+      },
+    });
+    savePageTemplateHtmlMetadata.mockReset().mockResolvedValue(undefined);
+    loadPageTemplateLayout.mockReset().mockResolvedValue({
+      id: "src-1",
+      name: "perc.base.Box",
+      label: "Box",
+      description: "",
+      theme: "",
+      cssOverride: "",
+      cssRegion: "",
+      bodyMarkup: "",
+      htmlHeader: "",
+      readOnly: false,
+      rootRegion: {
+        kind: "region",
+        regionId: "root",
+        startTag: "",
+        endTag: "",
+        cssClass: "",
+        attributes: [],
+        children: [],
+      },
+      regionWidgets: [],
+      sourceXml: "",
+    });
+    listLayoutThemes.mockReset().mockResolvedValue([]);
+    listLayoutWidgets.mockReset().mockResolvedValue([]);
+  });
+
+  it("renders rows with create/import toolbar and lifecycle row actions", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-0").textContent).toBe(
+        "perc.base.Box",
+      );
+    });
+    expect(screen.getByTestId("design-layout-create")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-import")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-open-0")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-clone-0")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-sites-0")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-metadata-0")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-delete-0")).toBeTruthy();
+  });
+
+  it("creates a template from a source through the dialog and reloads", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-create")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-create"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-create-name")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-create-name"), {
+      target: { value: "qa.clone" },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-create-site") as HTMLSelectElement)
+          .options.length,
+      ).toBeGreaterThan(0);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-create-submit"));
+    await waitFor(() => {
+      expect(createPageTemplateFromSource).toHaveBeenCalledWith(
+        "qa.clone",
+        "src-1",
+      );
+    });
+    // Clone is filed under the chosen site so it appears in the list.
+    await waitFor(() => {
+      expect(assignPageTemplateToSites).toHaveBeenCalledWith(
+        "new-1",
+        "qa.clone",
+        ["Demo"],
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-create-dialog")).toBeNull();
+      // Initial load + reload after create.
+      expect(listPageTemplates).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("clone action prefills name and source in the create dialog", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-clone-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-clone-0"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-create-name") as HTMLInputElement)
+          .value,
+      ).toBe("perc.base.Box.copy");
+      expect(
+        (screen.getByTestId("design-layout-create-source") as HTMLSelectElement)
+          .value,
+      ).toBe("src-1");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-create-site") as HTMLSelectElement)
+          .options.length,
+      ).toBeGreaterThan(0);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-create-submit"));
+    await waitFor(() => {
+      expect(createPageTemplateFromSource).toHaveBeenCalledWith(
+        "perc.base.Box.copy",
+        "src-1",
+      );
+    });
+  });
+
+  it("shows a local error for a spaced create name and does not call the API", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-create")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-create"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-create-name")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-create-name"), {
+      target: { value: "bad name" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-create-submit"));
+    expect(screen.getByTestId("design-layout-create-error")).toBeTruthy();
+    expect(createPageTemplateFromSource).not.toHaveBeenCalled();
+  });
+
+  it("deletes only after confirmation, then reloads", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-delete-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-delete-0"));
+    expect(screen.getByTestId("design-layout-delete-dialog")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("design-layout-delete-cancel"));
+    expect(deletePageTemplate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("design-layout-delete-0"));
+    fireEvent.click(screen.getByTestId("design-layout-delete-submit"));
+    await waitFor(() => {
+      expect(deletePageTemplate).toHaveBeenCalledWith("src-1");
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-delete-dialog")).toBeNull();
+      expect(listPageTemplates).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("loads current site assignment, toggles, and saves the replacement set", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-sites-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-sites-0"));
+    await waitFor(() => {
+      expect(listPageTemplateSites).toHaveBeenCalled();
+      expect(listPageTemplateSiteIds).toHaveBeenCalledWith("src-1");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-site-0") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+      expect(
+        (screen.getByTestId("design-layout-site-1") as HTMLInputElement)
+          .checked,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-site-1"));
+    fireEvent.click(screen.getByTestId("design-layout-sites-save"));
+    await waitFor(() => {
+      expect(assignPageTemplateToSites).toHaveBeenCalledWith("src-1", "perc.base.Box", [
+        "Demo",
+        "Other",
+      ]);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toContain(
+        "Box",
+      );
+    });
+  });
+
+  it("edits and saves HTML metadata from the metadata panel", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-0"));
+    await waitFor(() => {
+      expect(loadPageTemplateHtmlMetadata).toHaveBeenCalledWith("src-1");
+      expect(
+        screen.getByTestId("design-layout-metadata-head"),
+      ).toBeTruthy();
+    });
+    const headMarker = "<meta name=\"qa-8540\">";
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: headMarker },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() => {
+      expect(savePageTemplateHtmlMetadata).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "src-1",
+          additionalHeadContent: headMarker,
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-metadata-notice"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-table")).toBeTruthy();
+    });
+  });
+
+  it("imports a template XML file for the chosen site and reloads", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-import")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-import"));
+    await waitFor(() => {
+      expect(listPageTemplateSites).toHaveBeenCalled();
+      expect(screen.getByTestId("design-layout-import-file")).toBeTruthy();
+    });
+    const file = new File([SAMPLE_TEMPLATE_XML], "qa-import.xml", {
+      type: "application/xml",
+    });
+    fireEvent.change(screen.getByTestId("design-layout-import-file"), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-import-submit"));
+    await waitFor(() => {
+      expect(importPageTemplateXml).toHaveBeenCalledWith("Demo", file);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toContain(
+        "qa.imported",
+      );
+    });
+  });
+
+  it("opens the layout editor for the focus template name (jump target)", async () => {
+    render(<PageTemplateLayoutPanel initialSelectedName="PERC.BASE.BOX" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    expect(loadPageTemplateLayout).toHaveBeenCalledWith("src-1");
+  });
+});
