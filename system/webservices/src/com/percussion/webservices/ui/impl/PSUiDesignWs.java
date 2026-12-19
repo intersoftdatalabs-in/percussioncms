@@ -4797,50 +4797,96 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    {
       if (conn == null)
          throw new IllegalArgumentException("connection is required");
+      DisplayFormatHeaderRow header = loadDisplayFormatHeaderRow(conn, displayId, internalName);
+      if (header == null)
+         return null;
+      PSDisplayFormat df = toDisplayFormat(header, internalName);
+      if (df == null)
+         return null;
+      df.setColumnList(loadDisplayFormatColumns(conn, header.id));
+      applyDisplayFormatPropertiesFromDb(conn, df, header.id);
+      return df;
+   }
+
+   /** Header columns of one {@code PSX_DISPLAYFORMATS} row (#8585 extraction). */
+   private static final class DisplayFormatHeaderRow
+   {
+      final int id;
+      final String internalName;
+      final String displayName;
+      final String description;
+
+      DisplayFormatHeaderRow(int id, String internalName, String displayName, String description)
+      {
+         this.id = id;
+         this.internalName = internalName;
+         this.displayName = displayName;
+         this.description = description;
+      }
+   }
+
+   private static DisplayFormatHeaderRow loadDisplayFormatHeaderRow(
+         Connection conn, int displayId, String internalName) throws SQLException
+   {
       String sql = displayId > 0
             ? "SELECT DISPLAYID, INTERNALNAME, DISPLAYNAME, DESCRIPTION, VERSION FROM PSX_DISPLAYFORMATS "
                   + "WHERE DISPLAYID = ? OR INTERNALNAME = ?"
             : "SELECT DISPLAYID, INTERNALNAME, DISPLAYNAME, DESCRIPTION, VERSION FROM PSX_DISPLAYFORMATS "
                   + "WHERE INTERNALNAME = ?";
-      int id = -1;
-      String internal = null;
-      String display = null;
-      String description = null;
       try (PreparedStatement ps = conn.prepareStatement(sql))
       {
-         if (displayId > 0)
-         {
-            ps.setInt(1, displayId);
-            ps.setString(2, StringUtils.defaultString(internalName));
-         }
-         else
-         {
-            if (StringUtils.isBlank(internalName))
-               return null;
-            ps.setString(1, internalName);
-         }
+         if (!bindDisplayFormatHeaderParams(ps, displayId, internalName))
+            return null;
          try (ResultSet rs = ps.executeQuery())
          {
             if (!rs.next())
                return null;
-            id = rs.getInt(1);
-            internal = rs.getString(2);
-            display = rs.getString(3);
-            description = rs.getString(4);
+            return new DisplayFormatHeaderRow(
+                  rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4));
          }
       }
-      if (id < 0 || StringUtils.isBlank(internal))
+   }
+
+   /**
+    * Bind the header query parameters. Returns {@code false} when there is
+    * nothing to look up (no positive id and a blank internal name).
+    */
+   private static boolean bindDisplayFormatHeaderParams(
+         PreparedStatement ps, int displayId, String internalName) throws SQLException
+   {
+      if (displayId > 0)
+      {
+         ps.setInt(1, displayId);
+         ps.setString(2, StringUtils.defaultString(internalName));
+         return true;
+      }
+      if (StringUtils.isBlank(internalName))
+         return false;
+      ps.setString(1, internalName);
+      return true;
+   }
+
+   private static PSDisplayFormat toDisplayFormat(DisplayFormatHeaderRow header, String internalName)
+         throws PSCmsException
+   {
+      if (header.id < 0 || StringUtils.isBlank(header.internalName))
          return null;
-      if (StringUtils.isNotBlank(internalName) && !internal.equalsIgnoreCase(internalName))
+      if (StringUtils.isNotBlank(internalName) && !header.internalName.equalsIgnoreCase(internalName))
          return null;
       PSDisplayFormat df = new PSDisplayFormat();
-      PSKey key = PSDisplayFormat.createKey(new String[] {String.valueOf(id)});
+      PSKey key = PSDisplayFormat.createKey(new String[] {String.valueOf(header.id)});
       df.setLocator(key);
-      df.setInternalName(internal);
-      if (StringUtils.isNotBlank(display))
-         df.setDisplayName(display);
-      if (description != null)
-         df.setDescription(description);
+      df.setInternalName(header.internalName);
+      if (StringUtils.isNotBlank(header.displayName))
+         df.setDisplayName(header.displayName);
+      if (header.description != null)
+         df.setDescription(header.description);
+      return df;
+   }
+
+   private static PSDFColumns loadDisplayFormatColumns(Connection conn, int displayId)
+         throws SQLException, PSCmsException
+   {
       PSDFColumns cols;
       try
       {
@@ -4854,34 +4900,46 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
             + "FROM PSX_DISPLAYFORMATCOLUMNS WHERE DISPLAYID = ? ORDER BY SEQUENCE";
       try (PreparedStatement ps = conn.prepareStatement(colSql))
       {
-         ps.setInt(1, id);
+         ps.setInt(1, displayId);
          try (ResultSet rs = ps.executeQuery())
          {
             while (rs.next())
             {
-               String source = rs.getString(1);
-               if (StringUtils.isBlank(source))
-                  continue;
-               String colLabel = StringUtils.defaultIfBlank(rs.getString(2), source);
-               int grouping = rs.getInt(3);
-               String render = StringUtils.defaultIfBlank(rs.getString(4), PSDisplayColumn.DATATYPE_TEXT);
-               String sort = rs.getString(5);
-               boolean asc = sort == null || sort.trim().isEmpty() || sort.trim().startsWith("A")
-                     || sort.trim().startsWith("a");
-               PSDisplayColumn col = new PSDisplayColumn(source, colLabel,
-                     grouping == 1 ? PSDisplayColumn.GROUPING_CATEGORY : PSDisplayColumn.GROUPING_FLAT, render,
-                     StringUtils.defaultString(rs.getString(7)), asc);
-               col.setPosition(rs.getInt(6));
-               int width = rs.getInt(8);
-               if (!rs.wasNull() && width > 0)
-                  col.setWidth(width);
-               cols.add(col);
+               PSDisplayColumn col = toDisplayColumn(rs);
+               if (col != null)
+                  cols.add(col);
             }
          }
       }
-      df.setColumnList(cols);
-      applyDisplayFormatPropertiesFromDb(conn, df, id);
-      return df;
+      return cols;
+   }
+
+   private static PSDisplayColumn toDisplayColumn(ResultSet rs) throws SQLException
+   {
+      String source = rs.getString(1);
+      if (StringUtils.isBlank(source))
+         return null;
+      String colLabel = StringUtils.defaultIfBlank(rs.getString(2), source);
+      int grouping = rs.getInt(3);
+      String render = StringUtils.defaultIfBlank(rs.getString(4), PSDisplayColumn.DATATYPE_TEXT);
+      String sort = rs.getString(5);
+      boolean asc = isAscendingSortOrder(sort);
+      PSDisplayColumn col = new PSDisplayColumn(source, colLabel,
+            grouping == 1 ? PSDisplayColumn.GROUPING_CATEGORY : PSDisplayColumn.GROUPING_FLAT, render,
+            StringUtils.defaultString(rs.getString(7)), asc);
+      col.setPosition(rs.getInt(6));
+      int width = rs.getInt(8);
+      if (!rs.wasNull() && width > 0)
+         col.setWidth(width);
+      return col;
+   }
+
+   private static boolean isAscendingSortOrder(String sort)
+   {
+      if (sort == null)
+         return true;
+      String trimmed = sort.trim();
+      return trimmed.isEmpty() || trimmed.startsWith("A") || trimmed.startsWith("a");
    }
 
    /**
