@@ -3213,6 +3213,76 @@ describe("PipelineDetailPanel", () => {
     expect((screen.getByTestId("developer-pipe-binary-path") as HTMLInputElement).value).toBe("");
   });
 
+  it("resets retrieved binary bytes and filename when switching resources (#8525)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        { name: "contenteditor", kind: "BINARY" },
+        { name: "other-resource", kind: "QUERY" },
+      ],
+    });
+    retrieveBinaryResource.mockResolvedValueOnce({
+      bytes: new TextEncoder().encode("PIPE-BIN-FIXTURE\n"),
+      contentType: "text/plain",
+      filename: "contenteditor-old.bin",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-binary")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-binary-retrieve"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-binary-preview").textContent).toMatch(
+        /PIPE-BIN-FIXTURE/,
+      );
+    });
+    expect(screen.getByTestId("developer-pipe-binary-download")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("developer-pipe-invoke-resource"), {
+      target: { value: "other-resource" },
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("developer-pipe-binary-download")).toBeNull();
+    });
+    expect(screen.queryByTestId("developer-pipe-binary-preview")).toBeNull();
+
+    retrieveBinaryResource.mockResolvedValueOnce({
+      bytes: new TextEncoder().encode("SECOND-RESOURCE\n"),
+      contentType: "text/plain",
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-binary-retrieve"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-binary-preview").textContent).toMatch(
+        /SECOND-RESOURCE/,
+      );
+    });
+    const createObjectURL = vi.fn(() => "blob:binary");
+    const revoke = vi.fn();
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revoke;
+    const clickedDownloads: string[] = [];
+    const realCreate = document.createElement.bind(document);
+    const createSpy = vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      const el = realCreate(tag);
+      if (tag === "a") {
+        el.click = vi.fn(() => {
+          clickedDownloads.push((el as HTMLAnchorElement).download);
+        });
+      }
+      return el;
+    });
+    try {
+      fireEvent.click(screen.getByTestId("developer-pipe-binary-download"));
+      expect(createObjectURL).toHaveBeenCalled();
+      expect(clickedDownloads).toEqual(["pipeline-binary-fixture.bin"]);
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
   it("binary save fail-closes on partial SQL binding (#8406)", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     renderDetail(true);

@@ -6437,6 +6437,131 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void importNativeIr_rollsBackShellWhenIrSaveThrowsIrException() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    List<String> apps = new ArrayList<>(List.of("existing_app"));
+    when(ir.fromJson(anyString())).thenAnswer(inv -> nativeIrImportDoc("native_app"));
+    when(ir.exists(anyString())).thenAnswer(inv -> apps.contains(inv.getArgument(0)));
+    PipelinesAdaptor adaptor = importNativeIrAdaptor(ir, apps);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      org.mockito.Mockito.doThrow(new PSPipelineIrException("save failed"))
+          .when(ir)
+          .save(any());
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.importNativeIr(
+                      URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}"));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertFalse(apps.contains("native_app"));
+
+      // The classic shell was rolled back, so a retry is not a spurious 409.
+      org.mockito.Mockito.doNothing().when(ir).save(any());
+      ApplicationDetail retried =
+          adaptor.importNativeIr(URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}");
+      assertEquals("native_app", retried.getName());
+      assertTrue(apps.contains("native_app"));
+    }
+  }
+
+  @Test
+  void importNativeIr_rollsBackShellWhenIrSaveThrowsRuntimeException() throws Exception {
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    List<String> apps = new ArrayList<>(List.of("existing_app"));
+    when(ir.fromJson(anyString())).thenAnswer(inv -> nativeIrImportDoc("native_app"));
+    when(ir.exists(anyString())).thenAnswer(inv -> apps.contains(inv.getArgument(0)));
+    PipelinesAdaptor adaptor = importNativeIrAdaptor(ir, apps);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      org.mockito.Mockito.doThrow(new IllegalStateException("save boom"))
+          .when(ir)
+          .save(any());
+      IllegalStateException ex =
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  adaptor.importNativeIr(
+                      URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}"));
+      assertEquals("save boom", ex.getMessage());
+      assertFalse(apps.contains("native_app"));
+
+      // The classic shell was rolled back, so a retry is not a spurious 409.
+      org.mockito.Mockito.doNothing().when(ir).save(any());
+      ApplicationDetail retried =
+          adaptor.importNativeIr(URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}");
+      assertEquals("native_app", retried.getName());
+      assertTrue(apps.contains("native_app"));
+    }
+  }
+
+  private static PipelinesAdaptor importNativeIrAdaptor(
+      IPSPipelineIrService ir, List<String> apps) {
+    return new PipelinesAdaptor(
+        tok ->
+            apps.stream()
+                .map(
+                    appName ->
+                        summary(
+                            7 + apps.indexOf(appName),
+                            appName,
+                            "desc",
+                            true,
+                            "r",
+                            false,
+                            false))
+                .toArray(PSApplicationSummary[]::new),
+        () -> mock(IPSPipelineRuntimeService.class),
+        () -> ir,
+        (name, tok) -> null,
+        () -> true,
+        noopLifecycle(),
+        (name, tok) -> detailNamed(name, false),
+        null,
+        recordingPersistOps(apps));
+  }
+
+  private static PipelineIrDocument nativeIrImportDoc(String name) {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName(name);
+    doc.getApp().setDescription("Native desc");
+    doc.getApp().setRequestRoot(name + "Root");
+    doc.getApp().setEnabled(true);
+    return doc;
+  }
+
+  private static PipelinesAdaptor.ApplicationPersistOps recordingPersistOps(List<String> apps) {
+    PSApplication holder = mock(PSApplication.class);
+    java.util.concurrent.atomic.AtomicReference<String> assignedName =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              assignedName.set(inv.getArgument(0));
+              return null;
+            })
+        .when(holder)
+        .setName(anyString());
+    when(holder.getName()).thenAnswer(inv -> assignedName.get());
+    return new PipelinesAdaptor.ApplicationPersistOps() {
+      @Override
+      public PSApplication createEmptyApplication() {
+        return holder;
+      }
+
+      @Override
+      public void saveNewApplication(PSApplication app, PSSecurityToken token) {
+        apps.add(app.getName());
+      }
+
+      @Override
+      public void deleteApplication(String name, PSSecurityToken token) {
+        apps.removeIf(app -> app.equalsIgnoreCase(name));
+      }
+    };
+  }
+
+  @Test
   void putResultPage_requiresAdmin() {
     PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
     PipelinesAdaptor adaptor =

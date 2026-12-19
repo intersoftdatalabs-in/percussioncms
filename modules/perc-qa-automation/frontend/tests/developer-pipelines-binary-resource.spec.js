@@ -215,6 +215,21 @@ test.describe("Developer Pipelines binary resource (#4395 / Slice D)", () => {
       expect(text).toMatch(/PIPE-BIN-FIXTURE/);
       expect(text).not.toMatch(/invented/i);
 
+      // Switching resources clears the retrieved payload/filename (#8525): the
+      // download control must not linger for the previously selected resource.
+      await expect(page.locator('[data-testid="developer-pipe-binary-download"]')).toBeVisible({
+        timeout: 15_000,
+      });
+      await page.locator('[data-testid="developer-pipe-tab-runtime"]').click();
+      await resourceInput.fill("otherBinaryResource");
+      await page.locator('[data-testid="developer-pipe-tab-io"]').click();
+      await expect(page.locator('[data-testid="developer-pipe-binary-download"]')).toHaveCount(0, {
+        timeout: 15_000,
+      });
+      await expect(page.locator('[data-testid="developer-pipe-binary-preview"]')).toHaveCount(0, {
+        timeout: 15_000,
+      });
+
       assertConsoleClean(pageErrors, consoleErrors);
     },
   );
