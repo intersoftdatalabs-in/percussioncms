@@ -75,4 +75,67 @@ class PSPipelineSmtpMailSenderTest {
         new PSPipelineSmtpMailSender.HostPort("smtp.example.test:70000", 25),
         PSPipelineSmtpMailSender.parseHostPort("smtp.example.test:70000"));
   }
+
+  @Test
+  @DisplayName("null, blank, and padded server values default to port 25")
+  void parse_nullBlankAndTrimmed() {
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("", 25),
+        PSPipelineSmtpMailSender.parseHostPort(null));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("", 25),
+        PSPipelineSmtpMailSender.parseHostPort("    "));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("smtp.example.test", 587),
+        PSPipelineSmtpMailSender.parseHostPort("  smtp.example.test:587  "));
+  }
+
+  @Test
+  @DisplayName("single-colon port range boundaries and blank-port forms")
+  void parse_singleColonBoundaries() {
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("smtp.example.test", 1),
+        PSPipelineSmtpMailSender.parseHostPort("smtp.example.test:1"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("smtp.example.test", 65535),
+        PSPipelineSmtpMailSender.parseHostPort("smtp.example.test:65535"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("smtp.example.test:0", 25),
+        PSPipelineSmtpMailSender.parseHostPort("smtp.example.test:0"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("smtp.example.test:65536", 25),
+        PSPipelineSmtpMailSender.parseHostPort("smtp.example.test:65536"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort(":2525", 25),
+        PSPipelineSmtpMailSender.parseHostPort(":2525"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("smtp.example.test:", 25),
+        PSPipelineSmtpMailSender.parseHostPort("smtp.example.test:"));
+  }
+
+  @Test
+  @DisplayName("bracketed IPv6 literal without valid port keeps the default port")
+  void parse_bracketedIpv6InvalidPortForms() {
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("::1", 25),
+        PSPipelineSmtpMailSender.parseHostPort("[::1]:"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("::1", 25),
+        PSPipelineSmtpMailSender.parseHostPort("[::1]:notaport"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("::1", 25),
+        PSPipelineSmtpMailSender.parseHostPort("[::1]:0"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("::1", 25),
+        PSPipelineSmtpMailSender.parseHostPort("[::1]:65536"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("::1", 1),
+        PSPipelineSmtpMailSender.parseHostPort("[::1]:1"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("::1", 65535),
+        PSPipelineSmtpMailSender.parseHostPort("[::1]:65535"));
+    assertEquals(
+        new PSPipelineSmtpMailSender.HostPort("::1", 25),
+        PSPipelineSmtpMailSender.parseHostPort("[::1]trailing"));
+  }
 }

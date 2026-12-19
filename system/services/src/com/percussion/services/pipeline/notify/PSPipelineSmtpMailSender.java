@@ -71,37 +71,50 @@ public class PSPipelineSmtpMailSender implements IPSPipelineMailSender {
    */
   static HostPort parseHostPort(String server) {
     String value = server != null ? server.trim() : "";
-    if (value.startsWith("[") && value.contains("]")) {
-      int close = value.indexOf(']');
-      String host = value.substring(1, close);
-      String rest = value.substring(close + 1);
-      if (rest.startsWith(":") && rest.length() > 1) {
-        try {
-          int port = Integer.parseInt(rest.substring(1));
-          if (port >= 1 && port <= 65535) {
-            return new HostPort(host, port);
-          }
-        } catch (NumberFormatException ignored) {
-          // fall through: default port with the unwrapped literal
-        }
-      }
-      return new HostPort(host, DEFAULT_SMTP_PORT);
+    if (isBracketedHost(value)) {
+      return parseBracketedHostPort(value);
     }
     if (value.chars().filter(c -> c == ':').count() != 1) {
       return new HostPort(value, DEFAULT_SMTP_PORT);
     }
+    return parseSingleColonHostPort(value);
+  }
+
+  private static boolean isBracketedHost(String value) {
+    return value.startsWith("[") && value.contains("]");
+  }
+
+  private static HostPort parseBracketedHostPort(String value) {
+    int close = value.indexOf(']');
+    String host = value.substring(1, close);
+    String rest = value.substring(close + 1);
+    Integer port =
+        rest.startsWith(":") && rest.length() > 1
+            ? parseValidPort(rest.substring(1))
+            : null;
+    return new HostPort(host, port != null ? port : DEFAULT_SMTP_PORT);
+  }
+
+  private static HostPort parseSingleColonHostPort(String value) {
     int colon = value.lastIndexOf(':');
     if (colon > 0 && colon < value.length() - 1) {
-      String portText = value.substring(colon + 1);
-      try {
-        int port = Integer.parseInt(portText);
-        if (port >= 1 && port <= 65535) {
-          return new HostPort(value.substring(0, colon), port);
-        }
-      } catch (NumberFormatException ignored) {
-        // fall through: treat the whole value as the host name
+      Integer port = parseValidPort(value.substring(colon + 1));
+      if (port != null) {
+        return new HostPort(value.substring(0, colon), port);
       }
     }
     return new HostPort(value, DEFAULT_SMTP_PORT);
+  }
+
+  private static Integer parseValidPort(String portText) {
+    try {
+      int port = Integer.parseInt(portText);
+      if (port >= 1 && port <= 65535) {
+        return port;
+      }
+    } catch (NumberFormatException ignored) {
+      // fall through: non-numeric port suffix is not an explicit port
+    }
+    return null;
   }
 }

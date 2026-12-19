@@ -77,6 +77,17 @@ public final class PSPipelineHttpUrl {
    */
   public static URL requireSafe(String urlString, String label) throws PSPipelineIrException {
     String noun = StringUtils.isBlank(label) ? "HTTP URL" : label.trim();
+    String raw = requireRawUrl(urlString, noun);
+    URI parsed = parseUri(raw, noun);
+    requireHttpScheme(parsed, noun);
+    requireNoUserInfo(parsed, noun);
+    URL validated = toUrl(raw, noun);
+    PSPipelineHttpHostAllowList.Evaluation evaluation = requireAllowedHost(validated, noun);
+    validateWithGlobalUrlGuard(validated, evaluation, noun);
+    return validated;
+  }
+
+  private static String requireRawUrl(String urlString, String noun) throws PSPipelineIrException {
     if (StringUtils.isBlank(urlString)) {
       throw new PSPipelineIrException(noun + " is required");
     }
@@ -84,32 +95,49 @@ public final class PSPipelineHttpUrl {
     if (raw.indexOf('\0') >= 0) {
       throw new PSPipelineIrException(noun + " must not contain NUL");
     }
-    URI parsed;
+    return raw;
+  }
+
+  private static URI parseUri(String raw, String noun) throws PSPipelineIrException {
     try {
-      parsed = new URI(raw);
+      return new URI(raw);
     } catch (URISyntaxException e) {
       throw new PSPipelineIrException(noun + " is not a valid URL", e);
     }
+  }
+
+  private static void requireHttpScheme(URI parsed, String noun) throws PSPipelineIrException {
     String protocol = parsed.getScheme();
     if (protocol == null
         || (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol))) {
       throw new PSPipelineIrException(
           noun + " must be http or https (loopback or allow-listed host only)");
     }
+  }
+
+  private static void requireNoUserInfo(URI parsed, String noun) throws PSPipelineIrException {
     if (parsed.getUserInfo() != null && !parsed.getUserInfo().isBlank()) {
       throw new PSPipelineIrException(
           noun + " must not contain userinfo (no credentials in the URL)");
     }
-    URL validated;
+  }
+
+  private static URL toUrl(String raw, String noun) throws PSPipelineIrException {
     try {
-      validated = new URL(raw);
+      return new URL(raw);
     } catch (MalformedURLException e) {
       throw new PSPipelineIrException(noun + " is not a valid URL", e);
     }
-    // Host gate (parent #1690 §5.2): loopback always; otherwise the operator allow-list in
-    // server.properties (pipeline.http.allowedHosts) must match host + scheme. Unconfigured
-    // fails closed to loopback. URLValidation below still hard-blocks metadata hosts and the
-    // blockedUrls.properties block-list.
+  }
+
+  /**
+   * Host gate (parent #1690 §5.2): loopback always; otherwise the operator allow-list in
+   * server.properties (pipeline.http.allowedHosts) must match host + scheme. Unconfigured fails
+   * closed to loopback. URLValidation later still hard-blocks metadata hosts and the
+   * blockedUrls.properties block-list.
+   */
+  private static PSPipelineHttpHostAllowList.Evaluation requireAllowedHost(
+      URL validated, String noun) throws PSPipelineIrException {
     PSPipelineHttpHostAllowList allowList = PSPipelineHttpHostAllowList.resolve();
     PSPipelineHttpHostAllowList.Evaluation evaluation =
         allowList.evaluate(validated.getProtocol(), validated.getHost());
@@ -124,6 +152,12 @@ public final class PSPipelineHttpUrl {
               + evaluation.reason()
               + ")");
     }
+    return evaluation;
+  }
+
+  private static void validateWithGlobalUrlGuard(
+      URL validated, PSPipelineHttpHostAllowList.Evaluation evaluation, String noun)
+      throws PSPipelineIrException {
     try {
       URLValidation.validateURL(validated);
     } catch (SecurityException e) {
@@ -146,7 +180,6 @@ public final class PSPipelineHttpUrl {
       throw new PSPipelineIrException(
           noun + " rejected (SSRF fail-closed): " + e.getMessage(), e);
     }
-    return validated;
   }
 
   /** True when the URL is the bundled classpath fixture (any loopback host, no port required). */
