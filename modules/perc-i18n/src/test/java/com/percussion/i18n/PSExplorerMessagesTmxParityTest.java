@@ -216,12 +216,15 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
-   * Batch-A slice for issue #8486: the first 60 {@code perc.ui.explorer@} keys in {@code
+   * Batch-A slices for issue #8486: the first 120 {@code perc.ui.explorer@} keys in {@code
    * CmsUi.tmx} document order that were still missing {@code de} after the #8079 de-120 slice
    * (PR #8089), back-filled in {@code de} plus the other nine batch-A locales ({@code es}, {@code
    * fr}, {@code it}, {@code nl}, {@code pt}, {@code sv}, {@code nb}, {@code pl}, {@code tr}) via
-   * {@code i18n_translate_direct.py}. Later #8486 slices continue in document order after {@code
-   * No pages or assets were moved} and extend this list.
+   * {@code i18n_translate_direct.py}. Slice 1 covers the first 60 keys through {@code No pages or
+   * assets were moved} (PR #8502); slice 2 continues in document order with the next 60 keys
+   * through {@code That site name is not valid. Use letters, digits, spaces, hyphens, or
+   * underscores.}. Later #8486 slices continue in document order after that key and extend this
+   * list.
    */
   private static final List<String> BATCH_A_8486_ENGLISH =
       List.of(
@@ -285,7 +288,68 @@ public class PSExplorerMessagesTmxParityTest {
           "Move selected to folder",
           "Moved {count} item(s) to {path}",
           "Moved {count} item(s) to {path}; some moves failed and were not rolled back",
-          "No pages or assets were moved");
+          "No pages or assets were moved",
+          "Move failed for: {details}",
+          "Could not delete the item (in use, locked, or not a recyclable item)",
+          "Could not restore the item (destination already has that name)",
+          "Empty recycle bin",
+          "The recycle bin was not found",
+          "Could not empty the recycle bin (one or more items could not be purged)",
+          "Permanently empty the recycle bin? This cannot be undone.",
+          "Permanently delete {count} item(s) from the recycle bin? This cannot be undone.",
+          "Loading the recycle bin contents…",
+          "The recycle bin is already empty — there is nothing to delete.",
+          "Could not load the recycle bin contents.",
+          "Loading actions…",
+          "Could not load the available actions.",
+          "Removed {count} item(s) from the recycle bin: {names}",
+          "…and {count} more",
+          "Could not purge the item (in use or locked)",
+          "Permanently purge this recycled item? This cannot be undone.",
+          "Are you sure you want to delete this item?",
+          "You do not have permission to perform this action",
+          "Your session has expired. Please log in again.",
+          "Enter new name",
+          "Something went wrong",
+          "Content Explorer could not start because the application session is not"
+              + " available. Reload the page or sign in again.",
+          "Clipboard",
+          "Clipboard mode",
+          "Cut",
+          "Add to clipboard",
+          "Clear clipboard",
+          "Paste",
+          "Clipboard is empty",
+          "Select a destination folder before pasting",
+          "Paste as Link",
+          "Link",
+          "The selected item or folder was not found",
+          "Share the clipboard items into this folder without copying them",
+          "Unlink from Folder",
+          "Remove this item from the current folder? The item itself is kept.",
+          "Item removed from the folder.",
+          "Cannot remove the item from its last folder.",
+          "The item could not be removed from the folder.",
+          "That item is already linked in the destination folder",
+          "You do not have permission to link that item",
+          "The item cannot be removed from its last folder",
+          "You do not have permission to remove that item from the folder",
+          "Item",
+          "Run",
+          "of",
+          "The wizard could not be completed",
+          "Source site",
+          "Target site",
+          "Options",
+          "Site copy panel",
+          "Show or hide site copy wizard",
+          "Open a site under Sites to copy it.",
+          "Rename Site",
+          "Show or hide rename site",
+          "Rename site panel",
+          "Open a site under Sites to rename it.",
+          "New site name",
+          "That site name is not valid. Use letters, digits, spaces, hyphens, or underscores.");
 
   /** Batch-A locales back-filled for issue #8486 (base tags; regionals inherit via lookup chain). */
   private static final List<String> BATCH_A_8486_LOCALES =
