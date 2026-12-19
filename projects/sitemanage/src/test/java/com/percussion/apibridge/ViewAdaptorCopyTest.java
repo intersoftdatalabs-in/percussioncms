@@ -99,6 +99,10 @@ class ViewAdaptorCopyTest {
     when(source.getLabel()).thenReturn("My View Label");
     when(source.getDescription()).thenReturn("view desc");
     when(source.getDisplayFormatId()).thenReturn("3");
+    when(source.isCaseSensitive()).thenReturn(true);
+    when(source.getMaximumResultSize()).thenReturn(77);
+    when(source.getParentCategory()).thenReturn(4);
+    when(source.isUserCustomizable()).thenReturn(true);
     when(source.getProperty(PSSearch.PROP_SEARCH_MODE)).thenReturn("advanced");
     when(source.getProperty(PSSearch.PROP_FOLDER_PATH)).thenReturn("//Sites/Default");
     PSSearchField field = new PSSearchField("sys_title", "Title", null, PSSearchField.TYPE_TEXT, null);
@@ -124,6 +128,10 @@ class ViewAdaptorCopyTest {
     assertEquals("3", out.getDisplayFormatId());
     assertEquals("advanced", out.getSearchMode());
     assertEquals("//Sites/Default", out.getFolderPath());
+    assertTrue(out.isCaseSensitive());
+    assertEquals(77, out.getMaximumResultSize());
+    assertEquals(4, out.getParentCategory());
+    assertTrue(out.isUserCustomizable());
     assertEquals(1, out.getFields().size());
     assertEquals("sys_title", out.getFields().get(0).getFieldName());
     assertEquals("hello", out.getFields().get(0).getFieldValue());

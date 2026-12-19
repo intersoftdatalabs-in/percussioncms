@@ -98,7 +98,7 @@ value. The REST payload carries the same names (`searchEngineType`,
    Delete of a missing search is **404**. A search still used as a dependent,
    or locked by another user, is **409**.
 
-Copy a search (including packaged/system searches such as `Default_Search` and `RC_Search`) from the detail toolbar with **Copy search** (`POST /services/searches/{idOrName}/copy`, Jackson root `SearchCopy`). Enter a unique new name with no spaces, wildcards, or path characters and confirm. The copy opens immediately and carries type, label, description, display format, custom URL, FTS/folder-scope options, and field criteria. The source is neither locked nor modified. Duplicate name is **409**, invalid name is **400**, missing source is **404**, a view source is **400**, and a non-Admin session is **403**. **Cancel** (or **Escape**) posts nothing.
+Copy a search (including packaged/system searches such as `Default_Search` and `RC_Search`) from the detail toolbar with **Copy search** (`POST /services/searches/{idOrName}/copy`, Jackson root `SearchCopy`). Enter a unique new name with no spaces, wildcards, or path characters and confirm. The copy opens immediately and carries type, label, description, display format, custom URL, FTS/folder-scope options, field criteria, case sensitivity, maximum result size, parent category, and the user-customizable flag. The source is neither locked nor modified. Duplicate name is **409**, invalid name is **400**, missing source is **404**, a view source is **400**, and a non-Admin session is **403**. **Cancel** (or **Escape**) posts nothing.
 
 Rename a custom search from the **General** tab **Rename search** section:
 enter the new name and **Rename**. The catalog and the detail title show the

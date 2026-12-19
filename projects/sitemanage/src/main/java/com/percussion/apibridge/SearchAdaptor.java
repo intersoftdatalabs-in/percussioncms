@@ -342,6 +342,7 @@ public class SearchAdaptor implements ISearchAdaptor {
       }
       PSSearch domain = created.get(0);
       applyWritableFields(domain, sourceDto);
+      applyCopiedSearchSettings(existing, domain);
       designWs.saveSearches(List.of(domain), true, session, user);
       return toDef(reloadAfterWrite(domain, name, session, user), true);
     } catch (WebApplicationException | IllegalStateException e) {
@@ -360,6 +361,20 @@ public class SearchAdaptor implements ISearchAdaptor {
       log.error("Failed to copy search {} to {}", existing.getName(), name, e);
       throw new IllegalStateException("Failed to copy search", e);
     }
+  }
+
+  /**
+   * Copy execution/listing settings that {@link #applyWritableFields} does not mutate:
+   * case-sensitive matching, maximum result size, parent category, and user-customizable flag.
+   */
+  static void applyCopiedSearchSettings(PSSearch source, PSSearch target) {
+    if (source == null || target == null) {
+      return;
+    }
+    target.setCaseSensitive(source.isCaseSensitive());
+    target.setMaximumNumber(source.getMaximumResultSize());
+    target.setParentCategory(source.getParentCategory());
+    target.setUserCustomizable(source.isUserCustomizable());
   }
 
   @Override
