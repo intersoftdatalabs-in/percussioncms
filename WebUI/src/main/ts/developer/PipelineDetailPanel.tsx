@@ -793,6 +793,37 @@ export function savedMapperRows(saved: PipelineMapper | null | undefined): Pipel
   return rows.length > 0 ? rows : [emptyMapperRow()];
 }
 
+/**
+ * Shape one editor mapper row for the PUT body (#8459 extraction from
+ * `onSaveMapper`): fields trimmed, blank kind defaults to OTHER, and the
+ * optional condition/transform/args are carried only when non-blank so
+ * lean rows keep their lean wire shape.
+ */
+export function mapperRowToWire(r: PipelineMapperEntry): PipelineMapperEntry {
+  const condition = (r.condition || "").trim();
+  const transform = (r.transform || "").trim();
+  const args = (r.transformArgs || []).map((a) => String(a).trim());
+  return {
+    documentField: (r.documentField || "").trim(),
+    backend: (r.backend || "").trim(),
+    backendKind: (r.backendKind || "OTHER").trim() || "OTHER",
+    ...(condition ? { condition } : {}),
+    ...(transform ? { transform } : {}),
+    ...(args.length > 0 ? { transformArgs: args } : {}),
+  };
+}
+
+/** PUT mapper body from editor rows (empty rows = explicit stage clear). */
+export function buildMapperSaveBody(
+  rows: PipelineMapperEntry[],
+  allowEmptyDocReturn: boolean,
+): PipelineMapper {
+  return {
+    mappings: rows.map((r) => mapperRowToWire(r)),
+    allowEmptyDocReturn,
+  };
+}
+
 /** Blank SQL backend table editor row. */
 export function emptySqlTableRow(): PipelineSqlBackendTable {
   return { alias: "", table: "", datasource: "" };
@@ -3779,30 +3810,20 @@ export function PipelineDetailPanel({
     setMapperNotice(null);
     let savedOk = false;
     try {
-      const saved = await putMapper(idOrName, resource, {
-        mappings: mapperRows.map((r) => {
-          const condition = (r.condition || "").trim();
-          const transform = (r.transform || "").trim();
-          const args = (r.transformArgs || []).map((a) => String(a).trim());
-          return {
-            documentField: (r.documentField || "").trim(),
-            backend: (r.backend || "").trim(),
-            backendKind: (r.backendKind || "OTHER").trim() || "OTHER",
-            ...(condition ? { condition } : {}),
-            ...(transform ? { transform } : {}),
-            ...(args.length > 0 ? { transformArgs: args } : {}),
-          };
-        }),
-        allowEmptyDocReturn: mapperAllowEmpty,
-      });
+      const saved = await putMapper(
+        idOrName,
+        resource,
+        buildMapperSaveBody(mapperRows, mapperAllowEmpty),
+      );
       if (!mountedRef.current) return false;
-      setMapperRows(savedMapperRows(saved));
+      const savedRows = savedMapperRows(saved);
+      setMapperRows(savedRows);
       setMapperAllowEmpty(saved.allowEmptyDocReturn === true);
       setMapperNotice(DEV_MSG.PIPE_MAPPER_SAVED);
       if (draftSnapshotRef.current) {
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
-          mapperRows: savedMapperRows(saved).map((r) => ({ ...r })),
+          mapperRows: savedRows.map((r) => ({ ...r })),
           mapperAllowEmpty: saved.allowEmptyDocReturn === true,
         };
       }
