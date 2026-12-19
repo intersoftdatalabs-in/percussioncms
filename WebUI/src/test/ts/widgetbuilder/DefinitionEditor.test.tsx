@@ -98,7 +98,7 @@ describe("DefinitionEditor", () => {
       />,
     );
     fireEvent.change(screen.getByTestId("wb-add-field-name"), {
-      target: { value: "hero_title" },
+      target: { value: "herotitle" },
     });
     fireEvent.change(screen.getByTestId("wb-add-field-label"), {
       target: { value: "Hero Title" },
@@ -107,7 +107,7 @@ describe("DefinitionEditor", () => {
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
         fieldsList: {
-          fields: [{ name: "hero_title", label: "Hero Title", type: "TEXT" }],
+          fields: [{ name: "herotitle", label: "Hero Title", type: "TEXT" }],
         },
       }),
     );

@@ -138,10 +138,13 @@ test.describe("Widget Builder field & metadata editing (#8542)", () => {
     await expect(page.getByRole("cell", { name: label, exact: true })).toBeVisible({
       timeout: 15_000,
     });
-    const badges = page.locator(
-      '[data-testid="wb-deployed-badge"], [data-testid="wb-not-deployed-badge"], [data-testid="wb-deployed-unknown"]',
-    );
-    await expect(badges.first()).toBeVisible({ timeout: 15_000 });
+    // Badge scoped to the new row with exact status text (backend
+    // /deployed stub answers true, so the bare word "Deployed" — not the
+    // post-deploy banner sentence from modern@Deployed).
+    const row = page.getByRole("row", { name: new RegExp(label) });
+    await expect(row.getByTestId("wb-deployed-badge")).toHaveText("Deployed", {
+      timeout: 15_000,
+    });
 
     expect(consoleErrors, `JS console errors: ${consoleErrors.join(" | ")}`).toEqual([]);
 
@@ -149,7 +152,6 @@ test.describe("Widget Builder field & metadata editing (#8542)", () => {
     // accumulate QaWb* definitions. Failure here must not mask the asserts.
     try {
       page.once("dialog", (dialog) => dialog.accept());
-      const row = page.getByRole("row", { name: new RegExp(label) });
       await row.getByRole("button", { name: "Delete" }).click({ timeout: 5_000 });
       await expect(page.getByRole("cell", { name: label, exact: true })).toHaveCount(0, {
         timeout: 10_000,

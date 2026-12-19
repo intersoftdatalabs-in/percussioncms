@@ -30,7 +30,9 @@ const K = {
   VERSION: "perc.ui.widgetbuilder.modern@Version",
   ACTIONS: "perc.ui.widgetbuilder.modern@Actions",
   DEPLOYED_STATUS: "perc.ui.widgetbuilder.modern@Deployed Status",
-  DEPLOYED: "perc.ui.widgetbuilder.modern@Deployed",
+  // Distinct from modern@Deployed (the post-deploy banner sentence in
+  // WidgetBuilderApp): the badge needs the bare status word.
+  DEPLOYED: "perc.ui.widgetbuilder.status@Deployed",
   NOT_DEPLOYED: "perc.ui.widgetbuilder.modern@Not deployed",
   UNKNOWN: "perc.ui.widgetbuilder.modern@Unknown",
 };

@@ -25534,6 +25534,9 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.widgetbuilder.modern@Field type">
       <tuv xml:lang="en-us"><seg>Field type</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.widgetbuilder.status@Deployed">
+      <tuv xml:lang="en-us"><seg>Deployed</seg></tuv>
+    </tu>
     <tu tuid="perc.ui.widgetbuilder.modern@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
       <tuv xml:lang="ar"><seg>يلغي</seg></tuv>

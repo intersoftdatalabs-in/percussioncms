@@ -71,7 +71,11 @@ public class PSWidgetBuilderFieldMetadataKeysTmxTest {
           "perc.ui.widgetbuilder.modern@Deployed Status",
           "perc.ui.widgetbuilder.modern@Not deployed",
           "perc.ui.widgetbuilder.modern@Unknown",
-          "perc.ui.widgetbuilder.modern@Field type");
+          "perc.ui.widgetbuilder.modern@Field type",
+          // Bare status word for the list badge; modern@Deployed is the
+          // post-deploy banner sentence ("Widget package deploy requested
+          // successfully.") and must not be reused for the badge.
+          "perc.ui.widgetbuilder.status@Deployed");
 
   @Test
   public void widgetBuilderFieldMetadataKeys_areRegisteredWithEnglish() throws Exception {
@@ -98,7 +102,8 @@ public class PSWidgetBuilderFieldMetadataKeysTmxTest {
     for (int i = 0; i < tus.getLength(); i++) {
       Element tu = (Element) tus.item(i);
       String tuid = tu.getAttribute("tuid");
-      if (!tuid.startsWith("perc.ui.widgetbuilder.modern@")) {
+      if (!tuid.startsWith("perc.ui.widgetbuilder.modern@")
+          && !tuid.startsWith("perc.ui.widgetbuilder.status@")) {
         continue;
       }
       NodeList tuvs = tu.getElementsByTagName("tuv");
