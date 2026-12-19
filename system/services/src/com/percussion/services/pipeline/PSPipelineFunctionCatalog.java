@@ -378,7 +378,7 @@ public final class PSPipelineFunctionCatalog {
     return switch (call.function().name()) {
       case "LOWER" -> value == null ? null : String.valueOf(value).toLowerCase(Locale.ROOT);
       case "UPPER" -> value == null ? null : String.valueOf(value).toUpperCase(Locale.ROOT);
-      case "TRIM" -> value == null ? null : String.valueOf(value).trim();
+      case "TRIM" -> value == null ? null : trimSpaces(String.valueOf(value));
       case "ABS" -> value == null ? null : toDecimal(value, "ABS").abs();
       case "ROUND" -> round(call, value);
       case "COALESCE" -> coalesce(call, value);
@@ -386,6 +386,19 @@ public final class PSPipelineFunctionCatalog {
           throw new IllegalArgumentException(
               "Unsupported SQL function '" + call.function().name() + "'");
     };
+  }
+
+  /** SQL TRIM removes U+0020 spaces only — not tabs/newlines like Java's String.trim(). */
+  private static String trimSpaces(String text) {
+    int from = 0;
+    int to = text.length();
+    while (from < to && text.charAt(from) == ' ') {
+      from++;
+    }
+    while (to > from && text.charAt(to - 1) == ' ') {
+      to--;
+    }
+    return text.substring(from, to);
   }
 
   private static Object round(SqlFunctionCall call, Object value) {

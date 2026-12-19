@@ -158,6 +158,8 @@ class PSPipelineFunctionCatalogTest {
     assertEquals("loopback widget", eval("LOWER(name)", "Loopback Widget"));
     assertEquals("LOOPBACK", eval("UPPER(name)", "loopback"));
     assertEquals("padded", eval("TRIM(name)", "  padded  "));
+    // SQL TRIM strips spaces only; tabs/newlines stay (HTTP/SQL parity).
+    assertEquals("\tAlice\t", eval("TRIM(name)", "\tAlice\t"));
     assertEquals("fallback", eval("COALESCE(nickname, 'fallback')", null));
     assertEquals("real", eval("COALESCE(nickname, 'fallback')", "real"));
     assertEquals(0, new BigDecimal("5").compareTo((BigDecimal) eval("ABS(amount)", -5)));
