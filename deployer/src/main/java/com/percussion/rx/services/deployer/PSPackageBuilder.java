@@ -34,6 +34,7 @@ import com.percussion.services.guidmgr.data.PSGuid;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -861,7 +862,7 @@ public class PSPackageBuilder {
    */
   private static final class PreviewCollector {
     private final List<PSPackageBuilderDependency> results = new ArrayList<>();
-    private final Set<String> displayedKeys = new HashSet<>();
+    private final Map<String, PSPackageBuilderDependency> rowsByKey = new HashMap<>();
     private final Set<String> ancestors = new HashSet<>();
     private final List<String> warnings;
     private int visits;
@@ -885,15 +886,21 @@ public class PSPackageBuilder {
         return;
       }
       String key = dep.getObjectType() + "\u0000" + dep.getDependencyId();
-      if (displayedKeys.add(key)) {
-        results.add(
+      PSPackageBuilderDependency row = rowsByKey.get(key);
+      if (row == null) {
+        row =
             new PSPackageBuilderDependency(
                 dep.getObjectType(),
                 dep.getObjectTypeName(),
                 dep.getDependencyId(),
                 dep.getDisplayName(),
                 dep.getDependencyTypeName(),
-                dep.isIncluded()));
+                dep.isIncluded());
+        rowsByKey.put(key, row);
+        results.add(row);
+      } else if (dep.isIncluded() && !row.isIncluded()) {
+        // A later included occurrence (for example an explicitly selected root) wins.
+        row.setIncluded(true);
       }
       if (depth >= MAX_PREVIEW_DEPTH) {
         addWarning(warnings, "Dependency preview truncated at depth " + MAX_PREVIEW_DEPTH + ".");

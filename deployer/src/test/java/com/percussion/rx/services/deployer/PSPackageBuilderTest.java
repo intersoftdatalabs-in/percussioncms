@@ -177,6 +177,11 @@ class PSPackageBuilderTest {
         preview.getResolved().stream()
             .anyMatch(d -> d.getObjectType().equals("RoleDef") && d.getDependencyId().equals("role-extra")),
         "subtree under the duplicate occurrence is still traversed");
+    assertTrue(
+        preview.getResolved().stream()
+            .filter(d -> d.getObjectType().equals("Workflow") && d.getDependencyId().equals("2"))
+            .allMatch(PSPackageBuilderDependency::isIncluded),
+        "selected root inclusion wins over an earlier excluded dependency occurrence");
   }
 
   @Test
