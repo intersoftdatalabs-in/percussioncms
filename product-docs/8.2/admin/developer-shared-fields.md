@@ -12,8 +12,8 @@ tags: [admin, developer, shared-fields]
 **Developer → Shared Fields** lists content-editor shared field groups
 (Workbench shared field files). Admins can **create**, **save**, and **delete**
 a group from this chrome. On group **detail**, Admins can **add** or **delete**
-nested fields and **save control properties** (and optional **choices**) for a
-selected field.
+nested fields, edit **field properties**, and **save control properties** (and
+optional **choices**) for a selected field.
 
 When editing an existing group, the detail view uses a Workbench-style
 multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
@@ -21,7 +21,8 @@ with an interactive lock-status icon (hover for lock user and time, click for a
 toast with lock user, lock time, and last-save timestamp), and two tabs:
 
 - **Fields** — Filename metadata, group identity fields, **Add field** form,
-  fields table, **Control properties**, and design gaps.
+  fields table, **Field properties** editor, **Control properties**, and design
+  gaps.
 - **Where used** — Content types referencing the selected shared field.
 
 The group **name** is required, must be unique (case-insensitive), and must not
@@ -93,14 +94,31 @@ first. Unknown group or field is **404**; non-Admin callers receive **403**.
 ## Product path — nested fields and control properties
 
 1. Open an existing group (or save a new group first so detail is writable).
-2. To **add** a field, enter a **name**. Optional: data type and occurrence.
+2. To **add** a field, enter a **name**. Optional: data type, occurrence,
+   **label**, **control**, and **storage size**.
    **Add field** stays disabled until the name is valid. Click **Add field**.
    A duplicate name (including a name already defined in another shared group)
-   is **409**. An invalid name is **400**. Unknown group is **404**.
+   is **409**. An invalid name is **400**. Unknown group is **404**. Omitted
+   label defaults to `name:` and omitted control to `sys_EditBox`.
 3. To **delete** a field, click **Delete** on the field row and confirm in the
    in-app dialog. The catalog no longer lists that field. Unknown field is
    **404**.
-4. To **save control properties**, select a field in **Control property
+4. To edit **field properties** for parity with content types (CD-15), enter
+   edit mode (**Lock / Edit**), pick a field in **Field properties**, and edit
+   **label**, **control**, **default value**, **mime type mode** / **mime type
+   value**, **mnemonic** (one ALT key character), **error label**, **show in
+   preview**, **show clear field for binary**, and the full-text search flags
+   (**include in multi-field query** / **visible to global query**, **enable
+   search transformation**, **tokenize search content**). Click **Save** to
+   write the sparse `fields[]` patch through `PUT /services/sharedfields/{name}`
+   (the request lock is acquired and released on save). Omitted properties stay
+   unchanged; reloading the group reads the persisted values back. **Storage
+   size** is display-only on an existing field (it is set at creation; changing
+   it requires a schema migration and is **400**). Blank label or control,
+   mnemonics longer than one character, a non-default mime type mode without a
+   value, or a changed storage size return **400**. A lock held by another
+   designer is **409**.
+5. To **save control properties**, select a field in **Control property
    values**, change parameter values (or add a name/value pair), optionally
    edit **choices**, and click **Save control properties**. GET does not
    require a lock. PUT acquires the shared-definition lock and **releases** it
@@ -108,7 +126,7 @@ first. Unknown group or field is **404**; non-Admin callers receive **403**.
    choices **type** to **none** to clear the catalog. Non-Admin callers receive
    **403**. Unknown group or field names are **404**. If another designer holds
    the shared-definition lock, writes are **409**.
-5. To edit **field rule expressions**, enter edit mode (**Lock / Edit**), pick a
+6. To edit **field rule expressions**, enter edit mode (**Lock / Edit**), pick a
    field in **Field rule expressions**, and edit one expression per line for
    **validation**, **visibility**, **apply when**, **input translation**, and
    **output translation**. Use the **Read-only (editability)** row controls to
@@ -135,9 +153,9 @@ The chrome calls:
 | List | `GET /services/sharedfields` |
 | Load | `GET /services/sharedfields/{name}` |
 | Create | `POST /services/sharedfields` (`name` required; unique, no spaces) |
-| Save | `PUT /services/sharedfields/{name}` (filename and optional rename) |
+| Save | `PUT /services/sharedfields/{name}` (filename, optional rename, and sparse `fields[]` property patches — omitted properties stay unchanged) |
 | Delete | `DELETE /services/sharedfields/{name}` (`204` on success; `409` while content types still include the group) |
-| Add field | `POST /services/sharedfields/{name}/fields` (`name` required; wrap root `SharedField`) |
+| Add field | `POST /services/sharedfields/{name}/fields` (`name` required; optional `dataType`, `searchable`, occurrence / required, `label`, `control`, `storageSize`, `defaultValue`, `mimeTypeMode`, `mimeTypeValue`, `mnemonic`, `errorLabel`, `showInPreview`, `showClearBinary`, and FTS flags; wrap root `SharedField`) |
 | Delete field | `DELETE /services/sharedfields/{name}/fields/{fieldName}` (`204` on success) |
 | Load control properties | `GET /services/sharedfields/{name}/fields/{fieldName}/controlProperties` (no lock) |
 | Save control properties | `PUT /services/sharedfields/{name}/fields/{fieldName}/controlProperties` (request lock released on save; wrap root `SharedFieldControlProperties`; omit `choices` to leave unchanged; `choices.type` `none` clears) |

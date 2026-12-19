@@ -34,6 +34,7 @@ import {
   replaceSystemDefStylesheets,
   updateSystemDef,
   type SystemDefFieldPatch,
+  type SystemDefFieldWriteBody,
 } from "../api/developer/systemDefApi";
 import type {
   ContentTypeControlProperty,
@@ -67,6 +68,13 @@ import {
   ContentTypeFieldRulesSection,
   type ContentTypeFieldRulesHandle,
 } from "./ContentTypeFieldRulesSection";
+import { DesignFieldPropertiesSection } from "./DesignFieldPropertiesSection";
+import {
+  draftDirty,
+  draftFromFieldProperties,
+  fieldPropertyPatch,
+  type DesignFieldPropertyDraft,
+} from "./developerFieldProperties";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -87,7 +95,10 @@ const inputStyle: React.CSSProperties = {
   font: "inherit",
 };
 
-type FieldEdits = Record<string, { searchable: boolean; occurrence: string }>;
+type FieldEdits = Record<
+  string,
+  { searchable: boolean; occurrence: string; props: DesignFieldPropertyDraft }
+>;
 
 type SsHandlerDraft = {
   commandHandler?: string;
@@ -133,6 +144,7 @@ function editsFromFields(fields: SystemDefFieldSummary[]): FieldEdits {
     next[f.name] = {
       searchable: Boolean(f.searchable),
       occurrence: f.occurrence || "optional",
+      props: draftFromFieldProperties(f),
     };
   }
   return next;
@@ -187,7 +199,11 @@ export function SystemDefPanel(): React.ReactElement {
   const [newDataType, setNewDataType] = useState<string>("text");
   const [newSearchable, setNewSearchable] = useState(true);
   const [newRequired, setNewRequired] = useState(false);
+  const [newLabel, setNewLabel] = useState("");
+  const [newControl, setNewControl] = useState("");
+  const [newStorageSize, setNewStorageSize] = useState("");
   const [selectedFieldName, setSelectedFieldName] = useState("");
+  const [selectedPropFieldName, setSelectedPropFieldName] = useState("");
   const [controlName, setControlName] = useState<string | null>(null);
   const [controlProps, setControlProps] = useState<ContentTypeControlProperty[]>([]);
   const [controlPropsInitial, setControlPropsInitial] = useState<
@@ -222,6 +238,12 @@ export function SystemDefPanel(): React.ReactElement {
     setEdits(editsFromFields(d.fields || []));
     const names = (d.fields || []).map((f) => f.name).filter((n): n is string => !!n);
     setSelectedFieldName((prev) => {
+      if (prev && names.includes(prev)) {
+        return prev;
+      }
+      return names[0] || "";
+    });
+    setSelectedPropFieldName((prev) => {
       if (prev && names.includes(prev)) {
         return prev;
       }
@@ -353,18 +375,22 @@ export function SystemDefPanel(): React.ReactElement {
     .map((f) => {
       const name = f.name as string;
       const edit = edits[name];
+      const propPatch = fieldPropertyPatch(draftFromFieldProperties(f), edit.props);
       return {
         name,
         searchable: edit.searchable,
         occurrence: edit.occurrence,
+        ...propPatch,
       };
     })
     .filter((p) => {
       const orig = fields.find((f) => f.name === p.name);
       if (!orig) return false;
+      const edit = edits[p.name as string];
       return (
         Boolean(orig.searchable) !== Boolean(p.searchable) ||
-        (orig.occurrence || "optional") !== p.occurrence
+        (orig.occurrence || "optional") !== p.occurrence ||
+        (edit != null && draftDirty(draftFromFieldProperties(orig), edit.props))
       );
     });
   const canSave = !busy && dirtyPatches.length > 0;
@@ -470,17 +496,30 @@ export function SystemDefPanel(): React.ReactElement {
     setWriteError(null);
     setNotice(null);
     try {
-      const saved = await addSystemDefField({
+      const body: SystemDefFieldWriteBody = {
         name: newName.trim(),
         dataType: newDataType,
         searchable: newSearchable,
         required: newRequired,
-      });
+      };
+      if (newLabel.trim()) {
+        body.label = newLabel.trim();
+      }
+      if (newControl.trim()) {
+        body.control = newControl.trim();
+      }
+      if (newStorageSize.trim()) {
+        body.storageSize = newStorageSize.trim();
+      }
+      const saved = await addSystemDefField(body);
       applyDetail(saved);
       setNewName("");
       setNewDataType("text");
       setNewSearchable(true);
       setNewRequired(false);
+      setNewLabel("");
+      setNewControl("");
+      setNewStorageSize("");
       setNotice(DEV_MSG.SYS_ADDED);
     } catch (err: unknown) {
       setWriteError(panelErrMsg(err, writeFallback(err, true, true, DEV_MSG.SYS_ADD_ERROR)));
@@ -806,6 +845,42 @@ export function SystemDefPanel(): React.ReactElement {
             />
             {DEV_MSG.SYS_NEW_REQUIRED}
           </label>
+          <div style={fieldStyle}>
+            <label htmlFor="sys-new-label">{DEV_MSG.SYS_NEW_LABEL}</label>
+            <input
+              id="sys-new-label"
+              data-testid="developer-sys-new-label"
+              style={inputStyle}
+              value={newLabel}
+              disabled={busy}
+              onChange={(e) => setNewLabel(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="sys-new-control">{DEV_MSG.SYS_NEW_CONTROL}</label>
+            <input
+              id="sys-new-control"
+              data-testid="developer-sys-new-control"
+              style={{ ...inputStyle, fontFamily: "monospace" }}
+              value={newControl}
+              disabled={busy}
+              onChange={(e) => setNewControl(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <div style={fieldStyle}>
+            <label htmlFor="sys-new-storage-size">{DEV_MSG.SYS_NEW_STORAGE_SIZE}</label>
+            <input
+              id="sys-new-storage-size"
+              data-testid="developer-sys-new-storage-size"
+              style={inputStyle}
+              value={newStorageSize}
+              disabled={busy}
+              onChange={(e) => setNewStorageSize(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
           <button
             type="button"
             data-testid="developer-sys-add-btn"
@@ -910,6 +985,7 @@ export function SystemDefPanel(): React.ReactElement {
                         [name]: {
                           searchable: prev[name]?.searchable ?? Boolean(f.searchable),
                           occurrence: e.target.value,
+                          props: prev[name]?.props ?? draftFromFieldProperties(f),
                         },
                       }));
                     }}
@@ -937,6 +1013,7 @@ export function SystemDefPanel(): React.ReactElement {
                         [name]: {
                           searchable: e.target.checked,
                           occurrence: prev[name]?.occurrence || f.occurrence || "optional",
+                          props: prev[name]?.props ?? draftFromFieldProperties(f),
                         },
                       }));
                     }}
@@ -966,6 +1043,28 @@ export function SystemDefPanel(): React.ReactElement {
           />
         )}
       </section>
+
+      <DesignFieldPropertiesSection
+        testPrefix="developer-sys"
+        fields={fields}
+        selectedFieldName={selectedPropFieldName}
+        onSelectField={setSelectedPropFieldName}
+        draft={
+          selectedPropFieldName ? edits[selectedPropFieldName]?.props : undefined
+        }
+        disabled={busy}
+        onChange={(next) => {
+          if (!selectedPropFieldName) return;
+          setEdits((prev) => {
+            const cur = prev[selectedPropFieldName];
+            if (!cur) return prev;
+            return {
+              ...prev,
+              [selectedPropFieldName]: { ...cur, props: next },
+            };
+          });
+        }}
+      />
 
       <section
         data-testid="developer-sys-control-props"

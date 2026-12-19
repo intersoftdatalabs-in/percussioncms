@@ -41,12 +41,14 @@ import {
   replaceSharedFieldControlProperties,
   updateSharedFieldGroup,
   type SharedFieldGroupWriteBody,
+  type SharedFieldWriteBody,
 } from "../api/developer/sharedFieldsApi";
 import type {
   ContentTypeChoiceCatalog,
   ContentTypeControlProperty,
   SharedFieldControlProperties,
   SharedFieldGroupDetail,
+  SharedFieldSummary,
   SharedFieldUsage,
 } from "../api/developer/types";
 import {
@@ -83,6 +85,13 @@ import {
   ContentTypeFieldRulesSection,
   type ContentTypeFieldRulesHandle,
 } from "./ContentTypeFieldRulesSection";
+import { DesignFieldPropertiesSection } from "./DesignFieldPropertiesSection";
+import {
+  draftDirty,
+  draftFromFieldProperties,
+  fieldPropertyPatch,
+  type DesignFieldPropertyDraft,
+} from "./developerFieldProperties";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -196,7 +205,17 @@ export function SharedFieldGroupDetailPanel({
   const [newName, setNewName] = useState("");
   const [newDataType, setNewDataType] = useState("text");
   const [newOccurrence, setNewOccurrence] = useState("optional");
+  const [newLabel, setNewLabel] = useState("");
+  const [newControl, setNewControl] = useState("");
+  const [newStorageSize, setNewStorageSize] = useState("");
   const [selectedFieldName, setSelectedFieldName] = useState("");
+  const [selectedPropFieldName, setSelectedPropFieldName] = useState("");
+  const [fieldPropDrafts, setFieldPropDrafts] = useState<
+    Record<string, DesignFieldPropertyDraft>
+  >({});
+  const [fieldPropInitials, setFieldPropInitials] = useState<
+    Record<string, DesignFieldPropertyDraft>
+  >({});
   const [controlName, setControlName] = useState<string | null>(null);
   const [controlProps, setControlProps] = useState<ContentTypeControlProperty[]>([]);
   const [controlPropsInitial, setControlPropsInitial] = useState<
@@ -218,9 +237,28 @@ export function SharedFieldGroupDetailPanel({
 
   function applyDetail(d: SharedFieldGroupDetail): void {
     setDetail(d);
-    const names = (d.fields || []).map((f) => f.name).filter((n): n is string => !!n);
+    const fields = d.fields || [];
+    const names = fields.map((f) => f.name).filter((n): n is string => !!n);
     setSelectedFieldName((prev) => {
       if (prev && names.includes(prev)) {
+        return prev;
+      }
+      return names[0] || "";
+    });
+    const drafts: Record<string, DesignFieldPropertyDraft> = {};
+    for (const f of fields) {
+      if (f.name) {
+        drafts[f.name] = draftFromFieldProperties(f);
+      }
+    }
+    const initials: Record<string, DesignFieldPropertyDraft> = {};
+    for (const [k, v] of Object.entries(drafts)) {
+      initials[k] = { ...v };
+    }
+    setFieldPropDrafts(drafts);
+    setFieldPropInitials(initials);
+    setSelectedPropFieldName((prev) => {
+      if (prev && drafts[prev]) {
         return prev;
       }
       return names[0] || "";
@@ -274,11 +312,18 @@ export function SharedFieldGroupDetailPanel({
   const fieldDisabled = busy || fieldsLocked;
   const controlPropsDirty = !controlPropertiesEqual(controlProps, controlPropsInitial);
   const choicesDirty = !choiceCatalogsEqual(choiceCatalog, choiceCatalogInitial);
-  const anyDirty = dirty || controlPropsDirty || choicesDirty || fieldRulesDirty;
+  const fieldPropsDirty = (detail?.fields || []).some((f) => {
+    if (!f.name) return false;
+    const initial = fieldPropInitials[f.name];
+    const draft = fieldPropDrafts[f.name];
+    return !!initial && !!draft && draftDirty(initial, draft);
+  });
+  const anyDirty =
+    dirty || controlPropsDirty || choicesDirty || fieldRulesDirty || fieldPropsDirty;
   const canSave =
     !busy &&
     (isNew || heldLock) &&
-    dirty &&
+    (dirty || fieldPropsDirty) &&
     isSharedFieldGroupWriteReady({ name: groupName, filename });
   const writeKey = pathKey || normalizeGroupName(groupName);
   const canAdd = !isNew && !!writeKey && !fieldDisabled && isSharedFieldAddReady(newName);
@@ -371,6 +416,18 @@ export function SharedFieldGroupDetailPanel({
     return body;
   }
 
+  function buildFieldPropPatches(): SharedFieldSummary[] {
+    const patches: SharedFieldSummary[] = [];
+    for (const f of detail?.fields || []) {
+      if (!f.name) continue;
+      const initial = fieldPropInitials[f.name];
+      const draft = fieldPropDrafts[f.name];
+      if (!initial || !draft || !draftDirty(initial, draft)) continue;
+      patches.push({ name: f.name, ...fieldPropertyPatch(initial, draft) });
+    }
+    return patches;
+  }
+
   function handleEdit(): void {
     if (isNew || detail == null || busy || inflight.current) return;
     setError(null);
@@ -400,7 +457,15 @@ export function SharedFieldGroupDetailPanel({
     setChoiceCatalog(cloneChoiceCatalog(choiceCatalogInitial));
     fieldRulesRef.current?.reset();
     setFieldRulesDirty(false);
+    const resetDrafts: Record<string, DesignFieldPropertyDraft> = {};
+    for (const [k, v] of Object.entries(fieldPropInitials)) {
+      resetDrafts[k] = { ...v };
+    }
+    setFieldPropDrafts(resetDrafts);
     setNewName("");
+    setNewLabel("");
+    setNewControl("");
+    setNewStorageSize("");
     setNewPropName("");
     setNewPropValue("");
     setError(null);
@@ -443,13 +508,20 @@ export function SharedFieldGroupDetailPanel({
     if (!wasNew && currentKey && fieldRulesDirty) {
       await fieldRulesRef.current?.save();
     }
-    if (!wasNew && currentKey && !dirty) {
+    if (!wasNew && currentKey && !dirty && !fieldPropsDirty) {
       return currentKey;
+    }
+    let body = writeBody();
+    if (!wasNew && fieldPropsDirty) {
+      const patches = buildFieldPropPatches();
+      if (patches.length > 0) {
+        body = { ...body, fields: patches };
+      }
     }
     const saved =
       wasNew || !currentKey
         ? await createSharedFieldGroup(writeBody())
-        : await updateSharedFieldGroup(currentKey, writeBody());
+        : await updateSharedFieldGroup(currentKey, body);
     applyDetail(saved);
     const savedName = saved.name || normalizeGroupName(groupName);
     setPathKey(savedName);
@@ -540,16 +612,29 @@ export function SharedFieldGroupDetailPanel({
     setError(null);
     setNotice(null);
     try {
-      const saved = await addSharedField(writeKey, {
+      const body: SharedFieldWriteBody = {
         name: newName.trim(),
         dataType: newDataType,
         occurrence: newOccurrence,
-      });
+      };
+      if (newLabel.trim()) {
+        body.label = newLabel.trim();
+      }
+      if (newControl.trim()) {
+        body.control = newControl.trim();
+      }
+      if (newStorageSize.trim()) {
+        body.storageSize = newStorageSize.trim();
+      }
+      const saved = await addSharedField(writeKey, body);
       applyDetail(saved);
       setSelectedFieldName(newName.trim());
       setNewName("");
       setNewDataType("text");
       setNewOccurrence("optional");
+      setNewLabel("");
+      setNewControl("");
+      setNewStorageSize("");
       setNotice(DEV_MSG.SF_ADDED);
       onSaved?.(saved);
     } catch (err: unknown) {
@@ -938,6 +1023,42 @@ export function SharedFieldGroupDetailPanel({
                       ))}
                     </select>
                   </div>
+                  <div style={{ ...fieldStyle, marginBottom: 0 }}>
+                    <label htmlFor="sf-new-label">{DEV_MSG.SF_NEW_LABEL}</label>
+                    <input
+                      id="sf-new-label"
+                      data-testid="developer-sf-new-label"
+                      style={inputStyle}
+                      value={newLabel}
+                      disabled={fieldDisabled}
+                      onChange={(e) => setNewLabel(e.target.value)}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div style={{ ...fieldStyle, marginBottom: 0 }}>
+                    <label htmlFor="sf-new-control">{DEV_MSG.SF_NEW_CONTROL}</label>
+                    <input
+                      id="sf-new-control"
+                      data-testid="developer-sf-new-control"
+                      style={{ ...inputStyle, fontFamily: "monospace" }}
+                      value={newControl}
+                      disabled={fieldDisabled}
+                      onChange={(e) => setNewControl(e.target.value)}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div style={{ ...fieldStyle, marginBottom: 0 }}>
+                    <label htmlFor="sf-new-storage-size">{DEV_MSG.SF_NEW_STORAGE_SIZE}</label>
+                    <input
+                      id="sf-new-storage-size"
+                      data-testid="developer-sf-new-storage-size"
+                      style={inputStyle}
+                      value={newStorageSize}
+                      disabled={fieldDisabled}
+                      onChange={(e) => setNewStorageSize(e.target.value)}
+                      autoComplete="off"
+                    />
+                  </div>
                   <button
                     type="button"
                     data-testid="developer-sf-add-btn"
@@ -1051,6 +1172,26 @@ export function SharedFieldGroupDetailPanel({
                   </div>
                 )}
               </section>
+
+              <DesignFieldPropertiesSection
+                testPrefix="developer-sf"
+                fields={fields}
+                selectedFieldName={selectedPropFieldName}
+                onSelectField={setSelectedPropFieldName}
+                draft={
+                  selectedPropFieldName
+                    ? fieldPropDrafts[selectedPropFieldName]
+                    : undefined
+                }
+                disabled={fieldDisabled}
+                onChange={(next) => {
+                  if (!selectedPropFieldName) return;
+                  setFieldPropDrafts((prev) => ({
+                    ...prev,
+                    [selectedPropFieldName]: next,
+                  }));
+                }}
+              />
 
               <section
                 data-testid="developer-sf-control-props"

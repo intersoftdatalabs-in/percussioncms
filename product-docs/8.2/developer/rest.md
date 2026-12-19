@@ -1657,7 +1657,15 @@ sent they must agree (`required=true` with `required` / `oneOrMore`;
 **400**. `occurrence` is applied when present; `required` is used only when
 `occurrence` is omitted.
 
-Add-field body is a `SharedFieldSummary`:
+Add-field body is a `SharedFieldSummary`. Besides `name`, `dataType`,
+`searchable`, `required`, and `occurrence`, it accepts `label`, `control`,
+`storageSize`, `defaultValue`, `mimeTypeMode`, `mimeTypeValue`, `mnemonic`,
+`errorLabel`, `showInPreview`, `showClearBinary`, `includeInMultiFieldQuery`,
+`visibleToGlobalQuery`, `enableTransformation`, and
+`tokenizeSearchContent`. Omitted properties use sensible defaults (`name:` label,
+`sys_EditBox` control, `50` storage size for text); `PUT
+/services/sharedfields/{name}` patches existing fields with the same property
+names (omitted values stay unchanged; storage size must match the stored value):
 
 ```json
 {
@@ -1674,7 +1682,11 @@ List entries use `SharedFieldGroupSummary`. Detail uses `SharedFieldGroupDetail`
 
 - `name`, `filename`
 - `fields[]`: `name`, `dataType`, `searchable`, `required`, `readOnly`, `occurrence`
-  (`optional` / `required` / `oneOrMore` / `zeroOrMore` / `count` / `unknown`)
+  (`optional` / `required` / `oneOrMore` / `zeroOrMore` / `count` / `unknown`),
+  and field properties `label`, `control`, `storageSize`, `defaultValue`,
+  `mimeTypeMode`, `mimeTypeValue`, `mnemonic`, `errorLabel`, `showInPreview`,
+  `showClearBinary`, `includeInMultiFieldQuery`, `visibleToGlobalQuery`,
+  `enableTransformation`, `tokenizeSearchContent`
 - `designGaps[]` strings — remaining gap when present: system-def (global
   fields) is a separate catalog (**Developer → System definition**).
   **Developer → Shared Fields** chrome can create, save, and delete a **group**,
@@ -1756,8 +1768,8 @@ Command-handler **application-flow** redirects use `GET`/`PUT
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/services/systemdef` | Load the system definition field catalog (`fieldCount`, `cacheTimeoutMinutes`, `fields[]`) |
-| `PUT` | `/services/systemdef` | Patch **existing** fields (`searchable`, occurrence / required). Null or empty `fields` leaves the catalog unchanged. Does not create or delete fields. |
-| `POST` | `/services/systemdef/fields` | Add a field (`name` required, unique). Optional `dataType` defaults to `text`. Optional `searchable` and occurrence / required use the same rules as PUT patches. |
+| `PUT` | `/services/systemdef` | Patch **existing** fields (`searchable`, occurrence / required, and field properties `label`, `control`, `storageSize`, `defaultValue`, `mimeTypeMode`, `mimeTypeValue`, `mnemonic`, `errorLabel`, `showInPreview`, `showClearBinary`, and FTS flags; omitted values stay unchanged). Null or empty `fields` leaves the catalog unchanged. Does not create or delete fields. |
+| `POST` | `/services/systemdef/fields` | Add a field (`name` required, unique). Optional `dataType` defaults to `text`; optional `searchable`, occurrence / required, and the same field properties as PUT patches (`label`, `control`, `storageSize`, `defaultValue`, `mimeTypeMode`, `mimeTypeValue`, `mnemonic`, `errorLabel`, `showInPreview`, `showClearBinary`, and FTS flags). |
 | `DELETE` | `/services/systemdef/fields/{fieldName}` | Remove a field and its display mapping (**204**). |
 | `GET` | `/services/systemdef/fields/{fieldName}/controlProperties` | Control parameter **name/value** pairs and the choice catalog for one system field (CD-16). No lock required. Empty `properties` means none. `choices` omitted when none. Path separators and `..` are **404**. |
 | `PUT` | `/services/systemdef/fields/{fieldName}/controlProperties` | **Admin** (CD-16). Acquires the system-definition lock for this request and **releases** it on save. Full replace of `properties` (empty clears). `choices` omitted leaves the catalog unchanged; `type: none` clears. Blank field path name is **400**. **409** if the system def is locked by another user. |

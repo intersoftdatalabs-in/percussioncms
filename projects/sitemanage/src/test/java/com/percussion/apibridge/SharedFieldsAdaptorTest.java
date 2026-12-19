@@ -1499,6 +1499,156 @@ class SharedFieldsAdaptorTest {
     verify(designWs, never()).loadContentEditorSharedDef(anyBoolean(), anyBoolean(), any(), any());
   }
 
+  @Test
+  void addField_appliesSuppliedFieldPropertiesAndMapsDetail() throws Exception {
+    IPSContentDesignWs designWs = mock(IPSContentDesignWs.class);
+    PSSharedFieldGroup group = SharedFieldsAdaptor.newEmptyGroup("shared", "shared.xml");
+    PSContentEditorSharedDef def = new PSContentEditorSharedDef();
+    def.addFieldGroup(group);
+    when(designWs.loadContentEditorSharedDef(true, false, "test-session", "Admin")).thenReturn(def);
+    SharedFieldsAdaptor adaptor = new SharedFieldsAdaptor(designWs, () -> true);
+
+    SharedFieldSummary body = new SharedFieldSummary();
+    body.setName("rx_note");
+    body.setLabel("QA Label");
+    body.setControl("sys_TextArea");
+    body.setStorageSize("255");
+    body.setDefaultValue("hello");
+    body.setMimeTypeMode("fromSelection");
+    body.setMimeTypeValue("text/html");
+    body.setMnemonic("N");
+    body.setErrorLabel("QA Error");
+    body.setShowInPreview(true);
+    body.setShowClearBinary(true);
+    body.setIncludeInMultiFieldQuery(true);
+    body.setEnableTransformation(true);
+    body.setTokenizeSearchContent(true);
+
+    SharedFieldGroupDetail out = adaptor.addField(null, "shared", body);
+    SharedFieldSummary row = out.getFields().get(0);
+    assertEquals("QA Label:", row.getLabel());
+    assertEquals("sys_TextArea", row.getControl());
+    assertEquals("255", row.getStorageSize());
+    assertEquals("hello", row.getDefaultValue());
+    assertEquals("fromSelection", row.getMimeTypeMode());
+    assertEquals("text/html", row.getMimeTypeValue());
+    assertEquals("N", row.getMnemonic());
+    assertEquals("QA Error", row.getErrorLabel());
+    assertEquals(Boolean.TRUE, row.getShowInPreview());
+    assertEquals(Boolean.TRUE, row.getShowClearBinary());
+    assertEquals(Boolean.TRUE, row.getIncludeInMultiFieldQuery());
+    assertEquals(Boolean.TRUE, row.getVisibleToGlobalQuery());
+    assertEquals(Boolean.TRUE, row.getEnableTransformation());
+    assertEquals(Boolean.TRUE, row.getTokenizeSearchContent());
+  }
+
+  @Test
+  void addField_omittedPropertiesFallBackToSensibleDefaults() {
+    PSSharedFieldGroup group = SharedFieldsAdaptor.newEmptyGroup("shared", "shared.xml");
+    SharedFieldSummary body = new SharedFieldSummary();
+    body.setName("rx_note");
+    SharedFieldSummary row = SharedFieldsAdaptor.toDetail(
+        groupWithField(group, body)).getFields().get(0);
+    assertEquals("rx_note:", row.getLabel());
+    assertEquals("sys_EditBox", row.getControl());
+    assertEquals("50", row.getStorageSize());
+    assertEquals("rx_note:", row.getErrorLabel());
+    assertEquals("default", row.getMimeTypeMode());
+    assertEquals(Boolean.TRUE, row.getShowInPreview());
+    assertEquals(Boolean.FALSE, row.getShowClearBinary());
+  }
+
+  private static PSSharedFieldGroup groupWithField(
+      PSSharedFieldGroup group, SharedFieldSummary body) {
+    SharedFieldsAdaptor.addPersistableField(group, body);
+    return group;
+  }
+
+  @Test
+  void applyFieldPatches_updatesAllFieldPropertiesAndPreservesOmitted() {
+    PSSharedFieldGroup group = SharedFieldsAdaptor.newEmptyGroup("shared", "shared.xml");
+    SharedFieldSummary body = new SharedFieldSummary();
+    body.setName("rx_note");
+    SharedFieldsAdaptor.addPersistableField(group, body);
+
+    SharedFieldSummary patch = new SharedFieldSummary();
+    patch.setName("rx_note");
+    patch.setLabel("Edited Label");
+    patch.setControl("sys_TextArea");
+    patch.setStorageSize("50");
+    patch.setDefaultValue("fallback");
+    patch.setMimeTypeMode("fromExtField");
+    patch.setMimeTypeValue("sys_title");
+    patch.setMnemonic("T");
+    patch.setErrorLabel("Edit error");
+    patch.setShowInPreview(true);
+    patch.setShowClearBinary(true);
+    patch.setIncludeInMultiFieldQuery(false);
+    patch.setEnableTransformation(false);
+    patch.setTokenizeSearchContent(true);
+    SharedFieldsAdaptor.applyFieldPatches(group, List.of(patch));
+
+    SharedFieldSummary row = SharedFieldsAdaptor.toDetail(group).getFields().get(0);
+    assertEquals("Edited Label:", row.getLabel());
+    assertEquals("sys_TextArea", row.getControl());
+    assertEquals("fallback", row.getDefaultValue());
+    assertEquals("fromExtField", row.getMimeTypeMode());
+    assertEquals("sys_title", row.getMimeTypeValue());
+    assertEquals("T", row.getMnemonic());
+    assertEquals("Edit error", row.getErrorLabel());
+    assertEquals(Boolean.TRUE, row.getShowInPreview());
+    assertEquals(Boolean.TRUE, row.getShowClearBinary());
+    assertEquals(Boolean.FALSE, row.getIncludeInMultiFieldQuery());
+    assertEquals(Boolean.FALSE, row.getVisibleToGlobalQuery());
+    assertEquals(Boolean.TRUE, row.getTokenizeSearchContent());
+
+    SharedFieldSummary labelOnly = new SharedFieldSummary();
+    labelOnly.setName("rx_note");
+    labelOnly.setLabel("Second");
+    SharedFieldsAdaptor.applyFieldPatches(group, List.of(labelOnly));
+    SharedFieldSummary again = SharedFieldsAdaptor.toDetail(group).getFields().get(0);
+    assertEquals("Second:", again.getLabel());
+    assertEquals("sys_TextArea", again.getControl());
+    assertEquals("fallback", again.getDefaultValue());
+    assertEquals("Edit error", again.getErrorLabel());
+    assertEquals(Boolean.TRUE, again.getShowInPreview());
+  }
+
+  @Test
+  void applyFieldPatches_rejectsStorageSizeChangeMnemonicTooLongAndBlankLabel() {
+    PSSharedFieldGroup group = SharedFieldsAdaptor.newEmptyGroup("shared", "shared.xml");
+    SharedFieldSummary body = new SharedFieldSummary();
+    body.setName("rx_note");
+    SharedFieldsAdaptor.addPersistableField(group, body);
+
+    SharedFieldSummary storage = new SharedFieldSummary();
+    storage.setName("rx_note");
+    storage.setStorageSize("255");
+    IllegalArgumentException storageEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> SharedFieldsAdaptor.applyFieldPatches(group, List.of(storage)));
+    assertTrue(storageEx.getMessage().contains("storageSize"));
+
+    SharedFieldSummary mnemonic = new SharedFieldSummary();
+    mnemonic.setName("rx_note");
+    mnemonic.setMnemonic("AB");
+    IllegalArgumentException mnemonicEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> SharedFieldsAdaptor.applyFieldPatches(group, List.of(mnemonic)));
+    assertTrue(mnemonicEx.getMessage().contains("Mnemonic"));
+
+    SharedFieldSummary label = new SharedFieldSummary();
+    label.setName("rx_note");
+    label.setLabel(" ");
+    IllegalArgumentException labelEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> SharedFieldsAdaptor.applyFieldPatches(group, List.of(label)));
+    assertTrue(labelEx.getMessage().contains("label"));
+  }
+
   private static ContentTypeFieldRuleExpressions emptyRuleBody(String fieldName) {
     ContentTypeFieldRuleExpressions body = new ContentTypeFieldRuleExpressions();
     body.setFieldName(fieldName);

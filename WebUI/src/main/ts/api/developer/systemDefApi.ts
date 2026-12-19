@@ -54,13 +54,48 @@ export const SYSTEM_DEF_FIELD_ROOT = "SystemDefField";
 /** Writable field properties on PUT /services/systemdef. */
 export type SystemDefFieldPatch = Pick<
   SystemDefFieldSummary,
-  "name" | "searchable" | "required" | "occurrence"
+  | "name"
+  | "searchable"
+  | "required"
+  | "occurrence"
+  | "label"
+  | "control"
+  | "storageSize"
+  | "defaultValue"
+  | "mimeTypeMode"
+  | "mimeTypeValue"
+  | "mnemonic"
+  | "errorLabel"
+  | "showInPreview"
+  | "showClearBinary"
+  | "includeInMultiFieldQuery"
+  | "visibleToGlobalQuery"
+  | "enableTransformation"
+  | "tokenizeSearchContent"
 >;
 
 /** Writable add-field body on POST /services/systemdef/fields. */
 export type SystemDefFieldWriteBody = Pick<
   SystemDefFieldSummary,
-  "name" | "dataType" | "searchable" | "required" | "occurrence"
+  | "name"
+  | "dataType"
+  | "searchable"
+  | "required"
+  | "occurrence"
+  | "label"
+  | "control"
+  | "storageSize"
+  | "defaultValue"
+  | "mimeTypeMode"
+  | "mimeTypeValue"
+  | "mnemonic"
+  | "errorLabel"
+  | "showInPreview"
+  | "showClearBinary"
+  | "includeInMultiFieldQuery"
+  | "visibleToGlobalQuery"
+  | "enableTransformation"
+  | "tokenizeSearchContent"
 >;
 
 /** PUT body — only existing field patches; empty fields leaves the catalog unchanged. */

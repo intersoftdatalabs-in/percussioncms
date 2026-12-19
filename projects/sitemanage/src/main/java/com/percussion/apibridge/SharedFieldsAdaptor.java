@@ -28,7 +28,6 @@ import com.percussion.design.objectstore.PSContentEditorSharedDef;
 import com.percussion.design.objectstore.PSControlRef;
 import com.percussion.design.objectstore.PSDisplayMapper;
 import com.percussion.design.objectstore.PSDisplayMapping;
-import com.percussion.design.objectstore.PSDisplayText;
 import com.percussion.design.objectstore.PSField;
 import com.percussion.design.objectstore.PSFieldSet;
 import com.percussion.design.objectstore.PSSearchProperties;
@@ -112,8 +111,6 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
               "System def (global fields) is a separate catalog (Developer System Def)"));
 
   private static final int MAX_FIELD_NAME_LENGTH = 50;
-
-  private static final String DEFAULT_TEXT_CONTROL = "sys_EditBox";
 
   private final IPSContentDesignWs designWs;
   private final Supplier<PSContentEditorSharedDef> sharedDefLoader;
@@ -442,7 +439,7 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
     PSField field = newPersistableSharedField(group, fieldName, body);
     fieldSet.add(field);
     applyOccurrenceOrRequired(field, body);
-    appendDefaultDisplayMapping(group, fieldName);
+    appendDefaultDisplayMapping(group, fieldName, body);
     return field;
   }
 
@@ -465,11 +462,36 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
     }
     if (PSField.DT_TEXT.equals(field.getDataType())) {
       field.setMimeType("text/plain");
-      field.setDataFormat("50");
+    }
+    DesignFieldPropertySupport.applyAddStorageSize(
+        field, body != null ? body.getStorageSize() : null);
+    DesignFieldPropertySupport.applyAddDefaultValue(
+        field, body != null ? body.getDefaultValue() : null);
+    if (body != null) {
+      if (body.getMimeTypeMode() != null || body.getMimeTypeValue() != null) {
+        ContentTypeAdaptor.applyMimeTypeProperties(
+            field, body.getMimeTypeMode(), body.getMimeTypeValue());
+      }
+      if (body.getShowInPreview() != null) {
+        field.setShowInPreview(body.getShowInPreview());
+      }
+      if (body.getShowClearBinary() != null) {
+        field.setClearBinaryParam(body.getShowClearBinary());
+      }
     }
     boolean searchable =
         body == null || body.getSearchable() == null || Boolean.TRUE.equals(body.getSearchable());
-    field.setSearchProperties(new PSSearchProperties(searchable));
+    PSSearchProperties searchProps = new PSSearchProperties(searchable);
+    if (body != null) {
+      DesignFieldPropertySupport.applySearchPropertyFlags(
+          field,
+          searchProps,
+          body.getIncludeInMultiFieldQuery(),
+          body.getVisibleToGlobalQuery(),
+          body.getEnableTransformation(),
+          body.getTokenizeSearchContent());
+    }
+    field.setSearchProperties(searchProps);
     try {
       field.setOccurrenceDimension(PSField.OCCURRENCE_DIMENSION_OPTIONAL, null);
     } catch (PSSystemValidationException e) {
@@ -478,7 +500,8 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
     return field;
   }
 
-  static void appendDefaultDisplayMapping(PSSharedFieldGroup group, String fieldName) {
+  static void appendDefaultDisplayMapping(
+      PSSharedFieldGroup group, String fieldName, SharedFieldSummary body) {
     PSUIDefinition ui = group.getUIDefinition();
     if (ui == null) {
       throw new IllegalArgumentException("Shared field group has no UI definition");
@@ -490,10 +513,15 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
     if (ui.getMapping(fieldName) != null) {
       return;
     }
-    PSUISet uiSet = new PSUISet();
-    uiSet.setLabel(new PSDisplayText(fieldName + ":"));
-    uiSet.setErrorLabel(new PSDisplayText(fieldName + ":"));
-    uiSet.setControl(new PSControlRef(DEFAULT_TEXT_CONTROL));
+    PSUISet uiSet =
+        DesignFieldPropertySupport.createDefaultUiSet(
+            fieldName,
+            body != null ? body.getLabel() : null,
+            body != null ? body.getControl() : null);
+    if (body != null) {
+      DesignFieldPropertySupport.applyAddDisplayText(
+          uiSet, fieldName, body.getMnemonic(), body.getErrorLabel());
+    }
     ui.appendMapping(mapper, new PSDisplayMapping(fieldName, uiSet));
   }
 
@@ -555,6 +583,8 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
     if (fieldSet == null) {
       throw new IllegalArgumentException("Shared field group has no field set");
     }
+    PSDisplayMapper mapper =
+        group.getUIDefinition() != null ? group.getUIDefinition().getDisplayMapper() : null;
     for (SharedFieldSummary patch : patches) {
       if (patch == null || StringUtils.isBlank(patch.getName())) {
         continue;
@@ -566,6 +596,25 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
       if (patch.getSearchable() != null) {
         field.setUserSearchable(patch.getSearchable());
       }
+      DesignFieldPropertySupport.applySearchPropertyFlags(
+          field,
+          patch.getIncludeInMultiFieldQuery(),
+          patch.getVisibleToGlobalQuery(),
+          patch.getEnableTransformation(),
+          patch.getTokenizeSearchContent());
+      DesignFieldPropertySupport.applyPatchProperties(
+          mapper,
+          field,
+          patch.getLabel(),
+          patch.getControl(),
+          patch.getStorageSize(),
+          patch.getDefaultValue(),
+          patch.getMimeTypeMode(),
+          patch.getMimeTypeValue(),
+          patch.getMnemonic(),
+          patch.getErrorLabel(),
+          patch.getShowInPreview(),
+          patch.getShowClearBinary());
       applyOccurrenceOrRequired(field, patch);
     }
   }
@@ -1298,7 +1347,9 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
     SharedFieldGroupDetail d = new SharedFieldGroupDetail();
     d.setName(group.getName());
     d.setFilename(group.getFilename());
-    d.setFields(mapFields(group.getFieldSet()));
+    PSDisplayMapper mapper =
+        group.getUIDefinition() != null ? group.getUIDefinition().getDisplayMapper() : null;
+    d.setFields(mapFields(group.getFieldSet(), mapper));
     d.setDesignGaps(new ArrayList<>(DESIGN_GAPS));
     return d;
   }
@@ -1321,6 +1372,10 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
   }
 
   static List<SharedFieldSummary> mapFields(PSFieldSet fieldSet) {
+    return mapFields(fieldSet, null);
+  }
+
+  static List<SharedFieldSummary> mapFields(PSFieldSet fieldSet, PSDisplayMapper mapper) {
     List<SharedFieldSummary> out = new ArrayList<>();
     if (fieldSet == null) {
       return out;
@@ -1343,6 +1398,7 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
           occurrence == PSField.OCCURRENCE_DIMENSION_REQUIRED
               || occurrence == PSField.OCCURRENCE_DIMENSION_ONE_OR_MORE);
       f.setOccurrence(mapOccurrence(occurrence));
+      DesignFieldPropertySupport.populateShared(f, field, mapper);
       out.add(f);
     }
     out.sort(

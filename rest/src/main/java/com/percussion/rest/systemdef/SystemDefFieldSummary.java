@@ -22,10 +22,14 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 
 /**
- * Field row from the content-editor system definition. GET catalog; PUT may patch {@code
- * searchable} and occurrence / required on existing fields. POST {@code /systemdef/fields} uses
- * {@code name} (required) plus optional {@code dataType}, {@code searchable}, and occurrence /
- * required. {@code readOnly} is read-only.
+ * Field row from the content-editor system definition. GET catalog; PUT patches field properties
+ * on existing fields. POST {@code /systemdef/fields} uses {@code name} (required) plus optional
+ * {@code dataType}, {@code searchable}, occurrence / required, and field properties. {@code
+ * readOnly} is read-only.
+ *
+ * <p>Field properties mirror {@code ContentTypeField}: display label / control / mnemonic / error
+ * label, storage size (set on add; unchanged on PUT), default value, mime type mode/value,
+ * preview/clear-binary flags, and full-text search flags.
  */
 @XmlRootElement(name = "SystemDefField")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -38,6 +42,69 @@ public class SystemDefFieldSummary {
   private Boolean required;
   private Boolean readOnly;
   private String occurrence;
+
+  @Schema(description = "Display label when resolved from the display mapping")
+  private String label;
+
+  @Schema(description = "Control name when resolved from the display mapping")
+  private String control;
+
+  @Schema(
+      description =
+          "Backend storage size / data format (e.g. 255, max). Set on add; PUT accepts only the"
+              + " existing value (a schema migration is required to change it).")
+  private String storageSize;
+
+  @Schema(description = "Default value literal text. Blank clears on PUT detail.")
+  private String defaultValue;
+
+  @Schema(
+      description =
+          "Mime type mode: default | fromSelection | fromExtField | fromMimeTypeField.",
+      allowableValues = {"default", "fromSelection", "fromExtField", "fromMimeTypeField"})
+  private String mimeTypeMode;
+
+  @Schema(
+      description =
+          "Mime type string (for fromSelection) or field name (for fromExtField /"
+              + " fromMimeTypeField).")
+  private String mimeTypeValue;
+
+  @Schema(description = "Single-character ALT shortcut mnemonic (access key). Blank clears.")
+  private String mnemonic;
+
+  @Schema(description = "Validation error label text. Blank clears.")
+  private String errorLabel;
+
+  @Schema(description = "True when the field is shown in preview")
+  private Boolean showInPreview;
+
+  @Schema(description = "True when a binary field shows the clear-field checkbox")
+  private Boolean showClearBinary;
+
+  @Schema(
+      description =
+          "True when the field is included in the full-text multi-field query (visible to the"
+              + " global query). Mirrors visibleToGlobalQuery; when both are supplied,"
+              + " visibleToGlobalQuery wins.")
+  private Boolean includeInMultiFieldQuery;
+
+  @Schema(
+      description =
+          "True when the field is visible to the full-text global (multi-field) query on"
+              + " PSSearchProperties. Explicit alias of includeInMultiFieldQuery; GET returns both"
+              + " with the same value.")
+  private Boolean visibleToGlobalQuery;
+
+  @Schema(
+      description =
+          "True when search transformation is enabled for the field. Enabling also marks the"
+              + " field visible to the global query. A lock-forced value (binary data types) is"
+              + " 400 when a patch changes it.")
+  private Boolean enableTransformation;
+
+  @Schema(description = "True when field content is tokenized as a single search token")
+  private Boolean tokenizeSearchContent;
 
   public SystemDefFieldSummary() {}
 
@@ -87,5 +154,117 @@ public class SystemDefFieldSummary {
 
   public void setOccurrence(String occurrence) {
     this.occurrence = occurrence;
+  }
+
+  public String getLabel() {
+    return label;
+  }
+
+  public void setLabel(String label) {
+    this.label = label;
+  }
+
+  public String getControl() {
+    return control;
+  }
+
+  public void setControl(String control) {
+    this.control = control;
+  }
+
+  public String getStorageSize() {
+    return storageSize;
+  }
+
+  public void setStorageSize(String storageSize) {
+    this.storageSize = storageSize;
+  }
+
+  public String getDefaultValue() {
+    return defaultValue;
+  }
+
+  public void setDefaultValue(String defaultValue) {
+    this.defaultValue = defaultValue;
+  }
+
+  public String getMimeTypeMode() {
+    return mimeTypeMode;
+  }
+
+  public void setMimeTypeMode(String mimeTypeMode) {
+    this.mimeTypeMode = mimeTypeMode;
+  }
+
+  public String getMimeTypeValue() {
+    return mimeTypeValue;
+  }
+
+  public void setMimeTypeValue(String mimeTypeValue) {
+    this.mimeTypeValue = mimeTypeValue;
+  }
+
+  public String getMnemonic() {
+    return mnemonic;
+  }
+
+  public void setMnemonic(String mnemonic) {
+    this.mnemonic = mnemonic;
+  }
+
+  public String getErrorLabel() {
+    return errorLabel;
+  }
+
+  public void setErrorLabel(String errorLabel) {
+    this.errorLabel = errorLabel;
+  }
+
+  public Boolean getShowInPreview() {
+    return showInPreview;
+  }
+
+  public void setShowInPreview(Boolean showInPreview) {
+    this.showInPreview = showInPreview;
+  }
+
+  public Boolean getShowClearBinary() {
+    return showClearBinary;
+  }
+
+  public void setShowClearBinary(Boolean showClearBinary) {
+    this.showClearBinary = showClearBinary;
+  }
+
+  public Boolean getIncludeInMultiFieldQuery() {
+    return includeInMultiFieldQuery;
+  }
+
+  public void setIncludeInMultiFieldQuery(Boolean includeInMultiFieldQuery) {
+    this.includeInMultiFieldQuery = includeInMultiFieldQuery;
+  }
+
+  public Boolean getVisibleToGlobalQuery() {
+    return visibleToGlobalQuery;
+  }
+
+  public void setVisibleToGlobalQuery(Boolean visibleToGlobalQuery) {
+    this.visibleToGlobalQuery = visibleToGlobalQuery;
+  }
+
+  public Boolean getEnableTransformation() {
+    return enableTransformation;
+  }
+
+  public void setEnableTransformation(Boolean enableTransformation) {
+    this.enableTransformation = enableTransformation;
+  }
+
+  public Boolean getTokenizeSearchContent() {
+    return tokenizeSearchContent;
+  }
+
+  public void setTokenizeSearchContent(Boolean tokenizeSearchContent) {
+    this.tokenizeSearchContent = tokenizeSearchContent;
   }
 }
