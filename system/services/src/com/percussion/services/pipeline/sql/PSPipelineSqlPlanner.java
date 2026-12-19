@@ -162,15 +162,20 @@ public final class PSPipelineSqlPlanner {
 
     SelectorStageIr selector =
         resource.getStages() != null ? resource.getStages().getSelector() : null;
-    if (selector != null
-        && selector.isPresent()
-        && SelectorStageIr.METHOD_NATIVE.equals(selector.getMethod())
-        && selector.getNativeStatement() != null
-        && !selector.getNativeStatement().isBlank()) {
+    if (isNativeSelector(selector)) {
       return planNativeSelect(selector.getNativeStatement(), request);
     }
 
     return planGeneratedSelect(resource, request);
+  }
+
+  /** True when the selector uses the nativeStatement escape hatch instead of generated SQL. */
+  private static boolean isNativeSelector(SelectorStageIr selector) {
+    return selector != null
+        && selector.isPresent()
+        && SelectorStageIr.METHOD_NATIVE.equals(selector.getMethod())
+        && selector.getNativeStatement() != null
+        && !selector.getNativeStatement().isBlank();
   }
 
   /**
@@ -3053,13 +3058,16 @@ public final class PSPipelineSqlPlanner {
     if (!anyConditionOrTransform) {
       return rows;
     }
-    List<TransformFieldDependency> dependencies = collectTransformFieldDependencies(mappings);
+    SelectorStageIr selector =
+        resource.getStages() != null ? resource.getStages().getSelector() : null;
+    // Native SQL was not modified to project hidden dependencies: never interpret or strip
+    // synthetic aliases there, and resolve field: operands from the real native row keys.
+    List<TransformFieldDependency> dependencies =
+        isNativeSelector(selector) ? List.of() : collectTransformFieldDependencies(mappings);
     Map<String, String> syntheticAliases = new LinkedHashMap<>();
     for (TransformFieldDependency dep : dependencies) {
       syntheticAliases.put(dep.alias().toLowerCase(Locale.ROOT), dep.fieldName());
     }
-    SelectorStageIr selector =
-        resource.getStages() != null ? resource.getStages().getSelector() : null;
     boolean distinctDocuments =
         selector != null && selector.isUnique() && !dependencies.isEmpty();
     Set<Map<String, Object>> seenDocuments = new LinkedHashSet<>();

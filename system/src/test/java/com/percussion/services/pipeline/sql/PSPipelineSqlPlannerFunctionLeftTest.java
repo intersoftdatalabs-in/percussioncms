@@ -281,6 +281,32 @@ class PSPipelineSqlPlannerFunctionLeftTest {
     assertEquals(1, out.size(), "identical mapped documents collapse under unique selector");
   }
 
+  @Test
+  @DisplayName("nativeStatement results never treat legitimate __pf_ columns as synthetic (#8551)")
+  void nativeSelectKeepsPrefixedColumnsAndDoesNotAliasThem() throws Exception {
+    PipelineResourceIr res = queryResource();
+    res.getStages().getSelector().setMethod(SelectorStageIr.METHOD_NATIVE);
+    res.getStages().getSelector().setNativeStatement("SELECT \"__pf_tax\" AS \"__pf_tax\", 1 AS \"x\"");
+    MappingEntryIr concat = new MappingEntryIr();
+    concat.setDocumentField("total");
+    concat.setBackend("TYPE");
+    concat.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    concat.setTransform("concat");
+    concat.setTransformArgs(List.of("field:tax"));
+    res.getStages().getMapper().setMappings(new java.util.ArrayList<>(List.of(concat)));
+
+    java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+    row.put("__pf_tax", "keep");
+    row.put("x", 1);
+    row.put("total", "v");
+    List<Map<String, Object>> out =
+        PSPipelineSqlPlanner.applyMapperPostProjection(
+            res, List.of(row), PipelineExecuteRequest.empty());
+    assertEquals(1, out.size());
+    assertEquals("keep", out.get(0).get("__pf_tax"), "native __pf_ column must survive: " + out.get(0));
+    assertEquals("", out.get(0).get("total"), "field:tax must not bind the __pf_tax column");
+  }
+
   private static FilterGroupIr functionPredicate(String left, String operator, String right) {
     FilterGroupIr p = new FilterGroupIr();
     p.setType(FilterGroupIr.TYPE_PREDICATE);
