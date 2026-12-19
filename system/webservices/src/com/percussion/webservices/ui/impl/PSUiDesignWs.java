@@ -679,13 +679,14 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
 
          nodePath = new StringBuilder();
 
-         if (node.getType().equals(PSHierarchyNode.NodeType.FOLDER))
+         // PSHierarchyNode.getType() returns the enum name as a String (since the #1920 textual
+         // type change), so comparing it to the NodeType enum with equals() was always false and
+         // left folder/placeholder maps empty. Compare the enum accessor instead; == is
+         // null-safe for nodes whose stored type is unknown (getNodeType() returns null).
+         if (node.getNodeType() == PSHierarchyNode.NodeType.FOLDER)
             folderNodeMap.put(node.getGUID(), getNodePath(node, nodes));
-         else
-         {
-            if (node.getType().equals(PSHierarchyNode.NodeType.PLACEHOLDER))
-               placeHolderNodeMap.put(node.getGUID(), getNodePath(node, nodes));
-         }
+         else if (node.getNodeType() == PSHierarchyNode.NodeType.PLACEHOLDER)
+            placeHolderNodeMap.put(node.getGUID(), getNodePath(node, nodes));
       }
 
       nodeMap.get(PSHierarchyNode.NodeType.FOLDER).putAll(folderNodeMap);
@@ -741,9 +742,9 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
             node.setParentId(null);
             IPSUiService service = PSUiServiceLocator.getUiService();
             try { service.saveHierarchyNode(node); } catch (PSUiException e) { throw new RuntimeException(e); }
-            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8583, same as
-            // #8582/#5978/#6145) — CMS hierarchy logical path segment, not an OS path.
-            nodePath.insert(0, "/" + node.getName());
+            // The node name was already inserted at the top of this branch; do not insert it
+            // again or an orphan promoted to top level gets a duplicated path segment
+            // ("/name/name" instead of "/name").
          }
       }
 
