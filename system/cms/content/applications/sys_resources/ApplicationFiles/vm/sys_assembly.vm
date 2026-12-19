@@ -321,35 +321,37 @@ one for ending div and one for showing an image with anchor link around it.
 #end##
 #end
 
+## #8541: legacy AA client handlers retired with the Dojo runtime;
+## AA decoration elements are inert markers only.
 ##Macro for page image
-#macro(__addAaPageImg)#if($sys_aamode != 1 && ($sys.ltActiveAssembly || $sys.activeAssembly))<a href="javascript:void(0)" id='img.$sys.aautils.getPageObjectId($sys.assemblyItem)' onclick="ps.aa.controller.activate(this)"><img class="PsAaObjectImage" src="../sys_resources/images/aa/page_0.gif" title="Page"/></a>#end#end
+#macro(__addAaPageImg)#if($sys_aamode != 1 && ($sys.ltActiveAssembly || $sys.activeAssembly))<a href="javascript:void(0)" id='img.$sys.aautils.getPageObjectId($sys.assemblyItem)'><img class="PsAaObjectImage" src="../sys_resources/images/aa/page_0.gif" title="Page"/></a>#end#end
 
 ##Macro for slot start
-#macro(__startAaSlotDiv $slotname)#if ($sys.currentslot.active)<div class="PsAaSlot" psAaLabel="$sys.currentslot.slot.label" id='$sys.aautils.getSlotObjectId($sys.assemblyItem, $slotname)' #if($sys_aamode == 1)onmouseover="ps.DivActionHelper.handleDivHover(this, true)" onmouseout="ps.DivActionHelper.handleDivHover(this,  false)"#end>#end#end
+#macro(__startAaSlotDiv $slotname)#if ($sys.currentslot.active)<div class="PsAaSlot" psAaLabel="$sys.currentslot.slot.label" id='$sys.aautils.getSlotObjectId($sys.assemblyItem, $slotname)'>#end#end
 
 ##Macro for slot end
 #macro(__endAaSlotDiv)#if ($sys.currentslot.active)</div>#end#end
 
 ##Macro for slot image
-#macro(__addAaSlotImg $slotname)#if ($sys_aamode != 1 && $sys.currentslot.active)#set($slotid = $sys.asm.findSlotByName($slotname).GUID.UUID)#set($title = $sys.item.getProperty("rx:sys_title").String)<a href="javascript:void(0)"id='img.$sys.aautils.getSlotObjectId($sys.assemblyItem, $slotname)' onmousedown="ps.aa.controller.activate(this)"><img class="PsAaObjectImage" src="../sys_resources/images/aa/slot_0.gif" title='Slot'/></a>#set($sys_activeitemid = $rx.asmhelper.getSingleParamValue($sys.params,"sys_activeitemid"))$sys.currentslot.slot.label#end#end
+#macro(__addAaSlotImg $slotname)#if ($sys_aamode != 1 && $sys.currentslot.active)#set($slotid = $sys.asm.findSlotByName($slotname).GUID.UUID)#set($title = $sys.item.getProperty("rx:sys_title").String)<a href="javascript:void(0)"id='img.$sys.aautils.getSlotObjectId($sys.assemblyItem, $slotname)'><img class="PsAaObjectImage" src="../sys_resources/images/aa/slot_0.gif" title='Slot'/></a>#set($sys_activeitemid = $rx.asmhelper.getSingleParamValue($sys.params,"sys_activeitemid"))$sys.currentslot.slot.label#end#end
 
 ##Macro for snippet start
-#macro(__startAaSnippetDiv $relresult $slotname)#if ($sys.currentslot.active)#set($id = $relresult.Id)#set($title = $rx.asmhelper.getTitle($id))<div class="PsAaSnippet" psAaLabel="$title" id='$sys.aautils.getSnippetObjectId($relresult, $slotname)' #if($sys_aamode == 1)onmouseover="ps.DivActionHelper.handleDivHover(this, true)" onmouseout="ps.DivActionHelper.handleDivHover(this, false)"#end>#end#end
+#macro(__startAaSnippetDiv $relresult $slotname)#if ($sys.currentslot.active)#set($id = $relresult.Id)#set($title = $rx.asmhelper.getTitle($id))<div class="PsAaSnippet" psAaLabel="$title" id='$sys.aautils.getSnippetObjectId($relresult, $slotname)'>#end#end
 
 ##Macro for snippet end
 #macro(__endAaSnippetDiv)#if ($sys.currentslot.active)</div>#end#end
 
 ##Macro for snippet image
-#macro(__addAaSnippetImg $relresult $slotname)#if ($sys_aamode != 1 && $sys.currentslot.active)#set($id = $relresult.Id)#set($title = $rx.asmhelper.getTitle($id))<a href="javascript:void(0)" id='img.$sys.aautils.getSnippetObjectId($relresult, $slotname)' onclick="ps.aa.controller.activate(this)"><img class="PsAaObjectImage" src="../sys_resources/images/aa/snippet_0.gif"title="Snippet"/></a>#end#end
+#macro(__addAaSnippetImg $relresult $slotname)#if ($sys_aamode != 1 && $sys.currentslot.active)#set($id = $relresult.Id)#set($title = $rx.asmhelper.getTitle($id))<a href="javascript:void(0)" id='img.$sys.aautils.getSnippetObjectId($relresult, $slotname)'><img class="PsAaObjectImage" src="../sys_resources/images/aa/snippet_0.gif"title="Snippet"/></a>#end#end
 
 ##Macro for field start
-#macro(__startAaFieldDiv $fieldname $pagelink)#if ($sys.activeAssembly)#set($fn = $rx.string.extractFieldName($fieldname) )<div id='$sys.aautils.getFieldObjectId($sys.assemblyItem, $fn)' fieldLink="$pagelink" class="PsAaField" onclick="return ps.aa.controller.fieldEdit.editField(this, event);" onmouseover="ps.DivActionHelper.handleDivHover(this, true)" onmouseout="ps.DivActionHelper.handleDivHover(this, false)">#end#end
+#macro(__startAaFieldDiv $fieldname $pagelink)#if ($sys.activeAssembly)#set($fn = $rx.string.extractFieldName($fieldname) )<div id='$sys.aautils.getFieldObjectId($sys.assemblyItem, $fn)' fieldLink="$pagelink" class="PsAaField">#end#end
 
 ##Macro for field end
 #macro(__endAaFieldDiv)#if ($sys.activeAssembly)</div> #end#end
 
 ##Macro for field image
-#macro (__addAaFieldImage $fieldname)#if ($sys_aamode != 1 && $sys.activeAssembly)#set($fn = $rx.string.extractFieldName($fieldname) )<a href="javascript:void(0)" id='img.$sys.aautils.getFieldObjectId($sys.assemblyItem, $fn)' onclick="ps.aa.controller.activate(this)"><img align="absmiddle" class="PsAaObjectImage" src="../sys_resources/images/aa/field_0.gif" title="Field"/></a>#end#end
+#macro (__addAaFieldImage $fieldname)#if ($sys_aamode != 1 && $sys.activeAssembly)#set($fn = $rx.string.extractFieldName($fieldname) )<a href="javascript:void(0)" id='img.$sys.aautils.getFieldObjectId($sys.assemblyItem, $fn)'><img align="absmiddle" class="PsAaObjectImage" src="../sys_resources/images/aa/field_0.gif" title="Field"/></a>#end#end
 
 #******************************************************************************
 The following four macros give the javascript escaped objectids

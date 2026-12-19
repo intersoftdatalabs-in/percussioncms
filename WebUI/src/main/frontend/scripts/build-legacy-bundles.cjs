@@ -860,7 +860,8 @@ const STANDALONE_NPM_COPIES = [
 
 /**
  * Copy standalone npm library files into target/generated-webui/cm/ so they can
- * be loaded individually via <script> tags (e.g. sys_aaPageHeader.html).
+ * be loaded individually via <script> tags (e.g. by the classic
+ * common_js.jsp hosts such as importTemplate.jsp).
  * Does not write under src/main/webapp (source tree stays sealed).
  * Throws when a `required` npm source is missing (fail-fast for the #5660 trio).
  */

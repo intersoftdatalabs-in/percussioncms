@@ -17,7 +17,7 @@
 
 import type { PublishingLogEntry, SitePublishLogRequest } from "./types";
 
-/** Minuet date-range options (publishLogTemplates.jsp). */
+/** Minuet date-range options (retired publishLogTemplates.jsp, #8541). */
 export const LOG_DAYS_OPTIONS = [3, 5, 10] as const;
 
 /** Minuet max-count options. */

@@ -120,14 +120,6 @@
       		  hasEditLiveControls = true;
          		]]></script>
 				</xsl:if>
-				<xsl:variable name="escapedTitle">
-					<xsl:call-template name="replace-string">
-						<xsl:with-param name="text"
-							select="Workflow/ContentStatus/Title" />
-						<xsl:with-param name="replace" select='"&#39;"' />
-						<xsl:with-param name="with" select='"\&#39;"' />
-					</xsl:call-template>
-				</xsl:variable>
 				<script><![CDATA[
 			var contentEditor = "yes";
 			var canSubmit = true;
@@ -168,29 +160,10 @@
          {
             if(window.opener.ps_updateFlag && isOpenerActiveAssembly())
             {
-               var cid = "]]><xsl:value-of
-					select="$syscontentid" /><![CDATA[";
-               if(window.name == "PsAaEditItem")
-               {
-                  window.opener.ps.aa.controller.updateAllFields(']]><xsl:value-of
-					select="$escapedTitle" /><![CDATA[');
-               }
-               else if(window.name == "PsAaCreateItem" && cid.length>0)
-               {
-                  var data = window.opener.ps.aa.controller.newItemData;
-                  if(data)
-                  {
-                  	window.opener.ps.aa.controller.postCreateItem(
-                  	data.slotId,data.itemId,data.position,
-                  	data.newData,cid);
-                        window.opener.ps.aa.controller.newItemData = null;
-                  }
-               }
-               else
-               {
-                  //it is assumed to be legacy aa and refresh the whole page to get the changes.
-                  window.opener.location.href = window.opener.location.href;
-               }
+               // #8541: the legacy AA controller fast paths (edit/create
+               // item) were retired with the Dojo runtime; refresh the
+               // whole opener page to pick up the saved changes.
+               window.opener.location.href = window.opener.location.href;
                window.opener.ps_updateFlag = false;
             }
          }

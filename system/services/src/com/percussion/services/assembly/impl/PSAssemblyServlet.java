@@ -38,7 +38,6 @@ import com.percussion.util.PSStringTemplate.PSStringTemplateException;
 import com.percussion.utils.exceptions.PSExceptionHelper;
 import com.percussion.utils.jexl.IPSScript;
 import com.percussion.utils.jexl.PSJexlEvaluator;
-import com.percussion.utils.request.PSRequestInfo;
 import com.percussion.utils.string.PSStringUtils;
 import com.percussion.utils.timing.PSStopwatch;
 import org.apache.commons.io.IOUtils;
@@ -55,9 +54,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.util.Enumeration;
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Properties;
 
 /**
@@ -329,7 +325,8 @@ public class PSAssemblyServlet extends HttpServlet
       // output the whole business in bytes again
       StringBuilder builder = new StringBuilder(page.length() + 200);
       builder.append(abovehead);
-      addAAJavaScript(builder, getLocale(), request);
+      // #8541: legacy AA page-header script block retired with the
+      // Dojo runtime (sys_aaPageHeader.html); no header is injected.
       builder.append(head);
       addAATitlebar(result, addPageDecoration, builder, request);
       builder.append(belowbody);
@@ -339,9 +336,6 @@ public class PSAssemblyServlet extends HttpServlet
          builder.insert(builder.toString().toLowerCase().indexOf(END_BODY_TAG),
                "\n</div>\n");
       }
-      builder.insert(builder.toString().toLowerCase().indexOf(END_BODY_TAG),
-            PSAAStubUtil.getAaPageFooter());
-
       builder.append(end);
 
       // Back to a string
@@ -356,41 +350,6 @@ public class PSAssemblyServlet extends HttpServlet
          os.write(outbytes);
          os.flush();
       }
-   }
-
-   /**
-    * @return the locale of the request.
-    */
-   private String getLocale()
-   {
-      String locale = (String) PSRequestInfo
-            .getRequestInfo(PSRequestInfo.KEY_LOCALE);
-      if (locale == null)
-         locale = Locale.getDefault().toString();
-      return locale;
-   }
-
-   /**
-    * Add javascript for the head section of the page
-    *
-    * @param builder the builder, assumed never <code>null</code>
-    * @param locale the locale, assumed never <code>null</code>
-    * @param request the request, assumed never <code>null</code>
-    * @throws PSStringTemplateException
-    */
-   private void addAAJavaScript(StringBuilder builder, String locale,
-         HttpServletRequest request) throws PSStringTemplateException
-   {
-      Locale.getDefault();
-
-      Map<String, String> vars = new HashMap<>();
-      vars.put("AAMODE", getAAMode(request));
-      vars.put("RXROOT", getRoot(request));
-      vars.put("ROOT", "..");
-      vars.put("LOCALE", locale);
-      vars.put("isDebug", request.getParameter("isDebug"));
-      vars.put("debugAtAllCosts", request.getParameter("debugAtAllCosts"));
-      builder.append(PSAAStubUtil.getAaPageHeader().expand(vars));
    }
 
    /**
@@ -411,16 +370,13 @@ public class PSAssemblyServlet extends HttpServlet
       throws PSStringTemplateException, PSAssemblyException,
       PSMissingBeanConfigurationException, JSONException
    {
-      Map<String, String> vars = new HashMap<>();
-      vars.put("RXROOT", getRoot(request));
-      vars.put("ROOT", "..");
-      vars.put("LOCALE", getLocale());
       IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
       PSLegacyGuid lg = (PSLegacyGuid) result.getId();
       PSComponentSummary summary = cms.loadComponentSummary(lg.getContentId());
       String id = PSAAUtils.getPageObjectId(result);
 
-      builder.append(PSAAStubUtil.getAaPageActionBar().expand(vars));
+      // #8541: legacy AA action-bar fragment (sys_aaPageActionBar.html)
+      // retired with the Dojo runtime; no action bar is injected.
       boolean isIconAAMode = !getAAMode(request).equals("1");
       if(addPageDecoration)
       {
@@ -428,27 +384,14 @@ public class PSAssemblyServlet extends HttpServlet
             + "\" id='" + id + "'>\n");
          if(isIconAAMode)
          {
-            builder.append("<a href='javascript:void(0)' " + "id='img." + id
-            + "' onclick='ps.aa.controller.activate(this)'>"
+            builder.append("<a href='javascript:void(0)' " + "id='img." + id + "'>"
             + "<img align='absmiddle' border='0' "
+            // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8541,
+            // same as #50) — "../sys_resources/..." is a browser URL path, not an OS join.
             + "src='../sys_resources/images/aa/page_0.gif' "
             + "title='Activate page'/></a>");
          }
       }
-   }
-
-   /**
-    * Calculate root url
-    *
-    * @param request the servlet request, assumed never <code>null</code>
-    * @return the root url, never <code>null</code> or empty
-    *
-    */
-   private String getRoot(HttpServletRequest request)
-   {
-      String url = request.getRequestURL().toString();
-      int lastslash = url.indexOf("/assembler");
-      return url.substring(0, lastslash);
    }
 
    /**

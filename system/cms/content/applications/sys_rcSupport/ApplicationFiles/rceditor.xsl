@@ -29,9 +29,6 @@
             <link rel="stylesheet" type="text/css" href="/rx_resources/css/templates.css"/>
             <link rel="stylesheet" type="text/css" href="{concat('/rx_resources/css/',$lang,'/templates.css')}"/>
 			<script language="javascript" src="../tmx/tmx.jsp?sys_lang={$lang}">;</script>
-			<script src="../sys_resources/dojo/dojo.js">;</script>
-			<script src="../sys_resources/ps/content/History.js">;</script>
-			<script src="../sys_resources/ps/content/SelectTemplates.js">;</script>
             <script><![CDATA[
 			    /**
                  * Global variables needed for the browse dialog
@@ -39,7 +36,6 @@
                var ___cBackFunction = null;
                var ___slotId = null;
                var ___bws = null;
-               var ___bwsMode = ps.util.BROWSE_MODE_ACTIVE_ASSEMBLY_TABLE_EDITOR;
                var __rxroot = "";
 
                function onClose()
@@ -74,46 +70,11 @@
                }
 			   function ___openSearch(slotid, url)
 			   {
-                   var cId = ]]><xsl:value-of select="//@contentid"/>
-				   <xsl:choose>
-				      <xsl:when test="//@inlineSearchUsesContentBrowser = 'false'">
-                                         var useContentBrowser = false;
-				      </xsl:when>
-				      <xsl:otherwise>
-                                         var useContentBrowser = true;
-				      </xsl:otherwise>
-				   </xsl:choose>
-
-				   <![CDATA[;
-				   if(useContentBrowser)
-				   {
-					   var response = ps.io.Actions.getContentTypeByContentId(cId);
-					   if(response.isSuccess())
-					  {
-						 var cType = response.getValue().sys_contenttypeid;
-						 ___slotId ='["1","'
-						   + cId + '",null,null,null,null,null,"' 
-	                       + cType + '",null,"' 
-	                       + slotid + '",null,null,null,null,null]';
-                         ___cBackFunction = function()
-						     {
-							    window.location.reload();
-							 };
-                         ___bws = window.open(ps.util.CONTENT_BROWSE_URL, "contentBrowerDialog",
-		                    "resizable=1;status=0,toolbar=0,scrollbars=0,menubar=0,location=0,directories=0,width=750,height=500"); 
-					   }
-					  else
-					  {
-						 ps.io.Actions.maybeReportActionError(response);
-						 return;
-					  }
-				   }
-				   else
-				   {
-                       // Open legacy search
-					   window.open(url, "searchitems","toolbar=0,location=0,directories=0,status=0,menubar=0,scrollbars=1,resizable=1,width=500,height=400,z-lock=1");
-				   }
-			   }			   
+                   // Legacy search (#8541): the legacy content-browser
+                   // path was retired with the Dojo runtime, so always
+                   // open the legacy search window.
+                   window.open(url, "searchitems","toolbar=0,location=0,directories=0,status=0,menubar=0,scrollbars=1,resizable=1,width=500,height=400,z-lock=1");
+			   }
             ]]></script>
          </head>
          <body onload="self.focus()">

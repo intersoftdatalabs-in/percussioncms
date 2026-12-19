@@ -1,5 +1,6 @@
 <%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
 <%@ page import="com.percussion.services.utils.jspel.PSRoleUtilities" %>
+<%@ page import="org.apache.commons.text.StringEscapeUtils" %>
 <%@ taglib uri="/WEB-INF/tmxtags.tld" prefix="i18n"%>
 <%@ taglib uri="http://www.owasp.org/index.php/Category:OWASP_CSRFGuard_Project/Owasp.CsrfGuard.tld" prefix="csrf" %>
 
@@ -59,7 +60,7 @@
                 <i18n:message key = "perc.ui.import.template@Select Template File"/>
             </div>
             <%if(status != null){%>
-                <div id="per-import-message" class="perc-import-upload-error"><%=message%></div>
+                <div id="per-import-message" class="perc-import-upload-error"><%= message == null ? "" : StringEscapeUtils.escapeHtml4(message) %></div>
             <%}%>
         </csrf:form>
     </body>

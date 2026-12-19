@@ -386,7 +386,7 @@ public class PSPageTree implements IPSWidgetHandler {
    }
 
    private static PSStringTemplate TREE_ROOT_NODE_TEMPLATE = new PSStringTemplate(
-      "<div id=\"pageTreeRoot\" actionsDisabled=\"addChild;remove;move\" dojoType=\"TreeNodeV3\" "
+      "<div id=\"pageTreeRoot\" actionsDisabled=\"addChild;remove;move\" "
          + "expandLevel=\"1\" title=\"{TITLE}\" isFolder=\"true\" "
          + "objectId=\'{OBJECTID}\'></div>");
 

@@ -10,6 +10,7 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -23,38 +24,27 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * Guards the issue #8076 retirement of legacy UI artifacts.
+ * Guards legacy UI retirement (#8076, extended by #8541).
  *
- * <p>Covers the two provably-dead references found by the #8076 audit:
+ * <p>#8076 retired the dead {@code $appletparams} variable in {@code sys_Compare
+ * leftframe.xsl} (defined but never consumed; the Java-applet help block it described can no
+ * longer run in any supported browser).
  *
- * <ul>
- *   <li>The {@code $appletparams} variable in {@code sys_Compare leftframe.xsl} was defined but
- *       never consumed by any template — the Java-applet help block it described can no longer
- *       run in any supported browser, and nothing in the stylesheet referenced it.
- *   <li>{@code sys_aaPageHeader.html} carried a {@code ps/widget/keyboard.js} script tag for a
- *       file that does not exist anywhere in the repository (dangling 404 in DEBUG_DOJO builds).
- * </ul>
- *
- * <p>The remaining {@code ps/*.js} modules and the {@code <AppletParams>} blocks in
- * {@code cxpage.xsl}, {@code dependencytree.xsl} and {@code itemassembly.xsl} are still wired
- * into live Active Assembly / Content Explorer surfaces (verified by the #8076 audit), so this
- * test pins "zero broken references" instead of pinning their presence: every
- * {@code sys_resources/ps/*.js} script source declared by {@code sys_aaPageHeader.html} must
- * resolve to a file on disk.
+ * <p>#8541 retired the remaining broken Dojo 0.4.3 / {@code ps.*} runtime: the vendor {@code
+ * dojo/dojo.js} was already deleted (#1197), the WebUI Dojo dialog fragments were deleted
+ * (#8344), and the SPA Explorer/Assembly surfaces replaced the legacy Active Assembly chrome.
+ * The {@code ps/**} modules, {@code sos/widget/ImageGallery.js}, the {@code sys_aaPage*.html}
+ * AA fragments, {@code html/tests/testTest.html} and {@code js/editorinline.js} are therefore
+ * gone, and the surviving XSL/Java call sites must not reference Dojo or {@code ps.*} again.
+ * {@code importTemplate.jsp} stays alive as the {@code common_js.jsp} Playwright host (until
+ * #8077); its reflected {@code message} parameter is covered by the WebUI security test.
  */
-@DisplayName("Legacy UI retirement guards (issue #8076)")
+@DisplayName("Legacy UI retirement guards (issues #8076, #8541)")
 class PSLegacyUiRetirementTest {
-
-  private static final Pattern PS_SCRIPT_SRC =
-      Pattern.compile("sys_resources/(ps/[A-Za-z0-9_./-]+\\.js)");
 
   private static Path applicationsDir() {
     Path dir = Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
@@ -76,13 +66,43 @@ class PSLegacyUiRetirementTest {
             + System.getProperty("user.dir"));
   }
 
+  /** system/ module root: {@code <system>/cms/content/applications} up three levels. */
+  private static Path systemDir() {
+    return applicationsDir().getParent().getParent().getParent();
+  }
+
+  /** Resolve a slash-separated logical path segment-by-segment (no hardcoded separators). */
+  private static Path resolveLogical(Path base, String logicalPath) {
+    Path target = base;
+    for (String segment : logicalPath.split("/")) {
+      target = target.resolve(segment);
+    }
+    return target;
+  }
+
   private static String readUtf8(Path file) throws IOException {
     assertTrue(Files.isRegularFile(file), "Expected legacy UI file to exist: " + file);
     return Files.readString(file, StandardCharsets.UTF_8);
   }
 
+  private static void assertAbsent(Path base, String logicalPath) {
+    Path target = resolveLogical(base, logicalPath);
+    assertFalse(
+        Files.exists(target), "Retired legacy UI artifact must not return: " + logicalPath);
+  }
+
+  private static void assertNotContains(Path base, String logicalPath, String... needles)
+      throws IOException {
+    String content = readUtf8(resolveLogical(base, logicalPath));
+    for (String needle : needles) {
+      assertFalse(
+          content.contains(needle),
+          logicalPath + " must not contain retired Dojo/ps reference: " + needle);
+    }
+  }
+
   @Test
-  @DisplayName("sys_Compare leftframe.xsl carries no dead AppletParams block")
+  @DisplayName("sys_Compare leftframe.xsl carries no dead AppletParams block (#8076)")
   void leftframeHasNoAppletParams() throws IOException {
     Path leftframe =
         applicationsDir()
@@ -95,39 +115,76 @@ class PSLegacyUiRetirementTest {
   }
 
   @Test
-  @DisplayName("sys_aaPageHeader.html has no dangling ps/*.js script references")
-  void aaPageHeaderScriptRefsResolve() throws IOException {
-    Path header =
-        applicationsDir()
-            .resolve("sys_resources")
-            .resolve("ApplicationFiles")
-            .resolve("html")
-            .resolve("sys_aaPageHeader.html");
-    String html = readUtf8(header);
+  @DisplayName("Dojo 0.4.3 ps.* runtime files are removed (#8541)")
+  void dojoPsRuntimeFilesAreRemoved() {
+    Path applicationFiles =
+        resolveLogical(applicationsDir(), "sys_resources/ApplicationFiles");
+    assertAbsent(applicationFiles, "ps");
+    assertAbsent(applicationFiles, "sos/widget/ImageGallery.js");
+    assertAbsent(applicationFiles, "sos/manifest.js");
+    assertAbsent(applicationFiles, "html/sys_aaPageHeader.html");
+    assertAbsent(applicationFiles, "html/sys_aaPageActionBar.html");
+    assertAbsent(applicationFiles, "html/sys_aaPageFooter.html");
+    assertAbsent(applicationFiles, "html/tests/testTest.html");
+    assertAbsent(applicationFiles, "js/editorinline.js");
+  }
 
-    assertFalse(
-        html.contains("keyboard.js"),
-        "Dangling ps/widget/keyboard.js reference retired by #8076 must not return");
+  @Test
+  @DisplayName("Surviving XSL call sites carry no Dojo/ps references (#8541)")
+  void xslCallSitesHaveNoDojoReferences() throws IOException {
+    assertNotContains(
+        applicationsDir(),
+        "sys_rcSupport/ApplicationFiles/rceditor.xsl",
+        "dojo/dojo.js",
+        "sys_resources/ps/",
+        "ps.io.Actions",
+        "ps.util.");
+    assertNotContains(
+        applicationsDir(),
+        "sys_resources/ApplicationFiles/stylesheets/singleFieldEdit.xsl",
+        "dojoType",
+        "ps.aa.controller",
+        "psDojoButtons");
+    assertNotContains(
+        applicationsDir(),
+        "sys_resources/ApplicationFiles/stylesheets/activeEdit.xsl",
+        "dojoType",
+        "ps.aa.controller",
+        "escapedTitle");
+    assertNotContains(
+        applicationsDir(),
+        "sys_searchSupport/ApplicationFiles/getQuery.xsl",
+        "dojoType");
+    assertNotContains(
+        applicationsDir(),
+        "sys_resources/ApplicationFiles/vm/sys_assembly.vm",
+        "ps.aa.controller",
+        "DivActionHelper");
+  }
 
-    Path applicationFilesRoot =
-        applicationsDir().resolve("sys_resources").resolve("ApplicationFiles");
-    Matcher matcher = PS_SCRIPT_SRC.matcher(html);
-    List<String> missing = new ArrayList<>();
-    int count = 0;
-    while (matcher.find()) {
-      count++;
-      // Resolve segment-by-segment so no platform separator is hardcoded.
-      Path target = applicationFilesRoot;
-      for (String segment : matcher.group(1).split("/")) {
-        target = target.resolve(segment);
-      }
-      if (!Files.isRegularFile(target)) {
-        missing.add(matcher.group(1));
-      }
-    }
-    assertTrue(count > 0, "Expected sys_aaPageHeader.html to declare ps/*.js scripts");
-    assertTrue(
-        missing.isEmpty(),
-        "Dangling ps/*.js script references in sys_aaPageHeader.html: " + missing);
+  @Test
+  @DisplayName("Java AA handlers emit no Dojo markup and load no AA fragments (#8541)")
+  void javaHandlersHaveNoDojoReferences() throws IOException {
+    assertNotContains(
+        systemDir(),
+        "services/src/com/percussion/services/aaclient/PSActionBar.java",
+        "dojoType");
+    assertNotContains(
+        systemDir(),
+        "services/src/com/percussion/services/aaclient/PSPageTree.java",
+        "dojoType");
+    assertNotContains(
+        systemDir(),
+        "services/src/com/percussion/services/aaclient/PSAAStubUtil.java",
+        "sys_aaPageHeader",
+        "sys_aaPageActionBar",
+        "sys_aaPageFooter");
+    assertNotContains(
+        systemDir(),
+        "services/src/com/percussion/services/assembly/impl/PSAssemblyServlet.java",
+        "getAaPageHeader",
+        "getAaPageActionBar",
+        "getAaPageFooter",
+        "ps.aa.controller");
   }
 }
