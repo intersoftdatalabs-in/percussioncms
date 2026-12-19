@@ -15,7 +15,7 @@
  */
 
 import React from "react";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   applyPersistedStepWrite,
@@ -578,6 +578,12 @@ describe("WorkflowSection", () => {
     // may run. Per-step updates replace a step's whole transition list, so
     // any write here would destroy Reject/custom transitions.
     fireEvent.click(screen.getByTestId("save-workflow-button"));
+    // #8618 flake guard: wait for real save settlement. The editor unmounts
+    // only after handleSave's sync resolves (setIsEditing(false) runs after
+    // every write); the section testid alone is not settlement evidence.
+    await waitFor(() => {
+      expect(screen.queryByTestId("perc-workflow-editor")).toBeNull();
+    });
     await waitFor(() => {
       expect(screen.getByTestId("perc-workflow-section")).toBeTruthy();
     });
@@ -698,6 +704,10 @@ describe("WorkflowSection", () => {
 
     // Attempt 2 (retry): only Step B may be sent — Step A already persisted.
     fireEvent.click(screen.getByTestId("save-workflow-button"));
+    // #8618 flake guard: editor unmounts only once the retry sync resolves.
+    await waitFor(() => {
+      expect(screen.queryByTestId("perc-workflow-editor")).toBeNull();
+    });
     await waitFor(() => {
       expect(screen.getByTestId("perc-workflow-section")).toBeTruthy();
     });
@@ -752,6 +762,13 @@ describe("WorkflowSection", () => {
     expect(update.mock.calls[0][1]).toBe("Draft");
     expect((update.mock.calls[0][2] as { name: string }).name).toBe("Draft Renamed");
 
+    // #8618: flush pending React work so the editor's persisted-baseline
+    // identity sync (useEffect advancing originalName to Draft Renamed)
+    // has run before the re-edit below captures it. Without this, under
+    // full-suite load the Edit click can capture the stale "Draft"
+    // identity and attempt 2 plans create+delete instead of the update.
+    await act(async () => {});
+
     // The user edits the renamed step again: it must rename from its
     // PERSISTED name (Draft Renamed), not the stale original (Draft) —
     // a stale identity would 404 against the server.
@@ -764,6 +781,14 @@ describe("WorkflowSection", () => {
     // Attempt 2: exactly one more update (from Draft Renamed), the create
     // retried once, no create/delete replay of the renamed step.
     fireEvent.click(screen.getByTestId("save-workflow-button"));
+    // #8618 flake guard (WebUI AGENTS.md): wait for save settlement — the
+    // editor unmounts only after handleSave's step sync resolves, i.e.
+    // after the retry's second update has actually been issued. The bare
+    // perc-workflow-section wait passed under full-suite load before that
+    // update landed (expected [["Draft","Draft Renamed"], …], got one call).
+    await waitFor(() => {
+      expect(screen.queryByTestId("perc-workflow-editor")).toBeNull();
+    });
     await waitFor(() => {
       expect(screen.getByTestId("perc-workflow-section")).toBeTruthy();
     });
@@ -812,6 +837,10 @@ describe("WorkflowSection", () => {
     // Attempt 2: the workflow exists now — PUT, never a second POST — and
     // both step creates run (Step A retried, Step B first attempted here).
     fireEvent.click(screen.getByTestId("save-workflow-button"));
+    // #8618 flake guard: editor unmounts only once the retry sync resolves.
+    await waitFor(() => {
+      expect(screen.queryByTestId("perc-workflow-editor")).toBeNull();
+    });
     await waitFor(() => {
       expect(screen.getByTestId("perc-workflow-section")).toBeTruthy();
     });
