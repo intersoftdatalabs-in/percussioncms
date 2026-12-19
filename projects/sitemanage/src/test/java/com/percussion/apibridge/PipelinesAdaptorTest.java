@@ -75,6 +75,7 @@ import com.percussion.rest.pipelines.PipelineMapperEntry;
 import com.percussion.rest.pipelines.PipelineMapperGuessRequest;
 import com.percussion.rest.pipelines.PipelinePager;
 import com.percussion.rest.pipelines.PipelineNotifierRecipient;
+import com.percussion.security.validation.URLValidationConfig;
 import com.percussion.server.PSServer;
 import com.percussion.rest.pipelines.PipelineHttpDiagnostics;
 import com.percussion.rest.pipelines.PipelineNotifierTestResult;
@@ -7422,6 +7423,46 @@ class PipelinesAdaptorTest {
           adaptor.getHttpDiagnostics(URI.create("http://localhost/"), "127.0.0.1");
       assertEquals(Boolean.TRUE, loopback.getEvaluatedAllowed());
     } finally {
+      propsField.set(null, previous);
+    }
+  }
+
+  @Test
+  void httpDiagnostics_fullUrlHonorsGlobalBlockList() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> mock(IPSPipelineIrService.class),
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+    Field propsField = PSServer.class.getDeclaredField("ms_serverProps");
+    propsField.setAccessible(true);
+    Object previous = propsField.get(null);
+    try {
+      PSProperties props = new PSProperties();
+      props.put(PSPipelineHttpHostAllowList.PROP_ALLOWED_HOSTS, "erp.example");
+      propsField.set(null, props);
+      URLValidationConfig.setDefault(
+          URLValidationConfig.builder().addBlockPattern("https://erp.example/*").build());
+
+      PipelineHttpDiagnostics blocked =
+          adaptor.getHttpDiagnostics(URI.create("http://localhost/"), "https://erp.example/api");
+      assertEquals(Boolean.FALSE, blocked.getEvaluatedAllowed());
+      assertTrue(
+          blocked.getEvaluatedReason().contains("blocked"),
+          blocked.getEvaluatedReason());
+
+      // A bare host evaluation stays allow-list-only (no URL to glob-match).
+      PipelineHttpDiagnostics bareHost =
+          adaptor.getHttpDiagnostics(URI.create("http://localhost/"), "erp.example");
+      assertEquals(Boolean.TRUE, bareHost.getEvaluatedAllowed());
+    } finally {
+      URLValidationConfig.resetDefault();
       propsField.set(null, previous);
     }
   }

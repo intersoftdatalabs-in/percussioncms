@@ -5205,13 +5205,24 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     out.setInvalidEntries(allowList.getInvalidEntries());
     if (target != null && !target.isBlank()) {
       String trimmed = target.trim();
-      PSPipelineHttpHostAllowList.Evaluation evaluation =
-          trimmed.contains("://")
-              ? allowList.evaluateUrl(trimmed)
-              : allowList.evaluateHost(trimmed);
       out.setEvaluatedTarget(trimmed);
-      out.setEvaluatedAllowed(evaluation.allowed());
-      out.setEvaluatedReason(evaluation.reason());
+      if (trimmed.contains("://")) {
+        // Full URLs go through the exact runtime guard (allow-list + global URL block-list),
+        // so diagnostics can never report allowed for a target execute would reject (#8550
+        // Codex round 6). requireSafe performs no network I/O.
+        try {
+          PSPipelineHttpUrl.requireSafe(trimmed, "HTTP URL");
+          out.setEvaluatedAllowed(true);
+          out.setEvaluatedReason(allowList.evaluateUrl(trimmed).reason());
+        } catch (PSPipelineIrException e) {
+          out.setEvaluatedAllowed(false);
+          out.setEvaluatedReason(e.getMessage());
+        }
+      } else {
+        PSPipelineHttpHostAllowList.Evaluation evaluation = allowList.evaluateHost(trimmed);
+        out.setEvaluatedAllowed(evaluation.allowed());
+        out.setEvaluatedReason(evaluation.reason());
+      }
     }
     return out;
   }
