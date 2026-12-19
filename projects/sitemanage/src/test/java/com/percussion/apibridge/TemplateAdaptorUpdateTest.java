@@ -162,6 +162,57 @@ class TemplateAdaptorUpdateTest {
   }
 
   @Test
+  void updateTemplate_persistsLegacyVariantAssemblyUrlAndStyleSheet() throws Exception {
+    PSAssemblyTemplate template = mockTemplate("perc.variant.page", "legacyAssembler");
+    when(template.isVariant()).thenReturn(true);
+    stubLookup("perc.variant.page", template);
+
+    TemplateDetail body = new TemplateDetail();
+    body.setAssemblyUrl("  ../assembler/render  ");
+    body.setStyleSheet("  page.xsl  ");
+
+    adaptor.updateTemplate(null, "perc.variant.page", body);
+
+    verify(template).setAssemblyUrl("../assembler/render");
+    verify(template).setStyleSheetPath("page.xsl");
+    verify(asm).saveTemplate(template);
+  }
+
+  @Test
+  void updateTemplate_blankLegacyVariantPropertiesClearStoredValues() throws Exception {
+    PSAssemblyTemplate template = mockTemplate("perc.variant.page", "legacyAssembler");
+    when(template.isVariant()).thenReturn(true);
+    stubLookup("perc.variant.page", template);
+
+    TemplateDetail body = new TemplateDetail();
+    body.setAssemblyUrl("   ");
+    body.setStyleSheet("");
+
+    adaptor.updateTemplate(null, "perc.variant.page", body);
+
+    verify(template).setAssemblyUrl(null);
+    verify(template).setStyleSheetPath(null);
+    verify(asm).saveTemplate(template);
+  }
+
+  @Test
+  void updateTemplate_leavesLegacyVariantPropertiesWhenOmitted() throws Exception {
+    PSAssemblyTemplate template = mockTemplate("perc.variant.page", "legacyAssembler");
+    when(template.isVariant()).thenReturn(true);
+    stubLookup("perc.variant.page", template);
+
+    TemplateDetail body = new TemplateDetail();
+    body.setLabel("Variant renamed");
+
+    adaptor.updateTemplate(null, "perc.variant.page", body);
+
+    verify(template).setLabel("Variant renamed");
+    verify(template, never()).setAssemblyUrl(any());
+    verify(template, never()).setStyleSheetPath(any());
+    verify(asm).saveTemplate(template);
+  }
+
+  @Test
   void updateTemplate_replacesBindingsViaAddRemove() throws Exception {
     PSAssemblyTemplate template =
         mockTemplate("site.base", "Java/global/percussion/assembly/velocityAssembler");

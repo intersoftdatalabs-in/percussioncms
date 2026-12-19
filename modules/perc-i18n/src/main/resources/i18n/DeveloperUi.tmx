@@ -5394,5 +5394,38 @@
     <tu tuid="perc.ui.developer@Optional (default rx_setname)">
       <tuv xml:lang="en-us"><seg>Optional (default rx_setname)</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@Copy template">
+      <tuv xml:lang="en-us"><seg>Copy template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy design fields, source, bindings, slots, and content-type associations from">
+      <tuv xml:lang="en-us"><seg>Copy design fields, source, bindings, slots, and content-type associations from</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@The source is not locked or modified. Associated sites are not copied.">
+      <tuv xml:lang="en-us"><seg>The source is not locked or modified. Associated sites are not copied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New template name">
+      <tuv xml:lang="en-us"><seg>New template name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Start with a letter; use letters, digits, &#x27;.&#x27;, &#x27;_&#x27; or &#x27;-&#x27;; no spaces.">
+      <tuv xml:lang="en-us"><seg>Start with a letter; use letters, digits, &#x27;.&#x27;, &#x27;_&#x27; or &#x27;-&#x27;; no spaces.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copying...">
+      <tuv xml:lang="en-us"><seg>Copying...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not copy template.">
+      <tuv xml:lang="en-us"><seg>Could not copy template.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Template copied.">
+      <tuv xml:lang="en-us"><seg>Template copied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Assembly URL">
+      <tuv xml:lang="en-us"><seg>Assembly URL</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Style sheet">
+      <tuv xml:lang="en-us"><seg>Style sheet</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Legacy variant properties. Edit the assembly URL and style sheet path with the design lock held, then save.">
+      <tuv xml:lang="en-us"><seg>Legacy variant properties. Edit the assembly URL and style sheet path with the design lock held, then save.</seg></tuv>
+    </tu>
   </body>
 </tmx>

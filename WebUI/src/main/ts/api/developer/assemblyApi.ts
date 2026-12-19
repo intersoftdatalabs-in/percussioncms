@@ -176,6 +176,8 @@ export type TemplatePropertyFields = Partial<
   Pick<
     TemplateDetail,
     | "assembler"
+    | "assemblyUrl"
+    | "styleSheet"
     | "mimeType"
     | "charset"
     | "locationPrefix"
@@ -404,6 +406,34 @@ export async function createTemplate(
   const payload = await post<unknown>(
     PATHS.TEMPLATES,
     wrapTemplateDetailForWire(body),
+  );
+  return unwrapTemplateDetail(payload);
+}
+
+/** Jackson root for {@code TemplateCopyRequest} (POST /services/templates/{idOrName}/copy). */
+export const TEMPLATE_COPY_ROOT = "TemplateCopy";
+
+/** Wire JSON for template copy — a flat body fails server UNWRAP_ROOT_VALUE. */
+export function wrapTemplateCopyForWire(body: {
+  name: string;
+}): Record<string, { name: string }> {
+  return { [TEMPLATE_COPY_ROOT]: { name: body.name.trim() } };
+}
+
+/**
+ * POST /services/templates/{idOrName}/copy — Admin. Copies design fields (including legacy
+ * variant assemblyUrl / styleSheet), source, bindings, slots, and content-type associations
+ * to the new unique name. Does not lock or modify the source. Duplicate name is 409; invalid
+ * name is 400; missing source is 404.
+ */
+export async function copyTemplate(
+  idOrName: string,
+  newName: string,
+): Promise<TemplateDetail> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await post<unknown>(
+    `${PATHS.TEMPLATES}/${key}/copy`,
+    wrapTemplateCopyForWire({ name: newName }),
   );
   return unwrapTemplateDetail(payload);
 }

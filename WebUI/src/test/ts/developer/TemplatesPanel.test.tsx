@@ -14,6 +14,7 @@ import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { TemplateDetailPanel } from "../../../main/ts/developer/TemplateDetailPanel";
 
 vi.mock("../../../main/ts/api/developer/assemblyApi", () => ({
+  copyTemplate: vi.fn(),
   listTemplates: vi.fn(),
   listVariantTemplates: vi.fn(),
 }));
@@ -33,6 +34,7 @@ const TemplateCreatePanelMock = TemplateCreatePanel as unknown as ReturnType<
   typeof vi.fn
 >;
 
+const copyTemplate = assemblyApi.copyTemplate as ReturnType<typeof vi.fn>;
 const listTemplates = assemblyApi.listTemplates as ReturnType<typeof vi.fn>;
 const listVariantTemplates = assemblyApi.listVariantTemplates as ReturnType<
   typeof vi.fn
@@ -43,6 +45,7 @@ describe("TemplatesPanel", () => {
     (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
       message: (key: string) => key,
     };
+    copyTemplate.mockReset();
     listTemplates.mockReset();
     listVariantTemplates.mockReset();
     listVariantTemplates.mockResolvedValue([]);
@@ -454,5 +457,102 @@ describe("TemplatesPanel", () => {
     });
     expect(screen.queryByTestId("developer-tpl-detail")).toBeNull();
     expect(screen.queryByTestId("developer-object-target-notice")).toBeNull();
+  });
+
+  it("copies a template from a catalog row and opens the copy", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 42,
+        templateName: "perc.page",
+        templateLabel: "Page",
+        templateDescription: "Page template",
+      },
+    ]);
+    copyTemplate.mockResolvedValue({
+      templateId: 43,
+      name: "perc.page.copy",
+      label: "Page copy",
+    });
+    render(<TemplatesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-copy")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-copy"));
+    expect(screen.getByTestId("developer-tpl-copy-dialog")).toBeTruthy();
+    const confirm = screen.getByTestId(
+      "developer-tpl-copy-confirm",
+    ) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-tpl-copy-name"), {
+      target: { value: "perc.page.copy" },
+    });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(copyTemplate).toHaveBeenCalledWith("perc.page", "perc.page.copy");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-detail").textContent).toContain(
+        "perc.page.copy",
+      );
+    });
+    expect(screen.queryByTestId("developer-tpl-copy-dialog")).toBeNull();
+  });
+
+  it("rejects invalid copy names and cancels without posting", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 42,
+        templateName: "perc.page",
+        templateLabel: "Page",
+      },
+    ]);
+    render(<TemplatesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-copy")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-copy"));
+    const nameInput = screen.getByTestId("developer-tpl-copy-name");
+    const confirm = screen.getByTestId(
+      "developer-tpl-copy-confirm",
+    ) as HTMLButtonElement;
+    for (const bad of ["", "has space", "1bad", "perc.page"]) {
+      fireEvent.change(nameInput, { target: { value: bad } });
+      expect(confirm.disabled).toBe(true);
+    }
+    fireEvent.click(screen.getByTestId("developer-tpl-copy-cancel"));
+    expect(screen.queryByTestId("developer-tpl-copy-dialog")).toBeNull();
+    expect(copyTemplate).not.toHaveBeenCalled();
+  });
+
+  it("keeps catalog copy errors inside the dialog", async () => {
+    listTemplates.mockResolvedValue([
+      {
+        templateId: 42,
+        templateName: "perc.page",
+        templateLabel: "Page",
+      },
+    ]);
+    copyTemplate.mockRejectedValue({
+      status: 409,
+      statusText: "Conflict",
+      body: { message: "Template already exists: perc.page.copy" },
+    });
+    render(<TemplatesPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-copy")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-copy"));
+    fireEvent.change(screen.getByTestId("developer-tpl-copy-name"), {
+      target: { value: "perc.page.copy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-tpl-copy-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-tpl-copy-error").textContent).toContain(
+        "Template already exists",
+      );
+    });
+    expect(screen.getByTestId("developer-tpl-copy-dialog")).toBeTruthy();
+    expect(screen.getByTestId("developer-tpl-table")).toBeTruthy();
   });
 });

@@ -67,7 +67,18 @@ public class PSDeveloperTemplatePropertiesKeysTmxTest {
           "Delete template",
           "Delete this template?",
           "Template deleted.",
-          "Could not delete template.");
+          "Could not delete template.",
+          "Copy template",
+          "Copy design fields, source, bindings, slots, and content-type associations from",
+          "The source is not locked or modified. Associated sites are not copied.",
+          "New template name",
+          "Start with a letter; use letters, digits, '.', '_' or '-'; no spaces.",
+          "Copying...",
+          "Could not copy template.",
+          "Template copied.",
+          "Assembly URL",
+          "Style sheet",
+          "Legacy variant properties. Edit the assembly URL and style sheet path with the design lock held, then save.");
 
   @Test
   public void templateCreatePropertyDeleteKeys_areRegisteredWithEnglishFallback() throws Exception {

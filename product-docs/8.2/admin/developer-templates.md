@@ -1,7 +1,7 @@
 ---
 id: admin-developer-templates
 title: Developer Templates
-description: Lock, save, and unlock assembly templates from Developer Templates; create with the New template wizard, delete with confirmation, edit General assembly/publishing properties, browse and persist content-type associations; export and import design XML; edit source with Velocity snippet insert, bindings, and slots
+description: Lock, save, and unlock assembly templates from Developer Templates; create with the New template wizard, copy/clone templates, delete with confirmation, edit General assembly/publishing properties (including legacy variant assemblyUrl and styleSheet), browse and persist content-type associations; export and import design XML; edit source with Velocity snippet insert, bindings, and slots
 version: "8.2"
 order: 45
 tags: [admin, developer, templates]
@@ -13,18 +13,21 @@ tags: [admin, developer, templates]
 (`GET /services/templates`). Open a row to **lock**, edit label, description, source, JEXL
 bindings, contained slots, **content-type associations**, and **assembly/publishing
 properties**, **save while the lock is held**, then **unlock**. The catalog also exposes
-**New template** (a create wizard backed by `POST /services/templates`) and detail
-**Delete template** with an in-app confirmation (`DELETE /services/templates/{idOrName}`),
-plus **AS-08 import and export**, **design-session lock**, **content-type associations**,
-and **AS-09 snippet library** insert into template source.
+**New template** (a create wizard backed by `POST /services/templates`), per-row **Copy
+template** (and detail toolbar **Copy template**) with an in-app **Copy template** dialog
+(`POST /services/templates/{idOrName}/copy`), and detail **Delete template** with an
+in-app confirmation (`DELETE /services/templates/{idOrName}`), plus **AS-08 import and
+export**, **design-session lock**, **content-type associations**, and **AS-09 snippet
+library** insert into template source.
 
 ## Product path — catalog
 
 1. Sign in as **Admin** (export and import require the Admin role).
 2. Open **Developer → Templates**, or deep-link
    `spa.jsp?entry=developer&section=templates`.
-3. The catalog lists label, name, id, and description. Use the **Search** filter
-   or **Show legacy variants only** to narrow the list, then open a row to edit.
+3. The catalog lists label, name, id, description, folder, and a **Copy template**
+   action. Use the **Search** filter or **Show legacy variants only** to narrow the
+   list, then open a row to edit or choose **Copy template** to clone it.
 
 ## Editor tabs
 
@@ -34,7 +37,7 @@ shell's right context rail for full editing width):
 | Tab | Contents |
 |-----|----------|
 | **Source** | Velocity/XSL source editor with line-number gutter, syntax preview, **Insert snippet**, and **Copy source** (default tab when a non-variant template has source; omitted for legacy variants). |
-| **General** | **Label** and **Description** (plus inline **Set label** / **Set description** quick saves), and editable lock-gated **Assembly and publishing properties** (assembler, template type, output format, active assembly, MIME type, character set, location prefix/suffix, publish when, global template usage, and global template GUID); legacy variant indicator and any design gaps. |
+| **General** | **Label** and **Description** (plus inline **Set label** / **Set description** quick saves), and editable lock-gated **Assembly and publishing properties** (assembler, template type, output format, active assembly, MIME type, character set, location prefix/suffix, publish when, global template usage, and global template GUID; legacy variants also expose editable **Assembly URL** and **Style sheet**); legacy variant indicator and any design gaps. |
 | **Bindings** | Ordered JEXL variable bindings table (omitted for legacy variants). |
 | **Database publishing** | Editable database publishing connection properties (`$db.database`, `$db.drivertype`, `$db.resource`, `$db.origin`, `$db.action`, `$db.parent`) and target table rows (`$db.parent`, `$db.child[n]`) persisted via template bindings (omitted for legacy variants). |
 | **Slots** | Dual-list **Available** / **Selected** slush-bucket picker with per-pane filtering, bulk **Add all** / **Remove all**, and **Unassign** confirmation. |
@@ -88,6 +91,28 @@ On success the new template opens in the detail editor. Missing/invalid name,
 enum, global-template GUID, or unknown content-type validation failures and a
 duplicate name return **400** (no overwrite). Integrators can call
 `POST /services/templates` with a root-wrapped `TemplateDetail` JSON body.
+
+## Copy template
+
+Clone an existing template to a new unique name with **Copy template** on a catalog row
+or in the detail toolbar (`POST /services/templates/{idOrName}/copy`).
+
+1. Choose **Copy template** on a catalog row or on detail. The in-app **Copy template**
+   dialog opens with focus on **New template name** and shows the source template name.
+2. Enter a unique name that starts with a letter and uses only letters, digits, `.`, `_`,
+   or `-` (no spaces), then choose **Copy template**.
+3. On success the dialog closes, the catalog refreshes, and the copied template opens in
+   the detail editor.
+
+The copy carries the source design fields (label, description, source, assembler,
+assembly/publishing properties, and legacy variant **Assembly URL** / **Style sheet**
+values), ordered JEXL bindings, contained slots, and **content-type associations**. The
+source is neither locked nor modified; **associated sites are not copied**. **Cancel**
+(or **Escape**) posts nothing and returns focus to the invoking copy action. An invalid
+name is **400** (no request is sent for a blank, spaced, invalid-character, or same
+source name from the dialog), an existing name is **409** and nothing is created, a missing
+source is **404**, and non-Admin sessions are **403**. Copy is unavailable while a design
+lock is held on the source.
 
 ## Readback
 
@@ -183,15 +208,19 @@ The **General** tab shows a lock-gated **Assembly and publishing properties** fo
 `AutoIndex`, `NonHtml`), **MIME type**, **Character set**, **Location prefix**,
 **Location suffix**, **Publish when** (`Unspecified`, `Default`, `Always`, `Never`),
 **Global template usage** (`None`, `Default`, `Defined`, `Legacy`), and **Global
-template** GUID. The controls stay disabled until **Edit** acquires the design lock
+template** GUID. Legacy variant templates (`variant: true`) also show editable
+**Assembly URL** and **Style sheet** fields mapped to `assemblyUrl` and `styleSheet`.
+The controls stay disabled until **Edit** acquires the design lock
 and become editable while the lock is held.
 
 Choose **Save template** to send changed properties on `PUT /services/templates/{idOrName}`
 (unchanged fields are omitted); save releases the lock. After a successful save and
 reload, the same values read back from `GET`. An unknown enum value, a blank required
 enum value, or a `globalTemplate` that is not an existing template GUID is **400** and
-persists nothing; send an empty Guid to clear the global template reference. Non-Admin
-sessions are **403**; unlocked or stolen locks are **409**.
+persists nothing; send an empty Guid to clear the global template reference. Legacy variant
+`assemblyUrl` / `styleSheet` values are trimmed and blank clears the stored value; omit
+them to leave unchanged. Non-Admin sessions are **403**; unlocked or stolen locks are
+**409**.
 
 ## Delete template
 
@@ -383,9 +412,12 @@ Legacy **variant** templates (Workbench VARIANT subtype, `isVariant`) stay reada
 catalog objects. Tick **Show legacy variants only** above the catalog to list
 only variants (`GET /services/templates/variants`); each row carries a **Variant**
 badge and still opens the normal detail. Variant edits ride the normal template
-save path — lock the template, change label, description, source, bindings,
-slots, or content-type associations, then **Save template**. There is no separate
-variant editor; a catalog with no variants shows **No legacy variants found.**
+save path — lock the template, change label, description, slots, content-type
+associations, and legacy **Assembly URL** / **Style sheet** (General tab; source and
+bindings tabs stay hidden for variants), then **Save template**. Copy a variant with
+**Copy template**; the copy keeps `variant: true`, `assemblyUrl`, and `styleSheet`.
+There is no separate variant editor; a catalog with no variants shows **No legacy
+variants found.**
 
 Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-template-variants.spec.js`

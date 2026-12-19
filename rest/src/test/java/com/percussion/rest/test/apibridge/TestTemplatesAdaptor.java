@@ -64,6 +64,11 @@ public class TestTemplatesAdaptor implements ITemplatesAdaptor {
   }
 
   @Override
+  public TemplateDetail copyTemplate(URI baseUri, String idOrName, String newName) {
+    return null;
+  }
+
+  @Override
   public ObjectLockSummary lockTemplate(URI baseUri, String idOrName) {
     return null;
   }

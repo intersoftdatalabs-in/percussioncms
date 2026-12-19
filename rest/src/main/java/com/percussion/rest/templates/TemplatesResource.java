@@ -313,9 +313,10 @@ public class TemplatesResource {
       description =
           "Admin. Requires a design-session lock already held by the current user/session"
               + " (POST .../lock). Updates mutable template fields: label, description,"
-              + " templateSource, assembler, templateType, outputFormat, aaType, mimeType,"
-              + " charset, locationPrefix, locationSuffix, publishWhen, globalTemplateUsage,"
-              + " and/or globalTemplate. Enum properties are validated (400 on unknown value);"
+              + " templateSource, assembler, legacy variant assemblyUrl / styleSheet,"
+              + " templateType, outputFormat, aaType, mimeType, charset, locationPrefix,"
+              + " locationSuffix, publishWhen, globalTemplateUsage, and/or globalTemplate."
+              + " Enum properties are validated (400 on unknown value);"
               + " globalTemplate must be a template GUID or an empty Guid to clear. When"
               + " assembler is present it must be non-blank. When bindings, slots,"
               + " associatedContentTypes, or associatedSites is present (including empty),"
@@ -470,6 +471,60 @@ public class TemplatesResource {
       TemplateDetail detail = adaptor.createTemplate(uriInfo.getBaseUri(), body);
       if (detail == null) {
         throw new WebApplicationException("Failed to create template", 500);
+      }
+      return detail;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Copies an assembly template to a new unique name, including design fields, source, bindings,
+   * slots, and content-type associations. Admin only. Does not lock or modify the source.
+   *
+   * @param idOrName source template uuid or unique name
+   * @param body Jackson root {@code TemplateCopy}; {@code name} is the new template name
+   * @return created TemplateDetail
+   */
+  @POST
+  @Path("/{idOrName}/copy")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Copy assembly template",
+      description =
+          "Admin. Copies one assembly template to a new unique name, including design fields"
+              + " (legacy variant assemblyUrl / styleSheet included), source, bindings, slots,"
+              + " and content-type associations. Does not lock or modify the source; associated"
+              + " sites are not copied. Invalid name is 400. Duplicate name is 409. Missing"
+              + " source is 404. Non-Admin is 403. Jackson root wrap is TemplateCopy.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Copied",
+            content = @Content(schema = @Schema(implementation = TemplateDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid new name or body"),
+        @ApiResponse(responseCode = "403", description = "Caller is not Admin"),
+        @ApiResponse(responseCode = "404", description = "Source template not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "A template with the new name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public TemplateDetail copyTemplate(
+      @PathParam("idOrName") String idOrName, TemplateCopyRequest body) {
+    if (body == null || body.getName() == null || body.getName().trim().isEmpty()) {
+      throw new WebApplicationException("name is required", 400);
+    }
+    try {
+      TemplateDetail detail =
+          adaptor.copyTemplate(uriInfo.getBaseUri(), idOrName, body.getName());
+      if (detail == null) {
+        throw new WebApplicationException("Template not found: " + idOrName, 404);
       }
       return detail;
     } catch (WebApplicationException e) {
