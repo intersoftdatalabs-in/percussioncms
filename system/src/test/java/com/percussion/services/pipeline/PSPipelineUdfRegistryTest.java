@@ -131,7 +131,9 @@ class PSPipelineUdfRegistryTest {
     ArgumentCaptor<Object[]> captor = ArgumentCaptor.forClass(Object[].class);
     org.mockito.Mockito.verify(processor)
         .processUdf(captor.capture(), any(IPSRequestContext.class));
-    assertEquals(2, captor.getValue().length);
+    // Declared 3 runtime params (date, years, months): omitted month slot is padded with null.
+    assertEquals(3, captor.getValue().length);
+    assertEquals(null, captor.getValue()[2]);
 
     // Re-discovery with no installed UDF extensions removes stale extension-backed entries.
     when(manager.getExtensionNames(eq(null), eq(null), eq(IPSUdfProcessor.class.getName()), eq(null)))
@@ -166,6 +168,38 @@ class PSPipelineUdfRegistryTest {
     assertEquals(
         "in-code",
         PSPipelineUdfRegistry.invoke("dateAdjust", null, List.of(), Map.of(), null));
+  }
+
+  @Test
+  @DisplayName("extension invocation pads omitted optional parameters with null slots")
+  void invokeExtension_padsDeclaredParameterSlots() throws Exception {
+    IPSExtensionManager manager = mock(IPSExtensionManager.class);
+    PSExtensionRef ref = mock(PSExtensionRef.class);
+    when(ref.getExtensionName()).thenReturn("dateDiff");
+    when(ref.getFQN()).thenReturn("Java/global/percussion/udf/dateDiff");
+    IPSExtensionDef def = mock(IPSExtensionDef.class);
+    when(def.getInitParameter("com.percussion.user.description")).thenReturn("diff dates");
+    when(def.getRuntimeParameterNames()).thenReturn(List.of("first", "second").iterator());
+    IPSUdfProcessor processor = mock(IPSUdfProcessor.class);
+    when(manager.getExtensionNames(eq(null), eq(null), eq(IPSUdfProcessor.class.getName()), eq(null)))
+        .thenReturn(List.<PSExtensionRef>of(ref).iterator());
+    when(manager.getExtensionDef(ref)).thenReturn(def);
+    when(manager.prepareExtension(eq(ref), eq(null))).thenReturn(processor);
+    when(processor.processUdf(any(Object[].class), any(IPSRequestContext.class)))
+        .thenAnswer(
+            invocation -> {
+              Object[] args = invocation.getArgument(0);
+              assertEquals(2, args.length);
+              assertEquals("2026-01-01", args[0]);
+              assertEquals(null, args[1]);
+              return "ok";
+            });
+
+    PSPipelineUdfRegistry.discover(manager);
+    Object result =
+        PSPipelineMappingEvaluator.applyTransform(
+            "dateDiff", List.of(), "2026-01-01", Map.of(), PipelineExecuteRequest.empty());
+    assertEquals("ok", result);
   }
 
   @Test

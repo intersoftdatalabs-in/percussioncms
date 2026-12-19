@@ -325,6 +325,7 @@ public final class PSPipelineUdfRegistry {
     String description = "Extension UDF " + ref.getFQN();
     int minArgs = 0;
     int maxArgs = PSPipelineMappingEvaluator.MAX_TRANSFORM_ARGS;
+    int declaredParams = 0;
     if (def != null) {
       String init = def.getInitParameter("com.percussion.user.description");
       if (init != null && !init.isBlank()) {
@@ -337,6 +338,7 @@ public final class PSPipelineUdfRegistry {
           params++;
         }
       }
+      declaredParams = params;
       if (params > 0) {
         // Parameter 0 receives the mapping value; remaining declared parameters are arguments.
         maxArgs = Math.max(0, Math.min(PSPipelineMappingEvaluator.MAX_TRANSFORM_ARGS, params - 1));
@@ -344,9 +346,10 @@ public final class PSPipelineUdfRegistry {
     }
     UdfDescriptor descriptor =
         new UdfDescriptor(key, ref.getFQN(), description, minArgs, maxArgs, true);
+    final int declaredParamSlots = declaredParams;
     UdfFunction function =
         (value, args, context, request) ->
-            invokeExtension(manager, ref, value, args, context, request);
+            invokeExtension(manager, ref, value, args, context, request, declaredParamSlots);
     REGISTRY.put(key, new Registered(descriptor, function));
   }
 
@@ -364,14 +367,18 @@ public final class PSPipelineUdfRegistry {
       Object value,
       List<Object> args,
       Map<String, Object> context,
-      PipelineExecuteRequest request) {
+      PipelineExecuteRequest request,
+      int declaredParamSlots) {
     try {
       IPSExtension extension = manager.prepareExtension(ref, null);
       if (!(extension instanceof IPSUdfProcessor processor)) {
         throw new IllegalArgumentException(
             "Extension " + ref.getFQN() + " does not implement IPSUdfProcessor");
       }
-      Object[] params = new Object[1 + args.size()];
+      // Always supply the extension's declared parameter slots, padding omitted optional
+      // arguments with null so implementations that read later slots stay safe.
+      int length = Math.max(1 + args.size(), declaredParamSlots);
+      Object[] params = new Object[length];
       params[0] = value;
       for (int i = 0; i < args.size(); i++) {
         params[i + 1] = args.get(i);
