@@ -67,6 +67,17 @@ public class ContentTypeDetail {
   private List<String> childFieldSets = new ArrayList<>();
 
   /**
+   * Detailed child field-set definitions (display metadata, repeatability, parent-mapper
+   * sequence). GET always returns this list (empty when none). {@code childFieldSets} remains the
+   * name-only list for compatibility.
+   */
+  @Schema(
+      description =
+          "Child complex field-set definitions with display metadata and parent-mapper order."
+              + " GET: always present (may be []). Mutations use .../fieldSets endpoints.")
+  private List<ContentTypeFieldSet> fieldSets = new ArrayList<>();
+
+  /**
    * Workflow associations. On GET always non-null (may be empty). On PUT request body: null/omitted
    * = leave unchanged; non-null = full replace.
    */
@@ -183,6 +194,14 @@ public class ContentTypeDetail {
 
   public void setChildFieldSets(List<String> childFieldSets) {
     this.childFieldSets = childFieldSets != null ? childFieldSets : new ArrayList<>();
+  }
+
+  public List<ContentTypeFieldSet> getFieldSets() {
+    return fieldSets;
+  }
+
+  public void setFieldSets(List<ContentTypeFieldSet> fieldSets) {
+    this.fieldSets = fieldSets != null ? fieldSets : new ArrayList<>();
   }
 
   public List<NamedObjectRef> getAllowedWorkflows() {

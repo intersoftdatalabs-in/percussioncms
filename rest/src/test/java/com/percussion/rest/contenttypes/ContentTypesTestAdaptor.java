@@ -231,6 +231,50 @@ public class ContentTypesTestAdaptor implements IContentTypesAdaptor {
   }
 
   @Override
+  public ContentTypeDetail createChildFieldSet(
+      URI baseUri, String idOrName, ContentTypeFieldSet body) {
+    ContentTypeDetail detail = new ContentTypeDetail();
+    if (body != null) {
+      body.setSequence(0);
+      detail.setFieldSets(List.of(body));
+      detail.setChildFieldSets(List.of(body.getName() != null ? body.getName() : ""));
+    }
+    return detail;
+  }
+
+  @Override
+  public ContentTypeDetail updateChildFieldSet(
+      URI baseUri, String idOrName, String fieldSetName, ContentTypeFieldSet body) {
+    ContentTypeDetail detail = new ContentTypeDetail();
+    if (body != null) {
+      if (body.getName() == null) {
+        body.setName(fieldSetName);
+      }
+      detail.setFieldSets(List.of(body));
+      detail.setChildFieldSets(List.of(fieldSetName));
+    }
+    return detail;
+  }
+
+  @Override
+  public ContentTypeDetail renameChildFieldSet(
+      URI baseUri, String idOrName, String fieldSetName, String newName) {
+    ContentTypeFieldSet fieldSet = new ContentTypeFieldSet();
+    fieldSet.setName(newName);
+    fieldSet.setLabel(newName);
+    fieldSet.setSequence(0);
+    ContentTypeDetail detail = new ContentTypeDetail();
+    detail.setFieldSets(List.of(fieldSet));
+    detail.setChildFieldSets(List.of(newName));
+    return detail;
+  }
+
+  @Override
+  public Boolean deleteChildFieldSet(URI baseUri, String idOrName, String fieldSetName) {
+    return Boolean.TRUE;
+  }
+
+  @Override
   public Boolean detachSharedField(URI baseUri, String idOrName, String fieldName) {
     return Boolean.TRUE;
   }

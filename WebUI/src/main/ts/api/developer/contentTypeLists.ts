@@ -19,6 +19,7 @@ import { asJacksonArray } from "./slotLists";
 import type { DesignGapWire } from "./designGaps";
 import type {
   ContentTypeControlProperty,
+  ContentTypeFieldSetDetail,
   ContentTypeFieldSummary,
   NamedObjectRef,
 } from "./types";
@@ -114,4 +115,24 @@ export function normalizeContentTypeStringList(raw: unknown): string[] {
     }
   }
   return [];
+}
+
+/** Child field-set detail rows — array, JAXB envelope, singleton, or empty bean. */
+export function normalizeContentTypeFieldSets(raw: unknown): ContentTypeFieldSetDetail[] {
+  return asJacksonArray<ContentTypeFieldSetDetail>(
+    raw,
+    ["ContentTypeFieldSet", "contentTypeFieldSet", "fieldSets"],
+    (o) => "name" in o || "label" in o || "repeatability" in o || "sequence" in o,
+  ).map((item) => {
+    const out: ContentTypeFieldSetDetail = {};
+    if (typeof item.name === "string") out.name = item.name;
+    if (typeof item.label === "string") out.label = item.label;
+    if (typeof item.errorLabel === "string") out.errorLabel = item.errorLabel;
+    if (typeof item.repeatability === "string") out.repeatability = item.repeatability;
+    if (typeof item.count === "number" && Number.isFinite(item.count)) out.count = item.count;
+    if (typeof item.sequence === "number" && Number.isFinite(item.sequence)) {
+      out.sequence = item.sequence;
+    }
+    return out;
+  });
 }

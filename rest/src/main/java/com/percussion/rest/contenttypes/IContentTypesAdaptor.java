@@ -403,6 +403,72 @@ public interface IContentTypesAdaptor {
   Boolean deleteLocalField(URI baseUri, String idOrName, String fieldName);
 
   /**
+   * Create a complex child field set on a content type with optional display metadata (CD-03).
+   * Requires a design-session lock already held by the current user. Does not acquire or release
+   * the lock. Because the CMS rejects a mapped child set with zero field mappings, creation seeds
+   * one persistable local text field (display mapping + child backend table): explicit {@code
+   * initialFieldName} when supplied, otherwise a collision-safe {@code rx_<setName>}. Duplicate
+   * set name or explicit seed field name (case-insensitive against the parent set, existing child
+   * sets, and fields) is {@code 409}. Invalid name, initial field name, repeatability, count, or
+   * sequence is {@code 400}.
+   *
+   * @param body {@code name} required; optional {@code label}, {@code errorLabel}, {@code
+   *     initialFieldName}, {@code repeatability} ({@code zeroOrMore} | {@code oneOrMore} | {@code
+   *     count}), {@code count}, and parent-mapper {@code sequence}
+   * @return updated detail, or {@code null} when the content type is not found
+   * @throws ContentTypeDesignLockException when no lock is held or another user owns the lock
+   * @throws IllegalArgumentException when input is invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin; {@code
+   *     404} when the content type is unknown; {@code 409} when the set name is already in use
+   */
+  ContentTypeDetail createChildFieldSet(URI baseUri, String idOrName, ContentTypeFieldSet body);
+
+  /**
+   * Update display metadata on an existing complex child field set (CD-03). Requires a
+   * design-session lock already held by the current user. Does not acquire or release the lock.
+   * Omitted properties leave the stored value unchanged.
+   *
+   * @param body optional {@code label}, {@code errorLabel}, {@code repeatability}, {@code count},
+   *     and parent-mapper {@code sequence}
+   * @return updated detail, or {@code null} when the content type is not found
+   * @throws ContentTypeDesignLockException when no lock is held or another user owns the lock
+   * @throws IllegalArgumentException when input is invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin; {@code
+   *     404} when the content type or child field set is unknown
+   */
+  ContentTypeDetail updateChildFieldSet(
+      URI baseUri, String idOrName, String fieldSetName, ContentTypeFieldSet body);
+
+  /**
+   * Rename a complex child field set (CD-03). Requires a design-session lock already held by the
+   * current user. Does not acquire or release the lock. The parent display-mapper container ref
+   * and nested mapper ref follow the new name; default labels derived from the previous name
+   * follow the rename. Backend tables and member field names are unchanged.
+   *
+   * @param newName new unique set name; must validate as a field name
+   * @return updated detail, or {@code null} when the content type is not found
+   * @throws ContentTypeDesignLockException when no lock is held or another user owns the lock
+   * @throws IllegalArgumentException when the new name is invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin; {@code
+   *     404} when the content type or child field set is unknown; {@code 409} when the new name
+   *     collides
+   */
+  ContentTypeDetail renameChildFieldSet(
+      URI baseUri, String idOrName, String fieldSetName, String newName);
+
+  /**
+   * Delete a complex child field set and its member fields from a content type (CD-03). Requires a
+   * design-session lock already held by the current user. Does not acquire or release the lock.
+   * Removes the parent mapper container mapping and nested mapper; backend tables are not dropped.
+   *
+   * @return {@code Boolean.TRUE} when deleted; {@code null} when the content type is not found
+   * @throws ContentTypeDesignLockException when no lock is held or another user owns the lock
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not Admin; {@code
+   *     404} when the child field set is unknown
+   */
+  Boolean deleteChildFieldSet(URI baseUri, String idOrName, String fieldSetName);
+
+  /**
    * Include an existing system or shared field into a content type (CD-04). Requires a
    * design-session lock already held by the current user. Does not acquire or release the lock.
    * Origin stays system/shared (the field is not copied as local). Duplicate include is {@code

@@ -2046,6 +2046,190 @@ public class ContentTypesResource {
   }
 
   @POST
+  @Path("/{idOrName}/fieldSets")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Create a child field set on a content type",
+      description =
+          "CD-03. Admin. Creates a complex-child PSFieldSet with a parent display-mapper"
+              + " container via IPSContentDesignWs.saveContentTypes and seeds one persistable"
+              + " local text field (the CMS cannot render a mapped child set with zero field"
+              + " mappings) with its display mapping and child backend table. Requires a held"
+              + " design-session lock (POST .../lock). Does not acquire or release the lock."
+              + " Body name is required (letter, then letters/digits/underscore; unique"
+              + " case-insensitive on the type). Optional label (stored with a trailing colon),"
+              + " errorLabel, repeatability (zeroOrMore | oneOrMore | count), count (> 0),"
+              + " parent-mapper sequence (zero-based among child field-set container mappings),"
+              + " and initialFieldName (seed field name; defaults to a collision-safe"
+              + " rx_<setName>). Duplicate set or explicit seed field name is 409. Missing type"
+              + " is 404. Jackson root wrap is ContentTypeFieldSet.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Created (lock is still held)",
+            content = @Content(schema = @Schema(implementation = ContentTypeDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid field-set input"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Content type not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Child field set name already exists, or design lock not held"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ContentTypeDetail createChildFieldSet(
+      @PathParam("idOrName") String idOrName, ContentTypeFieldSet body) {
+    if (body == null) {
+      throw new WebApplicationException("body is required", 400);
+    }
+    try {
+      ContentTypeDetail detail =
+          requireAdaptor().createChildFieldSet(uriInfo.getBaseUri(), idOrName, body);
+      if (detail == null) {
+        throw new WebApplicationException("Content type not found: " + idOrName, 404);
+      }
+      return detail;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @PUT
+  @Path("/{idOrName}/fieldSets/{fieldSetName}")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Update child field-set display metadata",
+      description =
+          "CD-03. Admin. Updates one child PSFieldSet via IPSContentDesignWs.saveContentTypes:"
+              + " container label / errorLabel, repeatability / count, and parent-mapper"
+              + " sequence. Requires a held design-session lock (POST .../lock). Does not acquire"
+              + " or release the lock. Omitted properties leave the stored value unchanged."
+              + " Blank label is 400; invalid repeatability/count/sequence is 400; unknown type"
+              + " or set is 404; unlocked is 409. Returns updated ContentTypeDetail. Jackson root"
+              + " wrap is ContentTypeFieldSet.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Updated (lock is still held)",
+            content = @Content(schema = @Schema(implementation = ContentTypeDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid metadata input"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Content type or child set not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Design lock not held by the current user"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ContentTypeDetail updateChildFieldSet(
+      @PathParam("idOrName") String idOrName,
+      @PathParam("fieldSetName") String fieldSetName,
+      ContentTypeFieldSet body) {
+    if (body == null) {
+      throw new WebApplicationException("body is required", 400);
+    }
+    try {
+      ContentTypeDetail detail =
+          requireAdaptor()
+              .updateChildFieldSet(uriInfo.getBaseUri(), idOrName, fieldSetName, body);
+      if (detail == null) {
+        throw new WebApplicationException("Content type not found: " + idOrName, 404);
+      }
+      return detail;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @PUT
+  @Path("/{idOrName}/fieldSets/{fieldSetName}/name")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Rename a child field set",
+      description =
+          "CD-03. Admin. Renames one child PSFieldSet via IPSContentDesignWs.saveContentTypes;"
+              + " the parent display-mapper container ref and nested mapper field-set ref follow"
+              + " the new name. Requires a held design-session lock (POST .../lock). Does not"
+              + " acquire or release the lock. Body name is required and unique on the type"
+              + " (case-insensitive). Invalid name is 400; unknown type/set is 404; duplicate is"
+              + " 409. Returns updated ContentTypeDetail. Jackson root wrap is"
+              + " ContentTypeFieldSet.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Renamed (lock is still held)",
+            content = @Content(schema = @Schema(implementation = ContentTypeDetail.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid new field-set name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Content type or child set not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Duplicate child field-set name, or design lock not held"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ContentTypeDetail renameChildFieldSet(
+      @PathParam("idOrName") String idOrName,
+      @PathParam("fieldSetName") String fieldSetName,
+      ContentTypeFieldSet body) {
+    if (body == null || body.getName() == null || body.getName().trim().isEmpty()) {
+      throw new WebApplicationException("name is required", 400);
+    }
+    try {
+      ContentTypeDetail detail =
+          requireAdaptor()
+              .renameChildFieldSet(uriInfo.getBaseUri(), idOrName, fieldSetName, body.getName());
+      if (detail == null) {
+        throw new WebApplicationException("Content type not found: " + idOrName, 404);
+      }
+      return detail;
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @DELETE
+  @Path("/{idOrName}/fieldSets/{fieldSetName}")
+  @Operation(
+      summary = "Delete a child field set",
+      description =
+          "CD-03. Admin. Removes a complex-child PSFieldSet, its member fields, and its parent"
+              + " display-mapper container mapping via IPSContentDesignWs.saveContentTypes."
+              + " Requires a held design-session lock (POST .../lock). Does not acquire or"
+              + " release the lock. Backend tables are not dropped. Unknown type or set is 404;"
+              + " unlocked is 409.",
+      responses = {
+        @ApiResponse(responseCode = "204", description = "Deleted (lock is still held)"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Content type or child set not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Design lock not held by the current user"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response deleteChildFieldSet(
+      @PathParam("idOrName") String idOrName, @PathParam("fieldSetName") String fieldSetName) {
+    try {
+      Boolean deleted =
+          requireAdaptor().deleteChildFieldSet(uriInfo.getBaseUri(), idOrName, fieldSetName);
+      if (deleted == null) {
+        throw new WebApplicationException("Content type not found: " + idOrName, 404);
+      }
+      return Response.noContent().build();
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @POST
   @Path("/{idOrName}/fields/include")
   @Consumes({MediaType.APPLICATION_JSON})
   @Produces({MediaType.APPLICATION_JSON})

@@ -44,6 +44,10 @@ vi.mock("../../../main/ts/api/developer/contentTypesApi", async (importOriginal)
     includeContentTypeField: vi.fn(),
     addLocalContentTypeField: vi.fn(),
     deleteLocalContentTypeField: vi.fn(),
+    createContentTypeFieldSet: vi.fn(),
+    updateContentTypeFieldSet: vi.fn(),
+    renameContentTypeFieldSet: vi.fn(),
+    deleteContentTypeFieldSet: vi.fn(),
     renameContentType: vi.fn(),
   };
 });
@@ -139,6 +143,18 @@ const addLocalContentTypeField = contentTypesApi.addLocalContentTypeField as Ret
 const deleteLocalContentTypeField = contentTypesApi.deleteLocalContentTypeField as ReturnType<
   typeof vi.fn
 >;
+const createContentTypeFieldSet = contentTypesApi.createContentTypeFieldSet as ReturnType<
+  typeof vi.fn
+>;
+const updateContentTypeFieldSet = contentTypesApi.updateContentTypeFieldSet as ReturnType<
+  typeof vi.fn
+>;
+const renameContentTypeFieldSet = contentTypesApi.renameContentTypeFieldSet as ReturnType<
+  typeof vi.fn
+>;
+const deleteContentTypeFieldSet = contentTypesApi.deleteContentTypeFieldSet as ReturnType<
+  typeof vi.fn
+>;
 const renameContentType = contentTypesApi.renameContentType as ReturnType<typeof vi.fn>;
 const getContentTypeFieldRuleExpressions =
   fieldRulesApi.getContentTypeFieldRuleExpressions as ReturnType<typeof vi.fn>;
@@ -196,6 +212,10 @@ describe("ContentTypeDetailPanel", () => {
     includeContentTypeField.mockReset();
     addLocalContentTypeField.mockReset();
     deleteLocalContentTypeField.mockReset();
+    createContentTypeFieldSet.mockReset();
+    updateContentTypeFieldSet.mockReset();
+    renameContentTypeFieldSet.mockReset();
+    deleteContentTypeFieldSet.mockReset();
     renameContentType.mockReset();
     getContentTypeFieldRuleExpressions.mockReset();
     replaceContentTypeFieldRuleExpressions.mockReset();
@@ -209,6 +229,31 @@ describe("ContentTypeDetailPanel", () => {
     lockContentType.mockResolvedValue({ locker: "Admin", remainingTime: 30 });
     unlockContentType.mockResolvedValue(undefined);
     deleteContentType.mockResolvedValue(undefined);
+    createContentTypeFieldSet.mockImplementation(async (_id: string, body: { name: string; label?: string; errorLabel?: string; repeatability?: string; count?: number }) => ({
+      ...sampleDetail,
+      childFieldSets: [body.name],
+      fieldSets: [
+        {
+          name: body.name,
+          label: body.label ? (body.label.endsWith(":") ? body.label : `${body.label}:`) : `${body.name}:`,
+          errorLabel: body.errorLabel,
+          repeatability: body.repeatability || "zeroOrMore",
+          count: body.count,
+          sequence: 0,
+        },
+      ],
+    }));
+    updateContentTypeFieldSet.mockImplementation(async (_id: string, fieldSetName: string, body: Record<string, unknown>) => ({
+      ...sampleDetail,
+      childFieldSets: [fieldSetName],
+      fieldSets: [{ name: fieldSetName, label: `${fieldSetName}:`, ...body }],
+    }));
+    renameContentTypeFieldSet.mockImplementation(async (_id: string, _old: string, newName: string) => ({
+      ...sampleDetail,
+      childFieldSets: [newName],
+      fieldSets: [{ name: newName, label: `${newName}:`, repeatability: "zeroOrMore", sequence: 0 }],
+    }));
+    deleteContentTypeFieldSet.mockResolvedValue(undefined);
     includeContentTypeField.mockImplementation(async (_id, body) => ({
       ...sampleDetail,
       fields: [
@@ -4742,6 +4787,283 @@ describe("ContentTypeDetailPanel", () => {
     expect((screen.getByTestId("developer-ct-label") as HTMLInputElement).value).toBe(
       "Edited Label",
     );
+  });
+
+  describe("child field-set authoring (#8545)", () => {
+    async function openChildSetsTab() {
+      render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+      await waitFor(() => {
+        expect(
+          (screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled,
+        ).toBe(false);
+      });
+      fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(
+          /Locked by /i,
+        );
+      });
+      fireEvent.click(screen.getByTestId("developer-ct-tab-child-sets"));
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-ct-fieldset-section")).toBeTruthy();
+      });
+    }
+
+    const detailWithFieldSets = {
+      ...sampleDetail,
+      childFieldSets: ["kid", "other"],
+      fieldSets: [
+        {
+          name: "kid",
+          label: "Kids:",
+          errorLabel: "Kids error",
+          repeatability: "zeroOrMore",
+          sequence: 0,
+        },
+        {
+          name: "other",
+          label: "Others:",
+          repeatability: "oneOrMore",
+          sequence: 1,
+        },
+      ],
+    };
+
+    it("creates a child field set from the Child sets tab", async () => {
+      getContentTypeDetail.mockResolvedValue(sampleDetail);
+      await openChildSetsTab();
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-add-name"), {
+        target: { value: "kid" },
+      });
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-add-label"), {
+        target: { value: "Kids" },
+      });
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-add-error"), {
+        target: { value: "Kids error" },
+      });
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-add-field-name"), {
+        target: { value: "rx_kid_seed" },
+      });
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-add-repeatability"), {
+        target: { value: "oneOrMore" },
+      });
+      fireEvent.click(screen.getByTestId("developer-ct-fieldset-add"));
+      await waitFor(() => {
+        expect(createContentTypeFieldSet).toHaveBeenCalledWith("percPage", {
+          name: "kid",
+          label: "Kids",
+          errorLabel: "Kids error",
+          repeatability: "oneOrMore",
+          count: undefined,
+          initialFieldName: "rx_kid_seed",
+        });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-ct-fieldset-row-kid")).toBeTruthy();
+      });
+      expect(screen.getByTestId("developer-ct-detail-notice").textContent).toBe(
+        DEV_MSG.CT_FIELDSET_ADDED,
+      );
+    });
+
+    it("allows selecting a target child field set when adding a local field", async () => {
+      getContentTypeDetail.mockResolvedValue(detailWithFieldSets);
+      addLocalContentTypeField.mockResolvedValue({
+        ...detailWithFieldSets,
+        fields: [
+          {
+            name: "rx_kid_note",
+            fieldType: "local",
+            label: "Kid Note:",
+            fieldSet: "kid",
+            sequence: 0,
+          },
+        ],
+      });
+      render(<ContentTypeDetailPanel idOrName="percPage" onBack={() => undefined} />);
+      await waitFor(() => {
+        expect(
+          (screen.getByTestId("developer-ct-lock-edit") as HTMLButtonElement).disabled,
+        ).toBe(false);
+      });
+      fireEvent.click(screen.getByTestId("developer-ct-lock-edit"));
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(
+          /Locked by /i,
+        );
+      });
+      const select = screen.getByTestId(
+        "developer-ct-field-add-fieldset",
+      ) as HTMLSelectElement;
+      expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "kid", "other"]);
+      fireEvent.change(screen.getByTestId("developer-ct-field-add-name"), {
+        target: { value: "rx_kid_note" },
+      });
+      fireEvent.change(screen.getByTestId("developer-ct-field-add-label"), {
+        target: { value: "Kid Note" },
+      });
+      fireEvent.change(select, { target: { value: "kid" } });
+      fireEvent.click(screen.getByTestId("developer-ct-field-add"));
+      await waitFor(() => {
+        expect(addLocalContentTypeField).toHaveBeenCalledWith(
+          "percPage",
+          expect.objectContaining({
+            name: "rx_kid_note",
+            label: "Kid Note",
+            fieldSet: "kid",
+          }),
+        );
+      });
+      expect(select.value).toBe("");
+    });
+
+    it("updates child field-set metadata and moves it in parent-mapper order", async () => {
+      getContentTypeDetail.mockResolvedValue(detailWithFieldSets);
+      await openChildSetsTab();
+      const label = screen.getByTestId("developer-ct-fieldset-label-kid") as HTMLInputElement;
+      fireEvent.change(label, { target: { value: "Children" } });
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-error-kid"), {
+        target: { value: "Children error" },
+      });
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-repeatability-kid"), {
+        target: { value: "count" },
+      });
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-count-kid"), {
+        target: { value: "2" },
+      });
+      updateContentTypeFieldSet.mockResolvedValueOnce({
+        ...detailWithFieldSets,
+        fieldSets: [
+          { ...detailWithFieldSets.fieldSets[0], label: "Children:", count: 2 },
+          detailWithFieldSets.fieldSets[1],
+        ],
+      });
+      fireEvent.click(screen.getByTestId("developer-ct-fieldset-save-kid"));
+      await waitFor(() => {
+        expect(updateContentTypeFieldSet).toHaveBeenCalledWith("percPage", "kid", {
+          label: "Children",
+          errorLabel: "Children error",
+          repeatability: "count",
+          count: 2,
+        });
+      });
+      expect(screen.getByTestId("developer-ct-detail-notice").textContent).toBe(
+        DEV_MSG.CT_FIELDSET_UPDATED,
+      );
+      updateContentTypeFieldSet.mockClear();
+      fireEvent.click(screen.getByTestId("developer-ct-fieldset-down-kid"));
+      await waitFor(() => {
+        expect(updateContentTypeFieldSet).toHaveBeenCalledWith("percPage", "kid", {
+          sequence: 1,
+        });
+      });
+    });
+
+    it("renames and deletes a child field set with confirmation", async () => {
+      getContentTypeDetail.mockResolvedValue(detailWithFieldSets);
+      await openChildSetsTab();
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-rename-input-kid"), {
+        target: { value: "kid_renamed" },
+      });
+      fireEvent.click(screen.getByTestId("developer-ct-fieldset-rename-kid"));
+      await waitFor(() => {
+        expect(renameContentTypeFieldSet).toHaveBeenCalledWith(
+          "percPage",
+          "kid",
+          "kid_renamed",
+        );
+      });
+      expect(screen.getByTestId("developer-ct-detail-notice").textContent).toBe(
+        DEV_MSG.CT_FIELDSET_RENAMED,
+      );
+      fireEvent.click(screen.getByTestId("developer-ct-fieldset-delete-kid_renamed"));
+      expect(screen.getByTestId("developer-catalog-confirm-body").textContent).toBe(
+        DEV_MSG.CT_FIELDSET_DELETE_CONFIRM,
+      );
+      getContentTypeDetail.mockResolvedValueOnce({
+        ...sampleDetail,
+        childFieldSets: ["other"],
+        fieldSets: [detailWithFieldSets.fieldSets[1]],
+      });
+      fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+      await waitFor(() => {
+        expect(deleteContentTypeFieldSet).toHaveBeenCalledWith("percPage", "kid_renamed");
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-ct-detail-notice").textContent).toBe(
+          DEV_MSG.CT_FIELDSET_DELETED,
+        );
+      });
+      expect(screen.queryByTestId("developer-ct-fieldset-row-kid_renamed")).toBeNull();
+    });
+
+    it("resets the selected field when deleting a set removes the selected member field", async () => {
+      const withMemberField = {
+        ...sampleDetail,
+        childFieldSets: ["kid"],
+        fieldSets: [
+          {
+            name: "kid",
+            label: "Kids:",
+            repeatability: "zeroOrMore",
+            sequence: 0,
+          },
+        ],
+        fields: [
+          {
+            name: "rx_kid_note",
+            fieldType: "local",
+            label: "Kid Note:",
+            fieldSet: "kid",
+            sequence: 0,
+          },
+        ],
+      };
+      getContentTypeDetail.mockResolvedValueOnce(withMemberField);
+      await openChildSetsTab();
+      await waitFor(() => {
+        expect(getFieldControlProperties).toHaveBeenCalledWith("percPage", "rx_kid_note");
+      });
+      fireEvent.click(screen.getByTestId("developer-ct-fieldset-delete-kid"));
+      expect(screen.getByTestId("developer-catalog-confirm-body").textContent).toBe(
+        DEV_MSG.CT_FIELDSET_DELETE_CONFIRM,
+      );
+      getContentTypeDetail.mockResolvedValueOnce({
+        ...sampleDetail,
+        childFieldSets: [],
+        fieldSets: [],
+        fields: [{ name: "sys_title", fieldType: "system", label: "Title" }],
+      });
+      fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+      await waitFor(() => {
+        expect(deleteContentTypeFieldSet).toHaveBeenCalledWith("percPage", "kid");
+      });
+      await waitFor(() => {
+        expect(getFieldControlProperties).toHaveBeenLastCalledWith("percPage", "sys_title");
+      });
+      const fieldCalls = getFieldControlProperties.mock.calls.map((c) => c[1]);
+      expect(fieldCalls[fieldCalls.length - 1]).toBe("sys_title");
+    });
+
+    it("keeps the lock when a child field-set mutation returns a duplicate-name 409", async () => {
+      getContentTypeDetail.mockResolvedValue(detailWithFieldSets);
+      createContentTypeFieldSet.mockRejectedValueOnce({
+        status: 409,
+        statusText: "Conflict",
+        body: { message: "Child field set already exists: kid" },
+      });
+      await openChildSetsTab();
+      fireEvent.change(screen.getByTestId("developer-ct-fieldset-add-name"), {
+        target: { value: "kid" },
+      });
+      fireEvent.click(screen.getByTestId("developer-ct-fieldset-add"));
+      await waitFor(() => {
+        expect(screen.getByTestId("developer-ct-detail-error").textContent).toBeTruthy();
+      });
+      expect(screen.getByTestId("developer-ct-lock-icon").getAttribute("title")).toMatch(
+        /Locked by /i,
+      );
+    });
   });
 });
 

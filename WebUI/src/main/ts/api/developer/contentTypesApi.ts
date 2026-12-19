@@ -32,6 +32,7 @@ import { PATHS } from "../paths";
 import {
   normalizeContentTypeControlProperties,
   normalizeContentTypeDesignGaps,
+  normalizeContentTypeFieldSets,
   normalizeContentTypeFields,
   normalizeContentTypeStringList,
   normalizeNamedObjectRefs,
@@ -41,6 +42,7 @@ import type {
   ContentTypeControlProperty,
   ContentTypeDetail,
   ContentTypeFieldControlProperties,
+  ContentTypeFieldSetDetail,
   ContentTypeFieldSummary,
   ContentTypeIcon,
   ContentTypeItemExits,
@@ -73,6 +75,7 @@ export {
 export {
   normalizeContentTypeControlProperties,
   normalizeContentTypeDesignGaps,
+  normalizeContentTypeFieldSets,
   normalizeContentTypeFields,
   normalizeContentTypeStringList,
   normalizeNamedObjectRefs,
@@ -233,6 +236,7 @@ function normalizeContentTypeDetail(detail: ContentTypeDetail): ContentTypeDetai
     ...coerceContentTypeStringFields(detail),
     fields: normalizeContentTypeFields(detail.fields),
     childFieldSets: normalizeContentTypeStringList(detail.childFieldSets),
+    fieldSets: normalizeContentTypeFieldSets(detail.fieldSets),
     allowedWorkflows: normalizeNamedObjectRefs(detail.allowedWorkflows),
     allowedTemplates: normalizeNamedObjectRefs(detail.allowedTemplates),
     designGaps: normalizeContentTypeDesignGaps(detail.designGaps),
@@ -1122,6 +1126,95 @@ export async function deleteLocalContentTypeField(
   const typeKey = encodeURIComponent(idOrName);
   const fieldKey = encodeURIComponent(fieldName);
   await del(`${PATHS.CONTENT_TYPES}/${typeKey}/fields/${fieldKey}`);
+}
+
+/** Jackson {@code WRAP_ROOT_VALUE} root for {@code ContentTypeFieldSet} (CD-03, #8545). */
+export const CONTENT_TYPE_FIELD_SET_ROOT = "ContentTypeFieldSet";
+
+/** Wire body for child field-set create/update/rename (CD-03, #8545). */
+export type ContentTypeFieldSetBody = {
+  name?: string;
+  label?: string;
+  errorLabel?: string;
+  repeatability?: string;
+  count?: number;
+  sequence?: number;
+  initialFieldName?: string;
+};
+
+/** Wrap a child field-set body under its Jackson root for REST calls. */
+export function wrapContentTypeFieldSetForWire(
+  body: ContentTypeFieldSetBody,
+): Record<string, ContentTypeFieldSetBody> {
+  return { [CONTENT_TYPE_FIELD_SET_ROOT]: body };
+}
+
+/**
+ * POST /services/contenttypes/{idOrName}/fieldSets — CD-03 create a complex
+ * child PSFieldSet with optional label, error label, repeatability/count, and
+ * parent-mapper sequence. Requires a held design-session lock. Duplicate name
+ * is 409; invalid input is 400. Returns updated ContentTypeDetail.
+ */
+export async function createContentTypeFieldSet(
+  idOrName: string,
+  body: ContentTypeFieldSetBody,
+): Promise<ContentTypeDetail> {
+  const key = encodeURIComponent(idOrName);
+  const payload = await post<unknown>(
+    `${PATHS.CONTENT_TYPES}/${key}/fieldSets`,
+    wrapContentTypeFieldSetForWire(body),
+  );
+  return unwrapContentTypeDetail(payload);
+}
+
+/**
+ * PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName} — CD-03 update
+ * child field-set display metadata (label, errorLabel, repeatability/count,
+ * parent-mapper sequence). Requires a held design-session lock.
+ */
+export async function updateContentTypeFieldSet(
+  idOrName: string,
+  fieldSetName: string,
+  body: ContentTypeFieldSetBody,
+): Promise<ContentTypeDetail> {
+  const key = encodeURIComponent(idOrName);
+  const setKey = encodeURIComponent(fieldSetName);
+  const payload = await put<unknown>(
+    `${PATHS.CONTENT_TYPES}/${key}/fieldSets/${setKey}`,
+    wrapContentTypeFieldSetForWire(body),
+  );
+  return unwrapContentTypeDetail(payload);
+}
+
+/**
+ * PUT /services/contenttypes/{idOrName}/fieldSets/{fieldSetName}/name — CD-03
+ * rename a child field set. Requires a held design-session lock.
+ */
+export async function renameContentTypeFieldSet(
+  idOrName: string,
+  fieldSetName: string,
+  newName: string,
+): Promise<ContentTypeDetail> {
+  const key = encodeURIComponent(idOrName);
+  const setKey = encodeURIComponent(fieldSetName);
+  const payload = await put<unknown>(
+    `${PATHS.CONTENT_TYPES}/${key}/fieldSets/${setKey}/name`,
+    wrapContentTypeFieldSetForWire({ name: newName }),
+  );
+  return unwrapContentTypeDetail(payload);
+}
+
+/**
+ * DELETE /services/contenttypes/{idOrName}/fieldSets/{fieldSetName} — CD-03
+ * delete a child field set and its member fields. Requires a held design lock.
+ */
+export async function deleteContentTypeFieldSet(
+  idOrName: string,
+  fieldSetName: string,
+): Promise<void> {
+  const key = encodeURIComponent(idOrName);
+  const setKey = encodeURIComponent(fieldSetName);
+  await del(`${PATHS.CONTENT_TYPES}/${key}/fieldSets/${setKey}`);
 }
 
 /**

@@ -5316,5 +5316,83 @@
       <tuv xml:lang="en-us"><seg>Could not import Native IR JSON.</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Paste Native IR JSON to import.">
       <tuv xml:lang="en-us"><seg>Paste Native IR JSON to import.</seg></tuv></tu>
+    <tu tuid="perc.ui.developer@Field set name">
+      <tuv xml:lang="en-us"><seg>Field set name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child set name">
+      <tuv xml:lang="en-us"><seg>Child set name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Display label">
+      <tuv xml:lang="en-us"><seg>Display label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Error label">
+      <tuv xml:lang="en-us"><seg>Error label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Repeatability">
+      <tuv xml:lang="en-us"><seg>Repeatability</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Row count">
+      <tuv xml:lang="en-us"><seg>Row count</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add child field set">
+      <tuv xml:lang="en-us"><seg>Add child field set</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child field set created.">
+      <tuv xml:lang="en-us"><seg>Child field set created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create child field set.">
+      <tuv xml:lang="en-us"><seg>Could not create child field set.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child field set metadata saved.">
+      <tuv xml:lang="en-us"><seg>Child field set metadata saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not update child field set.">
+      <tuv xml:lang="en-us"><seg>Could not update child field set.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename set">
+      <tuv xml:lang="en-us"><seg>Rename set</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child field set renamed.">
+      <tuv xml:lang="en-us"><seg>Child field set renamed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not rename child field set.">
+      <tuv xml:lang="en-us"><seg>Could not rename child field set.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New set name">
+      <tuv xml:lang="en-us"><seg>New set name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Delete this child field set and its fields?">
+      <tuv xml:lang="en-us"><seg>Delete this child field set and its fields?</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child field set deleted.">
+      <tuv xml:lang="en-us"><seg>Child field set deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete child field set.">
+      <tuv xml:lang="en-us"><seg>Could not delete child field set.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move set up">
+      <tuv xml:lang="en-us"><seg>Move set up</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move set down">
+      <tuv xml:lang="en-us"><seg>Move set down</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No child field sets.">
+      <tuv xml:lang="en-us"><seg>No child field sets.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child field sets group repeatable local fields into a separate child table. Add local fields to a set from the Fields tab.">
+      <tuv xml:lang="en-us"><seg>Child field sets group repeatable local fields into a separate child table. Add local fields to a set from the Fields tab.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add to child set">
+      <tuv xml:lang="en-us"><seg>Add to child set</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Parent field set (no child set)">
+      <tuv xml:lang="en-us"><seg>Parent field set (no child set)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Initial field name">
+      <tuv xml:lang="en-us"><seg>Initial field name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional (default rx_setname)">
+      <tuv xml:lang="en-us"><seg>Optional (default rx_setname)</seg></tuv>
+    </tu>
   </body>
 </tmx>
