@@ -2465,7 +2465,28 @@ export const DEV_MSG_KEYS = {
   DF_FORM_DESCRIPTION: "perc.ui.developer@Description",
   DF_NAME_HINT:
     "perc.ui.developer@Required. Unique, no spaces, wildcards, or path characters.",
-  DF_NAME_READONLY: "perc.ui.developer@Name cannot be changed after the display format is created.",
+  DF_NAME_READONLY:
+    "perc.ui.developer@Name is the catalog key. Use Rename display format to change the name.",
+  DF_COPY: "perc.ui.developer@Copy display format",
+  DF_COPY_TITLE: "perc.ui.developer@Copy display format",
+  DF_COPY_HINT:
+    "perc.ui.developer@Copy label, description, columns, default sort, allowed communities, and usage flags from",
+  DF_COPY_SCOPE:
+    "perc.ui.developer@The source is not locked or modified. Packaged/system formats can be copied into editable formats.",
+  DF_COPY_NAME: "perc.ui.developer@New display format name",
+  DF_COPY_CONFIRM: "perc.ui.developer@Copy display format",
+  DF_COPYING: "perc.ui.developer@Copying...",
+  DF_COPY_ERROR: "perc.ui.developer@Could not copy display format.",
+  DF_COPIED: "perc.ui.developer@Display format copied.",
+  DF_RENAME_TITLE: "perc.ui.developer@Rename display format",
+  DF_RENAME_HINT:
+    "perc.ui.developer@Rename this display format. The catalog and title show the new name only after the server accepts it. Label, description, columns, default sort, allowed communities, and usage flags stay as they are.",
+  DF_RENAME_SAVE: "perc.ui.developer@Rename",
+  DF_RENAME_BUSY: "perc.ui.developer@Renaming...",
+  DF_RENAMED: "perc.ui.developer@Display format renamed.",
+  DF_RENAME_ERROR: "perc.ui.developer@Could not rename display format.",
+  DF_RENAME_PACKAGED:
+    "perc.ui.developer@Packaged/system display formats cannot be renamed.",
   DF_SAVE_ERROR: "perc.ui.developer@Could not save display format.",
   DF_DELETE_ERROR: "perc.ui.developer@Could not delete display format.",
   DF_DELETE_CONFIRM: "perc.ui.developer@Delete this display format?",
@@ -2747,6 +2768,17 @@ export const DEV_MSG_KEYS = {
   SR_RENAMED: "perc.ui.developer@Search renamed.",
   SR_RENAME_ERROR: "perc.ui.developer@Could not rename search.",
   SR_RENAME_PACKAGED: "perc.ui.developer@Packaged/system searches cannot be renamed.",
+  SR_COPY: "perc.ui.developer@Copy search",
+  SR_COPY_TITLE: "perc.ui.developer@Copy search",
+  SR_COPY_HINT:
+    "perc.ui.developer@Copy type, label, description, display format, custom URL, options, and field criteria from",
+  SR_COPY_SCOPE:
+    "perc.ui.developer@The source is not locked or modified. Packaged/system searches can be copied into editable user searches.",
+  SR_COPY_NAME: "perc.ui.developer@New search name",
+  SR_COPY_CONFIRM: "perc.ui.developer@Copy search",
+  SR_COPYING: "perc.ui.developer@Copying...",
+  SR_COPY_ERROR: "perc.ui.developer@Could not copy search.",
+  SR_COPIED: "perc.ui.developer@Search copied.",
   SR_COL_NAME: "perc.ui.developer@Name",
   SR_COL_LABEL: "perc.ui.developer@Label",
   SR_COL_KIND: "perc.ui.developer@Kind",
@@ -2852,6 +2884,17 @@ export const DEV_MSG_KEYS = {
   VW_RENAME_ERROR: "perc.ui.developer@Could not rename view.",
   VW_RENAME_PACKAGED:
     "perc.ui.developer@Inbox-family and packaged sys_cxViews views cannot be renamed.",
+  VW_COPY: "perc.ui.developer@Copy view",
+  VW_COPY_TITLE: "perc.ui.developer@Copy view",
+  VW_COPY_HINT:
+    "perc.ui.developer@Copy type, label, description, display format, custom URL, options, and field criteria from",
+  VW_COPY_SCOPE:
+    "perc.ui.developer@The source is not locked or modified. Packaged/system standard views can be copied; Inbox-family views cannot be copied.",
+  VW_COPY_NAME: "perc.ui.developer@New view name",
+  VW_COPY_CONFIRM: "perc.ui.developer@Copy view",
+  VW_COPYING: "perc.ui.developer@Copying...",
+  VW_COPY_ERROR: "perc.ui.developer@Could not copy view.",
+  VW_COPIED: "perc.ui.developer@View copied.",
   VW_PROTECTED:
     "perc.ui.developer@Inbox-family and packaged sys_cxViews views cannot be updated or deleted from this catalog.",
   VW_COL_NAME: "perc.ui.developer@Name",

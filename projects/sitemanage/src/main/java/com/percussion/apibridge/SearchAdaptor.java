@@ -315,6 +315,54 @@ public class SearchAdaptor implements ISearchAdaptor {
   }
 
   @Override
+  public SearchDef copySearch(String idOrName, String newName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (!isSafeSearchKey(idOrName)) {
+      return null;
+    }
+    String name = requireValidName(newName);
+    PSSearch existing = findPsSearchByKey(idOrName.trim());
+    if (existing == null) {
+      return null;
+    }
+    rejectViewWrite(existing);
+    if (isPackagedSearch(name)) {
+      throw new WebApplicationException("Search already exists: " + name, 409);
+    }
+    assertNameUnique(name);
+    SearchDef sourceDto = toDef(existing, true);
+    String type = resolveSearchType(sourceDto.getType(), true);
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      List<PSSearch> created = designWs.createSearches(List.of(name), List.of(type), session, user);
+      if (created == null || created.isEmpty() || created.get(0) == null) {
+        throw new IllegalStateException("Design WS createSearches returned empty");
+      }
+      PSSearch domain = created.get(0);
+      applyWritableFields(domain, sourceDto);
+      designWs.saveSearches(List.of(domain), true, session, user);
+      return toDef(reloadAfterWrite(domain, name, session, user), true);
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      if (isAlreadyExistsFailure(e)) {
+        throw new WebApplicationException("Search already exists: " + name, 409);
+      }
+      throw e;
+    } catch (PSLockErrorException e) {
+      throw new WebApplicationException(
+          "Could not copy search; design lock required or held by another user", 409);
+    } catch (PSErrorsException e) {
+      throw mapSaveOrDeleteFailure("copy", e);
+    } catch (PSErrorException e) {
+      log.error("Failed to copy search {} to {}", existing.getName(), name, e);
+      throw new IllegalStateException("Failed to copy search", e);
+    }
+  }
+
+  @Override
   public boolean deleteSearch(String idOrName) {
     requireAdmin();
     requireSessionUserForWrite();

@@ -6,7 +6,12 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionRedirectError } from "../../../main/ts/api/client";
-import { createView, getViewDetail, listViews } from "../../../main/ts/api/developer/viewsApi";
+import {
+  copyView,
+  createView,
+  getViewDetail,
+  listViews,
+} from "../../../main/ts/api/developer/viewsApi";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
 import { upsertViewRow, ViewsPanel } from "../../../main/ts/developer/ViewsPanel";
 
@@ -19,6 +24,7 @@ vi.mock("../../../main/ts/api/developer/viewsApi", async (importOriginal) => {
     createView: vi.fn(),
     saveView: vi.fn(),
     deleteView: vi.fn(),
+    copyView: vi.fn(),
   };
 });
 
@@ -62,6 +68,7 @@ describe("ViewsPanel", () => {
     listMock.mockReset();
     detailMock.mockReset();
     createMock.mockReset();
+    vi.mocked(copyView).mockReset();
   });
 
   afterEach(() => {
@@ -241,5 +248,46 @@ describe("ViewsPanel", () => {
     expect(screen.queryByTestId("developer-vw-error")).toBeNull();
     expect(screen.queryByTestId("developer-vw-empty")).toBeNull();
     expect(screen.getByTestId("developer-vw-table").textContent).toContain("My View");
+  });
+
+  it("opens the copied view after copy succeeds (#8548)", async () => {
+    const copyMock = vi.mocked(copyView);
+    listMock.mockResolvedValue([sampleView]);
+    detailMock.mockImplementation((key: string) =>
+      Promise.resolve(
+        key === "MyViewCopy"
+          ? { ...sampleDetail, name: "MyViewCopy", label: "Copied View" }
+          : sampleDetail,
+      ),
+    );
+    copyMock.mockResolvedValue({
+      ...sampleDetail,
+      name: "MyViewCopy",
+      label: "Copied View",
+    });
+    render(<ViewsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-copy-action")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-vw-copy-name"), {
+      target: { value: "MyViewCopy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-vw-copy-confirm"));
+    await waitFor(() => {
+      expect(copyMock).toHaveBeenCalledWith("My View", "MyViewCopy");
+    });
+    await waitFor(() => {
+      expect(detailMock).toHaveBeenCalledWith("MyViewCopy");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-detail-title").textContent).toContain(
+        "Copied View",
+      );
+    });
   });
 });

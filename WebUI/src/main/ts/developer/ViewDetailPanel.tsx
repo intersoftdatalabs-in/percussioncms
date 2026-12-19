@@ -21,14 +21,17 @@ import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import { resolveViewObjectGuid } from "../api/displayFormatGuid";
 import {
+  VIEW_NAME_MAX,
   VIEW_TYPE_CUSTOM,
   VIEW_TYPE_STANDARD,
   canonicalViewType,
+  copyView,
   createView,
   deleteView,
   executeView,
   getViewDetail,
   isCustomViewType,
+  isPackagedCxViewName,
   isProtectedViewWrite,
   isValidViewName,
   isValidViewUrl,
@@ -61,6 +64,7 @@ import {
   tableRow,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import { DeveloperNameCopyDialog } from "./DeveloperNameCopyDialog";
 import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
@@ -134,6 +138,7 @@ export function ViewDetailPanel({
   onSaved,
   onDeleted,
   onRenamed,
+  onCopied,
 }: {
   /** null = create mode */
   idOrName: string | null;
@@ -144,6 +149,8 @@ export function ViewDetailPanel({
   onDeleted?: () => void;
   /** Fired only after a rename POST succeeds. */
   onRenamed?: (previousName: string, renamed: ViewDef) => void;
+  /** Open the newly copied view after POST /views/{idOrName}/copy succeeds. */
+  onCopied?: (detail: ViewDef) => void;
 }): React.ReactElement {
   const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -171,6 +178,9 @@ export function ViewDetailPanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(idOrName != null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   /** Create-flow wizard step (0 = identity, 1 = details and create). */
   const [createStep, setCreateStep] = useState(0);
   const [activeTab, setActiveTab] = useState<string>("general");
@@ -209,6 +219,8 @@ export function ViewDetailPanel({
     setLockConflict(null);
     setError(null);
     setNotice(null);
+    setCopyOpen(false);
+    setCopyError(null);
     setDraftFields([]);
     setAddFieldName("");
     setLoading(true);
@@ -550,6 +562,51 @@ export function ViewDetailPanel({
     } finally {
       inflight.current = false;
       setBusy(false);
+    }
+  }
+
+  function copyFallback(err: unknown): string {
+    if (isApiError(err) && err.status === 409) return DEV_MSG.VW_DUPLICATE;
+    if (isApiError(err) && err.status === 400) return DEV_MSG.VW_INVALID_NAME;
+    if (isApiError(err) && err.status === 403) return DEV_MSG.VW_FORBIDDEN;
+    if (isApiError(err) && err.status === 404) return DEV_MSG.VW_NOT_FOUND;
+    return DEV_MSG.VW_COPY_ERROR;
+  }
+
+  function requestCopy(ev: React.MouseEvent<HTMLElement>): void {
+    if (isNew || !detail || busy || heldLock || inflight.current) return;
+    captureDialogOpener(ev.currentTarget);
+    setCopyError(null);
+    setCopyOpen(true);
+  }
+
+  function closeCopyDialog(): void {
+    if (copyBusy) return;
+    setCopyOpen(false);
+    setCopyError(null);
+  }
+
+  async function handleCopyView(targetName: string): Promise<void> {
+    if (isNew || !detail || copyBusy || inflight.current) return;
+    inflight.current = true;
+    setCopyBusy(true);
+    setCopyError(null);
+    try {
+      const copied = await copyView(
+        idOrName || createdKey || detail.name || writeKey || "",
+        targetName,
+      );
+      setCopyOpen(false);
+      if (onCopied) {
+        onCopied(copied);
+      } else {
+        setNotice(DEV_MSG.VW_COPIED);
+      }
+    } catch (err: unknown) {
+      setCopyError(panelErrMsg(err, copyFallback(err)));
+    } finally {
+      inflight.current = false;
+      setCopyBusy(false);
     }
   }
 
@@ -1333,6 +1390,27 @@ export function ViewDetailPanel({
 
   const toolbarExtras = (
     <>
+      {!isNew && writeKey ? (
+        <button
+          type="button"
+          data-testid="developer-vw-copy-action"
+          aria-label={DEV_MSG.VW_COPY}
+          disabled={busy || heldLock}
+          onClick={requestCopy}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            color: "inherit",
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: busy || heldLock ? "not-allowed" : "pointer",
+            marginLeft: "auto",
+            marginRight: "8px",
+          }}
+        >
+          {DEV_MSG.VW_COPY}
+        </button>
+      ) : null}
       {customUrl && !isNew ? (
         <button
           type="button"
@@ -1366,7 +1444,6 @@ export function ViewDetailPanel({
             border: "none",
             borderRadius: "4px",
             cursor: busy ? "wait" : "pointer",
-            marginLeft: "auto",
           }}
         >
           {DEV_MSG.VW_DELETE}
@@ -1438,6 +1515,27 @@ export function ViewDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
+      {copyOpen ? (
+        <DeveloperNameCopyDialog
+          testIdPrefix="developer-vw-copy"
+          title={DEV_MSG.VW_COPY_TITLE}
+          hint={DEV_MSG.VW_COPY_HINT}
+          scope={DEV_MSG.VW_COPY_SCOPE}
+          sourceName={detail?.name || writeKey || ""}
+          nameLabel={DEV_MSG.VW_COPY_NAME}
+          nameHint={DEV_MSG.VW_NAME_HINT}
+          confirmLabel={DEV_MSG.VW_COPY_CONFIRM}
+          busyLabel={DEV_MSG.VW_COPYING}
+          cancelLabel={DEV_MSG.VW_CANCEL}
+          busy={copyBusy}
+          error={copyError}
+          isValidName={(n) =>
+            isValidViewName(n) && n.length <= VIEW_NAME_MAX && !isPackagedCxViewName(n)
+          }
+          onCancel={closeCopyDialog}
+          onConfirm={(targetName) => void handleCopyView(targetName)}
+        />
+      ) : null}
     </>
   );
 }

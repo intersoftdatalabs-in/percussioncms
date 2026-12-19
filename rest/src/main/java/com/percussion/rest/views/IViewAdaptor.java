@@ -78,6 +78,23 @@ public interface IViewAdaptor {
   ViewDef renameView(String idOrName, String newName);
 
   /**
+   * Admin. Copy a CX view by name or GUID into a new unique editable view ({@code createViews}
+   * then {@code saveViews}). Clones type, label, description, display format, custom URL,
+   * FTS/folder-scope options, and field criteria. Packaged/system standard views can be cloned
+   * into editable user copies; protected Inbox-family custom URL views cannot. The source is not
+   * locked or modified.
+   *
+   * @param idOrName catalog key (same rules as {@link #findViewByKey})
+   * @param newName required new unique name (no whitespace or wildcards)
+   * @return the persisted copy, or {@code null} when the source is missing/unsafe
+   * @throws IllegalArgumentException when the new name is invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not an Admin or
+   *     has no session/user; {@code 409} when the target name is already used, the target/source
+   *     is a packaged/protected view, or the design lock is held by another user
+   */
+  ViewDef copyView(String idOrName, String newName);
+
+  /**
    * Admin. Delete a CX view by name or GUID ({@code deleteViews}, {@code
    * ignoreDependencies=false}). Does not steal another user's lock. Inbox-family and packaged
    * {@code sys_cxViews} catalog keys return conflict (not deleted).

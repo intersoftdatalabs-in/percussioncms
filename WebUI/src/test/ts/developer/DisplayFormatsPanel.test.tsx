@@ -36,6 +36,8 @@ vi.mock("../../../main/ts/api/developer/displayFormatsApi", async (importOrigina
     saveDisplayFormat: vi.fn(),
     updateDisplayFormat: vi.fn(),
     deleteDisplayFormat: vi.fn(),
+    copyDisplayFormat: vi.fn(),
+    renameDisplayFormat: vi.fn(),
     normalizeColumns: (c: unknown) => (Array.isArray(c) ? c : []),
   };
 });
@@ -69,6 +71,8 @@ describe("DisplayFormatsPanel", () => {
     listDisplayFormats.mockReset();
     getDisplayFormatDetail.mockReset();
     createDisplayFormat.mockReset();
+    (displayFormatsApi.copyDisplayFormat as ReturnType<typeof vi.fn>).mockReset();
+    (displayFormatsApi.renameDisplayFormat as ReturnType<typeof vi.fn>).mockReset();
   });
 
   it("lists display formats and opens detail", async () => {
@@ -318,5 +322,93 @@ describe("DisplayFormatsPanel", () => {
       expect(screen.getByTestId("developer-df-table")).toBeTruthy();
     });
     expect(listDisplayFormats).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the copied display format after copy succeeds (#8548)", async () => {
+    const copyMock = displayFormatsApi.copyDisplayFormat as ReturnType<typeof vi.fn>;
+    const sourceRow = { name: "QaFmt", label: "Source Label", columns: [] };
+    const sourceDetail = {
+      name: "QaFmt",
+      label: "Source Label",
+      columns: [{ source: "sys_title", displayName: "Title", position: 0 }],
+    };
+    const copiedDetail = {
+      ...sourceDetail,
+      name: "QaCopy",
+      label: "Copied Label",
+    };
+    listDisplayFormats.mockResolvedValue([sourceRow]);
+    getDisplayFormatDetail.mockImplementation((key: string) =>
+      Promise.resolve(key === "QaCopy" ? copiedDetail : sourceDetail),
+    );
+    copyMock.mockResolvedValue(copiedDetail);
+    render(<DisplayFormatsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-copy-action")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-df-copy-name"), {
+      target: { value: "QaCopy" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-copy-confirm"));
+    await waitFor(() => {
+      expect(copyMock).toHaveBeenCalledWith("QaFmt", "QaCopy");
+    });
+    await waitFor(() => {
+      expect(getDisplayFormatDetail).toHaveBeenCalledWith("QaCopy");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-detail-title").textContent).toContain(
+        "Copied Label",
+      );
+    });
+  });
+
+  it("reselects a renamed display format and refreshes the catalog (#8548)", async () => {
+    const renameMock = displayFormatsApi.renameDisplayFormat as ReturnType<typeof vi.fn>;
+    const sourceRow = { name: "QaFmt", label: "Source Label", columns: [] };
+    const sourceDetail = {
+      name: "QaFmt",
+      label: "Source Label",
+      columns: [{ source: "sys_title", displayName: "Title", position: 0 }],
+    };
+    const renamedDetail = { ...sourceDetail, name: "QaRenamed" };
+    listDisplayFormats
+      .mockResolvedValueOnce([sourceRow])
+      .mockResolvedValue([{ name: "QaRenamed", label: "Source Label", columns: [] }]);
+    getDisplayFormatDetail.mockResolvedValue(sourceDetail);
+    renameMock.mockResolvedValue(renamedDetail);
+    render(<DisplayFormatsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-name")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-df-rename-name"), {
+      target: { value: "QaRenamed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-rename-save"));
+    await waitFor(() => {
+      expect(renameMock).toHaveBeenCalledWith("QaFmt", "QaRenamed");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-df-name") as HTMLInputElement).value,
+      ).toBe("QaRenamed");
+    });
+    expect(screen.getByTestId("developer-df-rename-notice")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("developer-df-back"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-table")).toBeTruthy();
+    });
+    expect(
+      document.querySelectorAll('[data-testid="developer-df-open"][data-df-name="QaRenamed"]'),
+    ).toHaveLength(1);
   });
 });

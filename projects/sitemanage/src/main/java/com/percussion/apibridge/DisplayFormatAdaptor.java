@@ -87,6 +87,22 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
   static final String ADMIN_REQUIRED =
       "Admin role required to create, update, or delete display formats";
 
+  /** Installer / system display format names — rename is rejected (403). */
+  static final List<String> PACKAGED_DISPLAY_FORMAT_NAMES =
+      List.of(
+          "Default",
+          "Simple",
+          "Extended",
+          "By_Type",
+          "By_Status",
+          "By_Author",
+          "Related_Content_By_Type",
+          "Related_Content_By_Template",
+          "Related_Content_By_Variant",
+          "RankedSearchResults",
+          "CM1_Default",
+          "CM1_Design");
+
   private static final Logger log = LogManager.getLogger(DisplayFormatAdaptor.class);
 
   private final IPSUiDesignWs designWs;
@@ -259,6 +275,177 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     } catch (PSCmsException | PSUnknownNodeTypeException e) {
       throw new IllegalStateException("Failed to map display format", e);
     }
+  }
+
+  @Override
+  public DisplayFormat copyDisplayFormat(String idOrName, String targetName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (!isSafeDisplayFormatKey(idOrName)) {
+      return null;
+    }
+    String name = requireValidName(targetName);
+    DisplayFormat existing = findDisplayFormatByKey(idOrName.trim());
+    if (existing == null) {
+      return null;
+    }
+    if (isPackagedDisplayFormat(name)) {
+      throw new WebApplicationException("Display format already exists: " + name, 409);
+    }
+    assertNameUnique(name);
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      List<PSDisplayFormat> created = designWs.createDisplayFormats(List.of(name), session, user);
+      if (created == null || created.isEmpty() || created.get(0) == null) {
+        throw new IllegalStateException("Design WS createDisplayFormats returned empty");
+      }
+      PSDisplayFormat nativeDf = created.get(0);
+      applyDisplayFormatCopyFields(nativeDf, existing, name);
+      designWs.saveDisplayFormats(List.of(nativeDf), true, session, user);
+      return reload(nativeDf, name);
+    } catch (WebApplicationException | IllegalStateException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      if (isAlreadyExistsFailure(e)) {
+        throw new WebApplicationException("Display format already exists: " + name, 409);
+      }
+      throw e;
+    } catch (PSErrorsException e) {
+      throw mapSaveOrDeleteFailure("copy", e);
+    } catch (PSErrorException e) {
+      log.error("Failed to copy display format {} to {}", existing.getName(), name, e);
+      throw new IllegalStateException("Failed to copy display format", e);
+    } catch (PSCmsException | PSUnknownNodeTypeException e) {
+      log.error("Failed to map copied display format {}", name, e);
+      throw new IllegalStateException("Failed to copy display format", e);
+    }
+  }
+
+  @Override
+  public DisplayFormat renameDisplayFormat(String idOrName, String newName) {
+    requireAdmin();
+    requireSessionUserForWrite();
+    if (!isSafeDisplayFormatKey(idOrName)) {
+      return null;
+    }
+    String name = requireValidName(newName);
+    DisplayFormat existing = findDisplayFormatByKey(idOrName.trim());
+    if (existing == null) {
+      return null;
+    }
+    String current = firstNonBlank(existing.getName(), existing.getInternalName());
+    if (isPackagedDisplayFormat(current)) {
+      throw new WebApplicationException(
+          "Packaged/system display formats cannot be renamed", Response.Status.FORBIDDEN);
+    }
+    if (name.equals(current)) {
+      return existing;
+    }
+    if (isPackagedDisplayFormat(name)) {
+      throw new WebApplicationException(
+          "Packaged/system display formats cannot be renamed", Response.Status.FORBIDDEN);
+    }
+    if (!name.equalsIgnoreCase(current)) {
+      assertNameUnique(name);
+    }
+    IPSGuid id = resolveGuid(existing);
+    if (id == null) {
+      return null;
+    }
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      List<PSDisplayFormat> loaded =
+          designWs.loadDisplayFormats(List.of(id), true, false, session, user);
+      if (loaded == null || loaded.isEmpty() || loaded.get(0) == null) {
+        throw new WebApplicationException(
+            "Could not rename display format; design lock required or held by another user",
+            409);
+      }
+      PSDisplayFormat nativeDf = loaded.get(0);
+      if (!namesMatchIgnoreCase(existing.getName(), nativeDf.getName())
+          && nativeDf.getDisplayId() != existing.getDisplayId()) {
+        throw new WebApplicationException(
+            "Could not rename display format; loaded identity did not match " + idOrName, 409);
+      }
+      nativeDf.setName(name);
+      designWs.saveDisplayFormats(List.of(nativeDf), true, session, user);
+      return reload(nativeDf, name);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSErrorResultsException e) {
+      if (isNotFound(e, id)) {
+        return null;
+      }
+      if (hasLockError(e)) {
+        throw new WebApplicationException(
+            "Could not rename display format; design lock required or held by another user",
+            409);
+      }
+      log.error("Failed to load display format for rename: {}", id, e);
+      throw new IllegalStateException("Failed to rename display format", e);
+    } catch (PSErrorsException e) {
+      throw mapSaveOrDeleteFailure("rename", e);
+    } catch (PSCmsException | PSUnknownNodeTypeException e) {
+      log.error("Failed to map renamed display format {}", name, e);
+      throw new IllegalStateException("Failed to rename display format", e);
+    }
+  }
+
+  /**
+   * Clone source display format writable fields onto the freshly created native copy. Columns are
+   * reconstructed for the new DISPLAYID so per-column properties and sort direction carry over;
+   * communities, usage flags, label, description, and default sort are copied. The source object is
+   * never mutated and its design lock is not taken.
+   */
+  private void applyDisplayFormatCopyFields(
+      PSDisplayFormat nativeDf, DisplayFormat source, String targetName) {
+    if (nativeDf == null || source == null) {
+      return;
+    }
+    String sourceName = firstNonBlank(source.getName(), source.getInternalName());
+    String sourceLabel = firstNonBlank(source.getLabel(), source.getDisplayName());
+    String label =
+        sourceLabel == null || namesMatchIgnoreCase(sourceLabel, sourceName)
+            ? targetName
+            : sourceLabel;
+    DisplayFormat copyBody = new DisplayFormat();
+    copyBody.setName(targetName);
+    copyBody.setInternalName(targetName);
+    copyBody.setLabel(label);
+    copyBody.setDisplayName(label);
+    copyBody.setDescription(source.getDescription());
+    copyBody.setColumns(source.getColumns());
+    copyBody.setSortedColumnNames(source.getSortedColumnNames());
+    copyBody.setAllowedCommunities(source.getAllowedCommunities());
+    copyBody.setValidForFolder(source.isValidForFolder());
+    copyBody.setValidForViewsAndSearches(source.isValidForViewsAndSearches());
+    copyBody.setValidForRelatedContent(source.isValidForRelatedContent());
+    applyWritableFields(nativeDf, copyBody);
+    if (StringUtils.isNotBlank(source.getSortedColumnNames())) {
+      nativeDf.setProperty(
+          PSDisplayFormat.PROP_SORT_COLUMN,
+          canonicalSortColumnSource(nativeDf, source.getSortedColumnNames()));
+      nativeDf.setProperty(
+          PSDisplayFormat.PROP_SORT_DIRECTION,
+          source.isDescendingSort()
+              ? PSDisplayFormat.SORT_DESCENDING
+              : PSDisplayFormat.SORT_ASCENDING);
+    }
+  }
+
+  static boolean isPackagedDisplayFormat(String name) {
+    if (StringUtils.isBlank(name)) {
+      return false;
+    }
+    String key = name.trim();
+    for (String packaged : PACKAGED_DISPLAY_FORMAT_NAMES) {
+      if (packaged.equalsIgnoreCase(key)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override

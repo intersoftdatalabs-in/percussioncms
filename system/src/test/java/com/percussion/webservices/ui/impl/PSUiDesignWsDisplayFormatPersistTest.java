@@ -296,6 +296,29 @@ class PSUiDesignWsDisplayFormatPersistTest {
       assertEquals("QaH2Df", echoed.getName());
       assertEquals("", echoed.getDescription());
 
+      // Rename updates INTERNALNAME on the existing row and leaves label/columns.
+      source.setInternalName("QaH2DfRenamed");
+      PSUiDesignWs.DisplayFormatRowSpec renamedSpec =
+          PSUiDesignWs.displayFormatRowSpec(source);
+      PSUiDesignWs.updateDisplayFormatInternalName(conn, renamedSpec);
+      PSDisplayFormat renamedRow =
+          PSUiDesignWs.loadDisplayFormatFromDb(conn, spec.displayId, "QaH2DfRenamed");
+      assertEquals("QaH2DfRenamed", renamedRow.getName());
+      assertEquals("QaH2Df", renamedRow.getDisplayName());
+      assertTrue(renamedRow.getColumnContainer().size() >= 1);
+      assertThrows(
+          IllegalArgumentException.class,
+          () ->
+              PSUiDesignWs.updateDisplayFormatInternalName(
+                  conn,
+                  new PSUiDesignWs.DisplayFormatRowSpec(
+                      spec.displayId, " ", "QaH2Df", null, 0, List.of(), List.of())));
+      // Restore the original internal name for the remaining assertions.
+      PSUiDesignWs.updateDisplayFormatInternalName(conn, spec);
+      PSDisplayFormat restoredRow =
+          PSUiDesignWs.loadDisplayFormatFromDb(conn, spec.displayId, spec.internalName);
+      assertEquals("QaH2Df", restoredRow.getName());
+
       assertThrows(
           IllegalArgumentException.class,
           () ->

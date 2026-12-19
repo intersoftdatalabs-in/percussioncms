@@ -19,13 +19,16 @@ import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
 import {
+  SEARCH_NAME_MAX,
   SEARCH_TYPE_CUSTOM,
   SEARCH_TYPE_STANDARD,
   canonicalSearchType,
+  copySearch,
   createSearch,
   deleteSearch,
   getSearchDetail,
   isCustomSearchType,
+  isPackagedSearchName,
   isSearchWriteReady,
   isValidSearchName,
   isValidSearchUrl,
@@ -43,6 +46,7 @@ import {
   tableRow,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import { DeveloperNameCopyDialog } from "./DeveloperNameCopyDialog";
 import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
@@ -132,6 +136,7 @@ export function SearchDetailPanel({
   onSaved,
   onDeleted,
   onRenamed,
+  onCopied,
 }: {
   /** null = create mode */
   idOrName: string | null;
@@ -140,6 +145,8 @@ export function SearchDetailPanel({
   onDeleted?: () => void;
   /** Fired only after a rename POST succeeds. */
   onRenamed?: (previousName: string, renamed: SearchDef) => void;
+  /** Open the newly copied search after POST /searches/{idOrName}/copy succeeds. */
+  onCopied?: (detail: SearchDef) => void;
 }): React.ReactElement {
   const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -171,6 +178,9 @@ export function SearchDetailPanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(idOrName != null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   /** Create-flow wizard step (0 = identity, 1 = details and create). */
   const [createStep, setCreateStep] = useState(0);
   const [activeTab, setActiveTab] = useState<string>("general");
@@ -202,6 +212,8 @@ export function SearchDetailPanel({
     setLockConflict(null);
     setError(null);
     setNotice(null);
+    setCopyOpen(false);
+    setCopyError(null);
     setLoading(true);
     getSearchDetail(idOrName)
       .then((d) => {
@@ -514,6 +526,48 @@ export function SearchDetailPanel({
     renamedToRef.current = renamedName || null;
     setNotice(DEV_MSG.SR_RENAMED);
     onRenamed?.(previousName, renamed);
+  }
+
+  function copyFallback(err: unknown): string {
+    if (isApiError(err) && err.status === 409) return DEV_MSG.SR_DUPLICATE;
+    if (isApiError(err) && err.status === 400) return DEV_MSG.SR_INVALID_NAME;
+    if (isApiError(err) && err.status === 403) return DEV_MSG.SR_FORBIDDEN;
+    if (isApiError(err) && err.status === 404) return DEV_MSG.SR_NOT_FOUND;
+    return DEV_MSG.SR_COPY_ERROR;
+  }
+
+  function requestCopy(ev: React.MouseEvent<HTMLElement>): void {
+    if (isNew || !detail || busy || heldLock || inflight.current) return;
+    captureDialogOpener(ev.currentTarget);
+    setCopyError(null);
+    setCopyOpen(true);
+  }
+
+  function closeCopyDialog(): void {
+    if (copyBusy) return;
+    setCopyOpen(false);
+    setCopyError(null);
+  }
+
+  async function handleCopySearch(targetName: string): Promise<void> {
+    if (isNew || !detail || copyBusy || inflight.current) return;
+    inflight.current = true;
+    setCopyBusy(true);
+    setCopyError(null);
+    try {
+      const copied = await copySearch(writeKey || detail.name || "", targetName);
+      setCopyOpen(false);
+      if (onCopied) {
+        onCopied(copied);
+      } else {
+        setNotice(DEV_MSG.SR_COPIED);
+      }
+    } catch (err: unknown) {
+      setCopyError(panelErrMsg(err, copyFallback(err)));
+    } finally {
+      inflight.current = false;
+      setCopyBusy(false);
+    }
   }
 
   function requestDelete(ev: React.MouseEvent<HTMLElement>): void {
@@ -1168,24 +1222,44 @@ export function SearchDetailPanel({
 
   const deleteExtra =
     !isNew && writeKey ? (
-      <button
-        type="button"
-        data-testid="developer-sr-delete"
-        aria-label={DEV_MSG.SR_DELETE}
-        disabled={busy}
-        onClick={requestDelete}
-        style={{
-          padding: "8px 16px",
-          background: "#c53030",
-          color: "#fff",
-          border: "none",
-          borderRadius: "4px",
-          cursor: busy ? "wait" : "pointer",
-          marginLeft: "auto",
-        }}
-      >
-        {DEV_MSG.SR_DELETE}
-      </button>
+      <>
+        <button
+          type="button"
+          data-testid="developer-sr-copy-action"
+          aria-label={DEV_MSG.SR_COPY}
+          disabled={busy || heldLock}
+          onClick={requestCopy}
+          style={{
+            padding: "8px 16px",
+            background: "transparent",
+            color: "inherit",
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            cursor: busy || heldLock ? "not-allowed" : "pointer",
+            marginLeft: "auto",
+            marginRight: "8px",
+          }}
+        >
+          {DEV_MSG.SR_COPY}
+        </button>
+        <button
+          type="button"
+          data-testid="developer-sr-delete"
+          aria-label={DEV_MSG.SR_DELETE}
+          disabled={busy}
+          onClick={requestDelete}
+          style={{
+            padding: "8px 16px",
+            background: "#c53030",
+            color: "#fff",
+            border: "none",
+            borderRadius: "4px",
+            cursor: busy ? "wait" : "pointer",
+          }}
+        >
+          {DEV_MSG.SR_DELETE}
+        </button>
+      </>
     ) : null;
 
   const lockToolbar = (
@@ -1251,6 +1325,29 @@ export function SearchDetailPanel({
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
       />
+      {copyOpen ? (
+        <DeveloperNameCopyDialog
+          testIdPrefix="developer-sr-copy"
+          title={DEV_MSG.SR_COPY_TITLE}
+          hint={DEV_MSG.SR_COPY_HINT}
+          scope={DEV_MSG.SR_COPY_SCOPE}
+          sourceName={detail?.name || writeKey || ""}
+          nameLabel={DEV_MSG.SR_COPY_NAME}
+          nameHint={DEV_MSG.SR_NAME_HINT}
+          confirmLabel={DEV_MSG.SR_COPY_CONFIRM}
+          busyLabel={DEV_MSG.SR_COPYING}
+          cancelLabel={DEV_MSG.SR_CANCEL}
+          busy={copyBusy}
+          error={copyError}
+          isValidName={(n) =>
+            isValidSearchName(n) &&
+            n.length <= SEARCH_NAME_MAX &&
+            !isPackagedSearchName(n)
+          }
+          onCancel={closeCopyDialog}
+          onConfirm={(targetName) => void handleCopySearch(targetName)}
+        />
+      ) : null}
     </>
   );
 }

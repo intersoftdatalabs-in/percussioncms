@@ -4268,11 +4268,11 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
     * the name and community visibility. Catalog query inner-joins columns, so
     * sys_title is required. Properties are replaced (not insert-only) so
     * {@code sys_community=-1} does not linger after a restricted PUT.
-    * An existing row keeps its {@code INTERNALNAME}. {@code DISPLAYNAME} is updated
-    * so a later label-only save is what the catalog lists. A blank label is the
-    * internal name, not an empty name. {@code DESCRIPTION} is updated so a later
-    * description-only save is what the catalog lists. A blank description is
-    * stored as null and loads as empty.
+    * An existing row has its {@code INTERNALNAME} updated so a rename persists.
+    * {@code DISPLAYNAME} is updated so a later label-only save is what the catalog
+    * lists. A blank label is the internal name, not an empty name. {@code DESCRIPTION}
+    * is updated so a later description-only save is what the catalog lists. A blank
+    * description is stored as null and loads as empty.
     */
    static void ensureDisplayFormatRowPersisted(PSDisplayFormat df)
    {
@@ -4293,6 +4293,7 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
                   throw insertEx;
             }
          }
+         updateDisplayFormatInternalName(conn, spec);
          updateDisplayFormatDescription(conn, spec);
          updateDisplayFormatLabel(conn, spec);
          ensureDisplayFormatColumns(conn, spec);
@@ -4475,10 +4476,28 @@ public class PSUiDesignWs extends PSUiBaseWs implements IPSUiDesignWs
    }
 
    /**
+    * Write {@code INTERNALNAME} on an existing {@code PSX_DISPLAYFORMATS} row so
+    * a REST rename persists (case-only changes included).
+    */
+   static void updateDisplayFormatInternalName(Connection conn, DisplayFormatRowSpec spec)
+         throws SQLException
+   {
+      if (spec == null || StringUtils.isBlank(spec.internalName))
+         throw new IllegalArgumentException("internal name is required");
+      String sql = "UPDATE PSX_DISPLAYFORMATS SET INTERNALNAME = ? WHERE DISPLAYID = ?";
+      try (PreparedStatement ps = conn.prepareStatement(sql))
+      {
+         ps.setString(1, spec.internalName);
+         ps.setInt(2, spec.displayId);
+         ps.executeUpdate();
+      }
+   }
+
+   /**
     * Write {@code DISPLAYNAME} on an existing {@code PSX_DISPLAYFORMATS} row.
-    * {@code INTERNALNAME} stays. A blank display name is refused so a label
-    * clear cannot wipe the catalog name. The caller stores the internal name
-    * when the requested label is blank.
+    * {@code INTERNALNAME} is handled by {@link #updateDisplayFormatInternalName}.
+    * A blank display name is refused so a label clear cannot wipe the catalog
+    * name. The caller stores the internal name when the requested label is blank.
     */
    static void updateDisplayFormatLabel(Connection conn, DisplayFormatRowSpec spec) throws SQLException
    {

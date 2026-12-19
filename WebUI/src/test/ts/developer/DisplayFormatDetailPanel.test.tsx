@@ -25,6 +25,8 @@ vi.mock("../../../main/ts/api/developer/displayFormatsApi", async (importOrigina
     saveDisplayFormat: vi.fn(),
     updateDisplayFormat: vi.fn(),
     deleteDisplayFormat: vi.fn(),
+    copyDisplayFormat: vi.fn(),
+    renameDisplayFormat: vi.fn(),
     normalizeColumns: (c: unknown) => (Array.isArray(c) ? c : []),
   };
 });
@@ -61,6 +63,8 @@ const createDisplayFormat = displayFormatsApi.createDisplayFormat as ReturnType<
 const saveDisplayFormat = displayFormatsApi.saveDisplayFormat as ReturnType<typeof vi.fn>;
 const updateDisplayFormat = displayFormatsApi.updateDisplayFormat as ReturnType<typeof vi.fn>;
 const deleteDisplayFormat = displayFormatsApi.deleteDisplayFormat as ReturnType<typeof vi.fn>;
+const copyDisplayFormat = displayFormatsApi.copyDisplayFormat as ReturnType<typeof vi.fn>;
+const renameDisplayFormat = displayFormatsApi.renameDisplayFormat as ReturnType<typeof vi.fn>;
 const listCommunities = assemblyApi.listCommunities as ReturnType<typeof vi.fn>;
 
 const sampleDetail = {
@@ -86,6 +90,8 @@ describe("DisplayFormatDetailPanel", () => {
     saveDisplayFormat.mockReset();
     updateDisplayFormat.mockReset();
     deleteDisplayFormat.mockReset();
+    copyDisplayFormat.mockReset();
+    renameDisplayFormat.mockReset();
     listCommunities.mockReset();
     listCommunities.mockResolvedValue([
       { id: 10, name: "Default", label: "Default", guid: { stringValue: "0-10-10", uuid: 10 } },
@@ -1903,5 +1909,140 @@ describe("DisplayFormatDetailPanel", () => {
     );
     fireEvent.click(screen.getByTestId("developer-df-lock-retry"));
     expect(screen.queryByTestId("developer-df-lock-retry")).toBeNull();
+  });
+
+  it("withholds rename for packaged display formats and copies after confirm (#8548)", async () => {
+    getDisplayFormatDetail.mockResolvedValue(sampleDetail);
+    const onCopied = vi.fn();
+    render(
+      <DisplayFormatDetailPanel
+        idOrName="Default"
+        onBack={() => undefined}
+        onCopied={onCopied}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-unavailable")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-df-rename-name")).toBeNull();
+    expect(screen.getByTestId("developer-df-rename-unavailable").textContent).toBe(
+      DEV_MSG.DF_RENAME_PACKAGED,
+    );
+
+    copyDisplayFormat.mockResolvedValue({
+      ...sampleDetail,
+      name: "DefaultCopy",
+      label: "Default Copy",
+    });
+    fireEvent.click(screen.getByTestId("developer-df-copy-action"));
+    expect(screen.getByTestId("developer-df-copy-dialog")).toBeTruthy();
+    const confirm = screen.getByTestId(
+      "developer-df-copy-confirm",
+    ) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-df-copy-name"), {
+      target: { value: "Default" },
+    });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-df-copy-name"), {
+      target: { value: "DefaultCopy" },
+    });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    await waitFor(() => {
+      expect(copyDisplayFormat).toHaveBeenCalledWith("Default", "DefaultCopy");
+    });
+    await waitFor(() => {
+      expect(onCopied).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "DefaultCopy" }),
+      );
+    });
+    expect(screen.queryByTestId("developer-df-copy-dialog")).toBeNull();
+  });
+
+  it("renames a user display format and keeps the notice on reselect (#8548)", async () => {
+    const userDetail = { ...sampleDetail, name: "MyFmt", label: "My Format" };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    renameDisplayFormat.mockResolvedValue({ ...userDetail, name: "RenamedFmt" });
+    const onRenamed = vi.fn();
+    const { rerender } = render(
+      <DisplayFormatDetailPanel
+        idOrName="MyFmt"
+        onBack={() => undefined}
+        onRenamed={onRenamed}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-rename-name")).toBeTruthy();
+    });
+    const input = screen.getByTestId(
+      "developer-df-rename-name",
+    ) as HTMLInputElement;
+    expect(input.value).toBe("MyFmt");
+    expect(
+      (screen.getByTestId("developer-df-rename-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.change(input, { target: { value: "has space" } });
+    expect(
+      (screen.getByTestId("developer-df-rename-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.change(input, { target: { value: "RenamedFmt" } });
+    fireEvent.click(screen.getByTestId("developer-df-rename-save"));
+    await waitFor(() => {
+      expect(renameDisplayFormat).toHaveBeenCalledWith("MyFmt", "RenamedFmt");
+    });
+    await waitFor(() => {
+      expect(onRenamed).toHaveBeenCalledWith(
+        "MyFmt",
+        expect.objectContaining({ name: "RenamedFmt" }),
+      );
+    });
+    expect(
+      (screen.getByTestId("developer-df-name") as HTMLInputElement).value,
+    ).toBe("RenamedFmt");
+
+    rerender(
+      <DisplayFormatDetailPanel
+        idOrName="RenamedFmt"
+        onBack={() => undefined}
+        onRenamed={onRenamed}
+      />,
+    );
+    expect(screen.getByTestId("developer-df-rename-notice")).toBeTruthy();
+    expect(renameDisplayFormat).toHaveBeenCalledTimes(1);
+    expect(getDisplayFormatDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps copy cancel and 409 error inside the display format copy dialog (#8548)", async () => {
+    getDisplayFormatDetail.mockResolvedValue(sampleDetail);
+    render(<DisplayFormatDetailPanel idOrName="Default" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-copy-action")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-df-copy-name"), {
+      target: { value: "NeverCopied" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-copy-cancel"));
+    expect(screen.queryByTestId("developer-df-copy-dialog")).toBeNull();
+    expect(copyDisplayFormat).not.toHaveBeenCalled();
+
+    copyDisplayFormat.mockRejectedValueOnce({
+      status: 409,
+      statusText: "Conflict",
+      body: { message: "Display format already exists: Taken" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-copy-action"));
+    fireEvent.change(screen.getByTestId("developer-df-copy-name"), {
+      target: { value: "Taken" },
+    });
+    fireEvent.click(screen.getByTestId("developer-df-copy-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-copy-error")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-df-copy-error").textContent).toContain(
+      DEV_MSG.DF_DUPLICATE,
+    );
+    expect(screen.getByTestId("developer-df-copy-dialog")).toBeTruthy();
   });
 });

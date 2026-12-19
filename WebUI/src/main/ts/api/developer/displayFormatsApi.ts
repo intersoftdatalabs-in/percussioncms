@@ -113,6 +113,9 @@ export function normalizeDisplayFormatName(name: string | undefined | null): str
   return name == null ? "" : name.trim();
 }
 
+/** {@code PSDisplayFormat.INTERNALNAME_LENGTH} — create/rename name max. */
+export const DISPLAY_FORMAT_NAME_MAX = 128;
+
 /**
  * True when the (trimmed) name is accepted by REST create
  * ({@code DisplayFormatAdaptor.requireValidName}): no whitespace, wildcards, or
@@ -164,6 +167,60 @@ export async function saveDisplayFormat(
 
 /** Alias used by the column editor (#4097 UI-08). */
 export const updateDisplayFormat = saveDisplayFormat;
+
+/** Jackson root for {@code DisplayFormatCopy} (POST /services/displayformats/{idOrName}/copy). */
+export const DISPLAY_FORMAT_COPY_ROOT = "DisplayFormatCopy";
+
+/** Jackson root for {@code DisplayFormatRename} (POST /services/displayformats/{idOrName}/rename). */
+export const DISPLAY_FORMAT_RENAME_ROOT = "DisplayFormatRename";
+
+/** Wire JSON for display-format copy — a flat body fails server UNWRAP_ROOT_VALUE. */
+export function wrapDisplayFormatCopyForWire(body: {
+  name: string;
+}): Record<string, { name: string }> {
+  return { [DISPLAY_FORMAT_COPY_ROOT]: { name: body.name.trim() } };
+}
+
+/** Wire JSON for display-format rename — a flat body fails server UNWRAP_ROOT_VALUE. */
+export function wrapDisplayFormatRenameForWire(body: {
+  name: string;
+}): Record<string, { name: string }> {
+  return { [DISPLAY_FORMAT_RENAME_ROOT]: { name: body.name.trim() } };
+}
+
+/**
+ * POST /services/displayformats/{idOrName}/copy — Admin. Copies label, description,
+ * columns, default sort, allowed communities, and usage flags to the new unique
+ * name. The source is not locked or modified. Duplicate name is 409; invalid name
+ * is 400; missing source is 404.
+ */
+export async function copyDisplayFormat(
+  idOrName: string,
+  newName: string,
+): Promise<DisplayFormat> {
+  const payload = await post<unknown>(
+    `${PATHS.DISPLAY_FORMATS}/${encodeURIComponent(idOrName)}/copy`,
+    wrapDisplayFormatCopyForWire({ name: newName }),
+  );
+  return unwrapDisplayFormat(payload);
+}
+
+/**
+ * POST /services/displayformats/{idOrName}/rename — Admin. Renames one display
+ * format. Label, description, columns, default sort, allowed communities, and
+ * usage flags stay as they are. Packaged/system formats are 403; duplicate name
+ * is 409; invalid name is 400; missing source is 404.
+ */
+export async function renameDisplayFormat(
+  idOrName: string,
+  newName: string,
+): Promise<DisplayFormat> {
+  const payload = await post<unknown>(
+    `${PATHS.DISPLAY_FORMATS}/${encodeURIComponent(idOrName)}/rename`,
+    wrapDisplayFormatRenameForWire({ name: newName }),
+  );
+  return unwrapDisplayFormat(payload);
+}
 
 /** DELETE /services/displayformats/{idOrName} — Admin. 204 on success; missing is 404. */
 export async function deleteDisplayFormat(idOrName: string): Promise<void> {

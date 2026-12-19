@@ -78,6 +78,22 @@ public interface ISearchAdaptor {
   SearchDef renameSearch(String idOrName, String newName);
 
   /**
+   * Admin. Copy a CX search by name or GUID into a new unique editable search ({@code
+   * createSearches} then {@code saveSearches}). Clones type, label, description, display format,
+   * custom URL, FTS/folder-scope options, and field criteria. Packaged/system searches can be
+   * cloned into editable user copies; the source is not locked or modified.
+   *
+   * @param idOrName catalog key (same rules as {@link #findSearchByKey})
+   * @param newName required new unique name (no whitespace or wildcards)
+   * @return the persisted copy, or {@code null} when the source is missing/unsafe
+   * @throws IllegalArgumentException when the new name is invalid or the source is a view
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not an Admin or
+   *     has no session/user; {@code 409} when the new name is already used or the design lock is
+   *     held by another user
+   */
+  SearchDef copySearch(String idOrName, String newName);
+
+  /**
    * Admin. Delete a CX search by name or GUID ({@code deleteSearches}, {@code
    * ignoreDependencies=false}). Does not steal another user's lock.
    *

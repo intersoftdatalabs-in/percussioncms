@@ -158,6 +158,18 @@ export function ViewsPanel(): React.ReactElement {
     objectTarget.consume();
   }, [objectTarget, items]);
 
+  /** Open the newly copied view after a 2xx copy response. */
+  function handleCopied(detail: ViewDef): void {
+    handleSaved(detail);
+    const name = viewOpenKey(detail);
+    if (name) {
+      setSelected({
+        idOrName: name,
+        catalogGuid: resolveViewObjectGuid(detail),
+      });
+    }
+  }
+
   if (selected) {
     return (
       <ViewDetailPanel
@@ -167,6 +179,7 @@ export function ViewsPanel(): React.ReactElement {
         onSaved={handleSaved}
         onDeleted={handleDeleted}
         onRenamed={handleRenamed}
+        onCopied={handleCopied}
       />
     );
   }

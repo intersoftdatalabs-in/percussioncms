@@ -1,7 +1,7 @@
 ---
 id: admin-developer-searches
 title: Developer Searches
-description: Create, delete, edit field criteria, and set a custom search URL for Content Explorer searches from Developer Searches chrome
+description: Create, copy, rename, delete, edit field criteria, and set a custom search URL for Content Explorer searches from Developer Searches chrome
 version: "8.2"
 order: 46
 tags: [admin, developer, searches]
@@ -98,6 +98,8 @@ value. The REST payload carries the same names (`searchEngineType`,
    Delete of a missing search is **404**. A search still used as a dependent,
    or locked by another user, is **409**.
 
+Copy a search (including packaged/system searches such as `Default_Search` and `RC_Search`) from the detail toolbar with **Copy search** (`POST /services/searches/{idOrName}/copy`, Jackson root `SearchCopy`). Enter a unique new name with no spaces, wildcards, or path characters and confirm. The copy opens immediately and carries type, label, description, display format, custom URL, FTS/folder-scope options, and field criteria. The source is neither locked nor modified. Duplicate name is **409**, invalid name is **400**, missing source is **404**, a view source is **400**, and a non-Admin session is **403**. **Cancel** (or **Escape**) posts nothing.
+
 Rename a custom search from the **General** tab **Rename search** section:
 enter the new name and **Rename**. The catalog and the detail title show the
 new name only after the server accepts it (`200`); a duplicate name is
@@ -152,6 +154,7 @@ The chrome calls:
 | Create | `POST /services/searches` (`name` required; unique, no spaces; optional `fields` criteria rows are stored and echoed, same shape as PUT; CustomSearch also sends `url` and `customSearch`) |
 | Save | `PUT /services/searches/{idOrName}` (label, description, type, display format, custom `url`; `fields` replaces criteria when present; FTS/folder-scope options: `searchEngineType`, `useExternalSearch`, `searchMode`, `fullTextQuery`, `queryType`, `expansionLevel`, `bodyFilter`, `folderPath`, `includeSubFolders`) |
 | Rename | `POST /services/searches/{idOrName}/rename` (new `name` only; packaged/system is `403`; duplicate is `409`) |
+| Copy | `POST /services/searches/{idOrName}/copy` (Jackson root `SearchCopy` with the new `name`; `200` with copied search, `400` invalid name or view source, `403` non-Admin, `404` missing source, `409` duplicate) |
 | Delete | `DELETE /services/searches/{idOrName}` (`204` on success) |
 
 Writes lock the search for the request and release it on save.

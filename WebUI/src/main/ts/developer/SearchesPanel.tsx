@@ -130,6 +130,15 @@ export function SearchesPanel(): React.ReactElement {
       });
   }
 
+  /** Open the newly copied search after a 2xx copy response. */
+  function handleCopied(detail: SearchDef): void {
+    handleSaved(detail);
+    const name = (detail.name || "").trim();
+    if (name) {
+      setSelected(name);
+    }
+  }
+
   if (selected) {
     return (
       <SearchDetailPanel
@@ -138,6 +147,7 @@ export function SearchesPanel(): React.ReactElement {
         onSaved={handleSaved}
         onDeleted={handleDeleted}
         onRenamed={handleRenamed}
+        onCopied={handleCopied}
       />
     );
   }

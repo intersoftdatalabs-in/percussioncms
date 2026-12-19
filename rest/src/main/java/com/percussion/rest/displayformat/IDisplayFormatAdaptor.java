@@ -51,6 +51,37 @@ public interface IDisplayFormatAdaptor {
   DisplayFormat updateDisplayFormat(String idOrName, DisplayFormat body);
 
   /**
+   * Admin copy by internal name or GUID into a new unique editable display format. Clones label,
+   * description, columns (with per-column properties and default sort), allowed communities, and
+   * usage flags. The source is not locked or modified and may be a packaged/system format.
+   *
+   * @param idOrName source catalog key
+   * @param targetName new unique display format name
+   * @return the persisted copy, or {@code null} when the source is missing/unsafe
+   * @throws IllegalArgumentException when the target name is blank, invalid, or has whitespace/
+   *     wildcards/path characters
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not an Admin or
+   *     has no session/user; {@code 409} when the target name is already used or the design lock
+   *     cannot be persisted
+   */
+  DisplayFormat copyDisplayFormat(String idOrName, String targetName);
+
+  /**
+   * Admin rename by internal name or GUID through design-WS lock/load/save. Label, description,
+   * columns, default sort, allowed communities, and usage flags are unchanged. Packaged/system
+   * display formats cannot be renamed.
+   *
+   * @param idOrName source catalog key
+   * @param newName new unique display format name
+   * @return the renamed format, or {@code null} when the source is missing/unsafe
+   * @throws IllegalArgumentException when the new name is blank or invalid
+   * @throws jakarta.ws.rs.WebApplicationException {@code 403} when the caller is not an Admin,
+   *     has no session/user, or the source/target is a packaged/system format; {@code 409} when
+   *     the new name is already used or the design lock is held by another user
+   */
+  DisplayFormat renameDisplayFormat(String idOrName, String newName);
+
+  /**
    * Admin delete by internal name or GUID. Resolves a persisted DISPLAYID before
    * calling design-WS delete (never an empty id list). Does not steal another
    * user's lock.
