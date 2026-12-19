@@ -431,16 +431,20 @@ function htmlMetadataFromXml(
   const docTypeEl = directChildren(root, "docType")[0];
   const options: PageTemplateDocTypeOption[] = [];
   if (docTypeEl) {
+    // JAXB serializes the options list as repeated <options> elements
+    // (each holding <option>/<value>); accept a wrapped <entry> list too.
     for (const containerTag of ["options", "Options"]) {
-      const container = directChildren(docTypeEl, containerTag)[0];
-      if (!container) continue;
-      for (const el of directChildren(container, "entry")) {
-        const option = directChildText(el, "option").trim();
-        if (!option) continue;
-        options.push({
-          option,
-          value: directChildText(el, "value").trim(),
-        });
+      for (const el of directChildren(docTypeEl, containerTag)) {
+        const entries = directChildren(el, "entry");
+        const rows = entries.length > 0 ? entries : [el];
+        for (const row of rows) {
+          const option = directChildText(row, "option").trim();
+          if (!option) continue;
+          options.push({
+            option,
+            value: directChildText(row, "value").trim(),
+          });
+        }
       }
     }
   }
@@ -618,7 +622,7 @@ function stripTemplateXmlForImport(xml: string): string {
     const el = ids[0];
     el.parentNode?.removeChild(el);
   }
-  const readOnlyEls = doc.getElementsByTagName("readOnly");
+  const readOnlyEls = directChildren(doc.documentElement, "readOnly");
   if (readOnlyEls.length > 0) {
     readOnlyEls[0].textContent = "false";
   } else {

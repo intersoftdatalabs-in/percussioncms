@@ -48,7 +48,6 @@ vi.mock("../../../../main/ts/api/client", async (importOriginal) => {
     postText: vi.fn(),
     post: vi.fn(),
     del: vi.fn(),
-    postMultipart: vi.fn(),
   };
 });
 
@@ -56,7 +55,6 @@ const get = client.get as ReturnType<typeof vi.fn>;
 const postText = client.postText as ReturnType<typeof vi.fn>;
 const post = client.post as ReturnType<typeof vi.fn>;
 const del = client.del as ReturnType<typeof vi.fn>;
-const postMultipart = client.postMultipart as ReturnType<typeof vi.fn>;
 
 describe("CM1 page template layout XML codec (#8395)", () => {
   it("parses template fields, region tree, region widgets, and properties", () => {
@@ -178,7 +176,6 @@ describe("pageTemplateLayoutApi", () => {
     postText.mockReset();
     post.mockReset();
     del.mockReset();
-    postMultipart.mockReset();
   });
 
   it("listPageTemplates unwraps TemplateSummary envelope and normalizes rows", async () => {
@@ -351,7 +348,6 @@ describe("page template lifecycle API (#8540)", () => {
     postText.mockReset();
     post.mockReset();
     del.mockReset();
-    postMultipart.mockReset();
   });
 
   it("createPageTemplateFromSource GETs create/{name}/{srcId} and unwraps the summary", async () => {
@@ -447,15 +443,17 @@ describe("page template lifecycle API (#8540)", () => {
   it("loadPageTemplateHtmlMetadata parses the XML fallback shape", async () => {
     get.mockResolvedValue(
       "<HtmlMetadata><id>9</id><additionalHeadContent>head-xml</additionalHeadContent>" +
-        "<docType><selected>PERC_HTML5</selected><options>" +
-        "<entry><option>html5</option><value>PERC_HTML5</value></entry>" +
-        "</options></docType></HtmlMetadata>",
+        "<docType><selected>html5</selected>" +
+        "<options><option>html5</option><value>&lt;!DOCTYPE html&gt;</value></options>" +
+        "<options><option>custom</option><value></value></options>" +
+        "</docType></HtmlMetadata>",
     );
     const metadata = await loadPageTemplateHtmlMetadata("9");
     expect(metadata.additionalHeadContent).toBe("head-xml");
-    expect(metadata.docType.selected).toBe("PERC_HTML5");
+    expect(metadata.docType.selected).toBe("html5");
     expect(metadata.docType.options).toEqual([
-      { option: "html5", value: "PERC_HTML5" },
+      { option: "html5", value: "<!DOCTYPE html>" },
+      { option: "custom", value: "" },
     ]);
   });
 
