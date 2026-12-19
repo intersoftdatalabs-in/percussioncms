@@ -108,37 +108,35 @@ async function inPageJson(page, path, method, body) {
   );
 }
 
-function findNamedField(raw, fieldName) {
+function flattenObjects(raw, out = []) {
   if (raw == null || typeof raw !== "object") {
-    return null;
+    return out;
   }
   if (Array.isArray(raw)) {
     for (const item of raw) {
-      const found = findNamedField(item, fieldName);
-      if (found) return found;
+      flattenObjects(item, out);
     }
-    return null;
+    return out;
   }
-  const name = raw.name || raw.Name;
-  const hasBody =
-    raw.dataType != null ||
-    raw.DataType != null ||
-    raw.label != null ||
-    raw.Label != null ||
-    raw.occurrence != null ||
-    raw.Occurrence != null;
-  if (
-    typeof name === "string" &&
-    name.toLowerCase() === fieldName.toLowerCase() &&
-    hasBody
-  ) {
-    return raw;
-  }
+  out.push(raw);
   for (const value of Object.values(raw)) {
-    const found = findNamedField(value, fieldName);
-    if (found) return found;
+    flattenObjects(value, out);
   }
-  return null;
+  return out;
+}
+
+function findNamedField(raw, fieldName) {
+  const wanted = fieldName.toLowerCase();
+  const bodyKeys = ["dataType", "DataType", "label", "Label", "occurrence", "Occurrence"];
+  const match = flattenObjects(raw).find((obj) => {
+    const name = obj.name || obj.Name;
+    return (
+      typeof name === "string" &&
+      name.toLowerCase() === wanted &&
+      bodyKeys.some((key) => obj[key] != null)
+    );
+  });
+  return match || null;
 }
 
 async function openSharedFieldsCatalog(page) {

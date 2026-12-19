@@ -30,7 +30,6 @@ import com.percussion.design.objectstore.PSDisplayMapper;
 import com.percussion.design.objectstore.PSDisplayMapping;
 import com.percussion.design.objectstore.PSField;
 import com.percussion.design.objectstore.PSFieldSet;
-import com.percussion.design.objectstore.PSSearchProperties;
 import com.percussion.design.objectstore.PSSharedFieldGroup;
 import com.percussion.design.objectstore.PSSystemValidationException;
 import com.percussion.design.objectstore.PSTableLocator;
@@ -463,35 +462,10 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
     if (PSField.DT_TEXT.equals(field.getDataType())) {
       field.setMimeType("text/plain");
     }
-    DesignFieldPropertySupport.applyAddStorageSize(
-        field, body != null ? body.getStorageSize() : null);
-    DesignFieldPropertySupport.applyAddDefaultValue(
-        field, body != null ? body.getDefaultValue() : null);
-    if (body != null) {
-      if (body.getMimeTypeMode() != null || body.getMimeTypeValue() != null) {
-        ContentTypeAdaptor.applyMimeTypeProperties(
-            field, body.getMimeTypeMode(), body.getMimeTypeValue());
-      }
-      if (body.getShowInPreview() != null) {
-        field.setShowInPreview(body.getShowInPreview());
-      }
-      if (body.getShowClearBinary() != null) {
-        field.setClearBinaryParam(body.getShowClearBinary());
-      }
-    }
+    DesignFieldPropertySupport.applySharedAddFieldProperties(field, body);
     boolean searchable =
         body == null || body.getSearchable() == null || Boolean.TRUE.equals(body.getSearchable());
-    PSSearchProperties searchProps = new PSSearchProperties(searchable);
-    if (body != null) {
-      DesignFieldPropertySupport.applySearchPropertyFlags(
-          field,
-          searchProps,
-          body.getIncludeInMultiFieldQuery(),
-          body.getVisibleToGlobalQuery(),
-          body.getEnableTransformation(),
-          body.getTokenizeSearchContent());
-    }
-    field.setSearchProperties(searchProps);
+    DesignFieldPropertySupport.applySharedAddSearchProperties(field, body, searchable);
     try {
       field.setOccurrenceDimension(PSField.OCCURRENCE_DIMENSION_OPTIONAL, null);
     } catch (PSSystemValidationException e) {

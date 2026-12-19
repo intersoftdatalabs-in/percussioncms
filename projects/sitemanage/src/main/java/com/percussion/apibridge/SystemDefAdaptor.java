@@ -35,7 +35,6 @@ import com.percussion.design.objectstore.PSField;
 import com.percussion.design.objectstore.PSFieldSet;
 import com.percussion.design.objectstore.PSParam;
 import com.percussion.design.objectstore.PSRule;
-import com.percussion.design.objectstore.PSSearchProperties;
 import com.percussion.design.objectstore.PSSingleHtmlParameter;
 import com.percussion.design.objectstore.PSStylesheet;
 import com.percussion.design.objectstore.PSSystemValidationException;
@@ -621,35 +620,10 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
     if (PSField.DT_TEXT.equals(field.getDataType())) {
       field.setMimeType("text/plain");
     }
-    DesignFieldPropertySupport.applyAddStorageSize(
-        field, body != null ? body.getStorageSize() : null);
-    DesignFieldPropertySupport.applyAddDefaultValue(
-        field, body != null ? body.getDefaultValue() : null);
-    if (body != null) {
-      if (body.getMimeTypeMode() != null || body.getMimeTypeValue() != null) {
-        ContentTypeAdaptor.applyMimeTypeProperties(
-            field, body.getMimeTypeMode(), body.getMimeTypeValue());
-      }
-      if (body.getShowInPreview() != null) {
-        field.setShowInPreview(body.getShowInPreview());
-      }
-      if (body.getShowClearBinary() != null) {
-        field.setClearBinaryParam(body.getShowClearBinary());
-      }
-    }
+    DesignFieldPropertySupport.applySystemAddFieldProperties(field, body);
     boolean searchable =
         body == null || body.getSearchable() == null || Boolean.TRUE.equals(body.getSearchable());
-    PSSearchProperties searchProps = new PSSearchProperties(searchable);
-    if (body != null) {
-      DesignFieldPropertySupport.applySearchPropertyFlags(
-          field,
-          searchProps,
-          body.getIncludeInMultiFieldQuery(),
-          body.getVisibleToGlobalQuery(),
-          body.getEnableTransformation(),
-          body.getTokenizeSearchContent());
-    }
-    field.setSearchProperties(searchProps);
+    DesignFieldPropertySupport.applySystemAddSearchProperties(field, body, searchable);
     try {
       field.setOccurrenceDimension(PSField.OCCURRENCE_DIMENSION_OPTIONAL, null);
     } catch (PSSystemValidationException e) {

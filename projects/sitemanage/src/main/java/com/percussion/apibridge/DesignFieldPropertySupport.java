@@ -205,6 +205,83 @@ final class DesignFieldPropertySupport {
     }
   }
 
+  /** Apply add-time shared-field properties (storage, default, mime, preview/clear flags). */
+  static void applySharedAddFieldProperties(PSField field, SharedFieldSummary body) {
+    applyAddFieldProperties(
+        field,
+        body != null ? body.getStorageSize() : null,
+        body != null ? body.getDefaultValue() : null,
+        body != null ? body.getMimeTypeMode() : null,
+        body != null ? body.getMimeTypeValue() : null,
+        body != null ? body.getShowInPreview() : null,
+        body != null ? body.getShowClearBinary() : null);
+  }
+
+  /** Apply add-time system-definition field properties. */
+  static void applySystemAddFieldProperties(PSField field, SystemDefFieldSummary body) {
+    applyAddFieldProperties(
+        field,
+        body != null ? body.getStorageSize() : null,
+        body != null ? body.getDefaultValue() : null,
+        body != null ? body.getMimeTypeMode() : null,
+        body != null ? body.getMimeTypeValue() : null,
+        body != null ? body.getShowInPreview() : null,
+        body != null ? body.getShowClearBinary() : null);
+  }
+
+  private static void applyAddFieldProperties(
+      PSField field,
+      String storageSize,
+      String defaultValue,
+      String mimeTypeMode,
+      String mimeTypeValue,
+      Boolean showInPreview,
+      Boolean showClearBinary) {
+    applyAddStorageSize(field, storageSize);
+    applyAddDefaultValue(field, defaultValue);
+    if (mimeTypeMode != null || mimeTypeValue != null) {
+      ContentTypeAdaptor.applyMimeTypeProperties(field, mimeTypeMode, mimeTypeValue);
+    }
+    if (showInPreview != null) {
+      field.setShowInPreview(showInPreview);
+    }
+    if (showClearBinary != null) {
+      field.setClearBinaryParam(showClearBinary);
+    }
+  }
+
+  /** Build and store add-time shared-field search properties from supplied FTS flags. */
+  static void applySharedAddSearchProperties(
+      PSField field, SharedFieldSummary body, boolean searchable) {
+    PSSearchProperties searchProps = new PSSearchProperties(searchable);
+    if (body != null) {
+      applySearchPropertyFlags(
+          field,
+          searchProps,
+          body.getIncludeInMultiFieldQuery(),
+          body.getVisibleToGlobalQuery(),
+          body.getEnableTransformation(),
+          body.getTokenizeSearchContent());
+    }
+    field.setSearchProperties(searchProps);
+  }
+
+  /** Build and store add-time system-definition search properties from supplied FTS flags. */
+  static void applySystemAddSearchProperties(
+      PSField field, SystemDefFieldSummary body, boolean searchable) {
+    PSSearchProperties searchProps = new PSSearchProperties(searchable);
+    if (body != null) {
+      applySearchPropertyFlags(
+          field,
+          searchProps,
+          body.getIncludeInMultiFieldQuery(),
+          body.getVisibleToGlobalQuery(),
+          body.getEnableTransformation(),
+          body.getTokenizeSearchContent());
+    }
+    field.setSearchProperties(searchProps);
+  }
+
   /** Apply add-time default value literal; omitted leaves null, empty clears. */
   static void applyAddDefaultValue(PSField field, String defaultValue) {
     if (defaultValue == null) {
