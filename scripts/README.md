@@ -119,7 +119,7 @@ vars actually reach the plugin and the bash tool.
   orchestration/verify/review hosts (`night-worker`, `preflight`, `reconcile`,
   `peer-pr-review`, `erlang-review`, `cycle-verify`) to
   `opencode-go/muse-ember-1.1` (while `erlang-review` shells out to
-  `agy` `gemini-pro-orchestrator-neon` with `codex` fallback, and
+  `agy` `gemini-helium-low` with `codex` fallback, and
   `scripts/night-backlog-refill.py` falls back to `codex exec` when `agy`
   fails or is unavailable). If an overridden `google-ai-plan` run hits quota
   exhaustion, `.opencode/plugins/night/index.ts` records a cooldown marker at
