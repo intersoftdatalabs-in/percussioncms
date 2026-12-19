@@ -368,17 +368,11 @@ export async function deletePageTemplate(id: string): Promise<void> {
   );
 }
 
-function normalizeDocTypeOptions(
-  rawDocType: unknown,
-): PageTemplateHtmlMetadata["docType"] {
-  const rec = asRecord(rawDocType);
-  if (!rec) {
-    return { selected: "", options: [] };
-  }
-  const selected = nonBlank(rec.selected);
-  const rawOptions = rec.options ?? rec.Options;
-  const options: PageTemplateDocTypeOption[] = [];
+function docTypeOptionsFromRaw(
+  rawOptions: unknown,
+): PageTemplateDocTypeOption[] {
   if (Array.isArray(rawOptions)) {
+    const options: PageTemplateDocTypeOption[] = [];
     for (const entry of rawOptions) {
       const opt = asRecord(entry);
       if (!opt) continue;
@@ -386,15 +380,29 @@ function normalizeDocTypeOptions(
       if (!option) continue;
       options.push({ option, value: nonBlank(opt.value) });
     }
-  } else {
-    const optRecord = asRecord(rawOptions);
-    if (optRecord) {
-      for (const [option, value] of Object.entries(optRecord)) {
-        options.push({ option, value: nonBlank(value) });
-      }
-    }
+    return options;
   }
-  return { selected, options };
+  const optRecord = asRecord(rawOptions);
+  if (!optRecord) {
+    return [];
+  }
+  return Object.entries(optRecord).map(([option, value]) => ({
+    option,
+    value: nonBlank(value),
+  }));
+}
+
+function normalizeDocTypeOptions(
+  rawDocType: unknown,
+): PageTemplateHtmlMetadata["docType"] {
+  const rec = asRecord(rawDocType);
+  if (!rec) {
+    return { selected: "", options: [] };
+  }
+  return {
+    selected: nonBlank(rec.selected),
+    options: docTypeOptionsFromRaw(rec.options ?? rec.Options),
+  };
 }
 
 function htmlMetadataFromRecord(
