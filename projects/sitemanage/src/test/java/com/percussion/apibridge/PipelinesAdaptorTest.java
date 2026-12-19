@@ -10584,6 +10584,43 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putUpdater_nullSingleBackendTableRefFailsClosedWithoutNpe() throws Exception {
+    // Defensive parity (#8461): the single-table branch of resolveKeyTable must
+    // handle a null BackendTableRefIr the same way the multi-table loop skips it,
+    // failing closed with 400 instead of throwing NPE on effectiveTableAlias/getTable.
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineResourceIr resource =
+        sqlTankResource("orders", PipelineResourceIr.KIND_UPDATE, "cms", List.of("ID"));
+    List<BackendTableRefIr> nullTable = new ArrayList<>();
+    nullTable.add(null);
+    resource.getStages().getBackendTank().setTables(nullTable);
+    PipelineIrDocument doc = docWithResource(resource);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        metadataAdaptor(
+            ir,
+            (ds, table, schema) -> {
+              throw new AssertionError("metadata reader must not run for a null table ref");
+            },
+            cmsCatalog());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineUpdater body = new PipelineUpdater();
+      body.setAllowUpdate(Boolean.TRUE);
+      body.setKeyColumns(List.of("o.ID"));
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.putUpdater(
+                      URI.create("http://localhost/"), "sys_cmpDocuments", "orders", body));
+      assertEquals(400, ex.getResponse().getStatus());
+      assertTrue(ex.getMessage().contains("does not match a backend table"), ex.getMessage());
+      verify(ir, never()).save(any());
+    }
+  }
+
+  @Test
   void putUpdater_metadataNullFailsClosed() throws Exception {
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
     PipelineIrDocument doc =

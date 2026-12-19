@@ -234,6 +234,24 @@ function renderDetailWithDeleted(isAdmin = true, onDeleted?: (name: string) => v
   );
 }
 
+function renderDetailById(idOrName: string) {
+  return render(
+    <BootstrapProvider
+      value={{
+        userName: "admin",
+        locale: "en-us",
+        entry: "developer",
+        isAdmin: true,
+        isDesigner: true,
+        isWidgetBuilderActive: false,
+        allowExternalAvatarFetch: true,
+      }}
+    >
+      <PipelineDetailPanel idOrName={idOrName} onBack={() => undefined} />
+    </BootstrapProvider>,
+  );
+}
+
 describe("PipelineDetailPanel", () => {
   beforeEach(() => {
     (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
@@ -5300,6 +5318,213 @@ describe("PipelineDetailPanel", () => {
       expect(screen.getByTestId("developer-pipe-sql-table-name-0")).toHaveValue("ORDERS");
       expect(screen.getByTestId("developer-pipe-mapper-doc-0")).toHaveValue("id");
       expect(screen.getByTestId("developer-pipe-mapper-backend-0")).toHaveValue("o.ID");
+    });
+  });
+
+  it("resets Guess and create-from-table inflight guards when idOrName changes (#8461)", async () => {
+    getApplicationDetail.mockImplementation(async (id: string) => ({
+      ...sampleDetail,
+      name: id,
+    }));
+    listDatabaseExplorerDatasources.mockResolvedValue([
+      { id: "cms", displayName: "CMS repository", repository: true, available: true },
+    ]);
+    listDatabaseExplorerTables.mockResolvedValue([
+      { name: "ORDERS", type: "TABLE", schema: "PUBLIC" },
+    ]);
+    guessPipelineMapper.mockImplementation(() => new Promise(() => undefined));
+    createPipelineResourceFromTable.mockImplementation(() => new Promise(() => undefined));
+
+    const { rerender } = renderDetailById("sys_cmpDocuments");
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-processing"));
+    fireEvent.click(screen.getByTestId("developer-pipe-mapper-guess"));
+    await waitFor(() => {
+      expect(guessPipelineMapper).toHaveBeenCalledTimes(1);
+      expect(guessPipelineMapper).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {});
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-overview"));
+    const fromDsFirst = screen.getByTestId(
+      "developer-pipe-from-table-ds-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(fromDsFirst.options).map((o) => o.value)).toContain("cms");
+    });
+    fireEvent.change(fromDsFirst, { target: { value: "cms" } });
+    const fromTableFirst = screen.getByTestId(
+      "developer-pipe-from-table-table-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(fromTableFirst.options).map((o) => o.value)).toContain("ORDERS");
+    });
+    fireEvent.change(fromTableFirst, { target: { value: "ORDERS" } });
+    fireEvent.change(screen.getByTestId("developer-pipe-from-table-name"), {
+      target: { value: "ordersFromTable" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-from-table-create"));
+    await waitFor(() => {
+      expect(createPipelineResourceFromTable).toHaveBeenCalledTimes(1);
+      expect(createPipelineResourceFromTable).toHaveBeenCalledWith("sys_cmpDocuments", {
+        name: "ordersFromTable",
+        kind: "QUERY",
+        datasourceId: "cms",
+        table: "ORDERS",
+      });
+    });
+
+    rerender(
+      <BootstrapProvider
+        value={{
+          userName: "admin",
+          locale: "en-us",
+          entry: "developer",
+          isAdmin: true,
+          isDesigner: true,
+          isWidgetBuilderActive: false,
+          allowExternalAvatarFetch: true,
+        }}
+      >
+        <PipelineDetailPanel idOrName="sys_otherApp" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-detail-title").textContent).toBe("sys_otherApp");
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-processing"));
+    fireEvent.click(screen.getByTestId("developer-pipe-mapper-guess"));
+    await waitFor(() => {
+      expect(guessPipelineMapper).toHaveBeenCalledTimes(2);
+      expect(guessPipelineMapper).toHaveBeenLastCalledWith("sys_otherApp", "contenteditor", {});
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-overview"));
+    const fromDsSecond = screen.getByTestId(
+      "developer-pipe-from-table-ds-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(fromDsSecond.options).map((o) => o.value)).toContain("cms");
+    });
+    fireEvent.change(fromDsSecond, { target: { value: "cms" } });
+    const fromTableSecond = screen.getByTestId(
+      "developer-pipe-from-table-table-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(fromTableSecond.options).map((o) => o.value)).toContain("ORDERS");
+    });
+    fireEvent.change(fromTableSecond, { target: { value: "ORDERS" } });
+    fireEvent.change(screen.getByTestId("developer-pipe-from-table-name"), {
+      target: { value: "ordersFromTable" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-from-table-create"));
+    await waitFor(() => {
+      expect(createPipelineResourceFromTable).toHaveBeenCalledTimes(2);
+      expect(createPipelineResourceFromTable).toHaveBeenLastCalledWith("sys_otherApp", {
+        name: "ordersFromTable",
+        kind: "QUERY",
+        datasourceId: "cms",
+        table: "ORDERS",
+      });
+    });
+  });
+
+  it("surfaces from-table catalog errors and refreshes from-table tables on catalog reload (#8461)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    listDatabaseExplorerDatasources.mockResolvedValue([
+      { id: "cms", displayName: "CMS repository", repository: true, available: true },
+    ]);
+    listDatabaseExplorerTables
+      .mockRejectedValueOnce({ status: 500, statusText: "Error", body: null })
+      .mockResolvedValue([{ name: "ORDERS", type: "TABLE", schema: "PUBLIC" }]);
+
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    const fromDs = screen.getByTestId(
+      "developer-pipe-from-table-ds-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(fromDs.options).map((o) => o.value)).toContain("cms");
+    });
+    fireEvent.change(fromDs, { target: { value: "cms" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-from-table-error").textContent).toBe(
+        DEV_MSG.PIPE_CATALOG_ERROR,
+      );
+    });
+
+    const callsBefore = listDatabaseExplorerTables.mock.calls.length;
+    fireEvent.click(screen.getByTestId("developer-pipe-catalog-refresh"));
+    await waitFor(() => {
+      expect(listDatabaseExplorerTables.mock.calls.length).toBeGreaterThan(callsBefore);
+    });
+    const fromTable = screen.getByTestId(
+      "developer-pipe-from-table-table-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(fromTable.options).map((o) => o.value)).toContain("ORDERS");
+    });
+    expect(screen.queryByTestId("developer-pipe-from-table-error")).toBeNull();
+  });
+
+  it("Guess resolves the application name from detail for consistency with create-from-table (#8461)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    guessPipelineMapper.mockResolvedValue({ mappings: [], allowEmptyDocReturn: false });
+    createPipelineResourceFromTable.mockResolvedValue({
+      name: "ordersFromTable",
+      kind: "QUERY",
+    });
+    listDatabaseExplorerDatasources.mockResolvedValue([
+      { id: "cms", displayName: "CMS repository", repository: true, available: true },
+    ]);
+    listDatabaseExplorerTables.mockResolvedValue([
+      { name: "ORDERS", type: "TABLE", schema: "PUBLIC" },
+    ]);
+
+    renderDetailById("42");
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-processing"));
+    fireEvent.click(screen.getByTestId("developer-pipe-mapper-guess"));
+    await waitFor(() => {
+      expect(guessPipelineMapper).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {});
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-overview"));
+    const fromDs = screen.getByTestId(
+      "developer-pipe-from-table-ds-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(fromDs.options).map((o) => o.value)).toContain("cms");
+    });
+    fireEvent.change(fromDs, { target: { value: "cms" } });
+    const fromTable = screen.getByTestId(
+      "developer-pipe-from-table-table-pick",
+    ) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(Array.from(fromTable.options).map((o) => o.value)).toContain("ORDERS");
+    });
+    fireEvent.change(fromTable, { target: { value: "ORDERS" } });
+    fireEvent.change(screen.getByTestId("developer-pipe-from-table-name"), {
+      target: { value: "ordersFromTable" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-from-table-create"));
+    await waitFor(() => {
+      expect(createPipelineResourceFromTable).toHaveBeenCalledWith("sys_cmpDocuments", {
+        name: "ordersFromTable",
+        kind: "QUERY",
+        datasourceId: "cms",
+        table: "ORDERS",
+      });
     });
   });
 });

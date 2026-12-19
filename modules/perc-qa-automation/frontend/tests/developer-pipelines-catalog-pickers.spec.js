@@ -290,7 +290,41 @@ test.describe("Developer Pipelines catalog pickers + Guess + unique-index keys (
       await expect
         .poll(async () => selectOptionValues(fromTable), { timeout: 30_000 })
         .toContain(fixture.tableName);
-      await fromTable.selectOption(fixture.tableName);
+
+      // Refresh catalog also reloads the create-from-table datasource tables (#8461).
+      // Both the I/O datasource catalog hook and the from-table hook request the same
+      // /tables URL, so require at least two successful responses after the click.
+      const tablesResponses = [];
+      const onTablesResponse = (r) => {
+        if (
+          /\/databaseexplorer\/[^/?#]+\/tables(?:\?|$)/i.test(r.url()) &&
+          r.request().method() === "GET"
+        ) {
+          tablesResponses.push(r.status());
+        }
+      };
+      page.on("response", onTablesResponse);
+      try {
+        await page.locator('[data-testid="developer-pipe-tab-io"]').click();
+        await page.locator('[data-testid="developer-pipe-catalog-refresh"]').click();
+        await expect
+          .poll(() => tablesResponses.length, { timeout: 30_000 })
+          .toBeGreaterThanOrEqual(2);
+      } finally {
+        page.off("response", onTablesResponse);
+      }
+      expect(
+        tablesResponses.every((status) => status < 300),
+        `catalog refresh tables statuses ${tablesResponses.join(",")}`,
+      ).toBe(true);
+      await page.locator('[data-testid="developer-pipe-tab-overview"]').click();
+      const fromTableAfterRefresh = page.locator(
+        '[data-testid="developer-pipe-from-table-table-pick"]',
+      );
+      await expect
+        .poll(async () => selectOptionValues(fromTableAfterRefresh), { timeout: 30_000 })
+        .toContain(fixture.tableName);
+      await fromTableAfterRefresh.selectOption(fixture.tableName);
       await page.locator('[data-testid="developer-pipe-from-table-name"]').fill(resourceName);
       const createWait = page.waitForResponse(
         (r) =>
@@ -419,6 +453,46 @@ test.describe("Developer Pipelines catalog pickers + Guess + unique-index keys (
         path: "test-results/live-proof-8352-catalog-pickers.png",
       });
 
+      assertConsoleClean(pageErrors, consoleErrors);
+    },
+  );
+
+  test(
+    "Create-from-table surfaces the catalog note when tables fail to load (#8461)",
+    { tag: ["@developer", "@pipelines", "@catalog-pickers"] },
+    async ({ page, request }) => {
+      test.setTimeout(180_000);
+      const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+      const fixture = await resolveLiveTableFixture(request);
+      await loginAsAdmin(page);
+      await openPipelinesCatalog(page);
+      const appName = await resolvePipelineAppName(page);
+      await openPipelineDetail(page, appName);
+      await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
+      await page.route(
+        /\/databaseexplorer\/[^/?#]+\/tables(?:\?|$)/i,
+        (route) =>
+          route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ message: "catalog unavailable" }),
+          }),
+      );
+      try {
+        const fromDs = page.locator('[data-testid="developer-pipe-from-table-ds-pick"]');
+        await expect
+          .poll(async () => selectOptionValues(fromDs), { timeout: 30_000 })
+          .toContain(fixture.datasourceId);
+        await fromDs.selectOption(fixture.datasourceId);
+        await expect(
+          page.locator('[data-testid="developer-pipe-from-table-error"]'),
+        ).toBeVisible({ timeout: 30_000 });
+        await expect(
+          page.locator('[data-testid="developer-pipe-from-table-error"]'),
+        ).toContainText(/Could not load the live catalog|perc\.ui\.developer@/i);
+      } finally {
+        await page.unroute(/\/databaseexplorer\/[^/?#]+\/tables(?:\?|$)/i);
+      }
       assertConsoleClean(pageErrors, consoleErrors);
     },
   );
