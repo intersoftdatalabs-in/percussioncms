@@ -494,6 +494,15 @@ public final class PSPipelineMappingEvaluator {
     if (row.containsKey(key)) {
       return row.get(key);
     }
+    // Nested source path (pricing.price / pricing/price): traverse structured row values before
+    // falling back to the final column-name segment, mirroring the HTTP adapter lookup.
+    List<String> nestedPath = PSPipelineNestedJson.parsePath(key);
+    if (nestedPath.size() >= 2) {
+      Object nested = PSPipelineNestedJson.findNested(row, nestedPath);
+      if (nested != PSPipelineNestedJson.ABSENT) {
+        return nested;
+      }
+    }
     for (Map.Entry<String, Object> e : row.entrySet()) {
       if (e.getKey() != null && e.getKey().equalsIgnoreCase(key)) {
         return e.getValue();

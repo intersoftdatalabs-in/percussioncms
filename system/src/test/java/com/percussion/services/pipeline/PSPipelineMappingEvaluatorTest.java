@@ -261,6 +261,27 @@ class PSPipelineMappingEvaluatorTest {
         "2",
         PSPipelineMappingEvaluator.applyTransform(
             "concat", List.of("cms:CONTENTSTATUS.STATEID"), null, row, req));
+    // Nested source paths (a.b / a/b) traverse structured row values.
+    Map<String, Object> nestedRow = Map.of("pricing", Map.of("price", 12), "qty", 2);
+    assertEquals(
+        0,
+        new BigDecimal("24")
+            .compareTo(
+                (BigDecimal)
+                    PSPipelineMappingEvaluator.applyTransform(
+                        "multiply",
+                        List.of("field:pricing.price", "field:qty"),
+                        null,
+                        nestedRow,
+                        PipelineExecuteRequest.empty())));
+    assertEquals(
+        "12",
+        PSPipelineMappingEvaluator.applyTransform(
+            "concat",
+            List.of("field:pricing/price"),
+            null,
+            nestedRow,
+            PipelineExecuteRequest.empty()));
     // Missing request operand resolves null; coalesce falls through to the next argument.
     assertEquals(
         "fallback",

@@ -579,7 +579,11 @@ public class PSPipelineHttpAdapter implements IPSPipelineHttpAdapter {
           value =
               PSPipelineMappingEvaluator.applyTransform(
                   m.getTransform(), m.getTransformArgs(), value, context, req);
-          if (m.getTransform() != null && !m.getTransform().isBlank()) {
+          String normalizedTransform =
+              PSPipelineMappingEvaluator.normalizeTransform(m.getTransform());
+          if (!normalizedTransform.isEmpty()
+              && !"none".equals(normalizedTransform)
+              && !"identity".equals(normalizedTransform)) {
             transformApplied = true;
           }
         } catch (IllegalArgumentException e) {

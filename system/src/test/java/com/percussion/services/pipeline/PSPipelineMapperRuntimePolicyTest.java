@@ -440,6 +440,28 @@ class PSPipelineMapperRuntimePolicyTest {
   }
 
   @Test
+  @DisplayName("HTTP: explicit identity transform still allows raw-row fallback (#8551)")
+  void http_explicitIdentityTransformKeepsClassicFallback() throws Exception {
+    PipelineIrDocument doc = httpDoc("identityFallback", bundledUrl());
+    MappingEntryIr mismatch = new MappingEntryIr();
+    mismatch.setDocumentField("legacyField");
+    mismatch.setBackend("classic/path/@missing");
+    mismatch.setBackendKind(MappingEntryIr.BACKEND_KIND_OTHER);
+    mismatch.setTransform("identity");
+    doc.findResource("items").getStages().getMapper().setMappings(
+        new java.util.ArrayList<>(List.of(mismatch)));
+
+    IPSPipelineRuntimeService runtime =
+        new PSPipelineRuntimeService(new PSPipelineIrService(tempDir), throwingSql());
+    PipelineExecuteResult result =
+        runtime.execute(doc, doc.findResource("items"), PipelineExecuteRequest.empty());
+
+    assertEquals(2, result.getRowCount());
+    assertEquals("SKU-1", result.getRows().get(0).get("sku"));
+    assertTrue(result.getRows().get(0).containsKey("qty"));
+  }
+
+  @Test
   @DisplayName("HTTP: registered UDF receives backend value and resolved request operand (#8551)")
   void http_udfTransformReceivesValueAndRequestOperand() throws Exception {
     PSPipelineUdfRegistry.register(
