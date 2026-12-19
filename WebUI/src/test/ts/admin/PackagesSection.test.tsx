@@ -37,6 +37,10 @@ vi.mock("../../../main/ts/api/packages", () => ({
   uploadAndInstallPackage: vi.fn(),
   exportPackageArchive: vi.fn(),
   downloadPackageArchive: vi.fn(),
+  fetchBuilderObjectTypes: vi.fn(),
+  fetchBuilderObjects: vi.fn(),
+  resolveBuilderDependencies: vi.fn(),
+  buildPackageArchive: vi.fn(),
 }));
 
 const SAMPLE_PACKAGES: packagesApi.PackageInfo[] = [
@@ -595,5 +599,31 @@ describe("PackagesSection", () => {
     expect(packagesApi.uploadAndInstallPackage).toHaveBeenLastCalledWith(
       retryFile,
     );
+  });
+
+  it("switches to the Package Builder subtab and mounts the builder view", async () => {
+    vi.mocked(packagesApi.fetchBuilderObjectTypes).mockResolvedValue([
+      { objectType: "Workflow", objectTypeName: "Workflow" },
+    ]);
+    vi.mocked(packagesApi.fetchBuilderObjects).mockResolvedValue([
+      {
+        objectType: "Workflow",
+        objectTypeName: "Workflow",
+        objectId: "1",
+        displayName: "Default Workflow",
+      },
+    ]);
+    render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("packages-subtab-builder"));
+    expect(screen.getByTestId("perc-package-builder")).toBeDefined();
+    await waitFor(() => {
+      expect(screen.getByTestId("builder-object-checkbox-1")).toBeDefined();
+    });
+    expect(packagesApi.fetchBuilderObjectTypes).toHaveBeenCalled();
+    expect(packagesApi.fetchBuilderObjects).toHaveBeenCalledWith("Workflow");
   });
 });

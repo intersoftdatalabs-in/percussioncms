@@ -227,6 +227,17 @@ public abstract class PSDependency
   }
 
   /**
+   * Determines whether child dependencies have been set on this dependency (including an explicitly
+   * empty set). Distinguishes an unset dependency tree from one that was loaded with zero children.
+   *
+   * @return {@code true} if {@link #setDependencies(Iterator)} was called or dependencies were
+   *     restored from XML, {@code false} when child dependencies have not yet been loaded.
+   */
+  public boolean isDependenciesSet() {
+    return m_dependencies != null;
+  }
+
+  /**
    * Gets all dependencies for the specified type that have been set.
    *
    * @param type One of the <code>TYPE_XXX</code> types.

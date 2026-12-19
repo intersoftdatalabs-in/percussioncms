@@ -190,8 +190,8 @@ public class PSArchiveHandler {
             }
           });
 
-      // then update the manifest
-      if (hasDependencyFiles(dep)) m_archiveMan.addFiles(dep, dupFiles.iterator());
+      // then update the manifest with the files actually stored for this dependency
+      if (!dupFiles.isEmpty()) m_archiveMan.addFiles(dep, dupFiles.iterator());
     } catch (RuntimeException e) {
       throw new PSDeployException(
           DeploymentErrorCodes.ARCHIVE_WRITE_ERROR,

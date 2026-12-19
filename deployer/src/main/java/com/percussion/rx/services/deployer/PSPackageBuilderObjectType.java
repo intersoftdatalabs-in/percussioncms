@@ -1,0 +1,81 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.percussion.rx.services.deployer;
+
+import jakarta.xml.bind.annotation.XmlRootElement;
+
+/**
+ * One deployable design-object type selectable in the Package Builder (#8549).
+ */
+@XmlRootElement(name = "BuilderObjectType")
+public class PSPackageBuilderObjectType {
+
+  private String objectType;
+  private String objectTypeName;
+
+  /** Default constructor for JAXB/Jackson. */
+  public PSPackageBuilderObjectType() {
+    // For serialization
+  }
+
+  /**
+   * Creates a design-object type descriptor.
+   *
+   * @param objectType the dependency object type, may not be {@code null}.
+   * @param objectTypeName the displayable type name, may not be {@code null}.
+   */
+  public PSPackageBuilderObjectType(String objectType, String objectTypeName) {
+    this.objectType = objectType;
+    this.objectTypeName = objectTypeName;
+  }
+
+  /**
+   * Returns the dependency object type.
+   *
+   * @return the object type, never {@code null}.
+   */
+  public String getObjectType() {
+    return objectType == null ? "" : objectType;
+  }
+
+  /**
+   * Sets the dependency object type.
+   *
+   * @param objectType the object type.
+   */
+  public void setObjectType(String objectType) {
+    this.objectType = objectType;
+  }
+
+  /**
+   * Returns the displayable type name.
+   *
+   * @return the type name, never {@code null}.
+   */
+  public String getObjectTypeName() {
+    return objectTypeName == null ? "" : objectTypeName;
+  }
+
+  /**
+   * Sets the displayable type name.
+   *
+   * @param objectTypeName the type name.
+   */
+  public void setObjectTypeName(String objectTypeName) {
+    this.objectTypeName = objectTypeName;
+  }
+}

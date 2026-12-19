@@ -121,8 +121,7 @@ public final class PSArchive {
         PSExportDescriptor.ARCHIVE_TYPE_ENUM[PSExportDescriptor.ARCHIVE_TYPE_SAMPLE];
     try (var zf = getZipFile()) {
       var extra = PSArchiveFiles.getExtra(zf, ARCHIVE_INFO_PATH);
-      return Optional.ofNullable(extra)
-          .map(String::new)
+      return Optional.ofNullable(PSArchiveFiles.decodeArchiveTypeExtra(extra))
           .map(s -> s.equalsIgnoreCase(sampleArchiveType))
           .orElse(false);
     } catch (IOException e) {
@@ -264,7 +263,7 @@ public final class PSArchive {
 
     Document doc = PSXmlDocumentBuilder.createXmlDocument();
     doc.appendChild(info.toXml(doc));
-    storeXmlDocument(doc, ARCHIVE_INFO_PATH, archiveType.getBytes());
+    storeXmlDocument(doc, ARCHIVE_INFO_PATH, PSArchiveFiles.encodeArchiveTypeExtra(archiveType));
     m_archiveInfoDoc = doc;
     m_archiveInfoFull = info;
     m_archiveInfoNoDetail = null;

@@ -239,7 +239,7 @@ export const ADMIN_MSG = {
   TAB_PACKAGES: "perc.ui.admin@Packages",
   PKG_TITLE: "perc.ui.admin.packages@Package Manager",
   PKG_DESCRIPTION:
-    "perc.ui.admin.packages@Inspect installed CMS packages, upload and install .ppkg archives, view package elements, export packages, verify integrity, reapply configuration or community visibility, convert unlocked packages to source, or uninstall user packages.",
+    "perc.ui.admin.packages@Inspect installed CMS packages, upload and install .ppkg archives, build new packages from design objects, view package elements, export packages, verify integrity, reapply configuration or community visibility, convert unlocked packages to source, or uninstall user packages.",
   PKG_FILTER_LABEL: "perc.ui.admin.packages@Filter packages",
   PKG_FILTER_PLACEHOLDER:
     "perc.ui.admin.packages@Filter by name, publisher, or description...",
@@ -369,4 +369,83 @@ export const ADMIN_MSG = {
   PKG_EXPORT_OK: "perc.ui.admin.packages@Package exported as {0}.",
   PKG_EXPORT_FAILED:
     "perc.ui.admin.packages@Package export failed.",
+  /** Package Builder (#8549) */
+  PKG_SUBTAB_BUILDER: "perc.ui.admin.packages@Package Builder",
+  PKG_BUILDER_DESCRIPTION:
+    "perc.ui.admin.packages@Author a new .ppkg package from CMS design objects, preview its dependencies, and download the archive.",
+  PKG_BUILDER_METADATA_HEADING:
+    "perc.ui.admin.packages@Package Metadata",
+  PKG_BUILDER_NAME: "perc.ui.admin.packages@Package Name",
+  PKG_BUILDER_NAME_PLACEHOLDER:
+    "perc.ui.admin.packages@e.g. acme.my.package",
+  PKG_BUILDER_PUBLISHER: "perc.ui.admin.packages@Publisher",
+  PKG_BUILDER_PUBLISHER_PLACEHOLDER:
+    "perc.ui.admin.packages@Publisher name",
+  PKG_BUILDER_VERSION: "perc.ui.admin.packages@Version",
+  PKG_BUILDER_VERSION_PLACEHOLDER: "perc.ui.admin.packages@1.0.0",
+  PKG_BUILDER_DESCRIPTION_LABEL: "perc.ui.admin.packages@Description",
+  PKG_BUILDER_DESCRIPTION_PLACEHOLDER:
+    "perc.ui.admin.packages@Describe what this package contains",
+  PKG_BUILDER_OBJECTS_HEADING: "perc.ui.admin.packages@Design Objects",
+  PKG_BUILDER_OBJECT_TYPE_LABEL:
+    "perc.ui.admin.packages@Design Object Type",
+  PKG_BUILDER_OBJECT_TYPE_PLACEHOLDER:
+    "perc.ui.admin.packages@Select design object type",
+  PKG_BUILDER_TYPES_LOADING:
+    "perc.ui.admin.packages@Loading design object types...",
+  PKG_BUILDER_TYPES_ERROR:
+    "perc.ui.admin.packages@Failed to load design object types.",
+  PKG_BUILDER_OBJECT_FILTER_LABEL:
+    "perc.ui.admin.packages@Filter design objects",
+  PKG_BUILDER_OBJECT_FILTER_PLACEHOLDER:
+    "perc.ui.admin.packages@Filter by name or ID...",
+  PKG_BUILDER_OBJECTS_LOADING:
+    "perc.ui.admin.packages@Loading design objects...",
+  PKG_BUILDER_OBJECTS_EMPTY:
+    "perc.ui.admin.packages@No design objects of this type are available.",
+  PKG_BUILDER_OBJECTS_ERROR:
+    "perc.ui.admin.packages@Failed to load design objects.",
+  PKG_BUILDER_SELECT_OBJECT:
+    "perc.ui.admin.packages@Select {0}",
+  PKG_BUILDER_SELECTED_HEADING:
+    "perc.ui.admin.packages@Selected Design Objects ({0})",
+  PKG_BUILDER_SELECTED_EMPTY:
+    "perc.ui.admin.packages@No design objects selected yet.",
+  PKG_BUILDER_REMOVE_SELECTED:
+    "perc.ui.admin.packages@Remove {0}",
+  PKG_BUILDER_PREVIEW:
+    "perc.ui.admin.packages@Preview Dependencies",
+  PKG_BUILDER_PREVIEWING:
+    "perc.ui.admin.packages@Resolving dependencies...",
+  PKG_BUILDER_PREVIEW_HEADING:
+    "perc.ui.admin.packages@Dependency Preview",
+  PKG_BUILDER_PREVIEW_SUMMARY:
+    "perc.ui.admin.packages@{0} resolved design objects",
+  PKG_BUILDER_PREVIEW_MISSING:
+    "perc.ui.admin.packages@Missing design objects: {0}",
+  PKG_BUILDER_PREVIEW_EMPTY:
+    "perc.ui.admin.packages@Preview dependencies to see what will be included.",
+  PKG_BUILDER_PREVIEW_COL_TYPE: "perc.ui.admin.packages@Type",
+  PKG_BUILDER_PREVIEW_COL_NAME: "perc.ui.admin.packages@Name",
+  PKG_BUILDER_PREVIEW_COL_DEPENDENCY:
+    "perc.ui.admin.packages@Dependency",
+  PKG_BUILDER_PREVIEW_COL_INCLUDED: "perc.ui.admin.packages@Included",
+  PKG_BUILDER_PREVIEW_INCLUDED_YES:
+    "perc.ui.admin.packages@Included",
+  PKG_BUILDER_PREVIEW_INCLUDED_NO:
+    "perc.ui.admin.packages@Excluded",
+  PKG_BUILDER_PREVIEW_FAILED:
+    "perc.ui.admin.packages@Failed to resolve package dependencies.",
+  PKG_BUILDER_BUILD:
+    "perc.ui.admin.packages@Build & Download .ppkg",
+  PKG_BUILDER_BUILDING:
+    "perc.ui.admin.packages@Building package...",
+  PKG_BUILDER_BUILD_OK:
+    "perc.ui.admin.packages@Package built as {0}.",
+  PKG_BUILDER_BUILD_FAILED:
+    "perc.ui.admin.packages@Failed to build package.",
+  PKG_BUILDER_NAME_REQUIRED:
+    "perc.ui.admin.packages@Package name is required.",
+  PKG_BUILDER_SELECTION_REQUIRED:
+    "perc.ui.admin.packages@Select at least one design object.",
 } as const;

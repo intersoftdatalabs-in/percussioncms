@@ -27,6 +27,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
 import java.util.Objects;
 import java.util.jar.JarEntry;
@@ -463,6 +466,62 @@ public class PSArchiveFiles {
     ZipEntry entry = archiveFile.getEntry(archiveEntryPath);
     if (entry != null) entry.setExtra(extra);
   }
+
+  /**
+   * Encodes a package archive type as a standards-compliant ZIP extra field (header id + little
+   * endian data size + UTF-8 payload). Writing the raw type bytes as the ZIP extra field produced
+   * an invalid CEN header that JDK 25+ rejects on read (#8549).
+   *
+   * @param archiveType the archive type name (for example {@code normal}, {@code sample}), may be
+   *     {@code null}.
+   * @return the encoded extra field bytes, or {@code null} when {@code archiveType} is
+   *     {@code null}.
+   */
+  public static byte[] encodeArchiveTypeExtra(String archiveType) {
+    if (archiveType == null) {
+      return null;
+    }
+    byte[] data = archiveType.getBytes(StandardCharsets.UTF_8);
+    if (data.length > 0xFFFF) {
+      throw new IllegalArgumentException("archiveType extra payload is too large");
+    }
+    ByteBuffer buffer = ByteBuffer.allocate(4 + data.length).order(ByteOrder.LITTLE_ENDIAN);
+    buffer.putShort((short) ARCHIVE_TYPE_EXTRA_HEADER_ID);
+    buffer.putShort((short) data.length);
+    buffer.put(data);
+    return buffer.array();
+  }
+
+  /**
+   * Decodes an archive type from a ZIP extra field written by {@link
+   * #encodeArchiveTypeExtra(String)}. Legacy raw extra bytes (pre-#8549) are accepted for
+   * backward compatibility when readable.
+   *
+   * @param extra the ZIP extra field bytes, may be {@code null} or empty.
+   * @return the archive type, or {@code null} when no usable value is present.
+   */
+  public static String decodeArchiveTypeExtra(byte[] extra) {
+    if (extra == null || extra.length == 0) {
+      return null;
+    }
+    if (extra.length >= 4) {
+      ByteBuffer buffer = ByteBuffer.wrap(extra).order(ByteOrder.LITTLE_ENDIAN);
+      int headerId = Short.toUnsignedInt(buffer.getShort());
+      int size = Short.toUnsignedInt(buffer.getShort());
+      if (headerId == ARCHIVE_TYPE_EXTRA_HEADER_ID) {
+        if (size != extra.length - 4) {
+          return null;
+        }
+        byte[] data = new byte[size];
+        buffer.get(data);
+        return new String(data, StandardCharsets.UTF_8);
+      }
+    }
+    return new String(extra, StandardCharsets.UTF_8);
+  }
+
+  /** ZIP extra-field header id for the Percussion archive type payload (0x5058). */
+  private static final int ARCHIVE_TYPE_EXTRA_HEADER_ID = 0x5058;
 
   /** Constant to indicate 'zip' file type of archive file. * */
   public static final String ZIP_FILE_TYPE = "zip";

@@ -133,7 +133,14 @@ export function extractRestErrorMessage(body: unknown): string | undefined {
   if (direct) {
     return direct;
   }
-  for (const wrapKey of ["Error", "error", "RestError", "restError"]) {
+  for (const wrapKey of [
+    "Error",
+    "error",
+    "RestError",
+    "restError",
+    "Response",
+    "response",
+  ]) {
     const nested = asRecord(root[wrapKey]);
     if (!nested) {
       continue;
@@ -480,24 +487,12 @@ export async function postMultipart<T>(
   return handleResponse<T>(response);
 }
 
-/**
- * GET raw bytes (pipeline binary retrieve, similar octet-stream downloads).
- * Does not JSON-parse the body. Failures still use {@link ApiError}.
- */
-export async function getBinary(
-  url: string,
-  headers?: HeadersInit,
-): Promise<{
+async function toBinaryResponse(response: Response): Promise<{
   bytes: Uint8Array<ArrayBuffer>;
   contentType: string;
   contentDisposition: string;
   status: number;
 }> {
-  const response = await fetch(url, {
-    method: "GET",
-    headers: buildHeaders({ Accept: "*/*", ...headers }, false),
-    credentials: "same-origin",
-  });
   throwIfSessionLost(response);
   if (!response.ok) {
     let body: unknown;
@@ -523,6 +518,54 @@ export async function getBinary(
       "",
     status: response.status,
   };
+}
+
+/**
+ * GET raw bytes (pipeline binary retrieve, similar octet-stream downloads).
+ * Does not JSON-parse the body. Failures still use {@link ApiError}.
+ */
+export async function getBinary(
+  url: string,
+  headers?: HeadersInit,
+): Promise<{
+  bytes: Uint8Array<ArrayBuffer>;
+  contentType: string;
+  contentDisposition: string;
+  status: number;
+}> {
+  const response = await fetch(url, {
+    method: "GET",
+    headers: buildHeaders({ Accept: "*/*", ...headers }, false),
+    credentials: "same-origin",
+  });
+  return toBinaryResponse(response);
+}
+
+/**
+ * POST a {@code text/plain} JSON payload and return raw response bytes. Used by
+ * binary-returning endpoints such as the Package Builder archive download
+ * ({@code POST /services/pkgmgt/buildPackage}). Failures use {@link ApiError}.
+ */
+export async function postTextBinary(
+  url: string,
+  body: string,
+  headers?: HeadersInit,
+): Promise<{
+  bytes: Uint8Array<ArrayBuffer>;
+  contentType: string;
+  contentDisposition: string;
+  status: number;
+}> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: buildHeaders(
+      { "Content-Type": "text/plain", Accept: "*/*", ...headers },
+      false,
+    ),
+    credentials: "same-origin",
+    body: body ?? "",
+  });
+  return toBinaryResponse(response);
 }
 
 /** Sends a DELETE request. Optional JSON body for bulk delete endpoints. */

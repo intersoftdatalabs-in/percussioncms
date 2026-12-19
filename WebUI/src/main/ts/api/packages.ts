@@ -14,7 +14,14 @@
  * limitations under the License.
  */
 
-import { get, getBinary, postForm, postMultipart } from "./client";
+import {
+  get,
+  getBinary,
+  postForm,
+  postMultipart,
+  postText,
+  postTextBinary,
+} from "./client";
 import { asJsonRecord } from "./jsonList";
 import { PATHS } from "./paths";
 
@@ -589,4 +596,235 @@ export async function updateCommunityPackages(
   const url = `${PATHS.PKGMGT_UPDATE_COMMUNITY_PACKAGES}?communityName=${encodeURIComponent(communityName)}&selectedPkgs=${encodeURIComponent(joined)}`;
   const payload = await postForm<unknown>(url);
   return parsePkgUiResponse(payload);
+}
+
+export interface PackageBuilderObjectType {
+  objectType: string;
+  objectTypeName: string;
+}
+
+export interface PackageBuilderObject {
+  objectType: string;
+  objectTypeName: string;
+  objectId: string;
+  displayName: string;
+}
+
+export interface PackageBuilderSelection {
+  type: string;
+  id: string;
+}
+
+export interface PackageBuilderDependency {
+  objectType: string;
+  objectTypeName: string;
+  dependencyId: string;
+  displayName: string;
+  dependencyType: string;
+  included: boolean;
+}
+
+export interface PackageBuilderDependencyPreview {
+  requested: PackageBuilderObject[];
+  resolved: PackageBuilderDependency[];
+  missing: PackageBuilderObject[];
+  warnings: string[];
+}
+
+export interface PackageBuilderBuildSpec {
+  name: string;
+  publisher?: string;
+  version?: string;
+  description?: string;
+  objects: PackageBuilderSelection[];
+}
+
+function asBoolean(value: unknown): boolean {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return value !== 0;
+  }
+  const normalized = asString(value).trim().toLowerCase();
+  return normalized === "true" || normalized === "1" || normalized === "yes";
+}
+
+function toStringArray(value: unknown): string[] {
+  if (typeof value === "string") {
+    return value.trim() ? [value] : [];
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => asString(item).trim())
+      .filter((item) => item.length > 0);
+  }
+  const record = asJsonRecord(value);
+  if (record) {
+    const text = asString(
+      record.value ?? record.warning ?? record.text ?? record.message,
+    ).trim();
+    return text ? [text] : [];
+  }
+  return [];
+}
+
+function normalizeBuilderObjectType(
+  rec: Record<string, unknown>,
+): PackageBuilderObjectType {
+  const objectType = asString(rec.objectType ?? rec.type);
+  return {
+    objectType,
+    objectTypeName: asString(rec.objectTypeName ?? rec.displayName ?? objectType),
+  };
+}
+
+function normalizeBuilderObject(
+  rec: Record<string, unknown>,
+): PackageBuilderObject {
+  const objectId = asString(
+    rec.objectId ?? rec.dependencyId ?? rec.id ?? rec.guid,
+  );
+  return {
+    objectType: asString(rec.objectType ?? rec.type),
+    objectTypeName: asString(rec.objectTypeName ?? rec.type),
+    objectId,
+    displayName: asString(rec.displayName ?? rec.name ?? objectId),
+  };
+}
+
+function normalizeBuilderDependency(
+  rec: Record<string, unknown>,
+): PackageBuilderDependency {
+  const dependencyId = asString(
+    rec.dependencyId ?? rec.objectId ?? rec.id ?? rec.guid,
+  );
+  return {
+    objectType: asString(rec.objectType ?? rec.type),
+    objectTypeName: asString(rec.objectTypeName ?? rec.type),
+    dependencyId,
+    displayName: asString(rec.displayName ?? rec.name ?? dependencyId),
+    dependencyType: asString(rec.dependencyType ?? rec.typeName),
+    included: asBoolean(rec.included),
+  };
+}
+
+/**
+ * Parses {@code GET /services/pkgmgt/builderTypes.json} across wrapped and
+ * direct JSON shapes.
+ */
+export function parseBuilderTypesPayload(
+  payload: unknown,
+): PackageBuilderObjectType[] {
+  if (Array.isArray(payload)) {
+    return toRecordArray(payload).map(normalizeBuilderObjectType);
+  }
+  const root = asJsonRecord(payload);
+  if (!root) {
+    return [];
+  }
+  const wrapped =
+    asJsonRecord(root.PackageBuilderTypes ?? root.packageBuilderTypes) ?? root;
+  const rawList =
+    wrapped.type ??
+    wrapped.types ??
+    root.type ??
+    root.types ??
+    root.PackageBuilderTypes;
+  return toRecordArray(rawList).map(normalizeBuilderObjectType);
+}
+
+/**
+ * Parses {@code GET /services/pkgmgt/builderObjects.json} across wrapped and
+ * direct JSON shapes.
+ */
+export function parseBuilderObjectsPayload(
+  payload: unknown,
+): PackageBuilderObject[] {
+  if (Array.isArray(payload)) {
+    return toRecordArray(payload).map(normalizeBuilderObject);
+  }
+  const root = asJsonRecord(payload);
+  if (!root) {
+    return [];
+  }
+  const wrapped =
+    asJsonRecord(root.PackageBuilderObjects ?? root.packageBuilderObjects) ??
+    root;
+  const rawList =
+    wrapped.object ??
+    wrapped.objects ??
+    wrapped.obj ??
+    root.object ??
+    root.objects;
+  return toRecordArray(rawList).map(normalizeBuilderObject);
+}
+
+/**
+ * Parses {@code POST /services/pkgmgt/resolveBuilderDependencies.json} across
+ * wrapped and direct JSON shapes.
+ */
+export function parseBuilderDependencyPreview(
+  payload: unknown,
+): PackageBuilderDependencyPreview {
+  const root = asJsonRecord(payload) ?? {};
+  const wrapped =
+    asJsonRecord(
+      root.PackageBuilderDependencyPreview ??
+        root.packageBuilderDependencyPreview,
+    ) ?? root;
+  return {
+    requested: toRecordArray(
+      wrapped.requested ?? wrapped.request ?? wrapped.Requested,
+    ).map(normalizeBuilderObject),
+    resolved: toRecordArray(
+      wrapped.resolved ?? wrapped.dependency ?? wrapped.Resolved,
+    ).map(normalizeBuilderDependency),
+    missing: toRecordArray(
+      wrapped.missing ?? wrapped.Missing,
+    ).map(normalizeBuilderObject),
+    warnings: toStringArray(
+      wrapped.warning ?? wrapped.warnings ?? wrapped.Warnings,
+    ),
+  };
+}
+
+export async function fetchBuilderObjectTypes(): Promise<
+  PackageBuilderObjectType[]
+> {
+  const payload = await get<unknown>(PATHS.PKGMGT_BUILDER_TYPES);
+  return parseBuilderTypesPayload(payload);
+}
+
+export async function fetchBuilderObjects(
+  objectType: string,
+): Promise<PackageBuilderObject[]> {
+  const url = `${PATHS.PKGMGT_BUILDER_OBJECTS}?type=${encodeURIComponent(objectType)}`;
+  const payload = await get<unknown>(url);
+  return parseBuilderObjectsPayload(payload);
+}
+
+export async function resolveBuilderDependencies(
+  objects: PackageBuilderSelection[],
+): Promise<PackageBuilderDependencyPreview> {
+  const payload = await postText<unknown>(
+    PATHS.PKGMGT_RESOLVE_BUILDER_DEPENDENCIES,
+    JSON.stringify({ objects }),
+  );
+  return parseBuilderDependencyPreview(payload);
+}
+
+export async function buildPackageArchive(
+  spec: PackageBuilderBuildSpec,
+): Promise<PackageExportDownload> {
+  const downloaded = await postTextBinary(
+    PATHS.PKGMGT_BUILD_PACKAGE,
+    JSON.stringify(spec),
+  );
+  const fromHeader = parsePackageExportFilename(downloaded.contentDisposition);
+  return {
+    bytes: downloaded.bytes,
+    filename: fromHeader || packageExportFilename(spec.name),
+    contentType: downloaded.contentType || "application/octet-stream",
+  };
 }

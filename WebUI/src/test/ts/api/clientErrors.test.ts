@@ -45,6 +45,19 @@ describe("extractRestErrorMessage", () => {
     ).toBe("adaptor boom");
   });
 
+  it("unwraps legacy pkgmgt Response error envelope", () => {
+    expect(
+      extractRestErrorMessage({
+        Response: { type: "FAILURE", message: "Package name is required." },
+      }),
+    ).toBe("Package name is required.");
+    expect(
+      extractRestErrorMessage({
+        response: { type: "FAILURE", message: "Fields invalid" },
+      }),
+    ).toBe("Fields invalid");
+  });
+
   it("unwraps sitemanage PSErrors / PathItem error envelope (#3196)", () => {
     expect(
       extractRestErrorMessage({
