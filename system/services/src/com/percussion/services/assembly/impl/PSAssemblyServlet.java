@@ -89,7 +89,6 @@ public class PSAssemblyServlet extends HttpServlet
     */
    private static final long serialVersionUID = 123192359537611250L;
 
-
    /**
     * The logger for this class
     */
@@ -352,8 +351,8 @@ public class PSAssemblyServlet extends HttpServlet
    }
 
    /**
-    * Add the titlebar section. This calculates all the needed data, and sets up
-    * for expanding the TITLEBAR template.
+    * Add the titlebar section: the page decoration div for snippet output
+    * (legacy AA action-bar fragment retired in #8541).
     *
     * @param result Assembly result, assumed not <code>null</code>
     * @param addPageDecoration <code>true</code> if need to add a page
@@ -374,15 +373,30 @@ public class PSAssemblyServlet extends HttpServlet
          PSLegacyGuid lg = (PSLegacyGuid) result.getId();
          PSComponentSummary summary = cms.loadComponentSummary(lg.getContentId());
          String id = PSAAUtils.getPageObjectId(result);
-         // Single-quoted attributes: escape the label for that context
-         // (& < > " via escapeHtml4, plus ' which escapeHtml4 leaves alone).
-         String label = summary.getName() == null ? ""
-               : StringEscapeUtils.escapeHtml4(summary.getName()).replace("'", "&#39;");
-         builder.append("\n<div class='PsAaPage' psAaLabel='" + label
-            + "' id='" + id + "'>\n");
+         builder.append(buildPageDecorationDiv(summary.getName(), id));
          // #8541: the legacy AA page-icon activate link was retired with
          // the Dojo runtime (its AA controller handler no longer exists).
       }
+   }
+
+   /**
+    * Builds the page decoration div for snippet output.
+    *
+    * <p>The attributes are single-quoted, so the label is escaped for that
+    * context: {@code & < > "} via {@link StringEscapeUtils#escapeHtml4}
+    * plus {@code '} (which escapeHtml4 leaves alone) as {@code &#39;}.
+    * A {@code null} label renders as an empty attribute.
+    *
+    * @param label the page label (item name), may be {@code null}
+    * @param id the page object id
+    * @return the decoration div markup, leading newline included
+    */
+   static String buildPageDecorationDiv(String label, String id)
+   {
+      String safeLabel = label == null ? ""
+            : StringEscapeUtils.escapeHtml4(label).replace("'", "&#39;");
+      return "\n<div class='PsAaPage' psAaLabel='" + safeLabel
+         + "' id='" + id + "'>\n";
    }
 
    /**
