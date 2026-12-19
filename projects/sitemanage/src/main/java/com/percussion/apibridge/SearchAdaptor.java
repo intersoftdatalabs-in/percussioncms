@@ -629,11 +629,16 @@ public class SearchAdaptor implements ISearchAdaptor {
       return null;
     }
     if (!p.startsWith("/")) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8582, same as
+      // #5978/#6145) — CMS logical repository folder path, not an OS path; getIdByPath requires
+      // the leading slash, and '//' is the repository root prefix (never a filesystem join).
       p = "/" + p;
     }
     if ("/".equals(p)) {
       return null;
     }
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8582, same as
+    // #5978/#6145) — CMS logical repository folder path ('//' root prefix), not an OS path.
     return "/" + p;
   }
 
