@@ -438,6 +438,14 @@ public class ViewAdaptor implements IViewAdaptor {
     if (existing == null) {
       return null;
     }
+    validateViewCopyTarget(existing, name);
+    assertNameUnique(name);
+    ViewDef sourceDto = toDef(existing, true);
+    return persistCopiedView(existing, sourceDto, name);
+  }
+
+  /** Reject packaged/protected view copy sources and packaged target names (409). */
+  private static void validateViewCopyTarget(PSSearch existing, String name) {
     if (isPackagedCxViewName(name)) {
       throw new WebApplicationException(PROTECTED_VIEW_WRITE, 409);
     }
@@ -445,8 +453,10 @@ public class ViewAdaptor implements IViewAdaptor {
       throw new WebApplicationException(
           "Packaged/system views cannot be copied", Response.Status.CONFLICT);
     }
-    assertNameUnique(name);
-    ViewDef sourceDto = toDef(existing, true);
+  }
+
+  /** Create the view, apply cloned fields, save, and reload (fallback to in-hand copy). */
+  private ViewDef persistCopiedView(PSSearch existing, ViewDef sourceDto, String name) {
     String session = currentSession();
     String user = currentUser();
     try {

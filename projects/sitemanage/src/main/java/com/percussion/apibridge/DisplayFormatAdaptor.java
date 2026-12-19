@@ -335,16 +335,9 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       return null;
     }
     String current = firstNonBlank(existing.getName(), existing.getInternalName());
-    if (isPackagedDisplayFormat(current)) {
-      throw new WebApplicationException(
-          "Packaged/system display formats cannot be renamed", Response.Status.FORBIDDEN);
-    }
+    validateRenameTarget(current, name);
     if (name.equals(current)) {
       return existing;
-    }
-    if (isPackagedDisplayFormat(name)) {
-      throw new WebApplicationException(
-          "Packaged/system display formats cannot be renamed", Response.Status.FORBIDDEN);
     }
     if (!name.equalsIgnoreCase(current)) {
       assertNameUnique(name);
@@ -353,6 +346,24 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     if (id == null) {
       return null;
     }
+    return persistDisplayFormatRename(existing, id, idOrName, name);
+  }
+
+  /** Reject packaged/system source or target names (403) for rename parity. */
+  private static void validateRenameTarget(String current, String name) {
+    if (isPackagedDisplayFormat(current)) {
+      throw new WebApplicationException(
+          "Packaged/system display formats cannot be renamed", Response.Status.FORBIDDEN);
+    }
+    if (isPackagedDisplayFormat(name)) {
+      throw new WebApplicationException(
+          "Packaged/system display formats cannot be renamed", Response.Status.FORBIDDEN);
+    }
+  }
+
+  /** Lock/load the persisted format, rename its internal name, save, and reload. */
+  private DisplayFormat persistDisplayFormatRename(
+      DisplayFormat existing, IPSGuid id, String idOrName, String name) {
     String session = currentSession();
     String user = currentUser();
     try {
