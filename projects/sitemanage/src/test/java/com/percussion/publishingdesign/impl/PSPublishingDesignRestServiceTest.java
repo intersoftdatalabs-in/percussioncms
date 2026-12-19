@@ -1165,6 +1165,107 @@ class PSPublishingDesignRestServiceTest {
     verify(publisherService, never()).saveContentList(any());
   }
 
+  // Characterization tests for the applyContentListFields complexity refactor (#8481):
+  // they pin the validate-all-before-write order and the create-only field quirks
+  // that a behavior-preserving extraction must not change.
+
+  @Test
+  void updateContentList_descriptionTooLongWinsOverBlankGeneratorAndUrl_400_noWrites()
+      throws Exception {
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSContentList loaded = mock(IPSContentList.class);
+    when(publisherService.loadContentListModifiable(contentListGuid)).thenReturn(loaded);
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setDescription(
+        "d".repeat(PSPublishingDesignRestService.MAX_CONTENT_LIST_DESCRIPTION_LENGTH + 1));
+    body.setGenerator("  ");
+    body.setUrl("  ");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.updateContentList("5", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(
+        PSPublishingDesignRestService.CONTENT_LIST_DESCRIPTION_TOO_LONG, ex.getMessage());
+    verify(loaded, never()).setName(any());
+    verify(loaded, never()).setDescription(any());
+    verify(loaded, never()).setGenerator(any());
+    verify(loaded, never()).setUrl(any());
+    verify(loaded, never()).setExpander(any());
+    verify(loaded, never()).setGeneratorParams(any());
+    verify(loaded, never()).setExpanderParams(any());
+    verify(loaded, never()).setContentListType(any());
+    verify(loaded, never()).setEditionType(any());
+    verify(loaded, never()).setFilterId(any());
+    verify(publisherService, never()).saveContentList(any());
+  }
+
+  @Test
+  void updateContentList_expanderTooLongWinsOverBlankParamNameAndBadType_400_noWrites()
+      throws Exception {
+    when(guidManager.makeGuid(eq("5"), eq(PSTypeEnum.CONTENT_LIST))).thenReturn(contentListGuid);
+    IPSContentList loaded = mock(IPSContentList.class);
+    when(publisherService.loadContentListModifiable(contentListGuid)).thenReturn(loaded);
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setDescription("Night notes");
+    body.setExpander(
+        "e".repeat(PSPublishingDesignRestService.MAX_CONTENT_LIST_EXPANDER_LENGTH + 1));
+    body.setGeneratorParams(Map.of("  ", "value"));
+    body.setType("Weekly");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> service.updateContentList("5", body));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals(PSPublishingDesignRestService.CONTENT_LIST_EXPANDER_TOO_LONG, ex.getMessage());
+    verify(loaded, never()).setDescription(any());
+    verify(loaded, never()).setExpander(any());
+    verify(loaded, never()).setGeneratorParams(any());
+    verify(loaded, never()).setContentListType(any());
+    verify(publisherService, never()).saveContentList(any());
+  }
+
+  @Test
+  void createContentList_generatorKeptRawExpanderAndUrlTrimmed() throws Exception {
+    IPSContentList created = mock(IPSContentList.class);
+    when(publisherService.createContentList("NightCl")).thenReturn(created);
+    when(created.getGUID()).thenReturn(contentListGuid);
+    when(contentListGuid.getUUID()).thenReturn(9);
+    when(created.getName()).thenReturn("NightCl");
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setName("NightCl");
+    body.setGenerator("  sys_SearchGenerator  ");
+    body.setExpander("  sys_SiteTemplateExpander  ");
+    body.setUrl("  /Rhythmyx/night-home  ");
+
+    service.createContentList(body);
+    // Create keeps the generator text exactly as sent; expander and URL are trimmed.
+    verify(created).setGenerator("  sys_SearchGenerator  ");
+    verify(created).setExpander("sys_SiteTemplateExpander");
+    verify(created).setUrl("/Rhythmyx/night-home");
+    verify(publisherService).saveContentList(created);
+  }
+
+  @Test
+  void createContentList_blankExpanderAndUrl_areNotWritten() throws Exception {
+    IPSContentList created = mock(IPSContentList.class);
+    when(publisherService.createContentList("NightCl")).thenReturn(created);
+    when(created.getGUID()).thenReturn(contentListGuid);
+    when(contentListGuid.getUUID()).thenReturn(9);
+    when(created.getName()).thenReturn("NightCl");
+
+    PSContentListSummary body = new PSContentListSummary();
+    body.setName("NightCl");
+    body.setExpander("   ");
+    body.setUrl("   ");
+
+    service.createContentList(body);
+    verify(created, never()).setExpander(any());
+    verify(created, never()).setUrl(any());
+    verify(publisherService).saveContentList(created);
+  }
+
   @Test
   void createContentList_expanderParamsTypeAndEditionType_applied() throws Exception {
     IPSContentList created = mock(IPSContentList.class);

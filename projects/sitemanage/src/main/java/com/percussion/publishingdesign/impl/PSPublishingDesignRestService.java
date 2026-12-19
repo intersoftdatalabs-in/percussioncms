@@ -2490,122 +2490,215 @@ public class PSPublishingDesignRestService {
 
   private void applyContentListFields(
       IPSContentList cl, PSContentListSummary body, boolean isCreate, ItemFilterUpdate filterUpdate) {
-    // Reject an overlong description before any field is written so 400 leaves the stored row.
-    String nextDescription = null;
-    boolean applyDescription = body.getDescription() != null;
-    if (applyDescription) {
-      nextDescription = body.getDescription().trim();
-      if (nextDescription.length() > MAX_CONTENT_LIST_DESCRIPTION_LENGTH) {
-        throw badRequest(CONTENT_LIST_DESCRIPTION_TOO_LONG);
-      }
-      if (nextDescription.isEmpty()) {
-        nextDescription = null;
-      }
+    // Validate every field before any write, in field order, so a 400 leaves the
+    // stored row unchanged; then apply the validated values.
+    ValidatedContentListFields validated = validateContentListFields(cl, body, isCreate);
+    applyValidatedContentListFields(cl, body, isCreate, filterUpdate, validated);
+  }
+
+  /** One validated text-field change, or an omitted field that must not be written. */
+  private record ContentListTextChange(boolean apply, String value) {
+    static ContentListTextChange omit() {
+      return new ContentListTextChange(false, null);
     }
-    // Reject a bad generator before any field is written so 400 leaves the stored row.
-    String nextGenerator = null;
-    boolean applyGenerator = !isCreate && body.getGenerator() != null;
-    if (applyGenerator) {
-      nextGenerator = body.getGenerator().trim();
-      if (nextGenerator.isEmpty()) {
-        throw badRequest(CONTENT_LIST_GENERATOR_REQUIRED);
-      }
-      if (nextGenerator.length() > MAX_CONTENT_LIST_GENERATOR_LENGTH) {
-        throw badRequest(CONTENT_LIST_GENERATOR_TOO_LONG);
-      }
-      if (cl.isLegacy()) {
-        throw badRequest(CONTENT_LIST_GENERATOR_LEGACY);
-      }
+
+    static ContentListTextChange apply(String value) {
+      return new ContentListTextChange(true, value);
     }
-    // Reject a bad legacy URL before any field is written so 400 leaves the stored row.
-    // Create still ignores a blank URL (the full editor may omit it). An omitted URL on update
-    // leaves the stored URL.
-    String nextUrl = null;
-    boolean applyUrl = !isCreate && body.getUrl() != null;
-    if (applyUrl) {
-      nextUrl = body.getUrl().trim();
-      if (nextUrl.isEmpty()) {
-        throw badRequest(CONTENT_LIST_URL_REQUIRED);
-      }
-      if (nextUrl.length() > MAX_CONTENT_LIST_URL_LENGTH) {
-        throw badRequest(CONTENT_LIST_URL_TOO_LONG);
-      }
-      if (!cl.isLegacy()) {
-        throw badRequest(CONTENT_LIST_URL_MODERN);
-      }
+  }
+
+  /**
+   * The validated field changes of one content-list write. A null parameter map or type means
+   * the field was omitted and the stored value stays.
+   */
+  private record ValidatedContentListFields(
+      ContentListTextChange description,
+      ContentListTextChange generator,
+      ContentListTextChange url,
+      ContentListTextChange expander,
+      Map<String, String> generatorParams,
+      Map<String, String> expanderParams,
+      IPSContentList.Type type,
+      PSEditionType editionType) {}
+
+  private static ValidatedContentListFields validateContentListFields(
+      IPSContentList cl, PSContentListSummary body, boolean isCreate) {
+    ContentListTextChange description = validateContentListDescription(body);
+    ContentListTextChange generator = validateContentListGenerator(cl, body, isCreate);
+    ContentListTextChange url = validateContentListUrl(cl, body, isCreate);
+    ContentListTextChange expander = validateContentListExpander(cl, body, isCreate);
+    Map<String, String> generatorParams =
+        validateContentListGeneratorParams(cl, body, isCreate);
+    Map<String, String> expanderParams = validateContentListExpanderParams(cl, body, isCreate);
+    IPSContentList.Type type = parseContentListType(body.getType());
+    PSEditionType editionType = parseContentListEditionType(body.getEditionType());
+    return new ValidatedContentListFields(
+        description, generator, url, expander, generatorParams, expanderParams, type, editionType);
+  }
+
+  private static ContentListTextChange validateContentListDescription(PSContentListSummary body) {
+    if (body.getDescription() == null) {
+      return ContentListTextChange.omit();
     }
-    // Expander mirrors the generator: omitted leaves it stored, blank clears it, overlong or a
-    // non-blank value on a legacy list is a 400 that writes nothing. The length bound applies on
-    // create too (like description); only the legacy check is update-only, because on create a
-    // freshly built list reads legacy until its generator is written (same as the generator).
-    String trimmedExpander = body.getExpander() == null ? null : body.getExpander().trim();
-    if (trimmedExpander != null
-        && trimmedExpander.length() > MAX_CONTENT_LIST_EXPANDER_LENGTH) {
+    String trimmed = body.getDescription().trim();
+    if (trimmed.length() > MAX_CONTENT_LIST_DESCRIPTION_LENGTH) {
+      throw badRequest(CONTENT_LIST_DESCRIPTION_TOO_LONG);
+    }
+    // A blank description clears the stored one.
+    return ContentListTextChange.apply(trimmed.isEmpty() ? null : trimmed);
+  }
+
+  private static ContentListTextChange validateContentListGenerator(
+      IPSContentList cl, PSContentListSummary body, boolean isCreate) {
+    if (isCreate || body.getGenerator() == null) {
+      return ContentListTextChange.omit();
+    }
+    String trimmed = body.getGenerator().trim();
+    if (trimmed.isEmpty()) {
+      throw badRequest(CONTENT_LIST_GENERATOR_REQUIRED);
+    }
+    if (trimmed.length() > MAX_CONTENT_LIST_GENERATOR_LENGTH) {
+      throw badRequest(CONTENT_LIST_GENERATOR_TOO_LONG);
+    }
+    if (cl.isLegacy()) {
+      throw badRequest(CONTENT_LIST_GENERATOR_LEGACY);
+    }
+    return ContentListTextChange.apply(trimmed);
+  }
+
+  private static ContentListTextChange validateContentListUrl(
+      IPSContentList cl, PSContentListSummary body, boolean isCreate) {
+    // Create still ignores a blank URL (the full editor may omit it). An omitted URL
+    // on update leaves the stored URL.
+    if (isCreate || body.getUrl() == null) {
+      return ContentListTextChange.omit();
+    }
+    String trimmed = body.getUrl().trim();
+    if (trimmed.isEmpty()) {
+      throw badRequest(CONTENT_LIST_URL_REQUIRED);
+    }
+    if (trimmed.length() > MAX_CONTENT_LIST_URL_LENGTH) {
+      throw badRequest(CONTENT_LIST_URL_TOO_LONG);
+    }
+    if (!cl.isLegacy()) {
+      throw badRequest(CONTENT_LIST_URL_MODERN);
+    }
+    return ContentListTextChange.apply(trimmed);
+  }
+
+  private static ContentListTextChange validateContentListExpander(
+      IPSContentList cl, PSContentListSummary body, boolean isCreate) {
+    if (body.getExpander() == null) {
+      return ContentListTextChange.omit();
+    }
+    String trimmed = body.getExpander().trim();
+    // The length bound applies on create too (like description); the legacy check is
+    // update-only, because on create a freshly built list reads legacy until its
+    // generator is written (same as the generator).
+    if (trimmed.length() > MAX_CONTENT_LIST_EXPANDER_LENGTH) {
       throw badRequest(CONTENT_LIST_EXPANDER_TOO_LONG);
     }
-    String nextExpander = null;
-    boolean applyExpander = !isCreate && trimmedExpander != null;
-    if (applyExpander) {
-      if (!trimmedExpander.isEmpty() && cl.isLegacy()) {
-        throw badRequest(CONTENT_LIST_EXPANDER_LEGACY);
-      }
-      nextExpander = trimmedExpander.isEmpty() ? null : trimmedExpander;
+    if (isCreate) {
+      return ContentListTextChange.omit();
     }
-    // Parameter maps: omitted (null) leaves the stored map, a sent map replaces it (empty
-    // clears). Blank names are a 400; blank values are dropped. Non-empty maps on a legacy list
-    // are a 400 on update, mirroring the generator rule.
-    Map<String, String> nextGeneratorParams =
+    if (!trimmed.isEmpty() && cl.isLegacy()) {
+      throw badRequest(CONTENT_LIST_EXPANDER_LEGACY);
+    }
+    // A blank expander clears the stored one.
+    return ContentListTextChange.apply(trimmed.isEmpty() ? null : trimmed);
+  }
+
+  private static Map<String, String> validateContentListGeneratorParams(
+      IPSContentList cl, PSContentListSummary body, boolean isCreate) {
+    Map<String, String> validated =
         validatedContentListParams(
             body.getGeneratorParams(), CONTENT_LIST_GENERATOR_PARAM_NAME_REQUIRED);
-    if (!isCreate
-        && nextGeneratorParams != null
-        && !nextGeneratorParams.isEmpty()
-        && cl.isLegacy()) {
-      throw badRequest(CONTENT_LIST_GENERATOR_PARAMS_LEGACY);
-    }
-    Map<String, String> nextExpanderParams =
+    requireParamsAllowedForLegacyList(
+        validated, cl, isCreate, CONTENT_LIST_GENERATOR_PARAMS_LEGACY);
+    return validated;
+  }
+
+  private static Map<String, String> validateContentListExpanderParams(
+      IPSContentList cl, PSContentListSummary body, boolean isCreate) {
+    Map<String, String> validated =
         validatedContentListParams(
             body.getExpanderParams(), CONTENT_LIST_EXPANDER_PARAM_NAME_REQUIRED);
-    if (!isCreate
-        && nextExpanderParams != null
-        && !nextExpanderParams.isEmpty()
-        && cl.isLegacy()) {
-      throw badRequest(CONTENT_LIST_EXPANDER_PARAMS_LEGACY);
+    requireParamsAllowedForLegacyList(
+        validated, cl, isCreate, CONTENT_LIST_EXPANDER_PARAMS_LEGACY);
+    return validated;
+  }
+
+  /**
+   * Non-empty parameter maps on a legacy list are a 400 on update, mirroring the generator rule.
+   * An omitted (null) or empty map leaves or clears as the validated value says.
+   */
+  private static void requireParamsAllowedForLegacyList(
+      Map<String, String> validatedParams, IPSContentList cl, boolean isCreate, String message) {
+    if (!isCreate && validatedParams != null && !validatedParams.isEmpty() && cl.isLegacy()) {
+      throw badRequest(message);
     }
-    // Processing type and edition type: omitted/blank leaves the stored value, anything else
-    // must parse or the update is a 400 that writes nothing.
-    IPSContentList.Type nextType = parseContentListType(body.getType());
-    PSEditionType nextEditionType = parseContentListEditionType(body.getEditionType());
+  }
+
+  private static void applyValidatedContentListFields(
+      IPSContentList cl,
+      PSContentListSummary body,
+      boolean isCreate,
+      ItemFilterUpdate filterUpdate,
+      ValidatedContentListFields validated) {
+    applyValidatedContentListTextFields(cl, body, isCreate, validated);
+    applyValidatedContentListParamFields(cl, validated);
+    applyValidatedContentListUrlAndFilter(cl, body, isCreate, filterUpdate, validated);
+  }
+
+  private static void applyValidatedContentListTextFields(
+      IPSContentList cl,
+      PSContentListSummary body,
+      boolean isCreate,
+      ValidatedContentListFields validated) {
+    String trimmedExpander = body.getExpander() == null ? null : body.getExpander().trim();
     if (!isBlank(body.getName()) && !isCreate) {
       cl.setName(body.getName().trim());
     }
-    if (applyDescription) {
-      cl.setDescription(nextDescription);
+    if (validated.description().apply()) {
+      cl.setDescription(validated.description().value());
     }
-    if (applyGenerator) {
-      cl.setGenerator(nextGenerator);
+    if (validated.generator().apply()) {
+      cl.setGenerator(validated.generator().value());
     } else if (isCreate && body.getGenerator() != null) {
+      // Create keeps the generator exactly as sent (untrimmed).
       cl.setGenerator(body.getGenerator());
     }
-    if (applyExpander) {
-      cl.setExpander(nextExpander);
+    if (validated.expander().apply()) {
+      cl.setExpander(validated.expander().value());
     } else if (isCreate && trimmedExpander != null && !trimmedExpander.isEmpty()) {
       cl.setExpander(trimmedExpander);
     }
-    if (nextGeneratorParams != null) {
-      cl.setGeneratorParams(new LinkedHashMap<>(nextGeneratorParams));
+  }
+
+  private static void applyValidatedContentListParamFields(
+      IPSContentList cl, ValidatedContentListFields validated) {
+    if (validated.generatorParams() != null) {
+      cl.setGeneratorParams(new LinkedHashMap<>(validated.generatorParams()));
     }
-    if (nextExpanderParams != null) {
-      cl.setExpanderParams(new LinkedHashMap<>(nextExpanderParams));
+    if (validated.expanderParams() != null) {
+      cl.setExpanderParams(new LinkedHashMap<>(validated.expanderParams()));
     }
-    if (nextType != null) {
-      cl.setContentListType(nextType);
+    if (validated.type() != null) {
+      cl.setContentListType(validated.type());
     }
-    if (nextEditionType != null) {
-      cl.setEditionType(nextEditionType);
+    if (validated.editionType() != null) {
+      cl.setEditionType(validated.editionType());
     }
-    if (applyUrl) {
-      cl.setUrl(nextUrl);
+  }
+
+  private static void applyValidatedContentListUrlAndFilter(
+      IPSContentList cl,
+      PSContentListSummary body,
+      boolean isCreate,
+      ItemFilterUpdate filterUpdate,
+      ValidatedContentListFields validated) {
+    if (validated.url().apply()) {
+      cl.setUrl(validated.url().value());
     } else if (isCreate && body.getUrl() != null && !body.getUrl().isBlank()) {
       cl.setUrl(body.getUrl().trim());
     }
