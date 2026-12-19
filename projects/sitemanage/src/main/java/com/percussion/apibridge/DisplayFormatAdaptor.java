@@ -296,12 +296,13 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     String session = currentSession();
     String user = currentUser();
     try {
+      DisplayFormat source = resolveCompleteCopySource(idOrName.trim(), existing, session, user);
       List<PSDisplayFormat> created = designWs.createDisplayFormats(List.of(name), session, user);
       if (created == null || created.isEmpty() || created.get(0) == null) {
         throw new IllegalStateException("Design WS createDisplayFormats returned empty");
       }
       PSDisplayFormat nativeDf = created.get(0);
-      applyDisplayFormatCopyFields(nativeDf, existing, name);
+      applyDisplayFormatCopyFields(nativeDf, source, name);
       designWs.saveDisplayFormats(List.of(nativeDf), true, session, user);
       return reload(nativeDf, name);
     } catch (WebApplicationException | IllegalStateException e) {
@@ -402,6 +403,43 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       log.error("Failed to map renamed display format {}", name, e);
       throw new IllegalStateException("Failed to rename display format", e);
     }
+  }
+
+  /**
+   * Ensure the copy source carries full design content (columns + allowed communities), not a
+   * catalog-summary fallback that would silently persist a stripped copy. Tries the native
+   * name/GUID load paths and fails without saving when only identity metadata is available.
+   */
+  private DisplayFormat resolveCompleteCopySource(
+      String key, DisplayFormat existing, String session, String user)
+      throws PSCmsException, PSUnknownNodeTypeException {
+    if (existing != null
+        && existing.getColumns() != null
+        && existing.getAllowedCommunities() != null) {
+      return existing;
+    }
+    PSDisplayFormat nativeDf = loadNativeByName(key);
+    if (nativeDf != null) {
+      return copyDisplayFormat(nativeDf);
+    }
+    IPSGuid id = resolveGuid(existing);
+    if (id != null) {
+      try {
+        List<PSDisplayFormat> loaded =
+            designWs.loadDisplayFormats(List.of(id), false, false, session, user);
+        if (loaded != null && !loaded.isEmpty() && loaded.get(0) != null) {
+          PSDisplayFormat candidate = loaded.get(0);
+          if (namesMatchIgnoreCase(existing.getName(), candidate.getName())
+              || candidate.getDisplayId() == existing.getDisplayId()) {
+            return copyDisplayFormat(candidate);
+          }
+        }
+      } catch (PSErrorResultsException e) {
+        log.debug("Display format copy source load failed for {}: {}", key, e.toString());
+      }
+    }
+    throw new WebApplicationException(
+        "Could not load complete display format source for copy: " + key, 409);
   }
 
   /**

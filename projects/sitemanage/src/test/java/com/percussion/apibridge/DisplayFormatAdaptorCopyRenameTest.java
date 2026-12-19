@@ -166,6 +166,30 @@ class DisplayFormatAdaptorCopyRenameTest {
     assertFalse(DisplayFormatAdaptor.isPackagedDisplayFormat("Default_Copy"));
   }
 
+
+  @Test
+  void copy_catalogSummaryOnlySource_is409WithoutCreate() throws Exception {
+    IPSGuid summaryGuid = new PSGuid(PSTypeEnum.DISPLAY_FORMAT, 88L);
+    IPSCatalogSummary summary = mock(IPSCatalogSummary.class);
+    when(summary.getName()).thenReturn("CatalogOnly");
+    when(summary.getLabel()).thenReturn("Catalog Only");
+    when(summary.getGUID()).thenReturn(summaryGuid);
+    when(designWs.findDisplayFormat(eq("CatalogOnly"))).thenReturn(null);
+    when(designWs.findDisplayFormat(eq(summaryGuid))).thenReturn(null);
+    when(designWs.findDisplayFormats(eq("CatalogOnly"), nullable(String.class)))
+        .thenReturn(List.of(summary));
+    when(designWs.findDisplayFormats(nullable(String.class), nullable(String.class)))
+        .thenReturn(List.of(summary));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.copyDisplayFormat("CatalogOnly", "CopyFmt"));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(designWs, never()).createDisplayFormats(anyList(), any(), any());
+    verify(designWs, never()).saveDisplayFormats(anyList(), anyBoolean(), any(), any());
+  }
+
   @Test
   void copy_duplicateTarget_is409BeforeCreate() throws Exception {
     PSDisplayFormat source = nativeDisplayFormat(42, "SrcFmt");
