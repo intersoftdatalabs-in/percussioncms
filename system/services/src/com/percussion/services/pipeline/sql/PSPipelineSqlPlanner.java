@@ -1680,7 +1680,9 @@ public final class PSPipelineSqlPlanner {
     boolean multiTable = !joins.isEmpty();
 
     StringBuilder sql = new StringBuilder("SELECT ");
-    if (distinct) {
+    // Hidden transform dependency columns would change SQL DISTINCT cardinality; when they
+    // exist, distinctness is applied to the final document rows in post-projection instead.
+    if (distinct && dependencies.isEmpty()) {
       sql.append("DISTINCT ");
     }
     appendProjection(sql, mappings, multiTable, dependencies);
@@ -2400,7 +2402,7 @@ public final class PSPipelineSqlPlanner {
 
   /** Prepend left-operand binds ahead of a predicate's right-hand binds. */
   private static PredicateFrag withLeftBinds(PredicateFrag frag, List<Object> leftBinds) {
-    if (leftBinds == null || leftBinds.isEmpty()) {
+    if (frag == null || leftBinds == null || leftBinds.isEmpty()) {
       return frag;
     }
     List<Object> combined = new ArrayList<>(leftBinds.size() + frag.binds.size());
@@ -3051,10 +3053,16 @@ public final class PSPipelineSqlPlanner {
     if (!anyConditionOrTransform) {
       return rows;
     }
+    List<TransformFieldDependency> dependencies = collectTransformFieldDependencies(mappings);
     Map<String, String> syntheticAliases = new LinkedHashMap<>();
-    for (TransformFieldDependency dep : collectTransformFieldDependencies(mappings)) {
+    for (TransformFieldDependency dep : dependencies) {
       syntheticAliases.put(dep.alias().toLowerCase(Locale.ROOT), dep.fieldName());
     }
+    SelectorStageIr selector =
+        resource.getStages() != null ? resource.getStages().getSelector() : null;
+    boolean distinctDocuments =
+        selector != null && selector.isUnique() && !dependencies.isEmpty();
+    Set<Map<String, Object>> seenDocuments = new LinkedHashSet<>();
     List<Map<String, Object>> out = new ArrayList<>(rows.size());
     for (Map<String, Object> row : rows) {
       Map<String, Object> dest = new LinkedHashMap<>(row);
@@ -3074,7 +3082,7 @@ public final class PSPipelineSqlPlanner {
       // fields: drop it (mirroring HTTP mapRows) so an all-suppressed result
       // is truly empty and the allowEmptyDocReturn policy applies upstream.
       // Passthrough native columns keep dest non-empty and the row survives.
-      if (!dest.isEmpty()) {
+      if (!dest.isEmpty() && (!distinctDocuments || seenDocuments.add(dest))) {
         out.add(dest);
       }
     }

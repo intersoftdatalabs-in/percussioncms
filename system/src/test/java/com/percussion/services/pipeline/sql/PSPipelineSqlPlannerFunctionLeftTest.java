@@ -224,6 +224,63 @@ class PSPipelineSqlPlannerFunctionLeftTest {
     assertEquals("v", out.get(0).get("total"));
   }
 
+  @Test
+  @DisplayName("omitWhenNull function predicate with missing param is omitted without NPE (#8551)")
+  void functionPredicateOmittedWhenParamMissing() throws Exception {
+    PipelineResourceIr res = queryResource();
+    WhereClauseIr clause =
+        functionClause("ROUND(AMOUNT, 2)", ">", WhereClauseIr.KIND_PARAM, "threshold");
+    clause.setOmitWhenNull(true);
+    res.getStages().getSelector().setWhereClauses(List.of(clause));
+
+    PSPipelineSqlPlan plan =
+        PSPipelineSqlPlanner.planQuery(res, PipelineExecuteRequest.empty());
+    assertFalse(plan.getSql().contains("WHERE"), plan.getSql());
+    assertTrue(plan.getParameters().isEmpty(), plan.getSql());
+
+    PSPipelineSqlPlan bound =
+        PSPipelineSqlPlanner.planQuery(
+            res, PipelineExecuteRequest.ofParams(Map.of("threshold", "10")));
+    assertTrue(bound.getSql().contains("ROUND(\"AMOUNT\", ?) > ?"), bound.getSql());
+    assertEquals(2, bound.getParameters().size(), bound.getSql());
+  }
+
+  @Test
+  @DisplayName("unique selector with hidden field: dependencies dedupes documents in post-projection (#8551)")
+  void uniqueSelectorWithHiddenDependencyDedupesAfterTransform() throws Exception {
+    PipelineResourceIr res = queryResource();
+    res.getStages().getSelector().setUnique(true);
+    res.getStages().getMapper().setMappings(
+        new java.util.ArrayList<>(
+            List.of(
+                mapping("name", "PSX_ADMINLOOKUP.TYPE"))));
+    MappingEntryIr defaulted = new MappingEntryIr();
+    defaulted.setDocumentField("name");
+    defaulted.setBackend("PSX_ADMINLOOKUP.TYPE");
+    defaulted.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    defaulted.setTransform("default");
+    defaulted.setTransformArgs(List.of("field:LOOKUPVALUE"));
+    res.getStages().getMapper().setMappings(new java.util.ArrayList<>(List.of(defaulted)));
+
+    PSPipelineSqlPlan plan =
+        PSPipelineSqlPlanner.planQuery(res, PipelineExecuteRequest.empty());
+    assertFalse(
+        plan.getSql().contains("DISTINCT"),
+        "hidden dependency must not drive SQL DISTINCT: " + plan.getSql());
+    assertTrue(plan.getSql().contains("__pf_lookupvalue"), plan.getSql());
+
+    java.util.Map<String, Object> first = new java.util.LinkedHashMap<>();
+    first.put("name", "wf");
+    first.put("__pf_lookupvalue", "a");
+    java.util.Map<String, Object> second = new java.util.LinkedHashMap<>();
+    second.put("name", "wf");
+    second.put("__pf_lookupvalue", "b");
+    List<Map<String, Object>> out =
+        PSPipelineSqlPlanner.applyMapperPostProjection(
+            res, List.of(first, second), PipelineExecuteRequest.empty());
+    assertEquals(1, out.size(), "identical mapped documents collapse under unique selector");
+  }
+
   private static FilterGroupIr functionPredicate(String left, String operator, String right) {
     FilterGroupIr p = new FilterGroupIr();
     p.setType(FilterGroupIr.TYPE_PREDICATE);
