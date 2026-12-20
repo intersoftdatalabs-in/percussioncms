@@ -277,6 +277,7 @@ Non-administrators never see the Admin top-nav item or these configuration surfa
 - [Users, roles & security](id:admin-users-roles) (includes Developer Object ACL for Sites and Display Formats)
 - [Authentication, MFA, and Recovery Readiness](id:admin-authentication-mfa)
 - [Developer Content Types](id:admin-developer-content-types)
+- [Workflow Admin](id:admin-workflow-admin) — Admin shell Workflow/Roles/Users/Categories tabs and how they relate to Developer Workflows
 - [Developer Workflows](id:admin-developer-workflows)
 - [Developer Locales](id:admin-developer-locales)
 - [Developer Relationship Types](id:admin-developer-relationship-types)
@@ -305,6 +306,7 @@ Non-administrators never see the Admin top-nav item or these configuration surfa
 - [Publishing](id:admin-publishing)
 - [QA coverage matrices](id:admin-qa-coverage-matrices)
 - [Faculty Directory membership and publish](id:admin-faculty-directory)
+- [Scheduled Tasks & System Tools](id:admin-scheduled-tasks) — Scheduled Tasks, Execution Logs, Notification Settings, Doctor, Variant Migration, Security Audit Log, Auth & MFA Readiness, Server Console
 - [Server operations](id:admin-server-ops)
 
 ## Day-two checklist

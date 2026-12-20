@@ -1039,16 +1039,29 @@ Related Content menu commands:
 ### Site Copy
 
 **Content → Site Copy** opens when a site folder is in context (you are inside a site
-under **Sites**). It does not create an empty site (**Create Site** does that) and it
-does not copy a single subfolder (**Subfolder Copy** does that).
+under **Sites**). With no site in context, Explorer shows the hint **Open a site
+under Sites to copy it.** instead of the wizard. It does not create an empty site
+(**Create Site** does that) and it does not copy a single subfolder
+(**Subfolder Copy** does that).
+
+The wizard runs **Step 1–5 of 5**: Source site → Target site → Options →
+Confirm → Progress. **Next** stays disabled while the source or target name is
+blank, **Back** returns to the previous step, and **Submit** appears only on the
+Progress step.
 
 | Step | What you enter |
 |------|----------------|
 | Source site | Prefilled from the open site. You can change the name before continuing |
-| Target site | New site name. An optional asset-folder path is sent only when it is not blank or `/` |
-| Options | Workflow and template filters (use `*` to copy all) |
-| Confirm | Review source, target, workflows, and templates |
+| Target site | New site name, plus a **Target folder** path (defaults to `/`). An asset-folder path is sent only when it is not blank or `/` |
+| Options | **Workflows (or \*)** and **Templates (or \*)**, both defaulting to `*`. These values are echoed on Confirm, but the wizard's default request does not send them — see the note below |
+| Confirm | Review source, target, workflows, and templates before submitting |
 | Run | Posts `POST /services/sitemanage/site/copy` with a `SiteCopyRequest` body (`srcSite`, `copySite`, optional `assetFolder`) |
+
+> The **Options** step collects workflow/template values and the Confirm step
+> echoes them, but the shipped wizard request carries only `srcSite`,
+> `copySite`, and the optional `assetFolder`. Do not rely on the Options fields
+> to narrow which workflows or templates are copied; leave them at `*` unless
+> you are verifying the Confirm summary.
 
 | Result | What Explorer shows |
 |--------|---------------------|
@@ -1064,11 +1077,15 @@ Cancel resets the wizard. A copy that is still running blocks a second copy of t
 
 **Content → Subfolder Copy** opens a wizard overlay when a folder is in context
 (the current tree folder, or a selected folder row). Source path is prefilled from
-that folder.
+that folder. With no folder in context, Explorer shows the hint **Open a folder
+to copy it to another location.** instead of the wizard.
+
+The wizard runs **Step 1–4 of 4**: Source folder → Target folder → Confirm →
+Progress, and on success it reports **Subfolder copy completed**.
 
 | Control | Behavior |
 |---------|----------|
-| **Next** | Advance to the next step (source → target → confirm → run). Next does not copy and does not require the typed source path to exist; a missing fixture path such as `/Sites/Demo/Home` is not a server error |
+| **Next** | Advance to the next step (source → target → confirm → progress). Next stays disabled while the source or target path is blank, does not copy, and does not require the typed source path to exist on the server; a missing fixture path such as `/Sites/Demo/Home` is not a server error |
 | **Back** | Return to the previous step. The overlay stays open |
 | **Cancel** | Close the wizard without copying. Cancel is **not** Back — it does not reset to step 1 while leaving the overlay up |
 | **Escape** | Same as Cancel: dismiss without submitting |
@@ -1080,7 +1097,8 @@ After Cancel, Escape, item-click, or click-away, focus returns to the Explorer
 POST a folder copy until you reach the last step and choose **Submit**.
 
 **Submit** copies the selected folder subtree into the destination
-(`POST /Rhythmyx/rest/folders/copy/folder`). It does not copy a whole Site and
+(`POST /Rhythmyx/rest/folders/copy/folder`, `CopyFolderItemRequest` with
+`itemPath` + `targetFolderPath`). It does not copy a whole Site and
 it does not delete the source folder. On success, Explorer opens the
 destination so the copied folder is listed there. Failures stay on the wizard:
 
