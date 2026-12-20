@@ -73,6 +73,18 @@ describe("siteAdminApi (#3303)", () => {
     ).toEqual({
       SiteCopyRequest: { srcSite: "A", copySite: "B", assetFolder: "Shared" },
     });
+    // #8706: legacy wizard narrowing fields are not part of the wire
+    // body — the server copies all workflows/templates, so the client
+    // must not pretend a filtered copy was requested.
+    const legacyWizardFields = {
+      sourceSite: "Demo",
+      targetSite: "Demo-copy",
+      workflows: "MyWorkflow",
+      templates: "MyTemplate",
+    };
+    expect(buildSiteCopyRequestBody(legacyWizardFields)).toEqual({
+      SiteCopyRequest: { srcSite: "Demo", copySite: "Demo-copy" },
+    });
     expect(() =>
       buildSiteCopyRequestBody({ sourceSite: "", targetSite: "X" }),
     ).toThrow(/source/i);

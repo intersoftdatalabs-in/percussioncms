@@ -371,9 +371,10 @@ test.describe("US7 P-Adv — advanced CE (SC-011)", () => {
     await expect(
       page.locator('[data-testid="site-copy-step-source"]'),
     ).toBeVisible();
+    // #8706: dead Options step removed — 4 steps, not 5.
     await expect(
       page.locator('[data-testid="site-copy-step-count"]'),
-    ).toContainText("of 5");
+    ).toContainText("of 4");
     // SPA seeds the source from the real site context, so Next is
     // enabled (the retired pilot mounted no source and asserted disabled).
     const next = page.locator('[data-testid="site-copy-next"]');

@@ -267,14 +267,14 @@ export interface Clipboard {
 /**
  * Wire body for `POST /Rhythmyx/rest/sitemanage/site/copy` — mirrors
  * {@code com.percussion.sitemanage.data.PSSiteCopyRequest}. The modern
- * SiteCopyWizard UIs this body and submits.
+ * SiteCopyWizard UIs this body and submits. The server clones all site
+ * content, workflows, and templates; there are no workflow/template
+ * narrowing options (#8706 — the former fields were never sent).
  */
 export interface PSSiteCopyRequest {
   sourceSite?: string;
   targetSite?: string;
   targetFolder?: string;
-  workflows?: string;
-  templates?: string;
   autoCleanup?: boolean;
 }
 

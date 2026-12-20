@@ -445,7 +445,6 @@ export const EXPLORER_MSG = {
   SITE_COPY_TITLE: "perc.ui.explorer@Site Copy",
   SITE_COPY_STEP_SOURCE: "perc.ui.explorer@Source site",
   SITE_COPY_STEP_TARGET: "perc.ui.explorer@Target site",
-  SITE_COPY_STEP_OPTIONS: "perc.ui.explorer@Options",
   SITE_COPY_STEP_CONFIRM: "perc.ui.explorer@Confirm",
   SITE_COPY_STEP_PROGRESS: "perc.ui.explorer@Progress",
   /** Product shell: Content → Site Copy panel region (#2767). */
