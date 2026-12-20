@@ -263,28 +263,49 @@ def new_cycle_id(host: str, now: _dt.datetime) -> str:
     return safe + "-" + now.strftime("%Y%m%dT%H%M%SZ")
 
 
-def queue_numbers(path: Path) -> list[int]:
-    """Accept decision-front (``queue[].issue_number``) or triage (``slotted_for_work``)."""
-    data = json.loads(path.read_text(encoding="utf-8"))
+def _slotted_numbers(rows: list) -> list[int]:
+    """Numbers from triage ``slotted_for_work`` entries; non-numeric entries ignored."""
     nums: list[int] = []
-    if isinstance(data, dict) and isinstance(data.get("slotted_for_work"), list):
-        for v in data["slotted_for_work"]:
-            if isinstance(v, int) or (isinstance(v, str) and v.isdigit()):
-                nums.append(int(v))
-    elif isinstance(data, dict) and isinstance(data.get("queue"), list):
-        for row in data["queue"]:
-            if str(row.get("disposition", "implement")) in ("implement", "split"):
-                n = row.get("issue_number", row.get("number"))
-                if n is not None:
-                    nums.append(int(n))
-    elif isinstance(data, list):
-        nums = [int(v) for v in data if str(v).isdigit()]
-    seen, out = set(), []
+    for v in rows:
+        if isinstance(v, int) or (isinstance(v, str) and v.isdigit()):
+            nums.append(int(v))
+    return nums
+
+
+def _decision_queue_numbers(rows: list) -> list[int]:
+    """Numbers from decision-front ``queue`` rows with implement/split disposition."""
+    nums: list[int] = []
+    for row in rows:
+        if str(row.get("disposition", "implement")) in ("implement", "split"):
+            n = row.get("issue_number", row.get("number"))
+            if n is not None:
+                nums.append(int(n))
+    return nums
+
+
+def _dedupe_in_order(nums: list[int]) -> list[int]:
+    """Drop duplicate issue numbers while preserving first-seen order."""
+    seen: set[int] = set()
+    out: list[int] = []
     for n in nums:
         if n not in seen:
             seen.add(n)
             out.append(n)
     return out
+
+
+def queue_numbers(path: Path) -> list[int]:
+    """Accept decision-front (``queue[].issue_number``) or triage (``slotted_for_work``)."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and isinstance(data.get("slotted_for_work"), list):
+        nums = _slotted_numbers(data["slotted_for_work"])
+    elif isinstance(data, dict) and isinstance(data.get("queue"), list):
+        nums = _decision_queue_numbers(data["queue"])
+    elif isinstance(data, list):
+        nums = [int(v) for v in data if str(v).isdigit()]
+    else:
+        nums = []
+    return _dedupe_in_order(nums)
 
 
 def parse_csv(raw: str | None) -> list[int]:
