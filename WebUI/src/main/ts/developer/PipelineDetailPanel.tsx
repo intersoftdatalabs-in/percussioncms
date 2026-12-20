@@ -85,6 +85,7 @@ import type {
   ApplicationValidationProblem,
   ApplicationValidationResult,
   ExtensionDef,
+  PipelineAclEntry,
   PipelineBinaryResource,
   PipelineCacheConfig,
   PipelineExecuteRequest,
@@ -104,6 +105,7 @@ import type {
   PipelineRequestTrace,
   PipelineResultPage,
   PipelineHttpDiagnostics,
+  PipelineNotifierRecipient,
   PipelineNotifierTestResult,
   PipelineSecuritySettings,
   PipelineSelector,
@@ -238,6 +240,98 @@ function securityErrMsg(err: unknown, fallback: string): string {
     return DEV_MSG.PIPE_SECURITY_FORBIDDEN;
   }
   return panelErrMsg(err, fallback);
+}
+
+function validatedSecurityAcl(
+  rows: SecurityAclDraft[],
+): { acl: PipelineAclEntry[] } | { error: string } {
+  const acl = rows.map((entry) => ({
+    name: entry.name.trim(),
+    type: entry.type,
+    accessLevel: entry.accessLevel & 0xff,
+  }));
+  if (acl.some((entry) => !entry.name)) {
+    return { error: DEV_MSG.PIPE_SECURITY_NAME_REQUIRED };
+  }
+  return { acl };
+}
+
+function validatedSecurityRecipients(
+  rows: SecurityRecipientDraft[],
+): { recipients: PipelineNotifierRecipient[] } | { error: string } {
+  const recipients = rows.map((recipient) => ({
+    name: recipient.name.trim(),
+    sendEnabled: recipient.sendEnabled === true,
+  }));
+  if (recipients.some((recipient) => !recipient.name)) {
+    return { error: DEV_MSG.PIPE_SECURITY_RECIPIENT_REQUIRED };
+  }
+  return { recipients };
+}
+
+function validatedSecurityNotifier(
+  serverRaw: string,
+  fromRaw: string,
+  recipients: PipelineNotifierRecipient[],
+): { server: string; from: string } | { error: string } {
+  const server = serverRaw.trim();
+  const from = fromRaw.trim();
+  if ((from || recipients.length > 0) && !server) {
+    return { error: DEV_MSG.PIPE_SECURITY_SERVER_REQUIRED };
+  }
+  return { server, from };
+}
+
+function validatedSecurityEncryptorKeyBits(
+  required: boolean,
+  raw: string,
+): { keyBits: number | null } | { error: string } {
+  if (!required) {
+    return { keyBits: null };
+  }
+  const parsed = Number(raw.trim());
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 4096) {
+    return { error: DEV_MSG.PIPE_SECURITY_KEY_INVALID };
+  }
+  return { keyBits: parsed };
+}
+
+function buildSecuritySaveBody(input: {
+  acl: SecurityAclDraft[];
+  recipients: SecurityRecipientDraft[];
+  merge: string;
+  encryptorRequired: boolean;
+  encryptorKeyStrength: string;
+  notifierServer: string;
+  notifierFrom: string;
+}): { body: PipelineSecuritySettings } | { error: string } {
+  const acl = validatedSecurityAcl(input.acl);
+  if ("error" in acl) return acl;
+  const recipients = validatedSecurityRecipients(input.recipients);
+  if ("error" in recipients) return recipients;
+  const notifier = validatedSecurityNotifier(
+    input.notifierServer,
+    input.notifierFrom,
+    recipients.recipients,
+  );
+  if ("error" in notifier) return notifier;
+  const key = validatedSecurityEncryptorKeyBits(
+    input.encryptorRequired,
+    input.encryptorKeyStrength,
+  );
+  if ("error" in key) return key;
+  return {
+    body: {
+      acl: acl.acl,
+      aclMultiMembership: input.merge || null,
+      encryptorRequired: input.encryptorRequired ? true : null,
+      encryptorKeyStrength: input.encryptorRequired ? key.keyBits : null,
+      notifierProviderType: 1,
+      notifierServer: notifier.server || null,
+      notifierFrom: notifier.from || null,
+      notifierRecipients: recipients.recipients,
+    },
+  };
 }
 
 /**
@@ -4885,70 +4979,42 @@ export function PipelineDetailPanel({
     setSecurityRecipients((rows) => rows.filter((_, i) => i !== index));
   }
 
+  async function refreshIrAfterSecuritySave(): Promise<void> {
+    try {
+      const nextIr = await getPipelineIr(idOrName);
+      if (mountedRef.current) setIr(nextIr);
+    } catch {
+      // persist succeeded; IR refresh is best-effort
+    }
+  }
+
   async function onSaveSecurity(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     if (!detail || securityInflight.current) return false;
-    const acl = securityAcl.map((entry) => ({
-      name: entry.name.trim(),
-      type: entry.type,
-      accessLevel: entry.accessLevel & 0xff,
-    }));
-    if (acl.some((entry) => !entry.name)) {
-      setSecuritySaveError(DEV_MSG.PIPE_SECURITY_NAME_REQUIRED);
+    const built = buildSecuritySaveBody({
+      acl: securityAcl,
+      recipients: securityRecipients,
+      merge: securityMerge,
+      encryptorRequired: securityEncryptorRequired,
+      encryptorKeyStrength: securityEncryptorKeyStrength,
+      notifierServer: securityNotifierServer,
+      notifierFrom: securityNotifierFrom,
+    });
+    if ("error" in built) {
+      setSecuritySaveError(built.error);
       setSecurityNotice(null);
       return false;
     }
-    const recipients = securityRecipients.map((recipient) => ({
-      name: recipient.name.trim(),
-      sendEnabled: recipient.sendEnabled === true,
-    }));
-    if (recipients.some((recipient) => !recipient.name)) {
-      setSecuritySaveError(DEV_MSG.PIPE_SECURITY_RECIPIENT_REQUIRED);
-      setSecurityNotice(null);
-      return false;
-    }
-    const server = securityNotifierServer.trim();
-    const from = securityNotifierFrom.trim();
-    if ((from || recipients.length > 0) && !server) {
-      setSecuritySaveError(DEV_MSG.PIPE_SECURITY_SERVER_REQUIRED);
-      setSecurityNotice(null);
-      return false;
-    }
-    let keyBits: number | null = null;
-    if (securityEncryptorRequired) {
-      const parsed = Number(securityEncryptorKeyStrength.trim());
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 4096) {
-        setSecuritySaveError(DEV_MSG.PIPE_SECURITY_KEY_INVALID);
-        setSecurityNotice(null);
-        return false;
-      }
-      keyBits = parsed;
-    }
-    const body: PipelineSecuritySettings = {
-      acl,
-      aclMultiMembership: securityMerge || null,
-      encryptorRequired: securityEncryptorRequired ? true : null,
-      encryptorKeyStrength: securityEncryptorRequired ? keyBits : null,
-      notifierProviderType: 1,
-      notifierServer: server || null,
-      notifierFrom: from || null,
-      notifierRecipients: recipients,
-    };
     securityInflight.current = true;
     setSecurityBusy(true);
     setSecuritySaveError(null);
     setSecurityNotice(null);
     try {
-      const saved = await putSecurity(idOrName, body);
+      const saved = await putSecurity(idOrName, built.body);
       if (!mountedRef.current) return false;
       applySecuritySettingsToState(saved);
       setSecurityNotice(DEV_MSG.PIPE_SECURITY_SAVED);
       if (!options?.skipIrRefresh) {
-        try {
-          const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
-        } catch {
-          // persist succeeded; IR refresh is best-effort
-        }
+        await refreshIrAfterSecuritySave();
       }
       return true;
     } catch (err: unknown) {
@@ -8606,7 +8672,7 @@ export function PipelineDetailPanel({
                       aria-label={DEV_MSG.PIPE_SECURITY_SAVE}
                       disabled={fieldsLocked || securityBusy}
                       onClick={() => void onSaveSecurity()}
-                      style={securityBusy ? disabledPrimary : primaryButton}
+                      style={fieldsLocked || securityBusy ? disabledPrimary : primaryButton}
                     >
                       {securityBusy ? DEV_MSG.PIPE_SECURITY_SAVING : DEV_MSG.PIPE_SECURITY_SAVE}
                     </button>

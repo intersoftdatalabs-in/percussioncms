@@ -2312,6 +2312,60 @@ class PSPipelineRuntimeServiceTest {
     assertEquals(2, runtime.execute(doc, res, strong).getRowCount());
   }
 
+  @Test
+  @DisplayName("security: unauthenticated caller cannot satisfy ROLE/GROUP ACL entries (#8498)")
+  void execute_aclRoleGroupRequiresAuthenticatedIdentity() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("aclUnauthRoleApp", "Q");
+    List<PipelineAclEntryIr> acl = new ArrayList<>();
+    acl.add(aclEntry("Readers", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_QUERY));
+    acl.add(aclEntry("Ops", PipelineAclEntryIr.TYPE_GROUP, PSAclEntry.AACE_DATA_QUERY));
+    doc.getApp().setAcl(acl);
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineResourceIr res = doc.findResource("Q");
+
+    // Direct in-JVM caller with roles but no identity: ROLE entries must not match.
+    PipelineExecuteRequest roleNoIdentity =
+        PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    roleNoIdentity.setUserContext(Map.of("roles", List.of("Readers")));
+    PSPipelineIrException roleEx =
+        assertThrows(
+            PSPipelineIrException.class, () -> runtime.execute(doc, res, roleNoIdentity));
+    assertEquals(PSPipelineRuntimeService.ERR_ACL_DENIED, roleEx.getMessage());
+
+    // Anonymous caller carrying a matching group: GROUP entries must not match.
+    PipelineExecuteRequest groupAnonymous =
+        PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    groupAnonymous.setUserContext(Map.of("name", "Anonymous", "groups", List.of("Ops")));
+    PSPipelineIrException groupEx =
+        assertThrows(
+            PSPipelineIrException.class, () -> runtime.execute(doc, res, groupAnonymous));
+    assertEquals(PSPipelineRuntimeService.ERR_ACL_DENIED, groupEx.getMessage());
+
+    // Authenticated caller with a matching role is still allowed.
+    PipelineExecuteRequest reader = PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    reader.setUserContext(Map.of("name", "bob", "roles", List.of("Readers")));
+    assertEquals(2, runtime.execute(doc, res, reader).getRowCount());
+  }
+
+  @Test
+  @DisplayName("security: ACL roles accept comma-separated and array user-context values (#8498)")
+  void execute_aclRoleListAcceptsCommaAndArrayScalars() throws Exception {
+    PipelineIrDocument doc = nativeQueryDoc("aclScalarRolesApp", "Q");
+    List<PipelineAclEntryIr> acl = new ArrayList<>();
+    acl.add(aclEntry("Readers", PipelineAclEntryIr.TYPE_ROLE, PSAclEntry.AACE_DATA_QUERY));
+    doc.getApp().setAcl(acl);
+    IPSPipelineRuntimeService runtime = new PSPipelineRuntimeService(irService, sqlAdapter);
+    PipelineResourceIr res = doc.findResource("Q");
+
+    PipelineExecuteRequest comma = PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    comma.setUserContext(Map.of("name", "bob", "roles", "Editors, Readers"));
+    assertEquals(2, runtime.execute(doc, res, comma).getRowCount());
+
+    PipelineExecuteRequest array = PipelineExecuteRequest.ofParams(Map.of("TYPE", "workflow"));
+    array.setUserContext(Map.of("name", "carol", "roles", new String[] {"Readers", null}));
+    assertEquals(2, runtime.execute(doc, res, array).getRowCount());
+  }
+
   private static PipelineAclEntryIr aclEntry(String name, String type, int level) {
     PipelineAclEntryIr entry = new PipelineAclEntryIr();
     entry.setName(name);

@@ -5401,40 +5401,56 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (meta == null) {
       return out;
     }
-    List<PipelineAclEntry> acl = new ArrayList<>();
-    if (meta.getAcl() != null) {
-      for (PipelineAclEntryIr entry : meta.getAcl()) {
-        if (entry == null) {
-          continue;
-        }
-        acl.add(
-            new PipelineAclEntry(entry.getName(), entry.getType(), entry.getAccessLevel()));
-      }
-    }
-    out.setAcl(acl);
+    out.setAcl(toSecurityAcl(meta.getAcl()));
     out.setAclMultiMembership(meta.getAclMultiMembership());
-    PipelineEncryptorIr encryptor = meta.getEncryptor();
-    if (encryptor != null) {
-      out.setEncryptorRequired(encryptor.isSslRequired());
-      out.setEncryptorKeyStrength(encryptor.getKeyStrength());
+    applyEncryptorSettings(out, meta.getEncryptor());
+    applyNotifierSettings(out, meta.getNotifier());
+    return out;
+  }
+
+  private static List<PipelineAclEntry> toSecurityAcl(List<PipelineAclEntryIr> entries) {
+    List<PipelineAclEntry> acl = new ArrayList<>();
+    if (entries == null) {
+      return acl;
     }
-    PipelineNotifierIr notifier = meta.getNotifier();
-    if (notifier != null) {
-      out.setNotifierProviderType(notifier.getProviderType());
-      out.setNotifierServer(notifier.getServer());
-      out.setNotifierFrom(notifier.getFrom());
-      List<PipelineNotifierRecipient> recipients = new ArrayList<>();
-      if (notifier.getRecipients() != null) {
-        for (PipelineRecipientIr recipient : notifier.getRecipients()) {
-          if (recipient == null) {
-            continue;
-          }
-          recipients.add(
-              new PipelineNotifierRecipient(
-                  recipient.getName(), recipient.isSendEnabled()));
-        }
+    for (PipelineAclEntryIr entry : entries) {
+      if (entry != null) {
+        acl.add(new PipelineAclEntry(entry.getName(), entry.getType(), entry.getAccessLevel()));
       }
-      out.setNotifierRecipients(recipients);
+    }
+    return acl;
+  }
+
+  private static void applyEncryptorSettings(
+      PipelineSecuritySettings out, PipelineEncryptorIr encryptor) {
+    if (encryptor == null) {
+      return;
+    }
+    out.setEncryptorRequired(encryptor.isSslRequired());
+    out.setEncryptorKeyStrength(encryptor.getKeyStrength());
+  }
+
+  private static void applyNotifierSettings(
+      PipelineSecuritySettings out, PipelineNotifierIr notifier) {
+    if (notifier == null) {
+      return;
+    }
+    out.setNotifierProviderType(notifier.getProviderType());
+    out.setNotifierServer(notifier.getServer());
+    out.setNotifierFrom(notifier.getFrom());
+    out.setNotifierRecipients(toNotifierRecipients(notifier.getRecipients()));
+  }
+
+  private static List<PipelineNotifierRecipient> toNotifierRecipients(
+      List<PipelineRecipientIr> recipients) {
+    List<PipelineNotifierRecipient> out = new ArrayList<>();
+    if (recipients == null) {
+      return out;
+    }
+    for (PipelineRecipientIr recipient : recipients) {
+      if (recipient != null) {
+        out.add(new PipelineNotifierRecipient(recipient.getName(), recipient.isSendEnabled()));
+      }
     }
     return out;
   }
@@ -5442,7 +5458,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   /**
    * Validate and apply REST security settings to IR app meta (package-visible for unit tests).
    * Fail-closed: invalid ACL/encryptor/notifier shapes throw {@link IllegalArgumentException}
-   * (resource maps to 400) and leave the caller's document unmodified on failure? Callers load
+   * (resource maps to 400) and leave the caller's document unmodified on failure. Callers load
    * fresh or persist only after this returns.
    */
   static void applySecuritySettings(PipelineAppMeta meta, PipelineSecuritySettings body) {
@@ -5556,6 +5572,20 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   }
 
   private static PipelineNotifierIr validatedNotifier(PipelineSecuritySettings body) {
+    int providerType = validatedNotifierProviderType(body);
+    String server = trimToEmpty(body.getNotifierServer());
+    String from = trimToEmpty(body.getNotifierFrom());
+    List<PipelineNotifierRecipient> rawRecipients =
+        body.getNotifierRecipients() != null ? body.getNotifierRecipients() : List.of();
+    if (!notifierConfigured(server, from, rawRecipients)) {
+      return null;
+    }
+    requireValidServerAndFrom(server, from);
+    List<PipelineRecipientIr> recipients = validatedRecipients(rawRecipients);
+    return buildNotifier(providerType, server, from, recipients);
+  }
+
+  private static int validatedNotifierProviderType(PipelineSecuritySettings body) {
     int providerType =
         body.getNotifierProviderType() != null
             ? body.getNotifierProviderType()
@@ -5563,14 +5593,19 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (providerType != PipelineNotifierIr.PROVIDER_SMTP) {
       throw new IllegalArgumentException("Notifier provider type must be SMTP (1)");
     }
-    String server = body.getNotifierServer() != null ? body.getNotifierServer().trim() : "";
-    String from = body.getNotifierFrom() != null ? body.getNotifierFrom().trim() : "";
-    List<PipelineNotifierRecipient> rawRecipients =
-        body.getNotifierRecipients() != null ? body.getNotifierRecipients() : List.of();
-    boolean present = !server.isEmpty() || !from.isEmpty() || !rawRecipients.isEmpty();
-    if (!present) {
-      return null;
-    }
+    return providerType;
+  }
+
+  private static String trimToEmpty(String value) {
+    return value != null ? value.trim() : "";
+  }
+
+  private static boolean notifierConfigured(
+      String server, String from, List<PipelineNotifierRecipient> recipients) {
+    return !server.isEmpty() || !from.isEmpty() || !recipients.isEmpty();
+  }
+
+  private static void requireValidServerAndFrom(String server, String from) {
     if (server.isEmpty() || server.length() > 255) {
       throw new IllegalArgumentException(
           "Notifier server is required and must be 1-255 characters");
@@ -5578,25 +5613,38 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (from.length() > 255) {
       throw new IllegalArgumentException("Notifier from must be at most 255 characters");
     }
+  }
+
+  private static List<PipelineRecipientIr> validatedRecipients(
+      List<PipelineNotifierRecipient> rawRecipients) {
     List<PipelineRecipientIr> recipients = new ArrayList<>();
     Set<String> recipientNames = new HashSet<>();
     for (PipelineNotifierRecipient raw : rawRecipients) {
-      if (raw == null) {
-        continue;
+      if (raw != null) {
+        recipients.add(toValidatedRecipient(raw, recipientNames));
       }
-      String name = raw.getName() != null ? raw.getName().trim() : "";
-      if (name.isEmpty() || name.length() > 255) {
-        throw new IllegalArgumentException(
-            "Notifier recipient name is required and must be 1-255 characters");
-      }
-      if (!recipientNames.add(name.toLowerCase(Locale.ROOT))) {
-        throw new IllegalArgumentException("Notifier recipient names must be unique");
-      }
-      PipelineRecipientIr ir = new PipelineRecipientIr();
-      ir.setName(name);
-      ir.setSendEnabled(raw.getSendEnabled() == null || raw.getSendEnabled());
-      recipients.add(ir);
     }
+    return recipients;
+  }
+
+  private static PipelineRecipientIr toValidatedRecipient(
+      PipelineNotifierRecipient raw, Set<String> recipientNames) {
+    String name = trimToEmpty(raw.getName());
+    if (name.isEmpty() || name.length() > 255) {
+      throw new IllegalArgumentException(
+          "Notifier recipient name is required and must be 1-255 characters");
+    }
+    if (!recipientNames.add(name.toLowerCase(Locale.ROOT))) {
+      throw new IllegalArgumentException("Notifier recipient names must be unique");
+    }
+    PipelineRecipientIr ir = new PipelineRecipientIr();
+    ir.setName(name);
+    ir.setSendEnabled(raw.getSendEnabled() == null || raw.getSendEnabled());
+    return ir;
+  }
+
+  private static PipelineNotifierIr buildNotifier(
+      int providerType, String server, String from, List<PipelineRecipientIr> recipients) {
     PipelineNotifierIr notifier = new PipelineNotifierIr();
     notifier.setProviderType(providerType);
     notifier.setServer(server);

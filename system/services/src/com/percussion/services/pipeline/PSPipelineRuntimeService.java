@@ -828,14 +828,24 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
     int level = entry.getAccessLevel();
     if (PipelineAclEntryIr.TYPE_USER.equals(type)) {
       collectUserEntry(match, name, level, authenticated, userName);
-    } else if (PipelineAclEntryIr.TYPE_ROLE.equals(type)) {
-      if (containsIgnoreCase(roles, name)) {
-        match.groupRoleLevels.add(level);
-      }
-    } else if (PipelineAclEntryIr.TYPE_GROUP.equals(type)) {
-      if (containsIgnoreCase(groups, name)) {
-        match.groupRoleLevels.add(level);
-      }
+    } else if (authenticated) {
+      // ROLE/GROUP grants require an authenticated identity: roles/groups passed by an
+      // unauthenticated direct in-JVM caller must never satisfy the ACL (#8498).
+      collectGroupRoleEntry(match, type, name, level, roles, groups);
+    }
+  }
+
+  private static void collectGroupRoleEntry(
+      AclMatch match,
+      String type,
+      String name,
+      int level,
+      List<String> roles,
+      List<String> groups) {
+    if (PipelineAclEntryIr.TYPE_ROLE.equals(type) && containsIgnoreCase(roles, name)) {
+      match.groupRoleLevels.add(level);
+    } else if (PipelineAclEntryIr.TYPE_GROUP.equals(type) && containsIgnoreCase(groups, name)) {
+      match.groupRoleLevels.add(level);
     }
   }
 
@@ -938,24 +948,43 @@ public class PSPipelineRuntimeService implements IPSPipelineRuntimeService {
   }
 
   private static List<String> scalarStringList(Object value) {
-    List<String> out = new ArrayList<>();
     if (value instanceof Iterable<?> iterable) {
-      for (Object item : iterable) {
-        if (item != null) {
-          out.add(String.valueOf(item));
-        }
+      return stringItems(iterable);
+    }
+    if (value instanceof String[] array) {
+      return stringArrayItems(array);
+    }
+    if (value instanceof String s && !s.isBlank()) {
+      return commaSeparatedItems(s);
+    }
+    return new ArrayList<>();
+  }
+
+  private static List<String> stringItems(Iterable<?> iterable) {
+    List<String> out = new ArrayList<>();
+    for (Object item : iterable) {
+      if (item != null) {
+        out.add(String.valueOf(item));
       }
-    } else if (value instanceof String[] array) {
-      for (String item : array) {
-        if (item != null) {
-          out.add(item);
-        }
+    }
+    return out;
+  }
+
+  private static List<String> stringArrayItems(String[] array) {
+    List<String> out = new ArrayList<>();
+    for (String item : array) {
+      if (item != null) {
+        out.add(item);
       }
-    } else if (value instanceof String s && !s.isBlank()) {
-      for (String part : s.split(",")) {
-        if (!part.isBlank()) {
-          out.add(part.trim());
-        }
+    }
+    return out;
+  }
+
+  private static List<String> commaSeparatedItems(String value) {
+    List<String> out = new ArrayList<>();
+    for (String part : value.split(",")) {
+      if (!part.isBlank()) {
+        out.add(part.trim());
       }
     }
     return out;

@@ -251,6 +251,10 @@ public class PipelineExecuteRequest {
     if (!(o instanceof PipelineExecuteRequest that)) {
       return false;
     }
+    return sameRequestFields(that) && sameTrustedContext(that);
+  }
+
+  private boolean sameRequestFields(PipelineExecuteRequest that) {
     return Objects.equals(operation, that.operation)
         && Objects.equals(params, that.params)
         && Objects.equals(rows, that.rows)
@@ -258,8 +262,11 @@ public class PipelineExecuteRequest {
         && Objects.equals(requestExtension, that.requestExtension)
         && Objects.equals(accept, that.accept)
         && Objects.equals(page, that.page)
-        && Objects.equals(pageSize, that.pageSize)
-        && Objects.equals(userContext, that.userContext)
+        && Objects.equals(pageSize, that.pageSize);
+  }
+
+  private boolean sameTrustedContext(PipelineExecuteRequest that) {
+    return Objects.equals(userContext, that.userContext)
         && Objects.equals(headers, that.headers)
         && Objects.equals(cookies, that.cookies)
         && Objects.equals(cmsItemStatus, that.cmsItemStatus)
