@@ -105,7 +105,13 @@ test.describe("Developer Object ACL Default/AnyCommunity specials (#2281)", () =
     const aclTable = page.locator('[data-testid="developer-ct-acl-table"]');
     const aclLoading = page.locator('[data-testid="developer-ct-acl-loading"]');
 
-    await expect(aclLoading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    // Best-effort settle wait (#8672): terminal-state expect below still gates.
+    await expect(aclLoading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-object-acl-special-entries] loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
+    });
     await expect(aclTable.or(aclEmpty).or(aclError).first()).toBeVisible({
       timeout: 30_000,
     });

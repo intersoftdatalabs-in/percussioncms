@@ -121,7 +121,13 @@ async function openFirstCatalogDetail(page, ids) {
   // before ObjectAclSection mounts; site detail is list-payload driven (no loading).
   if (ids.detailLoading) {
     const detailLoading = page.locator(`[data-testid="${ids.detailLoading}"]`);
-    await expect(detailLoading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    // Best-effort settle wait (#8672): subsequent terminal-state/error checks still gate.
+    await expect(detailLoading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-object-acl-product-path] detail loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
+    });
   }
   if (ids.detailError) {
     const detailError = page.locator(`[data-testid="${ids.detailError}"]`);
@@ -184,8 +190,20 @@ async function assertLayeredObjectAcl(page, prefix, objectKind) {
     return "no-guid";
   }
 
-  await expect(aclLoading).toBeHidden({ timeout: 30_000 }).catch(() => {});
-  await aclSection.scrollIntoViewIfNeeded().catch(() => {});
+  // Best-effort settle wait (#8672): terminal-state expect below still gates.
+  await expect(aclLoading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+    console.warn(
+      "[developer-object-acl-product-path] acl loading settle wait skipped: " +
+        (err && err.message ? err.message.split("\n")[0] : err),
+    );
+  });
+  // Best-effort scroll (#8672): the terminal-state expect below still gates.
+  await aclSection.scrollIntoViewIfNeeded().catch((err) => {
+    console.warn(
+      "[developer-object-acl-product-path] acl section scroll skipped: " +
+        (err && err.message ? err.message.split("\n")[0] : err),
+    );
+  });
   await expect(
     aclTable.or(aclEmpty).or(aclError).or(aclNoEntries).first(),
   ).toBeVisible({
@@ -456,7 +474,13 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
     const detailLoading = page.locator(
       '[data-testid="developer-tpl-detail-loading"]',
     );
-    await expect(detailLoading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    // Best-effort settle wait (#8672): subsequent terminal-state/error checks still gate.
+    await expect(detailLoading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-object-acl-product-path] detail loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
+    });
     await page.locator('[data-testid="developer-tpl-tab-security"]').click();
 
     await expect(page.locator('[data-testid="perc-developer-shell"]')).toBeVisible();
@@ -724,7 +748,13 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
     await expect(prefsPanel).toBeVisible({ timeout: 20_000 });
 
     const loading = page.locator('[data-testid="developer-prefs-acl-loading"]');
-    await expect(loading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    // Best-effort settle wait (#8672): terminal-state/table expect below still gates.
+    await expect(loading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-object-acl-product-path] loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
+    });
 
     const table = page.locator('[data-testid="developer-prefs-acl-table"]');
     const error = page.locator('[data-testid="developer-prefs-acl-error"]');
@@ -790,7 +820,13 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
 
     const table = page.locator('[data-testid="developer-prefs-acl-table"]');
     const loading = page.locator('[data-testid="developer-prefs-acl-loading"]');
-    await expect(loading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    // Best-effort settle wait (#8672): terminal-state/table expect below still gates.
+    await expect(loading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-object-acl-product-path] loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
+    });
     await expect(table).toBeVisible({ timeout: 20_000 });
 
     const defaultRuntime = page.locator(
@@ -815,7 +851,13 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
     await page.goto(developerSectionUrl("preferences"), {
       waitUntil: "networkidle",
     });
-    await expect(loading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    // Best-effort settle wait (#8672): terminal-state/table expect below still gates.
+    await expect(loading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-object-acl-product-path] loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
+    });
     await expect(table).toBeVisible({ timeout: 20_000 });
 
     const reloaded = page.locator(
