@@ -21,13 +21,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.guidmgr.data.PSGuid;
+import com.percussion.services.workflow.data.PSAgingTransition;
+import com.percussion.services.workflow.data.PSAssignedRole;
+import com.percussion.services.workflow.data.PSAssignmentTypeEnum;
+import com.percussion.services.workflow.data.PSNotification;
+import com.percussion.services.workflow.data.PSNotificationDef;
 import com.percussion.services.workflow.data.PSState;
 import com.percussion.services.workflow.data.PSTransition;
 import com.percussion.services.workflow.data.PSTransitionRole;
+import com.percussion.services.workflow.data.PSWorkflow;
+import com.percussion.services.workflow.data.PSWorkflowRole;
 import com.percussion.workflow.data.PSUiWorkflow;
 import com.percussion.workflow.data.PSUiWorkflowStep;
 import com.percussion.workflow.data.PSUiWorkflowStepRole;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +46,11 @@ import org.junit.jupiter.api.Test;
  * getApprovedState}, {@code updateStep}, and {@code createStepInWorkflow} (#8489). These pin the
  * pre-refactor behavior: Remove folds into Publish only on the Approved projection, notification
  * role names keep encounter order, the Approved edited name remaps to Quick Edit, and only
- * strictly-later sort orders are bumped on step creation.
+ * strictly-later sort orders are bumped on step creation. The {@code createWorkflow}
+ * retargeting helpers extracted in #8630 (content-valid values, Admin/Designer assignee
+ * mapping, workflow-id retargeting of notifications/transition roles/aging transitions/
+ * assigned roles/workflow roles/notification defs, and transition notification ensuring) are
+ * pinned here as well.
  */
 @Tag("UnitTest")
 class PSSteppedWorkflowServiceProjectionTest {
@@ -183,5 +197,159 @@ class PSSteppedWorkflowServiceProjectionTest {
     assertTrue(PSSteppedWorkflowService.isQuickEditPublish(quickEdit, "Publish"));
     assertFalse(PSSteppedWorkflowService.isQuickEditPublish(quickEdit, "Edit"));
     assertFalse(PSSteppedWorkflowService.isQuickEditPublish(review, "Publish"));
+  }
+
+  @Test
+  void newWorkflowContentValidValueOnlyOverridesQuickEditAndArchive() {
+    PSState quickEdit = state("Quick Edit");
+    PSState archive = state("Archive");
+    PSState draft = state("Draft");
+    draft.setContentValidValue("n");
+
+    PSSteppedWorkflowService.applyNewWorkflowContentValidValue(quickEdit);
+    PSSteppedWorkflowService.applyNewWorkflowContentValidValue(archive);
+    PSSteppedWorkflowService.applyNewWorkflowContentValidValue(draft);
+
+    assertEquals("i", quickEdit.getContentValidValue());
+    assertEquals("u", archive.getContentValidValue());
+    assertEquals("n", draft.getContentValidValue());
+  }
+
+  @Test
+  void assignmentTypeIsAssigneeOnlyForAdminOrDesignerRoleIds() {
+    assertEquals(
+        PSAssignmentTypeEnum.ASSIGNEE, PSSteppedWorkflowService.assignmentTypeForRoleId(11, 11, 22));
+    assertEquals(
+        PSAssignmentTypeEnum.ASSIGNEE, PSSteppedWorkflowService.assignmentTypeForRoleId(22, 11, 22));
+    assertEquals(
+        PSAssignmentTypeEnum.READER, PSSteppedWorkflowService.assignmentTypeForRoleId(33, 11, 22));
+    // Faithful to the pre-refactor comparison: a missing Admin role resolves to id 0 upstream,
+    // so a role id of 0 still compares equal to the Admin id.
+    assertEquals(
+        PSAssignmentTypeEnum.ASSIGNEE, PSSteppedWorkflowService.assignmentTypeForRoleId(0, 0, 22));
+    assertEquals(
+        PSAssignmentTypeEnum.READER, PSSteppedWorkflowService.assignmentTypeForRoleId(0, 11, 22));
+  }
+
+  @Test
+  void retargetNotificationsAndTransitionRolesSetNewWorkflowId() {
+    PSTransition transition = transition("Submit", 11L, 22L);
+    PSNotification first = new PSNotification();
+    PSNotification second = new PSNotification();
+    transition.addNotification(first);
+    transition.addNotification(second);
+
+    PSSteppedWorkflowService.retargetNotifications(transition.getNotifications(), 99L);
+    PSSteppedWorkflowService.retargetTransitionRoles(transition, 99L);
+
+    assertEquals(
+        List.of(99L, 99L),
+        transition.getNotifications().stream().map(PSNotification::getWorkflowId).toList());
+    assertEquals(
+        List.of(99L, 99L),
+        transition.getTransitionRoles().stream()
+            .map(PSTransitionRole::getWorkflowId)
+            .toList());
+  }
+
+  @Test
+  void retargetAgingTransitionsSetsWorkflowIdOnTransitionAndItsNotifications() {
+    PSState state = state("Review");
+    PSAgingTransition aging = new PSAgingTransition();
+    PSNotification notification = new PSNotification();
+    aging.addNotification(notification);
+    state.addAgingTransition(aging);
+
+    PSSteppedWorkflowService.retargetAgingTransitions(state, 99L);
+
+    // PSState stores aging transitions as hib copies, so assert through the stored transition.
+    PSAgingTransition stored = state.getAgingTransitions().get(0);
+    assertEquals(99L, stored.getWorkflowId());
+    assertEquals(1, stored.getNotifications().size());
+    assertEquals(99L, stored.getNotifications().get(0).getWorkflowId());
+  }
+
+  @Test
+  void retargetAssignedRolesSetsWorkflowIdAndAdminDesignerAssigneeMapping() {
+    PSState state = state("Review");
+    PSAssignedRole admin = assignedRole(11L);
+    PSAssignedRole designer = assignedRole(22L);
+    PSAssignedRole author = assignedRole(33L);
+    state.addAssignedRole(admin);
+    state.addAssignedRole(designer);
+    state.addAssignedRole(author);
+
+    PSSteppedWorkflowService.retargetAssignedRoles(state, 99L, 11, 22);
+
+    assertEquals(
+        List.of(99L, 99L, 99L),
+        state.getAssignedRoles().stream().map(PSAssignedRole::getWorkflowId).toList());
+    assertEquals(
+        List.of(
+            PSAssignmentTypeEnum.ASSIGNEE,
+            PSAssignmentTypeEnum.ASSIGNEE,
+            PSAssignmentTypeEnum.READER),
+        state.getAssignedRoles().stream().map(PSAssignedRole::getAssignmentType).toList());
+  }
+
+  private static PSAssignedRole assignedRole(long roleId) {
+    PSAssignedRole assignedRole = new PSAssignedRole();
+    assignedRole.setGUID(new PSGuid(PSTypeEnum.WORKFLOW_ROLE, roleId));
+    return assignedRole;
+  }
+
+  @Test
+  void retargetWorkflowRolesAndNotificationDefsSetNewWorkflowId() {
+    PSWorkflow workflow = new PSWorkflow();
+    PSWorkflowRole role = new PSWorkflowRole();
+    role.setGUID(new PSGuid(PSTypeEnum.WORKFLOW_ROLE, 11L));
+    workflow.addRole(role);
+    PSNotificationDef def = new PSNotificationDef();
+    def.setGUID(new PSGuid(PSTypeEnum.WORKFLOW, 77L));
+    workflow.addNotificationDef(def);
+
+    PSSteppedWorkflowService.retargetWorkflowRoles(workflow, 99L);
+    PSSteppedWorkflowService.retargetNotificationDefs(workflow, 99L);
+
+    assertEquals(99L, role.getWorkflowId());
+    assertEquals(99L, def.getWorkflowId());
+  }
+
+  @Test
+  void ensureNotificationPresentCreatesNotificationWhenTransitionHasNone() {
+    PSTransition transition = new PSTransition();
+    PSNotification created = new PSNotification();
+    created.setNotificationId(777L);
+    AtomicBoolean supplierCalled = new AtomicBoolean(false);
+
+    PSSteppedWorkflowService.ensureNotificationPresent(
+        transition,
+        () -> {
+          supplierCalled.set(true);
+          return created;
+        });
+
+    assertTrue(supplierCalled.get());
+    assertEquals(List.of(created), transition.getNotifications());
+    assertEquals(777L, transition.getNotifications().get(0).getNotificationId());
+  }
+
+  @Test
+  void ensureNotificationPresentKeepsExistingNotificationWithoutInvokingSupplier() {
+    PSTransition transition = new PSTransition();
+    PSNotification existing = new PSNotification();
+    existing.setNotificationId(9L);
+    transition.addNotification(existing);
+    AtomicBoolean supplierCalled = new AtomicBoolean(false);
+
+    PSSteppedWorkflowService.ensureNotificationPresent(
+        transition,
+        () -> {
+          supplierCalled.set(true);
+          return new PSNotification();
+        });
+
+    assertFalse(supplierCalled.get());
+    assertEquals(List.of(existing), transition.getNotifications());
   }
 }
