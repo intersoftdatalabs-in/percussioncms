@@ -11402,4 +11402,421 @@ class PipelinesAdaptorTest {
           "view exposes no primary key or unique index: " + view.uniqueKeys());
     }
   }
+
+  @Test
+  void requireValidSqlJoinType_characterizesSynonymAliasesAndRejections() {
+    assertEquals(BackendJoinIr.TYPE_INNER, PipelinesAdaptor.requireValidSqlJoinType(null, 0));
+    assertEquals(BackendJoinIr.TYPE_INNER, PipelinesAdaptor.requireValidSqlJoinType("  ", 0));
+    for (String token : List.of("INNER", "inner", "InnerJoin", "INNER JOIN", "inner_join")) {
+      assertEquals(
+          BackendJoinIr.TYPE_INNER, PipelinesAdaptor.requireValidSqlJoinType(token, 0), token);
+    }
+    for (String token : List.of("LEFT", "leftouter", "LEFT OUTER", "LEFT_OUTER_JOIN")) {
+      assertEquals(
+          BackendJoinIr.TYPE_LEFT, PipelinesAdaptor.requireValidSqlJoinType(token, 0), token);
+    }
+    for (String token : List.of("RIGHT", "RIGHTOUTER", "RIGHT OUTER", "right_outer_join")) {
+      assertEquals(
+          BackendJoinIr.TYPE_RIGHT, PipelinesAdaptor.requireValidSqlJoinType(token, 0), token);
+    }
+    for (String token : List.of("FULL", "FULLOUTER", "FULL OUTER", "full_outer_join")) {
+      assertEquals(
+          BackendJoinIr.TYPE_FULL, PipelinesAdaptor.requireValidSqlJoinType(token, 0), token);
+    }
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> PipelinesAdaptor.requireValidSqlJoinType("CROSS", 2));
+    assertEquals(400, ex.getResponse().getStatus());
+    assertEquals("SQL backend join 3 has an unsupported join type", ex.getMessage());
+  }
+
+  @Test
+  void fromMapperStageIr_elidesBlankOptionalsAndSkipsNullRows() {
+    PipelineMapper empty = PipelinesAdaptor.fromMapperStageIr(null);
+    assertEquals(Boolean.FALSE, empty.getAllowEmptyDocReturn());
+    assertTrue(empty.getMappings().isEmpty());
+
+    MappingEntryIr elidedIr = new MappingEntryIr();
+    elidedIr.setDocumentField("sku");
+    elidedIr.setBackend("sku");
+    elidedIr.setBackendKind("COLUMN");
+    elidedIr.setCondition("   ");
+    MappingEntryIr fullIr = new MappingEntryIr();
+    fullIr.setDocumentField("price");
+    fullIr.setBackend("PAYLOAD.price");
+    fullIr.setBackendKind("EXTENSION");
+    fullIr.setCondition("qty > 0");
+    fullIr.setTransform("prefix");
+    fullIr.setTransformArgs(List.of("PRE-"));
+    MapperStageIr stage = new MapperStageIr();
+    stage.setAllowEmptyDocReturn(true);
+    List<MappingEntryIr> mappings = new ArrayList<>();
+    mappings.add(null);
+    mappings.add(elidedIr);
+    mappings.add(fullIr);
+    stage.setMappings(mappings);
+
+    PipelineMapper out = PipelinesAdaptor.fromMapperStageIr(stage);
+    assertEquals(Boolean.TRUE, out.getAllowEmptyDocReturn());
+    assertEquals(2, out.getMappings().size());
+    PipelineMapperEntry elided = out.getMappings().get(0);
+    assertEquals("sku", elided.getDocumentField());
+    assertNull(elided.getCondition());
+    assertNull(elided.getTransform());
+    assertTrue(elided.getTransformArgs().isEmpty());
+    PipelineMapperEntry copied = out.getMappings().get(1);
+    assertEquals("qty > 0", copied.getCondition());
+    assertEquals("prefix", copied.getTransform());
+    assertEquals(List.of("PRE-"), copied.getTransformArgs());
+  }
+
+  @Test
+  void populateTrustedContext_resolvesCmsItemStatusFromServletAndBodyContentId()
+      throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    PipelinesAdaptor adaptor =
+        metadataUpdateAdaptor(sum, mock(PipelinesAdaptor.ApplicationPersistOps.class));
+    PSRequest psReq = mock(PSRequest.class);
+    when(psReq.getParameter("sys_contentid")).thenReturn("42");
+    when(psReq.getContentItemStatus("42")).thenReturn(statusDocument(42, 1));
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      security.when(PSSecurityFilter::getCurrentRequest).thenReturn(psReq);
+      PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+      adaptor.populateTrustedContext(req);
+      assertEquals("1", req.getCmsItemStatus().get("CONTENTSTATUS.STATEID"));
+      assertEquals("42", req.getCmsItemStatus().get("CONTENTSTATUS.CONTENTID"));
+
+      // Servlet param absent: the body params fallback resolves the sys_contentid.
+      when(psReq.getParameter("sys_contentid")).thenReturn(null);
+      when(psReq.getContentItemStatus("77")).thenReturn(statusDocument(77, 2));
+      PipelineExecuteRequest bodyReq = PipelineExecuteRequest.empty();
+      bodyReq.setParams(Map.of("contentid", 77));
+      adaptor.populateTrustedContext(bodyReq);
+      assertEquals("2", bodyReq.getCmsItemStatus().get("CONTENTSTATUS.STATEID"));
+      assertEquals("77", bodyReq.getCmsItemStatus().get("CONTENTSTATUS.CONTENTID"));
+    }
+  }
+
+  private static org.w3c.dom.Document statusDocument(int contentId, int stateId)
+      throws Exception {
+    String xml =
+        "<sys_ContentItemStatus><CONTENTSTATUS CONTENTID=\""
+            + contentId
+            + "\" STATEID=\""
+            + stateId
+            + "\"/></sys_ContentItemStatus>";
+    return javax.xml.parsers.DocumentBuilderFactory.newInstance()
+        .newDocumentBuilder()
+        .parse(new java.io.ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  @Test
+  void deleteDatasourceBackend_keepsPresentWhenTablesRemainAndPreservesSqlMarker()
+      throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName("items");
+    res.setKind(PipelineResourceIr.KIND_QUERY);
+    PipelineStagesIr stages = new PipelineStagesIr();
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    tank.setAdapterType(BackendTankStageIr.ADAPTER_SQL);
+    tank.setDatasourceId("cms");
+    BackendTableRefIr table = new BackendTableRefIr();
+    table.setTable("T1");
+    table.setAlias("A");
+    tank.setTables(new ArrayList<>(List.of(table)));
+    stages.setBackendTank(tank);
+    res.setStages(stages);
+    doc.getResources().add(res);
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        datasourceAdaptor(
+            new PSApplicationSummary[] {sum},
+            ir,
+            (name, tok) -> mock(PSApplication.class),
+            () -> true,
+            catalogOf("cms", "cms"),
+            name -> null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineDatasourceBackend removed =
+          adaptor.deleteDatasourceBackend(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items");
+      assertEquals("cms", removed.getDatasourceId());
+      assertNull(tank.getDatasourceId());
+      assertEquals(BackendTankStageIr.ADAPTER_SQL, tank.getAdapterType());
+      assertTrue(tank.isPresent());
+      assertEquals(1, tank.getTables().size());
+      verify(ir).save(doc);
+    }
+  }
+
+  private static PipelinesAdaptor metadataUpdateAdaptor(
+      PSApplicationSummary sum, PipelinesAdaptor.ApplicationPersistOps persistOps) {
+    return new PipelinesAdaptor(
+        tok -> new PSApplicationSummary[] {sum},
+        () -> mock(IPSPipelineRuntimeService.class),
+        () -> mock(IPSPipelineIrService.class),
+        (name, tok) -> mock(PSApplication.class),
+        () -> true,
+        noopLifecycle(),
+        (name, tok) -> detailNamed(name, false),
+        null,
+        persistOps);
+  }
+
+  private static void assertMetadataUpdateFailure(
+      PSApplicationSummary sum, Exception thrown, int expectedStatus) throws Exception {
+    PipelinesAdaptor.ApplicationPersistOps ops =
+        mock(PipelinesAdaptor.ApplicationPersistOps.class);
+    org.mockito.Mockito.doThrow(thrown)
+        .when(ops)
+        .saveApplicationMetadata(anyString(), any(), any(), any());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  metadataUpdateAdaptor(sum, ops)
+                      .updateApplicationMetadata(
+                          URI.create("http://localhost/"),
+                          "sys_cmpDocuments",
+                          new PipelineApplicationUpdateRequest()));
+      assertEquals(expectedStatus, ex.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void updateApplicationMetadata_characterizesFailureMapping() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+
+    PipelinesAdaptor.ApplicationPersistOps missingOps =
+        mock(PipelinesAdaptor.ApplicationPersistOps.class);
+    org.mockito.Mockito.doThrow(new com.percussion.error.PSNotFoundException("gone"))
+        .when(missingOps)
+        .saveApplicationMetadata(anyString(), any(), any(), any());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      assertNull(
+          metadataUpdateAdaptor(sum, missingOps)
+              .updateApplicationMetadata(
+                  URI.create("http://localhost/"),
+                  "sys_cmpDocuments",
+                  new PipelineApplicationUpdateRequest()));
+    }
+
+    assertMetadataUpdateFailure(
+        sum, new com.percussion.error.PSNonUniqueException(1, "dup"), 409);
+    assertMetadataUpdateFailure(
+        sum, new com.percussion.design.objectstore.PSLockedException(1, "sys_cmpDocuments"), 409);
+    assertMetadataUpdateFailure(
+        sum, new com.percussion.error.PSNotLockedException(1, "sys_cmpDocuments"), 409);
+    assertMetadataUpdateFailure(
+        sum, new com.percussion.design.objectstore.PSSystemValidationException(1, "bad"), 400);
+    assertMetadataUpdateFailure(
+        sum,
+        new com.percussion.security.PSAuthorizationException("update", "sys_cmpDocuments", "s"),
+        403);
+    assertMetadataUpdateFailure(
+        sum,
+        new Exception("wrapped", new com.percussion.error.PSNonUniqueException(1, "dup")),
+        409);
+    assertMetadataUpdateFailure(sum, new WebApplicationException("teapot", 418), 418);
+
+    PipelinesAdaptor.ApplicationPersistOps runtimeOps =
+        mock(PipelinesAdaptor.ApplicationPersistOps.class);
+    org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+        .when(runtimeOps)
+        .saveApplicationMetadata(anyString(), any(), any(), any());
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      IllegalStateException ex =
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  metadataUpdateAdaptor(sum, runtimeOps)
+                      .updateApplicationMetadata(
+                          URI.create("http://localhost/"),
+                          "sys_cmpDocuments",
+                          new PipelineApplicationUpdateRequest()));
+      assertEquals("boom", ex.getMessage());
+    }
+  }
+
+  private static PipelinesAdaptor.ApplicationPersistOps failingSaveOps(
+      List<String> apps, Exception saveFailure) {
+    PSApplication holder = mock(PSApplication.class);
+    when(holder.getName()).thenReturn("native_app");
+    return new PipelinesAdaptor.ApplicationPersistOps() {
+      @Override
+      public PSApplication createEmptyApplication() {
+        return holder;
+      }
+
+      @Override
+      public void saveNewApplication(PSApplication app, PSSecurityToken token) throws Exception {
+        apps.add("native_app");
+        throw saveFailure;
+      }
+
+      @Override
+      public void deleteApplication(String name, PSSecurityToken token) {
+        apps.removeIf(a -> a.equalsIgnoreCase(name));
+      }
+    };
+  }
+
+  private static PipelinesAdaptor importNativeIrAdaptorWithOps(
+      IPSPipelineIrService ir, List<String> apps, PipelinesAdaptor.ApplicationPersistOps ops) {
+    return new PipelinesAdaptor(
+        tok ->
+            apps.stream()
+                .map(
+                    appName ->
+                        summary(
+                            7 + apps.indexOf(appName), appName, "desc", true, "r", false, false))
+                .toArray(PSApplicationSummary[]::new),
+        () -> mock(IPSPipelineRuntimeService.class),
+        () -> ir,
+        (name, tok) -> null,
+        () -> true,
+        noopLifecycle(),
+        (name, tok) -> detailNamed(name, false),
+        null,
+        ops);
+  }
+
+  @Test
+  void importNativeIr_characterizesFailureMapping() throws Exception {
+    IPSPipelineIrService existingIr = mock(IPSPipelineIrService.class);
+    when(existingIr.fromJson(anyString())).thenAnswer(inv -> nativeIrImportDoc("native_app"));
+    when(existingIr.exists("native_app")).thenReturn(true);
+    PipelinesAdaptor.ApplicationPersistOps unusedOps =
+        mock(PipelinesAdaptor.ApplicationPersistOps.class);
+    PipelinesAdaptor existingAdaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[0],
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> existingIr,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, false),
+            null,
+            unusedOps);
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException dup =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  existingAdaptor.importNativeIr(
+                      URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}"));
+      assertEquals(409, dup.getResponse().getStatus());
+      assertEquals("Application already exists: native_app", dup.getMessage());
+      verify(unusedOps, never()).createEmptyApplication();
+    }
+
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.fromJson(anyString())).thenAnswer(inv -> nativeIrImportDoc("native_app"));
+
+    // Validation failure → 400 and the partial shell is rolled back.
+    List<String> validationApps = new ArrayList<>(List.of("existing_app"));
+    PipelinesAdaptor validationAdaptor =
+        importNativeIrAdaptorWithOps(
+            ir,
+            validationApps,
+            failingSaveOps(
+                validationApps,
+                new com.percussion.design.objectstore.PSSystemValidationException(1, "bad")));
+    // Duplicate → 409 and no rollback of the competing row.
+    List<String> duplicateApps = new ArrayList<>(List.of("existing_app"));
+    PipelinesAdaptor duplicateAdaptor =
+        importNativeIrAdaptorWithOps(
+            ir,
+            duplicateApps,
+            failingSaveOps(duplicateApps, new com.percussion.error.PSNonUniqueException(1, "dup")));
+    // Authorization → 403 and no rollback.
+    List<String> authApps = new ArrayList<>(List.of("existing_app"));
+    PipelinesAdaptor authAdaptor =
+        importNativeIrAdaptorWithOps(
+            ir,
+            authApps,
+            failingSaveOps(
+                authApps,
+                new com.percussion.security.PSAuthorizationException(
+                    "import", "native_app", "s")));
+    // Wrapped PSNonUnique (checked cause) → 409 before rollback (winner preserved).
+    List<String> wrappedApps = new ArrayList<>(List.of("existing_app"));
+    PipelinesAdaptor wrappedAdaptor =
+        importNativeIrAdaptorWithOps(
+            ir,
+            wrappedApps,
+            failingSaveOps(
+                wrappedApps,
+                new Exception("wrapped", new com.percussion.error.PSNonUniqueException(1, "dup"))));
+    // Late runtime failure → rollback and rethrow mapped failure.
+    List<String> runtimeApps = new ArrayList<>(List.of("existing_app"));
+    PipelinesAdaptor runtimeAdaptor =
+        importNativeIrAdaptorWithOps(
+            ir,
+            runtimeApps,
+            failingSaveOps(runtimeApps, new IllegalStateException("boom")));
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      WebApplicationException validationEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  validationAdaptor.importNativeIr(
+                      URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}"));
+      assertEquals(400, validationEx.getResponse().getStatus());
+      assertFalse(validationApps.contains("native_app"));
+
+      WebApplicationException duplicateEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  duplicateAdaptor.importNativeIr(
+                      URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}"));
+      assertEquals(409, duplicateEx.getResponse().getStatus());
+      assertTrue(duplicateApps.contains("native_app"));
+
+      WebApplicationException authEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  authAdaptor.importNativeIr(
+                      URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}"));
+      assertEquals(403, authEx.getResponse().getStatus());
+      assertTrue(authApps.contains("native_app"));
+
+      WebApplicationException wrappedEx =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  wrappedAdaptor.importNativeIr(
+                      URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}"));
+      assertEquals(409, wrappedEx.getResponse().getStatus());
+      assertTrue(wrappedApps.contains("native_app"));
+
+      IllegalStateException runtimeEx =
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  runtimeAdaptor.importNativeIr(
+                      URI.create("http://localhost/"), "{\"irVersion\":\"1.0\"}"));
+      assertEquals("boom", runtimeEx.getMessage());
+      assertFalse(runtimeApps.contains("native_app"));
+    }
+  }
 }
