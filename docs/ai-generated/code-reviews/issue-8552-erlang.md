@@ -1,48 +1,28 @@
 ## Summary
 
-Machine analysis found **11** finding(s) (6 suppressed), **2** blocking bug(s). LLM skipped (machine_only_mode)
+Machine analysis found **8** finding(s) (6 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
 
 ## Scope
 
 - Base: origin/main
 - Head: HEAD
-- Files: 32 analyzed
-- In-diff: 3 finding(s); preexisting: 8
+- Files: 33 analyzed
+- In-diff: 0 finding(s); preexisting: 8
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
 ## Recommendation
 
-request-changes
+approve
 
 ## Gate
 
-- Blocking bugs: 2
+- Blocking bugs: 0
 - May commit/push: yes
 
 ## Issues
 
 ### Issue 1 -- Severity: bug
-
-- File: system/src/test/java/com/percussion/services/pipeline/PSPipelineJsonSchemaBootstrapTest.java:47 (in-diff)
-- Rule: `paths.hardcoded_sep`
-- Tool: `paths.hardcoded_sep`
-- Pattern-id: paths.hardcoded-sep
-- Description: Possible non-portable path construction (line 47)
-- Suggestion: Use Path/PathBuf, path.join, File.separator, or pathSeparator — not literal / or \ joins.
-- Status: open
-
-### Issue 2 -- Severity: bug
-
-- File: system/src/test/java/com/percussion/services/pipeline/PSPipelineJsonSchemaBootstrapTest.java:108 (in-diff)
-- Rule: `paths.hardcoded_sep`
-- Tool: `paths.hardcoded_sep`
-- Pattern-id: paths.hardcoded-sep
-- Description: Possible non-portable path construction (line 108)
-- Suggestion: Use Path/PathBuf, path.join, File.separator, or pathSeparator — not literal / or \ joins.
-- Status: open
-
-### Issue 3 -- Severity: bug
 
 - File: system/services/src/com/percussion/services/pipeline/hooks/PSPipelineHookCondition.java:206 (preexisting)
 - Rule: `complexity.cognitive`
@@ -51,21 +31,12 @@ request-changes
 - Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
 - Status: open
 
-### Issue 4 -- Severity: suggestion
+### Issue 2 -- Severity: suggestion
 
 - File: WebUI/src/main/ts/developer/pipelineHooks.ts:199 (preexisting)
 - Rule: `complexity.cognitive`
 - Tool: `arborist-metrics`
 - Description: Function `hookParamError` cognitive=20 (max 15), cyclomatic=17 (max 15)
-- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
-- Status: open
-
-### Issue 5 -- Severity: suggestion
-
-- File: system/services/src/com/percussion/services/pipeline/PSPipelineJsonSchemaBootstrap.java:99 (in-diff)
-- Rule: `complexity.cognitive`
-- Tool: `arborist-metrics`
-- Description: Function `inferSchema` cognitive=17 (max 15), cyclomatic=16 (max 15)
 - Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
 - Status: open
 
@@ -84,3 +55,16 @@ request-changes
 - `paths.hardcoded_sep` on `system/services/src/com/percussion/services/pipeline/sql/PSPipelineSqlPlanner.java:3099` -- *Justification*: : adjudicated FP (issue #7521, cf. #6759/#6730) — (via in_source_mkd)
 
 </details>
+
+### LLM review (agy / gemini-helium-low)
+
+no actionable regressions
+
+Reviewed the diff (`git diff origin/main...HEAD`, commit `9961188a5f`) across backend, REST, WebUI, tests, i18n, and product docs:
+
+- **Backend & SQL planner**: [PSPipelineIrJsonCodec.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/system/services/src/com/percussion/services/pipeline/PSPipelineIrJsonCodec.java), [PSPipelineJsonSchemaBootstrap.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/system/services/src/com/percussion/services/pipeline/PSPipelineJsonSchemaBootstrap.java), and [PSPipelineSqlPlanner.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/system/services/src/com/percussion/services/pipeline/sql/PSPipelineSqlPlanner.java) fail closed on invalid/null inputs, enforce schema size/depth limits, and preserve transform validation even when a write-direction column is suppressed or null.
+- **Hooks**: [PSPipelineHookCondition.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/system/services/src/com/percussion/services/pipeline/hooks/PSPipelineHookCondition.java), [PSPipelineHookParameterResolver.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/system/services/src/com/percussion/services/pipeline/hooks/PSPipelineHookParameterResolver.java), and [PSPipelineHooksValidator.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/system/services/src/com/percussion/services/pipeline/hooks/PSPipelineHooksValidator.java) consistently support `USER_CONTEXT`, `HEADER`, `COOKIE`, `CMS_ITEM_STATUS`, and `DATE` valueType.
+- **REST & Adaptor**: [PipelinesResource.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/rest/src/main/java/com/percussion/rest/pipelines/PipelinesResource.java), [PipelinesAdaptor.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java), and [PipelineResourceRequest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/rest/src/main/java/com/percussion/rest/pipelines/PipelineResourceRequest.java) wire resource copy and JSON Schema / sample JSON bootstrap cleanly with proper 400/404/409 handling.
+- **WebUI & Companions**: [pipelinesApi.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/WebUI/src/main/ts/api/developer/pipelinesApi.ts), [types.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/WebUI/src/main/ts/api/developer/types.ts), and [pipelineHooks.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b-2310/WebUI/src/main/ts/developer/pipelineHooks.ts) match the backend contract; unit, Playwright, i18n, and `product-docs/` companions are all present.
+
+No `[BLOCK]` or `[NON-BLOCKING]` findings in the inspected diff.
