@@ -196,24 +196,78 @@ public class ActionMenuResource {
   }
 
   /**
-   * Accepts an object with an array of content ids and assignment types and returns the allowed
-   * menus. Not implemented. Collection {@code POST /actions} is create; this finder stays under
-   * {@code /find/transitions}.
+   * Accepts content ids (and legacy assignment type ids) and returns the workflow transition
+   * menus the current user may take on those items. Collection {@code POST /actions} is Admin
+   * create; this finder stays under {@code /find/transitions}.
    *
-   * @param request the request payload
-   * @return an empty list (not implemented)
+   * @param request the request payload; {@code contentIds} is required and each id must be
+   *     {@code > 0}
+   * @return allowed transition items (synthesized {@code MENUITEM}s, one per trigger allowed
+   *     for every requested item)
    */
   @POST
   @Path("/find/transitions")
   @Consumes(MediaType.APPLICATION_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   @Operation(
+      summary = "Find allowed workflow transition menus",
       description =
-          "Accepts an object with an array of contentid's and assignment types and returns the"
-              + " allowed menus. Not implemented; returns an empty list.")
+          "Accepts an object with an array of content ids and optional legacy assignment type"
+              + " ids and returns one ActionMenu MENUITEM per workflow transition the current"
+              + " user may take on every requested item (server-computed from the authenticated"
+              + " user/roles; client assignmentTypeIds are validated but never trusted to widen"
+              + " the result). Synthesized items are not persisted catalog menus (id -1, no"
+              + " GUID). Missing/empty/non-positive contentIds or out-of-range assignmentTypeIds"
+              + " are 400. No session/user is 403. Unknown content id is 404.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array = @ArraySchema(schema = @Schema(implementation = ActionMenu.class)))),
+        @ApiResponse(responseCode = "400", description = "Invalid input"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Request has no session/user"),
+        @ApiResponse(responseCode = "404", description = "Content item not found"),
+        @ApiResponse(responseCode = "500", description = "Error searching for transitions")
+      })
   public ActionMenuList getAllowedTransitions(AllowedWorkflowTransitionsRequest request) {
-    // Not implemented yet (UI-03 later). POST /actions is Admin create.
-    return new ActionMenuList();
+    // Wiring must fail loudly (500), matching the other finders on this resource.
+    IActionMenuAdaptor menuAdaptor = requireAdaptor();
+    if (request == null || request.getContentIds() == null || request.getContentIds().length == 0) {
+      throw new WebApplicationException("contentIds is required", 400);
+    }
+    var contentIds =
+        Arrays.stream(request.getContentIds()).boxed().toArray(Integer[]::new);
+    for (Integer contentId : contentIds) {
+      if (contentId == null || contentId <= 0) {
+        throw new WebApplicationException("contentIds must be positive", 400);
+      }
+    }
+    Integer[] assignmentTypeIds = null;
+    if (request.getAssignmentTypeIds() != null) {
+      assignmentTypeIds =
+          Arrays.stream(request.getAssignmentTypeIds()).boxed().toArray(Integer[]::new);
+      for (Integer assignmentTypeId : assignmentTypeIds) {
+        if (assignmentTypeId == null || assignmentTypeId < 0 || assignmentTypeId > 4) {
+          throw new WebApplicationException(
+              "assignmentTypeIds must be assignment type ids (0-4)", 400);
+        }
+      }
+    }
+    try {
+      List<ActionMenu> menus = menuAdaptor.findAllowedTransitions(contentIds, assignmentTypeIds);
+      return new ActionMenuList(menus != null ? menus : Collections.emptyList());
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      log.error("Error finding allowed workflow transitions: {}", e.getMessage(), e);
+      throw new WebApplicationException(e, 500);
+    }
   }
 
   @POST

@@ -2280,6 +2280,7 @@ children in order (or the previous children when the write was rejected).
 | `PUT` | `/services/actions/{idOrName}` | **Admin.** Update label, description, menuType, url, handler, parameters, command/usage properties, visibilityContexts, and uiContexts (not children) |
 | `PUT` | `/services/actions/{idOrName}/children` | **Admin.** Replace ordered child associations on a user cascading MENU |
 | `DELETE` | `/services/actions/{idOrName}` | **Admin.** Delete a user action menu (`deleteActions`, `ignoreDependencies=false`) |
+| `POST` | `/services/actions/find/transitions` | Allowed workflow transitions for the current user on the given content items (synthesized `MENUITEM`s, not catalog menus) |
 
 JSON may wrap a single item as `ActionMenu`. **Create** `POST /services/actions`
 sends that envelope (or a flat object with `name`). The collection POST is bound
@@ -2288,6 +2289,20 @@ as `ActionMenu` (not JAXB `allowedWorkflowTransitionsRequest`). Do not post
 `POST /services/actions/find/transitions`. Integrators should unwrap the
 `ActionMenu` envelope and read `guid.stringValue` (never assume the GUID is
 missing when `id` is present). See [Object ACL & default template](id:admin-object-acl).
+
+**Allowed transitions** (`POST /services/actions/find/transitions`, body
+`{"allowedWorkflowTransitionsRequest":{"contentIds":[…],"assignmentTypeIds":[…]}}` or the
+flat object) returns one synthesized `ActionMenu` `MENUITEM` per workflow transition the
+current user may take on **every** requested item: `name` is the transition trigger,
+`label` its display label, `handler` is `CLIENT`, and `sortRank` follows the workflow
+service order for the first item. These are **not** persisted catalog menus — `id` is `-1`
+and there is no GUID — so do not use them as catalog keys for GET/PUT/DELETE. Server-side
+authorization is authoritative (computed from the authenticated user/roles via the
+workflow service); `assignmentTypeIds` is a legacy compatibility field that is validated
+(`0`–`4`) but never trusted to widen the result. `contentIds` is required and each id must
+be positive (**400** otherwise, including a missing/empty body); no session/user is
+**403**; an unknown content id is **404** (generic body, id not echoed); when the user may
+take no transition the result is an empty list (**200**).
 
 ## Views (design catalog)
 

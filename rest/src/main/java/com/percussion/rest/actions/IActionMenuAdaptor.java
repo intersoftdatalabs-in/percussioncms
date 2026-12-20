@@ -28,7 +28,23 @@ public interface IActionMenuAdaptor {
       String name, String label, Boolean item, Boolean dynamic, Boolean cascading)
       throws PSErrorResultsException;
 
-  /** Finds allowed transitions for the given content and assignment type IDs. */
+  /**
+   * Finds the workflow transitions the current user may take on the given content items.
+   *
+   * <p>Returns one synthesized {@link ActionMenu} {@code MENUITEM} per allowed transition
+   * (trigger) that is allowed for <em>every</em> requested item, in the order the workflow
+   * service reports them for the first item. Synthesized items are not persisted catalog
+   * menus ({@code id} {@code -1}, no GUID).
+   *
+   * <p>{@code assignmentTypeIds} is a legacy compatibility input: it is validated but never
+   * trusted to widen the result — allowed transitions are computed server-side from the
+   * authenticated user and roles. {@code null}/empty content ids and non-positive ids are
+   * rejected with {@link IllegalArgumentException}.
+   *
+   * @param contentIds content item ids to evaluate; required, each {@code > 0}
+   * @param assignmentTypeIds optional legacy assignment type ids, each {@code 0}–{@code 4}
+   * @return allowed transition items, never {@code null}
+   */
   List<ActionMenu> findAllowedTransitions(Integer[] contentIds, Integer[] assignmentTypeIds);
 
   /** Finds allowed content types for the given content IDs. */

@@ -113,6 +113,12 @@ public class ActionMenuResourceTest {
     IllegalStateException templatesEx =
         assertThrows(IllegalStateException.class, () -> bare.getAllowedTemplateMenus(551, false));
     assertTrue(templatesEx.getMessage().contains("not configured"));
+
+    IllegalStateException transitionsEx =
+        assertThrows(
+            IllegalStateException.class,
+            () -> bare.getAllowedTransitions(new AllowedWorkflowTransitionsRequest()));
+    assertTrue(transitionsEx.getMessage().contains("not configured"));
   }
 
   @Test
@@ -600,10 +606,142 @@ public class ActionMenuResourceTest {
     assertEquals(400, mapped.getResponse().getStatus());
   }
 
+  private static ActionMenu transitionMenu(String trigger) {
+    ActionMenu menu = new ActionMenu();
+    menu.setId(-1);
+    menu.setName(trigger);
+    menu.setLabel(trigger);
+    menu.setMenuType("MENUITEM");
+    menu.setHandler("CLIENT");
+    return menu;
+  }
+
   @Test
-  public void getAllowedTransitionsStaysEmpty() {
-    ActionMenuList out = resource.getAllowedTransitions(new AllowedWorkflowTransitionsRequest());
+  public void getAllowedTransitionsDelegatesWithIds() {
+    when(adaptor.findAllowedTransitions(any(), any()))
+        .thenReturn(List.of(transitionMenu("Approve"), transitionMenu("Reject")));
+
+    AllowedWorkflowTransitionsRequest request = new AllowedWorkflowTransitionsRequest();
+    request.setContentIds(new int[] {101, 102});
+    request.setAssignmentTypeIds(new int[] {3});
+    ActionMenuList out = resource.getAllowedTransitions(request);
+
+    assertEquals(2, out.size());
+    assertEquals("Approve", out.get(0).getName());
+    assertEquals("Reject", out.get(1).getName());
+    ArgumentCaptor<Integer[]> contentIdsCaptor = ArgumentCaptor.forClass(Integer[].class);
+    ArgumentCaptor<Integer[]> assignmentTypeIdsCaptor = ArgumentCaptor.forClass(Integer[].class);
+    verify(adaptor).findAllowedTransitions(contentIdsCaptor.capture(), assignmentTypeIdsCaptor.capture());
+    assertArrayEquals(new Integer[] {101, 102}, contentIdsCaptor.getValue());
+    assertArrayEquals(new Integer[] {3}, assignmentTypeIdsCaptor.getValue());
+  }
+
+  @Test
+  public void getAllowedTransitionsNullAdaptorResultIsEmpty() {
+    when(adaptor.findAllowedTransitions(any(), any())).thenReturn(null);
+
+    AllowedWorkflowTransitionsRequest request = new AllowedWorkflowTransitionsRequest();
+    request.setContentIds(new int[] {101});
+    ActionMenuList out = resource.getAllowedTransitions(request);
+
     assertTrue(out.isEmpty());
+  }
+
+  @Test
+  public void getAllowedTransitionsNullRequestIs400() {
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getAllowedTransitions(null));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).findAllowedTransitions(any(), any());
+  }
+
+  @Test
+  public void getAllowedTransitionsMissingContentIdsIs400() {
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.getAllowedTransitions(new AllowedWorkflowTransitionsRequest()))
+            .getResponse()
+            .getStatus());
+
+    AllowedWorkflowTransitionsRequest empty = new AllowedWorkflowTransitionsRequest();
+    empty.setContentIds(new int[0]);
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.getAllowedTransitions(empty))
+            .getResponse()
+            .getStatus());
+    verify(adaptor, never()).findAllowedTransitions(any(), any());
+  }
+
+  @Test
+  public void getAllowedTransitionsNonPositiveContentIdIs400() {
+    AllowedWorkflowTransitionsRequest request = new AllowedWorkflowTransitionsRequest();
+    request.setContentIds(new int[] {101, 0});
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getAllowedTransitions(request));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).findAllowedTransitions(any(), any());
+  }
+
+  @Test
+  public void getAllowedTransitionsInvalidAssignmentTypeIs400() {
+    AllowedWorkflowTransitionsRequest request = new AllowedWorkflowTransitionsRequest();
+    request.setContentIds(new int[] {101});
+    request.setAssignmentTypeIds(new int[] {5});
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getAllowedTransitions(request));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).findAllowedTransitions(any(), any());
+  }
+
+  @Test
+  public void getAllowedTransitionsAdaptorForbiddenPropagates() {
+    when(adaptor.findAllowedTransitions(any(), any()))
+        .thenThrow(new WebApplicationException("no user session", Response.Status.FORBIDDEN));
+
+    AllowedWorkflowTransitionsRequest request = new AllowedWorkflowTransitionsRequest();
+    request.setContentIds(new int[] {101});
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getAllowedTransitions(request));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getAllowedTransitionsAdaptorNotFoundPropagates() {
+    when(adaptor.findAllowedTransitions(any(), any()))
+        .thenThrow(new WebApplicationException("Content item not found", 404));
+
+    AllowedWorkflowTransitionsRequest request = new AllowedWorkflowTransitionsRequest();
+    request.setContentIds(new int[] {999});
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getAllowedTransitions(request));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getAllowedTransitionsAdaptorIllegalArgumentIs400() {
+    when(adaptor.findAllowedTransitions(any(), any()))
+        .thenThrow(new IllegalArgumentException("contentIds must be positive"));
+
+    AllowedWorkflowTransitionsRequest request = new AllowedWorkflowTransitionsRequest();
+    request.setContentIds(new int[] {101});
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getAllowedTransitions(request));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getAllowedTransitionsAdaptorFailureIs500() {
+    when(adaptor.findAllowedTransitions(any(), any()))
+        .thenThrow(new IllegalStateException("workflow down"));
+
+    AllowedWorkflowTransitionsRequest request = new AllowedWorkflowTransitionsRequest();
+    request.setContentIds(new int[] {101});
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getAllowedTransitions(request));
+    assertEquals(500, ex.getResponse().getStatus());
   }
 
   @Test

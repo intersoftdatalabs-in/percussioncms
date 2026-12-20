@@ -45,12 +45,18 @@ import com.percussion.services.menus.PSActionMenu;
 import com.percussion.services.menus.RxmActionMenuConstants;
 import com.percussion.services.menus.PSContentTypeActionMenuHelper;
 import com.percussion.services.menus.PSTemplateActionMenuHelper;
+import com.percussion.services.workflow.IPSWorkflowService;
+import com.percussion.services.workflow.PSWorkflowServiceLocator;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
+import com.percussion.utils.exceptions.PSORMException;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.request.PSRequestInfo;
+import com.percussion.webservices.PSWebserviceUtils;
+import com.percussion.workflow.PSEntryNotFoundException;
+import com.percussion.workflow.PSTransitionInfo;
 import com.percussion.webservices.PSErrorException;
 import com.percussion.webservices.PSErrorResultsException;
 import com.percussion.webservices.PSErrorsException;
@@ -70,6 +76,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.commons.lang3.StringUtils;
@@ -120,6 +127,9 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
   private final BooleanSupplier adminChecker;
   private final Supplier<List<PSActionMenu>> hibernateMenus;
   private final long uiContextsCacheTtlMillis;
+  private final Supplier<IPSWorkflowService> workflowServiceSupplier;
+  private final Supplier<List<String>> userRolesSupplier;
+  private final IntSupplier communityIdSupplier;
 
   /**
    * How long a bulk-loaded id to uiContexts snapshot stays valid. Explorer calls
@@ -186,10 +196,55 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
       BooleanSupplier adminChecker,
       Supplier<List<PSActionMenu>> hibernateMenus,
       long uiContextsCacheTtlMillis) {
+    this(
+        service,
+        adminChecker,
+        hibernateMenus,
+        uiContextsCacheTtlMillis,
+        PSWorkflowServiceLocator::getWorkflowService,
+        PSWebserviceUtils::getUserRoles,
+        ActionMenuAdaptor::resolveCurrentCommunityId);
+  }
+
+  /**
+   * Package-visible for unit tests covering {@link #findAllowedTransitions} without a live
+   * workflow service or request-bound role/community resolution.
+   */
+  ActionMenuAdaptor(
+      IPSUiDesignWs service,
+      BooleanSupplier adminChecker,
+      Supplier<List<PSActionMenu>> hibernateMenus,
+      long uiContextsCacheTtlMillis,
+      Supplier<IPSWorkflowService> workflowServiceSupplier,
+      Supplier<List<String>> userRolesSupplier,
+      IntSupplier communityIdSupplier) {
     this.service = service;
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.hibernateMenus = hibernateMenus != null ? hibernateMenus : this::loadHibernateMenus;
     this.uiContextsCacheTtlMillis = uiContextsCacheTtlMillis;
+    this.workflowServiceSupplier =
+        workflowServiceSupplier != null
+            ? workflowServiceSupplier
+            : PSWorkflowServiceLocator::getWorkflowService;
+    this.userRolesSupplier =
+        userRolesSupplier != null ? userRolesSupplier : PSWebserviceUtils::getUserRoles;
+    this.communityIdSupplier =
+        communityIdSupplier != null
+            ? communityIdSupplier
+            : ActionMenuAdaptor::resolveCurrentCommunityId;
+  }
+
+  /**
+   * Current-session community id, or {@code -1} when the session carries none. Mirrors {@code
+   * PSSystemWs.getAllowedTransitions}: the workflow service fails closed (empty result) on a
+   * community mismatch, so an unknown community never leaks another community's transitions.
+   */
+  static int resolveCurrentCommunityId() {
+    try {
+      return PSWebserviceUtils.getUserCommunityId();
+    } catch (Exception e) {
+      return -1;
+    }
   }
 
   @Override
@@ -292,13 +347,160 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
     return true;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Allowed transitions are computed per item by {@link
+   * IPSWorkflowService#getAllowedTransitions(int, String, List, int)} for the authenticated
+   * user (the same service {@code PSSystemWs.getAllowedTransitions} uses) and intersected
+   * across items, so a transition is offered only when the user may take it on every
+   * requested item. {@code assignmentTypeIds} is validated for legacy compatibility but
+   * intentionally never trusted: a client-supplied assignment claim (even Admin) must not
+   * widen the server-computed result.
+   */
   @Override
   public List<ActionMenu> findAllowedTransitions(
       Integer[] contentIds, Integer[] assignmentTypeIds) {
     try {
-      return Collections.emptyList();
+      List<Integer> distinctIds = requireValidTransitionIds(contentIds, assignmentTypeIds);
+      String user = currentUser();
+      if (StringUtils.isBlank(user)) {
+        throw new WebApplicationException(
+            "Request session/user required to find allowed workflow transitions",
+            Response.Status.FORBIDDEN);
+      }
+      IPSWorkflowService workflowService = workflowServiceSupplier.get();
+      if (workflowService == null) {
+        throw new IllegalStateException("Workflow service not available");
+      }
+      List<String> roles = resolveCurrentRoles();
+      int commId = resolveCommunityId();
+      LinkedHashMap<String, PSTransitionInfo> shared = null;
+      for (int contentId : distinctIds) {
+        List<PSTransitionInfo> allowed;
+        try {
+          allowed = workflowService.getAllowedTransitions(contentId, user, roles, commId);
+        } catch (PSEntryNotFoundException e) {
+          // Generic body: do not echo the raw content id (id probing).
+          throw new WebApplicationException("Content item not found", 404);
+        } catch (PSORMException e) {
+          log.error(
+              "Failed to find allowed workflow transitions for contentId {}: {}",
+              contentId,
+              e.getMessage(),
+              e);
+          throw new IllegalStateException("Failed to find allowed workflow transitions", e);
+        }
+        LinkedHashMap<String, PSTransitionInfo> byTrigger = allowedTransitionsByTrigger(allowed);
+        if (shared == null) {
+          shared = byTrigger;
+        } else {
+          shared.keySet().retainAll(byTrigger.keySet());
+        }
+      }
+      return toTransitionMenus(shared);
     } finally {
       clearRequestHibernateIndex();
+    }
+  }
+
+  /**
+   * Validates transition-finder ids and de-duplicates content ids (first-seen order).
+   * Package-visible for unit tests.
+   */
+  static List<Integer> requireValidTransitionIds(
+      Integer[] contentIds, Integer[] assignmentTypeIds) {
+    if (contentIds == null || contentIds.length == 0) {
+      throw new IllegalArgumentException("contentIds is required");
+    }
+    LinkedHashSet<Integer> distinct = new LinkedHashSet<>();
+    for (Integer contentId : contentIds) {
+      if (contentId == null || contentId <= 0) {
+        throw new IllegalArgumentException("contentIds must be positive");
+      }
+      distinct.add(contentId);
+    }
+    if (assignmentTypeIds != null) {
+      for (Integer assignmentTypeId : assignmentTypeIds) {
+        if (assignmentTypeId == null || assignmentTypeId < 0 || assignmentTypeId > 4) {
+          throw new IllegalArgumentException(
+              "assignmentTypeIds must be assignment type ids (0-4)");
+        }
+      }
+    }
+    return new ArrayList<>(distinct);
+  }
+
+  /**
+   * Indexes allowed transitions by trimmed trigger (first occurrence wins, service order
+   * preserved). Disabled and blank-trigger entries are dropped so restricted transitions
+   * never leak. Package-visible for unit tests.
+   */
+  static LinkedHashMap<String, PSTransitionInfo> allowedTransitionsByTrigger(
+      List<PSTransitionInfo> infos) {
+    LinkedHashMap<String, PSTransitionInfo> byTrigger = new LinkedHashMap<>();
+    if (infos == null) {
+      return byTrigger;
+    }
+    for (PSTransitionInfo info : infos) {
+      if (info == null || info.isDisabled() || StringUtils.isBlank(info.getTrigger())) {
+        continue;
+      }
+      byTrigger.putIfAbsent(info.getTrigger().trim(), info);
+    }
+    return byTrigger;
+  }
+
+  /**
+   * Synthesizes one client-handled {@code MENUITEM} per allowed transition. Items are not
+   * persisted catalog menus: {@code id} is {@code -1} and there is no GUID. Package-visible
+   * for unit tests.
+   */
+  static List<ActionMenu> toTransitionMenus(Map<String, PSTransitionInfo> byTrigger) {
+    if (byTrigger == null || byTrigger.isEmpty()) {
+      return List.of();
+    }
+    List<ActionMenu> out = new ArrayList<>(byTrigger.size());
+    int sortRank = 1;
+    for (PSTransitionInfo info : byTrigger.values()) {
+      String trigger = info.getTrigger().trim();
+      ActionMenu menu = new ActionMenu();
+      menu.setId(-1);
+      menu.setName(trigger);
+      menu.setLabel(StringUtils.defaultIfBlank(info.getLabel(), trigger));
+      menu.setMenuType(PSAction.TYPE_MENUITEM);
+      menu.setHandler(PSAction.HANDLER_CLIENT);
+      menu.setSortRank(sortRank++);
+      out.add(menu);
+    }
+    return out;
+  }
+
+  private List<String> resolveCurrentRoles() {
+    try {
+      List<String> roles = userRolesSupplier.get();
+      if (roles == null) {
+        return List.of();
+      }
+      List<String> out = new ArrayList<>(roles.size());
+      for (String role : roles) {
+        if (StringUtils.isNotBlank(role)) {
+          out.add(role);
+        }
+      }
+      return out;
+    } catch (RuntimeException e) {
+      log.debug("Could not resolve current user roles for allowed transitions: {}", e.getMessage());
+      return List.of();
+    }
+  }
+
+  private int resolveCommunityId() {
+    try {
+      return communityIdSupplier.getAsInt();
+    } catch (RuntimeException e) {
+      log.debug("Could not resolve current community for allowed transitions: {}", e.getMessage());
+      return -1;
     }
   }
 
