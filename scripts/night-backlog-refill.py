@@ -566,6 +566,281 @@ def commit_and_open_spec_pr(
     return result
 
 
+def _default_auth_output() -> str:
+    proc = subprocess.run(
+        ["gh", "auth", "status", "--no-refresh"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return f"{proc.stdout}\n{proc.stderr}"
+
+
+def _default_fetch_open_issues(repo: str) -> list[dict[str, Any]]:
+    proc = subprocess.run(
+        [
+            "gh",
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "open",
+            "--limit",
+            "200",
+            "--json",
+            "number,title,labels,assignees",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(proc.stdout or "[]")
+
+
+def _classify_open_issues(
+    issues: list[dict[str, Any]],
+    *,
+    low_water: int,
+    target: int,
+    max_issues: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Split open issues into product-actionable, all-actionable, epics, and deficit."""
+    actionable_all = [i for i in issues if is_actionable_issue(i)]
+    actionable = [i for i in actionable_all if not is_debt_issue(i)]
+    epics = [i for i in issues if is_epic_issue(i)]
+    deficit = compute_refill_deficit(len(actionable), low_water, target, max_issues)
+    return actionable, actionable_all, epics, deficit
+
+
+def _actionable_counts(
+    actionable: list[dict[str, Any]],
+    actionable_all: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Auditable product/debt/total actionable breakdown shared by every payload."""
+    return {
+        "actionable_count": len(actionable),
+        "actionable_debt_count": len(actionable_all) - len(actionable),
+        "actionable_total_count": len(actionable_all),
+    }
+
+
+def _resolve_run_cwd(worktree: Path) -> Path:
+    return worktree if worktree.is_dir() else Path(__file__).resolve().parent.parent
+
+
+def _stamp_cooldown(state_file: Path, now_fn: Callable[[], float]) -> None:
+    state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
+
+
+def _dry_run_payload(
+    *,
+    deficit: int,
+    epics: list[dict[str, Any]],
+    actionable: list[dict[str, Any]],
+    actionable_all: list[dict[str, Any]],
+    low_water: int,
+    target: int,
+    cwd: Path,
+    cmd: list[str],
+    enable_codex_fallback: bool,
+    codex_model: str,
+    codex_effort: str,
+    codex_sandbox: str,
+) -> dict[str, Any]:
+    """Build the `dry_run_would_refill` payload (no state dir created, nothing run)."""
+    payload: dict[str, Any] = {
+        "status": "dry_run_would_refill",
+        **_actionable_counts(actionable, actionable_all),
+        "low_water": low_water,
+        "target": target,
+        "deficit": deficit,
+        "epics": [e["number"] for e in epics],
+        "cwd": str(cwd),
+        "agy_cmd_preview": cmd[:-1] + ["--print=<prompt>"],
+    }
+    if enable_codex_fallback:
+        codex_preview_cmd = build_codex_command(
+            "<prompt>",
+            model=codex_model,
+            reasoning_effort=codex_effort,
+            sandbox=codex_sandbox,
+        )
+        payload["codex_cmd_preview"] = codex_preview_cmd[:-1] + ["<prompt>"]
+    return payload
+
+
+def _cli_runner(
+    label: str,
+    deficit: int,
+    now_fn: Callable[[], float],
+) -> Callable[[list[str], Path, int, Path], int]:
+    return lambda c, run_cwd, t_secs, lf: _run_cli_subprocess(
+        c,
+        run_cwd,
+        t_secs,
+        lf,
+        label=label,
+        deficit=deficit,
+        now_fn=now_fn,
+    )
+
+
+def _resolve_runners(
+    invoke_agy: Callable[[list[str], Path, int, Path], int] | None,
+    invoke_codex: Callable[[list[str], Path, int, Path], int] | None,
+    *,
+    deficit: int,
+    now_fn: Callable[[], float],
+) -> tuple[
+    Callable[[list[str], Path, int, Path], int],
+    Callable[[list[str], Path, int, Path], int],
+]:
+    """Resolve CLI runners: injected callables win; agy-only injection reuses agy for codex."""
+    if invoke_agy is None:
+        codex_runner = (
+            invoke_codex
+            if invoke_codex is not None
+            else _cli_runner("codex", deficit, now_fn)
+        )
+        return _cli_runner("agy", deficit, now_fn), codex_runner
+    codex_runner = invoke_codex if invoke_codex is not None else invoke_agy
+    return invoke_agy, codex_runner
+
+
+def _run_agy_with_quota(
+    *,
+    state_dir: Path,
+    log_file: Path,
+    cmd: list[str],
+    cwd: Path,
+    timeout_secs: int,
+    agy_runner: Callable[[list[str], Path, int, Path], int],
+    now_fn: Callable[[], float],
+) -> tuple[int, int]:
+    """Run agy unless the quota marker is active; record a quota error from new log output.
+
+    Returns `(agy_rc, quota_remaining_at_start)`. On quota-marker cooldown the
+    synthetic `AGY_QUOTA_SKIP_RC` is returned without invoking the runner.
+    """
+    quota_marker = state_dir / AGY_QUOTA_MARKER_FILENAME
+    quota_remaining = agy_quota_cooldown_remaining(quota_marker, now_fn())
+    if quota_remaining > 0:
+        # agy usage limit known-exhausted: skip it and go straight to the fallback.
+        return AGY_QUOTA_SKIP_RC, quota_remaining
+    log_offset = log_file.stat().st_size if log_file.exists() else 0
+    agy_rc = agy_runner(cmd, cwd, timeout_secs, log_file)
+    if agy_rc != 0 and log_file.exists():
+        with log_file.open("r", encoding="utf-8", errors="replace") as fh:
+            fh.seek(log_offset)
+            reset_secs = parse_agy_quota_reset_secs(fh.read())
+        if reset_secs is not None:
+            write_agy_quota_marker(quota_marker, reset_secs, now_fn())
+    return agy_rc, quota_remaining
+
+
+def _agy_success_result(
+    *,
+    cwd: Path,
+    repo: str,
+    state_file: Path,
+    log_file: Path,
+    actionable: list[dict[str, Any]],
+    actionable_all: list[dict[str, Any]],
+    deficit: int,
+    model: str,
+    effort: str,
+    run_command: RunCommand | None,
+    now_fn: Callable[[], float],
+) -> tuple[int, dict[str, Any]]:
+    """Finish a successful agy run: check in the spec draft, stamp cooldown unless it failed."""
+    spec_pr = commit_and_open_spec_pr(
+        cwd=cwd, repo=repo, runner="agy", now_fn=now_fn, run_command=run_command
+    )
+    payload: dict[str, Any] = {
+        "status": "refill_completed",
+        "runner": "agy",
+        "spec_pr_status": spec_pr["status"],
+        "spec_pr_url": spec_pr.get("url", ""),
+        "spec_pr_branch": spec_pr.get("branch", ""),
+        "spec_pr_error": spec_pr.get("error", ""),
+        "fallback_used": False,
+        "exit_code": 0,
+        **_actionable_counts(actionable, actionable_all),
+        "deficit": deficit,
+        "model": model,
+        "effort": effort,
+        "log_file": str(log_file),
+    }
+    if spec_pr["status"] == "failed":
+        # Issues were filed, but the spec/analysis check-in failed: do
+        # not stamp the cooldown (next run retries the check-in) and do
+        # not report a false green.
+        payload["status"] = "refill_completed_spec_pr_failed"
+        return 1, payload
+    _stamp_cooldown(state_file, now_fn)
+    return 0, payload
+
+
+def _codex_fallback_result(
+    *,
+    repo: str,
+    deficit: int,
+    epics: list[dict[str, Any]],
+    actionable: list[dict[str, Any]],
+    actionable_all: list[dict[str, Any]],
+    cwd: Path,
+    timeout_secs: int,
+    log_file: Path,
+    state_file: Path,
+    agy_rc: int,
+    agy_quota_remaining: int,
+    codex_model: str,
+    codex_effort: str,
+    codex_sandbox: str,
+    codex_runner: Callable[[list[str], Path, int, Path], int],
+    run_command: RunCommand | None,
+    now_fn: Callable[[], float],
+) -> tuple[int, dict[str, Any]]:
+    """Run the codex fallback after an agy failure/skip and build its payload."""
+    codex_prompt = build_refill_prompt(repo, deficit, epics, len(actionable), runner="codex")
+    codex_cmd = build_codex_command(
+        codex_prompt,
+        model=codex_model,
+        reasoning_effort=codex_effort,
+        sandbox=codex_sandbox,
+    )
+    codex_rc = codex_runner(codex_cmd, cwd, timeout_secs, log_file)
+    spec_pr: dict[str, Any] = {"status": "skipped_refill_failed"}
+    if codex_rc == 0:
+        spec_pr = commit_and_open_spec_pr(
+            cwd=cwd, repo=repo, runner="codex", now_fn=now_fn, run_command=run_command
+        )
+    payload: dict[str, Any] = {
+        "status": "refill_completed" if codex_rc == 0 else "refill_failed",
+        "runner": "codex",
+        "spec_pr_status": spec_pr["status"],
+        "spec_pr_url": spec_pr.get("url", ""),
+        "spec_pr_branch": spec_pr.get("branch", ""),
+        "spec_pr_error": spec_pr.get("error", ""),
+        "fallback_used": True,
+        "agy_exit_code": agy_rc,
+        "agy_skipped_quota": agy_quota_remaining > 0,
+        "exit_code": codex_rc,
+        **_actionable_counts(actionable, actionable_all),
+        "deficit": deficit,
+        "model": codex_model or "codex-default",
+        "effort": codex_effort,
+        "log_file": str(log_file),
+    }
+    if codex_rc == 0 and spec_pr["status"] == "failed":
+        payload["status"] = "refill_completed_spec_pr_failed"
+        return 1, payload
+    if codex_rc == 0:
+        _stamp_cooldown(state_file, now_fn)
+    return (0 if codex_rc == 0 else codex_rc), payload
+
+
 def run_refill(
     *,
     repo: str,
@@ -594,14 +869,7 @@ def run_refill(
 ) -> tuple[int, dict[str, Any]]:
     """Evaluate low-water-mark, cooldown, and auth; run `agy` (with `codex` fallback) if needed."""
     if get_auth_output is None:
-        def get_auth_output() -> str:
-            proc = subprocess.run(
-                ["gh", "auth", "status", "--no-refresh"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            return f"{proc.stdout}\n{proc.stderr}"
+        get_auth_output = _default_auth_output
 
     auth_out = get_auth_output()
     if not verify_gh_active_account(auth_out, expected_gh_account):
@@ -622,183 +890,90 @@ def run_refill(
             }
 
     if fetch_open_issues is None:
-        def fetch_open_issues(r: str) -> list[dict[str, Any]]:
-            proc = subprocess.run(
-                [
-                    "gh",
-                    "issue",
-                    "list",
-                    "--repo",
-                    r,
-                    "--state",
-                    "open",
-                    "--limit",
-                    "200",
-                    "--json",
-                    "number,title,labels,assignees",
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            return json.loads(proc.stdout or "[]")
+        fetch_open_issues = _default_fetch_open_issues
 
     issues = fetch_open_issues(repo)
-    actionable_all = [i for i in issues if is_actionable_issue(i)]
-    actionable = [i for i in actionable_all if not is_debt_issue(i)]
-    actionable_debt_count = len(actionable_all) - len(actionable)
-    epics = [i for i in issues if is_epic_issue(i)]
-    deficit = compute_refill_deficit(len(actionable), low_water, target, max_issues)
+    actionable, actionable_all, epics, deficit = _classify_open_issues(
+        issues, low_water=low_water, target=target, max_issues=max_issues
+    )
 
     if deficit <= 0:
         return 0, {
             "status": "above_low_water",
-            "actionable_count": len(actionable),
-            "actionable_debt_count": actionable_debt_count,
-            "actionable_total_count": len(actionable_all),
+            **_actionable_counts(actionable, actionable_all),
             "low_water": low_water,
             "open_issues": len(issues),
         }
 
     prompt = build_refill_prompt(repo, deficit, epics, len(actionable), runner="agy")
     cmd = build_agy_command(prompt, model=model, effort=effort)
-    cwd = worktree if worktree.is_dir() else Path(__file__).resolve().parent.parent
+    cwd = _resolve_run_cwd(worktree)
 
     if dry_run:
-        payload: dict[str, Any] = {
-            "status": "dry_run_would_refill",
-            "actionable_count": len(actionable),
-            "actionable_debt_count": actionable_debt_count,
-            "actionable_total_count": len(actionable_all),
-            "low_water": low_water,
-            "target": target,
-            "deficit": deficit,
-            "epics": [e["number"] for e in epics],
-            "cwd": str(cwd),
-            "agy_cmd_preview": cmd[:-1] + ["--print=<prompt>"],
-        }
-        if enable_codex_fallback:
-            codex_preview_cmd = build_codex_command(
-                "<prompt>",
-                model=codex_model,
-                reasoning_effort=codex_effort,
-                sandbox=codex_sandbox,
-            )
-            payload["codex_cmd_preview"] = codex_preview_cmd[:-1] + ["<prompt>"]
-        return 0, payload
+        return 0, _dry_run_payload(
+            deficit=deficit,
+            epics=epics,
+            actionable=actionable,
+            actionable_all=actionable_all,
+            low_water=low_water,
+            target=target,
+            cwd=cwd,
+            cmd=cmd,
+            enable_codex_fallback=enable_codex_fallback,
+            codex_model=codex_model,
+            codex_effort=codex_effort,
+            codex_sandbox=codex_sandbox,
+        )
 
     state_dir.mkdir(parents=True, exist_ok=True)
 
-    if invoke_agy is None:
-        agy_runner: Callable[[list[str], Path, int, Path], int] = lambda c, run_cwd, t_secs, lf: _run_cli_subprocess(
-            c,
-            run_cwd,
-            t_secs,
-            lf,
-            label="agy",
+    agy_runner, codex_runner = _resolve_runners(
+        invoke_agy, invoke_codex, deficit=deficit, now_fn=now_fn
+    )
+    agy_rc, agy_quota_remaining = _run_agy_with_quota(
+        state_dir=state_dir,
+        log_file=log_file,
+        cmd=cmd,
+        cwd=cwd,
+        timeout_secs=timeout_secs,
+        agy_runner=agy_runner,
+        now_fn=now_fn,
+    )
+    if agy_rc == 0:
+        return _agy_success_result(
+            cwd=cwd,
+            repo=repo,
+            state_file=state_file,
+            log_file=log_file,
+            actionable=actionable,
+            actionable_all=actionable_all,
             deficit=deficit,
+            model=model,
+            effort=effort,
+            run_command=run_command,
             now_fn=now_fn,
         )
-        codex_runner: Callable[[list[str], Path, int, Path], int] = (
-            invoke_codex
-            if invoke_codex is not None
-            else lambda c, run_cwd, t_secs, lf: _run_cli_subprocess(
-                c,
-                run_cwd,
-                t_secs,
-                lf,
-                label="codex",
-                deficit=deficit,
-                now_fn=now_fn,
-            )
-        )
-    else:
-        agy_runner = invoke_agy
-        codex_runner = invoke_codex if invoke_codex is not None else invoke_agy
-
-    quota_marker = state_dir / AGY_QUOTA_MARKER_FILENAME
-    agy_quota_remaining = agy_quota_cooldown_remaining(quota_marker, now_fn())
-    if agy_quota_remaining > 0:
-        # agy usage limit known-exhausted: skip it and go straight to the fallback.
-        agy_rc = AGY_QUOTA_SKIP_RC
-    else:
-        log_offset = log_file.stat().st_size if log_file.exists() else 0
-        agy_rc = agy_runner(cmd, cwd, timeout_secs, log_file)
-        if agy_rc != 0 and log_file.exists():
-            with log_file.open("r", encoding="utf-8", errors="replace") as fh:
-                fh.seek(log_offset)
-                reset_secs = parse_agy_quota_reset_secs(fh.read())
-            if reset_secs is not None:
-                write_agy_quota_marker(quota_marker, reset_secs, now_fn())
-    if agy_rc == 0:
-        spec_pr = commit_and_open_spec_pr(
-            cwd=cwd, repo=repo, runner="agy", now_fn=now_fn, run_command=run_command
-        )
-        payload = {
-            "status": "refill_completed",
-            "runner": "agy",
-            "spec_pr_status": spec_pr["status"],
-            "spec_pr_url": spec_pr.get("url", ""),
-            "spec_pr_branch": spec_pr.get("branch", ""),
-            "spec_pr_error": spec_pr.get("error", ""),
-            "fallback_used": False,
-            "exit_code": 0,
-            "actionable_count": len(actionable),
-            "actionable_debt_count": actionable_debt_count,
-            "actionable_total_count": len(actionable_all),
-            "deficit": deficit,
-            "model": model,
-            "effort": effort,
-            "log_file": str(log_file),
-        }
-        if spec_pr["status"] == "failed":
-            # Issues were filed, but the spec/analysis check-in failed: do
-            # not stamp the cooldown (next run retries the check-in) and do
-            # not report a false green.
-            payload["status"] = "refill_completed_spec_pr_failed"
-            return 1, payload
-        state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
-        return 0, payload
 
     if enable_codex_fallback:
-        codex_prompt = build_refill_prompt(repo, deficit, epics, len(actionable), runner="codex")
-        codex_cmd = build_codex_command(
-            codex_prompt,
-            model=codex_model,
-            reasoning_effort=codex_effort,
-            sandbox=codex_sandbox,
+        return _codex_fallback_result(
+            repo=repo,
+            deficit=deficit,
+            epics=epics,
+            actionable=actionable,
+            actionable_all=actionable_all,
+            cwd=cwd,
+            timeout_secs=timeout_secs,
+            log_file=log_file,
+            state_file=state_file,
+            agy_rc=agy_rc,
+            agy_quota_remaining=agy_quota_remaining,
+            codex_model=codex_model,
+            codex_effort=codex_effort,
+            codex_sandbox=codex_sandbox,
+            codex_runner=codex_runner,
+            run_command=run_command,
+            now_fn=now_fn,
         )
-        codex_rc = codex_runner(codex_cmd, cwd, timeout_secs, log_file)
-        spec_pr: dict[str, Any] = {"status": "skipped_refill_failed"}
-        if codex_rc == 0:
-            spec_pr = commit_and_open_spec_pr(
-                cwd=cwd, repo=repo, runner="codex", now_fn=now_fn, run_command=run_command
-            )
-        payload = {
-            "status": "refill_completed" if codex_rc == 0 else "refill_failed",
-            "runner": "codex",
-            "spec_pr_status": spec_pr["status"],
-            "spec_pr_url": spec_pr.get("url", ""),
-            "spec_pr_branch": spec_pr.get("branch", ""),
-            "spec_pr_error": spec_pr.get("error", ""),
-            "fallback_used": True,
-            "agy_exit_code": agy_rc,
-            "agy_skipped_quota": agy_quota_remaining > 0,
-            "exit_code": codex_rc,
-            "actionable_count": len(actionable),
-            "actionable_debt_count": actionable_debt_count,
-            "actionable_total_count": len(actionable_all),
-            "deficit": deficit,
-            "model": codex_model or "codex-default",
-            "effort": codex_effort,
-            "log_file": str(log_file),
-        }
-        if codex_rc == 0 and spec_pr["status"] == "failed":
-            payload["status"] = "refill_completed_spec_pr_failed"
-            return 1, payload
-        if codex_rc == 0:
-            state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
-        return (0 if codex_rc == 0 else codex_rc), payload
 
     return agy_rc, {
         "status": "refill_failed",
@@ -806,9 +981,7 @@ def run_refill(
         "spec_pr_status": "skipped_refill_failed",
         "fallback_used": False,
         "exit_code": agy_rc,
-        "actionable_count": len(actionable),
-        "actionable_debt_count": actionable_debt_count,
-        "actionable_total_count": len(actionable_all),
+        **_actionable_counts(actionable, actionable_all),
         "deficit": deficit,
         "model": model,
         "effort": effort,
