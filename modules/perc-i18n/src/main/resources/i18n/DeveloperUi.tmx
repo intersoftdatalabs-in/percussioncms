@@ -5611,5 +5611,1878 @@
     <tu tuid="perc.ui.developer@Enter a new resource name before duplicating the selected resource.">
       <tuv xml:lang="en-us"><seg>Enter a new resource name before duplicating the selected resource.</seg></tuv>
     </tu>
+    <!-- Developer i18n batch A (issue #8680, parent #1690): perc.ui.developer@* keys referenced from WebUI/src/main/ts, alphabetical slice $.data.items through Could not lock configuration. en-us only. -->
+    <tu tuid="perc.ui.developer@$.data.items">
+      <tuv xml:lang="en-us"><seg>$.data.items</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@(any)">
+      <tuv xml:lang="en-us"><seg>(any)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@(blank)">
+      <tuv xml:lang="en-us"><seg>(blank)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@(none — choose category)">
+      <tuv xml:lang="en-us"><seg>(none — choose category)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@../sys_cx/mainpage.html">
+      <tuv xml:lang="en-us"><seg>../sys_cx/mainpage.html</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@1 auto-translation row for this locale.">
+      <tuv xml:lang="en-us"><seg>1 auto-translation row for this locale.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@1 content type">
+      <tuv xml:lang="en-us"><seg>1 content type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A blank description was not saved. The stored choice description was not cleared.">
+      <tuv xml:lang="en-us"><seg>A blank description was not saved. The stored choice description was not cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A community with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A community with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A content type with that name already exists.">
+      <tuv xml:lang="en-us"><seg>A content type with that name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A content type with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A content type with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A control with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A control with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A display format with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A display format with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A locale with this language already exists.">
+      <tuv xml:lang="en-us"><seg>A locale with this language already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A relationship type with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A relationship type with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A repeated aging transition with that interval already goes to that step.">
+      <tuv xml:lang="en-us"><seg>A repeated aging transition with that interval already goes to that step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A role with that name already exists. Nothing was copied.">
+      <tuv xml:lang="en-us"><seg>A role with that name already exists. Nothing was copied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A search with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A search with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A section with that name already exists.">
+      <tuv xml:lang="en-us"><seg>A section with that name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A shared field group with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A shared field group with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A shared field with that name already exists.">
+      <tuv xml:lang="en-us"><seg>A shared field with that name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A site with that name already exists.">
+      <tuv xml:lang="en-us"><seg>A site with that name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A slot with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A slot with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A system field with that name already exists.">
+      <tuv xml:lang="en-us"><seg>A system field with that name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A system-field aging transition for that field already goes to that step.">
+      <tuv xml:lang="en-us"><seg>A system-field aging transition for that field already goes to that step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A template entry with that name and type already exists.">
+      <tuv xml:lang="en-us"><seg>A template entry with that name and type already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A template with that name already exists.">
+      <tuv xml:lang="en-us"><seg>A template with that name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A transition with that label already goes to that step.">
+      <tuv xml:lang="en-us"><seg>A transition with that label already goes to that step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A view with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A view with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@A workflow with this name already exists.">
+      <tuv xml:lang="en-us"><seg>A workflow with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@ACL created, but could not apply the default ACL template.">
+      <tuv xml:lang="en-us"><seg>ACL created, but could not apply the default ACL template.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@API Keys">
+      <tuv xml:lang="en-us"><seg>API Keys</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@API key revoked.">
+      <tuv xml:lang="en-us"><seg>API key revoked.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@API key scopes saved.">
+      <tuv xml:lang="en-us"><seg>API key scopes saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Accelerator key">
+      <tuv xml:lang="en-us"><seg>Accelerator key</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action">
+      <tuv xml:lang="en-us"><seg>Action</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action ($db.action)">
+      <tuv xml:lang="en-us"><seg>Action ($db.action)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action menu deleted.">
+      <tuv xml:lang="en-us"><seg>Action menu deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action menu edit session">
+      <tuv xml:lang="en-us"><seg>Action menu edit session</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action menu editor sections">
+      <tuv xml:lang="en-us"><seg>Action menu editor sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action menu name is invalid. Use a name without spaces or wildcards.">
+      <tuv xml:lang="en-us"><seg>Action menu name is invalid. Use a name without spaces or wildcards.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action menu not found.">
+      <tuv xml:lang="en-us"><seg>Action menu not found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action menu properties were saved, but saving child menus failed.">
+      <tuv xml:lang="en-us"><seg>Action menu properties were saved, but saving child menus failed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action menu saved.">
+      <tuv xml:lang="en-us"><seg>Action menu saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action menu was saved but the server did not return a name.">
+      <tuv xml:lang="en-us"><seg>Action menu was saved but the server did not return a name.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Action type XML field">
+      <tuv xml:lang="en-us"><seg>Action type XML field</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Ad-hoc type">
+      <tuv xml:lang="en-us"><seg>Ad-hoc type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Ad-hoc type can be set to disabled, enabled, or anonymous for one Reader or Assignee role already assigned to a step. Inbox can be turned on or off for one Reader or Assignee role already assigned to a step. Notify can be turned on or off for one role already assigned to a step. Reader or Assignee can be set for one role already assigned to a step, and one Reader or Assignee role can be removed from a step. How many approvals one regular transition requires can be set on the graph. One more existing workflow role can be added to a regular transition that is already limited to specific roles, one of those roles can be removed while the transition stays restricted, and that list can be cleared so every role may fire it again. One repeated aging transition can be added on the graph and deleted without removing an absolute aging row that uses the same steps and interval. One system-field aging transition can be added on the graph and deleted without removing absolute or repeated rows. The date column on one system-field aging row can be changed without moving absolute or repeated rows.">
+      <tuv xml:lang="en-us"><seg>Ad-hoc type can be set to disabled, enabled, or anonymous for one Reader or Assignee role already assigned to a step. Inbox can be turned on or off for one Reader or Assignee role already assigned to a step. Notify can be turned on or off for one role already assigned to a step. Reader or Assignee can be set for one role already assigned to a step, and one Reader or Assignee role can be removed from a step. How many approvals one regular transition requires can be set on the graph. One more existing workflow role can be added to a regular transition that is already limited to specific roles, one of those roles can be removed while the transition stays restricted, and that list can be cleared so every role may fire it again. One repeated aging transition can be added on the graph and deleted without removing an absolute aging row that uses the same steps and interval. One system-field aging transition can be added on the graph and deleted without removing absolute or repeated rows. The date column on one system-field aging row can be changed without moving absolute or repeated rows.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Ad-hoc type saved.">
+      <tuv xml:lang="en-us"><seg>Ad-hoc type saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Adapter">
+      <tuv xml:lang="en-us"><seg>Adapter</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add AnyCommunity entry">
+      <tuv xml:lang="en-us"><seg>Add AnyCommunity entry</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add Default entry">
+      <tuv xml:lang="en-us"><seg>Add Default entry</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add UI context">
+      <tuv xml:lang="en-us"><seg>Add UI context</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add a nested field (name, data type, occurrence) or delete one after confirm. Select a field below to edit control property values and choices.">
+      <tuv xml:lang="en-us"><seg>Add a nested field (name, data type, occurrence) or delete one after confirm. Select a field below to edit control property values and choices.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add a role">
+      <tuv xml:lang="en-us"><seg>Add a role</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add a section or an external link under a parent, rename an existing section, change its landing-page template, edit an existing external link URL, delete one external link after confirm, delete one section after confirm, move a non-root section up or down among its siblings, or move it under a different parent in the same site.">
+      <tuv xml:lang="en-us"><seg>Add a section or an external link under a parent, rename an existing section, change its landing-page template, edit an existing external link URL, delete one external link after confirm, delete one section after confirm, move a non-root section up or down among its siblings, or move it under a different parent in the same site.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add aging transition">
+      <tuv xml:lang="en-us"><seg>Add aging transition</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add all">
+      <tuv xml:lang="en-us"><seg>Add all</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add argument">
+      <tuv xml:lang="en-us"><seg>Add argument</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add at least one backend table before saving.">
+      <tuv xml:lang="en-us"><seg>Add at least one backend table before saving.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add child">
+      <tuv xml:lang="en-us"><seg>Add child</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add child table">
+      <tuv xml:lang="en-us"><seg>Add child table</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add choice">
+      <tuv xml:lang="en-us"><seg>Add choice</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add clause">
+      <tuv xml:lang="en-us"><seg>Add clause</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add column">
+      <tuv xml:lang="en-us"><seg>Add column</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add condition">
+      <tuv xml:lang="en-us"><seg>Add condition</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add conditional">
+      <tuv xml:lang="en-us"><seg>Add conditional</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add content type">
+      <tuv xml:lang="en-us"><seg>Add content type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add content type by name">
+      <tuv xml:lang="en-us"><seg>Add content type by name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add criterion">
+      <tuv xml:lang="en-us"><seg>Add criterion</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add effect">
+      <tuv xml:lang="en-us"><seg>Add effect</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add external link">
+      <tuv xml:lang="en-us"><seg>Add external link</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add field">
+      <tuv xml:lang="en-us"><seg>Add field</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add group">
+      <tuv xml:lang="en-us"><seg>Add group</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add handler">
+      <tuv xml:lang="en-us"><seg>Add handler</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add init parameter">
+      <tuv xml:lang="en-us"><seg>Add init parameter</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add join">
+      <tuv xml:lang="en-us"><seg>Add join</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add local field">
+      <tuv xml:lang="en-us"><seg>Add local field</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add locale code, e.g. en-us">
+      <tuv xml:lang="en-us"><seg>Add locale code, e.g. en-us</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add method">
+      <tuv xml:lang="en-us"><seg>Add method</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add nested group">
+      <tuv xml:lang="en-us"><seg>Add nested group</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add nested predicate">
+      <tuv xml:lang="en-us"><seg>Add nested predicate</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add notification">
+      <tuv xml:lang="en-us"><seg>Add notification</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add one existing workflow role that is not already on the step. The table shows that role only after the server accepts it. Notify and inbox are not changed here.">
+      <tuv xml:lang="en-us"><seg>Add one existing workflow role that is not already on the step. The table shows that role only after the server accepts it. Notify and inbox are not changed here.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add or rename a step on a custom workflow. Packaged Default Workflow, Simple Workflow, and Local Content stay read-only. Custom workflows can add or update one transition between existing steps, add one absolute aging transition in minutes, add one repeated aging transition in minutes, delete that absolute aging transition, delete one regular transition, or delete a step that no longer has transitions.">
+      <tuv xml:lang="en-us"><seg>Add or rename a step on a custom workflow. Packaged Default Workflow, Simple Workflow, and Local Content stay read-only. Custom workflows can add or update one transition between existing steps, add one absolute aging transition in minutes, add one repeated aging transition in minutes, delete that absolute aging transition, delete one regular transition, or delete a step that no longer has transitions.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add override">
+      <tuv xml:lang="en-us"><seg>Add override</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add parent table">
+      <tuv xml:lang="en-us"><seg>Add parent table</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add predicate">
+      <tuv xml:lang="en-us"><seg>Add predicate</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add property">
+      <tuv xml:lang="en-us"><seg>Add property</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add read-only rule">
+      <tuv xml:lang="en-us"><seg>Add read-only rule</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add repeated aging transition">
+      <tuv xml:lang="en-us"><seg>Add repeated aging transition</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add resource">
+      <tuv xml:lang="en-us"><seg>Add resource</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add role">
+      <tuv xml:lang="en-us"><seg>Add role</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add row">
+      <tuv xml:lang="en-us"><seg>Add row</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add rule">
+      <tuv xml:lang="en-us"><seg>Add rule</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add runtime parameter">
+      <tuv xml:lang="en-us"><seg>Add runtime parameter</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add section">
+      <tuv xml:lang="en-us"><seg>Add section</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add site">
+      <tuv xml:lang="en-us"><seg>Add site</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add slot association">
+      <tuv xml:lang="en-us"><seg>Add slot association</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add step">
+      <tuv xml:lang="en-us"><seg>Add step</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add system-field aging transition">
+      <tuv xml:lang="en-us"><seg>Add system-field aging transition</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add table">
+      <tuv xml:lang="en-us"><seg>Add table</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add template">
+      <tuv xml:lang="en-us"><seg>Add template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add transition">
+      <tuv xml:lang="en-us"><seg>Add transition</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add user">
+      <tuv xml:lang="en-us"><seg>Add user</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add visibility context">
+      <tuv xml:lang="en-us"><seg>Add visibility context</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add, edit, or remove filter rule definitions and parameters. Save writes rules[] on the Admin item-filter PUT. Clear all rules and Save sends rules: []. Extension names are typically Java/global/percussion/itemfilter/…">
+      <tuv xml:lang="en-us"><seg>Add, edit, or remove filter rule definitions and parameters. Save writes rules[] on the Admin item-filter PUT. Clear all rules and Save sends rules: []. Extension names are typically Java/global/percussion/itemfilter/…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add, remove, or reorder field conditions on this view. Packaged Inbox-family views stay read-only.">
+      <tuv xml:lang="en-us"><seg>Add, remove, or reorder field conditions on this view. Packaged Inbox-family views stay read-only.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add, rename, or remove native pipeline resources (QUERY, UPDATE, BINARY).">
+      <tuv xml:lang="en-us"><seg>Add, rename, or remove native pipeline resources (QUERY, UPDATE, BINARY).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add, update, or clear methods. Save writes the map; an empty list clears. GET then Save round-trips name, return type, description, and parameters.">
+      <tuv xml:lang="en-us"><seg>Add, update, or clear methods. Save writes the map; an empty list clears. GET then Save round-trips name, return type, description, and parameters.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Add, update, or clear runtime parameters. Save writes the list; GET then Save round-trips name, type, and description. An empty list clears.">
+      <tuv xml:lang="en-us"><seg>Add, update, or clear runtime parameters. Save writes the list; GET then Save round-trips name, type, and description. An empty list clears.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Adding external link...">
+      <tuv xml:lang="en-us"><seg>Adding external link...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Adding section...">
+      <tuv xml:lang="en-us"><seg>Adding section...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Adding...">
+      <tuv xml:lang="en-us"><seg>Adding...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Adding…">
+      <tuv xml:lang="en-us"><seg>Adding…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Additional TO (comma-separated)">
+      <tuv xml:lang="en-us"><seg>Additional TO (comma-separated)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Additional keys (one per line)">
+      <tuv xml:lang="en-us"><seg>Additional keys (one per line)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Adds one choice with the keyword update. The choice appears only after the server accepts it. The keyword label, description, sequence, and the other choices stay as they were. A blank choice is not sent. Cancel does not add. A duplicate label or value does not add a second row.">
+      <tuv xml:lang="en-us"><seg>Adds one choice with the keyword update. The choice appears only after the server accepts it. The keyword label, description, sequence, and the other choices stay as they were. A blank choice is not sent. Cancel does not add. A duplicate label or value does not add a second row.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Adds one existing user. The name appears in the list only after the server accepts it. A blank name is not sent. Cancel does not add a user.">
+      <tuv xml:lang="en-us"><seg>Adds one existing user. The name appears in the list only after the server accepts it. A blank name is not sent. Cancel does not add a user.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin create-only import of PSXApplication design XML or a bundle zip (design XML plus auxiliary files). Duplicate names are rejected; nothing is overwritten.">
+      <tuv xml:lang="en-us"><seg>Admin create-only import of PSXApplication design XML or a bundle zip (design XML plus auxiliary files). Duplicate names are rejected; nothing is overwritten.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to create or delete slots.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to create or delete slots.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to delete pipeline applications.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to delete pipeline applications.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to enable or disable pipeline applications.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to enable or disable pipeline applications.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to export content types.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to export content types.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to export templates.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to export templates.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to import content types.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to import content types.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to import or export pipeline applications.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to import or export pipeline applications.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to import templates.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to import templates.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to load pipeline validation problems.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to load pipeline validation problems.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required to start or stop pipeline applications.">
+      <tuv xml:lang="en-us"><seg>Admin role is required to start or stop pipeline applications.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role is required.">
+      <tuv xml:lang="en-us"><seg>Admin role is required.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to add a section.">
+      <tuv xml:lang="en-us"><seg>Admin role required to add a section.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to add an external link.">
+      <tuv xml:lang="en-us"><seg>Admin role required to add an external link.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change a section template.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change a section template.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change action menus.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change action menus.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change display format columns.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change display format columns.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change display format communities.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change display format communities.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change display formats.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change display formats.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change extensions.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change extensions.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change item filters.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change item filters.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change relationship types.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change relationship types.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change search field criteria.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change search field criteria.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change searches.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change searches.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change sites.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change sites.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change view field criteria.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change view field criteria.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to change views.">
+      <tuv xml:lang="en-us"><seg>Admin role required to change views.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to delete a section.">
+      <tuv xml:lang="en-us"><seg>Admin role required to delete a section.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to delete an external link.">
+      <tuv xml:lang="en-us"><seg>Admin role required to delete an external link.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to edit an external link.">
+      <tuv xml:lang="en-us"><seg>Admin role required to edit an external link.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to execute this custom URL view.">
+      <tuv xml:lang="en-us"><seg>Admin role required to execute this custom URL view.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to move a section.">
+      <tuv xml:lang="en-us"><seg>Admin role required to move a section.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to rename a section.">
+      <tuv xml:lang="en-us"><seg>Admin role required to rename a section.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to reorder a section.">
+      <tuv xml:lang="en-us"><seg>Admin role required to reorder a section.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to save application files.">
+      <tuv xml:lang="en-us"><seg>Admin role required to save application files.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required to save server configurations.">
+      <tuv xml:lang="en-us"><seg>Admin role required to save server configurations.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required.">
+      <tuv xml:lang="en-us"><seg>Admin role required.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required. File create, folder create, delete, and rename are disabled for this session.">
+      <tuv xml:lang="en-us"><seg>Admin role required. File create, folder create, delete, and rename are disabled for this session.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin role required. Save is disabled for this session.">
+      <tuv xml:lang="en-us"><seg>Admin role required. Save is disabled for this session.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin save replaces the allow-listed file body while a design lock is held. Empty content is allowed. Configuration create is not supported here.">
+      <tuv xml:lang="en-us"><seg>Admin save replaces the allow-listed file body while a design lock is held. Empty content is allowed. Configuration create is not supported here.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin smoke-test: POST sample JSON params/rows to a native pipeline IR resource and inspect the structured execute result.">
+      <tuv xml:lang="en-us"><seg>Admin smoke-test: POST sample JSON params/rows to a native pipeline IR resource and inspect the structured execute result.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Admin: add or remove content types by name, then save. Save replaces the allowed set for this workflow (server locks each affected content type). Content-type side editing remains on Content Type detail (CD-08).">
+      <tuv xml:lang="en-us"><seg>Admin: add or remove content types by name, then save. Save replaces the allowed set for this workflow (server locks each affected content type). Content-type side editing remains on Content Type detail (CD-08).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@After Lock, set apply-when on each input/output translation or validation (one expression per line, same as field-rule visibility). Empty clears. Pipe pre/post exits have no apply-when. Save keeps the lock.">
+      <tuv xml:lang="en-us"><seg>After Lock, set apply-when on each input/output translation or validation (one expression per line, same as field-rule visibility). Empty clears. Pipe pre/post exits have no apply-when. Save keeps the lock.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@After lock, pick origin (system or shared) and a catalog field, or type a name. Include keeps the origin (not copied as local). Duplicate or unlocked is 409. Unknown catalog field is 404. Invalid fieldType is 400.">
+      <tuv xml:lang="en-us"><seg>After lock, pick origin (system or shared) and a catalog field, or type a name. Include keeps the origin (not copied as local). Duplicate or unlocked is 409. Unknown catalog field is 404. Invalid fieldType is 400.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Aging from step">
+      <tuv xml:lang="en-us"><seg>Aging from step</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Aging interval saved.">
+      <tuv xml:lang="en-us"><seg>Aging interval saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Aging to step">
+      <tuv xml:lang="en-us"><seg>Aging to step</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Aging transition deleted.">
+      <tuv xml:lang="en-us"><seg>Aging transition deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Aging transition saved.">
+      <tuv xml:lang="en-us"><seg>Aging transition saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Aging transitions">
+      <tuv xml:lang="en-us"><seg>Aging transitions</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Alias">
+      <tuv xml:lang="en-us"><seg>Alias</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@All">
+      <tuv xml:lang="en-us"><seg>All</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@All communities">
+      <tuv xml:lang="en-us"><seg>All communities</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@All folders">
+      <tuv xml:lang="en-us"><seg>All folders</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@All groups">
+      <tuv xml:lang="en-us"><seg>All groups</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@All object types">
+      <tuv xml:lang="en-us"><seg>All object types</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@All roles">
+      <tuv xml:lang="en-us"><seg>All roles</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@All severities">
+      <tuv xml:lang="en-us"><seg>All severities</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allow cloning">
+      <tuv xml:lang="en-us"><seg>Allow cloning</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allow every role">
+      <tuv xml:lang="en-us"><seg>Allow every role</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allow mutations (explicit confirm)">
+      <tuv xml:lang="en-us"><seg>Allow mutations (explicit confirm)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allow-listed JDBC catalogs (Workbench Database Explorer). Open a datasource to list tables and views. Read-only — not a DBA tool and not File Explorer.">
+      <tuv xml:lang="en-us"><seg>Allow-listed JDBC catalogs (Workbench Database Explorer). Open a datasource to list tables and views. Read-only — not a DBA tool and not File Explorer.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allow-listed server folders (Workbench File Explorer). Open a root to list children. Not Server Configs and not XML application CMS files. Write and upload are not available here.">
+      <tuv xml:lang="en-us"><seg>Allow-listed server folders (Workbench File Explorer). Open a root to list children. Not Server Configs and not XML application CMS files. Write and upload are not available here.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allowed communities">
+      <tuv xml:lang="en-us"><seg>Allowed communities</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allowed communities saved.">
+      <tuv xml:lang="en-us"><seg>Allowed communities saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allowed content types">
+      <tuv xml:lang="en-us"><seg>Allowed content types</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allowed content types saved.">
+      <tuv xml:lang="en-us"><seg>Allowed content types saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allowed types &amp; templates">
+      <tuv xml:lang="en-us"><seg>Allowed types &amp; templates</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Allowed-community editing is not in this chrome.">
+      <tuv xml:lang="en-us"><seg>Allowed-community editing is not in this chrome.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Already associated — pick another workflow.">
+      <tuv xml:lang="en-us"><seg>Already associated — pick another workflow.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Also apply when the field is empty">
+      <tuv xml:lang="en-us"><seg>Also apply when the field is empty</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Always">
+      <tuv xml:lang="en-us"><seg>Always</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@An absolute aging transition with that interval already goes to that step.">
+      <tuv xml:lang="en-us"><seg>An absolute aging transition with that interval already goes to that step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@An action menu with this name already exists.">
+      <tuv xml:lang="en-us"><seg>An action menu with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@An application with that name already exists.">
+      <tuv xml:lang="en-us"><seg>An application with that name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@An extension with this name already exists.">
+      <tuv xml:lang="en-us"><seg>An extension with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@An item filter with this name already exists.">
+      <tuv xml:lang="en-us"><seg>An item filter with this name already exists.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Anonymous">
+      <tuv xml:lang="en-us"><seg>Anonymous</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Any community">
+      <tuv xml:lang="en-us"><seg>Any community</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application Files">
+      <tuv xml:lang="en-us"><seg>Application Files</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application design is locked by another session.">
+      <tuv xml:lang="en-us"><seg>Application design is locked by another session.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application disabled.">
+      <tuv xml:lang="en-us"><seg>Application disabled.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application enabled.">
+      <tuv xml:lang="en-us"><seg>Application enabled.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application file editor sections">
+      <tuv xml:lang="en-us"><seg>Application file editor sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application file lock">
+      <tuv xml:lang="en-us"><seg>Application file lock</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application file locked.">
+      <tuv xml:lang="en-us"><seg>Application file locked.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application file replaced.">
+      <tuv xml:lang="en-us"><seg>Application file replaced.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application file saved.">
+      <tuv xml:lang="en-us"><seg>Application file saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application file unlocked.">
+      <tuv xml:lang="en-us"><seg>Application file unlocked.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application flow">
+      <tuv xml:lang="en-us"><seg>Application flow</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application name">
+      <tuv xml:lang="en-us"><seg>Application name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application or file not found.">
+      <tuv xml:lang="en-us"><seg>Application or file not found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application started.">
+      <tuv xml:lang="en-us"><seg>Application started.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Application stopped.">
+      <tuv xml:lang="en-us"><seg>Application stopped.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Apply">
+      <tuv xml:lang="en-us"><seg>Apply</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Apply when">
+      <tuv xml:lang="en-us"><seg>Apply when</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Apply when (field validation)">
+      <tuv xml:lang="en-us"><seg>Apply when (field validation)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Approvals required">
+      <tuv xml:lang="en-us"><seg>Approvals required</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Approvals required saved.">
+      <tuv xml:lang="en-us"><seg>Approvals required saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Argument name">
+      <tuv xml:lang="en-us"><seg>Argument name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Argument value">
+      <tuv xml:lang="en-us"><seg>Argument value</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Ascending">
+      <tuv xml:lang="en-us"><seg>Ascending</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Assembly">
+      <tuv xml:lang="en-us"><seg>Assembly</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Assignee">
+      <tuv xml:lang="en-us"><seg>Assignee</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Assignment type">
+      <tuv xml:lang="en-us"><seg>Assignment type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Assignment type saved.">
+      <tuv xml:lang="en-us"><seg>Assignment type saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Associate">
+      <tuv xml:lang="en-us"><seg>Associate</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Associate a local XSL stylesheet with this resource. Test HTML applies the stylesheet merge. Use raw structured output to omit presentation so Test invoke returns JSON or XML without XSL. JSON (.json / Accept: application/json) never applies XSL even when a result page remains. Cloud URLs, credentials, and path traversal are rejected. Legacy file:pages/result.xsl values are normalized to the portable relative path; operators stage app-owned sheets under the pipeline store app directory.">
+      <tuv xml:lang="en-us"><seg>Associate a local XSL stylesheet with this resource. Test HTML applies the stylesheet merge. Use raw structured output to omit presentation so Test invoke returns JSON or XML without XSL. JSON (.json / Accept: application/json) never applies XSL even when a result page remains. Cloud URLs, credentials, and path traversal are rejected. Legacy file:pages/result.xsl values are normalized to the portable relative path; operators stage app-owned sheets under the pipeline store app directory.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Associate existing menus as ordered children of this cascading MENU, then save. Child identity is the catalog name.">
+      <tuv xml:lang="en-us"><seg>Associate existing menus as ordered children of this cascading MENU, then save. Child identity is the catalog name.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Associate workflow">
+      <tuv xml:lang="en-us"><seg>Associate workflow</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@AsyncAPI YAML">
+      <tuv xml:lang="en-us"><seg>AsyncAPI YAML</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@AsyncAPI YAML uses the root path only (no Git remote). Point at a local AsyncAPI 2/3 YAML fixture directory (asyncapi.yaml or _config.yaml asyncapi.file). Save sourceKind=asyncapi-yaml, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target after a local AsyncAPI YAML Build. Missing build stays unavailable. Live spec fetches, remote URLs, and credentials are never sent on the REST envelope.">
+      <tuv xml:lang="en-us"><seg>AsyncAPI YAML uses the root path only (no Git remote). Point at a local AsyncAPI 2/3 YAML fixture directory (asyncapi.yaml or _config.yaml asyncapi.file). Save sourceKind=asyncapi-yaml, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target after a local AsyncAPI YAML Build. Missing build stays unavailable. Live spec fetches, remote URLs, and credentials are never sent on the REST envelope.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@At least one command handler redirect is required.">
+      <tuv xml:lang="en-us"><seg>At least one command handler redirect is required.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@At least one command handler stylesheet is required.">
+      <tuv xml:lang="en-us"><seg>At least one command handler stylesheet is required.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@At least one supported interface is required.">
+      <tuv xml:lang="en-us"><seg>At least one supported interface is required.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Attach">
+      <tuv xml:lang="en-us"><seg>Attach</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Attach a definition to one regular transition and choose which step roles receive it plus any extra TO/CC addresses. Aging transitions are not notification targets.">
+      <tuv xml:lang="en-us"><seg>Attach a definition to one regular transition and choose which step roles receive it plus any extra TO/CC addresses. Aging transitions are not notification targets.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Attach a portable-safe local fixture path (bundled token pipeline-binary-fixture). Cloud URLs, credentials, and path traversal are rejected. Retrieve returns fixture bytes — missing files are 404, not invented content.">
+      <tuv xml:lang="en-us"><seg>Attach a portable-safe local fixture path (bundled token pipeline-binary-fixture). Cloud URLs, credentials, and path traversal are rejected. Retrieve returns fixture bytes — missing files are 404, not invented content.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Attach loopback or bundled local HTTP webhooks as pre/post execute hooks. Cloud URLs and credentials are rejected. Missing URL skips that hook (no invented delivery).">
+      <tuv xml:lang="en-us"><seg>Attach loopback or bundled local HTTP webhooks as pre/post execute hooks. Cloud URLs and credentials are rejected. Missing URL skips that hook (no invented delivery).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Author a native single-SELECT statement (with :param bindings) and/or the DISTINCT flag. DML/DDL, multi-statement, and non-SELECT SQL are rejected. Blank statement clears native execution; saving reloads the IR.">
+      <tuv xml:lang="en-us"><seg>Author a native single-SELECT statement (with :param bindings) and/or the DISTINCT flag. DML/DDL, multi-statement, and non-SELECT SQL are rejected. Blank statement clears native execution; saving reloads the IR.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Author the SQL backend tables and ANSI join edges for this resource. Identifiers must be safe SQL names; multi-table tanks require joins and single-table tanks reject them. Saving persists the tank and reloads the IR. Classic XML Applications are not rewritten.">
+      <tuv xml:lang="en-us"><seg>Author the SQL backend tables and ANSI join edges for this resource. Identifiers must be safe SQL names; multi-table tanks require joins and single-table tanks reject them. Saving persists the tank and reloads the IR. Classic XML Applications are not rewritten.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Author the page document schema source (absolute http(s)/file URL) and the XML field carrying the per-object action type. Blank values clear the binding; saving reloads the IR.">
+      <tuv xml:lang="en-us"><seg>Author the page document schema source (absolute http(s)/file URL) and the XML field carrying the per-object action type. Blank values clear the binding; saving reloads the IR.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Auto-translations">
+      <tuv xml:lang="en-us"><seg>Auto-translations</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Auto-translations for this locale">
+      <tuv xml:lang="en-us"><seg>Auto-translations for this locale</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Auto-translations saved.">
+      <tuv xml:lang="en-us"><seg>Auto-translations saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Available">
+      <tuv xml:lang="en-us"><seg>Available</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back">
+      <tuv xml:lang="en-us"><seg>Back</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back to applications">
+      <tuv xml:lang="en-us"><seg>Back to applications</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back to datasources">
+      <tuv xml:lang="en-us"><seg>Back to datasources</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back to files">
+      <tuv xml:lang="en-us"><seg>Back to files</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back to keywords list">
+      <tuv xml:lang="en-us"><seg>Back to keywords list</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back to locales">
+      <tuv xml:lang="en-us"><seg>Back to locales</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back to roots">
+      <tuv xml:lang="en-us"><seg>Back to roots</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back to slots list">
+      <tuv xml:lang="en-us"><seg>Back to slots list</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back to tables">
+      <tuv xml:lang="en-us"><seg>Back to tables</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Back to templates list">
+      <tuv xml:lang="en-us"><seg>Back to templates list</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Backend">
+      <tuv xml:lang="en-us"><seg>Backend</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Backend field">
+      <tuv xml:lang="en-us"><seg>Backend field</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Backend kind">
+      <tuv xml:lang="en-us"><seg>Backend kind</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Backend tanks">
+      <tuv xml:lang="en-us"><seg>Backend tanks</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Behaviors and create">
+      <tuv xml:lang="en-us"><seg>Behaviors and create</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Binary file — preview is not shown. Download to inspect the raw bytes.">
+      <tuv xml:lang="en-us"><seg>Binary file — preview is not shown. Download to inspect the raw bytes.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Binary file — the body is not UTF-8 text, so the text editor is replaced with download and replace actions. Lock the file before replacing it.">
+      <tuv xml:lang="en-us"><seg>Binary file — the body is not UTF-8 text, so the text editor is replaced with download and replace actions. Lock the file before replacing it.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Binary resource">
+      <tuv xml:lang="en-us"><seg>Binary resource</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Binary resource saved.">
+      <tuv xml:lang="en-us"><seg>Binary resource saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Blank pipeline application created.">
+      <tuv xml:lang="en-us"><seg>Blank pipeline application created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Body">
+      <tuv xml:lang="en-us"><seg>Body</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Branch">
+      <tuv xml:lang="en-us"><seg>Branch</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Browse…">
+      <tuv xml:lang="en-us"><seg>Browse…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Build Virtual Site">
+      <tuv xml:lang="en-us"><seg>Build Virtual Site</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Building Virtual Site...">
+      <tuv xml:lang="en-us"><seg>Building Virtual Site...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Builds this Virtual Site using saved source properties, then copies assembled files to the Site filesystem publish location (Git filesystem, CSV filesystem, SQL database, HTTP JSON, Object storage, RSS / Atom, iCalendar, Sitemap XML, Robots.txt, llms.txt, OpenAPI YAML, AsyncAPI YAML, GraphQL SDL, or JSON Schema). Requires Admin. Traditional repository Sites do not show this control.">
+      <tuv xml:lang="en-us"><seg>Builds this Virtual Site using saved source properties, then copies assembled files to the Site filesystem publish location (Git filesystem, CSV filesystem, SQL database, HTTP JSON, Object storage, RSS / Atom, iCalendar, Sitemap XML, Robots.txt, llms.txt, OpenAPI YAML, AsyncAPI YAML, GraphQL SDL, or JSON Schema). Requires Admin. Traditional repository Sites do not show this control.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@CC (comma-separated)">
+      <tuv xml:lang="en-us"><seg>CC (comma-separated)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@COMMUNITY (system)">
+      <tuv xml:lang="en-us"><seg>COMMUNITY (system)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@CSV filesystem">
+      <tuv xml:lang="en-us"><seg>CSV filesystem</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@CSV filesystem uses the root path only (no Git remote). Save, then Build Virtual Site, then Preview assembled site. Publish is also available after a successful Build.">
+      <tuv xml:lang="en-us"><seg>CSV filesystem uses the root path only (no Git remote). Save, then Build Virtual Site, then Preview assembled site. Publish is also available after a successful Build.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Cache configuration saved.">
+      <tuv xml:lang="en-us"><seg>Cache configuration saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Catalog">
+      <tuv xml:lang="en-us"><seg>Catalog</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Catalog and record detail live in the center pane; this rail shows section context and navigator panels.">
+      <tuv xml:lang="en-us"><seg>Catalog and record detail live in the center pane; this rail shows section context and navigator panels.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Catalog field">
+      <tuv xml:lang="en-us"><seg>Catalog field</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change Reader or Assignee for one role already on a step. The table updates only after the server accepts it. Notify and inbox are separate confirms.">
+      <tuv xml:lang="en-us"><seg>Change Reader or Assignee for one role already on a step. The table updates only after the server accepts it. Notify and inbox are separate confirms.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change date column">
+      <tuv xml:lang="en-us"><seg>Change date column</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change description">
+      <tuv xml:lang="en-us"><seg>Change description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change description of {0}">
+      <tuv xml:lang="en-us"><seg>Change description of {0}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change interval">
+      <tuv xml:lang="en-us"><seg>Change interval</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change keyword label">
+      <tuv xml:lang="en-us"><seg>Change keyword label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change keyword sequence">
+      <tuv xml:lang="en-us"><seg>Change keyword sequence</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change label">
+      <tuv xml:lang="en-us"><seg>Change label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change label of {0}">
+      <tuv xml:lang="en-us"><seg>Change label of {0}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change sequence">
+      <tuv xml:lang="en-us"><seg>Change sequence</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change sequence of {0}">
+      <tuv xml:lang="en-us"><seg>Change sequence of {0}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change value">
+      <tuv xml:lang="en-us"><seg>Change value</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Change value of {0}">
+      <tuv xml:lang="en-us"><seg>Change value of {0}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Changes discarded.">
+      <tuv xml:lang="en-us"><seg>Changes discarded.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Changes discarded. Lock released.">
+      <tuv xml:lang="en-us"><seg>Changes discarded. Lock released.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Changes the keyword label with the keyword update. The new label shows only after that save succeeds. The keyword description and sequence stay. Choices stay because this update does not send them. A blank label is not saved. This is not a choice label. Cancel does not write.">
+      <tuv xml:lang="en-us"><seg>Changes the keyword label with the keyword update. The new label shows only after that save succeeds. The keyword description and sequence stay. Choices stay because this update does not send them. A blank label is not saved. This is not a choice label. Cancel does not write.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Changes the keyword sequence with the keyword update. The new sequence shows only after that save succeeds. The keyword label and description stay. Choices stay because this update does not send them. A blank or non-numeric sequence is not saved. This is not a choice sequence. Cancel does not write.">
+      <tuv xml:lang="en-us"><seg>Changes the keyword sequence with the keyword update. The new sequence shows only after that save succeeds. The keyword label and description stay. Choices stay because this update does not send them. A blank or non-numeric sequence is not saved. This is not a choice sequence. Cancel does not write.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Changes the label of one choice with the keyword update. The new label shows only after that save succeeds. The choice value, description, and sequence stay. The keyword label, description, sequence, and the other choices stay. A blank label is not sent. Cancel does not write. A duplicate label does not replace another choice.">
+      <tuv xml:lang="en-us"><seg>Changes the label of one choice with the keyword update. The new label shows only after that save succeeds. The choice value, description, and sequence stay. The keyword label, description, sequence, and the other choices stay. A blank label is not sent. Cancel does not write. A duplicate label does not replace another choice.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Changes the sequence of one choice with the keyword update. The new sequence shows only after that save succeeds. The choice label, value, and description stay. The keyword label, description, sequence, and the other choices stay. A blank sequence is not sent. A sequence that is not a whole number from 0 up is not sent. Cancel does not write.">
+      <tuv xml:lang="en-us"><seg>Changes the sequence of one choice with the keyword update. The new sequence shows only after that save succeeds. The choice label, value, and description stay. The keyword label, description, sequence, and the other choices stay. A blank sequence is not sent. A sequence that is not a whole number from 0 up is not sent. Cancel does not write.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Changes the value of one choice with the keyword update. The new value shows only after that save succeeds. The choice label, description, and sequence stay. The keyword label, description, sequence, and the other choices stay. Cancel does not write. A blank value is the choice label. A duplicate value does not replace another choice.">
+      <tuv xml:lang="en-us"><seg>Changes the value of one choice with the keyword update. The new value shows only after that save succeeds. The choice label, description, and sequence stay. The keyword label, description, sequence, and the other choices stay. Cancel does not write. A blank value is the choice label. A duplicate value does not replace another choice.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child composition requires menu type MENU and a blank URL. Save those identity fields first.">
+      <tuv xml:lang="en-us"><seg>Child composition requires menu type MENU and a blank URL. Save those identity fields first.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child list is invalid (unknown child, duplicate, cycle, or parent is not a cascading MENU).">
+      <tuv xml:lang="en-us"><seg>Child list is invalid (unknown child, duplicate, cycle, or parent is not a cascading MENU).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child menus">
+      <tuv xml:lang="en-us"><seg>Child menus</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child menus saved.">
+      <tuv xml:lang="en-us"><seg>Child menus saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Child sets">
+      <tuv xml:lang="en-us"><seg>Child sets</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Children">
+      <tuv xml:lang="en-us"><seg>Children</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice added.">
+      <tuv xml:lang="en-us"><seg>Choice added.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice catalog">
+      <tuv xml:lang="en-us"><seg>Choice catalog</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice description">
+      <tuv xml:lang="en-us"><seg>Choice description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice description cleared.">
+      <tuv xml:lang="en-us"><seg>Choice description cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice description saved.">
+      <tuv xml:lang="en-us"><seg>Choice description saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice filter">
+      <tuv xml:lang="en-us"><seg>Choice filter</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice label">
+      <tuv xml:lang="en-us"><seg>Choice label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice label saved.">
+      <tuv xml:lang="en-us"><seg>Choice label saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice removed.">
+      <tuv xml:lang="en-us"><seg>Choice removed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice sequence">
+      <tuv xml:lang="en-us"><seg>Choice sequence</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice sequence saved.">
+      <tuv xml:lang="en-us"><seg>Choice sequence saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice source">
+      <tuv xml:lang="en-us"><seg>Choice source</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice value">
+      <tuv xml:lang="en-us"><seg>Choice value</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choice value saved.">
+      <tuv xml:lang="en-us"><seg>Choice value saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choices (one per line: label|value|seq, optional description after another |)">
+      <tuv xml:lang="en-us"><seg>Choices (one per line: label|value|seq, optional description after another |)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choices and create">
+      <tuv xml:lang="en-us"><seg>Choices and create</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose Reader or Assignee for a role already on the step.">
+      <tuv xml:lang="en-us"><seg>Choose Reader or Assignee for a role already on the step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose Reader or Assignee for a role that is not already on the step.">
+      <tuv xml:lang="en-us"><seg>Choose Reader or Assignee for a role that is not already on the step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose a PSXApplication XML file to import.">
+      <tuv xml:lang="en-us"><seg>Choose a PSXApplication XML file to import.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose a Reader or Assignee role already on the step.">
+      <tuv xml:lang="en-us"><seg>Choose a Reader or Assignee role already on the step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose a built-in Velocity macro and insert it into the template source at the caret.">
+      <tuv xml:lang="en-us"><seg>Choose a built-in Velocity macro and insert it into the template source at the caret.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose a category, or pick Copy from an existing type.">
+      <tuv xml:lang="en-us"><seg>Choose a category, or pick Copy from an existing type.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose a different system field. A blank or unchanged column is not saved.">
+      <tuv xml:lang="en-us"><seg>Choose a different system field. A blank or unchanged column is not saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose a field that is not already a column.">
+      <tuv xml:lang="en-us"><seg>Choose a field that is not already a column.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose a notification definition.">
+      <tuv xml:lang="en-us"><seg>Choose a notification definition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose a registered workflow action, or None to clear it.">
+      <tuv xml:lang="en-us"><seg>Choose a registered workflow action, or None to clear it.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose a template. The previous template was kept.">
+      <tuv xml:lang="en-us"><seg>Choose a template. The previous template was kept.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose an ItemDefData XML file to import.">
+      <tuv xml:lang="en-us"><seg>Choose an ItemDefData XML file to import.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose an assembly-template XML file to import.">
+      <tuv xml:lang="en-us"><seg>Choose an assembly-template XML file to import.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose an existing destination step and a positive interval in minutes for the repeated aging transition.">
+      <tuv xml:lang="en-us"><seg>Choose an existing destination step and a positive interval in minutes for the repeated aging transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose an existing destination step and a positive interval in minutes.">
+      <tuv xml:lang="en-us"><seg>Choose an existing destination step and a positive interval in minutes.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose an existing destination step and one system field. A blank system field is not saved.">
+      <tuv xml:lang="en-us"><seg>Choose an existing destination step and one system field. A blank system field is not saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose disabled, enabled, or anonymous for a Reader or Assignee role already on the step.">
+      <tuv xml:lang="en-us"><seg>Choose disabled, enabled, or anonymous for a Reader or Assignee role already on the step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose on or off for a Reader or Assignee role already on the step.">
+      <tuv xml:lang="en-us"><seg>Choose on or off for a Reader or Assignee role already on the step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose on or off for a role already on the step.">
+      <tuv xml:lang="en-us"><seg>Choose on or off for a role already on the step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose one existing workflow role.">
+      <tuv xml:lang="en-us"><seg>Choose one existing workflow role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose one field.">
+      <tuv xml:lang="en-us"><seg>Choose one field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose one local field.">
+      <tuv xml:lang="en-us"><seg>Choose one local field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose one role that is already allowed.">
+      <tuv xml:lang="en-us"><seg>Choose one role that is already allowed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Choose one workflow role that is not already allowed.">
+      <tuv xml:lang="en-us"><seg>Choose one workflow role that is not already allowed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Clauses are variable operator value joined by AND/OR. The join on the last clause in a rule is ignored.">
+      <tuv xml:lang="en-us"><seg>Clauses are variable operator value joined by AND/OR. The join on the last clause in a rule is ignored.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Clear all rules">
+      <tuv xml:lang="en-us"><seg>Clear all rules</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Clear description">
+      <tuv xml:lang="en-us"><seg>Clear description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Clear description of {0}">
+      <tuv xml:lang="en-us"><seg>Clear description of {0}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Clear the description of {0}? The choice label, value, and sequence stay. The keyword and the other choices stay.">
+      <tuv xml:lang="en-us"><seg>Clear the description of {0}? The choice label, value, and sequence stay. The keyword and the other choices stay.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Clearing the default is not supported. The previous default was not changed.">
+      <tuv xml:lang="en-us"><seg>Clearing the default is not supported. The previous default was not changed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Clearing the display name blocks save; the stored display name is kept. Press Escape in the field to cancel the edit without writing.">
+      <tuv xml:lang="en-us"><seg>Clearing the display name blocks save; the stored display name is kept. Press Escape in the field to cancel the edit without writing.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Clearing…">
+      <tuv xml:lang="en-us"><seg>Clearing…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Clears the description of one choice with the keyword update after confirm. The description is empty only after that save succeeds. The choice label, value, and sequence stay. The keyword label, description, sequence, and the other choices stay. Cancel does not write. Change description still does not clear a blank description.">
+      <tuv xml:lang="en-us"><seg>Clears the description of one choice with the keyword update after confirm. The description is empty only after that save succeeds. The choice label, value, and sequence stay. The keyword label, description, sequence, and the other choices stay. Cancel does not write. Change description still does not clear a blank description.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Cloning field overrides">
+      <tuv xml:lang="en-us"><seg>Cloning field overrides</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Close lock details">
+      <tuv xml:lang="en-us"><seg>Close lock details</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Close preview">
+      <tuv xml:lang="en-us"><seg>Close preview</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Code">
+      <tuv xml:lang="en-us"><seg>Code</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Collapse">
+      <tuv xml:lang="en-us"><seg>Collapse</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Column">
+      <tuv xml:lang="en-us"><seg>Column</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Column definitions for this display format. On a user format, add, remove, or reorder columns, set the default sort column and direction, and save.">
+      <tuv xml:lang="en-us"><seg>Column definitions for this display format. On a user format, add, remove, or reorder columns, set the default sort column and direction, and save.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Column source is invalid. Use a field name without spaces or wildcards.">
+      <tuv xml:lang="en-us"><seg>Column source is invalid. Use a field name without spaces or wildcards.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Columns and create">
+      <tuv xml:lang="en-us"><seg>Columns and create</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Columns saved.">
+      <tuv xml:lang="en-us"><seg>Columns saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Comfortable">
+      <tuv xml:lang="en-us"><seg>Comfortable</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Command">
+      <tuv xml:lang="en-us"><seg>Command</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Command handler">
+      <tuv xml:lang="en-us"><seg>Command handler</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Command handler name">
+      <tuv xml:lang="en-us"><seg>Command handler name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Command-handler default application-flow redirects (Workbench System Def application flow). Save acquires and releases the system-definition lock. Remove drops that handler. At least one handler is required. Empty href keeps an empty default path. Expand Conditionals to add, edit, reorder, or remove conditional redirect entries and their variable/operator/value rule clauses.">
+      <tuv xml:lang="en-us"><seg>Command-handler default application-flow redirects (Workbench System Def application flow). Save acquires and releases the system-definition lock. Remove drops that handler. At least one handler is required. Empty href keeps an empty default path. Expand Conditionals to add, edit, reorder, or remove conditional redirect entries and their variable/operator/value rule clauses.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Command-handler default stylesheet associations (Workbench System Def stylesheets). Save acquires and releases the system-definition lock. Blank href or Remove drops that handler. At least one handler is required. Expand Conditionals to add, edit, reorder, or remove conditional stylesheet entries and their variable/operator/value rule clauses.">
+      <tuv xml:lang="en-us"><seg>Command-handler default stylesheet associations (Workbench System Def stylesheets). Save acquires and releases the system-definition lock. Blank href or Remove drops that handler. At least one handler is required. Expand Conditionals to add, edit, reorder, or remove conditional stylesheet entries and their variable/operator/value rule clauses.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Comment required">
+      <tuv xml:lang="en-us"><seg>Comment required</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Comment requirement saved.">
+      <tuv xml:lang="en-us"><seg>Comment requirement saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community">
+      <tuv xml:lang="en-us"><seg>Community</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community GUID is not available — cannot delete.">
+      <tuv xml:lang="en-us"><seg>Community GUID is not available — cannot delete.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community GUID not available - cannot load visibility.">
+      <tuv xml:lang="en-us"><seg>Community GUID not available - cannot load visibility.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community GUID not available — cannot load visibility for this community.">
+      <tuv xml:lang="en-us"><seg>Community GUID not available — cannot load visibility for this community.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community Visibility">
+      <tuv xml:lang="en-us"><seg>Community Visibility</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community created.">
+      <tuv xml:lang="en-us"><seg>Community created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community deleted.">
+      <tuv xml:lang="en-us"><seg>Community deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community description">
+      <tuv xml:lang="en-us"><seg>Community description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community description cleared.">
+      <tuv xml:lang="en-us"><seg>Community description cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community description must be 255 characters or fewer.">
+      <tuv xml:lang="en-us"><seg>Community description must be 255 characters or fewer.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community description saved.">
+      <tuv xml:lang="en-us"><seg>Community description saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community edit session">
+      <tuv xml:lang="en-us"><seg>Community edit session</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community editor sections">
+      <tuv xml:lang="en-us"><seg>Community editor sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community is in use and was not deleted. Dependencies were not ignored.">
+      <tuv xml:lang="en-us"><seg>Community is in use and was not deleted. Dependencies were not ignored.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community name">
+      <tuv xml:lang="en-us"><seg>Community name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community name cannot be blank.">
+      <tuv xml:lang="en-us"><seg>Community name cannot be blank.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community name must be 50 characters or fewer.">
+      <tuv xml:lang="en-us"><seg>Community name must be 50 characters or fewer.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community renamed.">
+      <tuv xml:lang="en-us"><seg>Community renamed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community visibility navigator">
+      <tuv xml:lang="en-us"><seg>Community visibility navigator</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Community was not found.">
+      <tuv xml:lang="en-us"><seg>Community was not found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Compact">
+      <tuv xml:lang="en-us"><seg>Compact</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Condition rule">
+      <tuv xml:lang="en-us"><seg>Condition rule</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Conditional href">
+      <tuv xml:lang="en-us"><seg>Conditional href</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Conditional: variable operator value (e.g. sys_title &lt;&gt; &quot;&quot;). Extension: ext:FQN. Named rule: ref:name.">
+      <tuv xml:lang="en-us"><seg>Conditional: variable operator value (e.g. sys_title &lt;&gt; ""). Extension: ext:FQN. Named rule: ref:name.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Conditional: variable operator value. Extension: ext:FQN. Visibility cannot use ref:.">
+      <tuv xml:lang="en-us"><seg>Conditional: variable operator value. Extension: ext:FQN. Visibility cannot use ref:.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Conditionals">
+      <tuv xml:lang="en-us"><seg>Conditionals</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Conditions">
+      <tuv xml:lang="en-us"><seg>Conditions</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Config file">
+      <tuv xml:lang="en-us"><seg>Config file</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Config file must be a simple file name (no path separators or '..').">
+      <tuv xml:lang="en-us"><seg>Config file must be a simple file name (no path separators or '..').</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Configuration create / update / save not supported via this API">
+      <tuv xml:lang="en-us"><seg>Configuration create / update / save not supported via this API</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Configuration is locked by another user.">
+      <tuv xml:lang="en-us"><seg>Configuration is locked by another user.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Configuration not found or not allow-listed.">
+      <tuv xml:lang="en-us"><seg>Configuration not found or not allow-listed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Configuration saved.">
+      <tuv xml:lang="en-us"><seg>Configuration saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Configuration unlocked.">
+      <tuv xml:lang="en-us"><seg>Configuration unlocked.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Configure database publishing connection and target table bindings ($db.*). Edits update template bindings and persist when you save.">
+      <tuv xml:lang="en-us"><seg>Configure database publishing connection and target table bindings ($db.*). Edits update template bindings and persist when you save.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Configure result-pager settings for the selected resource: page size, page caps, and ordered sort columns. Paging is a query-path concern — -1 means all rows or all pages.">
+      <tuv xml:lang="en-us"><seg>Configure result-pager settings for the selected resource: page size, page caps, and ordered sort columns. Paging is a query-path concern — -1 means all rows or all pages.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Configure whether this Site reads content from the repository or from a Virtual Site adapter (Git filesystem, CSV filesystem, SQL database, HTTP JSON, object storage, RSS / Atom, iCalendar, or sitemap XML). Blank/repository keeps traditional repository content.">
+      <tuv xml:lang="en-us"><seg>Configure whether this Site reads content from the repository or from a Virtual Site adapter (Git filesystem, CSV filesystem, SQL database, HTTP JSON, object storage, RSS / Atom, iCalendar, or sitemap XML). Blank/repository keeps traditional repository content.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Confirm">
+      <tuv xml:lang="en-us"><seg>Confirm</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Confirm clone">
+      <tuv xml:lang="en-us"><seg>Confirm clone</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Confirm delete">
+      <tuv xml:lang="en-us"><seg>Confirm delete</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Connection test failed.">
+      <tuv xml:lang="en-us"><seg>Connection test failed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Connection test succeeded.">
+      <tuv xml:lang="en-us"><seg>Connection test succeeded.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content">
+      <tuv xml:lang="en-us"><seg>Content</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content editor system and user controls (UI-01). Create a user control, or open a row to save or delete. System controls stay read-only.">
+      <tuv xml:lang="en-us"><seg>Content editor system and user controls (UI-01). Create a user control, or open a row to save or delete. System controls stay read-only.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content may not be well-formed XML. Fix the markup before saving.">
+      <tuv xml:lang="en-us"><seg>Content may not be well-formed XML. Fix the markup before saving.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content may not be well-formed XML. Save anyway?">
+      <tuv xml:lang="en-us"><seg>Content may not be well-formed XML. Save anyway?</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type">
+      <tuv xml:lang="en-us"><seg>Content type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type created.">
+      <tuv xml:lang="en-us"><seg>Content type created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type deleted.">
+      <tuv xml:lang="en-us"><seg>Content type deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type description">
+      <tuv xml:lang="en-us"><seg>Content type description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type description cleared.">
+      <tuv xml:lang="en-us"><seg>Content type description cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type description saved.">
+      <tuv xml:lang="en-us"><seg>Content type description saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type design session">
+      <tuv xml:lang="en-us"><seg>Content type design session</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type editor sections">
+      <tuv xml:lang="en-us"><seg>Content type editor sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type icon preview">
+      <tuv xml:lang="en-us"><seg>Content type icon preview</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type imported.">
+      <tuv xml:lang="en-us"><seg>Content type imported.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type label">
+      <tuv xml:lang="en-us"><seg>Content type label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type label cleared. The content type name is unchanged.">
+      <tuv xml:lang="en-us"><seg>Content type label cleared. The content type name is unchanged.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type label saved.">
+      <tuv xml:lang="en-us"><seg>Content type label saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type name">
+      <tuv xml:lang="en-us"><seg>Content type name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type name is invalid (blank, spaces, or wildcard).">
+      <tuv xml:lang="en-us"><seg>Content type name is invalid (blank, spaces, or wildcard).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type name may only contain letters, digits, underscore, and period (or a Percussion GUID).">
+      <tuv xml:lang="en-us"><seg>Content type name may only contain letters, digits, underscore, and period (or a Percussion GUID).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type name or GUID">
+      <tuv xml:lang="en-us"><seg>Content type name or GUID</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type not found.">
+      <tuv xml:lang="en-us"><seg>Content type not found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type renamed.">
+      <tuv xml:lang="en-us"><seg>Content type renamed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content type workflow association can also be edited on the content type detail panel">
+      <tuv xml:lang="en-us"><seg>Content type workflow association can also be edited on the content type detail panel</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content types">
+      <tuv xml:lang="en-us"><seg>Content types</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content types associated with this template (name and GUID). Lock, then add or remove, then save (full replace). Empty list clears associations.">
+      <tuv xml:lang="en-us"><seg>Content types associated with this template (name and GUID). Lock, then add or remove, then save (full replace). Empty list clears associations.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Content types that include the selected shared field. A content type counts when it carries the field display mapping and the field is not excluded from that type.">
+      <tuv xml:lang="en-us"><seg>Content types that include the selected shared field. A content type counts when it carries the field display mapping and the field is not excluded from that type.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Context id">
+      <tuv xml:lang="en-us"><seg>Context id</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Context name">
+      <tuv xml:lang="en-us"><seg>Context name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Continue">
+      <tuv xml:lang="en-us"><seg>Continue</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Control (default sys_EditBox)">
+      <tuv xml:lang="en-us"><seg>Control (default sys_EditBox)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Control (optional)">
+      <tuv xml:lang="en-us"><seg>Control (optional)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Control display name is required">
+      <tuv xml:lang="en-us"><seg>Control display name is required</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Control edit session">
+      <tuv xml:lang="en-us"><seg>Control edit session</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Control editor sections">
+      <tuv xml:lang="en-us"><seg>Control editor sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Control name is invalid (blank, spaces, or wildcard).">
+      <tuv xml:lang="en-us"><seg>Control name is invalid (blank, spaces, or wildcard).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Control not found.">
+      <tuv xml:lang="en-us"><seg>Control not found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Control property values">
+      <tuv xml:lang="en-us"><seg>Control property values</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copied">
+      <tuv xml:lang="en-us"><seg>Copied</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copied to user action menu.">
+      <tuv xml:lang="en-us"><seg>Copied to user action menu.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copied.">
+      <tuv xml:lang="en-us"><seg>Copied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy">
+      <tuv xml:lang="en-us"><seg>Copy</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy action menu to user">
+      <tuv xml:lang="en-us"><seg>Copy action menu to user</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy content type">
+      <tuv xml:lang="en-us"><seg>Copy content type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy failed">
+      <tuv xml:lang="en-us"><seg>Copy failed</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy from (optional)">
+      <tuv xml:lang="en-us"><seg>Copy from (optional)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy includes the source steps and transitions. The new name must be unique and does not change the source.">
+      <tuv xml:lang="en-us"><seg>Copy includes the source steps and transitions. The new name must be unique and does not change the source.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy link problems">
+      <tuv xml:lang="en-us"><seg>Copy link problems</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy role">
+      <tuv xml:lang="en-us"><seg>Copy role</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy source">
+      <tuv xml:lang="en-us"><seg>Copy source</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy to User">
+      <tuv xml:lang="en-us"><seg>Copy to User</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Copy workflow">
+      <tuv xml:lang="en-us"><seg>Copy workflow</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add a role to this transition.">
+      <tuv xml:lang="en-us"><seg>Could not add a role to this transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add local field.">
+      <tuv xml:lang="en-us"><seg>Could not add local field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add shared field.">
+      <tuv xml:lang="en-us"><seg>Could not add shared field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add system field.">
+      <tuv xml:lang="en-us"><seg>Could not add system field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add the aging transition.">
+      <tuv xml:lang="en-us"><seg>Could not add the aging transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add the choice.">
+      <tuv xml:lang="en-us"><seg>Could not add the choice.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add the external link.">
+      <tuv xml:lang="en-us"><seg>Could not add the external link.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add the repeated aging transition.">
+      <tuv xml:lang="en-us"><seg>Could not add the repeated aging transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add the role.">
+      <tuv xml:lang="en-us"><seg>Could not add the role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add the section.">
+      <tuv xml:lang="en-us"><seg>Could not add the section.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add the system-field aging transition.">
+      <tuv xml:lang="en-us"><seg>Could not add the system-field aging transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not add the user to this role.">
+      <tuv xml:lang="en-us"><seg>Could not add the user to this role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not allow every role to fire this transition.">
+      <tuv xml:lang="en-us"><seg>Could not allow every role to fire this transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not attach the notification.">
+      <tuv xml:lang="en-us"><seg>Could not attach the notification.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not build Virtual Site.">
+      <tuv xml:lang="en-us"><seg>Could not build Virtual Site.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the aging interval.">
+      <tuv xml:lang="en-us"><seg>Could not change the aging interval.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the choice description.">
+      <tuv xml:lang="en-us"><seg>Could not change the choice description.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the choice label.">
+      <tuv xml:lang="en-us"><seg>Could not change the choice label.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the choice sequence.">
+      <tuv xml:lang="en-us"><seg>Could not change the choice sequence.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the choice value.">
+      <tuv xml:lang="en-us"><seg>Could not change the choice value.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the content type description.">
+      <tuv xml:lang="en-us"><seg>Could not change the content type description.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the content type label.">
+      <tuv xml:lang="en-us"><seg>Could not change the content type label.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the display format description.">
+      <tuv xml:lang="en-us"><seg>Could not change the display format description.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the display format label.">
+      <tuv xml:lang="en-us"><seg>Could not change the display format label.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the field required flag.">
+      <tuv xml:lang="en-us"><seg>Could not change the field required flag.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the field searchable flag.">
+      <tuv xml:lang="en-us"><seg>Could not change the field searchable flag.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the keyword description.">
+      <tuv xml:lang="en-us"><seg>Could not change the keyword description.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the keyword label.">
+      <tuv xml:lang="en-us"><seg>Could not change the keyword label.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the keyword sequence.">
+      <tuv xml:lang="en-us"><seg>Could not change the keyword sequence.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the landing page template.">
+      <tuv xml:lang="en-us"><seg>Could not change the landing page template.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale calendar.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale calendar.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale currency code.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale currency code.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale currency pattern.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale currency pattern.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale date pattern.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale date pattern.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale date-time pattern.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale date-time pattern.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale decimal separator.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale decimal separator.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale default timezone.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale default timezone.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale description.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale description.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale enabled status.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale enabled status.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale fallback chain.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale fallback chain.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale first day of week.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale first day of week.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale grouping separator.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale grouping separator.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale label.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale label.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale measurement system.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale measurement system.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale numbering system.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale numbering system.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale text direction.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale text direction.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the locale time pattern.">
+      <tuv xml:lang="en-us"><seg>Could not change the locale time pattern.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the slot description.">
+      <tuv xml:lang="en-us"><seg>Could not change the slot description.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the slot label.">
+      <tuv xml:lang="en-us"><seg>Could not change the slot label.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the system-field date column.">
+      <tuv xml:lang="en-us"><seg>Could not change the system-field date column.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the template description.">
+      <tuv xml:lang="en-us"><seg>Could not change the template description.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not change the template label.">
+      <tuv xml:lang="en-us"><seg>Could not change the template label.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not clear the choice description.">
+      <tuv xml:lang="en-us"><seg>Could not clear the choice description.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not copy action menu.">
+      <tuv xml:lang="en-us"><seg>Could not copy action menu.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not copy content type.">
+      <tuv xml:lang="en-us"><seg>Could not copy content type.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not copy the role.">
+      <tuv xml:lang="en-us"><seg>Could not copy the role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not copy workflow.">
+      <tuv xml:lang="en-us"><seg>Could not copy workflow.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create community.">
+      <tuv xml:lang="en-us"><seg>Could not create community.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create content type.">
+      <tuv xml:lang="en-us"><seg>Could not create content type.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create file.">
+      <tuv xml:lang="en-us"><seg>Could not create file.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create folder.">
+      <tuv xml:lang="en-us"><seg>Could not create folder.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create pipeline application.">
+      <tuv xml:lang="en-us"><seg>Could not create pipeline application.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create relationship type.">
+      <tuv xml:lang="en-us"><seg>Could not create relationship type.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create site.">
+      <tuv xml:lang="en-us"><seg>Could not create site.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create the role.">
+      <tuv xml:lang="en-us"><seg>Could not create the role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create user control.">
+      <tuv xml:lang="en-us"><seg>Could not create user control.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not create workflow.">
+      <tuv xml:lang="en-us"><seg>Could not create workflow.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete action menu.">
+      <tuv xml:lang="en-us"><seg>Could not delete action menu.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete community.">
+      <tuv xml:lang="en-us"><seg>Could not delete community.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete content type.">
+      <tuv xml:lang="en-us"><seg>Could not delete content type.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete display format.">
+      <tuv xml:lang="en-us"><seg>Could not delete display format.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete extension.">
+      <tuv xml:lang="en-us"><seg>Could not delete extension.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete item filter.">
+      <tuv xml:lang="en-us"><seg>Could not delete item filter.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete local field.">
+      <tuv xml:lang="en-us"><seg>Could not delete local field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete locale.">
+      <tuv xml:lang="en-us"><seg>Could not delete locale.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete pipeline application.">
+      <tuv xml:lang="en-us"><seg>Could not delete pipeline application.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete relationship type.">
+      <tuv xml:lang="en-us"><seg>Could not delete relationship type.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete search.">
+      <tuv xml:lang="en-us"><seg>Could not delete search.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete shared field group.">
+      <tuv xml:lang="en-us"><seg>Could not delete shared field group.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete shared field.">
+      <tuv xml:lang="en-us"><seg>Could not delete shared field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete site.">
+      <tuv xml:lang="en-us"><seg>Could not delete site.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete slot.">
+      <tuv xml:lang="en-us"><seg>Could not delete slot.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete system field.">
+      <tuv xml:lang="en-us"><seg>Could not delete system field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete the aging transition.">
+      <tuv xml:lang="en-us"><seg>Could not delete the aging transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete the external link.">
+      <tuv xml:lang="en-us"><seg>Could not delete the external link.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete the notification definition.">
+      <tuv xml:lang="en-us"><seg>Could not delete the notification definition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete the role.">
+      <tuv xml:lang="en-us"><seg>Could not delete the role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete the section.">
+      <tuv xml:lang="en-us"><seg>Could not delete the section.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete this path.">
+      <tuv xml:lang="en-us"><seg>Could not delete this path.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete user control.">
+      <tuv xml:lang="en-us"><seg>Could not delete user control.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete view.">
+      <tuv xml:lang="en-us"><seg>Could not delete view.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete workflow step.">
+      <tuv xml:lang="en-us"><seg>Could not delete workflow step.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete workflow transition.">
+      <tuv xml:lang="en-us"><seg>Could not delete workflow transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not delete workflow.">
+      <tuv xml:lang="en-us"><seg>Could not delete workflow.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not detach shared field.">
+      <tuv xml:lang="en-us"><seg>Could not detach shared field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not detach the notification.">
+      <tuv xml:lang="en-us"><seg>Could not detach the notification.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not disable pipeline application.">
+      <tuv xml:lang="en-us"><seg>Could not disable pipeline application.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not download application file.">
+      <tuv xml:lang="en-us"><seg>Could not download application file.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not download the file.">
+      <tuv xml:lang="en-us"><seg>Could not download the file.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not enable pipeline application.">
+      <tuv xml:lang="en-us"><seg>Could not enable pipeline application.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not execute pipeline resource.">
+      <tuv xml:lang="en-us"><seg>Could not execute pipeline resource.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not execute view.">
+      <tuv xml:lang="en-us"><seg>Could not execute view.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not export content type.">
+      <tuv xml:lang="en-us"><seg>Could not export content type.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not export pipeline application.">
+      <tuv xml:lang="en-us"><seg>Could not export pipeline application.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not export template.">
+      <tuv xml:lang="en-us"><seg>Could not export template.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not import content type.">
+      <tuv xml:lang="en-us"><seg>Could not import content type.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not import pipeline application.">
+      <tuv xml:lang="en-us"><seg>Could not import pipeline application.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not import template.">
+      <tuv xml:lang="en-us"><seg>Could not import template.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not include field.">
+      <tuv xml:lang="en-us"><seg>Could not include field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not list columns for this table.">
+      <tuv xml:lang="en-us"><seg>Could not list columns for this table.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not list tables for this datasource.">
+      <tuv xml:lang="en-us"><seg>Could not list tables for this datasource.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not list this folder.">
+      <tuv xml:lang="en-us"><seg>Could not list this folder.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load API key scopes.">
+      <tuv xml:lang="en-us"><seg>Could not load API key scopes.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load Database Explorer datasources.">
+      <tuv xml:lang="en-us"><seg>Could not load Database Explorer datasources.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load File Explorer roots.">
+      <tuv xml:lang="en-us"><seg>Could not load File Explorer roots.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load OpenAPI for this pipeline.">
+      <tuv xml:lang="en-us"><seg>Could not load OpenAPI for this pipeline.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load Problems.">
+      <tuv xml:lang="en-us"><seg>Could not load Problems.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load Virtual Site source.">
+      <tuv xml:lang="en-us"><seg>Could not load Virtual Site source.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load allowed content types.">
+      <tuv xml:lang="en-us"><seg>Could not load allowed content types.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load application file.">
+      <tuv xml:lang="en-us"><seg>Could not load application file.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load application files.">
+      <tuv xml:lang="en-us"><seg>Could not load application files.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load applications.">
+      <tuv xml:lang="en-us"><seg>Could not load applications.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load assignment types.">
+      <tuv xml:lang="en-us"><seg>Could not load assignment types.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load auto-translations for this locale.">
+      <tuv xml:lang="en-us"><seg>Could not load auto-translations for this locale.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load auto-translations.">
+      <tuv xml:lang="en-us"><seg>Could not load auto-translations.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load cache configuration.">
+      <tuv xml:lang="en-us"><seg>Could not load cache configuration.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load catalogs for auto-translation rows.">
+      <tuv xml:lang="en-us"><seg>Could not load catalogs for auto-translation rows.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load communities for the visibility navigator.">
+      <tuv xml:lang="en-us"><seg>Could not load communities for the visibility navigator.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load configuration.">
+      <tuv xml:lang="en-us"><seg>Could not load configuration.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load content type, workflow, or community choices.">
+      <tuv xml:lang="en-us"><seg>Could not load content type, workflow, or community choices.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load control property values.">
+      <tuv xml:lang="en-us"><seg>Could not load control property values.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load default ACL template preference.">
+      <tuv xml:lang="en-us"><seg>Could not load default ACL template preference.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load field rule expressions.">
+      <tuv xml:lang="en-us"><seg>Could not load field rule expressions.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load item-level exits.">
+      <tuv xml:lang="en-us"><seg>Could not load item-level exits.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load last request trace.">
+      <tuv xml:lang="en-us"><seg>Could not load last request trace.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load navigation sections.">
+      <tuv xml:lang="en-us"><seg>Could not load navigation sections.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load notification definitions.">
+      <tuv xml:lang="en-us"><seg>Could not load notification definitions.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load notifications for that transition.">
+      <tuv xml:lang="en-us"><seg>Could not load notifications for that transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load objects for this community.">
+      <tuv xml:lang="en-us"><seg>Could not load objects for this community.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load pipe IR.">
+      <tuv xml:lang="en-us"><seg>Could not load pipe IR.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load results paging.">
+      <tuv xml:lang="en-us"><seg>Could not load results paging.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load roles catalog.">
+      <tuv xml:lang="en-us"><seg>Could not load roles catalog.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load server configs.">
+      <tuv xml:lang="en-us"><seg>Could not load server configs.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load snippet library.">
+      <tuv xml:lang="en-us"><seg>Could not load snippet library.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load system or shared field catalog.">
+      <tuv xml:lang="en-us"><seg>Could not load system or shared field catalog.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load system-def application flow.">
+      <tuv xml:lang="en-us"><seg>Could not load system-def application flow.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load system-def stylesheets.">
+      <tuv xml:lang="en-us"><seg>Could not load system-def stylesheets.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load the current object list.">
+      <tuv xml:lang="en-us"><seg>Could not load the current object list.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load the file preview.">
+      <tuv xml:lang="en-us"><seg>Could not load the file preview.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load the row preview.">
+      <tuv xml:lang="en-us"><seg>Could not load the row preview.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load the saved sort preference.">
+      <tuv xml:lang="en-us"><seg>Could not load the saved sort preference.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load users for this role.">
+      <tuv xml:lang="en-us"><seg>Could not load users for this role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load users to copy. Nothing was copied.">
+      <tuv xml:lang="en-us"><seg>Could not load users to copy. Nothing was copied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load validation problems.">
+      <tuv xml:lang="en-us"><seg>Could not load validation problems.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load where-used list.">
+      <tuv xml:lang="en-us"><seg>Could not load where-used list.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not load workflow graph.">
+      <tuv xml:lang="en-us"><seg>Could not load workflow graph.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not lock application file.">
+      <tuv xml:lang="en-us"><seg>Could not lock application file.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Could not lock configuration.">
+      <tuv xml:lang="en-us"><seg>Could not lock configuration.</seg></tuv>
+    </tu>
   </body>
 </tmx>
