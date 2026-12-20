@@ -327,6 +327,44 @@ def test_queue_numbers_shapes():
         assert nqc.queue_numbers(p) == [9, 10]
 
 
+def test_queue_numbers_slotted_entries_keep_numeric_ints_and_digit_strings():
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "q.json"
+        p.write_text(json.dumps({"slotted_for_work": [
+            3, "4", "file:blocker:4:0", "7", None, 3, "8",
+        ]}))
+        assert nqc.queue_numbers(p) == [3, 4, 7, 8]
+
+
+def test_queue_numbers_decision_queue_defaults_and_number_fallback():
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "q.json"
+        p.write_text(json.dumps({"queue": [
+            {"issue_number": 11},
+            {"number": 12, "disposition": "implement"},
+            {"number": 13, "disposition": "split"},
+            {"issue_number": 14, "disposition": "skip"},
+            {"issue_number": 15, "disposition": "defer"},
+            {"number": 12, "disposition": "implement"},
+        ]}))
+        assert nqc.queue_numbers(p) == [11, 12, 13]
+
+
+def test_queue_numbers_top_level_list_ignores_non_numeric_entries():
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "q.json"
+        p.write_text(json.dumps(["21", 22, "file:blocker:22:0", None, "21", "x"]))
+        assert nqc.queue_numbers(p) == [21, 22]
+
+
+def test_queue_numbers_non_queue_json_shapes_return_empty():
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "q.json"
+        for shape in ({}, {"slotted_for_work": "nope"}, {"queue": None}, "text", 17, None):
+            p.write_text(json.dumps(shape))
+            assert nqc.queue_numbers(p) == []
+
+
 def test_cli_claim_round_trip():
     gh = FakeGh()
     gh.add(40)
