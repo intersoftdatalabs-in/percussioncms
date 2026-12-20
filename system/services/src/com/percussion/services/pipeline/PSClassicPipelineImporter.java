@@ -837,23 +837,45 @@ public final class PSClassicPipelineImporter {
       stage.setMaxPages(pager.getMaxPages());
       stage.setMaxPageLinks(pager.getMaxPageLinks());
     }
-    if (pipe instanceof PSQueryPipe qp && qp.getDataSelector() != null) {
-      PSCollection sorts = qp.getDataSelector().getSortedColumns();
-      if (sorts != null && !sorts.isEmpty()) {
-        List<PagerSortIr> sortIr = new ArrayList<>();
-        for (int i = 0; i < sorts.size(); i++) {
-          Object o = sorts.get(i);
-          if (o instanceof PSSortedColumn col) {
-            String colText = col.getValueText();
-            if (colText != null && !colText.isBlank()) {
-              sortIr.add(new PagerSortIr(colText, col.isAscending()));
-            }
-          }
-        }
-        stage.setSort(sortIr);
-      }
+    List<PagerSortIr> sortIr = extractPagerSorts(pipe);
+    if (sortIr != null) {
+      stage.setSort(sortIr);
     }
     return stage;
+  }
+
+  /**
+   * Ordered pager sorts from a query pipe's data selector, or {@code null} when the pipe has no
+   * sorted columns (preserving the stage's default empty sort list). A non-empty sorted-columns
+   * collection yields a (possibly empty after filtering) list, exactly as the inline mapping did.
+   */
+  private static List<PagerSortIr> extractPagerSorts(PSPipe pipe) {
+    if (!(pipe instanceof PSQueryPipe qp) || qp.getDataSelector() == null) {
+      return null;
+    }
+    PSCollection sorts = qp.getDataSelector().getSortedColumns();
+    if (sorts == null || sorts.isEmpty()) {
+      return null;
+    }
+    List<PagerSortIr> sortIr = new ArrayList<>();
+    for (int i = 0; i < sorts.size(); i++) {
+      PagerSortIr sort = toPagerSortIr(sorts.get(i));
+      if (sort != null) {
+        sortIr.add(sort);
+      }
+    }
+    return sortIr;
+  }
+
+  private static PagerSortIr toPagerSortIr(Object entry) {
+    if (!(entry instanceof PSSortedColumn col)) {
+      return null;
+    }
+    String colText = col.getValueText();
+    if (colText == null || colText.isBlank()) {
+      return null;
+    }
+    return new PagerSortIr(colText, col.isAscending());
   }
 
   private static CacheStageIr mapCache(PSResourceCacheSettings settings) {
@@ -863,31 +885,49 @@ public final class PSClassicPipelineImporter {
     }
     stage.setPresent(true);
     stage.setEnabled(settings.isCachingEnabled());
+    stage.setAdditionalKeys(extractCacheAdditionalKeys(settings));
+    stage.setDependencies(extractCacheDependencies(settings));
+    return stage;
+  }
+
+  private static List<String> extractCacheAdditionalKeys(PSResourceCacheSettings settings) {
     List<String> keys = new ArrayList<>();
     var keyIt = settings.getAdditionalKeys();
     while (keyIt != null && keyIt.hasNext()) {
-      Object k = keyIt.next();
-      if (k instanceof IPSReplacementValue val && val.getValueDisplayText() != null) {
-        String text = val.getValueDisplayText().trim();
-        if (!text.isEmpty()) {
-          keys.add(text);
-        }
+      String text = cacheKeyText(keyIt.next());
+      if (text != null) {
+        keys.add(text);
       }
     }
-    stage.setAdditionalKeys(keys);
+    return keys;
+  }
+
+  private static String cacheKeyText(Object entry) {
+    if (!(entry instanceof IPSReplacementValue val) || val.getValueDisplayText() == null) {
+      return null;
+    }
+    String text = val.getValueDisplayText().trim();
+    return text.isEmpty() ? null : text;
+  }
+
+  private static List<String> extractCacheDependencies(PSResourceCacheSettings settings) {
     List<String> deps = new ArrayList<>();
     var depIt = settings.getDependencies();
     while (depIt != null && depIt.hasNext()) {
-      Object d = depIt.next();
-      if (d != null) {
-        String text = d.toString().trim();
-        if (!text.isEmpty()) {
-          deps.add(text);
-        }
+      String text = cacheDependencyText(depIt.next());
+      if (text != null) {
+        deps.add(text);
       }
     }
-    stage.setDependencies(deps);
-    return stage;
+    return deps;
+  }
+
+  private static String cacheDependencyText(Object entry) {
+    if (entry == null) {
+      return null;
+    }
+    String text = entry.toString().trim();
+    return text.isEmpty() ? null : text;
   }
 
   private static UpdaterStageIr mapUpdater(PSDataSynchronizer sync) {
