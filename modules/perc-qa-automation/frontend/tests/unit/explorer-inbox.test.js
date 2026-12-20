@@ -201,6 +201,20 @@ describe("explorer-inbox helpers (#3241)", () => {
       }),
       true,
     );
+    // H2 / QA-mode cells fail instead of soft-skipping (#8650).
+    assert.equal(
+      shouldSkipMissingInboxCatalog({
+        catalogEmpty: true,
+        leafVisible: false,
+        treeVisible: false,
+        h2: true,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldSkipMissingInboxCatalog({ catalogEmpty: true, h2: true }),
+      false,
+    );
   });
 
   it("shouldExpandViewsGroup is false when already expanded", () => {

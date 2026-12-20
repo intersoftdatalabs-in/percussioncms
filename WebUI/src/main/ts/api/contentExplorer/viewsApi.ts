@@ -58,6 +58,25 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
+ * Normalize the execute {@code children} field to an array. The live
+ * JSON/JAXB wire collapses a single-element list to one object
+ * ({@code "children": {…}}), while two or more rows arrive as an array;
+ * dropping the object showed "No items in this view" for a one-row Inbox
+ * (#8650).
+ */
+function asViewResultItems(value: unknown): ViewResultItem[] {
+  if (Array.isArray(value)) {
+    return value.filter(
+      (x) => x != null && typeof x === "object",
+    ) as ViewResultItem[];
+  }
+  if (value != null && typeof value === "object") {
+    return [value as ViewResultItem];
+  }
+  return [];
+}
+
+/**
  * Wrap execute overrides under {@link VIEW_EXECUTE_REQUEST_ROOT}.
  * Does not double-wrap an already-enveloped payload.
  */
@@ -87,7 +106,7 @@ export function unwrapViewExecuteResult(payload: unknown): ViewExecuteResult {
   const nested =
     root.ViewExecuteResult ??
     root.viewExecuteResult ??
-    (Array.isArray(root.children) ||
+    (root.children !== undefined ||
     typeof root.totalCount === "number" ||
     typeof root.startIndex === "number"
       ? root
@@ -96,9 +115,7 @@ export function unwrapViewExecuteResult(payload: unknown): ViewExecuteResult {
     return { children: [], totalCount: 0, startIndex: 1 };
   }
   const body = nested as ViewExecuteResult;
-  const children = Array.isArray(body.children)
-    ? (body.children as ViewResultItem[])
-    : [];
+  const children = asViewResultItems(body.children);
   return {
     children,
     totalCount: typeof body.totalCount === "number" ? body.totalCount : children.length,

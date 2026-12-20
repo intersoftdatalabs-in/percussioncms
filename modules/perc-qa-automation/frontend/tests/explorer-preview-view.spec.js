@@ -26,6 +26,13 @@
  * H2 demo-sites list a previewable row (or REST finds a page). Fail
  * instead of skip on H2 when no previewable row exists (#3627).</p>
  *
+ * <p>Deterministic H2 fixture (#8650): {@code perc-devctl qa-up} passes
+ * {@code --demo-sites} by default (#3001), so the H2 QA cell seeds
+ * {@code Sites/CorporateInvestments} and {@code Sites/EnterpriseInvestments}
+ * with previewable pages; {@link findListedPageViaRest} finds the fixture
+ * page via REST. QA-mode cells (detected by {@code isH2QaEnv}) fail instead
+ * of hitting {@code test.skip}.</p>
+ *
  * <p>Tags: {@code @explorer-preview-view} {@code @preview} {@code @smoke}</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
@@ -484,9 +491,15 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
           previewableRowCount: previewableCount,
         })
       ) {
+        // Non-QA dev cells only: QA-mode cells (H2 / TEST_CMS_URL) never
+        // reach this branch — they fail on a missing fixture (#3627 / #8650).
         test.skip(true, noListedPageSkipMessage());
         return;
       }
+      expect(
+        listed || previewableCount > 0,
+        "Preview fixture must be a REST-listed page or a previewable UI row on the QA cell (#8650)",
+      ).toBeTruthy();
 
       const itemRows = list.locator(
         'tbody tr[data-testid^="detail-row-"][data-row-kind="item"]',
