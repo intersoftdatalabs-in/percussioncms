@@ -320,6 +320,104 @@ class SanitizeTests(unittest.TestCase):
             )
         )
 
+    def test_fix_tree_mode_sanitizes_markdown_files(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "reviews"
+            nested = root / "nested"
+            nested.mkdir(parents=True)
+            target = nested / "issue-2-erlang.md"
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture data;
+            # foreign text path, not a filesystem join.
+            target.write_text(
+                "- Persona source: /home/nate/.local/share/mkd/agents/erlang\n"
+                "need OPENROUTER_API_KEY set\n",
+                encoding="utf-8",
+            )
+            untouched = nested / "notes.txt"
+            untouched.write_text("OPENROUTER_API_KEY\n", encoding="utf-8")
+            rc = sanitize_erlang_review.main(["--fix-tree", str(root)])
+            self.assertEqual(0, rc)
+            cleaned = target.read_text(encoding="utf-8")
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture data;
+            # foreign text path, not a filesystem join.
+            self.assertNotIn("/home/nate", cleaned)
+            self.assertNotIn("OPENROUTER_API_KEY", cleaned)
+            self.assertIn("~/.local/share/mkd/agents/erlang", cleaned)
+            self.assertEqual(
+                "OPENROUTER_API_KEY\n", untouched.read_text(encoding="utf-8")
+            )
+
+    def test_check_mode_exit_codes(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dirty = Path(tmp) / "dirty.md"
+            dirty_text = (
+                "need OPENROUTER_API_KEY set\n"
+            )
+            dirty.write_text(dirty_text, encoding="utf-8")
+            clean = Path(tmp) / "clean.md"
+            clean.write_text("- nothing to redact\n", encoding="utf-8")
+            self.assertEqual(
+                1, sanitize_erlang_review.main(["--in", str(dirty), "--check"])
+            )
+            self.assertEqual(
+                0, sanitize_erlang_review.main(["--in", str(clean), "--check"])
+            )
+
+    def test_in_out_mode_sanitizes_file_to_file(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "raw.md"
+            dst = Path(tmp) / "clean.md"
+            raw_text = (
+                "need OPENROUTER_API_KEY set\n"
+            )
+            src.write_text(raw_text, encoding="utf-8")
+            rc = sanitize_erlang_review.main(
+                ["--in", str(src), "--out", str(dst)]
+            )
+            self.assertEqual(0, rc)
+            self.assertEqual(
+                "need <llm-provider-key-env> set\n",
+                dst.read_text(encoding="utf-8"),
+            )
+
+    def test_stdin_stdout_mode_sanitizes(self) -> None:
+        from io import StringIO
+        from unittest import mock
+
+        class _Pipe:
+            def isatty(self) -> bool:
+                return False
+
+            def read(self) -> str:
+                return "need OPENROUTER_API_KEY set\n"
+
+        out = StringIO()
+        with mock.patch.object(sanitize_erlang_review.sys, "stdin", _Pipe()), \
+                mock.patch.object(sanitize_erlang_review.sys, "stdout", out):
+            rc = sanitize_erlang_review.main([])
+        self.assertEqual(0, rc)
+        self.assertEqual("need <llm-provider-key-env> set\n", out.getvalue())
+
+    def test_tty_stdin_without_input_errors(self) -> None:
+        from unittest import mock
+
+        class _TtyStdin:
+            def isatty(self) -> bool:
+                return True
+
+        with mock.patch.object(
+            sanitize_erlang_review.sys, "stdin", _TtyStdin()
+        ):
+            with self.assertRaises(SystemExit) as ctx:
+                sanitize_erlang_review.main([])
+        self.assertEqual(2, ctx.exception.code)
+
 
 if __name__ == "__main__":
     unittest.main()

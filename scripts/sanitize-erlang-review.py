@@ -59,6 +59,7 @@ import argparse
 import logging
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -356,7 +357,7 @@ def find_leaks(text: str, repo_root: Path | None = None) -> list[str]:
     return hits
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Redact operator-machine details from Erlang review markdown."
     )
@@ -371,45 +372,63 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fix-file-urls", dest="fix_file_urls", default=None,
                         help="Rewrite only local file:// links to repo-relative "
                              "paths in every *.md file under this directory.")
+    return parser
+
+
+def _apply_to_tree(
+    root: Path,
+    transform: Callable[[str, Path | None], str],
+    summary: str,
+) -> int:
+    """Apply *transform* in place to every ``*.md`` file under *root*."""
+    repo_root = _detect_repo_root(root) or _detect_repo_root()
+    changed = 0
+    for path in sorted(root.rglob("*.md")):
+        original = path.read_text(encoding="utf-8")
+        cleaned = transform(original, repo_root)
+        if cleaned != original:
+            path.write_text(cleaned, encoding="utf-8")
+            changed += 1
+    log.info(summary, changed, root)
+    return 0
+
+
+def _read_input(
+    args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> str:
+    if args.in_path is not None:
+        return Path(args.in_path).read_text(encoding="utf-8")
+    if sys.stdin.isatty():
+        parser.error("no input: pass --in <file> or pipe markdown on stdin")
+    return sys.stdin.read()
+
+
+def _write_output(cleaned: str, out_path: str | None) -> None:
+    if out_path is not None:
+        Path(out_path).write_text(cleaned, encoding="utf-8")
+    else:
+        sys.stdout.write(cleaned)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
 
     if args.fix_tree is not None:
-        root = Path(args.fix_tree)
-        repo_root = _detect_repo_root(root) or _detect_repo_root()
-        changed = 0
-        for path in sorted(root.rglob("*.md")):
-            original = path.read_text(encoding="utf-8")
-            cleaned = sanitize_text(original, repo_root)
-            if cleaned != original:
-                path.write_text(cleaned, encoding="utf-8")
-                changed += 1
-        log.info("sanitized %d file(s) under %s", changed, root)
-        return 0
-
+        return _apply_to_tree(
+            Path(args.fix_tree), sanitize_text,
+            "sanitized %d file(s) under %s",
+        )
     if args.fix_file_urls is not None:
-        root = Path(args.fix_file_urls)
-        repo_root = _detect_repo_root(root) or _detect_repo_root()
-        changed = 0
-        for path in sorted(root.rglob("*.md")):
-            original = path.read_text(encoding="utf-8")
-            cleaned = rewrite_file_urls(original, repo_root)
-            if cleaned != original:
-                path.write_text(cleaned, encoding="utf-8")
-                changed += 1
-        log.info("rewrote file:// links in %d file(s) under %s", changed, root)
-        return 0
+        return _apply_to_tree(
+            Path(args.fix_file_urls), rewrite_file_urls,
+            "rewrote file:// links in %d file(s) under %s",
+        )
 
-    if args.in_path is not None:
-        text = Path(args.in_path).read_text(encoding="utf-8")
-    elif sys.stdin.isatty():
-        parser.error("no input: pass --in <file> or pipe markdown on stdin")
-        return 2
-    else:
-        text = sys.stdin.read()
-
+    text = _read_input(args, parser)
     if args.check:
         hits = find_leaks(text, _detect_repo_root())
         for hit in hits:
@@ -417,10 +436,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if hits else 0
 
     cleaned = sanitize_text(text, _detect_repo_root())
-    if args.out_path is not None:
-        Path(args.out_path).write_text(cleaned, encoding="utf-8")
-    else:
-        sys.stdout.write(cleaned)
+    _write_output(cleaned, args.out_path)
     return 0
 
 
