@@ -49,17 +49,20 @@ import org.xml.sax.InputSource;
  * catalog entries in {@code DeveloperUi.tmx} (issue #8680, parent #1690), modeled after
  * {@code PSAssemblyMessagesTmxParityTest}.
  *
- * <p>Batch A owns the alphabetical slice {@code $.data.items} through {@code Could not lock
- * configuration.}. This test asserts 100% parity for every referenced key inside that slice and
- * reports the remaining missing key count still owned by batches B-D (#8681, #8682, #8683). It is
- * an English-catalog parity guard only: non-en locales back-fill later via
- * {@code i18n_translate.py}, so no non-en (or {@code lou}) segment is required here.
+ * <p>Batch A (#8680) owns the alphabetical slice {@code $.data.items} through {@code Could not
+ * lock configuration.}; batch B (#8681) owns the next slice {@code Could not lock content type.}
+ * through {@code Locale}. This test asserts 100% parity for every referenced key inside the
+ * combined enforced range ({@code $.data.items} through {@code Locale}) and reports the remaining
+ * missing key count still owned by batches C-D (#8682, #8683). It is an English-catalog parity
+ * guard only: non-en locales back-fill later via {@code i18n_translate.py}, so no non-en (or
+ * {@code lou}) segment is required here.
  */
 public class PSDeveloperMessagesTmxParityTest {
 
   private static final String PREFIX = "perc.ui.developer@";
   private static final String BATCH_A_START = PREFIX + "$.data.items";
   private static final String BATCH_A_END = PREFIX + "Could not lock configuration.";
+  private static final String BATCH_B_END = PREFIX + "Locale";
 
   private static final Pattern DOUBLE_QUOTED_LITERAL =
       Pattern.compile("\"(?:[^\"\\\\\\r\\n]|\\\\.)*\"");
@@ -68,7 +71,7 @@ public class PSDeveloperMessagesTmxParityTest {
   private static final Pattern BACKTICK_LITERAL = Pattern.compile("`(?:[^`\\\\]|\\\\.)*`");
 
   @Test
-  public void developerKeysInBatchARange_areCatalogedInDeveloperUiTmx() throws Exception {
+  public void developerKeysInBatchAAndBRange_areCatalogedInDeveloperUiTmx() throws Exception {
     Path tsRoot = resolveWebUiTsRoot();
     assertNotNull(tsRoot, "WebUI/src/main/ts directory not found");
 
@@ -78,39 +81,41 @@ public class PSDeveloperMessagesTmxParityTest {
     Set<String> tsKeys = extractDeveloperKeys(tsRoot);
     assertFalse(tsKeys.isEmpty(), "Expected perc.ui.developer@ keys under WebUI/src/main/ts");
 
-    List<String> batchAKeys =
+    List<String> enforcedKeys =
         tsKeys.stream()
-            .filter(k -> k.compareTo(BATCH_A_START) >= 0 && k.compareTo(BATCH_A_END) <= 0)
+            .filter(k -> k.compareTo(BATCH_A_START) >= 0 && k.compareTo(BATCH_B_END) <= 0)
             .sorted()
             .toList();
-    assertFalse(batchAKeys.isEmpty(), "Expected perc.ui.developer@ keys in batch A's range");
+    assertFalse(
+        enforcedKeys.isEmpty(), "Expected perc.ui.developer@ keys in the batch A-B range");
 
     Document doc = parse(developerTmx);
     Map<String, List<String>> enSegsByTuid = loadDeveloperEnSegments(doc);
     List<String> missing = new ArrayList<>();
     List<String> mismatched = new ArrayList<>();
-    for (String tuid : batchAKeys) {
+    for (String tuid : enforcedKeys) {
       collectParityMismatch(tuid, enSegsByTuid.get(tuid), missing, mismatched);
     }
-    List<String> remaining = missingKeysAfterBatchA(tsKeys, enSegsByTuid);
+    List<String> remaining = missingKeysAfterEnforcedRange(tsKeys, enSegsByTuid);
     System.out.printf(
-        "PSDeveloperMessagesTmxParityTest: batch A range has %d keys; remaining missing keys for"
-            + " batches B-D: %d%n",
-        batchAKeys.size(), remaining.size());
+        "PSDeveloperMessagesTmxParityTest: batch A-B range has %d keys; remaining missing keys for"
+            + " batches C-D: %d%n",
+        enforcedKeys.size(), remaining.size());
 
     assertTrue(
-        missing.isEmpty(), "DeveloperUi.tmx missing batch A perc.ui.developer@ keys: " + missing);
+        missing.isEmpty(),
+        "DeveloperUi.tmx missing batch A-B perc.ui.developer@ keys: " + missing);
     assertTrue(
         mismatched.isEmpty(),
         "DeveloperUi.tmx en-us segments differ from WebUI/src/main/ts literals: " + mismatched);
   }
 
   /**
-   * Batch A entries are cataloged at most once; duplicate {@code tuid}s resolve last-wins at
+   * Batch A-B entries are cataloged at most once; duplicate {@code tuid}s resolve last-wins at
    * runtime and are order-fragile (see {@code PSTmxCatalogIntegrityTest}).
    */
   @Test
-  public void batchACatalogEntries_haveNoDuplicateTuids() throws Exception {
+  public void batchAAndBCatalogEntries_haveNoDuplicateTuids() throws Exception {
     Path developerTmx = resolveDeveloperUiTmx();
     assertNotNull(developerTmx, "DeveloperUi.tmx not found");
 
@@ -120,7 +125,7 @@ public class PSDeveloperMessagesTmxParityTest {
       String tuid = ((Element) tus.item(i)).getAttribute("tuid");
       if (tuid.startsWith(PREFIX)
           && tuid.compareTo(BATCH_A_START) >= 0
-          && tuid.compareTo(BATCH_A_END) <= 0) {
+          && tuid.compareTo(BATCH_B_END) <= 0) {
         counts.merge(tuid, 1, Integer::sum);
       }
     }
@@ -131,8 +136,9 @@ public class PSDeveloperMessagesTmxParityTest {
             duplicates.add(tuid + " x" + count);
           }
         });
-    assertFalse(counts.isEmpty(), "Expected batch A perc.ui.developer@ entries in DeveloperUi.tmx");
-    assertTrue(duplicates.isEmpty(), "DeveloperUi.tmx has duplicate batch A tuids: " + duplicates);
+    assertFalse(
+        counts.isEmpty(), "Expected batch A-B perc.ui.developer@ entries in DeveloperUi.tmx");
+    assertTrue(duplicates.isEmpty(), "DeveloperUi.tmx has duplicate batch A-B tuids: " + duplicates);
   }
 
   private static Map<String, List<String>> loadDeveloperEnSegments(Document doc) {
@@ -180,10 +186,10 @@ public class PSDeveloperMessagesTmxParityTest {
     }
   }
 
-  private static List<String> missingKeysAfterBatchA(
+  private static List<String> missingKeysAfterEnforcedRange(
       Set<String> tsKeys, Map<String, List<String>> enSegsByTuid) {
     return tsKeys.stream()
-        .filter(k -> k.compareTo(BATCH_A_END) > 0)
+        .filter(k -> k.compareTo(BATCH_B_END) > 0)
         .filter(
             k -> {
               List<String> segs = enSegsByTuid.get(k);
