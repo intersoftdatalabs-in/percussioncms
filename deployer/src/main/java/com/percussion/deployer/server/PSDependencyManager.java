@@ -379,6 +379,8 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
 
     for (PSImportPackage elem : elements) {
       log.debug(
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8598; same as #8477/#6730/#6759/#7521)
+          // — escaped quotes delimit a debug-log message, not a path separator; no File or Path use.
           "\t objectType=\"{}" + "\", displayName=\"{}" + "\".",
           getObjectType(elem),
           elem.getPackage().getDisplayName());
