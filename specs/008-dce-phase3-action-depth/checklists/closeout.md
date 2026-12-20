@@ -10,7 +10,11 @@
 (shipped surfaces referenced, not rebuilt), FR-003 build-or-rework, FR-004/005
 **build**. Backend probe **GO** — `POST /actions/find/transitions` →
 `IActionMenuAdaptor.findAllowedTransitions` → sitemanage `ActionMenuAdaptor`
-chain intact, no new REST work.
+chain intact. **Reconciled 2026-12-20 (#8656):** the chain was stubbed at
+audit time; the finder + adaptor were implemented in #8644 / PR #8660
+(`ActionMenuResource.java:236`, `ActionMenuAdaptor.java:411`).
+`ActionMenuResource.loadActions(List<Guid>)` (`ActionMenuResource.java:193`)
+is still a stub tracked by open #8646.
 
 ## US1 — Transition offers (FR-001/002/010) — CLOSED (verify-grade)
 
@@ -23,8 +27,13 @@ and post-execute refresh were all wired (#2732, #3330/#3329). Delivered:
 ## US2 — Properties dialogs (FR-003/004/005/009) — CLOSED (build)
 
 `ItemPropertiesPanel` grouped into General (name + new read-only path row) and
-Display (shown + edit + clear) sections. Server surface is exactly the 3 fields
-(`ItemProperties`: path/name/displayTitle), so parity = present all of them grouped.
+Display (shown + edit + clear) sections. **Reconciled 2026-12-20 (#8656):**
+the "server surface is exactly the 3 fields" note is stale — #8113 / PR #8150
+shipped full item metadata parity. `ItemProperties`
+(`rest/.../folders/ItemProperties.java:32-48`; TS mirror `pathApi.ts:620-638`)
+carries content type, workflow/state, checkout user, author, last modifier,
+dates, size, and summary, rendered as read-only server-truth rows by
+`ItemPropertiesPanel.tsx:19-30` / `itemPropertiesMetadata.ts`.
 Folder side verified no-build (`FolderPropertiesEditor` covers community/locale/DF/workflow).
 - `itemPropertiesParity.test.ts` — 4/4 green (groups/values, edit-persist round trip incl. reload-commits-server-truth, read-only denied, 403 messaging)
 - `explorer-item-properties.spec.js` — 2/2 green on live H2 cell (roundtrip + denied, axe-scoped)

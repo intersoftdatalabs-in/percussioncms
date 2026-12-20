@@ -78,7 +78,15 @@ WP1 confirmed the FR-001–006 implementation already matches the spec; the sing
 battery gap found was T009 live coverage (denied 403 messaging had Vitest but no
 Playwright proof). Fix = the new `@aa-denied` test itself. No production code changed.
 
-## R15 — #6106 rich-toolbar ownership decision: OWNED BY 996, DEFERRED (not built)
+## R15 — #6106 rich-toolbar ownership decision: OWNED BY 996 — SHIPPED in #8118 / PR #8194 (reconciled 2026-12-20, #8656)
+
+> The 2026-11-12 ownership/deferral decision below is kept as history; the
+> toolbar shipped in #8118 / PR #8194 (`WebUI/src/main/ts/assembly/RichTextToolbar.tsx`,
+> `richTextCommands.ts`, wired into `AssemblyHost.tsx`; Vitest
+> `RichTextToolbar.test.tsx` / `richTextCommands.test.ts` /
+> `AssemblyHost.richToolbar.test.tsx`; Playwright
+> `assembly-richtext-toolbar.spec.js`; product-docs
+> `8.2/admin/content-explorer.md`).
 
 **Issue**: #6106 (self-parented; no tracking epic — work rode in
 #2400/#3471/#3475/#4530 slices) · **Date**: 2026-11-12

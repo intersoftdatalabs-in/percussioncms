@@ -5,7 +5,7 @@
 | **Purpose**           | Locate where classic XML Application / query-update **pipe** semantics execute in this repo (vs design-time E2Designer / objectstore only)                                 |
 | **Audience**          | Engineering estimating **reuse vs reimplement** for Slice A (IR + SQL runtime + JSON I/O)                                                                                  |
 | **Companion**         | [data-pipeline-engine-inventory.md](./data-pipeline-engine-inventory.md) (functional inventory + modernization brief)                                                      |
-| **SPA surface today** | Developer **Pipelines** catalog is list-only: `GET /services/pipelines` → classic **XML Application** summaries (`PipelinesAdaptor` / `PipelinesResource`) — not execution |
+| **SPA surface today** | Developer **Pipelines** tab is catalog + lifecycle/editor: `PipelinesPanel.tsx` lists `GET /services/pipelines` and imports native IR JSON; `PipelineDetailPanel.tsx` edits details/resources, starts/stops, inspects/promotes IR, validates, previews/publishes OpenAPI, and test-invokes resources (`PipelinesResource` / `PipelinesAdaptor`) — reconciled 2026-12-20 (#8656) |
 
 ---
 
@@ -95,16 +95,16 @@ From [data-pipeline-engine-inventory.md](./data-pipeline-engine-inventory.md) §
 
 ---
 
-## 4. What the Developer SPA “Pipelines” tab is (and is not)
+## 4. What the Developer SPA “Pipelines” tab is (reconciled 2026-12-20, #8656)
 
-|    Layer    |                    Location                     |                      Capability today                       |
-|-------------|-------------------------------------------------|-------------------------------------------------------------|
-| REST list   | `rest/.../pipelines/PipelinesResource.java`     | List classic applications (optional filter/page)            |
-| Adaptor     | `projects/sitemanage/.../PipelinesAdaptor.java` | Summaries only                                              |
-| SPA         | `WebUI/.../developer/PipelinesPanel.tsx`        | Catalog table                                               |
-| **Runtime** | This map                                        | **Not exposed** to SPA; no start/stop, invoke, or IR editor |
+|    Layer     |                          Location                           |                                                   Capability today                                                    |
+|--------------|-------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------|
+| REST catalog | `rest/.../pipelines/PipelinesResource.java`                 | List (93-112), detail (127-146), start (161-180) / stop (197-216), metadata update (236-259), enable (321-345), delete (369-388) |
+| REST IR/exec | `rest/.../pipelines/PipelinesResource.java`                 | Validation (404-426), IR read (450-470), promote-to-native IR (283-305), OpenAPI read/publish (491-558), execute (582-610) / testInvoke (633-655), resource tanks/hooks/selector/filter-group writes (674-1096+) |
+| Adaptor      | `projects/sitemanage/.../PipelinesAdaptor.java`             | Full lifecycle + IR + resource authoring (not summaries only)                                                          |
+| SPA          | `WebUI/.../developer/PipelinesPanel.tsx` + `PipelineDetailPanel.tsx` | Catalog table + native IR JSON import (`PipelinesPanel.tsx:357-381`, #8406 / PR #8527); detail editor, start/stop (`PipelineDetailPanel.tsx:3625-3655`), IR viewer + Promote to Native IR (`:4613-4631`), validation, OpenAPI, resource test-invoke (`:5220`) |
 
-Implication for Slice A: **catalog + runtime are separate workstreams**. Reuse candidates are primarily `com.percussion.data.*` handlers and objectstore models; the SPA catalog is a thin discovery UI.
+The classic request runtime (§1-3) still executes under `system` `com.percussion.data.*`; the REST/adaptor/SPA layers above now expose catalog, IR inspect/promote, start/stop, execute/test-invoke, and resource authoring. Reuse candidates for Slice A remain the `com.percussion.data.*` handlers and objectstore models.
 
 ---
 
