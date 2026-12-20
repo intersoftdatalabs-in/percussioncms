@@ -2284,6 +2284,7 @@ children in order (or the previous children when the write was rejected).
 | `DELETE` | `/services/actions/{idOrName}` | **Admin.** Delete a user action menu (`deleteActions`, `ignoreDependencies=false`) |
 | `POST` | `/services/actions/find/transitions` | Allowed workflow transitions for the current user on the given content items (synthesized `MENUITEM`s, not catalog menus) |
 | `POST` | `/services/actions/find/types` | Content-type creation menus allowed for the given folder/item scope (see below) |
+| `POST` | `/services/actions/load` | Bulk-load persisted action menus by action GUID in one unlocked design load (see below) |
 
 JSON may wrap a single item as `ActionMenu`. **Create** `POST /services/actions`
 sends that envelope (or a flat object with `name`). The collection POST is bound
@@ -2319,6 +2320,19 @@ produces for unparsable ids) keeps the legacy session-community list unchanged. 
 supplied a scope but none of which resolve — unknown, or in a community the caller cannot
 see — return an empty list (**200**) rather than creation menus for an unverifiable
 folder.
+
+**Load by GUIDs** (`POST /services/actions/load`, body `{"GuidList":[{"stringValue":"0-107-42"}]}`
+or a bare JSON array of Guid objects) bulk-loads persisted catalog menus by action GUID
+(`PSTypeEnum.ACTION` = 107) in one unlocked design load (`IPSUiDesignWs.loadActions` with
+`lock=false`, `overrideLock=false`) — no lock is taken, so unlike PUT/DELETE this read is not
+Admin-gated; it still requires a session user. Results are `ActionMenu` DTOs in request order
+with duplicates de-duplicated, so integrators can resolve the `guid.stringValue` values carried
+by catalog rows without a separate GET per menu. A missing/empty body returns an empty array
+(**200**). A null, unparsable, or wrong-type GUID (including a bare `uuid` whose `type` is not
+`0`/107) is **400** (the offending GUID is not echoed). No session/user is **403**. Any GUID
+that cannot be loaded is a generic **404** (`Action menu not found`). A design lock failure is
+**409**. GUIDs may also be sent in untyped or plain numeric-id string form, or as a `Guid`
+object carrying `uuid` + `type` with no `stringValue`.
 
 ## Views (design catalog)
 
