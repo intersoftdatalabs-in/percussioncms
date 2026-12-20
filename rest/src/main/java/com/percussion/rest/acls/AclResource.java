@@ -20,6 +20,7 @@ package com.percussion.rest.acls;
 
 import com.percussion.rest.Guid;
 import com.percussion.rest.GuidList;
+import com.percussion.rest.ObjectTypeEnum;
 import com.percussion.rest.Status;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.system.utils.PSSiteManageBean;
@@ -270,32 +271,104 @@ public class AclResource {
   }
 
   /**
-   * Filters ACLs by community membership. Not implemented.
+   * Filters the supplied ACL GUIDs to those whose objects are visible to at least one of the
+   * supplied communities.
    *
-   * @param aclList the ACL list to filter
-   * @param communityNames community names to include
-   * @return {@code null}, indicating the operation is not implemented
+   * <p>The ACL GUIDs to filter are sent as the JSON body (a {@link GuidList}, same shape as
+   * {@code POST /bulk}); community names are repeatable {@code community} query parameters,
+   * for example {@code POST /services/acls/community/filter?community=Default&community=MyCommunity}.
+   * A {@code null} or empty body, or no {@code community} parameter, yields an empty list
+   * (HTTP 200) — this endpoint never returns {@code null}. Unknown community names simply
+   * match nothing.
+   *
+   * @param aclList the ACL GUIDs to filter, sent as the request body
+   * @param communityNames community names the objects must be visible to
+   * @return GUIDs of the supplied ACLs that pass the community filter; never {@code null}
    */
   @POST
   @Path("/community/filter")
   @Produces(MediaType.APPLICATION_JSON)
   @Consumes(MediaType.APPLICATION_JSON)
-  public GuidList filterByCommunities(GuidList aclList, List<String> communityNames) {
-    // Not implemented
-    return null;
+  @Operation(
+      summary = "Filter ACL GUIDs by community visibility",
+      description =
+          "Returns the supplied ACL GUIDs whose objects are runtime-visible to at least one"
+              + " of the supplied communities. ACL GUIDs are the JSON body; communities are"
+              + " repeatable ?community= query parameters. Empty input yields an empty list.")
+  public GuidList filterByCommunities(
+      @Parameter(
+              required = true,
+              description =
+                  "ACL GUIDs to filter, as a JSON GuidList body (same shape as POST /bulk)")
+          GuidList aclList,
+      @Parameter(
+              description =
+                  "Community the objects must be visible to. Repeatable; omit for an empty result")
+          @QueryParam("community")
+          List<String> communityNames) {
+    if (aclList == null || aclList.isEmpty() || communityNames == null || communityNames.isEmpty()) {
+      return new GuidList();
+    }
+    try {
+      GuidList result = adaptor.filterByCommunities(aclList, communityNames);
+      return result != null ? result : new GuidList();
+    } catch (Exception e) {
+      log.error(
+          "Error filtering acls by communities: {}, Error: {}",
+          communityNames,
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new WebApplicationException(e.getMessage(), Response.serverError().build());
+    }
   }
 
   /**
-   * Finds objects visible to the supplied communities. Not implemented.
+   * Finds the GUIDs of objects visible to the supplied communities.
    *
-   * @return {@code null}, indicating the operation is not implemented
+   * <p>Communities are repeatable {@code community} query parameters and {@code objectType} is
+   * an optional {@link ObjectTypeEnum} name filter (omit it to match all types), for example
+   * {@code GET /services/acls/community?community=Default}. No {@code community} parameter
+   * yields an empty list (HTTP 200) — this endpoint never returns {@code null}. Unknown
+   * community names simply match nothing.
+   *
+   * @param communityNames community names the objects must be visible to
+   * @param objectType optional object type filter; {@code null} matches all types
+   * @return GUIDs of objects visible to at least one supplied community; never {@code null}
    */
   @GET
   @Path("/community")
   @Produces(MediaType.APPLICATION_JSON)
   @Consumes(MediaType.APPLICATION_JSON)
-  public GuidList findObjectsVisibleToCommunities() {
-    // Not implemented
-    return null;
+  @Operation(
+      summary = "Find objects visible to communities",
+      description =
+          "Returns GUIDs of objects runtime-visible to at least one supplied community."
+              + " Communities are repeatable ?community= query parameters; objectType is an"
+              + " optional type filter. No community yields an empty list.")
+  public GuidList findObjectsVisibleToCommunities(
+      @Parameter(
+              description =
+                  "Community the objects must be visible to. Repeatable; omit for an empty result")
+          @QueryParam("community")
+          List<String> communityNames,
+      @Parameter(
+              description =
+                  "Optional object type filter (ObjectTypeEnum name, e.g. TEMPLATE). Omit for all types")
+          @QueryParam("objectType")
+          ObjectTypeEnum objectType) {
+    if (communityNames == null || communityNames.isEmpty()) {
+      return new GuidList();
+    }
+    try {
+      GuidList result = adaptor.findObjectsVisibleToCommunities(communityNames, objectType);
+      return result != null ? result : new GuidList();
+    } catch (Exception e) {
+      log.error(
+          "Error finding objects visible to communities: {}, Error: {}",
+          communityNames,
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      throw new WebApplicationException(e.getMessage(), Response.serverError().build());
+    }
   }
 }

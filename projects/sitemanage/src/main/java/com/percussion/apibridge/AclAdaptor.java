@@ -232,8 +232,11 @@ public class AclAdaptor implements IAclAdaptor {
         aclService.findObjectsVisibleToCommunities(communityNames, null);
     // filter original ACL GUIDs based on object membership
     GuidList result = new GuidList();
+    if (acls == null || visibleObjects == null) {
+      return result;
+    }
     for (IPSAcl acl : acls) {
-      if (acl != null && visibleObjects.contains(acl.getObjectGuid())) {
+      if (acl != null && acl.getObjectGuid() != null && visibleObjects.contains(acl.getObjectGuid())) {
         result.add(ApiUtils.convertGuid(acl.getGUID()));
       }
     }
@@ -243,8 +246,22 @@ public class AclAdaptor implements IAclAdaptor {
   @Override
   public GuidList findObjectsVisibleToCommunities(
       List<String> communityNames, ObjectTypeEnum objectType) {
-    return ApiUtils.convertGuids(
-        aclService.findObjectsVisibleToCommunities(
-            communityNames, PSTypeEnum.valueOf(objectType.name())));
+    if (communityNames == null || communityNames.isEmpty()) {
+      return new GuidList();
+    }
+    // A null object type means "all types" (the service treats null as unfiltered);
+    // dereferencing it here previously threw NullPointerException (#8673).
+    PSTypeEnum type = objectType == null ? null : PSTypeEnum.valueOf(objectType.name());
+    Collection<IPSGuid> visible = aclService.findObjectsVisibleToCommunities(communityNames, type);
+    if (visible == null || visible.isEmpty()) {
+      return new GuidList();
+    }
+    List<IPSGuid> nonNull = new ArrayList<>();
+    for (IPSGuid guid : visible) {
+      if (guid != null) {
+        nonNull.add(guid);
+      }
+    }
+    return ApiUtils.convertGuids(nonNull);
   }
 }

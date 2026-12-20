@@ -54,9 +54,23 @@ public interface IAclAdaptor {
   /** Deletes the ACL for the given GUID. */
   void deleteAcl(Guid aclGuid) throws PSServiceSecurityException;
 
-  /** Filters ACLs by community names. */
+  /**
+   * Filters ACLs by community membership.
+   *
+   * @param aclList ACL GUIDs to filter; {@code null} or empty yields an empty result
+   * @param communityNames community names an ACL's object must be visible to; {@code null} or
+   *     empty yields an empty result
+   * @return GUIDs of the supplied ACLs whose objects are visible to at least one supplied
+   *     community; never {@code null}
+   */
   GuidList filterByCommunities(GuidList aclList, List<String> communityNames);
 
-  /** Finds objects visible to the given communities and object type. */
+  /**
+   * Finds objects visible to the given communities.
+   *
+   * @param communityNames community names; {@code null} or empty yields an empty result
+   * @param objectType optional object type filter; {@code null} matches all types
+   * @return GUIDs of visible objects; never {@code null}
+   */
   GuidList findObjectsVisibleToCommunities(List<String> communityNames, ObjectTypeEnum objectType);
 }
