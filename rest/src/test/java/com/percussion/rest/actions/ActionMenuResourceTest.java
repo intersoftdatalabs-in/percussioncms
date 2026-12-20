@@ -168,6 +168,46 @@ public class ActionMenuResourceTest {
   }
 
   @Test
+  public void getAllowedContentTypeMenusDistinctScopesReturnDistinctSubsets() {
+    // Scope honoring lives in the adaptor (#8645); the resource must forward each
+    // folder/item scope verbatim and return the scoped subset it computes.
+    ActionMenu page = new ActionMenu();
+    page.setName("percPage");
+    ActionMenu image = new ActionMenu();
+    image.setName("rffImage");
+    when(adaptor.findAllowedContentTypes(any()))
+        .thenAnswer(
+            inv -> {
+              Integer[] ids = inv.getArgument(0);
+              return ids != null && ids.length == 1 && ids[0] == 501
+                  ? List.of(page)
+                  : List.of(image);
+            });
+
+    AllowedContentTypeMenusRequest folderA = new AllowedContentTypeMenusRequest();
+    folderA.setContentIds(new int[] {501});
+    AllowedContentTypeMenusRequest folderB = new AllowedContentTypeMenusRequest();
+    folderB.setContentIds(new int[] {601});
+
+    assertEquals("percPage", resource.getAllowedContentTypeMenus(folderA).get(0).getName());
+    assertEquals("rffImage", resource.getAllowedContentTypeMenus(folderB).get(0).getName());
+  }
+
+  @Test
+  public void getAllowedContentTypeMenusPassesZeroIdThroughForAdaptorNormalization() {
+    // The JSON reader coerces unparsable ids to 0; the adaptor treats 0 as "no scope".
+    when(adaptor.findAllowedContentTypes(any())).thenReturn(List.of());
+
+    AllowedContentTypeMenusRequest request = new AllowedContentTypeMenusRequest();
+    request.setContentIds(new int[] {0});
+    resource.getAllowedContentTypeMenus(request);
+
+    ArgumentCaptor<Integer[]> captor = ArgumentCaptor.forClass(Integer[].class);
+    verify(adaptor).findAllowedContentTypes(captor.capture());
+    assertArrayEquals(new Integer[] {0}, captor.getValue());
+  }
+
+  @Test
   public void getAllowedTemplateMenusDelegates() {
     ActionMenu menu = new ActionMenu();
     menu.setName("rffHome");

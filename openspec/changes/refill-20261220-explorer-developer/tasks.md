@@ -1,7 +1,7 @@
 # OpenSpec Refill Tasks
 
 - [ ] 1. `[4530]` Implement `POST /rest/actions/find/transitions` & `ActionMenuAdaptor.findAllowedTransitions`
-- [ ] 2. `[4530]` Honor `contentIds`/folder scope in `ActionMenuAdaptor.findAllowedContentTypes`
+- [x] 2. `[4530]` Honor `contentIds`/folder scope in `ActionMenuAdaptor.findAllowedContentTypes`
 - [ ] 3. `[4530]` Implement `ActionMenuResource.loadActions(List<Guid>)` stub
 - [ ] 4. `[4530]` Active Assembly i18n: Catalog 117 missing `perc.ui.assembly@*` keys in `CmsUi.tmx` + parity test
 - [ ] 5. `[4530]` Content Editor i18n: Catalog 520 missing `perc.ui.editor@*` keys in `CmsUi.tmx` + parity test
