@@ -979,3 +979,147 @@ def test_run_agy_with_quota_skips_runner_when_marker_active(tmp_path):
     assert rc == mod.AGY_QUOTA_SKIP_RC
     assert remaining == 600
     assert calls == []
+
+
+def test_spec_pr_draft_names_and_base_branch_helpers():
+    mod = _load_module()
+    drafts = [f"{DRAFT_DIR}/b.md", f"{DRAFT_DIR}/a.md", f"{DRAFT_DIR}/a.md"]
+    assert mod._spec_pr_draft_names(drafts) == ["refill-20261220-explorer-developer"]
+    assert mod._spec_pr_draft_names(
+        ["openspec/changes/refill-20261220-b/x.md", "openspec/changes/refill-20261220-a/x.md"]
+    ) == ["refill-20261220-a", "refill-20261220-b"]
+    assert (
+        mod._spec_pr_base_branch(["refill-20261220-a"], "20261220")
+        == "docs/refill-20261220-a"
+    )
+    assert mod._spec_pr_base_branch(["a", "b"], "20261220") == "docs/refill-20261220"
+
+
+def test_original_head_target_branch_detached_and_restore_head(tmp_path):
+    mod = _load_module()
+    calls: list = []
+    assert mod._original_head_target(_fake_spec_pr_runner(calls), tmp_path) == "night-issue-prs"
+    assert not any(c[:2] == ["git", "rev-parse"] and c[2] == "HEAD" for c in calls)
+
+    calls = []
+    detached = "deadbeefcafe1234"
+    target = mod._original_head_target(
+        _fake_spec_pr_runner(calls, detached_oid=detached), tmp_path
+    )
+    assert target == detached
+
+    def empty_branch_run(cmd, cwd):
+        calls.append(list(cmd))
+        if cmd[:2] == ["git", "symbolic-ref"]:
+            return (0, "\n", "")
+        if cmd[:2] == ["git", "rev-parse"]:
+            return (0, "cafe\n", "")
+        return (0, "", "")
+
+    calls = []
+    # rc==0 but empty branch name still falls through to the oid probe (pre-refactor behavior).
+    assert mod._original_head_target(empty_branch_run, tmp_path) == "cafe"
+
+    calls = []
+    assert mod._restore_head(_fake_spec_pr_runner(calls), tmp_path, "") == ""
+    assert calls == []
+    calls = []
+    assert mod._restore_head(_fake_spec_pr_runner(calls), tmp_path, "night-issue-prs") == ""
+    assert calls[-1] == ["git", "checkout", "night-issue-prs"]
+
+    def failing_restore(cmd, cwd):
+        return (1, "", "x" * 600)
+
+    err = mod._restore_head(failing_restore, tmp_path, "main")
+    assert err == "x" * 500
+
+
+def test_choose_unique_spec_branch_free_local_remote_and_exhausted(tmp_path):
+    mod = _load_module()
+    base = "docs/refill-20261220-explorer-developer"
+    assert mod._choose_unique_spec_branch(_fake_spec_pr_runner([]), tmp_path, base) == base
+    assert (
+        mod._choose_unique_spec_branch(
+            _fake_spec_pr_runner([], taken_branches={base}), tmp_path, base
+        )
+        == f"{base}-2"
+    )
+    assert (
+        mod._choose_unique_spec_branch(
+            _fake_spec_pr_runner([], remote_taken_branches={base}), tmp_path, base
+        )
+        == f"{base}-2"
+    )
+    all_taken = {base} | {f"{base}-{n}" for n in range(2, 11)}
+    assert (
+        mod._choose_unique_spec_branch(
+            _fake_spec_pr_runner([], taken_branches=all_taken), tmp_path, base
+        )
+        is None
+    )
+    assert mod._spec_pr_branch_taken(_fake_spec_pr_runner([]), tmp_path, base) is False
+    assert (
+        mod._spec_pr_branch_taken(
+            _fake_spec_pr_runner([], remote_taken_branches={base}), tmp_path, base
+        )
+        is True
+    )
+
+
+def test_spec_pr_failure_restores_only_pre_commit(tmp_path):
+    mod = _load_module()
+    calls: list = []
+
+    def run_ok(cmd, cwd):
+        calls.append(list(cmd))
+        return (0, "", "")
+
+    pre = mod._spec_pr_failure(
+        run_ok, tmp_path, "main", "docs/x", ["refill-x"], "git_add", " boom ", committed=False
+    )
+    assert pre == {
+        "status": "failed",
+        "step": "git_add",
+        "branch": "docs/x",
+        "drafts": ["refill-x"],
+        "error": "boom",
+    }
+    assert calls == [["git", "checkout", "main"]]
+
+    calls = []
+    post = mod._spec_pr_failure(
+        run_ok, tmp_path, "main", "docs/x", ["refill-x"], "pr_create", "boom", committed=True
+    )
+    assert post["step"] == "pr_create"
+    assert calls == []
+
+    def run_restore_fails(cmd, cwd):
+        calls.append(list(cmd))
+        return (1, "", "restore boom")
+
+    calls = []
+    failed_restore = mod._spec_pr_failure(
+        run_restore_fails, tmp_path, "main", "docs/x", ["refill-x"], "git_add", "boom", committed=False
+    )
+    assert failed_restore["restore_error"] == "restore boom"
+
+
+def test_spec_pr_commit_texts_and_body_per_runner():
+    mod = _load_module()
+    names = ["refill-20261220-a", "refill-20261220-b"]
+    footer, title, commit_body = mod._spec_pr_commit_texts("agy", names)
+    assert footer == mod.AGY_RUNNER_FOOTER.strip("`")
+    assert title == "docs(openspec): backlog-refill draft refill-20261220-a, refill-20261220-b"
+    assert "(runner: agy)" in commit_body
+    assert "analysis.md" in commit_body
+
+    codex_footer, _, codex_body_text = mod._spec_pr_commit_texts("codex", names[:1])
+    assert codex_footer == mod.CODEX_RUNNER_FOOTER.strip("`")
+    assert "(runner: codex)" in codex_body_text
+
+    drafts = ["openspec/changes/refill-20261220-a/proposal.md"]
+    body = mod._spec_pr_body("agy", footer, drafts)
+    assert "(runner: agy)" in body
+    assert f"- `{drafts[0]}`" in body
+    assert "analysis.md" in body
+    assert body.endswith(f"{footer}\n")
