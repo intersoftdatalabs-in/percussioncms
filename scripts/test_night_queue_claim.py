@@ -517,3 +517,119 @@ def test_cli_claim_stale_hours_threshold():
                          "--issues", "95"], runner=gh) == 0
         state = json.loads(Path(claims).read_text())
         assert state["claims"]["95"]["state"] == "claimed"
+
+
+class LookupFailingGh(FakeGh):
+    """FakeGh whose ``issue view`` fails for selected issue numbers."""
+
+    def __init__(self, failing: set[int]):
+        super().__init__()
+        self.failing = failing
+
+    def __call__(self, args, stdin=None):
+        if args[:2] == ["issue", "view"] and int(args[2]) in self.failing:
+            self.calls.append(args)
+            raise RuntimeError("gh issue view failed: HTTP 502")
+        return super().__call__(args, stdin)
+
+
+def test_claim_pr_opened_state_short_circuits_lookup():
+    gh = FakeGh()
+    gh.add(96)
+    with tempfile.TemporaryDirectory() as tmp:
+        state = {"cycle_id": "c1", "claims": {
+            "96": {"state": "pr_opened", "at": "2026-12-18T10:00:00Z"}}}
+        (Path(tmp) / "claims.json").write_text(json.dumps(state))
+        c = claimer(gh, tmp)
+        out = c.claim([96])
+        assert out["claimed"] == [96] and out["conflicts"] == []
+        assert gh.calls == []
+        assert labels(gh, 96) == []
+
+
+def test_claim_lookup_failure_records_conflict_and_continues():
+    gh = LookupFailingGh({97})
+    gh.add(97)
+    gh.add(98)
+    with tempfile.TemporaryDirectory() as tmp:
+        c = claimer(gh, tmp)
+        c.init()
+        out = c.claim([97, 98])
+        assert out["claimed"] == [98]
+        assert out["conflicts"] == [{
+            "issue": 97, "reason": "lookup_failed",
+            "detail": "gh issue view failed: HTTP 502"}]
+        state = json.loads((Path(tmp) / "claims.json").read_text())
+        assert state["claims"]["97"] == {
+            "state": "conflict", "reason": "lookup_failed"}
+        assert state["claims"]["98"]["state"] == "claimed"
+        assert labels(gh, 97) == [] and labels(gh, 98) == ["in progress"]
+
+
+def test_claim_stale_expiry_shares_covered_pr_lookup_across_issues():
+    gh = FakeGh()
+    gh.clock = dt.datetime(2026, 12, 20, 16, 47, 3, tzinfo=dt.timezone.utc)
+    old = "2026-12-12T08:12:22Z"
+    gh.add(99, comments=[other_claim("old-a", old)])
+    gh.add(100, comments=[other_claim("old-b", old)])
+    gh.prs = [{"number": 902, "title": "x", "body": "", "headRefName": "fix/issue-99-thing"}]
+    with tempfile.TemporaryDirectory() as tmp:
+        c = claimer(gh, tmp)
+        c.init()
+        out = c.claim([99, 100])
+        assert out["claimed"] == [100]
+        assert out["conflicts"] == [{"issue": 99, "reason": "claimed_by_other",
+                                     "owner": "old-a@mayank-box"}]
+        pr_lookups = [a for a in gh.calls if a[:2] == ["pr", "list"]]
+        assert len(pr_lookups) == 1
+        assert labels(gh, 99) == [] and labels(gh, 100) == ["in progress"]
+        bodies = [cm["body"] for cm in gh.issues[100]["comments"]]
+        assert "reason=stale_claim_marker_over_24h_no_label" in bodies[1]
+        assert "scope=all" in bodies[1]
+        assert "action=claim" in bodies[2]
+        assert not any("scope=all" in cm["body"] for cm in gh.issues[99]["comments"])
+        state = json.loads((Path(tmp) / "claims.json").read_text())
+        assert state["claims"]["99"]["state"] == "conflict"
+        assert state["claims"]["100"]["state"] == "claimed"
+
+
+def test_claim_keeps_own_marker_when_foreign_marker_is_stale():
+    gh = FakeGh()
+    gh.clock = dt.datetime(2026, 12, 20, 16, 47, 3, tzinfo=dt.timezone.utc)
+    with tempfile.TemporaryDirectory() as tmp:
+        c = claimer(gh, tmp)
+        c.init()
+        gh.add(101, labels=["in progress"], comments=[
+            ("mine\n\n" + nqc.marker("claim", c.cycle, "stonemonkey"), "2026-12-12T08:00:00Z"),
+            other_claim("foreign-old", "2026-12-12T08:12:22Z"),
+        ])
+        out = c.claim([101])
+        assert out["claimed"] == [101] and out["conflicts"] == []
+        assert len(gh.issues[101]["comments"]) == 2
+        assert labels(gh, 101) == ["in progress"]
+        assert [a["cycle"] for a in nqc.active_claims(gh.issues[101])] == [c.cycle, "foreign-old"]
+        state = json.loads((Path(tmp) / "claims.json").read_text())
+        assert state["claims"]["101"]["state"] == "claimed"
+
+
+def test_claim_pre_existing_earlier_foreign_marker_wins_lost_race():
+    gh = FakeGh()
+    gh.clock = dt.datetime(2026, 12, 20, 16, 47, 3, tzinfo=dt.timezone.utc)
+    with tempfile.TemporaryDirectory() as tmp:
+        c = claimer(gh, tmp)
+        c.init()
+        gh.add(102, labels=["in progress"], comments=[
+            other_claim("foreign-early", "2026-12-20T10:00:00Z"),
+            ("mine\n\n" + nqc.marker("claim", c.cycle, "stonemonkey"), "2026-12-20T11:00:00Z"),
+        ])
+        out = c.claim([102])
+        assert out["claimed"] == []
+        assert out["conflicts"] == [{
+            "issue": 102, "reason": "lost_race", "owner": "foreign-early"}]
+        bodies = [cm["body"] for cm in gh.issues[102]["comments"]]
+        assert len(bodies) == 3
+        assert "reason=lost_race_to_foreign-early" in bodies[2]
+        assert labels(gh, 102) == ["in progress"]
+        state = json.loads((Path(tmp) / "claims.json").read_text())
+        assert state["claims"]["102"] == {
+            "state": "conflict", "reason": "lost_race", "owner": "foreign-early"}
