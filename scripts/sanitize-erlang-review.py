@@ -138,12 +138,16 @@ def _suffix_accepted(
 
 
 def _validated_worktree_suffix(
-    after: list[str], repo_root: Path, entries: set[str]
+    after: list[str],
+    repo_root: Path,
+    entries: set[str],
+    *,
+    strong: bool = False,
 ) -> list[str] | None:
     """First suffix after dropping 2/1/0 leading segments that validates."""
     for drop in (2, 1, 0):
         suffix = after[drop:]
-        if _suffix_accepted(suffix, repo_root, entries):
+        if _suffix_accepted(suffix, repo_root, entries, strong=strong):
             return suffix
     return None
 
@@ -162,6 +166,29 @@ def _structural_worktree_suffix(
     return None
 
 
+def _strong_first_worktree_suffix(
+    anchors: list[list[str]], repo_root: Path, entries: set[str]
+) -> list[str] | None:
+    """First suffix validating strongly (existing path), else weakly.
+
+    Strong validation across ALL anchors/drops must win before any weak
+    top-level-entry acceptance. Otherwise a username segment equal to
+    ``worktrees``/``.worktrees`` (e.g.
+    ``/home/worktrees/.opencode/worktrees/<ws>/<wt>/scripts/README.md``)
+    is a spurious first anchor whose drop-0 suffix weakly validates
+    (``.opencode`` is a tracked top-level entry), mangling the link
+    before the real later anchor is ever reached.
+    """
+    for strong in (True, False):
+        for after in anchors:
+            suffix = _validated_worktree_suffix(
+                after, repo_root, entries, strong=strong
+            )
+            if suffix is not None:
+                return suffix
+    return None
+
+
 def _worktree_anchor_suffix(
     segments: list[str], repo_root: Path | None, entries: set[str]
 ) -> list[str] | None:
@@ -171,14 +198,17 @@ def _worktree_anchor_suffix(
     host/Kilo layouts or ``<wt>/<repo-path>``); structural layout only as
     fallback when the repo root could not be detected.
     """
+    if repo_root is not None:
+        anchors = [
+            segments[idx + 1:]
+            for idx, seg in enumerate(segments)
+            if seg in _WORKTREE_SEGMENTS
+        ]
+        return _strong_first_worktree_suffix(anchors, repo_root, entries)
     for idx, seg in enumerate(segments):
         if seg not in _WORKTREE_SEGMENTS:
             continue
-        after = segments[idx + 1:]
-        if repo_root is not None:
-            suffix = _validated_worktree_suffix(after, repo_root, entries)
-        else:
-            suffix = _structural_worktree_suffix(seg, idx, segments, after)
+        suffix = _structural_worktree_suffix(seg, idx, segments, segments[idx + 1:])
         if suffix is not None:
             return suffix
     return None

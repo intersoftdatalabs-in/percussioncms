@@ -164,6 +164,59 @@ class SanitizeTests(unittest.TestCase):
         # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
         self.assertIn("](WebUI/src/main/ts/example/Bar.tsx#L7)", out)
 
+    def test_file_link_username_worktrees_segment_rewritten(self) -> None:
+        # Username segment equal to a worktree anchor must not win weak
+        # drop-0 acceptance (.opencode is a top-level entry); the real
+        # later .opencode/worktrees anchor must prevail via strong
+        # existing-path validation (scripts/README.md exists).
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL.
+            "- [README.md](file:///home/worktrees/.opencode/worktrees/ws/wt/"
+            "scripts/README.md)\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        self.assertIn(
+            # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
+            "](scripts/README.md)",
+            out,
+        )
+
+    def test_file_link_username_dot_worktrees_segment_rewritten(self) -> None:
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL.
+            "- [README.md](file:///home/.worktrees/.opencode/worktrees/ws/wt/"
+            "scripts/README.md)\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        self.assertIn(
+            # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
+            "](scripts/README.md)",
+            out,
+        )
+
+    def test_file_link_partial_prefix_usernames_rewritten(self) -> None:
+        # Usernames merely containing/prefixing an anchor name are not
+        # anchors themselves and must keep rewriting to the repo path.
+        for user in ("nat", "worktree", "nate-worktrees", "percussion"):
+            with self.subTest(user=user):
+                # mkd-code-review[paths.hardcoded_sep]: fixture URL built
+                # from segments; sanitizer parses URL segments.
+                url = (
+                    f"file:///home/{user}/.opencode/worktrees/ws/wt/"
+                    "scripts/README.md"
+                )
+                out = sanitize_erlang_review.sanitize_text(
+                    f"- [README.md]({url})\n", self._REPO_ROOT
+                )
+                self.assertNotIn("file://", out)
+                self.assertIn(
+                    # mkd-code-review[paths.hardcoded_sep]: expected URL.
+                    "](scripts/README.md)",
+                    out,
+                )
+
     def test_bare_file_url_rewritten(self) -> None:
         out = sanitize_erlang_review.sanitize_text(
             # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL.
