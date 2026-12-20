@@ -39,6 +39,7 @@ const { confirmDeveloperCatalogDelete } = require("./helpers/developer-catalog-c
 const {
   catalogOpenByExactName,
 } = require("./helpers/developer-catalog-selectors");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 function developerActionMenusUrl() {
   const q = new URLSearchParams({
@@ -463,6 +464,10 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
 
     await createdRow(page, parentName).click();
     await expect(page.locator('[data-testid="developer-am-detail"]')).toBeVisible();
+    // #7992 moved the children composer behind the Workbench Children tab;
+    // the detail opens on General, so the tab must be activated first.
+    await page.locator('[data-testid="developer-am-editor-tab-children"]').click();
+    await expect(page.locator('[data-testid="developer-am-children"]')).toBeVisible();
     const editor = page.locator('[data-testid="developer-am-children-editor"]');
     const cascadeHint = page.locator('[data-testid="developer-am-children-readonly"]');
     await expect(editor.or(cascadeHint).first()).toBeVisible({ timeout: 20_000 });
@@ -471,6 +476,9 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
         `Children composer not writable: ${(await cascadeHint.innerText()).trim()}`,
       );
     }
+    // #8045 gates detail fields behind the local edit toggle.
+    await page.locator('[data-testid="developer-am-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-am-child-source"]')).toBeEnabled();
 
     await expect(
       page.locator(`[data-testid="developer-am-child-source"] option[value="${childA}"]`),
@@ -491,6 +499,9 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
       "data-am-child-name",
       childB,
     );
+    await proofScreenshot(page, "issue-8715-developer-action-menu-children.png", {
+      fullPage: true,
+    });
     const putPromise = page.waitForResponse(
       (r) =>
         r.request().method() === "PUT" && r.url().includes("/children"),
