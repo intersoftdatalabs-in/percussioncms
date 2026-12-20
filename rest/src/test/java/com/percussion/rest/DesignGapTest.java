@@ -21,7 +21,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.JacksonContextResolver;
+import com.percussion.rest.cecontrols.ControlDef;
 import com.percussion.rest.contenttypes.ContentTypeDetail;
+import com.percussion.rest.locales.LocaleDetail;
+import com.percussion.rest.serverconfigs.ServerConfigSummary;
+import com.percussion.rest.sharedfields.SharedFieldGroupDetail;
+import com.percussion.rest.systemdef.SystemDefDetail;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -56,6 +61,50 @@ public class DesignGapTest {
         () -> "expected structured designGaps objects, got: " + json);
     assertTrue(
         !json.contains("\"designGaps\":[\"") && !json.contains("\"designGaps\":[ \"CT_"),
+        () -> "must not serialize designGaps as bare strings: " + json);
+  }
+
+  @Test
+  public void migratedCoreAndSystemDtosSerializeStructuredDesignGaps() {
+    SharedFieldGroupDetail shared = new SharedFieldGroupDetail();
+    shared.setName("shared");
+    shared.setDesignGaps(
+        List.of(DesignGap.of("SF_SYSTEM_DEF_SEPARATE", "System def is a separate catalog")));
+    assertStructuredGapWire(shared, "SF_SYSTEM_DEF_SEPARATE");
+
+    SystemDefDetail systemDef = new SystemDefDetail();
+    systemDef.setDesignGaps(
+        List.of(
+            DesignGap.of(
+                "SYS_SHARED_FIELDS_SEPARATE", "Shared field groups are a separate catalog")));
+    assertStructuredGapWire(systemDef, "SYS_SHARED_FIELDS_SEPARATE");
+
+    ControlDef control = new ControlDef();
+    control.setName("sys_EditBox");
+    control.setDesignGaps(
+        List.of(DesignGap.of("CTL_SYSTEM_READONLY", "System controls are read-only defaults")));
+    assertStructuredGapWire(control, "CTL_SYSTEM_READONLY");
+
+    LocaleDetail locale = new LocaleDetail();
+    locale.setDesignGaps(
+        List.of(DesignGap.of("LOC_FORMAT_CHAIN_RUNTIME_ONLY", "Format chain is runtime-only")));
+    assertStructuredGapWire(locale, "LOC_FORMAT_CHAIN_RUNTIME_ONLY");
+
+    ServerConfigSummary config = new ServerConfigSummary();
+    config.setName("LOG_CONFIG");
+    config.setDesignGaps(
+        List.of(DesignGap.of("CFG_CREATE_UNSUPPORTED", "Configuration create is unsupported")));
+    assertStructuredGapWire(config, "CFG_CREATE_UNSUPPORTED");
+  }
+
+  private static void assertStructuredGapWire(Object dto, String code) {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(dto.getClass());
+    String json = mapper.writeValueAsString(dto);
+    String expected = "\"designGaps\":[{\"code\":\"" + code + "\"";
+    assertTrue(
+        json.contains(expected), () -> "expected " + expected + ", got: " + json);
+    assertTrue(
+        !json.contains("\"designGaps\":[\""),
         () -> "must not serialize designGaps as bare strings: " + json);
   }
 

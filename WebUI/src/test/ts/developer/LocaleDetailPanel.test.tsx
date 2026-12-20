@@ -80,7 +80,13 @@ const sampleDetail = {
     firstDayOfWeek: 1,
     measurementSystem: "us",
   },
-  designGaps: ["write not supported"],
+  designGaps: [
+    {
+      code: "LOC_FORMAT_CHAIN_RUNTIME_ONLY",
+      message:
+        "Format resolution chain (regional → base → en-us defaults) is runtime-only",
+    },
+  ],
 };
 
 describe("LocaleDetailPanel", () => {
@@ -106,7 +112,10 @@ describe("LocaleDetailPanel", () => {
     expect((screen.getByTestId("developer-loc-fmt-date") as HTMLInputElement).value).toBe(
       "MM/dd/yyyy",
     );
-    expect(screen.getByTestId("developer-loc-gaps")).toBeTruthy();
+    const gaps = screen.getByTestId("developer-loc-gaps");
+    expect(gaps).toBeTruthy();
+    expect(gaps.textContent).toContain("Format resolution chain");
+    expect(gaps.querySelector('[data-gap-code="LOC_FORMAT_CHAIN_RUNTIME_ONLY"]')).toBeTruthy();
     expect(getLocaleDetail).toHaveBeenCalledWith("en-us");
     fireEvent.click(screen.getByTestId("developer-loc-back"));
     expect(onBack).toHaveBeenCalled();

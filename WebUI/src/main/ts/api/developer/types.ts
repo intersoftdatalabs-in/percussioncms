@@ -1232,7 +1232,7 @@ export interface LocaleFormatSummary {
 /** Locale detail including optional exact format profile. */
 export interface LocaleDetail extends LocaleSummary {
   format?: LocaleFormatSummary | null;
-  designGaps?: string[];
+  designGaps?: DesignGapWire[];
 }
 
 /**
@@ -1373,7 +1373,7 @@ export interface SystemDefDetail {
   fieldCount?: number;
   cacheTimeoutMinutes?: number;
   fields?: SystemDefFieldSummary[];
-  designGaps?: string[];
+  designGaps?: DesignGapWire[];
 }
 
 /**
@@ -2018,7 +2018,7 @@ export interface ServerConfigDef {
   mimeType?: string;
   characterEncoding?: string;
   contentLength?: number;
-  designGaps?: string[];
+  designGaps?: DesignGapWire[];
 }
 
 /** Application CMS/resource file from GET /services/applicationfiles (SY-05). */
@@ -2059,7 +2059,7 @@ export interface ControlDef {
   deprecated?: boolean;
   deprecatedReplacement?: string;
   parameters?: ControlParameterSummary[];
-  designGaps?: string[];
+  designGaps?: DesignGapWire[];
   /**
    * User-control XSL stylesheet. Detail GET round-trips the persisted file.
    * Omitted on list rows. POST/PUT replace it; omitted on write regenerates

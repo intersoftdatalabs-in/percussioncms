@@ -420,9 +420,12 @@ class ControlAdaptorWriteTest {
   @Test
   void designGaps_keepSystemHonesty_dropXslEditorGap() {
     assertEquals(1, ControlAdaptor.DESIGN_GAPS.size());
-    assertEquals("System controls are read-only packaged defaults", ControlAdaptor.DESIGN_GAPS.get(0));
-    for (String gap : ControlAdaptor.DESIGN_GAPS) {
-      assertFalse(gap.toLowerCase().contains("xsl source editor"));
+    assertEquals("CTL_SYSTEM_READONLY", ControlAdaptor.DESIGN_GAPS.get(0).getCode());
+    assertEquals(
+        "System controls are read-only packaged defaults",
+        ControlAdaptor.DESIGN_GAPS.get(0).getMessage());
+    for (var gap : ControlAdaptor.DESIGN_GAPS) {
+      assertFalse(gap.getMessage().toLowerCase().contains("xsl source editor"));
     }
   }
 

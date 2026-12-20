@@ -17,6 +17,7 @@
 
 import { del, get, post, put } from "../client";
 import { PATHS } from "../paths";
+import { normalizeContentTypeDesignGaps } from "./contentTypeLists";
 import type { LocaleDetail, LocaleSummary } from "./types";
 
 /**
@@ -59,10 +60,16 @@ export function unwrapLocaleDetail(payload: unknown): LocaleDetail {
   }
   const obj = payload as Record<string, unknown>;
   const raw = obj.LocaleDetail ?? obj.localeDetail;
-  if (raw != null && typeof raw === "object" && !Array.isArray(raw)) {
-    return raw as LocaleDetail;
+  const detail =
+    raw != null && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : obj;
+  const out = detail as LocaleDetail;
+  if (detail.designGaps !== undefined) {
+    // Structured {code,message} gaps, plus legacy/unwrapped single-object or string shapes.
+    out.designGaps = normalizeContentTypeDesignGaps(detail.designGaps);
   }
-  return obj as LocaleDetail;
+  return out;
 }
 
 function asArray<T>(payload: unknown): T[] {

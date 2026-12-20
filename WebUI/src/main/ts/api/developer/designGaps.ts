@@ -17,7 +17,9 @@
 
 /**
  * Structured design capability gap (REST-GAPS-01).
- * Wire shape on ContentType / Template / Slot detail: `{ code, message }`.
+ * Wire shape on migrated Developer detail DTOs (Content Type, Template, Slot,
+ * Shared Field group, System Definition, CE Control, Locale, Server Config):
+ * `{ code, message }`.
  */
 export interface DesignGap {
   code?: string;
@@ -25,8 +27,8 @@ export interface DesignGap {
 }
 
 /**
- * Accepts structured objects (new wire) or legacy free-text strings (other detail peers
- * still emit string arrays until migrated).
+ * Accepts structured objects (new wire) or legacy free-text strings (remaining detail
+ * peers still emit string arrays until migrated).
  */
 export type DesignGapWire = DesignGap | string;
 

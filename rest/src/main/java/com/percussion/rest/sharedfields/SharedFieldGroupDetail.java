@@ -18,6 +18,7 @@
 package com.percussion.rest.sharedfields;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.percussion.rest.DesignGap;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.ArrayList;
@@ -38,7 +39,7 @@ public class SharedFieldGroupDetail {
   private String name;
   private String filename;
   private List<SharedFieldSummary> fields = new ArrayList<>();
-  private List<String> designGaps = new ArrayList<>();
+  private List<DesignGap> designGaps = new ArrayList<>();
 
   public SharedFieldGroupDetail() {}
 
@@ -66,11 +67,11 @@ public class SharedFieldGroupDetail {
     this.fields = fields != null ? fields : new ArrayList<>();
   }
 
-  public List<String> getDesignGaps() {
+  public List<DesignGap> getDesignGaps() {
     return designGaps;
   }
 
-  public void setDesignGaps(List<String> designGaps) {
+  public void setDesignGaps(List<DesignGap> designGaps) {
     this.designGaps = designGaps != null ? designGaps : new ArrayList<>();
   }
 }

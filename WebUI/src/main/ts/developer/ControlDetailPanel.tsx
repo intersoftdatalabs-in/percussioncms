@@ -29,6 +29,12 @@ import {
   updateControl,
   type ControlWriteBody,
 } from "../api/developer/controlsApi";
+import {
+  designGapCode,
+  designGapKey,
+  formatDesignGap,
+  type DesignGapWire,
+} from "../api/developer/designGaps";
 import type { ControlDef } from "../api/developer/types";
 import {
   catalogColors,
@@ -356,7 +362,7 @@ export function ControlDetailPanel({
 
   const params =
     detail != null && Array.isArray(detail.parameters) ? detail.parameters : [];
-  const gaps =
+  const gaps: DesignGapWire[] =
     detail != null && detail.designGaps && detail.designGaps.length
       ? detail.designGaps
       : [DEV_MSG.CTL_GAP_SYS];
@@ -555,7 +561,9 @@ export function ControlDetailPanel({
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CTL_GAPS}</h3>
                 <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                   {gaps.map((g, i) => (
-                    <li key={`${g}-${i}`}>{g}</li>
+                    <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                      {formatDesignGap(g)}
+                    </li>
                   ))}
                 </ul>
               </section>

@@ -72,6 +72,24 @@ describe("locale detail wire wrap", () => {
       }).guid?.stringValue,
     ).toBe("0-100-1");
   });
+
+  it("normalizes structured designGaps including single-object unwrap", () => {
+    const gap = {
+      code: "LOC_FORMAT_CHAIN_RUNTIME_ONLY",
+      message: "Format resolution chain is runtime-only",
+    };
+    expect(
+      unwrapLocaleDetail({
+        LocaleDetail: { languageString: "en-us", designGaps: [gap] },
+      }).designGaps,
+    ).toEqual([gap]);
+    expect(
+      unwrapLocaleDetail({
+        languageString: "en-us",
+        designGaps: gap,
+      }).designGaps,
+    ).toEqual([gap]);
+  });
 });
 
 describe("localesApi write paths", () => {

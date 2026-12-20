@@ -72,8 +72,10 @@ class DesignGapsPayloadDedupTest {
     row.setDesignGaps(null);
     assertFalse(mapper.writeValueAsString(row).contains("designGaps"));
 
-    row.setDesignGaps(List.of("gap-a"));
-    assertTrue(mapper.writeValueAsString(row).contains("designGaps"));
+    row.setDesignGaps(List.of(DesignGap.of("CTL_SYSTEM_READONLY", "gap-a")));
+    String json = mapper.writeValueAsString(row);
+    assertTrue(json.contains("designGaps"));
+    assertTrue(json.contains("\"code\":\"CTL_SYSTEM_READONLY\""), json);
   }
 
   @Test
@@ -83,8 +85,10 @@ class DesignGapsPayloadDedupTest {
     row.setDesignGaps(null);
     assertFalse(mapper.writeValueAsString(row).contains("designGaps"));
 
-    row.setDesignGaps(List.of("gap-a"));
-    assertTrue(mapper.writeValueAsString(row).contains("designGaps"));
+    row.setDesignGaps(List.of(DesignGap.of("CFG_CREATE_UNSUPPORTED", "gap-a")));
+    String json = mapper.writeValueAsString(row);
+    assertTrue(json.contains("designGaps"));
+    assertTrue(json.contains("\"code\":\"CFG_CREATE_UNSUPPORTED\""), json);
   }
 
   @Test

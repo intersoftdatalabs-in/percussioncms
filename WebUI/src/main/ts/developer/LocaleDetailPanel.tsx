@@ -20,6 +20,7 @@ import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { extractRestErrorMessage, isApiError } from "../api/client";
 import { objectGuidString } from "../api/displayFormatGuid";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import {
   createLocale,
   deleteLocale,
@@ -225,21 +226,6 @@ function formatFromDetail(d: LocaleDetail | null | undefined): LocaleFormatSumma
     numberingSystem: src.numberingSystem || "",
     calendar: src.calendar || "",
   };
-}
-
-/** JAXB/Jackson may unwrap a one-element designGaps list to a string. */
-function formatGapList(detail: LocaleDetail | null | undefined): string[] {
-  const raw = detail?.designGaps as unknown;
-  if (raw == null) {
-    return [];
-  }
-  if (Array.isArray(raw)) {
-    return raw.filter((g): g is string => typeof g === "string" && g.length > 0);
-  }
-  if (typeof raw === "string" && raw.trim()) {
-    return [raw];
-  }
-  return [];
 }
 
 function compactFormat(fmt: LocaleFormatSummary): LocaleFormatSummary {
@@ -3405,12 +3391,14 @@ export function LocaleDetailPanel({
               ) : null}
               {locBaseFlag}
               {locContentUsableFlag}
-              {formatGapList(detail).length > 0 ? (
+              {detail.designGaps && detail.designGaps.length > 0 ? (
                 <section data-testid="developer-loc-gaps">
                   <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.LOC_GAPS}</h3>
                   <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                    {formatGapList(detail).map((g) => (
-                      <li key={g}>{g}</li>
+                    {detail.designGaps.map((g, i) => (
+                      <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                        {formatDesignGap(g)}
+                      </li>
                     ))}
                   </ul>
                 </section>

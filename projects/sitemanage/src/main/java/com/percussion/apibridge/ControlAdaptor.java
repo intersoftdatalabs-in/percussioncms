@@ -6,6 +6,7 @@ package com.percussion.apibridge;
 
 import com.percussion.design.objectstore.PSControlMeta;
 import com.percussion.design.objectstore.PSControlParameter;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.cecontrols.ControlDef;
 import com.percussion.rest.cecontrols.ControlParameter;
 import com.percussion.rest.cecontrols.IControlAdaptor;
@@ -59,8 +60,10 @@ public class ControlAdaptor implements IControlAdaptor {
   static final int MAX_CONTROL_NAME_LENGTH = 100;
 
   /** Catalog-level capability notes (same for every control). Exposed on detail only. */
-  static final List<String> DESIGN_GAPS =
-      List.of("System controls are read-only packaged defaults");
+  static final List<DesignGap> DESIGN_GAPS =
+      List.of(
+          DesignGap.of(
+              "CTL_SYSTEM_READONLY", "System controls are read-only packaged defaults"));
 
   private static final List<String> DIMENSIONS = List.of("single", "array", "table");
   private static final List<String> CHOICE_SETS = List.of("none", "required", "optional");

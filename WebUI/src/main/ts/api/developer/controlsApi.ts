@@ -4,18 +4,24 @@
 
 import { del, get, post, put } from "../client";
 import { PATHS } from "../paths";
+import { normalizeContentTypeDesignGaps } from "./contentTypeLists";
+import type { DesignGap } from "./designGaps";
 import type { ControlDef } from "./types";
 
 /**
- * Catalog-level design gaps (REST-GAPS-02). Server omits these on list rows;
- * detail re-attaches or SPA falls back via this constant.
+ * Catalog-level design gaps (REST-GAPS-01/02). Server omits these on list rows;
+ * detail re-attaches or SPA falls back via this constant. Structured
+ * `{ code, message }` matches {@code ControlAdaptor.DESIGN_GAPS}.
  *
  * <p>Create / save / delete of user controls is SPA chrome (UI-01). User-control
  * XSL source is editable on detail GET/PUT. System-control mutation remains out
  * of scope.
  */
-export const CONTROL_DESIGN_GAPS: string[] = [
-  "System controls are read-only packaged defaults",
+export const CONTROL_DESIGN_GAPS: DesignGap[] = [
+  {
+    code: "CTL_SYSTEM_READONLY",
+    message: "System controls are read-only packaged defaults",
+  },
 ];
 
 /** Jackson / JAXB root for ControlDef (UNWRAP_ROOT_VALUE on POST). */
@@ -66,26 +72,6 @@ const LIST_WRAPPER_KEYS = [
   "entries",
 ] as const;
 
-/** Drop pre-write catalog strings now that create/save/delete ship. */
-const STALE_WRITE_GAP = /(?:create\s*\/\s*)?edit\s*\/\s*delete/i;
-
-/**
- * JAXB/Jackson may unwrap a one-element designGaps list to a string on the
- * wire. Coerce before {@code Array.filter}.
- */
-export function asControlGapList(gaps: unknown): string[] {
-  if (gaps == null) {
-    return [];
-  }
-  if (Array.isArray(gaps)) {
-    return gaps.filter((g): g is string => typeof g === "string");
-  }
-  if (typeof gaps === "string") {
-    return gaps.trim() ? [gaps] : [];
-  }
-  return [];
-}
-
 function isControlDefShape(raw: unknown): raw is ControlDef {
   return (
     typeof raw === "object" &&
@@ -113,15 +99,8 @@ function parseControlList(payload: unknown): ControlDef[] {
   throw new Error("Unexpected control list payload type");
 }
 
-/** Drop stale REST write-gap strings now that UI-01 create/save/delete ship. */
-export function withoutStaleControlWriteGap(gaps: unknown): string[] {
-  const list = asControlGapList(gaps);
-  if (list.length === 0) return [];
-  return list.filter((g) => !STALE_WRITE_GAP.test(g));
-}
-
 function withGaps(c: ControlDef): ControlDef {
-  const fromServer = withoutStaleControlWriteGap(c.designGaps);
+  const fromServer = normalizeContentTypeDesignGaps(c.designGaps);
   return {
     ...c,
     designGaps: fromServer.length > 0 ? fromServer : [...CONTROL_DESIGN_GAPS],

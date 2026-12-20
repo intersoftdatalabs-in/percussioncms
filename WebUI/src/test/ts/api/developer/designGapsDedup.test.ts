@@ -39,7 +39,9 @@ describe("REST-GAPS-02 SPA designGaps fallbacks", () => {
   });
 
   it("getControlDetail keeps server designGaps when present", async () => {
-    const serverGaps = ["server-only-gap"];
+    const serverGaps = [
+      { code: "CTL_SYSTEM_READONLY", message: "server-only-gap" },
+    ];
     const spy = vi.spyOn(client, "get").mockResolvedValue({
       name: "sys_EditBox",
       designGaps: serverGaps,

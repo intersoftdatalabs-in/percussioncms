@@ -107,8 +107,11 @@ public class SystemDefAdaptor implements ISystemDefAdaptor {
 
   static final String ADMIN_REQUIRED = "Admin role required to read or write the system definition";
 
-  private static final List<String> DESIGN_GAPS =
-      List.of("Shared field groups are a separate catalog (Developer Shared Fields)");
+  static final List<DesignGap> DESIGN_GAPS =
+      List.of(
+          DesignGap.of(
+              "SYS_SHARED_FIELDS_SEPARATE",
+              "Shared field groups are a separate catalog (Developer Shared Fields)"));
 
   /**
    * Structured gaps on GET/PUT {@code .../controlProperties}, {@code .../stylesheets}, and {@code
