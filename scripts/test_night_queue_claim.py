@@ -443,3 +443,77 @@ def test_pre_pr_check_without_cycle_claims_file_is_safe_skip():
         assert [s["issue"] for s in out["skip"]] == [85]
         assert out["skip"][0]["reason"] == "claim_released"
         assert not missing.exists()
+
+
+def test_claim_reclaims_label_less_stale_marker_after_prose_release():
+    # Observed #8079: claim marker 2026-12-12, a prose-only release the same
+    # day (no night-claim release marker), no in progress label since.
+    gh = FakeGh()
+    gh.clock = dt.datetime(2026, 12, 20, 16, 47, 3, tzinfo=dt.timezone.utc)
+    gh.add(90, comments=[
+        other_claim("stonemonkey-20261212T081057Z", "2026-12-12T08:12:22Z", host="stonemonkey"),
+        ("Releasing stale `in progress` claim from cycle ...", "2026-12-12T21:57:23Z"),
+    ], updated="2026-12-17T22:13:05Z")
+    with tempfile.TemporaryDirectory() as tmp:
+        c = claimer(gh, tmp)
+        c.init()
+        out = c.claim([90])
+        assert out["claimed"] == [90] and out["conflicts"] == []
+        assert labels(gh, 90) == ["in progress"]
+        assert [a["cycle"] for a in nqc.active_claims(gh.issues[90])] == [c.cycle]
+        bodies = [cm["body"] for cm in gh.issues[90]["comments"]]
+        assert any("reason=stale_claim_marker_over_24h_no_label" in b
+                   and "scope=all" in b for b in bodies)
+
+
+def test_claim_keeps_conflict_for_fresh_or_labeled_markers():
+    gh = FakeGh()
+    gh.clock = dt.datetime(2026, 12, 20, 16, 47, 3, tzinfo=dt.timezone.utc)
+    old = "2026-12-12T08:12:22Z"
+    fresh = "2026-12-20T12:00:00Z"
+    gh.add(91, labels=["in progress"], comments=[other_claim("fresh-labeled", fresh)])
+    gh.add(92, labels=["in progress"], comments=[other_claim("old-labeled", old)])
+    gh.add(93, comments=[other_claim("fresh-label-less", fresh)])
+    with tempfile.TemporaryDirectory() as tmp:
+        c = claimer(gh, tmp)
+        c.init()
+        out = c.claim([91, 92, 93])
+        assert out["claimed"] == []
+        assert {x["issue"]: x["reason"] for x in out["conflicts"]} == {
+            91: "claimed_by_other", 92: "claimed_by_other", 93: "claimed_by_other"}
+        assert labels(gh, 91) == ["in progress"] and labels(gh, 92) == ["in progress"]
+        assert labels(gh, 93) == []
+        assert not any(a[:2] == ["issue", "comment"] for a in gh.calls)
+
+
+def test_claim_keeps_label_less_stale_marker_when_open_pr_covers():
+    gh = FakeGh()
+    gh.clock = dt.datetime(2026, 12, 20, 16, 47, 3, tzinfo=dt.timezone.utc)
+    gh.add(94, comments=[other_claim("old", "2026-12-12T08:12:22Z")])
+    gh.prs = [{"number": 901, "title": "x", "body": "", "headRefName": "fix/issue-94-thing"}]
+    with tempfile.TemporaryDirectory() as tmp:
+        c = claimer(gh, tmp)
+        c.init()
+        out = c.claim([94])
+        assert out["claimed"] == []
+        assert out["conflicts"][0]["reason"] == "claimed_by_other"
+        assert labels(gh, 94) == []
+
+
+def test_cli_claim_stale_hours_threshold():
+    gh = FakeGh()
+    now = dt.datetime.now(dt.timezone.utc)
+    gh.clock = now
+    old30 = (now - dt.timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    gh.add(95, comments=[other_claim("old", old30)])
+    with tempfile.TemporaryDirectory() as tmp:
+        claims = str(Path(tmp) / "claims.json")
+        assert nqc.main(["--repo", "o/r", "--claims", claims, "--host", "h", "init"], runner=gh) == 0
+        assert nqc.main(["--repo", "o/r", "--claims", claims, "claim",
+                         "--issues", "95", "--stale-hours", "48"], runner=gh) == 0
+        state = json.loads(Path(claims).read_text())
+        assert state["claims"]["95"]["state"] == "conflict"
+        assert nqc.main(["--repo", "o/r", "--claims", claims, "claim",
+                         "--issues", "95"], runner=gh) == 0
+        state = json.loads(Path(claims).read_text())
+        assert state["claims"]["95"]["state"] == "claimed"
