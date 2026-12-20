@@ -31,7 +31,7 @@ No `[BLOCK]` findings; 1 non-blocking machine-translation quality note recorded 
 
 no actionable regressions
 
-Checked `git diff origin/main...HEAD` (commit `0705d6d78b`, 3 files: [i18n_translate.json](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/modules/perc-i18n/scripts/cache/i18n_translate.json), [CmsUi.tmx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx), and [PSExplorerMessagesTmxParityTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/modules/perc-i18n/src/test/java/com/percussion/i18n/PSExplorerMessagesTmxParityTest.java)).
+Checked `git diff origin/main...HEAD` (commit `0705d6d78b`, 3 files: [i18n_translate.json](modules/perc-i18n/scripts/cache/i18n_translate.json), [CmsUi.tmx](modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx), and [PSExplorerMessagesTmxParityTest.java](modules/perc-i18n/src/test/java/com/percussion/i18n/PSExplorerMessagesTmxParityTest.java)).
 
 ### Verification performed
 - Parsed `modules/perc-i18n/scripts/cache/i18n_translate.json` — valid JSON (`60241` entries).

@@ -63,8 +63,8 @@ No `[BLOCK]` findings.
 
 ### Findings
 
-- `[NON-BLOCKING]` [cell-entrypoint.py:20-29](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane2-a/docker/matrix/cell-entrypoint.py#L20-L29) — `QA_ALLOWLIST` is listed under the module docstring's `Env / flags` section alongside actual env vars (`DEMO_SITES`, `KEEP_ALIVE`, etc.), which implies it is a configurable environment variable, even though the script does not read `os.environ["QA_ALLOWLIST"]`. Moving it to a separate note or wording it so it doesn't look like an env var avoids confusion.
-- `[NON-BLOCKING]` [test_matrix_install_smoke.py:891-993](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane2-a/docker/scripts/test_matrix_install_smoke.py#L891-L993) — `QaDatabaseExplorerAllowlistSeedTests` thoroughly covers `seed_qa_database_explorer_allowlist` and `resolve_qa_database_explorer_seed` directly, but does not include a non-`--dry-run` `cell.main(...)` test asserting that seeding runs after `run_install` and before `start_product`.
+- `[NON-BLOCKING]` [cell-entrypoint.py:20-29](docker/matrix/cell-entrypoint.py#L20-L29) — `QA_ALLOWLIST` is listed under the module docstring's `Env / flags` section alongside actual env vars (`DEMO_SITES`, `KEEP_ALIVE`, etc.), which implies it is a configurable environment variable, even though the script does not read `os.environ["QA_ALLOWLIST"]`. Moving it to a separate note or wording it so it doesn't look like an env var avoids confusion.
+- `[NON-BLOCKING]` [test_matrix_install_smoke.py:891-993](docker/scripts/test_matrix_install_smoke.py#L891-L993) — `QaDatabaseExplorerAllowlistSeedTests` thoroughly covers `seed_qa_database_explorer_allowlist` and `resolve_qa_database_explorer_seed` directly, but does not include a non-`--dry-run` `cell.main(...)` test asserting that seeding runs after `run_install` and before `start_product`.
 
 No actionable regressions.
 

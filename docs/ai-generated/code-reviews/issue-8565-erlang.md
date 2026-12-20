@@ -30,9 +30,9 @@ _No issues._
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-No `[BLOCK]` findings — the extraction in [PSActionBar.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a4/system/services/src/com/percussion/services/aaclient/PSActionBar.java#L80-L84) / [PSActionBar.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a4/system/services/src/com/percussion/services/aaclient/PSActionBar.java#L310-L407) is behavior-preserving, the new test file uses the required 2026 Intersoft Data Labs Apache-2.0 header, and `../mvnw test -Dtest=PSActionBarWorkflowActionDivsTest` in `system/` passes (`Tests run: 12, Failures: 0, Errors: 0, Skipped: 0`).
+No `[BLOCK]` findings — the extraction in [PSActionBar.java](system/services/src/com/percussion/services/aaclient/PSActionBar.java#L80-L84) / [PSActionBar.java](system/services/src/com/percussion/services/aaclient/PSActionBar.java#L310-L407) is behavior-preserving, the new test file uses the required 2026 Intersoft Data Labs Apache-2.0 header, and `../mvnw test -Dtest=PSActionBarWorkflowActionDivsTest` in `system/` passes (`Tests run: 12, Failures: 0, Errors: 0, Skipped: 0`).
 
 ### Findings
 
-- `[NON-BLOCKING]` [PSActionBarWorkflowActionDivsTest.java:25](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a4/system/src/test/java/com/percussion/services/aaclient/PSActionBarWorkflowActionDivsTest.java#L25): Unused import `org.w3c.dom.Document`.
-- `[NON-BLOCKING]` [PSActionBarWorkflowActionDivsTest.java:126](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a4/system/src/test/java/com/percussion/services/aaclient/PSActionBarWorkflowActionDivsTest.java#L126): Test method is named `checkoutTakesPrecedenceOverTransitionFlag`, but the fixture exercises `name="checkin"` (`false` flag). Renaming to `checkinTakesPrecedenceOverTransitionFlag` (or testing `checkout`) would align the name with the assertion.
+- `[NON-BLOCKING]` [PSActionBarWorkflowActionDivsTest.java:25](system/src/test/java/com/percussion/services/aaclient/PSActionBarWorkflowActionDivsTest.java#L25): Unused import `org.w3c.dom.Document`.
+- `[NON-BLOCKING]` [PSActionBarWorkflowActionDivsTest.java:126](system/src/test/java/com/percussion/services/aaclient/PSActionBarWorkflowActionDivsTest.java#L126): Test method is named `checkoutTakesPrecedenceOverTransitionFlag`, but the fixture exercises `name="checkin"` (`false` flag). Renaming to `checkinTakesPrecedenceOverTransitionFlag` (or testing `checkout`) would align the name with the assertion.

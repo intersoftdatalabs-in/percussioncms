@@ -32,16 +32,16 @@ _No issues._
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-Reviewed `git diff origin/main...HEAD` (commit `6573eb9be0`) against repo `AGENTS.md` and `system/AGENTS.md`, and verified [PSRxPublisherServiceArchiveLocationTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-g0655/system/src/test/java/com/percussion/rx/publisher/impl/PSRxPublisherServiceArchiveLocationTest.java) compiles and passes (`8/8` tests).
+Reviewed `git diff origin/main...HEAD` (commit `6573eb9be0`) against repo `AGENTS.md` and `system/AGENTS.md`, and verified [PSRxPublisherServiceArchiveLocationTest.java](system/src/test/java/com/percussion/rx/publisher/impl/PSRxPublisherServiceArchiveLocationTest.java) compiles and passes (`8/8` tests).
 
 **Verdict:** no actionable regressions (no `[BLOCK]` findings).
 
 ### Findings
 
-- `[NON-BLOCKING]` [PSRxPublisherServiceArchiveLocationTest.java:38-39](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-g0655/system/src/test/java/com/percussion/rx/publisher/impl/PSRxPublisherServiceArchiveLocationTest.java#L38-L39): `RX_ROOT` is constructed via `Path.of(System.getProperty("java.io.tmpdir"), "rxroot")` without `.toAbsolutePath()`. On standard JVMs `java.io.tmpdir` is already absolute, so this passes everywhere today, but appending `.toAbsolutePath().normalize()` on `RX_ROOT` would make the expected paths resilient even if a runner sets a relative `-Djava.io.tmpdir`.
+- `[NON-BLOCKING]` [PSRxPublisherServiceArchiveLocationTest.java:38-39](system/src/test/java/com/percussion/rx/publisher/impl/PSRxPublisherServiceArchiveLocationTest.java#L38-L39): `RX_ROOT` is constructed via `Path.of(System.getProperty("java.io.tmpdir"), "rxroot")` without `.toAbsolutePath()`. On standard JVMs `java.io.tmpdir` is already absolute, so this passes everywhere today, but appending `.toAbsolutePath().normalize()` on `RX_ROOT` would make the expected paths resilient even if a runner sets a relative `-Djava.io.tmpdir`.
 
 ### Verified checks
-- **Portability & contract**: Both `getArchiveLocation()` and `getDefaultArchiveLocation()` in [PSRxPublisherService.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-g0655/system/business/src/com/percussion/rx/publisher/impl/PSRxPublisherService.java#L856-L913) delegate to `resolveArchivePath`, keeping `defaultDir.equals(archiveDir)` in `archivePubLog()` consistent, removing hardcoded `'/'` joins and `replace('\\', '/')`. No other callers depend on forward-slash normalization.
+- **Portability & contract**: Both `getArchiveLocation()` and `getDefaultArchiveLocation()` in [PSRxPublisherService.java](system/business/src/com/percussion/rx/publisher/impl/PSRxPublisherService.java#L856-L913) delegate to `resolveArchivePath`, keeping `defaultDir.equals(archiveDir)` in `archivePubLog()` consistent, removing hardcoded `'/'` joins and `replace('\\', '/')`. No other callers depend on forward-slash normalization.
 - **Tests**: Covers relative, absolute, trailing-separator/dot-segment, relative `rxDir`, platform-separator, default, and `server.properties` caching/fallback paths using portable `Path`/`File.separator` assertions.
 - **Gates**: New test file carries the 2026 Intersoft Data Labs Apache 2.0 header; internal portability refactor requires no `product-docs/` update.
 

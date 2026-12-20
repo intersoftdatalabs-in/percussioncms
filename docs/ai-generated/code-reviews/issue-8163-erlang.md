@@ -28,7 +28,7 @@ _No issues._
 
 no actionable regressions
 
-Reviewed `git diff origin/main...HEAD` ([PSRelationshipSummaryServiceTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/projects/sitemanage/src/test/java/com/percussion/share/relationship/service/impl/PSRelationshipSummaryServiceTest.java#L498-L592)) against [PSRelationshipSummaryService.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/projects/sitemanage/src/main/java/com/percussion/share/relationship/service/impl/PSRelationshipSummaryService.java#L448-L509) and repo `AGENTS.md`:
+Reviewed `git diff origin/main...HEAD` ([PSRelationshipSummaryServiceTest.java](projects/sitemanage/src/test/java/com/percussion/share/relationship/service/impl/PSRelationshipSummaryServiceTest.java#L498-L592)) against [PSRelationshipSummaryService.java](projects/sitemanage/src/main/java/com/percussion/share/relationship/service/impl/PSRelationshipSummaryService.java#L448-L509) and repo `AGENTS.md`:
 
 - **Behavioral coverage:** All three tests (`listDetailsIncomingResolvesRows`, `listDetailsIncomingDeduplicatesRepeatedDependents`, `listDetailsIncomingCapsRowsAtMax`) exercise the real `listDetails(..., "incoming")` → `findDependentIds` → `findDependentsByCategory` path, verifying field mapping, `PSRelationshipFilter.FILTER_CATEGORY_ACTIVE_ASSEMBLY`, repeated-dependent deduplication, and `IPSRelationshipSummaryService.MAX_DETAIL_ROWS` capping.
 - **AGENTS.md gates:** Test-only change (product-docs N/A), existing 2026 Intersoft copyright header intact, `/Sites/...` strings are CMS logical paths (no OS file I/O), no rule files touched.

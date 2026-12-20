@@ -27,7 +27,7 @@ _No issues._
 
 **no actionable regressions**
 
-Reviewed `git diff origin/main...HEAD` ([PipelinesAdaptor.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-cycle-8216/projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java#L900-L1010) and [PipelinesAdaptorTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-cycle-8216/projects/sitemanage/src/test/java/com/percussion/apibridge/PipelinesAdaptorTest.java#L1618-L1925)) against repo `AGENTS.md` and `projects/sitemanage/AGENTS.md`:
+Reviewed `git diff origin/main...HEAD` ([PipelinesAdaptor.java](projects/sitemanage/src/main/java/com/percussion/apibridge/PipelinesAdaptor.java#L900-L1010) and [PipelinesAdaptorTest.java](projects/sitemanage/src/test/java/com/percussion/apibridge/PipelinesAdaptorTest.java#L1618-L1925)) against repo `AGENTS.md` and `projects/sitemanage/AGENTS.md`:
 
 - **Behavior & contract preservation**: `putHttpBackendTank` retains the exact guard order, HTTP status codes (400/404), error messages, `IllegalStateException` on missing request, `loadOrImportPipelineDocument` / `findOrCreateQueryResource` semantics, method/kind coupling, identity-mapper attachment, and response echo shape.
 - **Tests**: 9 new behavioral unit tests cover the extracted helpers and `putHttpBackendTank` error/scaffolding paths with proper `MockedStatic` cleanup; `PipelinesAdaptorTest` passes (`205/205`).

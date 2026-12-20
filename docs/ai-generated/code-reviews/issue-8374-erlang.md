@@ -29,8 +29,8 @@ _No issues._
 
 ### Review Summary
 Reviewed `git diff origin/main...HEAD` (`731f2cc67a`) across:
-- [PSActionPanelServlet.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/system/src/main/java/com/percussion/servlets/PSActionPanelServlet.java)
-- [PSActionPanelServletTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/system/src/test/java/com/percussion/servlets/PSActionPanelServletTest.java)
+- [PSActionPanelServlet.java](system/src/main/java/com/percussion/servlets/PSActionPanelServlet.java)
+- [PSActionPanelServletTest.java](system/src/test/java/com/percussion/servlets/PSActionPanelServletTest.java)
 
 Checks performed per `AGENTS.md` and `system/AGENTS.md`:
 - **Behavior & contract preservation:** All branches extracted from `service()` (`validateRequestParameters`, `buildReturnUrl`, `parseIntegerOrNull`, `parseLongOrNull`, `rememberFolderAndSite`, `loadComponentSummary`, `hasAccess`, `resolvePanelTarget`, `resolveSingleSiteTarget`, and `PanelTarget`) preserve the original control flow, session keys, exceptions, and redirect parameters 1-to-1. Public/protected servlet API is unchanged.

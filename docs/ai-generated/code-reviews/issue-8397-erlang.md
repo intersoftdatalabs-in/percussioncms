@@ -39,8 +39,8 @@ Reviewed `git diff origin/main...HEAD` (17 files across `WebUI`, `modules/perc-i
 
 ### Findings
 
-- `[NON-BLOCKING]` [tiptapPercussionNodes.ts:677-702](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/main/ts/editor/tiptap/tiptapPercussionNodes.ts#L677-L702) — `PercAnchor.addNodeView()` omits an `update` callback, so if a user types into an empty bookmark or deletes all text inside a non-empty bookmark without changing attributes, the edit-surface `⚓` badge will not dynamically hide/appear until re-render (visual edit-surface nit only; serialized HTML is unaffected).
-- `[NON-BLOCKING]` [tiptapTextStyle.ts:244-277](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-185537-a/WebUI/src/main/ts/editor/tiptap/tiptapTextStyle.ts#L244-L277) — `parseSafeSpanStyles` unconditionally assigns `sanitize*(value)` for each declaration; a duplicate property whose later declaration is invalid (e.g., `color: red; color: notacolor`) resets the property to `null` rather than preserving the earlier valid value as CSS cascade would (fail-closed and safe).
+- `[NON-BLOCKING]` [tiptapPercussionNodes.ts:677-702](WebUI/src/main/ts/editor/tiptap/tiptapPercussionNodes.ts#L677-L702) — `PercAnchor.addNodeView()` omits an `update` callback, so if a user types into an empty bookmark or deletes all text inside a non-empty bookmark without changing attributes, the edit-surface `⚓` badge will not dynamically hide/appear until re-render (visual edit-surface nit only; serialized HTML is unaffected).
+- `[NON-BLOCKING]` [tiptapTextStyle.ts:244-277](WebUI/src/main/ts/editor/tiptap/tiptapTextStyle.ts#L244-L277) — `parseSafeSpanStyles` unconditionally assigns `sanitize*(value)` for each declaration; a duplicate property whose later declaration is invalid (e.g., `color: red; color: notacolor`) resets the property to `null` rather than preserving the earlier valid value as CSS cascade would (fail-closed and safe).
 
 ### Summary
 

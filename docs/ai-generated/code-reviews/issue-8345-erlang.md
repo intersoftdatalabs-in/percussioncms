@@ -61,7 +61,7 @@ approve
 
 **no actionable regressions**
 
-Reviewed `git diff origin/main...HEAD` (26 files across `rest/`, `projects/sitemanage/`, `WebUI/`, `modules/perc-i18n/`, `modules/perc-qa-automation/`, `product-docs/`, and `docs/ai-generated/proofs/`) against [AGENTS.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-d2/AGENTS.md):
+Reviewed `git diff origin/main...HEAD` (26 files across `rest/`, `projects/sitemanage/`, `WebUI/`, `modules/perc-i18n/`, `modules/perc-qa-automation/`, `product-docs/`, and `docs/ai-generated/proofs/`) against [AGENTS.md](AGENTS.md):
 
 - **Backend (`TemplateAdaptor`, `TemplateDetail`, `TemplatesResource`)**: Assembly/publishing enum parsing and `globalTemplate` GUID validation run before template creation/mutation so invalid inputs return 400 with no partial writes; `createTemplate` rolls back both partial content-type associations and the newly created template on association failure; `TestTemplatesAdaptor` remains source-compatible.
 - **Frontend (`TemplateCreatePanel`, `TemplateDetailPanel`, `TemplatesPanel`, `assemblyApi`, `templateProperties`)**: Create wizard name validation matches `TemplateAdaptor.validateCreateName`; `Global` template kind maps to `Shared` + `Global` output format; all 11 new property fields are wired through initial load, `dirty` tracking, `discardTemplateDrafts`, `templateSavePayload`, and post-save state; delete confirms via `CatalogConfirmDialog` and releases any held lock before `DELETE`.

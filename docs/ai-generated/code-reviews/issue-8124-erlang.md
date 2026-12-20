@@ -29,11 +29,11 @@ _No issues._
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-Reviewed `git diff origin/main...HEAD` (2 commits, 15 files across `WebUI`, `modules/perc-qa-automation`, and `product-docs/8.2`) against [AGENTS.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-wl-8124/AGENTS.md) and [WebUI/AGENTS.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-wl-8124/WebUI/AGENTS.md).
+Reviewed `git diff origin/main...HEAD` (2 commits, 15 files across `WebUI`, `modules/perc-qa-automation`, and `product-docs/8.2`) against [AGENTS.md](AGENTS.md) and [WebUI/AGENTS.md](WebUI/AGENTS.md).
 
 ### Findings
 
-- **[NON-BLOCKING]** [WebUI/src/main/ts/developer/objectSorterPreferences.ts:214-220](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-wl-8124/WebUI/src/main/ts/developer/objectSorterPreferences.ts#L214-L220) — `persist()` clears `saveError` (`setSaveError(null)`) when the user picks a new sort order, but leaves `loadError` set. If the initial preference `GET` failed and the user subsequently chooses and saves a new order, the `developer-os-pref-error` banner stays visible alongside `Saved`. Clearing `loadError` inside `persist()` (or on save success) would avoid a stale error banner.
+- **[NON-BLOCKING]** [WebUI/src/main/ts/developer/objectSorterPreferences.ts:214-220](WebUI/src/main/ts/developer/objectSorterPreferences.ts#L214-L220) — `persist()` clears `saveError` (`setSaveError(null)`) when the user picks a new sort order, but leaves `loadError` set. If the initial preference `GET` failed and the user subsequently chooses and saves a new order, the `developer-os-pref-error` banner stays visible alongside `Saved`. Clearing `loadError` inside `persist()` (or on save success) would avoid a stale error banner.
 
 ### Verdict
 

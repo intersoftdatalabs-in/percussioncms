@@ -57,8 +57,8 @@ Reviewed `git diff origin/main...HEAD` (23 files across `rest`, `projects/sitema
 
 ### Findings
 
-- **[NON-BLOCKING]** [developer-content-types.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/product-docs/8.2/admin/developer-content-types.md#L616-L642): Minor prose polish — line 618 is missing a conjunction before `"parent mapper order"`, and step 2 (lines 639–641, *"The first field in a set provisions its child backend table"*) slightly lags step 1 and lines 438–440, which already explain that `POST .../fieldSets` provisions the child table via its seeded initial field.
-- **[NON-BLOCKING]** [issue-8545-erlang.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/docs/ai-generated/code-reviews/issue-8545-erlang.md#L56-L63): Reflects commit `51da2dbe26` (21 files) prior to follow-up commits `bfdf97e194` and `fd54ca2518`, which added seeded initial-field validation and already resolved the `onChange` `!canEdit` guard note in `ContentTypeDetailPanel.tsx`.
+- **[NON-BLOCKING]** [developer-content-types.md](product-docs/8.2/admin/developer-content-types.md#L616-L642): Minor prose polish — line 618 is missing a conjunction before `"parent mapper order"`, and step 2 (lines 639–641, *"The first field in a set provisions its child backend table"*) slightly lags step 1 and lines 438–440, which already explain that `POST .../fieldSets` provisions the child table via its seeded initial field.
+- **[NON-BLOCKING]** [issue-8545-erlang.md](docs/ai-generated/code-reviews/issue-8545-erlang.md#L56-L63): Reflects commit `51da2dbe26` (21 files) prior to follow-up commits `bfdf97e194` and `fd54ca2518`, which added seeded initial-field validation and already resolved the `onChange` `!canEdit` guard note in `ContentTypeDetailPanel.tsx`.
 
 ### Verdict
 

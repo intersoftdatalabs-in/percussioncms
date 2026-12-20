@@ -36,7 +36,7 @@ b60be75699, plus the stray blank line it noted on re-review removed in 4e0cf0f7c
 
 Re-review after the fix:
 
-Reviewed `git diff origin/main...HEAD` (2 commits on `fix/issue-8522-analyzer-complexity`: [PSLocaleSpecificLuceneAnalyzer.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/system/src/main/java/com/percussion/search/lucene/analyzer/PSLocaleSpecificLuceneAnalyzer.java) and [PSLocaleSpecificLuceneAnalyzerTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/system/src/test/java/com/percussion/search/lucene/analyzer/PSLocaleSpecificLuceneAnalyzerTest.java)) and ran `./mvnw -pl system test -Dtest=PSLocaleSpecificLuceneAnalyzerTest` (39/39 passing).
+Reviewed `git diff origin/main...HEAD` (2 commits on `fix/issue-8522-analyzer-complexity`: [PSLocaleSpecificLuceneAnalyzer.java](system/src/main/java/com/percussion/search/lucene/analyzer/PSLocaleSpecificLuceneAnalyzer.java) and [PSLocaleSpecificLuceneAnalyzerTest.java](system/src/test/java/com/percussion/search/lucene/analyzer/PSLocaleSpecificLuceneAnalyzerTest.java)) and ran `./mvnw -pl system test -Dtest=PSLocaleSpecificLuceneAnalyzerTest` (39/39 passing).
 
 **Verdict: no actionable regressions** (0 `[BLOCK]` findings).
 
@@ -44,5 +44,5 @@ All 36 prior `switch` language cases, the explicit `"en"` entry, the `EnglishAna
 
 ### Findings
 
-- `[NON-BLOCKING]` [PSLocaleSpecificLuceneAnalyzer.java:158](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/system/src/main/java/com/percussion/search/lucene/analyzer/PSLocaleSpecificLuceneAnalyzer.java#L157-L160): Stray blank line between the `getAnalyzer` Javadoc closing `*/` and `@Override`.
-- `[NON-BLOCKING]` [PSLocaleSpecificLuceneAnalyzerTest.java:116](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/system/src/test/java/com/percussion/search/lucene/analyzer/PSLocaleSpecificLuceneAnalyzerTest.java#L116-L141): Lucene `Analyzer` implements `Closeable`; closing returned instances in try-with-resources would be slightly cleaner (harmless here since no `TokenStream` is opened).
+- `[NON-BLOCKING]` [PSLocaleSpecificLuceneAnalyzer.java:158](system/src/main/java/com/percussion/search/lucene/analyzer/PSLocaleSpecificLuceneAnalyzer.java#L157-L160): Stray blank line between the `getAnalyzer` Javadoc closing `*/` and `@Override`.
+- `[NON-BLOCKING]` [PSLocaleSpecificLuceneAnalyzerTest.java:116](system/src/test/java/com/percussion/search/lucene/analyzer/PSLocaleSpecificLuceneAnalyzerTest.java#L116-L141): Lucene `Analyzer` implements `Closeable`; closing returned instances in try-with-resources would be slightly cleaner (harmless here since no `TokenStream` is opened).

@@ -38,7 +38,7 @@ approve
 
 **No actionable regressions.**
 
-The change in [PSJexlExtensionsTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-1855/system/src/test/java/com/percussion/services/assembly/jexl/PSJexlExtensionsTest.java#L323-L349) replaces the live `https://www.percussion.com` request in `testDocUtils()` with an ephemeral loopback `HttpServer` on `127.0.0.1:0`, strengthens the assertion from `out.length() > 0` to `assertEquals(testHtmlDoc, out)`, and stops the server in a `finally` block.
+The change in [PSJexlExtensionsTest.java](system/src/test/java/com/percussion/services/assembly/jexl/PSJexlExtensionsTest.java#L323-L349) replaces the live `https://www.percussion.com` request in `testDocUtils()` with an ephemeral loopback `HttpServer` on `127.0.0.1:0`, strengthens the assertion from `out.length() > 0` to `assertEquals(testHtmlDoc, out)`, and stops the server in a `finally` block.
 
 - `[NON-BLOCKING]` `system/src/test/java/com/percussion/services/assembly/jexl/PSJexlExtensionsTest.java:335`: `Content-Type` header is set to `text/html` without `; charset=UTF-8` while the body is encoded with `StandardCharsets.UTF_8` (harmless for ASCII `testHtmlDoc`).
 - `[NON-BLOCKING]` `system/src/test/java/com/percussion/services/assembly/jexl/PSJexlExtensionsTest.java:340`: `exchange.close()` is redundant after the `try`-with-resources block closes `exchange.getResponseBody()`.

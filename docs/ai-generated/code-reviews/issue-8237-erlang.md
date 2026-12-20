@@ -38,11 +38,11 @@ _No active issues._
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-**Note:** `git diff origin/main...HEAD` is empty (`HEAD` and `origin/main` are both at `684829d3cf71d69a3a450bc4cd31432e4718f300`). I reviewed the uncommitted working-tree diff against `origin/main` ([qa_service_lifecycle.py](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261215/docker/scripts/qa_service_lifecycle.py) and [test_qa_service_lifecycle.py](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261215/docker/scripts/test_qa_service_lifecycle.py); untracked [issue-8237-erlang.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261215/docs/ai-generated/code-reviews/issue-8237-erlang.md) is also present).
+**Note:** `git diff origin/main...HEAD` is empty (`HEAD` and `origin/main` are both at `684829d3cf71d69a3a450bc4cd31432e4718f300`). I reviewed the uncommitted working-tree diff against `origin/main` ([qa_service_lifecycle.py](docker/scripts/qa_service_lifecycle.py) and [test_qa_service_lifecycle.py](docker/scripts/test_qa_service_lifecycle.py); untracked [issue-8237-erlang.md](docs/ai-generated/code-reviews/issue-8237-erlang.md) is also present).
 
 **Result:** no actionable regressions
 
 **Verification summary:**
-- Every extracted `_phase_*` helper in [qa_service_lifecycle.py](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261215/docker/scripts/qa_service_lifecycle.py#L1001-L1623) preserves the exact step names, argv builders, timeouts, stdin inputs, failure predicates, error messages, and `result.steps` ordering of `run_service_lifecycle`.
-- [test_qa_service_lifecycle.py](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261215/docker/scripts/test_qa_service_lifecycle.py#L432-L460) adds `test_full_green_step_order_exact` asserting the exact 37-step sequence; `python3 -m unittest discover -s docker/scripts -p "test_qa_service_lifecycle.py" -v` passed (48/48 tests).
+- Every extracted `_phase_*` helper in [qa_service_lifecycle.py](docker/scripts/qa_service_lifecycle.py#L1001-L1623) preserves the exact step names, argv builders, timeouts, stdin inputs, failure predicates, error messages, and `result.steps` ordering of `run_service_lifecycle`.
+- [test_qa_service_lifecycle.py](docker/scripts/test_qa_service_lifecycle.py#L432-L460) adds `test_full_green_step_order_exact` asserting the exact 37-step sequence; `python3 -m unittest discover -s docker/scripts -p "test_qa_service_lifecycle.py" -v` passed (48/48 tests).
 - No new path-portability issues, container-safety regressions, suppressions, rule-file edits, or product-docs requirements (pure internal harness refactor).

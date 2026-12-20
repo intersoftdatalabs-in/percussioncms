@@ -2030,9 +2030,9 @@ I am running `xmllint` and the `perc-i18n` unit tests against the diff; I will r
 
 ### Verification summary
 - **Diff scope (`origin/main...HEAD`, commit `620385315e`)**:
-  - [CmsUi.tmx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx): 120 `perc.ui.explorer@*` translation units each append a single inline `<tuv xml:lang="de"><seg>...</seg></tuv>` before `</tu>`; no existing `<tuv>` entries were modified or removed, and no duplicate `de` `<tuv>`s were introduced.
-  - [i18n_translate.json](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/modules/perc-i18n/scripts/cache/i18n_translate.json): 120 cache entries added (0 removed, 0 modified), matching all 120 added `CmsUi.tmx` `de` translations 1:1 by `i18n_translate.cache_key(en_text, "de")`.
-- **Policy & contract checks ([AGENTS.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a/modules/perc-i18n/AGENTS.md))**:
+  - [CmsUi.tmx](modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx): 120 `perc.ui.explorer@*` translation units each append a single inline `<tuv xml:lang="de"><seg>...</seg></tuv>` before `</tu>`; no existing `<tuv>` entries were modified or removed, and no duplicate `de` `<tuv>`s were introduced.
+  - [i18n_translate.json](modules/perc-i18n/scripts/cache/i18n_translate.json): 120 cache entries added (0 removed, 0 modified), matching all 120 added `CmsUi.tmx` `de` translations 1:1 by `i18n_translate.cache_key(en_text, "de")`.
+- **Policy & contract checks ([AGENTS.md](modules/perc-i18n/AGENTS.md))**:
   - Base tag `de` is declared in `<header>` `<prop type="supportedlanguage">`.
   - All interpolation placeholders (`{name}`, `{count}`, `{ok}`, `{skipped}`, `{failed}`, `{names}`, `{details}`, `{path}`, `{page}`, `{total}`) are preserved verbatim across all 120 translations, with no empty `<seg>` values or self-closing empty elements.
   - `xmllint --noout modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx` passed.

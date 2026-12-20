@@ -672,9 +672,16 @@ debug lines.
   python3 scripts/sanitize-erlang-review.py --in report.md --check
   # Bulk-clean the checked-in backlog (one chore PR)
   python3 scripts/sanitize-erlang-review.py --fix-tree docs/ai-generated/code-reviews
+  # Backlog sweep of local file:// links only (no other bytes change)
+  python3 scripts/sanitize-erlang-review.py --fix-file-urls docs/ai-generated/code-reviews
   ```
 
-- **Replacements**: `/home/<u>` / `/Users/<u>` / `C:\Users\<u>` → `~`;
+- **Replacements**: local `file://` worktree links
+  (`file://~/.../worktrees/<ws>/<wt>/<repo-path>#L10`, `file:///home/<u>/...`,
+  `file:///C:/Users/<u>/...`) → repo-relative `<repo-path>#L10` (only when the
+  suffix validates against the detected repo root; illustrative/elided
+  examples such as `file:///C:/...` or `file://localhost/...` are untouched);
+  `/home/<u>` / `/Users/<u>` / `C:\Users\<u>` → `~`;
   worktree paths → `<worktree>`; any `.../models.<profile>.toml` path →
   `models.<profile>.toml`; `OPENROUTER_API_KEY` → `<llm-provider-key-env>`;
   `` `openrouter-free` ``, bare prose mentions, and profile filenames →

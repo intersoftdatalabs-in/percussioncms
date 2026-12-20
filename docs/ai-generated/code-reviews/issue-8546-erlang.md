@@ -41,12 +41,12 @@ approve
 
 No actionable regressions (`[BLOCK]` findings: 0).
 
-Reviewed `git diff origin/main...HEAD` (23 files across `rest`, `projects/sitemanage`, `WebUI`, `modules/perc-qa-automation`, and `product-docs`) against [AGENTS.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/AGENTS.md) and module guidelines:
+Reviewed `git diff origin/main...HEAD` (23 files across `rest`, `projects/sitemanage`, `WebUI`, `modules/perc-qa-automation`, and `product-docs`) against [AGENTS.md](AGENTS.md) and module guidelines:
 - Backend DTOs, `DesignFieldPropertySupport`, and adaptor add/patch/readback paths preserve omitted properties, enforce `storageSize` immutability and display/search validation, and match `ContentTypeAdaptor` semantics.
 - WebUI types, sparse patch builder, shared `DesignFieldPropertiesSection`, and both panel integrations wire add/edit/save/cancel cleanly without jQuery or legacy bridges.
 - Java unit tests, Vitest suites, Playwright E2E spec, `product-docs/8.2/` updates, and 2026 Intersoft Apache headers on all new files are in place.
 
 ### Non-blocking nits
 
-- `[NON-BLOCKING]` [DesignFieldPropertySupport.java:314-366](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/projects/sitemanage/src/main/java/com/percussion/apibridge/DesignFieldPropertySupport.java#L314-L366): `populateShared` and `populateSystem` duplicate the same field-extraction logic (only differing in the target DTO type).
-- `[NON-BLOCKING]` [SharedFieldGroupDetailPanel.tsx:461-465](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/WebUI/src/main/ts/developer/SharedFieldGroupDetailPanel.tsx#L461-L465): In `handleCancelEdit`, `applyDetail(detail)` (line 452) already resets `fieldPropDrafts` from `detail`, making the subsequent copy from `fieldPropInitials` into `resetDrafts` redundant.
+- `[NON-BLOCKING]` [DesignFieldPropertySupport.java:314-366](projects/sitemanage/src/main/java/com/percussion/apibridge/DesignFieldPropertySupport.java#L314-L366): `populateShared` and `populateSystem` duplicate the same field-extraction logic (only differing in the target DTO type).
+- `[NON-BLOCKING]` [SharedFieldGroupDetailPanel.tsx:461-465](WebUI/src/main/ts/developer/SharedFieldGroupDetailPanel.tsx#L461-L465): In `handleCancelEdit`, `applyDetail(detail)` (line 452) already resets `fieldPropDrafts` from `detail`, making the subsequent copy from `fieldPropInitials` into `resetDrafts` redundant.

@@ -38,5 +38,5 @@ Reviewed `git diff origin/main...HEAD` (12 files; verified `tsc --noEmit` clean,
 
 ### Findings
 
-- **[NON-BLOCKING]** [SecurityAuditLogViewer.tsx:350-352](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-c1/WebUI/src/main/ts/admin/tools/SecurityAuditLogViewer.tsx#L350-L352) — `finally { setExporting(null); }` is not guarded by `if (mountedRef.current)` like `loadPage` at line 246 (safe no-op in React 19, consistency nit only).
-- **[NON-BLOCKING]** [SecurityAuditLogViewer.test.tsx:306-331](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-c1/WebUI/src/test/ts/admin/SecurityAuditLogViewer.test.tsx#L306-L331) — The test `"export 403 surfaces a permission error without download (#8208)"` asserts the error banner text but does not explicitly assert `expect(auditApi.downloadAuditLogExport).not.toHaveBeenCalled()`.
+- **[NON-BLOCKING]** [SecurityAuditLogViewer.tsx:350-352](WebUI/src/main/ts/admin/tools/SecurityAuditLogViewer.tsx#L350-L352) — `finally { setExporting(null); }` is not guarded by `if (mountedRef.current)` like `loadPage` at line 246 (safe no-op in React 19, consistency nit only).
+- **[NON-BLOCKING]** [SecurityAuditLogViewer.test.tsx:306-331](WebUI/src/test/ts/admin/SecurityAuditLogViewer.test.tsx#L306-L331) — The test `"export 403 surfaces a permission error without download (#8208)"` asserts the error banner text but does not explicitly assert `expect(auditApi.downloadAuditLogExport).not.toHaveBeenCalled()`.

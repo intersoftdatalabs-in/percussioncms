@@ -37,8 +37,8 @@ _No active issues._
 
 **no actionable regressions**
 
-Reviewed `git diff origin/main...HEAD` ([ExtensionAdaptor.java](file://~/.worktrees/intersoft-workspace-percussioncms/night-20261215-d/projects/sitemanage/src/main/java/com/percussion/apibridge/ExtensionAdaptor.java#L221-L223)):
+Reviewed `git diff origin/main...HEAD` ([ExtensionAdaptor.java](projects/sitemanage/src/main/java/com/percussion/apibridge/ExtensionAdaptor.java#L221-L223)):
 
-- **Suppression verification (`AGENTS.md` → Review finding suppressions & false positives):** Verified valid. `DEFAULT_HANDLER + "/" + USER_CONTEXT + key` is passed to `tryLoadByExtensionRef` → `new PSExtensionRef(fqnOrFull)`, which parses the CMS extension FQN (`handlerName/context/extensionName`) using forward slashes unconditionally across platforms (confirmed in [PSExtensionRef.java](file://~/.worktrees/intersoft-workspace-percussioncms/night-20261215-d/system/src/main/java/com/percussion/extension/PSExtensionRef.java#L74-L82) and [PSExtensionRef.java](file://~/.worktrees/intersoft-workspace-percussioncms/night-20261215-d/system/src/main/java/com/percussion/extension/PSExtensionRef.java#L277-L309)), not an OS filesystem path.
+- **Suppression verification (`AGENTS.md` → Review finding suppressions & false positives):** Verified valid. `DEFAULT_HANDLER + "/" + USER_CONTEXT + key` is passed to `tryLoadByExtensionRef` → `new PSExtensionRef(fqnOrFull)`, which parses the CMS extension FQN (`handlerName/context/extensionName`) using forward slashes unconditionally across platforms (confirmed in [PSExtensionRef.java](system/src/main/java/com/percussion/extension/PSExtensionRef.java#L74-L82) and [PSExtensionRef.java](system/src/main/java/com/percussion/extension/PSExtensionRef.java#L277-L309)), not an OS filesystem path.
 - **Format & metadata:** Rule ID (`paths.hardcoded_sep`), placement (immediately above the sink), justification, adjudicating issue (`#8261`), and precedents (`#6325/#5898/#5910/#5927`) conform to repo `AGENTS.md`.
 - **Scope & gates:** Comment-only diff with no behavioral, API, rule-file, or product-docs impact.

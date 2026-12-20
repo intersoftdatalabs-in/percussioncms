@@ -27,7 +27,7 @@ _No issues._
 
 No actionable regressions.
 
-Reviewed `git diff origin/main...HEAD` ([ViewAdaptor.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-seat13-20261214/projects/sitemanage/src/main/java/com/percussion/apibridge/ViewAdaptor.java#L272-L368) and [ViewAdaptorWriteTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-seat13-20261214/projects/sitemanage/src/test/java/com/percussion/apibridge/ViewAdaptorWriteTest.java#L352-L396)) per repo `AGENTS.md` and `projects/sitemanage/AGENTS.md`:
+Reviewed `git diff origin/main...HEAD` ([ViewAdaptor.java](projects/sitemanage/src/main/java/com/percussion/apibridge/ViewAdaptor.java#L272-L368) and [ViewAdaptorWriteTest.java](projects/sitemanage/src/test/java/com/percussion/apibridge/ViewAdaptorWriteTest.java#L352-L396)) per repo `AGENTS.md` and `projects/sitemanage/AGENTS.md`:
 
 - **Behavioral equivalence**: Extracting `resolveSaveTarget`, `findSaveTargetByBodyName`, `findSaveTargetByBodyGuid`, and `persistSaveView` from `saveView` preserves all guards, null/safety checks, GUID-only fallback semantics, and exception handling.
 - **Tests**: The two new unit tests (`update_guidKey_bodyNameFallback_resolvesAfterCatalogLag` and `update_guidKey_bodyGuidFallback_resolvesAfterCatalogLag`) directly exercise both extracted fallback helpers; `ViewAdaptorWriteTest` passes (51/51).

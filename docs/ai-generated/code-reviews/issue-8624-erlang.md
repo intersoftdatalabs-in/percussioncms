@@ -27,7 +27,7 @@ _No issues._
 
 no actionable regressions
 
-Reviewed `git diff origin/main...HEAD` (commit `43286a3f77` in [PSPipelineHookCondition.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a2-0140/system/services/src/com/percussion/services/pipeline/hooks/PSPipelineHookCondition.java#L221-L312)):
+Reviewed `git diff origin/main...HEAD` (commit `43286a3f77` in [PSPipelineHookCondition.java](system/services/src/com/percussion/services/pipeline/hooks/PSPipelineHookCondition.java#L221-L312)):
 
 - `parseSubject`, `validateSubject`, `parseOperand`, and `private record SubjectRef(Source source, String key)` are a behavior-preserving extraction from `parse(String)`.
 - Prefix ordering (`param.`, `meta.`, `user.`, `header.`, `cookie.`, `cms.`, default `Source.PARAM`), validation predicates, exception messages, and operand handling for `EXISTS`/`NOT_EXISTS` are all identical to before.

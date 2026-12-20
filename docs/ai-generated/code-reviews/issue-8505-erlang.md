@@ -25,7 +25,7 @@ _No issues._
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-Reviewed `git diff origin/main...HEAD` (commit `8c2e7b5155`, refactoring [PSExplorerMessagesTmxParityTest.java](file://~/.worktrees/intersoft-workspace-percussioncms/night-lane-a/modules/perc-i18n/src/test/java/com/percussion/i18n/PSExplorerMessagesTmxParityTest.java#L61-L213)) per repo and module `AGENTS.md`:
+Reviewed `git diff origin/main...HEAD` (commit `8c2e7b5155`, refactoring [PSExplorerMessagesTmxParityTest.java](modules/perc-i18n/src/test/java/com/percussion/i18n/PSExplorerMessagesTmxParityTest.java#L61-L213)) per repo and module `AGENTS.md`:
 
 - **Behavioral equivalence**: Extraction of `ExplorerTmxSegs`, `ParityViolations`, `parseExplorerSegs`, `collectTuSegs`, `collectNonEnSeg`, `checkExplorerKeys`, `checkSingleExplorerKey`, `collectPlaceholderMismatches`, and `collectPlaceholderMismatch` preserves all original parsing, early-return, placeholder-comparison, and assertion semantics verbatim.
 - **AGENTS.md gates**: Pure test-only refactor (product-docs exempt), no path/file I/O changes, copyright header intact, no rule files modified.
