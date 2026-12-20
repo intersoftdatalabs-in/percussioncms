@@ -213,7 +213,11 @@ stays on `GET …/openapi`.
   `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE`, `IN`, `NOT IN`, `IS NULL`, `IS NOT
   NULL` — and any other operator is rejected at save (**400**), not at execute.
   **Add predicate** / **Remove predicate** (and their nested counterparts) grow
-  or shrink the clause lists beyond the default tree, and **Omit when null** on
+  or shrink the clause lists beyond the default tree, and **Add group** /
+  **Remove group** (likewise at every level) nest a further AND/OR group
+  inside any group — depth-3 and deeper groups render as their own group
+  header with an operator picker and their own predicate/group controls, not
+  as predicate rows. **Omit when null** on
   a predicate elides that clause at execute when its bound value is missing or
   null. Empty columns and other malformed groups fail closed (**400**). If
   the resource already has a non-local HTTP backend or leftover credentials in
@@ -649,7 +653,11 @@ remains available when a catalog is empty or unavailable.
    predicates (column / operator / value), and set the nested group operator
    with its own predicates. Use **Add predicate** / **Remove predicate** (and
    **Add nested predicate** / **Remove nested predicate**) to build as many
-   clauses as the filter needs; the operator picker covers the full product
+   clauses as the filter needs; use **Add group** on any group (root, nested,
+   or deeper) to nest another AND/OR group inside it — depth-3+ groups get
+   their own group header, operator picker, and add/remove controls at that
+   level, and **Remove group** deletes a group you added beyond the root's
+   nested group. The operator picker covers the full product
    set (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `LIKE`, `NOT LIKE`, `IN`,
    `NOT IN`, `IS NULL`, `IS NOT NULL`), and **Omit when null** skips a clause
    whose bound value is missing at execute. The default tree is
@@ -1208,6 +1216,9 @@ pipeline.http.allowedHosts=erp.example,*.corp.example,10.0.0.0/8,http://intranet
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-selector-page-tank.spec.js`.
 - Surface-filtered Playwright for nested filter groups save + Test invoke lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-nested-filter-groups.spec.js`.
+- Surface-filtered Playwright for depth-3+ nested filter groups (add a group
+  inside the nested group, author its predicate, save + Test invoke) lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-filter-depth3.spec.js`.
 - Surface-filtered Playwright for the filter-builder completion (added root
   predicate with `>=` + omit-when-null save, and manual-query token-guard
   rejection) lives under

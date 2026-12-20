@@ -4,24 +4,34 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  addFilterGroupAtGroupPath,
+  addFilterPredicateAtGroupPath,
   addNestedFilterPredicate,
   addRootFilterPredicate,
   clientFilterGroupError,
   defaultNestedFilterGroup,
+  ensureNestedFilterGroup,
+  getFilterNodeAtPath,
+  isFilterGroupNode,
   isFilterUnaryOperator,
   nestedFilterGroup,
   parseSqlFunctionExpression,
+  patchFilterNodeAtPath,
   patchNestedFilterPredicate,
   patchRootFilterPredicate,
+  predicateNode,
+  removeFilterChildAtPath,
   removeNestedFilterPredicate,
   removeRootFilterPredicate,
   rootFilterPredicates,
+  setFilterGroupOpAtPath,
   setNestedFilterOp,
   setRootFilterOp,
   SQL_FUNCTION_CATALOG,
   sqlFunctionLeft,
   buildSqlFunctionExpression,
 } from "../../../main/ts/developer/pipelineFilterGroup";
+import type { PipelineFilterGroup } from "../../../main/ts/api/developer/types";
 
 describe("pipelineFilterGroup", () => {
   it("default nested group is valid", () => {
@@ -293,5 +303,120 @@ describe("pipelineFilterGroup", () => {
     expect(sqlFunctionLeft("sku", "LOWER")).toBe("LOWER(sku)");
     expect(sqlFunctionLeft("LOWER(sku)", "COALESCE")).toBe("COALESCE(sku, 'value')");
     expect(sqlFunctionLeft("UPPER(name)", "TRIM")).toBe("TRIM(name)");
+  });
+
+  // Depth-3+ recursive editing (#8537): root AND [sku, OR [qty=3, AND [qty>=5, name LIKE Wid%]]]
+  function depth3Tree(): PipelineFilterGroup {
+    return {
+      type: "GROUP",
+      op: "AND",
+      children: [
+        predicateNode("sku", "=", "SKU-1"),
+        {
+          type: "GROUP",
+          op: "OR",
+          children: [
+            predicateNode("qty", "=", "3"),
+            {
+              type: "GROUP",
+              op: "AND",
+              children: [
+                predicateNode("qty", ">=", "5"),
+                predicateNode("name", "LIKE", "Wid%"),
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  it("classifies group vs predicate nodes at any depth (#8537)", () => {
+    const g = depth3Tree();
+    expect(isFilterGroupNode(g)).toBe(true);
+    expect(isFilterGroupNode(g.children?.[0])).toBe(false);
+    expect(isFilterGroupNode(g.children?.[1])).toBe(true);
+    expect(isFilterGroupNode(getFilterNodeAtPath(g, [1, 1]))).toBe(true);
+    expect(isFilterGroupNode(getFilterNodeAtPath(g, [1, 1, 0]))).toBe(false);
+    expect(isFilterGroupNode(undefined)).toBe(false);
+    expect(isFilterGroupNode({ children: [] })).toBe(true);
+    expect(clientFilterGroupError(g)).toBeNull();
+  });
+
+  it("patches and re-operates a depth-3 predicate/group immutably (#8537)", () => {
+    const g = depth3Tree();
+    const patched = patchFilterNodeAtPath(g, [1, 1, 0], { right: "7" });
+    expect(getFilterNodeAtPath(patched, [1, 1, 0])?.right).toBe("7");
+    // Original tree is untouched (path helpers are immutable).
+    expect(getFilterNodeAtPath(g, [1, 1, 0])?.right).toBe("5");
+    const reoped = setFilterGroupOpAtPath(g, [1, 1], "OR");
+    expect(getFilterNodeAtPath(reoped, [1, 1])?.op).toBe("OR");
+    expect(getFilterNodeAtPath(g, [1, 1])?.op).toBe("AND");
+    // Out-of-range paths no-op instead of throwing.
+    expect(patchFilterNodeAtPath(g, [9, 9], { right: "x" })).toBe(g);
+    expect(getFilterNodeAtPath(g, [9])).toBeUndefined();
+  });
+
+  it("adds a predicate inside a depth-3 group after its last predicate (#8537)", () => {
+    const g = depth3Tree();
+    // Depth-3 group [1,1] gains a predicate + a depth-4 group first.
+    let next = addFilterGroupAtGroupPath(g, [1, 1]);
+    const depth4 = getFilterNodeAtPath(next, [1, 1, 2]);
+    expect(isFilterGroupNode(depth4)).toBe(true);
+    expect(depth4?.op).toBe("AND");
+    expect(depth4?.children).toHaveLength(1);
+    next = patchFilterNodeAtPath(next, [1, 1, 2, 0], {
+      left: "stock",
+      operator: "=",
+      right: "1",
+    });
+    next = addFilterPredicateAtGroupPath(next, [1, 1]);
+    const depth3 = getFilterNodeAtPath(next, [1, 1]);
+    // Inserted after the last predicate (name Wid%), before the depth-4 group.
+    expect(depth3?.children?.map((c) => c.left ?? c.type)).toEqual([
+      "qty",
+      "name",
+      "",
+      "GROUP",
+    ]);
+    next = patchFilterNodeAtPath(next, [1, 1, 2], {
+      left: "price",
+      operator: ">",
+      right: "10",
+    });
+    expect(clientFilterGroupError(next)).toBeNull();
+    expect(getFilterNodeAtPath(next, [1, 1, 3, 0])?.left).toBe("stock");
+  });
+
+  it("removes depth-3 predicates/groups with the legacy guards (#8537)", () => {
+    const g = depth3Tree();
+    const withoutName = removeFilterChildAtPath(g, [1, 1, 1]);
+    expect(getFilterNodeAtPath(withoutName, [1, 1])?.children).toHaveLength(1);
+    expect(getFilterNodeAtPath(withoutName, [1, 1, 0])?.left).toBe("qty");
+    // Removing the depth-3 group itself leaves the nested predicates valid.
+    const withoutGroup = removeFilterChildAtPath(g, [1, 1]);
+    expect(getFilterNodeAtPath(withoutGroup, [1])?.children).toHaveLength(1);
+    expect(clientFilterGroupError(withoutGroup)).toBeNull();
+    // Guards: sole child of a group, and the root's last predicate, are no-ops.
+    const single = removeFilterChildAtPath(g, [1, 1, 1]);
+    expect(removeFilterChildAtPath(single, [1, 1, 0])).toBe(single);
+    expect(removeFilterChildAtPath(g, [0])).toBe(g);
+    expect(removeFilterChildAtPath(g, [])).toBe(g);
+  });
+
+  it("ensureNestedFilterGroup materializes a nested group only when missing (#8537)", () => {
+    const withGroup = depth3Tree();
+    expect(ensureNestedFilterGroup(withGroup)).toBe(withGroup);
+    const predicatesOnly: PipelineFilterGroup = {
+      type: "GROUP",
+      op: "AND",
+      children: [predicateNode("sku", "=", "SKU-1")],
+    };
+    const ensured = ensureNestedFilterGroup(predicatesOnly);
+    expect(ensured.children).toHaveLength(2);
+    expect(isFilterGroupNode(ensured.children?.[1])).toBe(true);
+    expect(clientFilterGroupError(ensured)).toBeNull();
+    // Stored state is not mutated by ensuring.
+    expect(predicatesOnly.children).toHaveLength(1);
   });
 });

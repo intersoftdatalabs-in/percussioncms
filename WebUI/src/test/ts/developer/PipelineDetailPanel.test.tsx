@@ -4271,6 +4271,203 @@ describe("PipelineDetailPanel", () => {
     });
   });
 
+  it("normalizes a singular-object children payload to an array (#8537)", () => {
+    // A depth-3 group holding one predicate round-trips with `children` as a
+    // single object; the editor must receive an array or `.filter`/`.map` throw.
+    const normalized = pipelinesApi.normalizePipelineFilterGroupWire({
+      type: "GROUP",
+      op: "AND",
+      children: [
+        {
+          type: "GROUP",
+          op: "AND",
+          children: {
+            type: "PREDICATE",
+            leftKind: "COLUMN",
+            left: "qty",
+            operator: ">=",
+            rightKind: "LITERAL",
+            right: 3,
+          },
+        },
+      ] as never,
+    });
+    const depth3 = normalized.children?.[0];
+    expect(Array.isArray(depth3?.children)).toBe(true);
+    expect(depth3?.children?.[0]).toMatchObject({ left: "qty", right: "3" });
+  });
+
+  it("renders and edits depth-3+ nested filter groups, not predicate rows (#8537)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    const depth3Group = {
+      type: "GROUP",
+      op: "AND",
+      children: [
+        {
+          type: "PREDICATE",
+          leftKind: "COLUMN",
+          left: "qty",
+          operator: ">=",
+          rightKind: "LITERAL",
+          right: "5",
+        },
+        {
+          type: "PREDICATE",
+          leftKind: "COLUMN",
+          left: "name",
+          operator: "LIKE",
+          rightKind: "LITERAL",
+          right: "Wid%",
+        },
+      ],
+    };
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "NATIVE",
+      resources: [
+        {
+          name: "httpItems",
+          stages: {
+            selector: {
+              filterGroup: {
+                type: "GROUP",
+                op: "AND",
+                children: [
+                  {
+                    type: "PREDICATE",
+                    leftKind: "COLUMN",
+                    left: "sku",
+                    operator: "=",
+                    rightKind: "LITERAL",
+                    right: "SKU-1",
+                  },
+                  {
+                    type: "GROUP",
+                    op: "OR",
+                    children: [
+                      {
+                        type: "PREDICATE",
+                        leftKind: "COLUMN",
+                        left: "qty",
+                        operator: "=",
+                        rightKind: "LITERAL",
+                        right: "3",
+                      },
+                      depth3Group,
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    } as never);
+    putFilterGroup.mockImplementation(
+      async (_app: string, _resource: string, body: unknown) => body,
+    );
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-filter-g1-1-op")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    // Depth-3 group renders as a group header + its own predicates (path
+    // [1,1]), never as a nested predicate row: no `nested-1-*` row exists.
+    expect(
+      (screen.getByTestId("developer-pipe-filter-g1-1-op") as HTMLSelectElement).value,
+    ).toBe("AND");
+    expect(
+      (screen.getByTestId("developer-pipe-filter-g1-1-pred-0-left") as HTMLInputElement)
+        .value,
+    ).toBe("qty");
+    expect(screen.queryByTestId("developer-pipe-filter-nested-1-left")).toBeNull();
+
+    // Re-operate the depth-3 group and edit/add/remove inside it.
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-g1-1-op"), {
+      target: { value: "OR" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-g1-1-pred-0-right"), {
+      target: { value: "7" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-g1-1-add-predicate"));
+    expect(screen.getByTestId("developer-pipe-filter-g1-1-pred-2-left")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-g1-1-pred-2-left"), {
+      target: { value: "price" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-g1-1-pred-2-op"), {
+      target: { value: ">" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-g1-1-pred-2-right"), {
+      target: { value: "10" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-g1-1-pred-1-remove"));
+    // The name predicate is gone; price is now the second depth-3 predicate.
+    expect(
+      (screen.getByTestId("developer-pipe-filter-g1-1-pred-1-left") as HTMLInputElement)
+        .value,
+    ).toBe("price");
+
+    // Add a depth-4 group inside the depth-3 group and author its predicate.
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-g1-1-add-group"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-filter-g1-1-2-op")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-g1-1-2-pred-0-left"), {
+      target: { value: "stock" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-filter-g1-1-2-pred-0-right"), {
+      target: { value: "1" },
+    });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(1);
+    });
+    const saved = (putFilterGroup.mock.calls[0] as unknown[])[2] as {
+      children?: Array<Record<string, unknown>>;
+    };
+    const nested = saved.children?.[1] as {
+      op?: string;
+      children?: Array<Record<string, unknown>>;
+    };
+    expect(nested.op).toBe("OR");
+    const depth3 = nested.children?.[1] as {
+      type?: string;
+      op?: string;
+      children?: Array<Record<string, unknown>>;
+    };
+    expect(depth3.type).toBe("GROUP");
+    expect(depth3.op).toBe("OR");
+    // qty>=7 kept, name Wid% removed, price>10 added, depth-4 group appended.
+    expect(depth3.children).toHaveLength(3);
+    expect(depth3.children?.[0]).toMatchObject({ left: "qty", right: "7" });
+    expect(depth3.children?.[1]).toMatchObject({ left: "price", right: "10" });
+    const depth4 = depth3.children?.[2] as {
+      type?: string;
+      children?: Array<Record<string, unknown>>;
+    };
+    expect(depth4.type).toBe("GROUP");
+    expect(depth4.children?.[0]).toMatchObject({ left: "stock", right: "1" });
+
+    // Removing the depth-4 group saves without it.
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-g1-1-2-remove-group"));
+    fireEvent.click(screen.getByTestId("developer-pipe-filter-save"));
+    await waitFor(() => {
+      expect(putFilterGroup).toHaveBeenCalledTimes(2);
+    });
+    const saved2 = (putFilterGroup.mock.calls[1] as unknown[])[2] as {
+      children?: Array<Record<string, unknown>>;
+    };
+    const nested2 = saved2.children?.[1] as {
+      children?: Array<Record<string, unknown>>;
+    };
+    const depth3AfterRemove = nested2.children?.[1] as {
+      children?: Array<Record<string, unknown>>;
+    };
+    expect(depth3AfterRemove.children).toHaveLength(2);
+    expect(JSON.stringify(saved2)).not.toContain("stock");
+  });
+
   it("switching a predicate to IS NULL resets hidden operand state and saves (#8485 agy BLOCK)", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     putFilterGroup.mockImplementation(
