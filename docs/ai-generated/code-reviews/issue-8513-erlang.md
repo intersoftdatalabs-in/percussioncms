@@ -27,7 +27,7 @@ _No issues._
 
 `no actionable regressions`
 
-Reviewed `git diff origin/main...HEAD` ([DesignShell.test.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b/WebUI/src/test/ts/design/DesignShell.test.tsx)):
+Reviewed `git diff origin/main...HEAD` ([DesignShell.test.tsx](WebUI/src/test/ts/design/DesignShell.test.tsx)):
 - Typed mock handles and `beforeEach` resets/defaults now cover all mocked `homeApi` functions (`fetchSites`, `fetchTemplatesForSite`, `fetchReadonlyTemplateSummaries`, `fetchBlogListTemplates`, `fetchBlogPostTemplates`, `provisionBlogBaseTemplates`, `fetchBlogEligibilityCatalog`), preventing cross-test call-count leakage.
 - Wrapping `expect(fetchSites).toHaveBeenCalled()` in `await waitFor(...)` eliminates the race between initial dialog render (`design-blog-base-dialog`) and `BlogBaseTemplatesDialog`'s `useEffect` calling `fetchSites()`.
 - Test-only change (exempt from Playwright and `product-docs/` gates per `AGENTS.md` / `WebUI/AGENTS.md`); `npx vitest run ../../test/ts/design/DesignShell.test.tsx` passes (4/4 tests, no warnings).

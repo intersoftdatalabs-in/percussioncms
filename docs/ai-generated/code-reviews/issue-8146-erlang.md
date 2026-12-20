@@ -37,9 +37,9 @@ _No active issues._
 
 `git diff origin/main...HEAD` is currently empty (`HEAD` is at `089cb85408`, matching `origin/main`).
 
-Reviewing the uncommitted working-tree diff (`git diff`) in [DatabaseExplorerResourceTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b2/rest/src/test/java/com/percussion/rest/databaseexplorer/DatabaseExplorerResourceTest.java#L154-L155):
+Reviewing the uncommitted working-tree diff (`git diff`) in [DatabaseExplorerResourceTest.java](rest/src/test/java/com/percussion/rest/databaseexplorer/DatabaseExplorerResourceTest.java#L154-L155):
 
-- **Suppression verification (`paths.hardcoded_sep`)**: Verified valid per `AGENTS.md`. `DatabaseExplorerResource.looksLikeRawSecretOrSql` ([DatabaseExplorerResource.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-b2/rest/src/main/java/com/percussion/rest/databaseexplorer/DatabaseExplorerResource.java#L168-L188)) explicitly checks for `\` and drive-letter prefixes to redact leaked filesystem paths from client error messages; `"C:\\Windows\\secret"` is solely detection-pattern test input, not OS path construction. The inline `// mkd-code-review[paths.hardcoded_sep]` comment uses the right rule ID, sits immediately above the flagged line, and cites the adjudicating issue (`#8146`) and parent (`#8120`/`PR #8144`).
+- **Suppression verification (`paths.hardcoded_sep`)**: Verified valid per `AGENTS.md`. `DatabaseExplorerResource.looksLikeRawSecretOrSql` ([DatabaseExplorerResource.java](rest/src/main/java/com/percussion/rest/databaseexplorer/DatabaseExplorerResource.java#L168-L188)) explicitly checks for `\` and drive-letter prefixes to redact leaked filesystem paths from client error messages; `"C:\\Windows\\secret"` is solely detection-pattern test input, not OS path construction. The inline `// mkd-code-review[paths.hardcoded_sep]` comment uses the right rule ID, sits immediately above the flagged line, and cites the adjudicating issue (`#8146`) and parent (`#8120`/`PR #8144`).
 
 **Verdict:** no actionable regressions.
 

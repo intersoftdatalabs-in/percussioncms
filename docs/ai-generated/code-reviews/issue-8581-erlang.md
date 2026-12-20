@@ -27,7 +27,7 @@ _No issues._
 
 no actionable regressions
 
-Reviewed `git diff origin/main...HEAD` across all 4 modified files ([ContentListRow.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261219-1310/WebUI/src/main/ts~/ContentListRow.tsx), [useHomeRowActions.ts](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261219-1310/WebUI/src/main/ts~/useHomeRowActions.ts), [BookmarksSection.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261219-1310/WebUI/src/main/ts~/BookmarksSection.tsx), and [LibrarySection.tsx](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-20261219-1310/WebUI/src/main/ts~/LibrarySection.tsx)):
+Reviewed `git diff origin/main...HEAD` across all 4 modified files ([ContentListRow.tsx](WebUI/src/main/ts~/ContentListRow.tsx), [useHomeRowActions.ts](WebUI/src/main/ts~/useHomeRowActions.ts), [BookmarksSection.tsx](WebUI/src/main/ts~/BookmarksSection.tsx), and [LibrarySection.tsx](WebUI/src/main/ts~/LibrarySection.tsx)):
 
 - All changes are pure, behavior-preserving extractions of internal helpers and presentational sub-components.
 - Public props, `data-testid` attributes, ARIA labels/roles, async cancellation/pending-state transitions, error/session-redirect handling, and CMS logical path handling are preserved intact.

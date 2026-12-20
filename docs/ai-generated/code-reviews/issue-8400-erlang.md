@@ -47,8 +47,8 @@ No `[BLOCK]` findings — **no actionable regressions**.
 
 ### `[NON-BLOCKING]`
 
-- [ContentListEditor.tsx:491-495](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-stonemonkey-20261218T034037Z/WebUI/src/main/ts/publishing/design/ContentListEditor.tsx#L491-L495) and [ContentListEditor.tsx:526-532](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-stonemonkey-20261218T034037Z/WebUI/src/main/ts/publishing/design/ContentListEditor.tsx#L526-L532): When a stored `processingType` or `editionType` is outside the standard options (e.g., a deprecated `PSEditionType` like `MANUAL`), the fallback branch renders the standard options (`Normal`/`Incremental`, `Publish`/`Unpublish Then Publish`) as raw `{value}` strings instead of via `message(...)`.
-- [designApi.ts:289-294](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-a-stonemonkey-20261218T034037Z/WebUI/src/main/ts/api/publishing/designApi.ts#L289-L294): `namesForInterface` checks `matched.length > 0` before filtering out blank `extensionName` values; if every matched extension had a blank/missing name, it would return `[]` instead of falling back to `names`.
+- [ContentListEditor.tsx:491-495](WebUI/src/main/ts/publishing/design/ContentListEditor.tsx#L491-L495) and [ContentListEditor.tsx:526-532](WebUI/src/main/ts/publishing/design/ContentListEditor.tsx#L526-L532): When a stored `processingType` or `editionType` is outside the standard options (e.g., a deprecated `PSEditionType` like `MANUAL`), the fallback branch renders the standard options (`Normal`/`Incremental`, `Publish`/`Unpublish Then Publish`) as raw `{value}` strings instead of via `message(...)`.
+- [designApi.ts:289-294](WebUI/src/main/ts/api/publishing/designApi.ts#L289-L294): `namesForInterface` checks `matched.length > 0` before filtering out blank `extensionName` values; if every matched extension had a blank/missing name, it would return `[]` instead of falling back to `names`.
 
 Round-2 [NON-BLOCKING] leftovers (recorded, not blocking): fallback
 processing/edition-type options render standard labels raw for rare stored

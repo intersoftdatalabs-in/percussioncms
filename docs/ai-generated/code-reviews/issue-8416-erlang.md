@@ -48,9 +48,9 @@ _No active issues._
 **no actionable regressions**
 
 ### Verification summary
-- Reviewed `git diff origin/main...HEAD` (2 files: [qa-cell-passwords-fail-loud.test.js](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-20261217-e/modules/perc-qa-automation/frontend/tests/unit/qa-cell-passwords-fail-loud.test.js) and [suppressions.md](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-20261217-e/docs/ai-generated/tasks/gh-codeql-alerts/suppressions.md)).
+- Reviewed `git diff origin/main...HEAD` (2 files: [qa-cell-passwords-fail-loud.test.js](modules/perc-qa-automation/frontend/tests/unit/qa-cell-passwords-fail-loud.test.js) and [suppressions.md](docs/ai-generated/tasks/gh-codeql-alerts/suppressions.md)).
 - `CELL_TEXT` preserves the trailing-newline `Key=Value` format of the former `PASSWORDS_TEXT`, and all three stub returns and `FAKE_EDITOR` assertions are updated consistently.
 - `node --test tests/unit/qa-cell-passwords-fail-loud.test.js` passes (`7 pass, 0 fail`).
-- `mkd-code-review analyze --format json` on [qa-cell-passwords-fail-loud.test.js](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane-20261217-e/modules/perc-qa-automation/frontend/tests/unit/qa-cell-passwords-fail-loud.test.js) reports `0` unsuppressed findings (`2` suppressed via `in_source_mkd` on lines 117/209 covering the verified-FP suite/test titles on lines 118/210, `recommendation: "approve"`, `may_commit_push: true`).
+- `mkd-code-review analyze --format json` on [qa-cell-passwords-fail-loud.test.js](modules/perc-qa-automation/frontend/tests/unit/qa-cell-passwords-fail-loud.test.js) reports `0` unsuppressed findings (`2` suppressed via `in_source_mkd` on lines 117/209 covering the verified-FP suite/test titles on lines 118/210, `recommendation: "approve"`, `may_commit_push: true`).
 - `python3 scripts/verify-suppressions.py` passes (`PASS (124 rows)`), and both inline markers cite issue `#8416` and precedent `#5946`/`#6610` per `AGENTS.md`.
 - No path-portability, license-header, agent-rule, or product-docs gates are violated (test/ledger-only change).

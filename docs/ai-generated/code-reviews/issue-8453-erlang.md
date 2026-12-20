@@ -35,13 +35,13 @@ _No active issues._
 
 ### LLM review (agy / gemini-pro-orchestrator-neon)
 
-Reviewed `git diff origin/main...HEAD` (`3ab5400866`, touching [PSPipelineSqlPlanner.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane2-b/system/services/src/com/percussion/services/pipeline/sql/PSPipelineSqlPlanner.java) and [PSPipelineSqlPlannerRefactorEquivalenceTest.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane2-b/system/src/test/java/com/percussion/services/pipeline/sql/PSPipelineSqlPlannerRefactorEquivalenceTest.java)) against repo `AGENTS.md` and `system/AGENTS.md`.
+Reviewed `git diff origin/main...HEAD` (`3ab5400866`, touching [PSPipelineSqlPlanner.java](system/services/src/com/percussion/services/pipeline/sql/PSPipelineSqlPlanner.java) and [PSPipelineSqlPlannerRefactorEquivalenceTest.java](system/src/test/java/com/percussion/services/pipeline/sql/PSPipelineSqlPlannerRefactorEquivalenceTest.java)) against repo `AGENTS.md` and `system/AGENTS.md`.
 
 **Verdict: no actionable regressions** (0 `[BLOCK]` findings; 1 `[NON-BLOCKING]` nit).
 
 ### Findings
 
-- `[NON-BLOCKING]` [PSPipelineSqlPlanner.java:269](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/night-lane2-b/system/services/src/com/percussion/services/pipeline/sql/PSPipelineSqlPlanner.java#L269) — `requireInsertUpdater(PipelineResourceIr)` returns `UpdaterStageIr`, which its sole caller `planInserts` (line 256) discards. Making it `void` would avoid an unused return value (minor style nit; symmetric with `requirePresentUpdater`).
+- `[NON-BLOCKING]` [PSPipelineSqlPlanner.java:269](system/services/src/com/percussion/services/pipeline/sql/PSPipelineSqlPlanner.java#L269) — `requireInsertUpdater(PipelineResourceIr)` returns `UpdaterStageIr`, which its sole caller `planInserts` (line 256) discards. Making it `void` would avoid an unused return value (minor style nit; symmetric with `requirePresentUpdater`).
 
 ### Verification Summary
 

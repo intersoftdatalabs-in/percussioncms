@@ -33,7 +33,18 @@ operator-machine details that must not ship in the repo or on the forge:
 
 - Stdin/stdout filter by default; ``--in`` / ``--out`` select files,
   ``--check`` exits 1 when the input still contains a leak (CI gate use).
-- ``pathlib.Path`` everywhere; no hardcoded separators; stdlib only.
+- Local ``file://`` worktree links (``[x](file://~/.../worktrees/<ws>/<wt>/<repo-path>#L10)``,
+  ``file:///home/<u>/...``, ``file:///C:/Users/<u>/...``) are rewritten to
+  repo-relative paths (``<repo-path>#L10``) before home-collapse would turn
+  them into ``file://~/...`` links that only resolve on the authoring
+  machine. Only URLs whose repo suffix validates against the detected repo
+  root (worktree anchor + known top-level entry, repo-dirname anchor, or an
+  existing path under the repo root) are rewritten; illustrative/elided
+  prose examples (``file:///C:/...``, ``file://localhost/...``,
+  ``file://~/.opencode/...``) are left untouched.
+- ``--fix-file-urls <dir>`` rewrites only ``file://`` links in the checked-in
+  backlog, leaving every other byte unchanged (no unrelated churn).
+- ``pathlib.Path`` everywhere; no hardcoded filesystem separators; stdlib only.
 - Home-directory collapse (Unix, macOS, and Windows home prefixes) is
   deliberately generic: it redacts ANY username, not just the current
   operator's.
@@ -82,11 +93,159 @@ LEAK_PATTERNS = (
     re.compile(r"^[ \t]*residual model=", re.MULTILINE),
 )
 
+# mkd-code-review[paths.hardcoded_sep]: regexes match foreign markdown link
+# targets (URLs, always '/'-separated), not filesystem joins; all I/O here
+# uses pathlib. Segments of a rewritten URL are likewise joined with '/'
+# because the result is a URL/relative link target, not an OS path.
+FILE_LINK_URL = re.compile(r"\]\((file://[^\s)]+)\)")
+FILE_URL = re.compile(r"file://[^\s)\]>\"'`]+")
+_WORKTREE_SEGMENTS = ("worktrees", ".worktrees")
 
-def sanitize_text(text: str) -> str:
+
+def _detect_repo_root(start: Path | None = None) -> Path | None:
+    """Walk up from *start* (default cwd) to the first dir holding ``.git``."""
+    cur = (Path.cwd() if start is None else start).resolve()
+    for cand in (cur, *cur.parents):
+        if (cand / ".git").exists():
+            return cand
+    return None
+
+
+def _top_level_entries(repo_root: Path | None) -> set[str]:
+    if repo_root is None:
+        return set()
+    try:
+        return {entry.name for entry in repo_root.iterdir()}
+    except OSError:
+        return set()
+
+
+def _suffix_accepted(
+    suffix: list[str],
+    repo_root: Path | None,
+    entries: set[str],
+    *,
+    strong: bool = False,
+) -> bool:
+    """True when *suffix* plausibly is a repo-relative path under *repo_root*."""
+    if not suffix or "..." in suffix or ".." in suffix:
+        return False
+    if repo_root is None:
+        return False
+    if repo_root.joinpath(*suffix).exists():
+        return True
+    return bool(not strong and suffix[0] in entries)
+
+
+def _repo_relative_from_file_url(
+    url: str, repo_root: Path | None = None
+) -> str | None:
+    """Map a concrete local-worktree ``file://`` URL to a repo-relative path.
+
+    Returns ``None`` when no confident repo suffix can be derived (foreign
+    paths, illustrative/elided examples such as ``file:///C:/...``), so the
+    caller leaves the original text untouched.
+    """
+    path_part, sep, frag = url.partition("#")
+    if path_part.startswith("file://"):
+        rest = path_part[len("file://"):]
+    elif path_part.startswith("file:"):
+        rest = path_part[len("file:"):]
+    else:
+        return None
+    # mkd-code-review[paths.hardcoded_sep]: URL paths use '/'; normalize any
+    # embedded Windows '\' separators for segment parsing only (output is a
+    # repo-relative link target, all filesystem I/O stays pathlib).
+    rest = rest.replace("\\", "/")
+    segments = [seg for seg in rest.split("/") if seg not in ("", ".")]
+    if not segments or "..." in segments or ".." in segments:
+        return None
+    entries = _top_level_entries(repo_root)
+
+    def finish(suffix: list[str]) -> str:
+        out = "/".join(suffix)
+        return f"{out}#{frag}" if sep and frag else out
+
+    # 1. Worktree anchors: .../<ws>/<wt>/<repo-path> (host/Kilo layouts) or
+    #    .../worktrees/<wt>/<repo-path>. Validate against the real repo when
+    #    known; fall back to the structural layout only when it is not.
+    for idx, seg in enumerate(segments):
+        if seg not in _WORKTREE_SEGMENTS:
+            continue
+        after = segments[idx + 1:]
+        if repo_root is not None:
+            for drop in (2, 1, 0):
+                suffix = after[drop:]
+                if _suffix_accepted(suffix, repo_root, entries):
+                    return finish(suffix)
+        elif seg == ".worktrees" or (
+            seg == "worktrees" and idx > 0 and segments[idx - 1] == ".opencode"
+        ):
+            if len(after) > 2:
+                return finish(after[2:])
+        elif seg == "worktrees" and len(after) > 1:
+            return finish(after[1:])
+
+    if repo_root is None:
+        return None
+
+    # 2. Repo-dirname anchor (primary checkout, e.g. .../percussioncms/<repo-path>).
+    for idx, seg in enumerate(segments):
+        if seg == repo_root.name:
+            suffix = segments[idx + 1:]
+            if _suffix_accepted(suffix, repo_root, entries):
+                return finish(suffix)
+
+    # 3. Longest suffix that actually exists under the repo root.
+    for start in range(len(segments)):
+        suffix = segments[start:]
+        if repo_root.joinpath(*suffix).exists():
+            return finish(suffix)
+    return None
+
+
+def _peel_trailing_punct(raw: str) -> tuple[str, str]:
+    """Split trailing sentence punctuation off a bare URL match.
+
+    An ellipsis (``...``) is never peeled: it marks an illustrative/elided
+    example URL, which must stay untouched rather than become concrete.
+    """
+    trail = ""
+    while raw and raw[-1] in ".,;:!?" and not raw.endswith("..."):
+        trail = raw[-1] + trail
+        raw = raw[:-1]
+    return raw, trail
+
+
+def rewrite_file_urls(text: str, repo_root: Path | None = None) -> str:
+    """Rewrite concrete local-worktree ``file://`` URLs to repo-relative paths.
+
+    Covers markdown link targets (``[text](file://...)``) and bare URLs in
+    prose. URLs with no confident repo suffix are returned unchanged.
+    """
+    root = repo_root if repo_root is not None else _detect_repo_root()
+
+    def _link_repl(match: re.Match[str]) -> str:
+        rel = _repo_relative_from_file_url(match.group(1), root)
+        return f"]({rel})" if rel is not None else match.group(0)
+
+    text = FILE_LINK_URL.sub(_link_repl, text)
+
+    def _bare_repl(match: re.Match[str]) -> str:
+        raw, trail = _peel_trailing_punct(match.group(0))
+        rel = _repo_relative_from_file_url(raw, root)
+        return f"{rel}{trail}" if rel is not None else match.group(0)
+
+    return FILE_URL.sub(_bare_repl, text)
+
+
+def sanitize_text(text: str, repo_root: Path | None = None) -> str:
     """Return *text* with operator-machine details redacted."""
     lines = [ln for ln in text.splitlines() if not RESIDUAL_LINE.match(ln)]
     text = "\n".join(lines)
+    # Must run before home-collapse, which would turn file:///home/<u>/...
+    # into a file://~/... link instead of a portable repo-relative path.
+    text = rewrite_file_urls(text, repo_root)
     text = HOME_UNIX.sub("~", text)
     text = HOME_MAC.sub("~", text)
     text = HOME_WIN.sub("~", text)
@@ -101,11 +260,19 @@ def sanitize_text(text: str) -> str:
     return text
 
 
-def find_leaks(text: str) -> list[str]:
+def find_leaks(text: str, repo_root: Path | None = None) -> list[str]:
     """Return human-readable descriptions of leaks still present."""
     hits: list[str] = []
     for pat in LEAK_PATTERNS:
         for match in pat.finditer(text):
+            line_no = text.count("\n", 0, match.start()) + 1
+            hits.append(f"line {line_no}: {match.group(0).strip()[:80]}")
+    root = repo_root if repo_root is not None else _detect_repo_root()
+    for match in FILE_URL.finditer(text):
+        rel = _repo_relative_from_file_url(
+            _peel_trailing_punct(match.group(0))[0], root
+        )
+        if rel is not None:
             line_no = text.count("\n", 0, match.start()) + 1
             hits.append(f"line {line_no}: {match.group(0).strip()[:80]}")
     return hits
@@ -123,6 +290,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="Exit 1 if the input still contains a leak; emit no output.")
     parser.add_argument("--fix-tree", dest="fix_tree", default=None,
                         help="Sanitize every *.md file under this directory in place.")
+    parser.add_argument("--fix-file-urls", dest="fix_file_urls", default=None,
+                        help="Rewrite only local file:// links to repo-relative "
+                             "paths in every *.md file under this directory.")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO,
@@ -130,14 +300,28 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.fix_tree is not None:
         root = Path(args.fix_tree)
+        repo_root = _detect_repo_root(root) or _detect_repo_root()
         changed = 0
         for path in sorted(root.rglob("*.md")):
             original = path.read_text(encoding="utf-8")
-            cleaned = sanitize_text(original)
+            cleaned = sanitize_text(original, repo_root)
             if cleaned != original:
                 path.write_text(cleaned, encoding="utf-8")
                 changed += 1
         log.info("sanitized %d file(s) under %s", changed, root)
+        return 0
+
+    if args.fix_file_urls is not None:
+        root = Path(args.fix_file_urls)
+        repo_root = _detect_repo_root(root) or _detect_repo_root()
+        changed = 0
+        for path in sorted(root.rglob("*.md")):
+            original = path.read_text(encoding="utf-8")
+            cleaned = rewrite_file_urls(original, repo_root)
+            if cleaned != original:
+                path.write_text(cleaned, encoding="utf-8")
+                changed += 1
+        log.info("rewrote file:// links in %d file(s) under %s", changed, root)
         return 0
 
     if args.in_path is not None:
@@ -149,12 +333,12 @@ def main(argv: list[str] | None = None) -> int:
         text = sys.stdin.read()
 
     if args.check:
-        hits = find_leaks(text)
+        hits = find_leaks(text, _detect_repo_root())
         for hit in hits:
             log.warning("leak %s", hit)
         return 1 if hits else 0
 
-    cleaned = sanitize_text(text)
+    cleaned = sanitize_text(text, _detect_repo_root())
     if args.out_path is not None:
         Path(args.out_path).write_text(cleaned, encoding="utf-8")
     else:

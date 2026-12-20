@@ -94,6 +94,162 @@ class SanitizeTests(unittest.TestCase):
         # foreign text path, not a filesystem join.
         self.assertNotIn("C:\\Users\\nate", out)
 
+    # mkd-code-review[paths.hardcoded_sep]: fixtures are foreign file:// URLs
+    # under test; the sanitizer parses them as URL segments (output joins '/').
+    _REPO_ROOT = SCRIPT_DIR.parent
+
+    def test_file_link_opencode_worktree_rewritten(self) -> None:
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL.
+            "- [Foo.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/"
+            "night-lane-a/projects/sitemanage/src/main/java/com/example/Foo.java#L10-L20)\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        self.assertIn(
+            # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
+            "](projects/sitemanage/src/main/java/com/example/Foo.java#L10-L20)",
+            out,
+        )
+
+    def test_file_link_kilo_worktrees_rewritten(self) -> None:
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL.
+            "- [Bar.tsx](file://~/.worktrees/intersoft-workspace-percussioncms/"
+            "night-20261215-b/WebUI/src/main/ts/example/Bar.tsx)\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
+        self.assertIn("](WebUI/src/main/ts/example/Bar.tsx)", out)
+
+    def test_file_link_absolute_home_worktree_rewritten(self) -> None:
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL.
+            "- [Baz.md](file:///home/nate/.opencode/worktrees/"
+            "intersoft-workspace-percussioncms/night-lane-b/docs/ai-generated/"
+            "code-reviews/issue-1-erlang.md#L3)\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        self.assertNotIn("/home/nate", out)
+        # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
+        self.assertIn("](docs/ai-generated/code-reviews/issue-1-erlang.md#L3)", out)
+
+    def test_file_link_windows_worktree_rewritten(self) -> None:
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL.
+            "- [Qux.java](file:///C:/Users/nate/.opencode/worktrees/"
+            "intersoft-workspace-percussioncms/night-lane-a/rest/src/main/java/"
+            "com/example/Qux.java)\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
+        self.assertIn("](rest/src/main/java/com/example/Qux.java)", out)
+
+    def test_file_link_primary_checkout_rewritten(self) -> None:
+        # mkd-code-review[paths.hardcoded_sep]: fixture built from the real
+        # repo dirname segment; the sanitizer parses URL segments.
+        url = (
+            "file:///home/nate/projects/"
+            f"{self._REPO_ROOT.name}/WebUI/src/main/ts/example/Bar.tsx#L7"
+        )
+        out = sanitize_erlang_review.sanitize_text(
+            f"- [Bar.tsx]({url})\n", self._REPO_ROOT
+        )
+        self.assertNotIn("file://", out)
+        # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
+        self.assertIn("](WebUI/src/main/ts/example/Bar.tsx#L7)", out)
+
+    def test_bare_file_url_rewritten(self) -> None:
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL.
+            "see file://~/.opencode/worktrees/intersoft-workspace-percussioncms/"
+            "night-lane-a/scripts/sanitize-erlang-review.py for details\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        # mkd-code-review[paths.hardcoded_sep]: expected repo-relative path.
+        self.assertIn("see scripts/sanitize-erlang-review.py for details", out)
+
+    def test_illustrative_and_elided_file_urls_untouched(self) -> None:
+        # mkd-code-review[paths.hardcoded_sep]: illustrative/elided examples
+        # from real reports; they carry no concrete repo suffix.
+        text = (
+            "drive letter (`file:///C:/...`); hostless `file:///...` and "
+            "`file://localhost/...`; `file://host/share/content.dtd`; and "
+            "machine-specific `file://~/.opencode/...` worktree paths\n"
+        )
+        out = sanitize_erlang_review.sanitize_text(text, self._REPO_ROOT)
+        self.assertEqual(text, out.rstrip("\n") + ("\n" if text.endswith("\n") else ""))
+
+    def test_foreign_worktree_path_untouched_with_repo_root(self) -> None:
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: foreign fixture URL whose
+            # suffix is not a known top-level entry of this repo.
+            "- [X.java](file://~/.opencode/worktrees/somews/somewt/"
+            "not-this-repo/X.java)\n",
+            self._REPO_ROOT,
+        )
+        self.assertIn("file://~/", out)
+
+    def test_find_leaks_flags_concrete_file_link_only(self) -> None:
+        # mkd-code-review[paths.hardcoded_sep]: redactor fixture URLs.
+        raw = (
+            "- [Foo.java](file://~/.opencode/worktrees/"
+            "intersoft-workspace-percussioncms/night-lane-a/projects/Foo.java)\n"
+        )
+        self.assertTrue(
+            sanitize_erlang_review.find_leaks(raw, self._REPO_ROOT)
+        )
+        self.assertFalse(
+            sanitize_erlang_review.find_leaks(
+                sanitize_erlang_review.sanitize_text(raw, self._REPO_ROOT),
+                self._REPO_ROOT,
+            )
+        )
+        illustrative = "allows `file://localhost/...` and `file:///C:/...`\n"
+        self.assertFalse(
+            sanitize_erlang_review.find_leaks(illustrative, self._REPO_ROOT)
+        )
+
+    def test_sanitize_file_link_idempotent(self) -> None:
+        raw = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL.
+            "- [Foo.java](file://~/.opencode/worktrees/intersoft-workspace-percussioncms/"
+            "night-lane-a/projects/Foo.java#L1)\n",
+            self._REPO_ROOT,
+        )
+        again = sanitize_erlang_review.sanitize_text(raw, self._REPO_ROOT)
+        self.assertEqual(raw, again)
+
+    def test_fix_file_urls_mode_only_rewrites_urls(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "reviews"
+            root.mkdir()
+            target = root / "issue-1-erlang.md"
+            # mkd-code-review[paths.hardcoded_sep]: fixture markdown mixing a
+            # concrete file link with a non-URL home path (must stay untouched).
+            target.write_text(
+                "- [Foo.java](file://~/.opencode/worktrees/"
+                "intersoft-workspace-percussioncms/night-lane-a/projects/Foo.java)\n"
+                "- Persona source: /home/nate/.local/share/mkd/agents/erlang\n",
+                encoding="utf-8",
+            )
+            rc = sanitize_erlang_review.main(
+                ["--fix-file-urls", str(root)]
+            )
+            self.assertEqual(0, rc)
+            cleaned = target.read_text(encoding="utf-8")
+            self.assertNotIn("file://", cleaned)
+            # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
+            self.assertIn("](projects/Foo.java)", cleaned)
+            # Non-URL content is outside this mode's scope and stays as-is.
+            self.assertIn("/home/nate/.local/share/mkd/agents/erlang", cleaned)
+
     def test_find_leaks_detects_raw_report(self) -> None:
         raw = (
             "residual model=openrouter/free id=openrouter-free outcome=started\n"
