@@ -263,6 +263,10 @@ async function openSitesThenPages(page, listed) {
   await expect(sitesNode).toBeVisible({ timeout: 15_000 });
   await sitesNode.click({ force: true });
   await listWaitReady(page);
+  // Best-effort settle wait: the explorer SPA may never reach networkidle
+  // (long-polling) or may already be settled; the tree-node visibility
+  // assertion below is the hard gate.
+  // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional Sites settle wait; rejection means already settled or still polling.
   await page.waitForLoadState("networkidle").catch(() => {});
   await expandSitesTreeNode(sitesNode);
 
@@ -282,6 +286,9 @@ async function openSitesThenPages(page, listed) {
   const trySiteNode = async (node) => {
     await node.click({ force: true });
     await listWaitReady(page);
+    // Best-effort settle wait: same SPA networkidle caveat as above; the
+    // siteListingHasContent re-check below is the hard gate.
+    // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional site-node settle wait; rejection means already settled or still polling.
     await page.waitForLoadState("networkidle").catch(() => {});
     return siteListingHasContent(page, list, listedName);
   };
@@ -379,6 +386,9 @@ async function openDetailFolderRow(row) {
   }
   const page = row.page();
   await listWaitReady(page);
+  // Best-effort settle wait after opening the folder row; callers re-check
+  // the detail list (siteListingHasContent), which is the hard gate.
+  // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional folder-open settle wait; rejection means already settled or still polling.
   await page.waitForLoadState("networkidle").catch(() => {});
 }
 
@@ -556,6 +566,9 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
           `GET find/templates must not be HTTP 500; ${templatesRes.url()}`,
         ).toBeLessThan(500);
       }
+      // Best-effort settle wait after row selection; the find-menu hit
+      // assertion below and the Preview-enabled expect are the hard gates.
+      // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional post-select settle wait; rejection means already settled or still polling.
       await page.waitForLoadState("networkidle").catch(() => {});
       expect(
         findMenuHits,
@@ -577,6 +590,9 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
       const popup = await popupPromise;
       let popupUrl = popup ? popup.url() : "";
       if (popup && (!popupUrl || /about:blank/i.test(popupUrl))) {
+        // Best-effort settle wait: the popup may finish loading (or close)
+        // before the wait attaches; the URL assertions below are the hard gate.
+        // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional popup load-state wait; rejection means already settled or closed.
         await popup.waitForLoadState("domcontentloaded").catch(() => {});
         popupUrl = popup.url();
       }
@@ -634,6 +650,10 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
         ).toBe(true);
       }
       if (popup && !popup.isClosed()) {
+        // Best-effort settle wait: the popup may already be settled or may
+        // close before the wait attaches; the document assertions below
+        // are the hard gate.
+        // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional popup load-state wait; rejection means already settled or closed.
         await popup.waitForLoadState("domcontentloaded").catch(() => {});
         await expect(
           popup.locator('[data-testid="editor-host"]'),
@@ -654,6 +674,9 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
           /HTTP ERROR|error\.jsp|<title>\s*Error/i.test(html),
           "Preview window should not be a server error page",
         ).toBe(false);
+        // Best-effort cleanup: the popup may already be closed by the app;
+        // rejection means there is nothing left to close.
+        // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — popup cleanup close; rejection means already closed.
         await popup.close().catch(() => {});
       }
 
