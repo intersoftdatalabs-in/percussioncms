@@ -367,12 +367,12 @@ class Claimer:
 
     # -- claim
     def claim(self, numbers: list[int], stale_hours: int = 24) -> dict:
+        """Claim queued issues; return the claimed list and conflict rows."""
         self._require_cycle()
         claimed, conflicts = [], []
         covered: set[int] | None = None
         for n in numbers:
-            rec = self.state.get("claims", {}).get(str(n), {})
-            if rec.get("state") in ("claimed", "pr_opened"):
+            if self._already_claimed(n):
                 claimed.append(n)
                 continue
             try:
@@ -383,39 +383,67 @@ class Claimer:
                 continue
             reason, owner = self._blocked(issue)
             if reason == "claimed_by_other":
-                others = [a for a in active_claims(issue) if a["cycle"] != self.cycle]
-                mine = [a for a in active_claims(issue) if a["cycle"] == self.cycle]
-                if others and not mine and self._expired_label_less(issue, others, stale_hours):
-                    if covered is None:
-                        covered = covered_issues(self.gh.open_prs())
-                    if n not in covered:
-                        reason, owner = "", ""
-                        self.gh.comment(
-                            n,
-                            self._release_body(
-                                "stale_claim_marker_over_" + str(stale_hours) + "h_no_label",
-                                scope="all",
-                            ),
-                        )
+                expired, covered = self._try_expire_stale_markers(n, issue, stale_hours, covered)
+                if expired:
+                    reason, owner = "", ""
             if reason:
-                conflicts.append({"issue": n, "reason": reason, "owner": owner})
-                self._record(n, state="conflict", reason=reason, owner=owner)
+                self._append_conflict(conflicts, n, reason, owner)
                 continue
-            mine = [a for a in active_claims(issue) if a["cycle"] == self.cycle]
-            if not mine:
-                if not has_label(issue):
-                    self.gh.add_label(n)
-                self.gh.comment(n, self._claim_body())
-                issue = self.gh.issue(n)
-            winner = (active_claims(issue) or [{"cycle": self.cycle}])[0]
-            if winner["cycle"] != self.cycle:
-                self.gh.comment(n, self._release_body("lost_race_to_" + winner["cycle"]))
-                conflicts.append({"issue": n, "reason": "lost_race", "owner": winner["cycle"]})
-                self._record(n, state="conflict", reason="lost_race", owner=winner["cycle"])
+            loser = self._claim_or_detect_race(n, issue)
+            if loser is not None:
+                self._append_conflict(conflicts, n, "lost_race", loser)
                 continue
-            self._record(n, state="claimed", at=iso(self.now()))
             claimed.append(n)
         return {"cycle_id": self.cycle, "claimed": claimed, "conflicts": conflicts}
+
+    def _already_claimed(self, n: int) -> bool:
+        """True when claims.json already records a live claim for this issue."""
+        rec = self.state.get("claims", {}).get(str(n), {})
+        return rec.get("state") in ("claimed", "pr_opened")
+
+    def _append_conflict(self, conflicts: list[dict], n: int, reason: str, owner: str) -> None:
+        """Record one conflict row (returned + persisted)."""
+        conflicts.append({"issue": n, "reason": reason, "owner": owner})
+        self._record(n, state="conflict", reason=reason, owner=owner)
+
+    def _try_expire_stale_markers(self, n: int, issue: dict, stale_hours: int,
+                                  covered: set[int] | None) -> tuple[bool, set[int] | None]:
+        """Expire dead label-less foreign markers unless an open PR covers n.
+
+        Returns ``(expired, covered)``; ``covered`` is the open-PR coverage
+        cache, fetched lazily only when a stale label-less marker is found.
+        """
+        others = [a for a in active_claims(issue) if a["cycle"] != self.cycle]
+        mine = [a for a in active_claims(issue) if a["cycle"] == self.cycle]
+        if not (others and not mine and self._expired_label_less(issue, others, stale_hours)):
+            return False, covered
+        if covered is None:
+            covered = covered_issues(self.gh.open_prs())
+        if n in covered:
+            return False, covered
+        self.gh.comment(
+            n,
+            self._release_body(
+                "stale_claim_marker_over_" + str(stale_hours) + "h_no_label",
+                scope="all",
+            ),
+        )
+        return True, covered
+
+    def _claim_or_detect_race(self, n: int, issue: dict) -> str | None:
+        """Post our claim marker; return the winning foreign cycle on a lost race."""
+        mine = [a for a in active_claims(issue) if a["cycle"] == self.cycle]
+        if not mine:
+            if not has_label(issue):
+                self.gh.add_label(n)
+            self.gh.comment(n, self._claim_body())
+            issue = self.gh.issue(n)
+        winner = (active_claims(issue) or [{"cycle": self.cycle}])[0]
+        if winner["cycle"] != self.cycle:
+            self.gh.comment(n, self._release_body("lost_race_to_" + winner["cycle"]))
+            return winner["cycle"]
+        self._record(n, state="claimed", at=iso(self.now()))
+        return None
 
     def _expired_label_less(self, issue: dict, claims: list[dict], stale_hours: int) -> bool:
         """True when every claim marker is label-less and older than stale_hours.
