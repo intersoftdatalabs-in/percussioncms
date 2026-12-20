@@ -305,6 +305,92 @@ describe("pipelineFilterGroup", () => {
     expect(sqlFunctionLeft("UPPER(name)", "TRIM")).toBe("TRIM(name)");
   });
 
+  it("covers focused predicate and group error branches (#8441)", () => {
+    const rootWrongType: PipelineFilterGroup = { ...defaultNestedFilterGroup(), type: "PREDICATE" };
+    expect(clientFilterGroupError(rootWrongType)).toMatch(/root must be type GROUP/i);
+
+    const badGroupOp = defaultNestedFilterGroup();
+    badGroupOp.op = "XOR";
+    expect(clientFilterGroupError(badGroupOp)).toMatch(/op must be AND or OR/i);
+
+    const badNodeType = defaultNestedFilterGroup();
+    if (badNodeType.children?.[0]) badNodeType.children[0].type = "OTHER";
+    expect(clientFilterGroupError(badNodeType)).toMatch(/GROUP or PREDICATE/i);
+
+    const missingOperator = defaultNestedFilterGroup();
+    if (missingOperator.children?.[0]) missingOperator.children[0].operator = "   ";
+    expect(clientFilterGroupError(missingOperator)).toMatch(/operator is required/i);
+
+    const badRightKind = defaultNestedFilterGroup();
+    if (badRightKind.children?.[0]) badRightKind.children[0].rightKind = "BOGUS";
+    expect(clientFilterGroupError(badRightKind)).toMatch(/value type is not supported/i);
+
+    const badValueType = defaultNestedFilterGroup();
+    if (badValueType.children?.[0]) badValueType.children[0].valueType = "MONEY";
+    expect(clientFilterGroupError(badValueType)).toMatch(/literal type must be/i);
+
+    const inColumn = defaultNestedFilterGroup();
+    const inPred = inColumn.children?.[0];
+    if (inPred) {
+      inPred.operator = "IN";
+      inPred.rightKind = "COLUMN";
+      inPred.right = "other_column";
+    }
+    expect(clientFilterGroupError(inColumn)).toMatch(/cannot use a column/i);
+
+    // Source-param COLLECTION validates the param name as text, not as a NUMBER literal.
+    const collectionParam = defaultNestedFilterGroup();
+    const colPred = collectionParam.children?.[0];
+    if (colPred) {
+      colPred.operator = "IN";
+      colPred.rightKind = "COLLECTION";
+      colPred.rightValues = [];
+      colPred.right = "names";
+      colPred.valueType = "NUMBER";
+    }
+    expect(clientFilterGroupError(collectionParam)).toBeNull();
+    if (colPred) colPred.rightValues = ["1", "abc"];
+    expect(clientFilterGroupError(collectionParam)).toMatch(/NUMBER literal/i);
+  });
+
+  it("validates BOOLEAN literals and quoted SQL function literals (#8441)", () => {
+    for (const good of ["true", "false", "1", "0"]) {
+      const g = defaultNestedFilterGroup();
+      const pred = g.children?.[0];
+      if (pred) {
+        pred.rightKind = "LITERAL";
+        pred.right = good;
+        pred.valueType = "BOOLEAN";
+      }
+      expect(clientFilterGroupError(g), good).toBeNull();
+    }
+    const bad = defaultNestedFilterGroup();
+    const badPred = bad.children?.[0];
+    if (badPred) {
+      badPred.rightKind = "LITERAL";
+      badPred.right = "yes";
+      badPred.valueType = "BOOLEAN";
+    }
+    expect(clientFilterGroupError(bad)).toMatch(/BOOLEAN literal/i);
+
+    expect(parseSqlFunctionExpression("COALESCE(name, NULL)")).toEqual({
+      name: "COALESCE",
+      column: "name",
+      args: ["NULL"],
+    });
+    expect(parseSqlFunctionExpression("COALESCE(name, 5)")).toEqual({
+      name: "COALESCE",
+      column: "name",
+      args: ["5"],
+    });
+    expect(parseSqlFunctionExpression("COALESCE(name, 'bad'')")).toBeNull();
+    expect(parseSqlFunctionExpression("COALESCE(name, 'a''b')")).toEqual({
+      name: "COALESCE",
+      column: "name",
+      args: ["'a''b'"],
+    });
+  });
+
   // Depth-3+ recursive editing (#8537): root AND [sku, OR [qty=3, AND [qty>=5, name LIKE Wid%]]]
   function depth3Tree(): PipelineFilterGroup {
     return {

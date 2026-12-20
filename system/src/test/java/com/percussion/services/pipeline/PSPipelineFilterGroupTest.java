@@ -454,6 +454,50 @@ class PSPipelineFilterGroupTest {
     assertTrue(blank.getMessage().contains("SQL function expression is required"), blank.getMessage());
   }
 
+  @Test
+  void validate_reportsStructuralAndPredicateErrorsForRefactoredBranches() {
+    assertValidationMessage(predicate("sku", "=", "SKU-1"), "root must be type GROUP");
+    assertValidationMessage(
+        group("XOR", predicate("sku", "=", "SKU-1")), "op must be AND or OR");
+
+    FilterGroupIr nullChild = group(FilterGroupIr.OP_AND, predicate("sku", "=", "SKU-1"));
+    nullChild.setChildren(java.util.Arrays.asList((FilterGroupIr) null));
+    assertValidationMessage(nullChild, "null node");
+
+    FilterGroupIr badNodeType = group(FilterGroupIr.OP_AND, predicate("sku", "=", "SKU-1"));
+    badNodeType.getChildren().get(0).setType("OTHER");
+    assertValidationMessage(badNodeType, "GROUP or PREDICATE");
+
+    assertValidationMessage(
+        group(FilterGroupIr.OP_AND, predicate("sku", "   ", "SKU-1")), "operator is required");
+
+    FilterGroupIr badRightKind = predicate("sku", "=", "SKU-1");
+    badRightKind.setRightKind("BOGUS");
+    assertValidationMessage(group(FilterGroupIr.OP_AND, badRightKind), "rightKind must be");
+
+    FilterGroupIr badValueType = predicate("sku", "=", "SKU-1");
+    badValueType.setValueType("MONEY");
+    assertValidationMessage(group(FilterGroupIr.OP_AND, badValueType), "valueType must be");
+
+    FilterGroupIr inColumn =
+        predicate("sku", "IN", "OTHER.COLUMN", WhereClauseIr.KIND_COLUMN, null);
+    assertValidationMessage(
+        group(FilterGroupIr.OP_AND, inColumn), "cannot use a COLUMN right operand");
+
+    FilterGroupIr emptyCollection =
+        predicate("sku", "IN", null, WhereClauseIr.KIND_COLLECTION, List.of());
+    assertValidationMessage(group(FilterGroupIr.OP_AND, emptyCollection), "requires rightValues");
+
+    FilterGroupIr blankValue = predicate("sku", "=", "  ");
+    assertValidationMessage(group(FilterGroupIr.OP_AND, blankValue), "value is required");
+  }
+
+  private static void assertValidationMessage(FilterGroupIr candidate, String expected) {
+    PSPipelineIrException ex =
+        assertThrows(PSPipelineIrException.class, () -> PSPipelineFilterGroup.validate(candidate));
+    assertTrue(ex.getMessage().contains(expected), ex.getMessage());
+  }
+
   private static FilterGroupIr functionPredicate(String left, String operator, String right) {
     FilterGroupIr p = new FilterGroupIr();
     p.setType(FilterGroupIr.TYPE_PREDICATE);

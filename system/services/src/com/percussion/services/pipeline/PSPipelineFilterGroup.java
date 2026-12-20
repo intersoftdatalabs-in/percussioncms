@@ -49,6 +49,24 @@ public final class PSPipelineFilterGroup {
           "=", "<>", "!=", "<", "<=", ">", ">=", "LIKE", "NOT LIKE", "IN", "NOT IN", "IS NULL",
           "IS NOT NULL");
 
+  private static final Set<String> SUPPORTED_RIGHT_KINDS =
+      Set.of(
+          WhereClauseIr.KIND_LITERAL,
+          WhereClauseIr.KIND_PARAM,
+          WhereClauseIr.KIND_COLUMN,
+          WhereClauseIr.KIND_USER_CONTEXT,
+          WhereClauseIr.KIND_HEADER,
+          WhereClauseIr.KIND_COOKIE,
+          WhereClauseIr.KIND_CMS_ITEM_STATUS,
+          WhereClauseIr.KIND_COLLECTION);
+
+  private static final Set<String> SUPPORTED_VALUE_TYPES =
+      Set.of(
+          WhereClauseIr.TYPE_STRING,
+          WhereClauseIr.TYPE_NUMBER,
+          WhereClauseIr.TYPE_BOOLEAN,
+          WhereClauseIr.TYPE_DATE);
+
   private PSPipelineFilterGroup() {}
 
   public static boolean isPresent(FilterGroupIr group) {
@@ -84,31 +102,61 @@ public final class PSPipelineFilterGroup {
       throw new PSPipelineIrException("Filter group root must be type GROUP");
     }
     if (node.isGroup()) {
-      String op = node.normalizedOp();
-      if (!FilterGroupIr.OP_AND.equals(op) && !FilterGroupIr.OP_OR.equals(op)) {
-        throw new PSPipelineIrException("Filter group op must be AND or OR (got " + op + ")");
-      }
-      List<FilterGroupIr> children = node.getChildren();
-      if (children == null || children.isEmpty()) {
-        throw new PSPipelineIrException("Filter group must have at least one child");
-      }
-      for (FilterGroupIr child : children) {
-        validateNode(child, depth + 1, nodes, false);
-      }
+      validateGroupNode(node, depth, nodes);
       return;
     }
     if (!node.isPredicate()) {
       throw new PSPipelineIrException(
           "Filter node type must be GROUP or PREDICATE (got " + node.getType() + ")");
     }
-    String leftKind =
-        node.getLeftKind() != null
-            ? node.getLeftKind().trim().toUpperCase(Locale.ROOT)
-            : "";
+    validatePredicateNode(node);
+  }
+
+  private static void validateGroupNode(FilterGroupIr node, int depth, int[] nodes)
+      throws PSPipelineIrException {
+    String op = node.normalizedOp();
+    if (!FilterGroupIr.OP_AND.equals(op) && !FilterGroupIr.OP_OR.equals(op)) {
+      throw new PSPipelineIrException("Filter group op must be AND or OR (got " + op + ")");
+    }
+    List<FilterGroupIr> children = node.getChildren();
+    if (children == null || children.isEmpty()) {
+      throw new PSPipelineIrException("Filter group must have at least one child");
+    }
+    for (FilterGroupIr child : children) {
+      validateNode(child, depth + 1, nodes, false);
+    }
+  }
+
+  private static void validatePredicateNode(FilterGroupIr node) throws PSPipelineIrException {
+    String leftKind = upperOrEmpty(node.getLeftKind());
     boolean functionLeft = WhereClauseIr.KIND_FUNCTION.equals(leftKind);
     if (!WhereClauseIr.KIND_COLUMN.equals(leftKind) && !functionLeft) {
       throw new PSPipelineIrException("Filter predicate leftKind must be COLUMN or FUNCTION");
     }
+    validateLeftOperand(node, functionLeft);
+    String rawOperator = node.getOperator();
+    if (rawOperator == null || rawOperator.isBlank()) {
+      throw new PSPipelineIrException("Filter predicate operator is required");
+    }
+    String rightKind = upperOrEmpty(node.getRightKind());
+    validateRightKind(rightKind);
+    validateValueType(upperOrEmpty(node.getValueType()));
+    String op = normalizeOperator(rawOperator);
+    // SEL-02 (parent #1690): enforce the product SQL operator set at save time, not only at
+    // execute time in the planner/in-memory evaluator. An unsupported operator previously
+    // persisted cleanly and failed later with no authoring feedback.
+    if (!SUPPORTED_OPERATORS.contains(op)) {
+      throw new PSPipelineIrException(
+          "Filter predicate operator not supported: "
+              + rawOperator
+              + " (supported: =, <>, !=, <, <=, >, >=, LIKE, NOT LIKE, IN, NOT IN, IS NULL,"
+              + " IS NOT NULL)");
+    }
+    validateOperandCombination(node, op, rightKind);
+  }
+
+  private static void validateLeftOperand(FilterGroupIr node, boolean functionLeft)
+      throws PSPipelineIrException {
     if (node.getLeft() == null || node.getLeft().isBlank()) {
       throw new PSPipelineIrException(
           functionLeft
@@ -123,56 +171,42 @@ public final class PSPipelineFilterGroup {
             "Filter predicate SQL function is invalid: " + e.getMessage(), e);
       }
     }
-    if (node.getOperator() == null || node.getOperator().isBlank()) {
-      throw new PSPipelineIrException("Filter predicate operator is required");
-    }
-    String rightKind =
-        node.getRightKind() != null ? node.getRightKind().trim().toUpperCase(Locale.ROOT) : "";
-    if (!WhereClauseIr.KIND_LITERAL.equals(rightKind)
-        && !WhereClauseIr.KIND_PARAM.equals(rightKind)
-        && !WhereClauseIr.KIND_COLUMN.equals(rightKind)
-        && !WhereClauseIr.KIND_USER_CONTEXT.equals(rightKind)
-        && !WhereClauseIr.KIND_HEADER.equals(rightKind)
-        && !WhereClauseIr.KIND_COOKIE.equals(rightKind)
-        && !WhereClauseIr.KIND_CMS_ITEM_STATUS.equals(rightKind)
-        && !WhereClauseIr.KIND_COLLECTION.equals(rightKind)) {
+  }
+
+  private static void validateRightKind(String rightKind) throws PSPipelineIrException {
+    if (!SUPPORTED_RIGHT_KINDS.contains(rightKind)) {
       throw new PSPipelineIrException(
           "Filter predicate rightKind must be LITERAL, PARAM, COLUMN, USER_CONTEXT, HEADER,"
               + " COOKIE, CMS_ITEM_STATUS, or COLLECTION");
     }
-    String valueType =
-        node.getValueType() != null ? node.getValueType().trim().toUpperCase(Locale.ROOT) : "";
-    if (!valueType.isBlank()
-        && !WhereClauseIr.TYPE_STRING.equals(valueType)
-        && !WhereClauseIr.TYPE_NUMBER.equals(valueType)
-        && !WhereClauseIr.TYPE_BOOLEAN.equals(valueType)
-        && !WhereClauseIr.TYPE_DATE.equals(valueType)) {
+  }
+
+  private static void validateValueType(String valueType) throws PSPipelineIrException {
+    if (!valueType.isBlank() && !SUPPORTED_VALUE_TYPES.contains(valueType)) {
       throw new PSPipelineIrException(
           "Filter predicate valueType must be STRING, NUMBER, BOOLEAN, or DATE");
     }
-    String op = node.getOperator().trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
-    // SEL-02 (parent #1690): enforce the product SQL operator set at save time, not only at
-    // execute time in the planner/in-memory evaluator. An unsupported operator previously
-    // persisted cleanly and failed later with no authoring feedback.
-    if (!SUPPORTED_OPERATORS.contains(op)) {
-      throw new PSPipelineIrException(
-          "Filter predicate operator not supported: "
-              + node.getOperator()
-              + " (supported: =, <>, !=, <, <=, >, >=, LIKE, NOT LIKE, IN, NOT IN, IS NULL,"
-              + " IS NOT NULL)");
+  }
+
+  private static void validateOperandCombination(FilterGroupIr node, String op, String rightKind)
+      throws PSPipelineIrException {
+    if ("IS NULL".equals(op) || "IS NOT NULL".equals(op)) {
+      return;
     }
-    boolean unary = "IS NULL".equals(op) || "IS NOT NULL".equals(op);
-    boolean collectionOp =
-        WhereClauseIr.OP_IN.equals(op) || WhereClauseIr.OP_NOT_IN.equals(op);
-    if (!unary && WhereClauseIr.KIND_COLLECTION.equals(rightKind)) {
+    validateCollectionOperand(node, op, rightKind);
+    validateCmsItemStatusOperand(node, rightKind);
+    validateRequiredRight(node, rightKind);
+  }
+
+  private static void validateCollectionOperand(FilterGroupIr node, String op, String rightKind)
+      throws PSPipelineIrException {
+    boolean collectionOp = WhereClauseIr.OP_IN.equals(op) || WhereClauseIr.OP_NOT_IN.equals(op);
+    if (WhereClauseIr.KIND_COLLECTION.equals(rightKind)) {
       if (!collectionOp) {
         throw new PSPipelineIrException(
             "Filter predicate COLLECTION rightKind requires operator IN or NOT IN");
       }
-      boolean hasValues =
-          node.getRightValues() != null
-              && node.getRightValues().stream().anyMatch(v -> v != null && !v.isBlank());
-      if (!hasValues && (node.getRight() == null || node.getRight().isBlank())) {
+      if (!hasCollectionValues(node) && (node.getRight() == null || node.getRight().isBlank())) {
         throw new PSPipelineIrException(
             "Filter predicate COLLECTION requires rightValues or a source param name");
       }
@@ -180,19 +214,34 @@ public final class PSPipelineFilterGroup {
       throw new PSPipelineIrException(
           "Filter predicate IN/NOT IN cannot use a COLUMN right operand");
     }
-    if (!unary
-        && WhereClauseIr.KIND_CMS_ITEM_STATUS.equals(rightKind)
+  }
+
+  private static boolean hasCollectionValues(FilterGroupIr node) {
+    return node.getRightValues() != null
+        && node.getRightValues().stream().anyMatch(v -> v != null && !v.isBlank());
+  }
+
+  private static void validateCmsItemStatusOperand(FilterGroupIr node, String rightKind)
+      throws PSPipelineIrException {
+    if (WhereClauseIr.KIND_CMS_ITEM_STATUS.equals(rightKind)
         && !PSPipelineValueCoercion.isSupportedCmsItemStatus(node.getRight())) {
       throw new PSPipelineIrException(
           "Filter predicate CMS_ITEM_STATUS value must be TABLE.COLUMN over CONTENTSTATUS,"
               + " WORKFLOWAPPS, or STATES");
     }
-    if (!unary
-        && !WhereClauseIr.KIND_COLLECTION.equals(rightKind)
+  }
+
+  private static void validateRequiredRight(FilterGroupIr node, String rightKind)
+      throws PSPipelineIrException {
+    if (!WhereClauseIr.KIND_COLLECTION.equals(rightKind)
         && (node.getRight() == null || node.getRight().isBlank())
         && !node.isOmitWhenNull()) {
       throw new PSPipelineIrException("Filter predicate value is required");
     }
+  }
+
+  private static String upperOrEmpty(String value) {
+    return value != null ? value.trim().toUpperCase(Locale.ROOT) : "";
   }
 
   /**

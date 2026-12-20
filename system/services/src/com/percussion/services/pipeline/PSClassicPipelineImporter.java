@@ -568,118 +568,169 @@ public final class PSClassicPipelineImporter {
    */
   private static void mapReplacement(IPSReplacementValue value, WhereClauseIr ir, boolean left) {
     if (value == null) {
-      if (left) {
-        ir.setLeftKind(WhereClauseIr.KIND_OTHER);
-        ir.setLeft(null);
-      } else {
-        ir.setRightKind(WhereClauseIr.KIND_OTHER);
-        ir.setRight(null);
-      }
+      applyReplacement(ir, left, new ReplacementMapping(WhereClauseIr.KIND_OTHER, null, null));
       return;
     }
-    String kind;
-    String text;
-    String valueType = null;
+    applyReplacement(ir, left, resolveReplacement(value, ir, left));
+  }
+
+  private static void applyReplacement(
+      WhereClauseIr ir, boolean left, ReplacementMapping mapping) {
+    if (left) {
+      ir.setLeftKind(mapping.kind());
+      ir.setLeft(mapping.text());
+      return;
+    }
+    ir.setRightKind(mapping.kind());
+    ir.setRight(mapping.text());
+    if (mapping.valueType() != null) {
+      ir.setValueType(mapping.valueType());
+    }
+  }
+
+  /**
+   * Resolve kind/text/valueType for a non-null classic replacement, preserving the original
+   * concrete-class precedence (concrete named replacements, literals, then value-type fallback).
+   */
+  private static ReplacementMapping resolveReplacement(
+      IPSReplacementValue value, WhereClauseIr ir, boolean left) {
     if (value instanceof PSBackEndColumn col) {
-      kind = WhereClauseIr.KIND_COLUMN;
-      String alias = col.getTable() != null ? col.getTable().getAlias() : null;
-      String column = col.getColumn();
-      if (StringUtils.isNotBlank(alias) && StringUtils.isNotBlank(column)) {
-        text = alias + "." + column;
-      } else {
-        text = column;
-      }
-    } else if (value instanceof PSUserContext) {
+      return columnMapping(col);
+    }
+    ReplacementMapping concreteNamed = concreteNamedMapping(value, ir, left);
+    if (concreteNamed != null) {
+      return concreteNamed;
+    }
+    ReplacementMapping literal = literalMapping(value);
+    if (literal != null) {
+      return literal;
+    }
+    ReplacementMapping fallbackNamed = fallbackNamedMapping(value);
+    if (fallbackNamed != null) {
+      return fallbackNamed;
+    }
+    return new ReplacementMapping(WhereClauseIr.KIND_OTHER, value.getValueText(), null);
+  }
+
+  private static ReplacementMapping columnMapping(PSBackEndColumn col) {
+    String alias = col.getTable() != null ? col.getTable().getAlias() : null;
+    String column = col.getColumn();
+    String text =
+        StringUtils.isNotBlank(alias) && StringUtils.isNotBlank(column)
+            ? alias + "." + column
+            : column;
+    return new ReplacementMapping(WhereClauseIr.KIND_COLUMN, text, null);
+  }
+
+  private static ReplacementMapping concreteNamedMapping(
+      IPSReplacementValue value, WhereClauseIr ir, boolean left) {
+    if (value instanceof PSUserContext) {
       // VAL-04: authenticated user attribute (user/name, roles/rolename, ...).
-      kind = WhereClauseIr.KIND_USER_CONTEXT;
-      text = ((PSNamedReplacementValue) value).getName();
-    } else if (value instanceof PSCgiVariable) {
+      return namedMapping(WhereClauseIr.KIND_USER_CONTEXT, namedText(value));
+    }
+    if (value instanceof PSCgiVariable) {
       // VAL-03: CGI variables surface as HTTP headers in the native runtime;
       // HTTP_X_QA_TYPE normalizes to the X-QA-Type header name (#8351).
-      kind = WhereClauseIr.KIND_HEADER;
-      text =
-          PSPipelineValueCoercion.normalizeCgiHeaderName(
-              ((PSNamedReplacementValue) value).getName());
-    } else if (value instanceof PSCookie) {
-      kind = WhereClauseIr.KIND_COOKIE;
-      text = ((PSNamedReplacementValue) value).getName();
-    } else if (value instanceof PSContentItemStatus) {
+      return headerMapping(namedText(value));
+    }
+    if (value instanceof PSCookie) {
+      return namedMapping(WhereClauseIr.KIND_COOKIE, namedText(value));
+    }
+    if (value instanceof PSContentItemStatus) {
       // VAL-05: TABLE.COLUMN over CONTENTSTATUS/WORKFLOWAPPS/STATES.
-      kind = WhereClauseIr.KIND_CMS_ITEM_STATUS;
-      text = ((PSNamedReplacementValue) value).getName();
-    } else if (value instanceof PSSingleHtmlParameter) {
-      kind = WhereClauseIr.KIND_PARAM;
-      text = ((PSNamedReplacementValue) value).getName();
-    } else if (value instanceof PSHtmlParameter) {
+      return namedMapping(WhereClauseIr.KIND_CMS_ITEM_STATUS, namedText(value));
+    }
+    if (value instanceof PSSingleHtmlParameter) {
+      return namedMapping(WhereClauseIr.KIND_PARAM, namedText(value));
+    }
+    if (value instanceof PSHtmlParameter) {
       // VAL-08: a multi-valued HTML parameter under IN/NOT IN imports as a COLLECTION source;
       // scalar comparisons keep the classic PARAM binding.
-      String op = ir.getOperator() != null ? ir.getOperator().trim().toUpperCase(java.util.Locale.ROOT) : "";
-      kind =
-          (!left && (WhereClauseIr.OP_IN.equals(op) || WhereClauseIr.OP_NOT_IN.equals(op)))
-              ? WhereClauseIr.KIND_COLLECTION
-              : WhereClauseIr.KIND_PARAM;
-      text = ((PSNamedReplacementValue) value).getName();
-    } else if (value instanceof PSTextLiteral lit) {
-      kind = WhereClauseIr.KIND_LITERAL;
-      text = lit.getText();
-    } else if (value instanceof PSNumericLiteral numeric) {
+      return htmlParameterMapping(ir, left, namedText(value));
+    }
+    return null;
+  }
+
+  private static String namedText(IPSReplacementValue value) {
+    return ((PSNamedReplacementValue) value).getName();
+  }
+
+  private static ReplacementMapping namedMapping(String kind, String text) {
+    return new ReplacementMapping(kind, text, null);
+  }
+
+  private static ReplacementMapping headerMapping(String name) {
+    return namedMapping(
+        WhereClauseIr.KIND_HEADER, PSPipelineValueCoercion.normalizeCgiHeaderName(name));
+  }
+
+  private static ReplacementMapping htmlParameterMapping(
+      WhereClauseIr ir, boolean left, String name) {
+    String op =
+        ir.getOperator() != null
+            ? ir.getOperator().trim().toUpperCase(java.util.Locale.ROOT)
+            : "";
+    boolean collection =
+        !left && (WhereClauseIr.OP_IN.equals(op) || WhereClauseIr.OP_NOT_IN.equals(op));
+    return namedMapping(
+        collection ? WhereClauseIr.KIND_COLLECTION : WhereClauseIr.KIND_PARAM, name);
+  }
+
+  private static ReplacementMapping literalMapping(IPSReplacementValue value) {
+    if (value instanceof PSTextLiteral lit) {
+      return new ReplacementMapping(WhereClauseIr.KIND_LITERAL, lit.getText(), null);
+    }
+    if (value instanceof PSNumericLiteral numeric) {
       // Canonical plain value (#8351 agy BLOCK 2): getValueText() applies the classic
       // DecimalFormat (grouping/pattern), which strict NUMBER coercion would reject.
-      kind = WhereClauseIr.KIND_LITERAL;
-      text =
+      String text =
           numeric.getNumber() != null
               ? numeric.getNumber().toPlainString()
               : value.getValueText();
-      valueType = WhereClauseIr.TYPE_NUMBER;
-    } else if (value instanceof PSDateLiteral dateLiteral) {
+      return new ReplacementMapping(WhereClauseIr.KIND_LITERAL, text, WhereClauseIr.TYPE_NUMBER);
+    }
+    if (value instanceof PSDateLiteral dateLiteral) {
       // Canonical ISO instant (#8351 agy BLOCK 2): getValueText() applies the classic
       // FastDateFormat (e.g. MM/dd/yyyy), which strict DATE coercion cannot parse.
-      kind = WhereClauseIr.KIND_LITERAL;
-      text =
+      String text =
           dateLiteral.getDate() != null
               ? java.time.Instant.ofEpochMilli(dateLiteral.getDate().getTime()).toString()
               : value.getValueText();
-      valueType = WhereClauseIr.TYPE_DATE;
-    } else if (value instanceof PSLiteral) {
+      return new ReplacementMapping(WhereClauseIr.KIND_LITERAL, text, WhereClauseIr.TYPE_DATE);
+    }
+    if (value instanceof PSLiteral) {
       // NumericDate/other literals: display/value text from replacement interface
-      kind = WhereClauseIr.KIND_LITERAL;
-      text = value.getValueText();
-    } else if (value instanceof PSNamedReplacementValue named
-        && ("HtmlParameter".equals(value.getValueType())
-            || "SingleHtmlParameter".equals(value.getValueType()))) {
-      kind = WhereClauseIr.KIND_PARAM;
-      text = named.getName();
-    } else if (value instanceof PSNamedReplacementValue named
-        && "UserContext".equals(value.getValueType())) {
-      kind = WhereClauseIr.KIND_USER_CONTEXT;
-      text = named.getName();
-    } else if (value instanceof PSNamedReplacementValue named
-        && "CgiVariable".equals(value.getValueType())) {
-      kind = WhereClauseIr.KIND_HEADER;
-      text = PSPipelineValueCoercion.normalizeCgiHeaderName(named.getName());
-    } else if (value instanceof PSNamedReplacementValue named
-        && "Cookie".equals(value.getValueType())) {
-      kind = WhereClauseIr.KIND_COOKIE;
-      text = named.getName();
-    } else if (value instanceof PSNamedReplacementValue named
-        && "ContentItemStatus".equals(value.getValueType())) {
-      kind = WhereClauseIr.KIND_CMS_ITEM_STATUS;
-      text = named.getName();
-    } else {
-      kind = WhereClauseIr.KIND_OTHER;
-      text = value.getValueText();
+      return new ReplacementMapping(WhereClauseIr.KIND_LITERAL, value.getValueText(), null);
     }
-    if (left) {
-      ir.setLeftKind(kind);
-      ir.setLeft(text);
-    } else {
-      ir.setRightKind(kind);
-      ir.setRight(text);
-      if (valueType != null) {
-        ir.setValueType(valueType);
-      }
-    }
+    return null;
   }
+
+  /**
+   * Value-type fallback for named replacements whose concrete class is not one of the classic
+   * typed subclasses above. A missing value type falls through to the {@code OTHER} mapping.
+   */
+  private static ReplacementMapping fallbackNamedMapping(IPSReplacementValue value) {
+    if (!(value instanceof PSNamedReplacementValue named)) {
+      return null;
+    }
+    String valueType = value.getValueType();
+    if (valueType == null) {
+      return null;
+    }
+    return switch (valueType) {
+      case "HtmlParameter", "SingleHtmlParameter" ->
+          namedMapping(WhereClauseIr.KIND_PARAM, named.getName());
+      case "UserContext" ->
+          namedMapping(WhereClauseIr.KIND_USER_CONTEXT, named.getName());
+      case "CgiVariable" -> headerMapping(named.getName());
+      case "Cookie" -> namedMapping(WhereClauseIr.KIND_COOKIE, named.getName());
+      case "ContentItemStatus" ->
+          namedMapping(WhereClauseIr.KIND_CMS_ITEM_STATUS, named.getName());
+      default -> null;
+    };
+  }
+
+  private record ReplacementMapping(String kind, String text, String valueType) {}
 
   /**
    * Map classic {@link PSResultPageSet} onto IR inspect pages. Unsafe stylesheet URIs ({@code ..},
