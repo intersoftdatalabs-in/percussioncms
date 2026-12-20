@@ -900,3 +900,82 @@ def test_commit_and_open_spec_pr_real_git_commits_only_drafts(tmp_path):
     # Back on the original branch.
     assert git("symbolic-ref", "--short", "HEAD").strip() == "main"
     assert gh_calls and gh_calls[0][:3] == ["gh", "pr", "create"]
+
+
+def test_classify_open_issues_and_counts_helper():
+    mod = _load_module()
+    issues = [
+        {"number": 1, "title": "[4530] Slice", "labels": [{"name": "p2"}], "assignees": []},
+        {"number": 2, "title": "Residual: x: complexity.cognitive", "labels": [{"name": "p8"}], "assignees": []},
+        {"number": 3, "title": "[8.2] Epic tracker", "labels": [{"name": "p2"}], "assignees": []},
+        {"number": 4, "title": "Blocked slice", "labels": [{"name": "blocked"}], "assignees": []},
+    ]
+    actionable, actionable_all, epics, deficit = mod._classify_open_issues(
+        issues, low_water=12, target=24, max_issues=18
+    )
+    assert [i["number"] for i in actionable] == [1]
+    assert [i["number"] for i in actionable_all] == [1, 2]
+    assert [i["number"] for i in epics] == [3]
+    assert deficit == 18
+    assert mod._actionable_counts(actionable, actionable_all) == {
+        "actionable_count": 1,
+        "actionable_debt_count": 1,
+        "actionable_total_count": 2,
+    }
+
+
+def test_dry_run_payload_codex_preview_gated_by_fallback(tmp_path):
+    mod = _load_module()
+    base = dict(
+        deficit=3,
+        epics=[{"number": 9, "title": "Epic"}],
+        actionable=[{"number": 1}],
+        actionable_all=[{"number": 1}, {"number": 2}],
+        low_water=12,
+        target=24,
+        cwd=tmp_path,
+        cmd=["agy", "--print=hello"],
+        codex_model="",
+        codex_effort="medium",
+        codex_sandbox="danger-full-access",
+    )
+    with_preview = mod._dry_run_payload(**base, enable_codex_fallback=True)
+    assert with_preview["status"] == "dry_run_would_refill"
+    assert with_preview["epics"] == [9]
+    assert with_preview["agy_cmd_preview"] == ["agy", "--print=<prompt>"]
+    assert with_preview["codex_cmd_preview"][-1] == "<prompt>"
+    assert "codex_cmd_preview" not in mod._dry_run_payload(**base, enable_codex_fallback=False)
+
+
+def test_resolve_runners_precedence_and_default_agy(tmp_path):
+    mod = _load_module()
+    agy = lambda c, w, t, l: 0  # noqa: E731
+    codex = lambda c, w, t, l: 0  # noqa: E731
+    resolved_agy, resolved_codex = mod._resolve_runners(agy, codex, deficit=1, now_fn=lambda: 0.0)
+    assert resolved_agy is agy and resolved_codex is codex
+    resolved_agy, resolved_codex = mod._resolve_runners(agy, None, deficit=1, now_fn=lambda: 0.0)
+    assert resolved_agy is agy and resolved_codex is agy
+    resolved_agy, resolved_codex = mod._resolve_runners(None, codex, deficit=1, now_fn=lambda: 0.0)
+    assert resolved_codex is codex
+    # Default agy runner really shells out via _run_cli_subprocess (127 on missing binary).
+    log_file = tmp_path / "r.log"
+    assert resolved_agy(["definitely-missing-agy-binary-xyz"], tmp_path, 5, log_file) == 127
+    assert "command not found" in log_file.read_text(encoding="utf-8")
+
+
+def test_run_agy_with_quota_skips_runner_when_marker_active(tmp_path):
+    mod = _load_module()
+    calls: list = []
+    mod.write_agy_quota_marker(tmp_path / mod.AGY_QUOTA_MARKER_FILENAME, 600, 5000.0)
+    rc, remaining = mod._run_agy_with_quota(
+        state_dir=tmp_path,
+        log_file=tmp_path / "r.log",
+        cmd=["agy"],
+        cwd=tmp_path,
+        timeout_secs=5,
+        agy_runner=lambda c, w, t, l: calls.append(c) or 0,
+        now_fn=lambda: 5000.0,
+    )
+    assert rc == mod.AGY_QUOTA_SKIP_RC
+    assert remaining == 600
+    assert calls == []
