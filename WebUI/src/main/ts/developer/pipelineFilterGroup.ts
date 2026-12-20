@@ -155,25 +155,30 @@ export const SQL_MAX_ROUND_SCALE = 10;
 
 function isSqlFunctionLiteral(entry: SqlFunctionCatalogEntry, token: string): boolean {
   if (!token) return false;
-  if (token === "NULL" || token.toUpperCase() === "NULL") return true;
-  if (entry.name === "ROUND") {
-    if (!/^-?[0-9]+$/.test(token)) return false;
-    const scale = Number(token);
-    return scale >= -SQL_MAX_ROUND_SCALE && scale <= SQL_MAX_ROUND_SCALE;
-  }
+  if (token.toUpperCase() === "NULL") return true;
+  if (entry.name === "ROUND") return isRoundScaleLiteral(token);
   if (/^-?[0-9]+(?:\.[0-9]+)?$/.test(token)) return true;
-  if (token.startsWith("'")) {
-    if (entry.numericArgs || token.length < 2 || !token.endsWith("'")) return false;
-    const body = token.slice(1, -1);
-    for (let i = 0; i < body.length; i++) {
-      if (body[i] === "'") {
-        if (i + 1 < body.length && body[i + 1] === "'") i++;
-        else return false;
-      }
+  return token.startsWith("'") && isQuotedSqlLiteral(entry, token);
+}
+
+function isRoundScaleLiteral(token: string): boolean {
+  if (!/^-?[0-9]+$/.test(token)) return false;
+  const scale = Number(token);
+  return scale >= -SQL_MAX_ROUND_SCALE && scale <= SQL_MAX_ROUND_SCALE;
+}
+
+function isQuotedSqlLiteral(entry: SqlFunctionCatalogEntry, token: string): boolean {
+  if (entry.numericArgs || token.length < 2 || !token.endsWith("'")) return false;
+  const body = token.slice(1, -1);
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] !== "'") continue;
+    if (i + 1 < body.length && body[i + 1] === "'") {
+      i++;
+      continue;
     }
-    return true;
+    return false;
   }
-  return false;
+  return true;
 }
 
 /** Build a canonical SQL function expression from a catalog name, column, and literal args. */
@@ -306,32 +311,51 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
   if (type !== "PREDICATE") {
     return "Filter node type must be GROUP or PREDICATE";
   }
-  // String() coercion: untyped IR JSON can carry numeric literals (e.g. right=99,
-  // #8424); a truthy non-string must validate by its text form, never throw.
+  return clientPredicateError(node);
+}
+
+// String() coercion: untyped IR JSON can carry numeric literals (e.g. right=99,
+// #8424); a truthy non-string must validate by its text form, never throw.
+function clientPredicateError(node: PipelineFilterGroup): string | null {
   const leftKind = String(node.leftKind ?? "COLUMN").trim().toUpperCase();
   if (!(FILTER_LEFT_KINDS as readonly string[]).includes(leftKind)) {
     return "Filter predicate left type must be COLUMN or FUNCTION";
   }
-  if (leftKind === "FUNCTION") {
-    if (!parseSqlFunctionExpression(node.left)) {
-      return "Filter predicate SQL function is invalid";
-    }
-  } else if (!String(node.left ?? "").trim()) {
-    return "Filter predicate column is required";
+  const leftError = clientLeftOperandError(node, leftKind);
+  if (leftError) {
+    return leftError;
   }
-  if (!String(node.operator ?? "").trim()) {
+  const operator = normalizeFilterOperator(node.operator);
+  if (!operator) {
     return "Filter predicate operator is required";
   }
-  const operator = String(node.operator).trim().replace(/\s+/g, " ").toUpperCase();
   if (!(FILTER_OPERATORS as readonly string[]).includes(operator)) {
     return "Filter predicate operator is not supported";
   }
   // Unary predicates ignore the right operand entirely (planner + in-memory evaluator agree),
   // so stale hidden operand state must never block a save (#8485 agy BLOCK).
-  const unary = operator === "IS NULL" || operator === "IS NOT NULL";
-  if (unary) {
+  if (operator === "IS NULL" || operator === "IS NOT NULL") {
     return null;
   }
+  return clientRightOperandError(node, operator);
+}
+
+function clientLeftOperandError(
+  node: PipelineFilterGroup,
+  leftKind: string,
+): string | null {
+  if (leftKind === "FUNCTION") {
+    return parseSqlFunctionExpression(node.left)
+      ? null
+      : "Filter predicate SQL function is invalid";
+  }
+  return String(node.left ?? "").trim() ? null : "Filter predicate column is required";
+}
+
+function clientRightOperandError(
+  node: PipelineFilterGroup,
+  operator: string,
+): string | null {
   const rightKind = String(node.rightKind ?? "LITERAL").trim().toUpperCase();
   if (!(FILTER_VALUE_KINDS as readonly string[]).includes(rightKind)) {
     return "Filter predicate value type is not supported";
@@ -340,8 +364,32 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
   if (valueType && !(FILTER_VALUE_TYPES as readonly string[]).includes(valueType)) {
     return "Filter predicate literal type must be STRING, NUMBER, BOOLEAN, or DATE";
   }
+  const rightValues = normalizedRightValues(node);
+  const collectionError = clientCollectionError(node, operator, rightKind, rightValues);
+  if (collectionError) {
+    return collectionError;
+  }
+  const cmsError = clientCmsItemStatusError(node, rightKind);
+  if (cmsError) {
+    return cmsError;
+  }
+  if (rightKind !== "COLLECTION" && !String(node.right ?? "").trim() && !node.omitWhenNull) {
+    return "Filter predicate value is required";
+  }
+  return clientTypedLiteralError(node, valueType, rightKind, rightValues);
+}
+
+function normalizedRightValues(node: PipelineFilterGroup): unknown[] {
+  return (node.rightValues ?? []).filter((v) => String(v ?? "").trim());
+}
+
+function clientCollectionError(
+  node: PipelineFilterGroup,
+  operator: string,
+  rightKind: string,
+  rightValues: unknown[],
+): string | null {
   const collectionOp = operator === "IN" || operator === "NOT IN";
-  const rightValues = (node.rightValues ?? []).filter((v) => String(v ?? "").trim());
   if (rightKind === "COLLECTION") {
     if (!collectionOp) {
       return "Filter predicate COLLECTION value requires operator IN or NOT IN";
@@ -349,44 +397,66 @@ function clientNodeError(node: PipelineFilterGroup | undefined): string | null {
     if (rightValues.length === 0 && !String(node.right ?? "").trim()) {
       return "Filter predicate COLLECTION requires at least one value";
     }
-  } else if (collectionOp && rightKind === "COLUMN") {
+    return null;
+  }
+  if (collectionOp && rightKind === "COLUMN") {
     return "Filter predicate IN/NOT IN cannot use a column value";
   }
-  if (rightKind === "CMS_ITEM_STATUS") {
-    if (!/^(CONTENTSTATUS|WORKFLOWAPPS|STATES)\.[A-Za-z0-9_]+$/i.test(String(node.right ?? "").trim())) {
-      return "Filter predicate CMS item status must be TABLE.COLUMN (CONTENTSTATUS, WORKFLOWAPPS, or STATES)";
+  return null;
+}
+
+function clientCmsItemStatusError(
+  node: PipelineFilterGroup,
+  rightKind: string,
+): string | null {
+  if (rightKind !== "CMS_ITEM_STATUS") {
+    return null;
+  }
+  const valid = /^(CONTENTSTATUS|WORKFLOWAPPS|STATES)\.[A-Za-z0-9_]+$/i.test(
+    String(node.right ?? "").trim(),
+  );
+  return valid
+    ? null
+    : "Filter predicate CMS item status must be TABLE.COLUMN (CONTENTSTATUS, WORKFLOWAPPS, or STATES)";
+}
+
+function clientTypedLiteralError(
+  node: PipelineFilterGroup,
+  valueType: string,
+  rightKind: string,
+  rightValues: unknown[],
+): string | null {
+  if (rightKind !== "LITERAL" && rightKind !== "COLLECTION") {
+    return null;
+  }
+  // COLLECTION with declared values validates those; a source-param COLLECTION
+  // (rightValues empty, right = param name) must not validate the param name numerically.
+  const literals =
+    rightKind === "COLLECTION" ? rightValues.map(String) : [String(node.right ?? "")];
+  if (valueType === "NUMBER") {
+    return clientNumberLiteralError(literals);
+  }
+  if (valueType === "BOOLEAN") {
+    return clientBooleanLiteralError(literals);
+  }
+  return null;
+}
+
+function clientNumberLiteralError(literals: string[]): string | null {
+  for (const literal of literals) {
+    const trimmed = literal.trim();
+    if (trimmed && Number.isNaN(Number(trimmed))) {
+      return "Filter predicate NUMBER literal is not numeric";
     }
   }
-  if (rightKind !== "COLLECTION" && !String(node.right ?? "").trim() && !node.omitWhenNull) {
-    return "Filter predicate value is required";
-  }
-  if (
-    valueType === "NUMBER" &&
-    (rightKind === "LITERAL" || rightKind === "COLLECTION")
-  ) {
-    // COLLECTION with declared values validates those; a source-param COLLECTION
-    // (rightValues empty, right = param name) must not validate the param name numerically.
-    const literals =
-      rightKind === "COLLECTION"
-        ? rightValues.map(String)
-        : [String(node.right ?? "")];
-    for (const literal of literals) {
-      if (literal.trim() && Number.isNaN(Number(literal.trim()))) {
-        return "Filter predicate NUMBER literal is not numeric";
-      }
-    }
-  }
-  if (
-    valueType === "BOOLEAN" &&
-    (rightKind === "LITERAL" || rightKind === "COLLECTION")
-  ) {
-    const literals =
-      rightKind === "COLLECTION" ? rightValues.map(String) : [String(node.right ?? "")];
-    for (const literalRaw of literals) {
-      const literal = literalRaw.trim().toLowerCase();
-      if (literal && literal !== "true" && literal !== "false" && literal !== "1" && literal !== "0") {
-        return "Filter predicate BOOLEAN literal must be true or false";
-      }
+  return null;
+}
+
+function clientBooleanLiteralError(literals: string[]): string | null {
+  for (const literalRaw of literals) {
+    const literal = literalRaw.trim().toLowerCase();
+    if (literal && !["true", "false", "1", "0"].includes(literal)) {
+      return "Filter predicate BOOLEAN literal must be true or false";
     }
   }
   return null;

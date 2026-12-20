@@ -19,6 +19,7 @@ package com.percussion.services.pipeline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.percussion.services.pipeline.model.PipelineIrDocument;
 import com.percussion.services.pipeline.model.SelectorStageIr;
@@ -267,5 +268,118 @@ class PSClassicPipelineImporterValueBindingsTest {
         java.time.Instant.parse(clauses.get(1).getRight())
             .atZone(java.time.ZoneId.systemDefault())
             .toLocalDate());
+  }
+
+  @Test
+  void importClassic_mapsScalarParamTextLiteralAndCollectionBinding() throws Exception {
+    String xml =
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <PSXApplication id="0" enabled="yes" hidden="no" startPriority="0" version="2.0">
+          <name>classic_scalar_operands</name>
+          <requestRoot>classic_scalar_operands</requestRoot>
+          <PSXDataSet id="1">
+            <name>items</name>
+            <PSXQueryPipe id="2">
+              <name>qpipe</name>
+              <PSXDataSelector id="30" method="whereClause" unique="no">
+                <WhereClauses>
+                  <PSXWhereClause id="0" omitWhenNull="no">
+                    <PSXConditional id="0">
+                      <variable>
+                        <PSXBackEndColumn id="0">
+                          <tableAlias>PSX_ADMINLOOKUP</tableAlias>
+                          <column>OWNER</column>
+                          <columnAlias />
+                        </PSXBackEndColumn>
+                      </variable>
+                      <operator>=</operator>
+                      <value>
+                        <PSXSingleHtmlParameter id="0"><name>p_single</name></PSXSingleHtmlParameter>
+                      </value>
+                      <boolean>AND</boolean>
+                    </PSXConditional>
+                  </PSXWhereClause>
+                  <PSXWhereClause id="1" omitWhenNull="no">
+                    <PSXConditional id="1">
+                      <variable>
+                        <PSXBackEndColumn id="0">
+                          <tableAlias>T</tableAlias>
+                          <column>NAME</column>
+                          <columnAlias />
+                        </PSXBackEndColumn>
+                      </variable>
+                      <operator>=</operator>
+                      <value>
+                        <PSXHtmlParameter id="0"><name>scalar</name></PSXHtmlParameter>
+                      </value>
+                      <boolean>AND</boolean>
+                    </PSXConditional>
+                  </PSXWhereClause>
+                  <PSXWhereClause id="2" omitWhenNull="no">
+                    <PSXConditional id="2">
+                      <variable>
+                        <PSXBackEndColumn id="0">
+                          <tableAlias>T</tableAlias>
+                          <column>NOTE</column>
+                          <columnAlias />
+                        </PSXBackEndColumn>
+                      </variable>
+                      <operator>=</operator>
+                      <value>
+                        <PSXTextLiteral id="0"><text>hello</text></PSXTextLiteral>
+                      </value>
+                      <boolean>AND</boolean>
+                    </PSXConditional>
+                  </PSXWhereClause>
+                  <PSXWhereClause id="3" omitWhenNull="no">
+                    <PSXConditional id="3">
+                      <variable>
+                        <PSXBackEndColumn id="0">
+                          <tableAlias>T</tableAlias>
+                          <column>TAG</column>
+                          <columnAlias />
+                        </PSXBackEndColumn>
+                      </variable>
+                      <operator>NOT IN</operator>
+                      <value>
+                        <PSXHtmlParameter id="0"><name>multi</name></PSXHtmlParameter>
+                      </value>
+                      <boolean>AND</boolean>
+                    </PSXConditional>
+                  </PSXWhereClause>
+                </WhereClauses>
+                <Sorting/>
+                <nativeStatement/>
+                <Caching enabled="no"/>
+              </PSXDataSelector>
+            </PSXQueryPipe>
+          </PSXDataSet>
+        </PSXApplication>
+        """;
+    PipelineIrDocument doc =
+        PSClassicPipelineImporter.importFromXml(
+            new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+
+    List<WhereClauseIr> clauses =
+        doc.findResource("items").getStages().getSelector().getWhereClauses();
+    assertEquals(4, clauses.size());
+
+    // Single-valued HTML parameter keeps PARAM with the alias-qualified column left operand.
+    assertEquals(WhereClauseIr.KIND_COLUMN, clauses.get(0).getLeftKind());
+    assertEquals("PSX_ADMINLOOKUP.OWNER", clauses.get(0).getLeft());
+    assertEquals(WhereClauseIr.KIND_PARAM, clauses.get(0).getRightKind());
+    assertEquals("p_single", clauses.get(0).getRight());
+
+    // Scalar HTML parameter keeps PARAM; IN/NOT IN imports as COLLECTION.
+    assertEquals(WhereClauseIr.KIND_PARAM, clauses.get(1).getRightKind());
+    assertEquals("scalar", clauses.get(1).getRight());
+    assertEquals("T.NAME", clauses.get(1).getLeft());
+    assertEquals(WhereClauseIr.KIND_COLLECTION, clauses.get(3).getRightKind());
+    assertEquals("multi", clauses.get(3).getRight());
+
+    assertEquals(WhereClauseIr.KIND_LITERAL, clauses.get(2).getRightKind());
+    assertEquals("hello", clauses.get(2).getRight());
+    assertNull(clauses.get(2).getValueType());
   }
 }
