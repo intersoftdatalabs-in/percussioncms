@@ -60,6 +60,29 @@ describe("Developer DEV_MSG i18n keys", () => {
     expect(DEV_MSG.CT_IMPORT_DROP_HINT).toBe("Or drop an ItemDefData XML file here.");
   });
 
+  it("prunes dead *_GAP_* and PLACEHOLDER_* keys (#8685)", () => {
+    const pruned = [
+      "IF_GAP_RULE_EDIT",
+      "DF_GAP_WRITE",
+      "DF_GAP_COLUMNS_EDIT",
+      "DF_GAP_COMMUNITIES",
+      "AM_GAP_CHILDREN",
+      "AM_GAP_UI03",
+      "AM_GAP_VISIBILITY",
+      "VW_GAP_FIELDS",
+      "EX_GAP_METHODS",
+      "WF_GAP_WRITE",
+      "CFG_GAP_SAVE",
+      "CFG_GAP_LOCK",
+      "CTL_GAP_XSL",
+      "PLACEHOLDER_TITLE",
+      "PLACEHOLDER_BODY",
+    ];
+    for (const name of pruned) {
+      expect(name in DEV_MSG_KEYS, name).toBe(false);
+    }
+  });
+
   it("fallbackLabelFromKey extracts text after @", () => {
     expect(fallbackLabelFromKey("perc.ui.developer@Hello")).toBe("Hello");
     expect(fallbackLabelFromKey("perc.ui.developer@A / B")).toBe("A / B");
