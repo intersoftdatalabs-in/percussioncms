@@ -17,6 +17,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.rest.Guid;
+import com.percussion.rest.GuidList;
+import com.percussion.rest.GuidListJsonReader;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
@@ -836,5 +839,135 @@ public class ActionMenuResourceTest {
     List<ActionMenu> out =
         resource.findActions(null, null, null, null, null, "CXMAIN");
     assertTrue(out.isEmpty());
+  }
+
+  private static Guid guidOf(String stringValue) {
+    Guid guid = new Guid();
+    guid.setStringValue(stringValue);
+    return guid;
+  }
+
+  private static ActionMenu menuNamed(String name) {
+    ActionMenu menu = new ActionMenu();
+    menu.setName(name);
+    return menu;
+  }
+
+  @Test
+  public void loadActionsReturnsRealPayloadsInRequestOrder() {
+    List<Guid> guids = List.of(guidOf("0-107-42"), guidOf("0-107-43"));
+    when(adaptor.loadActions(any())).thenReturn(List.of(menuNamed("Edit"), menuNamed("Copy")));
+
+    ActionMenu[] out = resource.loadActions(guids);
+
+    assertEquals(2, out.length);
+    assertEquals("Edit", out[0].getName());
+    assertEquals("Copy", out[1].getName());
+    verify(adaptor).loadActions(guids);
+  }
+
+  @Test
+  public void loadActionsNullAndEmptyAreEmptyWithoutDesignCall() {
+    assertEquals(0, resource.loadActions(null).length);
+    assertEquals(0, resource.loadActions(List.of()).length);
+    verify(adaptor, never()).loadActions(any());
+  }
+
+  @Test
+  public void loadActionsNullAdaptorResultIsEmptyArray() {
+    when(adaptor.loadActions(any())).thenReturn(null);
+    assertEquals(0, resource.loadActions(List.of(guidOf("0-107-42"))).length);
+  }
+
+  @Test
+  public void loadActionsMissingGuidIs404() {
+    when(adaptor.loadActions(any()))
+        .thenThrow(new WebApplicationException("Action menu not found", 404));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.loadActions(List.of(guidOf("0-107-999"))));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void loadActionsInvalidGuidIs400() {
+    when(adaptor.loadActions(any()))
+        .thenThrow(new IllegalArgumentException("guids must be action menu GUIDs"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.loadActions(List.of(guidOf("not-a-guid"))));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void loadActionsUnauthorizedIs403() {
+    when(adaptor.loadActions(any()))
+        .thenThrow(
+            new WebApplicationException(
+                "Request session/user required to load action menus",
+                Response.Status.FORBIDDEN));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.loadActions(List.of(guidOf("0-107-42"))));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void loadActionsAdaptorFailureIs500() {
+    IllegalStateException boom = new IllegalStateException("design down");
+    when(adaptor.loadActions(any())).thenThrow(boom);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.loadActions(List.of(guidOf("0-107-42"))));
+    assertEquals(500, ex.getResponse().getStatus());
+    assertSame(boom, ex.getCause());
+  }
+
+  @Test
+  public void loadActionsWithoutInjectionFailsLoudlyEvenWhenEmpty() {
+    ActionMenuResource bare = new ActionMenuResource();
+    IllegalStateException nonEmpty =
+        assertThrows(
+            IllegalStateException.class,
+            () -> bare.loadActions(List.of(guidOf("0-107-42"))));
+    assertTrue(nonEmpty.getMessage().contains("not configured"));
+    IllegalStateException empty =
+        assertThrows(IllegalStateException.class, () -> bare.loadActions(List.of()));
+    assertTrue(empty.getMessage().contains("not configured"));
+  }
+
+  @Test
+  public void loadActionMenusHttpOverloadDelegatesGuidList() {
+    GuidList guids = new GuidList();
+    guids.add(guidOf("0-107-42"));
+    when(adaptor.loadActions(any())).thenReturn(List.of(menuNamed("Edit")));
+
+    ActionMenu[] out = resource.loadActionMenus(guids);
+
+    assertEquals(1, out.length);
+    assertEquals("Edit", out[0].getName());
+    verify(adaptor).loadActions(guids);
+  }
+
+  @Test
+  public void loadActionsWireBodyShapesBindViaGuidListReader() {
+    // Same body shapes GuidListJsonReader binds for ACL/community bulk calls: wrapped
+    // {"GuidList":[...]} and a bare JSON array of Guid objects.
+    when(adaptor.loadActions(any())).thenReturn(List.of(menuNamed("Edit")));
+
+    GuidList wrapped =
+        GuidListJsonReader.parse("{\"GuidList\":[{\"stringValue\":\"0-107-42\"}]}");
+    assertEquals("Edit", resource.loadActions(wrapped)[0].getName());
+
+    GuidList bare = GuidListJsonReader.parse("[{\"stringValue\":\"0-107-42\"}]");
+    assertEquals("Edit", resource.loadActions(bare)[0].getName());
   }
 }

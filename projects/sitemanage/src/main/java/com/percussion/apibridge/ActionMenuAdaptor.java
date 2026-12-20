@@ -758,6 +758,108 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
   }
 
   @Override
+  public List<ActionMenu> loadActions(List<Guid> guids) {
+    try {
+      List<IPSGuid> ids = requireValidActionGuids(guids);
+      if (ids.isEmpty()) {
+        return List.of();
+      }
+      if (StringUtils.isBlank(currentUser())) {
+        throw new WebApplicationException(
+            "Request session/user required to load action menus", Response.Status.FORBIDDEN);
+      }
+      List<PSAction> loaded;
+      try {
+        loaded = service.loadActions(ids, false, false, currentSession(), currentUser());
+      } catch (PSErrorResultsException e) {
+        if (hasLockError(e)) {
+          throw new WebApplicationException(
+              "Could not load action menus; design lock required or held by another user", 409);
+        }
+        boolean missing = false;
+        for (IPSGuid id : ids) {
+          if (isNotFound(e, id)) {
+            missing = true;
+            break;
+          }
+        }
+        if (missing) {
+          // Generic body: do not echo requested GUIDs (id probing), mirroring catalog 404.
+          throw new WebApplicationException("Action menu not found", 404);
+        }
+        throw new IllegalStateException("Failed to load action menus", e);
+      }
+      return toRequestedOrder(ids, loaded);
+    } finally {
+      clearRequestHibernateIndex();
+    }
+  }
+
+  /**
+   * Validates and de-duplicates requested action GUIDs (first-seen order). Package-visible for
+   * unit tests.
+   */
+  static List<IPSGuid> requireValidActionGuids(List<Guid> guids) {
+    if (guids == null || guids.isEmpty()) {
+      return List.of();
+    }
+    LinkedHashMap<Long, IPSGuid> byUuid = new LinkedHashMap<>();
+    for (Guid guid : guids) {
+      IPSGuid id = toActionGuid(guid);
+      if (id == null) {
+        // Generic message: do not echo the raw GUID (id probing).
+        throw new IllegalArgumentException("guids must be action menu GUIDs");
+      }
+      byUuid.putIfAbsent((long) id.getUUID(), id);
+    }
+    return new ArrayList<>(byUuid.values());
+  }
+
+  /**
+   * Converts one wire GUID to an action GUID, or {@code null} when it is missing, unparsable,
+   * or not an action. Accepts a {@code stringValue} in typed/untyped/numeric-id form (via
+   * {@link #parseActionGuid}) or a blank {@code stringValue} carrying {@code uuid} plus type
+   * {@code 0}/ACTION (the Object ACL binding shape).
+   */
+  static IPSGuid toActionGuid(Guid guid) {
+    if (guid == null) {
+      return null;
+    }
+    if (StringUtils.isNotBlank(guid.getStringValue())) {
+      return parseActionGuid(guid.getStringValue());
+    }
+    if (guid.getUuid() > 0
+        && (guid.getType() == 0 || guid.getType() == PSTypeEnum.ACTION.getOrdinal())) {
+      return new PSGuid(PSTypeEnum.ACTION, guid.getUuid());
+    }
+    return null;
+  }
+
+  /**
+   * Reorders unlocked design loads into request order. Any requested id absent from the load
+   * is a generic not-found. Package-visible for unit tests.
+   */
+  static List<ActionMenu> toRequestedOrder(List<IPSGuid> ids, List<PSAction> loaded) {
+    Map<Long, PSAction> byId = new HashMap<>();
+    if (loaded != null) {
+      for (PSAction action : loaded) {
+        if (action != null) {
+          byId.put((long) action.getId(), action);
+        }
+      }
+    }
+    List<ActionMenu> out = new ArrayList<>(ids.size());
+    for (IPSGuid id : ids) {
+      PSAction action = byId.get((long) id.getUUID());
+      if (action == null) {
+        throw new WebApplicationException("Action menu not found", 404);
+      }
+      out.add(toDto(action));
+    }
+    return out;
+  }
+
+  @Override
   public ActionMenu findMenuByKey(String idOrName) {
     try {
       if (!isSafeMenuKey(idOrName)) {

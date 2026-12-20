@@ -49,6 +49,11 @@ public class ActionsTestAdaptor implements IActionMenuAdaptor {
   }
 
   @Override
+  public List<ActionMenu> loadActions(java.util.List<com.percussion.rest.Guid> guids) {
+    return null;
+  }
+
+  @Override
   public ActionMenu findMenuByKey(String idOrName) {
     return null;
   }

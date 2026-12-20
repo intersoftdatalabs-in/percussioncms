@@ -18,6 +18,7 @@
 package com.percussion.rest.actions;
 
 import com.percussion.rest.Guid;
+import com.percussion.rest.GuidList;
 import com.percussion.system.utils.PSSiteManageBean;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -185,14 +186,82 @@ public class ActionMenuResource {
   }
 
   /**
-   * Loads action menus by GUIDs. Not implemented.
+   * Bulk-loads action menus by GUID (HTTP entry point).
+   *
+   * <p>Body is a {@link GuidList}: {@code {"GuidList":[…]}}, a bare JSON array, or JAXB nested
+   * {@code Guid} elements (same shapes {@code GuidListJsonReader} binds for ACL/community
+   * bulk calls). Each element is a {@code Guid} object ({@code {"stringValue":"0-107-{id}"}}).
+   *
+   * @param guids the action menu GUIDs; missing/empty body loads nothing
+   * @return the loaded menus in request order (empty array for empty input)
+   */
+  @POST
+  @Path("/load")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Load action menus by GUIDs",
+      description =
+          "Bulk-loads persisted action menus by action GUID (PSTypeEnum.ACTION = 107, string"
+              + " form 0-107-{actionId}) in one unlocked design load (IPSUiDesignWs.loadActions,"
+              + " lock=false, overrideLock=false; no lock is taken). Body is a GuidList:"
+              + " {\"GuidList\":[{\"stringValue\":\"0-107-42\"}]} or a bare JSON array of Guid"
+              + " objects. Missing/empty body returns an empty array. Duplicates are"
+              + " de-duplicated; results are in request order. Invalid, unparsable, or"
+              + " wrong-type GUID is 400. No session/user is 403. Any GUID that cannot be"
+              + " loaded is a generic 404 (the GUID is not echoed). Design lock failure is"
+              + " 409.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array = @ArraySchema(schema = @Schema(implementation = ActionMenu.class)))),
+        @ApiResponse(responseCode = "400", description = "Invalid GUID"),
+        @ApiResponse(
+            responseCode = "403",
+            description = "Request has no session/user"),
+        @ApiResponse(responseCode = "404", description = "Action menu not found"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "Design lock required or held by another user"),
+        @ApiResponse(responseCode = "500", description = "Error loading action menus")
+      })
+  public ActionMenu[] loadActionMenus(
+      @Parameter(
+              description = "Action menu GUIDs to load (GuidList body)",
+              required = false)
+          GuidList guids) {
+    return loadActions(guids);
+  }
+
+  /**
+   * Loads action menus by GUIDs via the adaptor's unlocked design load.
+   *
+   * <p>Wiring must fail loudly (500 via {@link #requireAdaptor()}), matching the other finders
+   * on this resource; {@code null}/empty input then returns an empty array without a design
+   * call.
    *
    * @param guids the action menu GUIDs
-   * @return an empty array (not implemented)
+   * @return the loaded menus in request order (empty array for empty input)
    */
   public ActionMenu[] loadActions(List<Guid> guids) {
-    // Not implemented yet
-    return new ActionMenu[0];
+    IActionMenuAdaptor menuAdaptor = requireAdaptor();
+    if (guids == null || guids.isEmpty()) {
+      return new ActionMenu[0];
+    }
+    try {
+      List<ActionMenu> menus = menuAdaptor.loadActions(guids);
+      return menus != null ? menus.toArray(new ActionMenu[0]) : new ActionMenu[0];
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      log.error("Error loading action menus by GUID: {}", e.getMessage(), e);
+      throw new WebApplicationException(e, 500);
+    }
   }
 
   /**
