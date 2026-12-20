@@ -22,10 +22,17 @@ import { DEV_MSG } from "./messages";
 import {
   HOOK_ON_ERROR_CONTINUE,
   HOOK_ON_ERROR_FAIL,
+  HOOK_SOURCE_CMS_ITEM_STATUS,
+  HOOK_SOURCE_COOKIE,
+  HOOK_SOURCE_HEADER,
   HOOK_SOURCE_LITERAL,
+  HOOK_SOURCE_OPTIONS,
   HOOK_SOURCE_REQUEST_PARAM,
+  HOOK_SOURCE_USER_CONTEXT,
   HOOK_TYPE_BOOLEAN,
+  HOOK_TYPE_DATE,
   HOOK_TYPE_NUMBER,
+  HOOK_TYPE_OPTIONS,
   HOOK_TYPE_STRING,
   emptyHookDraft,
   emptyHookParamDraft,
@@ -123,15 +130,27 @@ export function catalogExtensionRefs(catalog: ExtensionDef[]): string[] {
   return out;
 }
 
-function sourceLabel(value: string): string {
-  return value === HOOK_SOURCE_REQUEST_PARAM
-    ? DEV_MSG.PIPE_HOOKS_SOURCE_REQUEST
-    : DEV_MSG.PIPE_HOOKS_SOURCE_LITERAL;
+export function sourceLabel(value: string): string {
+  switch (value) {
+    case HOOK_SOURCE_REQUEST_PARAM:
+      return DEV_MSG.PIPE_HOOKS_SOURCE_REQUEST;
+    case HOOK_SOURCE_USER_CONTEXT:
+      return DEV_MSG.PIPE_HOOKS_SOURCE_USER_CONTEXT;
+    case HOOK_SOURCE_HEADER:
+      return DEV_MSG.PIPE_HOOKS_SOURCE_HEADER;
+    case HOOK_SOURCE_COOKIE:
+      return DEV_MSG.PIPE_HOOKS_SOURCE_COOKIE;
+    case HOOK_SOURCE_CMS_ITEM_STATUS:
+      return DEV_MSG.PIPE_HOOKS_SOURCE_CMS_ITEM_STATUS;
+    default:
+      return DEV_MSG.PIPE_HOOKS_SOURCE_LITERAL;
+  }
 }
 
-function typeLabel(value: string): string {
+export function typeLabel(value: string): string {
   if (value === HOOK_TYPE_NUMBER) return DEV_MSG.PIPE_HOOKS_PARAM_TYPE_NUMBER;
   if (value === HOOK_TYPE_BOOLEAN) return DEV_MSG.PIPE_HOOKS_PARAM_TYPE_BOOLEAN;
+  if (value === HOOK_TYPE_DATE) return DEV_MSG.PIPE_HOOKS_PARAM_TYPE_DATE;
   return DEV_MSG.PIPE_HOOKS_PARAM_TYPE_STRING;
 }
 
@@ -155,7 +174,7 @@ function HookParamRow({
   onRemove,
 }: ParamRowProps): React.ReactElement {
   const prefix = `developer-pipe-hooks-${phase}-${hookIndex}-param-${paramIndex}`;
-  const isRequestSource = param.source === HOOK_SOURCE_REQUEST_PARAM;
+  const isLiteralSource = !param.source || param.source === HOOK_SOURCE_LITERAL;
   return (
     <div style={paramRowStyle} data-testid={prefix}>
       <div>
@@ -174,9 +193,7 @@ function HookParamRow({
       </div>
       <div>
         <label htmlFor={`${prefix}-value`} style={fieldLabel}>
-          {isRequestSource
-            ? DEV_MSG.PIPE_HOOKS_SOURCE_REQUEST
-            : DEV_MSG.PIPE_HOOKS_PARAM_VALUE}
+          {isLiteralSource ? DEV_MSG.PIPE_HOOKS_PARAM_VALUE : DEV_MSG.PIPE_HOOKS_SOURCE_NAME}
         </label>
         <input
           id={`${prefix}-value`}
@@ -200,10 +217,11 @@ function HookParamRow({
           onChange={(e) => onChange({ ...param, source: e.target.value })}
           style={textInput}
         >
-          <option value={HOOK_SOURCE_LITERAL}>{sourceLabel(HOOK_SOURCE_LITERAL)}</option>
-          <option value={HOOK_SOURCE_REQUEST_PARAM}>
-            {sourceLabel(HOOK_SOURCE_REQUEST_PARAM)}
-          </option>
+          {HOOK_SOURCE_OPTIONS.map((source) => (
+            <option key={source} value={source}>
+              {sourceLabel(source)}
+            </option>
+          ))}
         </select>
       </div>
       <div>
@@ -218,7 +236,7 @@ function HookParamRow({
           onChange={(e) => onChange({ ...param, valueType: e.target.value })}
           style={textInput}
         >
-          {[HOOK_TYPE_STRING, HOOK_TYPE_NUMBER, HOOK_TYPE_BOOLEAN].map((type) => (
+          {HOOK_TYPE_OPTIONS.map((type) => (
             <option key={type} value={type}>
               {typeLabel(type)}
             </option>

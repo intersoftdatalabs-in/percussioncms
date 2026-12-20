@@ -22,11 +22,13 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 
 /**
- * One named parameter passed into a pipeline lifecycle hook (parent #1690, HOK-03).
+ * One named parameter passed into a pipeline lifecycle hook (parent #1690, HOK-03, #8552).
  *
- * <p>{@code source} is {@code LITERAL} (default) or {@code REQUEST_PARAM} (value names a request
- * parameter resolved at execution time). {@code valueType} is {@code STRING} (default),
- * {@code NUMBER}, or {@code BOOLEAN}.
+ * <p>{@code source} is {@code LITERAL} (default), {@code REQUEST_PARAM} (value names a request
+ * parameter resolved at execution time), or a server-trusted Value-system source:
+ * {@code USER_CONTEXT}, {@code HEADER}, {@code COOKIE}, or {@code CMS_ITEM_STATUS} ({@code
+ * TABLE.COLUMN} over {@code CONTENTSTATUS}/{@code WORKFLOWAPPS}/{@code STATES}). {@code
+ * valueType} is {@code STRING} (default), {@code NUMBER}, {@code BOOLEAN}, or {@code DATE}.
  */
 @XmlRootElement(name = "PipelineHookParam")
 @JsonInclude(JsonInclude.Include.NON_NULL)

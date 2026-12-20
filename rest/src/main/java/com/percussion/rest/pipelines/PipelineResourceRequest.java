@@ -21,7 +21,15 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 
-/** Request payload for creating or updating/renaming a native pipeline resource (APP-03). */
+/**
+ * Request payload for creating or updating/renaming a native pipeline resource (APP-03).
+ *
+ * <p>Create supports optional schema bootstrap (parent #1690 §4, #8552): {@code bootstrapMode}
+ * is {@code BLANK} (default), {@code JSON_SCHEMA}, or {@code SAMPLE_JSON}; {@code
+ * bootstrapDocument} carries the inline JSON Schema text ({@code JSON_SCHEMA}) or the sample JSON
+ * document ({@code SAMPLE_JSON}) used to infer and enable the resource's inline Page Data Tank
+ * JSON Schema contract. Update/rename ignores the bootstrap fields.
+ */
 @XmlRootElement(name = "PipelineResourceRequest")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "Pipeline resource create/update request (APP-03)")
@@ -31,6 +39,8 @@ public class PipelineResourceRequest {
   private String description;
   private String kind;
   private String requestPage;
+  private String bootstrapMode;
+  private String bootstrapDocument;
 
   public String getName() {
     return name;
@@ -62,5 +72,23 @@ public class PipelineResourceRequest {
 
   public void setRequestPage(String requestPage) {
     this.requestPage = requestPage;
+  }
+
+  /** Bootstrap mode: {@code BLANK} (default), {@code JSON_SCHEMA}, or {@code SAMPLE_JSON}. */
+  public String getBootstrapMode() {
+    return bootstrapMode;
+  }
+
+  public void setBootstrapMode(String bootstrapMode) {
+    this.bootstrapMode = bootstrapMode;
+  }
+
+  /** Inline JSON Schema text or sample JSON document for the selected bootstrap mode. */
+  public String getBootstrapDocument() {
+    return bootstrapDocument;
+  }
+
+  public void setBootstrapDocument(String bootstrapDocument) {
+    this.bootstrapDocument = bootstrapDocument;
   }
 }

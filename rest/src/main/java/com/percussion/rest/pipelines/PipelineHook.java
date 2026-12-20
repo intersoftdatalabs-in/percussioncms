@@ -28,7 +28,9 @@ import java.util.List;
  *
  * <p>{@code extensionRef} names the exit (built-in id, Java exit class, or registered extension
  * reference). {@code parameters} are ordered named values; {@code condition} optionally gates
- * execution; {@code onError} is {@code FAIL} (default) or {@code CONTINUE}.
+ * execution (request params, {@code meta.<key>}, plus Value-system subjects {@code user.<key>},
+ * {@code header.<key>}, {@code cookie.<key>}, and {@code cms.TABLE.COLUMN}); {@code onError} is
+ * {@code FAIL} (default) or {@code CONTINUE}.
  */
 @XmlRootElement(name = "PipelineHook")
 @JsonInclude(JsonInclude.Include.NON_NULL)

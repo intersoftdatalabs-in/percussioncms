@@ -26,9 +26,14 @@ export const HOOK_ON_ERROR_FAIL = "FAIL";
 export const HOOK_ON_ERROR_CONTINUE = "CONTINUE";
 export const HOOK_SOURCE_LITERAL = "LITERAL";
 export const HOOK_SOURCE_REQUEST_PARAM = "REQUEST_PARAM";
+export const HOOK_SOURCE_USER_CONTEXT = "USER_CONTEXT";
+export const HOOK_SOURCE_HEADER = "HEADER";
+export const HOOK_SOURCE_COOKIE = "COOKIE";
+export const HOOK_SOURCE_CMS_ITEM_STATUS = "CMS_ITEM_STATUS";
 export const HOOK_TYPE_STRING = "STRING";
 export const HOOK_TYPE_NUMBER = "NUMBER";
 export const HOOK_TYPE_BOOLEAN = "BOOLEAN";
+export const HOOK_TYPE_DATE = "DATE";
 
 export const HOOK_ON_ERROR_OPTIONS = [
   HOOK_ON_ERROR_FAIL,
@@ -37,11 +42,16 @@ export const HOOK_ON_ERROR_OPTIONS = [
 export const HOOK_SOURCE_OPTIONS = [
   HOOK_SOURCE_LITERAL,
   HOOK_SOURCE_REQUEST_PARAM,
+  HOOK_SOURCE_USER_CONTEXT,
+  HOOK_SOURCE_HEADER,
+  HOOK_SOURCE_COOKIE,
+  HOOK_SOURCE_CMS_ITEM_STATUS,
 ] as const;
 export const HOOK_TYPE_OPTIONS = [
   HOOK_TYPE_STRING,
   HOOK_TYPE_NUMBER,
   HOOK_TYPE_BOOLEAN,
+  HOOK_TYPE_DATE,
 ] as const;
 
 export interface PipelineHookParamDraft {
@@ -65,6 +75,9 @@ export interface PipelineHooksDraft {
 }
 
 const NUMBER_PATTERN = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const DATE_PATTERN =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const CMS_ITEM_STATUS_PATTERN = /^(?:CONTENTSTATUS|WORKFLOWAPPS|STATES)\.[A-Za-z_][A-Za-z0-9_.-]*$/i;
 
 export function emptyHookParamDraft(): PipelineHookParamDraft {
   return {
@@ -157,7 +170,7 @@ function wireParamFromDraft(param: PipelineHookParamDraft): PipelineHookParam {
   const rawValue = param.value ?? "";
   return {
     name: (param.name || "").trim(),
-    value: source === HOOK_SOURCE_REQUEST_PARAM ? rawValue.trim() : rawValue,
+    value: source === HOOK_SOURCE_LITERAL ? rawValue : rawValue.trim(),
     source,
     valueType: normalizedOption(param.valueType, HOOK_TYPE_OPTIONS, HOOK_TYPE_STRING),
   };
@@ -201,6 +214,21 @@ function hookParamError(param: PipelineHookParamDraft, seenNames: Set<string>): 
     }
     return null;
   }
+  if (source === HOOK_SOURCE_CMS_ITEM_STATUS) {
+    if (!raw.trim()) {
+      return DEV_MSG.PIPE_HOOKS_PARAM_VALUE_REQUIRED;
+    }
+    if (!CMS_ITEM_STATUS_PATTERN.test(raw.trim())) {
+      return DEV_MSG.PIPE_HOOKS_PARAM_CMS_INVALID;
+    }
+    return null;
+  }
+  if (source !== HOOK_SOURCE_LITERAL) {
+    if (!raw.trim()) {
+      return DEV_MSG.PIPE_HOOKS_SOURCE_NAME_REQUIRED;
+    }
+    return null;
+  }
   const trimmed = raw.trim();
   if (type === HOOK_TYPE_NUMBER && !NUMBER_PATTERN.test(trimmed)) {
     return DEV_MSG.PIPE_HOOKS_PARAM_NUMBER_INVALID;
@@ -210,6 +238,9 @@ function hookParamError(param: PipelineHookParamDraft, seenNames: Set<string>): 
     !["true", "false"].includes(trimmed.toLowerCase())
   ) {
     return DEV_MSG.PIPE_HOOKS_PARAM_BOOLEAN_INVALID;
+  }
+  if (type === HOOK_TYPE_DATE && !DATE_PATTERN.test(trimmed)) {
+    return DEV_MSG.PIPE_HOOKS_PARAM_DATE_INVALID;
   }
   return null;
 }

@@ -283,7 +283,11 @@ public final class PSPipelineSqlPlanner {
         continue;
       }
       for (int r = 0; r < rows.size(); r++) {
-        PSPipelineSqlPlan plan = buildInsertPlanOrNull(target.table, target.mappings, rows.get(r));
+        Map<String, Object> row = rows.get(r);
+        Map<String, Object> context = mutationConditionContext(row, inputs.mappings());
+        PSPipelineSqlPlan plan =
+            buildInsertPlanOrNull(
+                resource, target.table, target.mappings, row, context, request);
         if (plan != null) {
           plans.add(plan);
           emitted[r] = true;
@@ -314,16 +318,30 @@ public final class PSPipelineSqlPlanner {
     }
   }
 
-  /** Build one INSERT plan: mapped columns present (non-null) on the row, in mapping order. */
+  /**
+   * Build one INSERT plan: mapped columns present (non-null) on the row, in mapping order.
+   *
+   * <p>Mapping {@code condition} / {@code transform} rows are evaluated consistently with QUERY
+   * post-projection (MAP-03..05): a false condition omits the mapped column (tampered transforms
+   * still fail closed), and a true condition writes the transformed value. Transform and condition
+   * evaluation uses the same row/alias context as the query projection, so Value-system operands
+   * and row predicates behave identically in write direction.
+   */
   private static PSPipelineSqlPlan buildInsertPlanOrNull(
-      String table, List<ColumnMapping> mappings, Map<String, Object> row) {
+      PipelineResourceIr resource,
+      String table,
+      List<ColumnMapping> mappings,
+      Map<String, Object> row,
+      Map<String, Object> context,
+      PipelineExecuteRequest request)
+      throws PSPipelineIrException {
     List<String> cols = new ArrayList<>();
     List<Object> values = new ArrayList<>();
     for (ColumnMapping m : mappings) {
-      Object v = findValue(row, m);
-      if (v != null) {
+      Object written = mutationMappedValue(resource, m, row, context, request);
+      if (written != null) {
         cols.add(m.column);
-        values.add(v);
+        values.add(written);
       }
     }
     if (cols.isEmpty()) {
@@ -399,7 +417,17 @@ public final class PSPipelineSqlPlanner {
         Map<String, Object> row = rows.get(r);
         List<String> setCols = new ArrayList<>();
         List<Object> setValues = new ArrayList<>();
-        collectUpdateSetColumns(target, keys, inputs.multiTable(), row, setCols, setValues);
+        Map<String, Object> context = mutationConditionContext(row, inputs.mappings());
+        collectUpdateSetColumns(
+            resource,
+            target,
+            keys,
+            inputs.multiTable(),
+            row,
+            context,
+            request,
+            setCols,
+            setValues);
         if (setCols.isEmpty()) {
           continue;
         }
@@ -422,24 +450,118 @@ public final class PSPipelineSqlPlanner {
     return plans;
   }
 
-  /** Collect non-key mapped SET columns present on a row for one target table. */
+  /**
+   * Collect non-key mapped SET columns present on a row for one target table. Mapping conditions
+   * and transforms are evaluated exactly like INSERT and QUERY projection: a false condition
+   * omits the SET column, a true condition binds the transformed value.
+   */
   private static void collectUpdateSetColumns(
+      PipelineResourceIr resource,
       TableTarget target,
       KeySpec keys,
       boolean multiTable,
       Map<String, Object> row,
+      Map<String, Object> context,
+      PipelineExecuteRequest request,
       List<String> setCols,
-      List<Object> setValues) {
+      List<Object> setValues)
+      throws PSPipelineIrException {
     for (ColumnMapping m : target.mappings) {
       if (keys.isKeyColumn(multiTable, target, m)) {
         continue;
       }
-      Object v = findValue(row, m);
-      if (v != null) {
+      Object written = mutationMappedValue(resource, m, row, context, request);
+      if (written != null) {
         setCols.add(m.column);
-        setValues.add(v);
+        setValues.add(written);
       }
     }
+  }
+
+  /**
+   * Resolve one mapping's write-direction value (MAP-03..05, #8552): evaluate the mapping
+   * condition against the row context, omit the column when false (still validating a tampered
+   * transform fail-closed), then resolve the row value and apply the mapping transform with the
+   * same request-aware evaluator QUERY post-projection uses. Returns {@code null} when the column
+   * is omitted. Null row values keep the legacy absent/null skip.
+   */
+  private static Object mutationMappedValue(
+      PipelineResourceIr resource,
+      ColumnMapping m,
+      Map<String, Object> row,
+      Map<String, Object> context,
+      PipelineExecuteRequest request)
+      throws PSPipelineIrException {
+    try {
+      boolean applies = PSPipelineMappingEvaluator.matchesCondition(m.entry.getCondition(), context);
+      if (!applies) {
+        // Fail closed on tampered transforms even for suppressed columns.
+        PSPipelineMappingEvaluator.validateTransform(
+            m.entry.getTransform(), m.entry.getTransformArgs());
+        return null;
+      }
+      Object value = findValue(row, m);
+      if (value == null) {
+        // Validate tampered transforms even when the row omits the value.
+        PSPipelineMappingEvaluator.validateTransform(
+            m.entry.getTransform(), m.entry.getTransformArgs());
+        return null;
+      }
+      return PSPipelineMappingEvaluator.applyTransform(
+          m.entry.getTransform(), m.entry.getTransformArgs(), value, context, request);
+    } catch (IllegalArgumentException e) {
+      throw new PSPipelineIrException(
+          "Invalid mapper condition/transform on resource " + resource.getName() + ": "
+              + e.getMessage(),
+          e);
+    }
+  }
+
+  /**
+   * Condition/transform context for one write-direction input row: the row itself plus case
+   * variants of every row key, and per-mapping document/json/column/backend aliases bound to the
+   * value resolved by {@link #findValue} (put-if-absent so real row keys win). Mirrors the QUERY
+   * {@link #conditionContext} contract so mapping predicates/transforms behave the same in both
+   * directions.
+   */
+  private static Map<String, Object> mutationConditionContext(
+      Map<String, Object> row, List<ColumnMapping> mappings) {
+    Map<String, Object> context = new LinkedHashMap<>();
+    if (row != null) {
+      context.putAll(row);
+      for (Map.Entry<String, Object> e : row.entrySet()) {
+        if (e.getKey() == null) {
+          continue;
+        }
+        context.putIfAbsent(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
+        context.putIfAbsent(e.getKey().toUpperCase(Locale.ROOT), e.getValue());
+      }
+    }
+    if (mappings == null) {
+      return context;
+    }
+    for (ColumnMapping m : mappings) {
+      Object value = findValue(row, m);
+      String dotJoined = PSPipelineNestedJson.dotJoinedPath(m.documentField);
+      String[] aliases = {
+        m.jsonField,
+        m.column,
+        m.entry.getBackend(),
+        m.documentField,
+        dotJoined,
+        qualifiedMappingKey(m)
+      };
+      for (String alias : aliases) {
+        if (alias == null || alias.isBlank()) {
+          continue;
+        }
+        String trimmed = alias.trim();
+        context.putIfAbsent(trimmed, value);
+        context.putIfAbsent(trimmed.toLowerCase(Locale.ROOT), value);
+        context.putIfAbsent(trimmed.toUpperCase(Locale.ROOT), value);
+      }
+    }
+    return context;
   }
 
   /**

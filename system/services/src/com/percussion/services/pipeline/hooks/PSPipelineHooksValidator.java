@@ -176,7 +176,11 @@ public final class PSPipelineHooksValidator {
   private static void validateSource(String pPath, PipelineHookParamIr param, String source)
       throws PSPipelineIrException {
     if (!PipelineHookParamIr.SOURCE_LITERAL.equals(source)
-        && !PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(source)) {
+        && !PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(source)
+        && !PipelineHookParamIr.SOURCE_USER_CONTEXT.equals(source)
+        && !PipelineHookParamIr.SOURCE_HEADER.equals(source)
+        && !PipelineHookParamIr.SOURCE_COOKIE.equals(source)
+        && !PipelineHookParamIr.SOURCE_CMS_ITEM_STATUS.equals(source)) {
       throw new PSPipelineIrException(
           "Pipeline hook " + pPath + " has unsupported source: " + param.getSource());
     }
@@ -186,7 +190,8 @@ public final class PSPipelineHooksValidator {
       throws PSPipelineIrException {
     if (!PipelineHookParamIr.TYPE_STRING.equals(type)
         && !PipelineHookParamIr.TYPE_NUMBER.equals(type)
-        && !PipelineHookParamIr.TYPE_BOOLEAN.equals(type)) {
+        && !PipelineHookParamIr.TYPE_BOOLEAN.equals(type)
+        && !PipelineHookParamIr.TYPE_DATE.equals(type)) {
       throw new PSPipelineIrException(
           "Pipeline hook " + pPath + " has unsupported valueType: " + param.getValueType());
     }
@@ -199,6 +204,24 @@ public final class PSPipelineHooksValidator {
       if (StringUtils.isBlank(value)) {
         throw new PSPipelineIrException(
             "Pipeline hook " + pPath + " request-param source requires a parameter name");
+      }
+      return;
+    }
+    if (PipelineHookParamIr.SOURCE_USER_CONTEXT.equals(source)
+        || PipelineHookParamIr.SOURCE_HEADER.equals(source)
+        || PipelineHookParamIr.SOURCE_COOKIE.equals(source)
+        || PipelineHookParamIr.SOURCE_CMS_ITEM_STATUS.equals(source)) {
+      if (StringUtils.isBlank(value)) {
+        throw new PSPipelineIrException(
+            "Pipeline hook " + pPath + " " + source + " source requires a parameter name");
+      }
+      if (PipelineHookParamIr.SOURCE_CMS_ITEM_STATUS.equals(source)
+          && !com.percussion.services.pipeline.PSPipelineValueCoercion
+              .isSupportedCmsItemStatus(value.trim())) {
+        throw new PSPipelineIrException(
+            "Pipeline hook " + pPath
+                + " CMS_ITEM_STATUS source requires TABLE.COLUMN over CONTENTSTATUS,"
+                + " WORKFLOWAPPS, or STATES");
       }
       return;
     }

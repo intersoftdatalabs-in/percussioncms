@@ -1014,6 +1014,19 @@ export interface PipelineResourceRequest {
   description?: string;
   kind?: string;
   requestPage?: string;
+  /**
+   * Optional create-time schema bootstrap (#8552 / §4): `BLANK` (default),
+   * `JSON_SCHEMA`, or `SAMPLE_JSON`.
+   */
+  bootstrapMode?: string;
+  /** Inline JSON Schema text or sample JSON document for the bootstrap mode. */
+  bootstrapDocument?: string;
+}
+
+/** Body for POST /services/pipelines/{app}/resources/{resource}/copy (UI-P-06). */
+export interface PipelineResourceCopyRequest {
+  name: string;
+  description?: string;
 }
 
 /** Resource cache configuration (CCH-01/CCH-02). */

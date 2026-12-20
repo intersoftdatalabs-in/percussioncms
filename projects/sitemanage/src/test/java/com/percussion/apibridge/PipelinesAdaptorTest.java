@@ -3862,6 +3862,63 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void putHooks_acceptsValueSystemSourcesAndDate() throws Exception {
+    PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = nativeDoc("sys_cmpDocuments", "items", "QUERY");
+    when(ir.load("sys_cmpDocuments")).thenReturn(Optional.of(doc));
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineHooks body = new PipelineHooks();
+      PipelineHook post = new PipelineHook();
+      post.setExtensionRef("builtin/pipeline/sys_markResult");
+      post.setCondition("user.roles contains Admin");
+      PipelineHookParam user = new PipelineHookParam("createdBy", "  name ");
+      user.setSource(" user_context ");
+      user.setValueType(" string ");
+      PipelineHookParam header = new PipelineHookParam("role", " X-QA-Role ");
+      header.setSource("header");
+      PipelineHookParam cookie = new PipelineHookParam("qa", " perc_qa ");
+      cookie.setSource("cookie");
+      PipelineHookParam cms = new PipelineHookParam("state", " STATES.STATENAME ");
+      cms.setSource("cms_item_status");
+      PipelineHookParam date = new PipelineHookParam("stamp", "2026-01-15T10:30:00Z");
+      date.setSource("literal");
+      date.setValueType("date");
+      post.setParameters(List.of(user, header, cookie, cms, date));
+      body.setPost(List.of(post));
+
+      PipelineHooks saved =
+          adaptor.putHooks(
+              URI.create("http://localhost/"), "sys_cmpDocuments", "items", body);
+
+      PipelineHook savedPost = saved.getPost().get(0);
+      assertEquals("USER_CONTEXT", savedPost.getParameters().get(0).getSource());
+      assertEquals("name", savedPost.getParameters().get(0).getValue());
+      assertEquals("HEADER", savedPost.getParameters().get(1).getSource());
+      assertEquals("X-QA-Role", savedPost.getParameters().get(1).getValue());
+      assertEquals("COOKIE", savedPost.getParameters().get(2).getSource());
+      assertEquals("perc_qa", savedPost.getParameters().get(2).getValue());
+      assertEquals("CMS_ITEM_STATUS", savedPost.getParameters().get(3).getSource());
+      assertEquals("STATES.STATENAME", savedPost.getParameters().get(3).getValue());
+      assertEquals("DATE", savedPost.getParameters().get(4).getValueType());
+      assertEquals("user.roles contains Admin", savedPost.getCondition());
+      verify(ir).save(doc);
+    }
+  }
+
+  @Test
   void getHooks_readsPersistedNativeHooks() throws Exception {
     PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
     IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
@@ -9708,6 +9765,196 @@ class PipelinesAdaptorTest {
               WebApplicationException.class,
               () -> adaptor.createApplication(URI.create("http://localhost/"), dup));
       assertEquals(409, dupEx.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void resourceCrud_copyDeepCopiesStagesAndRejectsDuplicateOrMissing() throws Exception {
+    PSApplicationSummary sum = summary(7, "app_one", "desc", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("app_one");
+    PipelineResourceIr source = new PipelineResourceIr();
+    source.setName("items");
+    source.setKind(PipelineResourceIr.KIND_QUERY);
+    source.setDescription("source description");
+    source.setRequestPage("items");
+    PipelineStagesIr stages = new PipelineStagesIr();
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    MappingEntryIr entry = new MappingEntryIr();
+    entry.setDocumentField("sku");
+    entry.setBackend("o.SKU");
+    entry.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    mapper.setMappings(new java.util.ArrayList<>(List.of(entry)));
+    stages.setMapper(mapper);
+    source.setStages(stages);
+    doc.getResources().add(source);
+    when(ir.load("app_one")).thenReturn(Optional.of(doc));
+
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      com.percussion.rest.pipelines.PipelineResourceCopyRequest copyReq =
+          new com.percussion.rest.pipelines.PipelineResourceCopyRequest();
+      copyReq.setName("itemsCopy");
+      copyReq.setDescription("copied description");
+      PipelineResourceIr copy =
+          adaptor.copyResource(
+              URI.create("http://localhost/"), "app_one", "items", copyReq);
+      assertEquals("itemsCopy", copy.getName());
+      assertEquals("copied description", copy.getDescription());
+      assertEquals("itemsCopy", copy.getRequestPage());
+      assertEquals(1, copy.getStages().getMapper().getMappings().size());
+      assertEquals(2, doc.getResources().size());
+      verify(ir).save(doc);
+
+      // Mutating the copy must not mutate the source resource.
+      copy.getStages().getMapper().getMappings().get(0).setDocumentField("changed");
+      assertEquals("sku", source.getStages().getMapper().getMappings().get(0).getDocumentField());
+
+      // Duplicate target name → 409; missing source → 404; null body → 400.
+      com.percussion.rest.pipelines.PipelineResourceCopyRequest dupReq =
+          new com.percussion.rest.pipelines.PipelineResourceCopyRequest();
+      dupReq.setName("items");
+      WebApplicationException dup =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.copyResource(
+                      URI.create("http://localhost/"), "app_one", "items", dupReq));
+      assertEquals(409, dup.getResponse().getStatus());
+
+      com.percussion.rest.pipelines.PipelineResourceCopyRequest freshReq =
+          new com.percussion.rest.pipelines.PipelineResourceCopyRequest();
+      freshReq.setName("freshCopy");
+      WebApplicationException missing =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.copyResource(
+                      URI.create("http://localhost/"), "app_one", "missing", freshReq));
+      assertEquals(404, missing.getResponse().getStatus());
+
+      WebApplicationException nullBody =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.copyResource(
+                      URI.create("http://localhost/"), "app_one", "items", null));
+      assertEquals(400, nullBody.getResponse().getStatus());
+    }
+  }
+
+  @Test
+  void createResource_bootstrapsFromJsonSchemaAndSampleJson() throws Exception {
+    PSApplicationSummary sum = summary(7, "app_one", "desc", true, "r", false, false);
+    IPSPipelineIrService ir = mock(IPSPipelineIrService.class);
+    when(ir.load("app_one"))
+        .thenAnswer(invocation -> {
+          PipelineIrDocument fresh = new PipelineIrDocument();
+          fresh.setSource(PipelineIrDocument.SOURCE_NATIVE);
+          fresh.getApp().setName("app_one");
+          return Optional.of(fresh);
+        });
+    PipelinesAdaptor adaptor =
+        new PipelinesAdaptor(
+            tok -> new PSApplicationSummary[] {sum},
+            () -> mock(IPSPipelineRuntimeService.class),
+            () -> ir,
+            (name, tok) -> null,
+            () -> true,
+            noopLifecycle(),
+            (name, tok) -> detailNamed(name, true),
+            null);
+
+    try (MockedStatic<PSSecurityFilter> security = mockStatic(PSSecurityFilter.class)) {
+      stubCurrentRequest(security);
+      PipelineResourceRequest schemaReq = new PipelineResourceRequest();
+      schemaReq.setName("schemaBoot");
+      schemaReq.setBootstrapMode("JSON_SCHEMA");
+      schemaReq.setBootstrapDocument(
+          "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}");
+      PipelineResourceIr schemaRes =
+          adaptor.createResource(URI.create("http://localhost/"), "app_one", schemaReq);
+      PageTankStageIr schemaTank = schemaRes.getStages().getPageTank();
+      assertNotNull(schemaTank);
+      assertTrue(schemaTank.isPresent());
+      assertTrue(schemaTank.isJsonSchemaEnabled());
+      assertTrue(schemaTank.getJsonSchema().contains("\"integer\""), schemaTank.getJsonSchema());
+
+      PipelineResourceRequest sampleReq = new PipelineResourceRequest();
+      sampleReq.setName("sampleBoot");
+      sampleReq.setBootstrapMode("SAMPLE_JSON");
+      sampleReq.setBootstrapDocument("{\"id\":1,\"name\":\"Widget\"}");
+      PipelineResourceIr sampleRes =
+          adaptor.createResource(URI.create("http://localhost/"), "app_one", sampleReq);
+      PageTankStageIr sampleTank = sampleRes.getStages().getPageTank();
+      assertNotNull(sampleTank);
+      assertTrue(sampleTank.isJsonSchemaEnabled());
+      Map<String, Object> inferred =
+          com.percussion.services.pipeline.PSPipelineJsonSchemaValidator.parseSchema(
+              sampleTank.getJsonSchema());
+      assertEquals("object", inferred.get("type"));
+
+      PipelineResourceRequest badMode = new PipelineResourceRequest();
+      badMode.setName("badMode");
+      badMode.setBootstrapMode("YAML");
+      WebApplicationException unknown =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.createResource(
+                      URI.create("http://localhost/"), "app_one", badMode));
+      assertEquals(400, unknown.getResponse().getStatus());
+
+      PipelineResourceRequest badDoc = new PipelineResourceRequest();
+      badDoc.setName("badDoc");
+      badDoc.setBootstrapMode("SAMPLE_JSON");
+      badDoc.setBootstrapDocument("{broken");
+      WebApplicationException malformed =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.createResource(
+                      URI.create("http://localhost/"), "app_one", badDoc));
+      assertEquals(400, malformed.getResponse().getStatus());
+
+      PipelineResourceRequest blankDoc = new PipelineResourceRequest();
+      blankDoc.setName("blankDoc");
+      blankDoc.setBootstrapMode("JSON_SCHEMA");
+      blankDoc.setBootstrapDocument(" ");
+      WebApplicationException missingDoc =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.createResource(
+                      URI.create("http://localhost/"), "app_one", blankDoc));
+      assertEquals(400, missingDoc.getResponse().getStatus());
+
+      PipelineResourceRequest binaryReq = new PipelineResourceRequest();
+      binaryReq.setName("binBoot");
+      binaryReq.setKind("BINARY");
+      binaryReq.setBootstrapMode("JSON_SCHEMA");
+      binaryReq.setBootstrapDocument("{\"type\":\"object\"}");
+      WebApplicationException binary =
+          assertThrows(
+              WebApplicationException.class,
+              () ->
+                  adaptor.createResource(
+                      URI.create("http://localhost/"), "app_one", binaryReq));
+      assertEquals(400, binary.getResponse().getStatus());
     }
   }
 

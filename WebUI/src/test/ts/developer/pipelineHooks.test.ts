@@ -135,6 +135,64 @@ describe("pipelineHooks helpers", () => {
     );
   });
 
+  it("serializes and validates Value-system sources and DATE values (#8552)", () => {
+    const wire = hooksWireFromDraft({
+      pre: [
+        {
+          name: "stamp",
+          extensionRef: "builtin/pipeline/sys_setRequestParam",
+          condition: "user.roles contains Admin",
+          onError: "FAIL",
+          parameters: [
+            { name: "createdBy", value: " name ", source: "USER_CONTEXT", valueType: "STRING" },
+            { name: "role", value: " X-QA-Role ", source: "HEADER", valueType: "STRING" },
+            { name: "qa", value: " perc_qa ", source: "COOKIE", valueType: "STRING" },
+            {
+              name: "state",
+              value: " CONTENTSTATUS.STATEID ",
+              source: "CMS_ITEM_STATUS",
+              valueType: "STRING",
+            },
+            { name: "at", value: "2026-01-15T10:30:00Z", source: "LITERAL", valueType: "DATE" },
+          ],
+        },
+      ],
+      post: [],
+    });
+    expect(wire.pre[0].parameters).toEqual([
+      { name: "createdBy", value: "name", source: "USER_CONTEXT", valueType: "STRING" },
+      { name: "role", value: "X-QA-Role", source: "HEADER", valueType: "STRING" },
+      { name: "qa", value: "perc_qa", source: "COOKIE", valueType: "STRING" },
+      { name: "state", value: "CONTENTSTATUS.STATEID", source: "CMS_ITEM_STATUS", valueType: "STRING" },
+      { name: "at", value: "2026-01-15T10:30:00Z", source: "LITERAL", valueType: "DATE" },
+    ]);
+
+    const hook = emptyHookDraft();
+    hook.extensionRef = "builtin/pipeline/sys_markResult";
+    hook.parameters = [
+      { name: "when", value: "not-a-date", source: "LITERAL", valueType: "DATE" },
+    ];
+    expect(clientHooksError({ pre: [hook], post: [] })).toBe(
+      DEV_MSG.PIPE_HOOKS_PARAM_DATE_INVALID,
+    );
+    hook.parameters = [
+      { name: "state", value: "BOGUS.COLUMN", source: "CMS_ITEM_STATUS", valueType: "STRING" },
+    ];
+    expect(clientHooksError({ pre: [hook], post: [] })).toBe(
+      DEV_MSG.PIPE_HOOKS_PARAM_CMS_INVALID,
+    );
+    hook.parameters = [
+      { name: "role", value: " ", source: "HEADER", valueType: "STRING" },
+    ];
+    expect(clientHooksError({ pre: [hook], post: [] })).toBe(
+      DEV_MSG.PIPE_HOOKS_SOURCE_NAME_REQUIRED,
+    );
+    hook.parameters = [
+      { name: "role", value: "X-QA-Role", source: "HEADER", valueType: "STRING" },
+    ];
+    expect(clientHooksError({ pre: [hook], post: [] })).toBeNull();
+  });
+
   it("moves, replaces, and clones hook drafts without mutating input", () => {
     const draft = {
       pre: [

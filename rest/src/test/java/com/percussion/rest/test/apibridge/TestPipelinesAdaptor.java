@@ -29,6 +29,7 @@ import com.percussion.rest.pipelines.PipelineCacheConfig;
 import com.percussion.rest.pipelines.PipelineCreateRequest;
 import com.percussion.rest.pipelines.PipelineDatasourceBackend;
 import com.percussion.rest.pipelines.PipelinePageDataTank;
+import com.percussion.rest.pipelines.PipelineResourceCopyRequest;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineSelector;
 import com.percussion.rest.pipelines.PipelineSqlBackendTank;
@@ -506,6 +507,15 @@ public class TestPipelinesAdaptor implements IPipelinesAdaptor {
   @Override
   public com.percussion.services.pipeline.model.PipelineResourceIr createResource(
       URI baseUri, String appName, PipelineResourceRequest request) {
+    return null;
+  }
+
+  @Override
+  public com.percussion.services.pipeline.model.PipelineResourceIr copyResource(
+      URI baseUri,
+      String appName,
+      String resourceName,
+      PipelineResourceCopyRequest request) {
     return null;
   }
 
