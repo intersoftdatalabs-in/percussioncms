@@ -121,6 +121,62 @@ function extractPsErrorsMessage(errors: Record<string, unknown>): string | undef
   return undefined;
 }
 
+/** First non-blank `message` / `detailMessage` / `detail` on a record. */
+function firstRestErrorMessage(
+  record: Record<string, unknown>,
+): string | undefined {
+  return firstNonBlankString(record, "message", "detailMessage", "detail");
+}
+
+/** Jackson / legacy pkgmgt root-wrap keys, in precedence order. */
+const REST_ERROR_WRAP_KEYS = [
+  "Error",
+  "error",
+  "RestError",
+  "restError",
+  "Response",
+  "response",
+] as const;
+
+function extractFromWrappedRecords(
+  root: Record<string, unknown>,
+): string | undefined {
+  for (const wrapKey of REST_ERROR_WRAP_KEYS) {
+    const nested = asRecord(root[wrapKey]);
+    if (nested) {
+      const nestedMessage = firstRestErrorMessage(nested);
+      if (nestedMessage) {
+        return nestedMessage;
+      }
+    }
+  }
+  return undefined;
+}
+
+function extractFromErrorsRecord(
+  record: Record<string, unknown>,
+): string | undefined {
+  const errorsRoot = asRecord(record.Errors) ?? asRecord(record.errors);
+  if (!errorsRoot) {
+    return undefined;
+  }
+  return extractPsErrorsMessage(errorsRoot);
+}
+
+function extractFromPathItem(
+  root: Record<string, unknown>,
+): string | undefined {
+  const pathItem = root.PathItem;
+  if (!Array.isArray(pathItem) || pathItem.length === 0) {
+    return undefined;
+  }
+  const first = asRecord(pathItem[0]);
+  if (!first) {
+    return undefined;
+  }
+  return extractFromErrorsRecord(first);
+}
+
 export function extractRestErrorMessage(body: unknown): string | undefined {
   if (typeof body === "string" && body.trim()) {
     return body.trim();
@@ -129,51 +185,15 @@ export function extractRestErrorMessage(body: unknown): string | undefined {
   if (!root) {
     return undefined;
   }
-  const direct = firstNonBlankString(root, "message", "detailMessage", "detail");
+  const direct = firstRestErrorMessage(root);
   if (direct) {
     return direct;
   }
-  for (const wrapKey of [
-    "Error",
-    "error",
-    "RestError",
-    "restError",
-    "Response",
-    "response",
-  ]) {
-    const nested = asRecord(root[wrapKey]);
-    if (!nested) {
-      continue;
-    }
-    const nestedMsg = firstNonBlankString(
-      nested,
-      "message",
-      "detailMessage",
-      "detail",
-    );
-    if (nestedMsg) {
-      return nestedMsg;
-    }
-  }
-  const errorsRoot = asRecord(root.Errors) ?? asRecord(root.errors);
-  if (errorsRoot) {
-    const fromErrors = extractPsErrorsMessage(errorsRoot);
-    if (fromErrors) {
-      return fromErrors;
-    }
-  }
-  const pathItem = root.PathItem;
-  if (Array.isArray(pathItem) && pathItem.length > 0) {
-    const first = asRecord(pathItem[0]);
-    const wrapped = first ? asRecord(first.Errors) ?? asRecord(first.errors) : null;
-    if (wrapped) {
-      const fromPathItem = extractPsErrorsMessage(wrapped);
-      if (fromPathItem) {
-        return fromPathItem;
-      }
-    }
-  }
-  return undefined;
+  return (
+    extractFromWrappedRecords(root) ??
+    extractFromErrorsRecord(root) ??
+    extractFromPathItem(root)
+  );
 }
 
 /**
