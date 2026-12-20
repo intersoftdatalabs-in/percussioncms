@@ -123,7 +123,13 @@ vars actually reach the plugin and the bash tool.
   `scripts/night-backlog-refill.py` falls back to `codex exec` when `agy`
   fails or is unavailable; its low-water count is **product-only** —
   actionable `tech-debt` / p7 / p8 `Residual:` issues are reported as
-  `actionable_debt_count` but never suppress the FAT product refill). If an overridden `google-ai-plan` run hits quota
+  `actionable_debt_count` but never suppress the FAT product refill; on a
+  successful run it also commits any new `openspec/changes/refill-*/`
+  draft — proposal/design/tasks **plus `analysis.md`** (the audit trail
+  future refills reconcile against) — on a `docs/refill-*` branch and
+  opens a docs PR (`spec_pr_status`/`spec_pr_url` in the payload), so
+  generated specs and analysis are checked in instead of re-derived).
+  If an overridden `google-ai-plan` run hits quota
   exhaustion, `.opencode/plugins/night/index.ts` records a cooldown marker at
   `<worktree>/scratch/google-ai-plan-quota.json` and switches editing/fixing
   agents to `opencode-go/muse-ember-1.1` (keeping `work-deepseek` on
