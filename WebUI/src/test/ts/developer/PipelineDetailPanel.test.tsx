@@ -760,7 +760,171 @@ describe("PipelineDetailPanel", () => {
       false,
     );
 
-    resolveStart?.({ ...sampleDetail, name: "sys_cmpDocuments", active: true });
+    // The stale start now settles after the switch (#8568): its generation is
+    // no longer current, so it must not replace the new application's detail,
+    // running state, or lifecycle notice.
+    await act(async () => {
+      resolveStart?.({ ...sampleDetail, name: "sys_cmpDocuments", active: true });
+    });
+    expect(screen.getByTestId("developer-pipe-detail-title").textContent).toBe("sys_otherApp");
+    expect(screen.getByTestId("developer-pipe-meta-running").textContent).toBe(DEV_MSG.NO);
+    expect(screen.queryByTestId("developer-pipe-lifecycle-notice")).toBeNull();
+    expect(screen.queryByTestId("developer-pipe-lifecycle-error")).toBeNull();
+  });
+
+  it("drops a stale invoke settle after a switch without clearing the new inflight guard (#8568)", async () => {
+    getApplicationDetail.mockImplementation(async (id: string) => ({
+      ...sampleDetail,
+      name: id,
+      active: false,
+    }));
+    let resolveStale: ((value: unknown) => void) | undefined;
+    let resolveFresh: ((value: unknown) => void) | undefined;
+    executeResource
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStale = resolve;
+          }),
+      )
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveFresh = resolve;
+          }),
+      );
+
+    const bootstrap = {
+      userName: "admin",
+      locale: "en-us",
+      entry: "developer",
+      isAdmin: true,
+      isDesigner: true,
+      isWidgetBuilderActive: false,
+      allowExternalAvatarFetch: true,
+    };
+    const { rerender } = render(
+      <BootstrapProvider value={bootstrap}>
+        <PipelineDetailPanel idOrName="sys_cmpDocuments" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-run")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-run"));
+    await waitFor(() => {
+      expect(executeResource).toHaveBeenCalledTimes(1);
+    });
+    expect(executeResource).toHaveBeenLastCalledWith("sys_cmpDocuments", "contenteditor", {
+      params: {},
+    });
+
+    rerender(
+      <BootstrapProvider value={bootstrap}>
+        <PipelineDetailPanel idOrName="sys_otherApp" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-detail-title").textContent).toBe("sys_otherApp");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-run")).toBeTruthy();
+    });
+    // The new selection starts its own invoke; its inflight guard is now set.
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-run"));
+    await waitFor(() => {
+      expect(executeResource).toHaveBeenCalledTimes(2);
+    });
+    expect(executeResource).toHaveBeenLastCalledWith("sys_otherApp", "contenteditor", {
+      params: {},
+    });
+
+    // The previous application's invoke settles late. It must neither render
+    // its result under the new application nor clear the new invoke's
+    // inflight guard (#8568).
+    await act(async () => {
+      resolveStale?.({
+        appName: "sys_cmpDocuments",
+        resourceName: "contenteditor",
+        kind: "query",
+        rowCount: 1,
+        rows: [{ marker: "STALE-A" }],
+      });
+    });
+    expect(screen.queryByTestId("developer-pipe-invoke-result")).toBeNull();
+    fireEvent.click(screen.getByTestId("developer-pipe-invoke-run"));
+    expect(executeResource).toHaveBeenCalledTimes(2);
+
+    // The current selection's invoke still completes normally.
+    await act(async () => {
+      resolveFresh?.({
+        appName: "sys_otherApp",
+        resourceName: "contenteditor",
+        kind: "query",
+        rowCount: 1,
+        rows: [{ marker: "FRESH-B" }],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-invoke-result").textContent).toContain("FRESH-B");
+    });
+    expect(screen.getByTestId("developer-pipe-invoke-result").textContent).not.toContain(
+      "STALE-A",
+    );
+  });
+
+  it("drops a stale start rejection after a switch (#8568)", async () => {
+    getApplicationDetail.mockImplementation(async (id: string) => ({
+      ...sampleDetail,
+      name: id,
+      active: false,
+    }));
+    let rejectStart: ((err: unknown) => void) | undefined;
+    startApplication.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectStart = reject;
+        }),
+    );
+
+    const bootstrap = {
+      userName: "admin",
+      locale: "en-us",
+      entry: "developer",
+      isAdmin: true,
+      isDesigner: true,
+      isWidgetBuilderActive: false,
+      allowExternalAvatarFetch: true,
+    };
+    const { rerender } = render(
+      <BootstrapProvider value={bootstrap}>
+        <PipelineDetailPanel idOrName="sys_cmpDocuments" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-start")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-start"));
+    await waitFor(() => {
+      expect(startApplication).toHaveBeenCalledWith("sys_cmpDocuments");
+    });
+
+    rerender(
+      <BootstrapProvider value={bootstrap}>
+        <PipelineDetailPanel idOrName="sys_otherApp" onBack={() => undefined} />
+      </BootstrapProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-detail-title").textContent).toBe("sys_otherApp");
+    });
+
+    await act(async () => {
+      rejectStart?.({ status: 500, statusText: "Internal Server Error", body: null });
+    });
+    expect(screen.getByTestId("developer-pipe-detail-title").textContent).toBe("sys_otherApp");
+    expect(screen.getByTestId("developer-pipe-meta-running").textContent).toBe(DEV_MSG.NO);
+    expect(screen.queryByTestId("developer-pipe-lifecycle-error")).toBeNull();
+    expect(screen.queryByTestId("developer-pipe-lifecycle-notice")).toBeNull();
   });
 
   it("shows empty datasets section when detail has none", async () => {

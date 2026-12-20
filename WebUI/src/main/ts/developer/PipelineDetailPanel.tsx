@@ -2247,6 +2247,20 @@ export function PipelineDetailPanel({
   const notifierTestSeqRef = useRef(0);
   const httpDiagCheckSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  // Selection generation token (#8568): bumped whenever the panel switches to
+  // a different application, so an async handler that settles after the switch
+  // can tell its captured generation is stale even though the panel is still
+  // mounted. Stale settles must neither update state nor clear the new
+  // selection's `*Inflight` refs. The previous-selection ref makes the bump
+  // happen during the switching render itself, before any effect runs.
+  const selectionGenRef = useRef(0);
+  const prevSelectionRef = useRef(idOrName);
+  if (prevSelectionRef.current !== idOrName) {
+    prevSelectionRef.current = idOrName;
+    selectionGenRef.current += 1;
+  }
+  const isCurrentSelection = (gen: number): boolean =>
+    mountedRef.current && gen === selectionGenRef.current;
 
   // Live design-time catalog metadata (#8352, CAT-01..CAT-03): Database Explorer
   // datasources/tables/columns plus application-files schema candidates. Manual
@@ -2309,6 +2323,9 @@ export function PipelineDetailPanel({
     setActiveTab("overview");
     let cancelled = false;
     mountedRef.current = true;
+    // Invalidate handlers captured for the previous selection (#8568); also
+    // covers an isAdmin flip, which resets state without an idOrName change.
+    selectionGenRef.current += 1;
     setDetail(null);
     setHeldLock(false);
     setLockInfo(null);
@@ -3224,6 +3241,7 @@ export function PipelineDetailPanel({
   }, [isAdmin, idOrName, resourceName, detail]);
 
   async function onCreateResource(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || resCrudInflight.current) return;
     const name = resNewName.trim();
     if (!name) {
@@ -3251,6 +3269,7 @@ export function PipelineDetailPanel({
           ? { bootstrapMode, bootstrapDocument }
           : {}),
       });
+      if (!isCurrentSelection(gen)) return;
       setResNewName("");
       setResNewDesc("");
       setResBootstrapMode("BLANK");
@@ -3263,16 +3282,18 @@ export function PipelineDetailPanel({
       }
       // A schema bootstrap populates the Page Data Tank editor, so sync the
       // fresh IR into the stage editors (legacy blank create keeps suppress).
-      await refreshIrSilently({ suppressSync: bootstrapMode === "BLANK" });
+      await refreshIrSilently({ suppressSync: bootstrapMode === "BLANK" }, gen);
     } catch (err) {
+      if (!isCurrentSelection(gen)) return;
       setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
     } finally {
-      resCrudInflight.current = false;
-      setResCrudBusy(false);
+      if (isCurrentSelection(gen)) resCrudInflight.current = false;
+      if (isCurrentSelection(gen)) setResCrudBusy(false);
     }
   }
 
   async function onCopyResource(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || resCrudInflight.current) return;
     const source = resourceName.trim();
     const target = resNewName.trim();
@@ -3295,6 +3316,7 @@ export function PipelineDetailPanel({
         name: target,
         ...(resNewDesc.trim() ? { description: resNewDesc.trim() } : {}),
       });
+      if (!isCurrentSelection(gen)) return;
       setResNewName("");
       setResNewDesc("");
       setResCrudNotice(
@@ -3305,16 +3327,18 @@ export function PipelineDetailPanel({
       if (created.name) {
         setResourceName(created.name);
       }
-      await refreshIrSilently();
+      await refreshIrSilently(undefined, gen);
     } catch (err) {
+      if (!isCurrentSelection(gen)) return;
       setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
     } finally {
-      resCrudInflight.current = false;
-      setResCrudBusy(false);
+      if (isCurrentSelection(gen)) resCrudInflight.current = false;
+      if (isCurrentSelection(gen)) setResCrudBusy(false);
     }
   }
 
   async function onCreateFromTable(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || fromTableInflight.current) return;
     const datasourceId = fromTableDs.trim();
     const table = fromTableTable.trim();
@@ -3336,7 +3360,7 @@ export function PipelineDetailPanel({
         table,
         ...(resNewDesc.trim() ? { description: resNewDesc.trim() } : {}),
       });
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setFromTableName("");
       setResCrudNotice(
         created.name
@@ -3349,17 +3373,18 @@ export function PipelineDetailPanel({
       // Sync the editor from the fresh IR: the created resource carries a
       // datasource-bound SQL tank and starter mappings that must populate the
       // IO / Processing tabs (never suppress this sync).
-      await refreshIrSilently();
+      await refreshIrSilently(undefined, gen);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_FROM_TABLE_ERROR));
     } finally {
-      fromTableInflight.current = false;
-      if (mountedRef.current) setFromTableBusy(false);
+      if (isCurrentSelection(gen)) fromTableInflight.current = false;
+      if (isCurrentSelection(gen)) setFromTableBusy(false);
     }
   }
 
   async function onUpdateResource(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || resCrudInflight.current) return;
     const current = resourceName.trim();
     const targetName = resNewName.trim() || current;
@@ -3378,6 +3403,7 @@ export function PipelineDetailPanel({
         kind: resNewKind,
         description: resNewDesc.trim() || undefined,
       });
+      if (!isCurrentSelection(gen)) return;
       setResNewName("");
       setResNewDesc("");
       if (updated.name) {
@@ -3388,16 +3414,18 @@ export function PipelineDetailPanel({
           ? `${DEV_MSG.PIPE_RES_UPDATED} (${updated.name})`
           : DEV_MSG.PIPE_RES_UPDATED,
       );
-      await refreshIrSilently({ suppressSync: true });
+      await refreshIrSilently({ suppressSync: true }, gen);
     } catch (err) {
+      if (!isCurrentSelection(gen)) return;
       setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
     } finally {
-      resCrudInflight.current = false;
-      setResCrudBusy(false);
+      if (isCurrentSelection(gen)) resCrudInflight.current = false;
+      if (isCurrentSelection(gen)) setResCrudBusy(false);
     }
   }
 
   async function onDeleteResource(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || resCrudInflight.current) return;
     const current = resourceName.trim();
     if (!current) {
@@ -3411,21 +3439,24 @@ export function PipelineDetailPanel({
     setResCrudNotice(null);
     try {
       await deletePipelineResource(detail.name || idOrName, current);
+      if (!isCurrentSelection(gen)) return;
       setResCrudNotice(`${DEV_MSG.PIPE_RES_DELETED} (${current})`);
       const remaining = (ir?.resources || [])
         .map((r) => (r.name || "").trim())
         .filter((name) => name.length > 0 && name !== current);
       setResourceName(remaining[0] || "");
-      await refreshIrSilently({ suppressSync: true });
+      await refreshIrSilently({ suppressSync: true }, gen);
     } catch (err) {
+      if (!isCurrentSelection(gen)) return;
       setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
     } finally {
-      resCrudInflight.current = false;
-      setResCrudBusy(false);
+      if (isCurrentSelection(gen)) resCrudInflight.current = false;
+      if (isCurrentSelection(gen)) setResCrudBusy(false);
     }
   }
 
   async function onSavePager(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || pagerInflight.current) return false;
     const targetRes = resourceName.trim();
     if (!targetRes) {
@@ -3466,6 +3497,7 @@ export function PipelineDetailPanel({
         maxPageLinks,
         sort,
       });
+      if (!isCurrentSelection(gen)) return false;
       const normalizedRows = String(saved.maxRowsPerPage ?? maxRowsPerPage);
       const normalizedPages = String(saved.maxPages ?? maxPages);
       const normalizedLinks = String(saved.maxPageLinks ?? maxPageLinks);
@@ -3489,20 +3521,22 @@ export function PipelineDetailPanel({
       }
       setPagerNotice(DEV_MSG.PIPE_PAGER_SAVED);
       if (!options?.skipIrRefresh) {
-        await refreshIrSilently();
+        await refreshIrSilently(undefined, gen);
       }
       return true;
     } catch (err) {
+      if (!isCurrentSelection(gen)) return false;
       setPagerSaveError(panelErrMsg(err, DEV_MSG.PIPE_PAGER_SAVE_ERROR));
       handleStageLockConflict(err);
       return false;
     } finally {
-      pagerInflight.current = false;
-      setPagerBusy(false);
+      if (isCurrentSelection(gen)) pagerInflight.current = false;
+      if (isCurrentSelection(gen)) setPagerBusy(false);
     }
   }
 
   async function onSaveCache(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || cacheInflight.current) return false;
     const targetRes = resourceName.trim();
     if (!targetRes) {
@@ -3529,6 +3563,7 @@ export function PipelineDetailPanel({
         additionalKeys,
         dependencies,
       });
+      if (!isCurrentSelection(gen)) return false;
       const normalizedEnabled = Boolean(saved.enabled);
       const normalizedKeys = (saved.additionalKeys || []).join("\n");
       const normalizedDeps = (saved.dependencies || []).join("\n");
@@ -3546,35 +3581,37 @@ export function PipelineDetailPanel({
       }
       setCacheNotice(DEV_MSG.PIPE_CACHE_SAVED);
       if (!options?.skipIrRefresh) {
-        await refreshIrSilently();
+        await refreshIrSilently(undefined, gen);
       }
       return true;
     } catch (err) {
+      if (!isCurrentSelection(gen)) return false;
       setCacheSaveError(panelErrMsg(err, DEV_MSG.PIPE_CACHE_SAVE_ERROR));
       handleStageLockConflict(err);
       return false;
     } finally {
-      cacheInflight.current = false;
-      setCacheBusy(false);
+      if (isCurrentSelection(gen)) cacheInflight.current = false;
+      if (isCurrentSelection(gen)) setCacheBusy(false);
     }
   }
 
   async function onViewOpenApi(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (openApiInflight.current) return;
     openApiInflight.current = true;
     setOpenApiLoading(true);
     setOpenApiError(null);
     try {
       const text = await getPipelineOpenApi(idOrName, openApiFormat);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setOpenApiText(text);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setOpenApiError(panelErrMsg(err, DEV_MSG.PIPE_OPENAPI_ERROR));
       setOpenApiText(null);
     } finally {
-      openApiInflight.current = false;
-      if (mountedRef.current) setOpenApiLoading(false);
+      if (isCurrentSelection(gen)) openApiInflight.current = false;
+      if (isCurrentSelection(gen)) setOpenApiLoading(false);
     }
   }
 
@@ -3595,26 +3632,28 @@ export function PipelineDetailPanel({
   }
 
   async function onPublishOpenApi(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (openApiPublishBusy) return;
     setOpenApiPublishBusy(true);
     setOpenApiPublishNotice(null);
     setOpenApiPublishError(null);
     try {
       const result = await publishPipelineOpenApi(idOrName, openApiFormat);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       const fileName = result.fileName || `openapi.${openApiFormat}`;
       const count =
         typeof result.resourceCount === "number" ? ` (${result.resourceCount})` : "";
       setOpenApiPublishNotice(`${DEV_MSG.PIPE_OPENAPI_PUBLISHED} ${fileName}${count}`);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setOpenApiPublishError(panelErrMsg(err, DEV_MSG.PIPE_OPENAPI_PUBLISH_ERROR));
     } finally {
-      if (mountedRef.current) setOpenApiPublishBusy(false);
+      if (isCurrentSelection(gen)) setOpenApiPublishBusy(false);
     }
   }
 
   async function onStart(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || inflight.current || !canStart(detail)) return;
     inflight.current = true;
     setBusy(true);
@@ -3623,15 +3662,15 @@ export function PipelineDetailPanel({
     setNotice(null);
     try {
       const next = await startApplication(idOrName);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setDetail(next);
       setNotice(DEV_MSG.PIPE_STARTED);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setActionError(lifecycleErrMsg(err, DEV_MSG.PIPE_START_ERROR));
     } finally {
-      inflight.current = false;
-      if (mountedRef.current) {
+      if (isCurrentSelection(gen)) inflight.current = false;
+      if (isCurrentSelection(gen)) {
         setBusy(false);
         setLifecycleAction(null);
       }
@@ -3639,6 +3678,7 @@ export function PipelineDetailPanel({
   }
 
   async function onStop(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || inflight.current || !canStop(detail)) return;
     inflight.current = true;
     setBusy(true);
@@ -3647,15 +3687,15 @@ export function PipelineDetailPanel({
     setNotice(null);
     try {
       const next = await stopApplication(idOrName);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setDetail(next);
       setNotice(DEV_MSG.PIPE_STOPPED);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setActionError(lifecycleErrMsg(err, DEV_MSG.PIPE_STOP_ERROR));
     } finally {
-      inflight.current = false;
-      if (mountedRef.current) {
+      if (isCurrentSelection(gen)) inflight.current = false;
+      if (isCurrentSelection(gen)) {
         setBusy(false);
         setLifecycleAction(null);
       }
@@ -3663,6 +3703,7 @@ export function PipelineDetailPanel({
   }
 
   async function onSetEnabled(enabled: boolean): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || inflight.current) return;
     if (enabled ? !canEnable(detail) : !canDisable(detail)) return;
     inflight.current = true;
@@ -3672,15 +3713,15 @@ export function PipelineDetailPanel({
     setNotice(null);
     try {
       const next = await setApplicationEnabled(idOrName, enabled);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setDetail(next);
       setNotice(enabled ? DEV_MSG.PIPE_ENABLED : DEV_MSG.PIPE_DISABLED);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setActionError(enabledErrMsg(err, enabled));
     } finally {
-      inflight.current = false;
-      if (mountedRef.current) {
+      if (isCurrentSelection(gen)) inflight.current = false;
+      if (isCurrentSelection(gen)) {
         setBusy(false);
         setLifecycleAction(null);
       }
@@ -3694,6 +3735,7 @@ export function PipelineDetailPanel({
   }
 
   async function handleDelete(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || inflight.current || !canDelete(detail)) return;
     const name = detail.name || idOrName;
     setDeleteConfirmOpen(false);
@@ -3704,7 +3746,7 @@ export function PipelineDetailPanel({
     setNotice(null);
     try {
       await deletePipelineApplication(idOrName);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setNotice(DEV_MSG.PIPE_DELETED);
       if (onDeleted) {
         onDeleted(name);
@@ -3712,11 +3754,11 @@ export function PipelineDetailPanel({
         onBack();
       }
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setActionError(deleteErrMsg(err));
     } finally {
-      inflight.current = false;
-      if (mountedRef.current) {
+      if (isCurrentSelection(gen)) inflight.current = false;
+      if (isCurrentSelection(gen)) {
         setBusy(false);
         setDeleting(false);
       }
@@ -3738,6 +3780,7 @@ export function PipelineDetailPanel({
   }
 
   async function onExport(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || inflight.current || !canExport(detail)) return;
     inflight.current = true;
     setBusy(true);
@@ -3746,14 +3789,14 @@ export function PipelineDetailPanel({
     setNotice(null);
     try {
       const exported = await exportPipelineApplication(idOrName);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       downloadXmlFile(exported.xml, exported.filename);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setActionError(exportErrMsg(err));
     } finally {
-      inflight.current = false;
-      if (mountedRef.current) {
+      if (isCurrentSelection(gen)) inflight.current = false;
+      if (isCurrentSelection(gen)) {
         setBusy(false);
         setExporting(false);
       }
@@ -3761,6 +3804,7 @@ export function PipelineDetailPanel({
   }
 
   async function onExportBundle(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || inflight.current || !canExport(detail)) return;
     inflight.current = true;
     setBusy(true);
@@ -3769,14 +3813,14 @@ export function PipelineDetailPanel({
     setNotice(null);
     try {
       const exported = await exportPipelineBundle(idOrName);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       downloadBundleFile(exported.bytes, exported.filename);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setActionError(exportErrMsg(err));
     } finally {
-      inflight.current = false;
-      if (mountedRef.current) {
+      if (isCurrentSelection(gen)) inflight.current = false;
+      if (isCurrentSelection(gen)) {
         setBusy(false);
         setExportingBundle(false);
       }
@@ -3792,6 +3836,7 @@ export function PipelineDetailPanel({
   }
 
   async function onSaveHttpTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || httpInflight.current) return false;
     const inputs = resolveHttpTankSaveInputs(resourceName, httpUrl, httpAdapter);
     if (!inputs.ok) {
@@ -3806,7 +3851,7 @@ export function PipelineDetailPanel({
     const parsed = parseHttpTankEditorLines(httpHeadersText, httpParamsText);
     if (!parsed.ok) {
       setHttpError(parsed.error);
-      httpInflight.current = false;
+      if (isCurrentSelection(gen)) httpInflight.current = false;
       setHttpBusy(false);
       return false;
     }
@@ -3819,7 +3864,7 @@ export function PipelineDetailPanel({
         httpParams: parsed.httpParams,
         responsePath: responsePath.trim(),
       });
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       const next = resolveSavedHttpTankState(saved, { httpUrl, httpAdapter, httpMethod });
       setHttpUrl(next.httpUrl);
       setHttpAdapter(next.httpAdapter);
@@ -3837,24 +3882,25 @@ export function PipelineDetailPanel({
       if (!options?.skipIrRefresh) {
         try {
           const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
+          if (isCurrentSelection(gen)) setIr(nextIr);
         } catch {
           // persist succeeded; IR refresh is best-effort
         }
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setHttpError(lifecycleErrMsg(err, DEV_MSG.PIPE_HTTP_SAVE_ERROR));
       return false;
     } finally {
-      httpInflight.current = false;
-      if (mountedRef.current) setHttpBusy(false);
+      if (isCurrentSelection(gen)) httpInflight.current = false;
+      if (isCurrentSelection(gen)) setHttpBusy(false);
     }
   }
 
   async function onSaveDatasourceBackend(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || dsInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -3877,7 +3923,7 @@ export function PipelineDetailPanel({
         adapterType: "JDBC",
         datasourceId: id,
       });
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       if (saved.datasourceId) setDsId(saved.datasourceId);
       setDsNotice(
         saved.connectionMessage && saved.connectionMessage.trim()
@@ -3893,24 +3939,25 @@ export function PipelineDetailPanel({
       if (!options?.skipIrRefresh) {
         try {
           const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
+          if (isCurrentSelection(gen)) setIr(nextIr);
         } catch {
           // persist succeeded; IR refresh is best-effort
         }
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setDsError(lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_SAVE_ERROR));
       return false;
     } finally {
-      dsInflight.current = false;
-      if (mountedRef.current) setDsBusy(false);
+      if (isCurrentSelection(gen)) dsInflight.current = false;
+      if (isCurrentSelection(gen)) setDsBusy(false);
     }
   }
 
   async function onTestDatasourceBackend(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || dsInflight.current) return;
     const resource = resourceName.trim();
     if (!resource) {
@@ -3933,7 +3980,7 @@ export function PipelineDetailPanel({
         adapterType: "JDBC",
         datasourceId: id,
       });
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       const message =
         outcome.connectionMessage && outcome.connectionMessage.trim()
           ? outcome.connectionMessage
@@ -3946,15 +3993,16 @@ export function PipelineDetailPanel({
         setDsError(message);
       }
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setDsError(lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_TEST_FAILED));
     } finally {
-      dsInflight.current = false;
-      if (mountedRef.current) setDsBusy(false);
+      if (isCurrentSelection(gen)) dsInflight.current = false;
+      if (isCurrentSelection(gen)) setDsBusy(false);
     }
   }
 
   async function onDeleteDatasourceBackend(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || dsInflight.current) return;
     const resource = resourceName.trim();
     if (!resource) {
@@ -3968,7 +4016,7 @@ export function PipelineDetailPanel({
     setDsNotice(null);
     try {
       const removed = await deleteDatasourceBackend(idOrName, resource);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setDsId("");
       setDsNotice(
         removed.connectionMessage && removed.connectionMessage.trim()
@@ -3977,20 +4025,21 @@ export function PipelineDetailPanel({
       );
       try {
         const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
+        if (isCurrentSelection(gen)) setIr(nextIr);
       } catch {
         // delete succeeded; IR refresh is best-effort
       }
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setDsError(lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_DELETE_ERROR));
     } finally {
-      dsInflight.current = false;
-      if (mountedRef.current) setDsBusy(false);
+      if (isCurrentSelection(gen)) dsInflight.current = false;
+      if (isCurrentSelection(gen)) setDsBusy(false);
     }
   }
 
   async function onSaveSqlBackendTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || sqlInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4017,7 +4066,7 @@ export function PipelineDetailPanel({
         tables,
         joins,
       });
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       const nextTables = savedSqlTableRows(saved);
       const nextJoins = savedSqlJoinRows(saved);
       setSqlTables(nextTables.map((r) => ({ ...r })));
@@ -4033,7 +4082,7 @@ export function PipelineDetailPanel({
       if (!options?.skipIrRefresh) {
         try {
           const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
+          if (isCurrentSelection(gen)) setIr(nextIr);
         } catch {
           // persist succeeded; IR refresh is best-effort
         }
@@ -4043,19 +4092,20 @@ export function PipelineDetailPanel({
       // A 409 naming the HTTP backend tank is save validation, not a lost edit
       // lock: keep holding the lock so the user can fix and retry. Only real
       // lock conflicts (locker-attributed 409s) release it.
+      if (!isCurrentSelection(gen)) return false;
       if (!isSqlHttpTankConflict(err)) {
         handleStageLockConflict(err);
       }
-      if (!mountedRef.current) return false;
       setSqlError(lifecycleErrMsg(err, DEV_MSG.PIPE_SQL_TANK_SAVE_ERROR));
       return false;
     } finally {
-      sqlInflight.current = false;
-      if (mountedRef.current) setSqlBusy(false);
+      if (isCurrentSelection(gen)) sqlInflight.current = false;
+      if (isCurrentSelection(gen)) setSqlBusy(false);
     }
   }
 
   async function onSaveSelector(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || selectorInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4084,7 +4134,7 @@ export function PipelineDetailPanel({
         return true;
       }
       const saved = await putSelector(idOrName, resource, body);
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       setSelectorNative(saved.nativeStatement?.trim() || "");
       setSelectorUnique(saved.unique === true);
       setSelectorNotice(DEV_MSG.PIPE_SELECTOR_SAVED);
@@ -4098,24 +4148,25 @@ export function PipelineDetailPanel({
       if (!options?.skipIrRefresh) {
         try {
           const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
+          if (isCurrentSelection(gen)) setIr(nextIr);
         } catch {
           // persist succeeded; IR refresh is best-effort
         }
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setSelectorError(lifecycleErrMsg(err, DEV_MSG.PIPE_SELECTOR_SAVE_ERROR));
       return false;
     } finally {
-      selectorInflight.current = false;
-      if (mountedRef.current) setSelectorBusy(false);
+      if (isCurrentSelection(gen)) selectorInflight.current = false;
+      if (isCurrentSelection(gen)) setSelectorBusy(false);
     }
   }
 
   async function onSavePageTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || pageTankInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4157,7 +4208,7 @@ export function PipelineDetailPanel({
         return true;
       }
       const saved = await putPageTank(idOrName, resource, body);
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       setPageTankSchema(saved.schemaSource?.trim() || "");
       setPageTankActionField(saved.actionTypeXmlField?.trim() || "");
       setPageTankJsonSchema(saved.jsonSchema?.trim() || "");
@@ -4177,24 +4228,25 @@ export function PipelineDetailPanel({
       if (!options?.skipIrRefresh) {
         try {
           const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
+          if (isCurrentSelection(gen)) setIr(nextIr);
         } catch {
           // persist succeeded; IR refresh is best-effort
         }
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setPageTankError(lifecycleErrMsg(err, DEV_MSG.PIPE_PAGE_TANK_SAVE_ERROR));
       return false;
     } finally {
-      pageTankInflight.current = false;
-      if (mountedRef.current) setPageTankBusy(false);
+      if (isCurrentSelection(gen)) pageTankInflight.current = false;
+      if (isCurrentSelection(gen)) setPageTankBusy(false);
     }
   }
 
   async function onSaveWebhookHooks(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || webhookInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4219,7 +4271,7 @@ export function PipelineDetailPanel({
         postUrl: postUrl || undefined,
         httpMethod: "POST",
       });
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       setWebhookPreUrl(saved.preUrl ?? "");
       setWebhookPostUrl(saved.postUrl ?? "");
       setWebhookNotice(DEV_MSG.PIPE_WEBHOOK_SAVED);
@@ -4233,24 +4285,25 @@ export function PipelineDetailPanel({
       if (!options?.skipIrRefresh) {
         try {
           const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
+          if (isCurrentSelection(gen)) setIr(nextIr);
         } catch {
           // persist succeeded; IR refresh is best-effort
         }
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setWebhookError(lifecycleErrMsg(err, DEV_MSG.PIPE_WEBHOOK_SAVE_ERROR));
       return false;
     } finally {
-      webhookInflight.current = false;
-      if (mountedRef.current) setWebhookBusy(false);
+      if (isCurrentSelection(gen)) webhookInflight.current = false;
+      if (isCurrentSelection(gen)) setWebhookBusy(false);
     }
   }
 
   async function onSaveHooks(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || hooksInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4271,7 +4324,7 @@ export function PipelineDetailPanel({
     setHooksNotice(null);
     try {
       const saved = await putHooks(idOrName, resource, hooksWireFromDraft(draft));
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       const savedDraft = hooksDraftFromWire(saved);
       setHooksPre(savedDraft.pre);
       setHooksPost(savedDraft.post);
@@ -4287,24 +4340,25 @@ export function PipelineDetailPanel({
       if (!options?.skipIrRefresh) {
         try {
           const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
+          if (isCurrentSelection(gen)) setIr(nextIr);
         } catch {
           // persist succeeded; IR refresh is best-effort
         }
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setHooksError(lifecycleErrMsg(err, DEV_MSG.PIPE_HOOKS_SAVE_ERROR));
       return false;
     } finally {
-      hooksInflight.current = false;
-      if (mountedRef.current) setHooksBusy(false);
+      if (isCurrentSelection(gen)) hooksInflight.current = false;
+      if (isCurrentSelection(gen)) setHooksBusy(false);
     }
   }
 
   async function onSaveFilterGroup(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || filterInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4333,7 +4387,7 @@ export function PipelineDetailPanel({
     let savedOk = false;
     try {
       const saved = await putFilterGroup(idOrName, resource, filterGroup);
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       setFilterGroup(saved);
       setFilterNotice(DEV_MSG.PIPE_FILTER_SAVED);
       if (draftSnapshotRef.current) {
@@ -4344,22 +4398,22 @@ export function PipelineDetailPanel({
       }
       savedOk = true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setFilterError(lifecycleErrMsg(err, DEV_MSG.PIPE_FILTER_SAVE_ERROR));
       return false;
     } finally {
       // Release the inflight guard as soon as the persist settles (#8424): the
       // best-effort IR refresh below must never block a subsequent save in the
       // same editor session if the refresh is slow or never settles.
-      filterInflight.current = false;
-      if (mountedRef.current) setFilterBusy(false);
+      if (isCurrentSelection(gen)) filterInflight.current = false;
+      if (isCurrentSelection(gen)) setFilterBusy(false);
     }
     if (savedOk && !options?.skipIrRefresh) {
       const seq = ++irRefreshSeqRef.current;
       try {
         const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current && seq === irRefreshSeqRef.current) setIr(nextIr);
+        if (isCurrentSelection(gen) && seq === irRefreshSeqRef.current) setIr(nextIr);
       } catch {
         // persist succeeded; IR refresh is best-effort
       }
@@ -4393,6 +4447,7 @@ export function PipelineDetailPanel({
   }
 
   async function onSaveMapper(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || mapperInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4417,7 +4472,7 @@ export function PipelineDetailPanel({
         resource,
         buildMapperSaveBody(mapperRows, mapperAllowEmpty),
       );
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       const savedRows = savedMapperRows(saved);
       setMapperRows(savedRows);
       setMapperAllowEmpty(saved.allowEmptyDocReturn === true);
@@ -4431,24 +4486,25 @@ export function PipelineDetailPanel({
       }
       savedOk = true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setMapperError(lifecycleErrMsg(err, DEV_MSG.PIPE_MAPPER_SAVE_ERROR));
       return false;
     } finally {
       // Release the inflight guard as soon as the persist settles (#8424 pattern):
       // the best-effort IR refresh below must not block a subsequent save.
-      mapperInflight.current = false;
-      if (mountedRef.current) setMapperBusy(false);
+      if (isCurrentSelection(gen)) mapperInflight.current = false;
+      if (isCurrentSelection(gen)) setMapperBusy(false);
     }
     if (savedOk && !options?.skipIrRefresh) {
-      await refreshIrSilently();
+      await refreshIrSilently(undefined, gen);
     }
     return savedOk;
   }
 
   /** MAP-06 "Guess": preview name-similarity mappings into the editor (not persisted). */
   async function onGuessMapper(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || mapperGuessInflight.current) return;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4465,20 +4521,21 @@ export function PipelineDetailPanel({
       const guessed = await guessPipelineMapper(detail.name || idOrName, resource, {
         ...(documentFields.length > 0 ? { documentFields } : {}),
       });
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setMapperRows(savedMapperRows(guessed));
       const count = (guessed.mappings || []).length;
       setMapperNotice(`${DEV_MSG.PIPE_MAPPER_GUESS_DONE} (${count})`);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setMapperError(panelErrMsg(err, DEV_MSG.PIPE_MAPPER_GUESS_ERROR));
     } finally {
-      mapperGuessInflight.current = false;
-      if (mountedRef.current) setMapperGuessBusy(false);
+      if (isCurrentSelection(gen)) mapperGuessInflight.current = false;
+      if (isCurrentSelection(gen)) setMapperGuessBusy(false);
     }
   }
 
   async function onSaveUpdater(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || updaterInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4504,7 +4561,7 @@ export function PipelineDetailPanel({
         allowDelete: updaterDelete,
         keyColumns,
       });
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       const savedKeysText = jacksonSingularAsStringList(saved.keyColumns).join(", ");
       setUpdaterInsert(saved.allowInsert === true);
       setUpdaterUpdate(saved.allowUpdate === true);
@@ -4521,21 +4578,22 @@ export function PipelineDetailPanel({
         };
       }
       if (!options?.skipIrRefresh) {
-        await refreshIrSilently();
+        await refreshIrSilently(undefined, gen);
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setUpdaterError(lifecycleErrMsg(err, DEV_MSG.PIPE_UPDATER_SAVE_ERROR));
       return false;
     } finally {
-      updaterInflight.current = false;
-      if (mountedRef.current) setUpdaterBusy(false);
+      if (isCurrentSelection(gen)) updaterInflight.current = false;
+      if (isCurrentSelection(gen)) setUpdaterBusy(false);
     }
   }
 
   async function onSaveTransactionMode(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || txInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4551,7 +4609,7 @@ export function PipelineDetailPanel({
       const saved: PipelineTransactionMode = await putTransactionMode(idOrName, resource, {
         mode: txMode,
       });
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       if (typeof saved.mode === "string" && saved.mode.trim() !== "") {
         setTxMode(saved.mode.trim().toLowerCase());
       }
@@ -4566,21 +4624,22 @@ export function PipelineDetailPanel({
         };
       }
       if (!options?.skipIrRefresh) {
-        await refreshIrSilently();
+        await refreshIrSilently(undefined, gen);
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setTxError(lifecycleErrMsg(err, DEV_MSG.PIPE_TX_SCOPE_SAVE_ERROR));
       return false;
     } finally {
-      txInflight.current = false;
-      if (mountedRef.current) setTxBusy(false);
+      if (isCurrentSelection(gen)) txInflight.current = false;
+      if (isCurrentSelection(gen)) setTxBusy(false);
     }
   }
 
   async function onSaveMetadata(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || metaBusy) return;
     setMetaBusy(true);
     setMetaError(null);
@@ -4590,49 +4649,51 @@ export function PipelineDetailPanel({
         description: metaDescription,
         requestRoot: metaRequestRoot.trim() || null,
       });
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setDetail(saved);
       setMetaDescription(saved.description || "");
       if (saved.appRoot) setMetaRequestRoot(saved.appRoot);
       setMetaNotice(DEV_MSG.PIPE_META_SAVED);
       try {
         const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
+        if (isCurrentSelection(gen)) setIr(nextIr);
       } catch {
         // Metadata persisted; IR refresh is best-effort (peer binary-save pattern).
       }
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return;
       setMetaError(lifecycleErrMsg(err, DEV_MSG.PIPE_META_SAVE_ERROR));
     } finally {
-      if (mountedRef.current) setMetaBusy(false);
+      if (isCurrentSelection(gen)) setMetaBusy(false);
     }
   }
 
   async function onPromoteToNativeIr(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || promoteBusy) return;
     setPromoteBusy(true);
     setPromoteError(null);
     setPromoteNotice(null);
     try {
       const promoted = await promotePipelineToNativeIr(idOrName);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setIr(promoted);
       setPromoteNotice(DEV_MSG.PIPE_IR_PROMOTED);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setPromoteError(
         isApiError(err) && err.status === 409
           ? DEV_MSG.PIPE_IR_PROMOTE_EXISTS
           : lifecycleErrMsg(err, DEV_MSG.PIPE_IR_PROMOTE_ERROR),
       );
     } finally {
-      if (mountedRef.current) setPromoteBusy(false);
+      if (isCurrentSelection(gen)) setPromoteBusy(false);
     }
   }
 
   async function onSaveBinaryResource(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || binaryInflight.current) return false;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4677,7 +4738,7 @@ export function PipelineDetailPanel({
         ...(binaryDisposition ? { contentDisposition: binaryDisposition } : {}),
         ...(binaryFilename.trim() ? { filename: binaryFilename.trim() } : {}),
       });
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       if (saved.path) setBinaryPath(saved.path);
       if (saved.contentType) setBinaryContentType(saved.contentType);
       if (saved.sqlTable) setBinarySqlTable(saved.sqlTable);
@@ -4703,24 +4764,25 @@ export function PipelineDetailPanel({
       if (!options?.skipIrRefresh) {
         try {
           const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
+          if (isCurrentSelection(gen)) setIr(nextIr);
         } catch {
           // persist succeeded; IR refresh is best-effort
         }
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setBinaryError(lifecycleErrMsg(err, DEV_MSG.PIPE_BINARY_SAVE_ERROR));
       return false;
     } finally {
-      binaryInflight.current = false;
-      if (mountedRef.current) setBinaryBusy(false);
+      if (isCurrentSelection(gen)) binaryInflight.current = false;
+      if (isCurrentSelection(gen)) setBinaryBusy(false);
     }
   }
 
   async function onRetrieveBinary(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || binaryInflight.current) return;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4735,20 +4797,20 @@ export function PipelineDetailPanel({
     setBinaryError(null);
     try {
       const payload = await retrieveBinaryResource(idOrName, resource);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setBinaryBytes(payload.bytes);
       setBinaryRetrievedFilename(payload.filename || null);
       setBinaryPreviewType(payload.contentType);
       setBinaryPreview(decodeBinaryPreview(payload.bytes));
       if (payload.contentType) setBinaryContentType(payload.contentType.split(";")[0].trim());
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setBinaryPreview(null);
       setBinaryBytes(null);
       setBinaryError(lifecycleErrMsg(err, DEV_MSG.PIPE_BINARY_RETRIEVE_ERROR));
     } finally {
-      binaryInflight.current = false;
-      if (mountedRef.current) setBinaryBusy(false);
+      if (isCurrentSelection(gen)) binaryInflight.current = false;
+      if (isCurrentSelection(gen)) setBinaryBusy(false);
     }
   }
 
@@ -4767,14 +4829,23 @@ export function PipelineDetailPanel({
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
   }
 
-  /** Best-effort IR refresh after a successful persist; never fails the save. */
-  async function refreshIrSilently(options?: { suppressSync?: boolean }): Promise<void> {
+  /**
+   * Best-effort IR refresh after a successful persist; never fails the save.
+   * The caller passes its captured selection generation (#8568) so a refresh
+   * started by a handler for the previous application is dropped when it
+   * settles after a switch, instead of replacing the new application's IR.
+   */
+  async function refreshIrSilently(
+    options?: { suppressSync?: boolean },
+    selectionGen?: number,
+  ): Promise<void> {
+    const gen = selectionGen ?? selectionGenRef.current;
     const seq = ++irRefreshSeqRef.current;
     try {
       const nextIr = await getPipelineIr(idOrName);
       // A later save may have started a newer refresh while this one was in
       // flight; only the newest response may replace IR state.
-      if (mountedRef.current && seq === irRefreshSeqRef.current) {
+      if (isCurrentSelection(gen) && seq === irRefreshSeqRef.current) {
         if (options?.suppressSync) {
           suppressIrSyncForRef.current = nextIr;
         }
@@ -4792,6 +4863,7 @@ export function PipelineDetailPanel({
   }
 
   async function onSaveResultPage(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || resultPageInflight.current) return false;
     const inputs = resolveResultPageSaveInputs(resourceName, resultPageUri);
     if (!inputs.ok) {
@@ -4810,7 +4882,7 @@ export function PipelineDetailPanel({
         mimeType: resultPageMime.trim() || "text/html",
         presentation: "html",
       });
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       applySavedResultPage(saved);
       setResultPageNotice(DEV_MSG.PIPE_RESULT_PAGE_SAVED);
       if (draftSnapshotRef.current) {
@@ -4822,21 +4894,22 @@ export function PipelineDetailPanel({
         };
       }
       if (!options?.skipIrRefresh) {
-        await refreshIrSilently();
+        await refreshIrSilently(undefined, gen);
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setResultPageError(lifecycleErrMsg(err, DEV_MSG.PIPE_RESULT_PAGE_SAVE_ERROR));
       return false;
     } finally {
-      resultPageInflight.current = false;
-      if (mountedRef.current) setResultPageBusy(false);
+      if (isCurrentSelection(gen)) resultPageInflight.current = false;
+      if (isCurrentSelection(gen)) setResultPageBusy(false);
     }
   }
 
   async function onClearResultPage(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || resultPageInflight.current) return;
     const resource = resourceName.trim();
     if (!resource) {
@@ -4850,31 +4923,32 @@ export function PipelineDetailPanel({
     setResultPageNotice(null);
     try {
       await putResultPage(idOrName, resource, { presentation: "none" });
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setResultPageNotice(DEV_MSG.PIPE_RESULT_PAGE_CLEARED);
       try {
         const nextIr = await getPipelineIr(idOrName);
-        if (mountedRef.current) setIr(nextIr);
+        if (isCurrentSelection(gen)) setIr(nextIr);
       } catch {
         // persist succeeded; IR refresh is best-effort
       }
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setResultPageError(lifecycleErrMsg(err, DEV_MSG.PIPE_RESULT_PAGE_SAVE_ERROR));
     } finally {
-      resultPageInflight.current = false;
-      if (mountedRef.current) setResultPageBusy(false);
+      if (isCurrentSelection(gen)) resultPageInflight.current = false;
+      if (isCurrentSelection(gen)) setResultPageBusy(false);
     }
   }
 
-  async function refreshLastTrace(): Promise<void> {
+  async function refreshLastTrace(selectionGen?: number): Promise<void> {
+    const gen = selectionGen ?? selectionGenRef.current;
     try {
       const trace = await getLastTrace(idOrName);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setLastTrace(trace);
       setLastTraceError(null);
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       if (isApiError(err) && err.status === 404) {
         setLastTrace(null);
         setLastTraceError(null);
@@ -4886,6 +4960,7 @@ export function PipelineDetailPanel({
   }
 
   async function onSaveTracing(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || tracingInflight.current) return false;
     tracingInflight.current = true;
     setTracingBusy(true);
@@ -4893,7 +4968,7 @@ export function PipelineDetailPanel({
     setTracingNotice(null);
     try {
       const saved = await putTracing(idOrName, { enabled: tracingEnabled });
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       setTracingEnabled(saved.enabled === true);
       setTracingNotice(DEV_MSG.PIPE_TRACING_SAVED);
       if (draftSnapshotRef.current) {
@@ -4908,20 +4983,20 @@ export function PipelineDetailPanel({
       if (!options?.skipIrRefresh) {
         try {
           const nextIr = await getPipelineIr(idOrName);
-          if (mountedRef.current) setIr(nextIr);
+          if (isCurrentSelection(gen)) setIr(nextIr);
         } catch {
           // persist succeeded; IR refresh is best-effort
         }
       }
       return true;
     } catch (err: unknown) {
+      if (!isCurrentSelection(gen)) return false;
       handleStageLockConflict(err);
-      if (!mountedRef.current) return false;
       setTracingError(lifecycleErrMsg(err, DEV_MSG.PIPE_TRACING_SAVE_ERROR));
       return false;
     } finally {
-      tracingInflight.current = false;
-      if (mountedRef.current) setTracingBusy(false);
+      if (isCurrentSelection(gen)) tracingInflight.current = false;
+      if (isCurrentSelection(gen)) setTracingBusy(false);
     }
   }
 
@@ -4979,16 +5054,18 @@ export function PipelineDetailPanel({
     setSecurityRecipients((rows) => rows.filter((_, i) => i !== index));
   }
 
-  async function refreshIrAfterSecuritySave(): Promise<void> {
+  async function refreshIrAfterSecuritySave(selectionGen?: number): Promise<void> {
+    const gen = selectionGen ?? selectionGenRef.current;
     try {
       const nextIr = await getPipelineIr(idOrName);
-      if (mountedRef.current) setIr(nextIr);
+      if (isCurrentSelection(gen)) setIr(nextIr);
     } catch {
       // persist succeeded; IR refresh is best-effort
     }
   }
 
   async function onSaveSecurity(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
+    const gen = selectionGenRef.current;
     if (!detail || securityInflight.current) return false;
     const built = buildSecuritySaveBody({
       acl: securityAcl,
@@ -5010,24 +5087,25 @@ export function PipelineDetailPanel({
     setSecurityNotice(null);
     try {
       const saved = await putSecurity(idOrName, built.body);
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       applySecuritySettingsToState(saved);
       setSecurityNotice(DEV_MSG.PIPE_SECURITY_SAVED);
       if (!options?.skipIrRefresh) {
-        await refreshIrAfterSecuritySave();
+        await refreshIrAfterSecuritySave(gen);
       }
       return true;
     } catch (err: unknown) {
-      if (!mountedRef.current) return false;
+      if (!isCurrentSelection(gen)) return false;
       setSecuritySaveError(securityErrMsg(err, DEV_MSG.PIPE_SECURITY_SAVE_ERROR));
       return false;
     } finally {
-      securityInflight.current = false;
-      if (mountedRef.current) setSecurityBusy(false);
+      if (isCurrentSelection(gen)) securityInflight.current = false;
+      if (isCurrentSelection(gen)) setSecurityBusy(false);
     }
   }
 
   async function onCheckHttpTarget(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (httpDiagBusy) return;
     const target = httpTarget.trim();
     if (!target) return;
@@ -5038,19 +5116,20 @@ export function PipelineDetailPanel({
       const diag = await getHttpDiagnostics(target);
       // Discard stale responses: the panel stays mounted across app switches, so a late
       // verdict for the previous application's target must never render under the new one (#8550).
-      if (!mountedRef.current || seq !== httpDiagCheckSeqRef.current) return;
+      if (!isCurrentSelection(gen) || seq !== httpDiagCheckSeqRef.current) return;
       setHttpDiagnostics(diag);
     } catch (err: unknown) {
-      if (!mountedRef.current || seq !== httpDiagCheckSeqRef.current) return;
+      if (!isCurrentSelection(gen) || seq !== httpDiagCheckSeqRef.current) return;
       setHttpDiagError(securityErrMsg(err, DEV_MSG.PIPE_HTTP_ALLOWLIST_ERROR));
     } finally {
-      if (mountedRef.current && seq === httpDiagCheckSeqRef.current) {
+      if (isCurrentSelection(gen) && seq === httpDiagCheckSeqRef.current) {
         setHttpDiagBusy(false);
       }
     }
   }
 
   async function onTestNotifier(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || notifierTestBusy) return;
     const seq = ++notifierTestSeqRef.current;
     setNotifierTestBusy(true);
@@ -5060,19 +5139,20 @@ export function PipelineDetailPanel({
       const result = await testNotifier(idOrName);
       // Discard stale responses: the panel stays mounted across app switches, so a late
       // result for the previous application must never render under the new one (#8550).
-      if (!mountedRef.current || seq !== notifierTestSeqRef.current) return;
+      if (!isCurrentSelection(gen) || seq !== notifierTestSeqRef.current) return;
       setNotifierTestResult(result);
     } catch (err: unknown) {
-      if (!mountedRef.current || seq !== notifierTestSeqRef.current) return;
+      if (!isCurrentSelection(gen) || seq !== notifierTestSeqRef.current) return;
       setNotifierTestError(securityErrMsg(err, DEV_MSG.PIPE_HTTP_ALLOWLIST_ERROR));
     } finally {
-      if (mountedRef.current && seq === notifierTestSeqRef.current) {
+      if (isCurrentSelection(gen) && seq === notifierTestSeqRef.current) {
         setNotifierTestBusy(false);
       }
     }
   }
 
   async function onInvoke(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || invokeInflight.current) return;
     const resource = resourceName.trim();
     if (!resource) {
@@ -5101,26 +5181,27 @@ export function PipelineDetailPanel({
     setInvokeXml(null);
     try {
       const result = await executeResource(idOrName, resource, parsed.body);
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setInvokeResult(formatExecuteResult(result));
       setInvokePaging(result.paging ?? null);
       setInvokeHtml(result.html?.trim() ? result.html : null);
       setInvokeXml(result.xml?.trim() ? result.xml : null);
       if (tracingEnabled) {
-        await refreshLastTrace();
+        await refreshLastTrace(gen);
       }
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setInvokeError(invokeErrMsg(err));
     } finally {
-      invokeInflight.current = false;
-      if (mountedRef.current) setInvokeBusy(false);
+      if (isCurrentSelection(gen)) invokeInflight.current = false;
+      if (isCurrentSelection(gen)) setInvokeBusy(false);
     }
   }
 
   async function runInvoke(
     extras: Pick<PipelineExecuteRequest, "requestExtension" | "accept">,
   ): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || invokeInflight.current) return;
     const resource = resourceName.trim();
     if (!resource) {
@@ -5152,20 +5233,20 @@ export function PipelineDetailPanel({
         ...parsed.body,
         ...extras,
       });
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setInvokeResult(formatExecuteResult(result));
       setInvokePaging(result.paging ?? null);
       setInvokeHtml(result.html?.trim() ? result.html : null);
       setInvokeXml(result.xml?.trim() ? result.xml : null);
       if (tracingEnabled) {
-        await refreshLastTrace();
+        await refreshLastTrace(gen);
       }
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setInvokeError(invokeErrMsg(err));
     } finally {
-      invokeInflight.current = false;
-      if (mountedRef.current) setInvokeBusy(false);
+      if (isCurrentSelection(gen)) invokeInflight.current = false;
+      if (isCurrentSelection(gen)) setInvokeBusy(false);
     }
   }
 
@@ -5187,6 +5268,7 @@ export function PipelineDetailPanel({
    * checked. The response viewer shows the execute result and the trace link.
    */
   async function onTestInvoke(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!detail || invokeInflight.current) return;
     const resource = resourceName.trim();
     if (!resource) {
@@ -5221,7 +5303,7 @@ export function PipelineDetailPanel({
         ...parsed.body,
         confirm: testConfirm,
       });
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       if (out.result) {
         setInvokeResult(formatExecuteResult(out.result));
         setInvokePaging(out.result.paging ?? null);
@@ -5230,14 +5312,14 @@ export function PipelineDetailPanel({
       }
       setTestTraceUri(out.traceUri?.trim() ? out.traceUri : null);
       if (tracingEnabled) {
-        await refreshLastTrace();
+        await refreshLastTrace(gen);
       }
     } catch (err: unknown) {
-      if (!mountedRef.current) return;
+      if (!isCurrentSelection(gen)) return;
       setInvokeError(testInvokeErrMsg(err));
     } finally {
-      invokeInflight.current = false;
-      if (mountedRef.current) setInvokeBusy(false);
+      if (isCurrentSelection(gen)) invokeInflight.current = false;
+      if (isCurrentSelection(gen)) setInvokeBusy(false);
     }
   }
 
@@ -5503,34 +5585,41 @@ export function PipelineDetailPanel({
   }
 
   async function handleToolbarSave(): Promise<void> {
+    const gen = selectionGenRef.current;
     if (!heldLock || !anyStageDirty || toolbarBusy || inflight.current) return;
     inflight.current = true;
     setBusy(true);
+    // A stage must never start after a selection switch (#8568): each wrapped
+    // callback re-checks the toolbar's captured generation at invocation time
+    // and reports failure (false) instead of persisting the old closure's
+    // editor state against the new selection.
+    const currentStage = (cb: PipelineStageSaveCallback): PipelineStageSaveCallback =>
+      (opts) => (isCurrentSelection(gen) ? cb(opts) : Promise.resolve(false));
     try {
       const saved = await runDirtyPipelineStageSaves(
         [
-          [httpDirty, onSaveHttpTank],
-          [dsDirty, onSaveDatasourceBackend],
-          [sqlTankDirty, onSaveSqlBackendTank],
-          [selectorDirty, onSaveSelector],
-          [pageTankDirty, onSavePageTank],
-          [webhookDirty, onSaveWebhookHooks],
-          [hooksDirty, onSaveHooks],
-          [filterDirty, onSaveFilterGroup],
-          [mapperDirty, onSaveMapper],
-          [updaterDirty, onSaveUpdater],
-          [txDirty, onSaveTransactionMode],
-          [binaryDirty, onSaveBinaryResource],
-          [resultPageDirty, onSaveResultPage],
-          [tracingDirty, onSaveTracing],
-          [pagerDirty, onSavePager],
-          [cacheDirty, onSaveCache],
+          [httpDirty, currentStage(onSaveHttpTank)],
+          [dsDirty, currentStage(onSaveDatasourceBackend)],
+          [sqlTankDirty, currentStage(onSaveSqlBackendTank)],
+          [selectorDirty, currentStage(onSaveSelector)],
+          [pageTankDirty, currentStage(onSavePageTank)],
+          [webhookDirty, currentStage(onSaveWebhookHooks)],
+          [hooksDirty, currentStage(onSaveHooks)],
+          [filterDirty, currentStage(onSaveFilterGroup)],
+          [mapperDirty, currentStage(onSaveMapper)],
+          [updaterDirty, currentStage(onSaveUpdater)],
+          [txDirty, currentStage(onSaveTransactionMode)],
+          [binaryDirty, currentStage(onSaveBinaryResource)],
+          [resultPageDirty, currentStage(onSaveResultPage)],
+          [tracingDirty, currentStage(onSaveTracing)],
+          [pagerDirty, currentStage(onSavePager)],
+          [cacheDirty, currentStage(onSaveCache)],
         ],
         { skipIrRefresh: true },
       );
-      if (!saved) return;
+      if (!saved || !isCurrentSelection(gen)) return;
 
-      await refreshIrSilently({ suppressSync: true });
+      await refreshIrSilently({ suppressSync: true }, gen);
 
       draftSnapshotRef.current = null;
       lastSnapshotSyncRef.current = null;
@@ -5540,8 +5629,8 @@ export function PipelineDetailPanel({
       setLockInfo((prev) => ({ ...(prev ?? {}), lastSaveTime: savedAt }));
       setNotice(DEV_MSG.LOCK_SAVED_LOCAL);
     } finally {
-      inflight.current = false;
-      setBusy(false);
+      if (isCurrentSelection(gen)) inflight.current = false;
+      if (isCurrentSelection(gen)) setBusy(false);
     }
   }
 
