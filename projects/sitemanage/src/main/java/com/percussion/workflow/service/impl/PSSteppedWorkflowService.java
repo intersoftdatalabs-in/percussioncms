@@ -28,7 +28,6 @@ import static com.percussion.workflow.service.impl.PSSteppedWorkflowMetadata.TRA
 import static com.percussion.workflow.service.impl.PSSteppedWorkflowMetadata.TRANSITION_NAME_REJECT;
 import static com.percussion.workflow.service.impl.PSSteppedWorkflowMetadata.TRANSITION_NAME_REMOVE;
 import static com.percussion.workflow.service.impl.PSSteppedWorkflowMetadata.TRANSITION_NAME_SUBMIT;
-import static com.percussion.workflow.service.impl.PSSteppedWorkflowMetadata.defaultTransitions;
 import static com.percussion.workflow.service.impl.PSSteppedWorkflowMetadata.excludedStates;
 import static com.percussion.workflow.service.impl.PSSteppedWorkflowMetadata.excludedWorkflows;
 import static com.percussion.workflow.service.impl.PSSteppedWorkflowMetadata.orderedTransitions;
@@ -613,85 +612,171 @@ public class PSSteppedWorkflowService
     uiStep.setSortOrder(state.getSortOrder());
   }
 
-  private PSWorkflow createStepInWorkflow(String workflowName, PSUiWorkflow uiWorkflow) {
-    // Obtain the workflow from the DB
-    PSWorkflow workflow = getWorkflowFromName(workflowName);
-    if (workflow == null) {
-      throw new PSWorkflowEditorServiceException("Invalid workflow: " + workflowName);
-    }
+  /** All step role names plus the subset with notifications enabled, in encounter order. */
+  record StepRoleNames(List<String> names, List<String> notifiedNames) {}
 
-    workflow = workflowService.loadWorkflow(workflow.getGUID());
-
-    String previousStateName = uiWorkflow.getPreviousStepName();
-
-    // Load the previous workflow state by name
-    PSState previousState = null;
-    for (PSState psState : workflow.getStates()) {
-      if (psState.getLabel().equalsIgnoreCase(previousStateName)) {
-        previousState = psState;
-        break;
+  static StepRoleNames stepRoleNames(List<PSUiWorkflowStepRole> stepRoles) {
+    List<String> names = new ArrayList<>();
+    List<String> notifiedNames = new ArrayList<>();
+    for (PSUiWorkflowStepRole stepRole : stepRoles) {
+      names.add(stepRole.getRoleName());
+      if (stepRole.isEnableNotification()) {
+        notifiedNames.add(stepRole.getRoleName());
       }
     }
+    return new StepRoleNames(names, notifiedNames);
+  }
 
-    if (previousState == null) {
-      throw new IllegalArgumentException(
-          MessageFormat.format(PSSteppedWorkflowService.STATE_NOT_FOUND, previousStateName));
+  private PSWorkflow loadWorkflowOrThrow(String workflowName, String notFoundMessage) {
+    PSWorkflow workflow = getWorkflowFromName(workflowName);
+    if (workflow == null) {
+      throw new PSWorkflowEditorServiceException(notFoundMessage);
     }
+    return workflowService.loadWorkflow(workflow.getGUID());
+  }
 
+  private PSState findPreviousState(PSWorkflow workflow, String previousStateName) {
+    for (PSState psState : workflow.getStates()) {
+      if (psState.getLabel().equalsIgnoreCase(previousStateName)) {
+        return psState;
+      }
+    }
+    throw new IllegalArgumentException(
+        MessageFormat.format(PSSteppedWorkflowService.STATE_NOT_FOUND, previousStateName));
+  }
+
+  private PSState requireNextState(
+      PSWorkflow workflow, PSState previousState, String previousStateName) {
     PSState nextState = getToStateByTransition(workflow, previousState, TRANSITION_NAME_SUBMIT);
-
     if (nextState == null) {
       throw new IllegalArgumentException(
           "The target step for " + previousStateName + " was not found in the workflow.");
     }
+    return nextState;
+  }
 
+  static void bumpSortOrdersAfter(List<PSState> states, Integer previousSortOrder) {
+    for (PSState stateUpdate : states) {
+      if (stateUpdate.getSortOrder() > previousSortOrder) {
+        stateUpdate.setSortOrder(stateUpdate.getSortOrder() + 10);
+      }
+    }
+  }
+
+  private void addNewStepToWorkflow(
+      PSWorkflow workflow,
+      PSUiWorkflowStep workflowUiStep,
+      PSState previousState,
+      PSState nextState,
+      PSState pendingState) {
+    List<PSState> states = workflow.getStates();
+
+    IPSGuid guid = workflow.getGUID();
+    PSState newState = workflowService.createState(guid);
+    newState.setName(workflowUiStep.getStepName());
+    applyStepCreateFields(newState, workflowUiStep, previousState.getSortOrder() + 10);
+
+    bumpSortOrdersAfter(states, previousState.getSortOrder());
+
+    StepRoleNames roleNames = stepRoleNames(workflowUiStep.getStepRoles());
+    addWorkflowRolesToState(workflow, newState, roleNames.names(), roleNames.notifiedNames());
+
+    states.add(newState);
+
+    // Repoint the previous and next state submit and reject transitions to point to the newly
+    // created state.
+    repointTransitions(previousState, nextState, newState.getStateId());
+
+    Map<String, List<String>> transRoles =
+        convertStepRolesToTransitionRoles(workflowUiStep.getStepRoles());
+
+    addTransitionsToState(workflow, newState, previousState, nextState, pendingState, transRoles);
+  }
+
+  private PSWorkflow createStepInWorkflow(String workflowName, PSUiWorkflow uiWorkflow) {
+    PSWorkflow workflow =
+        loadWorkflowOrThrow(workflowName, "Invalid workflow: " + workflowName);
+
+    String previousStateName = uiWorkflow.getPreviousStepName();
+    PSState previousState = findPreviousState(workflow, previousStateName);
+    PSState nextState = requireNextState(workflow, previousState, previousStateName);
     PSState pendingState = workflowService.loadWorkflowStateByName("Pending", workflow.getGUID());
 
     // Using the object passed from the client to create the new step
     for (PSUiWorkflowStep workflowUiStep : uiWorkflow.getWorkflowSteps()) {
-      List<PSState> states = workflow.getStates();
-
-      // Create the new state
-      IPSGuid guid = workflow.getGUID();
-      PSState newState = workflowService.createState(guid);
-      newState.setName(workflowUiStep.getStepName());
-      applyStepCreateFields(newState, workflowUiStep, previousState.getSortOrder() + 10);
-
-      // Update the sort order for other states
-      for (PSState stateUpdate : states) {
-        if (stateUpdate.getSortOrder() > previousState.getSortOrder()) {
-          stateUpdate.setSortOrder(stateUpdate.getSortOrder() + 10);
-        }
-      }
-
-      // Add roles to the state
-      List<String> stepRoleNames = new ArrayList<>();
-      List<String> stepRoleNamesWithEnableNotification = new ArrayList<>();
-      for (PSUiWorkflowStepRole stepRole : workflowUiStep.getStepRoles()) {
-        stepRoleNames.add(stepRole.getRoleName());
-        if (stepRole.isEnableNotification()) {
-          stepRoleNamesWithEnableNotification.add(stepRole.getRoleName());
-        }
-      }
-      addWorkflowRolesToState(
-          workflow, newState, stepRoleNames, stepRoleNamesWithEnableNotification);
-
-      // Add the new state to current workflow states
-      states.add(newState);
-
-      // Repoint the previous and next state submit and reject transitions to point to the newly
-      // created state.
-      repointTransitions(previousState, nextState, newState.getStateId());
-
-      Map<String, List<String>> transRoles =
-          convertStepRolesToTransitionRoles(workflowUiStep.getStepRoles());
-
-      addTransitionsToState(workflow, newState, previousState, nextState, pendingState, transRoles);
+      addNewStepToWorkflow(workflow, workflowUiStep, previousState, nextState, pendingState);
     }
 
-    // save the workflow
     workflowService.saveWorkflow(workflow);
     return workflow;
+  }
+
+  /** Edited and previous step names after trimming and the locked-state Approved remap. */
+  record EditedStepNames(String editedName, String previousName) {}
+
+  static String trimOrEmpty(String value) {
+    return value != null ? value.trim() : "";
+  }
+
+  static EditedStepNames editedStepNames(PSUiWorkflow uiWorkflow) {
+    String editedName = trimOrEmpty(uiWorkflow.getWorkflowSteps().get(0).getStepName());
+    String previousName = trimOrEmpty(uiWorkflow.getPreviousStepName());
+
+    // If the step name is Approved, change the names to update the Quick Edit state
+    // The names for locked steps are not editable
+    if (editedName.equals("Approved")) {
+      return new EditedStepNames(QUICK_EDIT_STATE, QUICK_EDIT_STATE);
+    }
+    return new EditedStepNames(editedName, previousName);
+  }
+
+  private PSState findAndRenameState(PSWorkflow workflow, String previousName, String editedName)
+      throws PSWorkflowEditorServiceException {
+    for (PSState state : workflow.getStates()) {
+      if (state.getName().equals(previousName)) {
+        state.setName(editedName);
+        return state;
+      }
+    }
+    throw new PSWorkflowEditorServiceException(
+        MessageFormat.format(PSSteppedWorkflowService.STATE_NOT_FOUND, previousName));
+  }
+
+  static boolean isQuickEditPublish(PSState currentState, String transitionName) {
+    return currentState.getName().equals(QUICK_EDIT_STATE)
+        && transitionName.contentEquals(TRANSITION_NAME_PUBLISH);
+  }
+
+  private List<PSTransition> updateTransitionRoles(
+      PSWorkflow workflow,
+      PSState currentState,
+      List<PSUiWorkflowStepRole> stepRoles,
+      List<String> stepRoleNamesWithEnableNotification)
+      throws PSWorkflowEditorServiceException {
+    Map<String, List<String>> transRoles = convertStepRolesToTransitionRoles(stepRoles);
+    List<PSTransition> transitions = new ArrayList<>();
+
+    for (Entry<String, List<String>> entry : transRoles.entrySet()) {
+      PSTransition transition = getTransitionByName(currentState, entry.getKey());
+      if (transition == null) {
+        throw new PSWorkflowEditorServiceException(
+            "Can't find the transition by given name " + entry.getKey());
+      }
+      List<PSTransitionRole> transitionRoles = new ArrayList<>();
+      List<PSTransitionRole> tempRoles =
+          createTransitionRoles(workflow, transition, entry.getValue());
+      transitionRoles.addAll(tempRoles);
+      transition.setTransitionRoles(transitionRoles);
+      transitions.add(transition);
+
+      if (isQuickEditPublish(currentState, entry.getKey())) {
+        PSTransition updatedRemoveTransition =
+            updateRemoveTransition(
+                workflow, currentState, entry.getValue(), stepRoleNamesWithEnableNotification);
+        transitions.add(updatedRemoveTransition);
+      }
+    }
+    return transitions;
   }
 
   /*
@@ -707,23 +792,11 @@ public class PSSteppedWorkflowService
           "Parameters values are inconsistent with the values passed in the object");
     }
 
-    String stepEditedName = uiWorkflow.getWorkflowSteps().get(0).getStepName();
-    stepEditedName = (stepEditedName != null) ? stepEditedName.trim() : "";
-
-    // Do the step name validation
-    String previousStepName = uiWorkflow.getPreviousStepName();
-    previousStepName = (previousStepName != null) ? previousStepName.trim() : "";
-
-    // If the step name is Approved, change the names to update the Quick Edit state
-    // The names for locked steps are not editable
-    if (stepEditedName.equals("Approved")) {
-      stepEditedName = QUICK_EDIT_STATE;
-      previousStepName = QUICK_EDIT_STATE;
-    }
+    EditedStepNames editedNames = editedStepNames(uiWorkflow);
 
     try {
-      // As is a modify step, have previous step name
-      validateStateName(uiWorkflow.getWorkflowName(), stepEditedName, previousStepName);
+      validateStateName(
+          uiWorkflow.getWorkflowName(), editedNames.editedName(), editedNames.previousName());
     } catch (PSWorkflowEditorServiceException e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       throw e;
@@ -732,78 +805,29 @@ public class PSSteppedWorkflowService
     boolean locked = tryToLockWorkflow(workflowName);
 
     try {
-      // Obtain the workflow from the DB
-      PSWorkflow workflow = getWorkflowFromName(uiWorkflow.getWorkflowName());
-      if (workflow == null) {
-        throw new PSWorkflowEditorServiceException(
-            "Can't find the workflow by given name '" + uiWorkflow.getWorkflowName() + "'.");
-      }
-      workflow = workflowService.loadWorkflow(workflow.getGUID());
-
-      // Update the step name
-      String stepByPreviousName = previousStepName;
-      List<PSState> states = workflow.getStates();
-      PSState currentState = null;
-      for (PSState state : states) {
-        if (state.getName().equals(stepByPreviousName)) {
-          currentState = state;
-          currentState.setName(stepEditedName);
-          break;
-        }
-      }
-
-      if (currentState == null) {
-        throw new PSWorkflowEditorServiceException(
-            MessageFormat.format(PSSteppedWorkflowService.STATE_NOT_FOUND, stepByPreviousName));
-      }
+      PSWorkflow workflow =
+          loadWorkflowOrThrow(
+              uiWorkflow.getWorkflowName(),
+              "Can't find the workflow by given name '" + uiWorkflow.getWorkflowName() + "'.");
+      PSState currentState =
+          findAndRenameState(workflow, editedNames.previousName(), editedNames.editedName());
 
       // Update step description / publishing eligibility / sort order when supplied (#8401).
-      applyStepUpdateFields(currentState, uiWorkflow.getWorkflowSteps().get(0));
+      PSUiWorkflowStep editedStep = uiWorkflow.getWorkflowSteps().get(0);
+      applyStepUpdateFields(currentState, editedStep);
 
-      // Update the step roles
-      List<String> stepRoleNames = new ArrayList<>();
-      List<PSUiWorkflowStepRole> stepRoles = uiWorkflow.getWorkflowSteps().get(0).getStepRoles();
-      List<String> stepRoleNamesWithEnableNotification = new ArrayList<>();
-      for (PSUiWorkflowStepRole stepRole : stepRoles) {
-        stepRoleNames.add(stepRole.getRoleName());
-        if (stepRole.isEnableNotification()) {
-          stepRoleNamesWithEnableNotification.add(stepRole.getRoleName());
-        }
-      }
+      StepRoleNames roleNames = stepRoleNames(editedStep.getStepRoles());
       currentState.setAssignedRoles(new ArrayList<>());
       addWorkflowRolesToState(
-          workflow, currentState, stepRoleNames, stepRoleNamesWithEnableNotification);
+          workflow, currentState, roleNames.names(), roleNames.notifiedNames());
 
-      // Update the transition roles
-      Map<String, List<String>> transRoles = convertStepRolesToTransitionRoles(stepRoles);
-      List<PSTransition> transitions = new ArrayList<>();
-
-      for (Entry<String, List<String>> entry : transRoles.entrySet()) {
-        PSTransition transition = getTransitionByName(currentState, entry.getKey());
-        if (transition == null) {
-          throw new PSWorkflowEditorServiceException(
-              "Can't find the transition by given name " + entry.getKey());
-        }
-        List<PSTransitionRole> transitionRoles = new ArrayList<>();
-        List<PSTransitionRole> tempRoles =
-            createTransitionRoles(workflow, transition, entry.getValue());
-        transitionRoles.addAll(tempRoles);
-        transition.setTransitionRoles(transitionRoles);
-        transitions.add(transition);
-
-        if (currentState.getName().equals(QUICK_EDIT_STATE)
-            && entry.getKey().contentEquals(TRANSITION_NAME_PUBLISH)) {
-          PSTransition updatedRemoveTransition =
-              updateRemoveTransition(
-                  workflow, currentState, entry.getValue(), stepRoleNamesWithEnableNotification);
-          transitions.add(updatedRemoveTransition);
-        }
-      }
-      currentState.setTransitions(transitions);
+      currentState.setTransitions(
+          updateTransitionRoles(
+              workflow, currentState, editedStep.getStepRoles(), roleNames.notifiedNames()));
 
       // Add those roles to Edit transition of Pending and Live states
       if (currentState.getName().equals(QUICK_EDIT_STATE)) {
-        updateApprovedState(workflow, stepRoleNames, stepRoleNamesWithEnableNotification);
+        updateApprovedState(workflow, roleNames.names(), roleNames.notifiedNames());
       }
 
       workflowService.saveWorkflow(workflow);
@@ -1294,6 +1318,93 @@ public class PSSteppedWorkflowService
     return notificationId;
   }
 
+  static List<String> permissionNames(PSState state, boolean excludeRemoveTransition) {
+    List<String> permissionNames = new ArrayList<>();
+    for (PSTransition transition : state.getTransitions()) {
+      // The Remove transition permission is handled by the Publish transition, so it is not
+      // needed when excludeRemoveTransition is set (Approved projection).
+      if (!excludeRemoveTransition || !transition.getName().equals(TRANSITION_NAME_REMOVE)) {
+        permissionNames.add(transition.getLabel());
+      }
+    }
+    return permissionNames;
+  }
+
+  static boolean isAdminOrAssignee(PSAssignedRole assignedRole) {
+    PSAssignmentTypeEnum assignmentRoleType = assignedRole.getAssignmentType();
+    return assignmentRoleType == PSAssignmentTypeEnum.ADMIN
+        || assignmentRoleType == PSAssignmentTypeEnum.ASSIGNEE;
+  }
+
+  static List<PSUiWorkflowStepRoleTransition> roleTransitionsForRole(
+      PSState state, int roleId, boolean excludeRemoveTransition) {
+    List<PSUiWorkflowStepRoleTransition> transitions = new ArrayList<>();
+    for (PSTransition transition : state.getTransitions()) {
+      if (excludeRemoveTransition && transition.getName().equals(TRANSITION_NAME_REMOVE)) {
+        continue;
+      }
+      for (PSTransitionRole tranRole : transition.getTransitionRoles()) {
+        if (tranRole.getRoleId() == roleId) {
+          PSUiWorkflowStepRoleTransition stepRoleTransition =
+              new PSUiWorkflowStepRoleTransition();
+          stepRoleTransition.setTransitionPermission(transition.getLabel());
+          transitions.add(stepRoleTransition);
+        }
+      }
+    }
+    return transitions;
+  }
+
+  /**
+   * Builds the sorted ADMIN/ASSIGNEE step roles for {@code state}. When {@code
+   * notificationRoleIds} is non-null it decides notification (Approved projection, sourced from
+   * Pending); otherwise each assigned role's own notify flag is used.
+   */
+  private List<PSUiWorkflowStepRole> buildStepRoles(
+      PSWorkflow workflow,
+      PSState state,
+      boolean excludeRemoveTransition,
+      Set<Integer> notificationRoleIds) {
+    List<PSUiWorkflowStepRole> stepRoles = new ArrayList<>();
+    for (PSAssignedRole assignedRole : state.getAssignedRoles()) {
+      if (!isAdminOrAssignee(assignedRole)) {
+        continue;
+      }
+      int roleId = assignedRole.getGUID().getUUID();
+      String roleName = getRoleName(workflow, roleId);
+      boolean isNotified =
+          notificationRoleIds != null
+              ? notificationRoleIds.contains(roleId)
+              : assignedRole.isDoNotify();
+      PSUiWorkflowStepRole stepRole = new PSUiWorkflowStepRole(roleName, roleId, isNotified);
+      stepRole.setRoleTransitions(roleTransitionsForRole(state, roleId, excludeRemoveTransition));
+      stepRoles.add(stepRole);
+    }
+    Collections.sort(stepRoles, new WorkFlowRolesComparator());
+    return stepRoles;
+  }
+
+  private PSUiWorkflowStep toUiStep(PSWorkflow workflow, PSState state) {
+    PSUiWorkflowStep uiWorkflowStep = new PSUiWorkflowStep();
+    uiWorkflowStep.setStepName(state.getName());
+    copyStepFields(state, uiWorkflowStep);
+    uiWorkflowStep.setPermissionNames(permissionNames(state, false));
+    uiWorkflowStep.setStepRoles(buildStepRoles(workflow, state, false, null));
+    return uiWorkflowStep;
+  }
+
+  static boolean isApprovedCandidate(PSState state, boolean addApprovedRole) {
+    return excludedStates.contains(state.getName())
+        && addApprovedRole
+        && state.getName().equals(QUICK_EDIT_STATE);
+  }
+
+  private PSUiWorkflowStep toApprovedStep(PSWorkflow workflow, PSState state) {
+    PSUiWorkflowStep approvedState = getApprovedState(workflow, state);
+    approvedState.setPermissionNames(permissionNames(state, true));
+    return approvedState;
+  }
+
   /**
    * Converts an <code>PSWorkflow</code> object to <code>PSUiWorkflow</code>
    *
@@ -1304,11 +1415,8 @@ public class PSSteppedWorkflowService
     PSUiWorkflow uiWorkflow = new PSUiWorkflow();
 
     uiWorkflow.setWorkflowName(workflow.getName());
-    if (workflow.getName().equalsIgnoreCase(workflowService.getDefaultWorkflowName())) {
-      uiWorkflow.setDefaultWorkflow(true);
-    } else {
-      uiWorkflow.setDefaultWorkflow(false);
-    }
+    uiWorkflow.setDefaultWorkflow(
+        workflow.getName().equalsIgnoreCase(workflowService.getDefaultWorkflowName()));
     List<PSUiWorkflowStep> uiWorkflowSteps = new ArrayList<>();
 
     // Flag for Approved state
@@ -1316,82 +1424,11 @@ public class PSSteppedWorkflowService
 
     for (PSState state : workflow.getStates()) {
       if (!excludedStates.contains(state.getName())) {
-        PSUiWorkflowStep uiWorkflowStep = new PSUiWorkflowStep();
-        uiWorkflowStep.setStepName(state.getName());
-        copyStepFields(state, uiWorkflowStep);
-
-        // Set the list of permission names for the current step
-        List<String> permissionNamesForStep = new ArrayList<>();
-
-        for (PSTransition transition : state.getTransitions()) {
-          // Add the transition name to the list
-          permissionNamesForStep.add(transition.getLabel());
-        }
-
-        // Add the list of permission names to the step
-        uiWorkflowStep.setPermissionNames(permissionNamesForStep);
-
-        // Set the list of roles allowed for the current step
-        List<PSUiWorkflowStepRole> uiWorkflowStepRoles = new ArrayList<>();
-
-        for (PSAssignedRole assignedRole : state.getAssignedRoles()) {
-          PSAssignmentTypeEnum assignmentRoleType = assignedRole.getAssignmentType();
-
-          if (assignmentRoleType == PSAssignmentTypeEnum.ADMIN
-              || assignmentRoleType == PSAssignmentTypeEnum.ASSIGNEE) {
-            int roleId = assignedRole.getGUID().getUUID();
-            String roleName = getRoleName(workflow, roleId);
-            boolean isNotified = assignedRole.isDoNotify();
-            PSUiWorkflowStepRole uiWorkflowStepRol =
-                new PSUiWorkflowStepRole(roleName, roleId, isNotified);
-            uiWorkflowStepRoles.add(uiWorkflowStepRol);
-
-            List<PSUiWorkflowStepRoleTransition> uiWorkflowStepRoleTransitions = new ArrayList<>();
-
-            for (PSTransition transition : state.getTransitions()) {
-              List<PSTransitionRole> transitionRoles = transition.getTransitionRoles();
-              for (PSTransitionRole tranRole : transitionRoles) {
-                if (tranRole.getRoleId() == roleId) {
-                  PSUiWorkflowStepRoleTransition uiWorkflowStepRoleTransition =
-                      new PSUiWorkflowStepRoleTransition();
-                  uiWorkflowStepRoleTransition.setTransitionPermission(transition.getLabel());
-                  uiWorkflowStepRoleTransitions.add(uiWorkflowStepRoleTransition);
-                }
-              }
-            }
-
-            uiWorkflowStepRol.setRoleTransitions(uiWorkflowStepRoleTransitions);
-          }
-        }
-
-        // Order the list of roles
-        List<PSUiWorkflowStepRole> workflowStepRoleList = uiWorkflowStepRoles;
-        WorkFlowRolesComparator comp = new WorkFlowRolesComparator();
-        Collections.sort(workflowStepRoleList, comp);
-        uiWorkflowStep.setStepRoles(workflowStepRoleList);
-
-        // Add the step to the list of steps
-        uiWorkflowSteps.add(uiWorkflowStep);
+        uiWorkflowSteps.add(toUiStep(workflow, state));
       }
-
-      if (excludedStates.contains(state.getName()) && addApprovedRole) {
-        if (state.getName().equals(QUICK_EDIT_STATE)) {
-          PSUiWorkflowStep approvedState = getApprovedState(workflow, state);
-
-          List<String> permissionNamesForStep = new ArrayList<>();
-          for (PSTransition transition : state.getTransitions()) {
-            // The Remove transition permissions is handled by Publish transition, so it is not
-            // needed
-            if (!transition.getName().equals(TRANSITION_NAME_REMOVE)) {
-              // Add the transition name to the list
-              permissionNamesForStep.add(transition.getLabel());
-            }
-          }
-
-          approvedState.setPermissionNames(permissionNamesForStep);
-          uiWorkflowSteps.add(approvedState);
-          addApprovedRole = false;
-        }
+      if (isApprovedCandidate(state, addApprovedRole)) {
+        uiWorkflowSteps.add(toApprovedStep(workflow, state));
+        addApprovedRole = false;
       }
     }
     uiWorkflow.setWorkflowSteps(uiWorkflowSteps);
@@ -1408,62 +1445,16 @@ public class PSSteppedWorkflowService
    * @return the workflow step object, never<code>null</code>
    */
   private PSUiWorkflowStep getApprovedState(PSWorkflow workflow, PSState state) {
-    // Consolidate Approved state
+    // Consolidate Approved state: assigned roles come from the Quick Edit state, but
+    // notifications come from the Pending state, and the Remove transition is folded into
+    // Publish. (The former trailing defaultTransitions list was built and never attached to
+    // the step, so it is dropped as dead code with no observable effect.)
     PSUiWorkflowStep workflowApprovedStep = new PSUiWorkflowStep();
     workflowApprovedStep.setStepName("Approved");
     copyStepFields(state, workflowApprovedStep);
 
-    List<PSUiWorkflowStepRole> workflowApprovedStepRoles = new ArrayList<>();
-
-    // Get the assigned roles from Quick Edit state, but notfications come from the Pending state
     Set<Integer> notificationRoles = getNotificationRoleIds(workflow, PENDING_STATE);
-    for (PSAssignedRole assignedRole : state.getAssignedRoles()) {
-      PSAssignmentTypeEnum assignmentRoleType = assignedRole.getAssignmentType();
-
-      if (assignmentRoleType == PSAssignmentTypeEnum.ADMIN
-          || assignmentRoleType == PSAssignmentTypeEnum.ASSIGNEE) {
-        Integer roleId = assignedRole.getGUID().getUUID();
-        String roleName = getRoleName(workflow, roleId);
-        boolean isNotified = notificationRoles.contains(roleId);
-        PSUiWorkflowStepRole uiWorkflowStepRol =
-            new PSUiWorkflowStepRole(roleName, roleId, isNotified);
-        workflowApprovedStepRoles.add(uiWorkflowStepRol);
-
-        List<PSUiWorkflowStepRoleTransition> uiWorkflowStepRoleTransitions = new ArrayList<>();
-
-        for (PSTransition transition : state.getTransitions()) {
-          // The Remove transition permissions is handled by Publish transition, so it is not needed
-          if (!transition.getName().equals(TRANSITION_NAME_REMOVE)) {
-            List<PSTransitionRole> transitionRoles = transition.getTransitionRoles();
-            for (PSTransitionRole tranRole : transitionRoles) {
-              if (tranRole.getRoleId() == roleId) {
-                PSUiWorkflowStepRoleTransition uiWorkflowStepRoleTransition =
-                    new PSUiWorkflowStepRoleTransition();
-                uiWorkflowStepRoleTransition.setTransitionPermission(transition.getLabel());
-                uiWorkflowStepRoleTransitions.add(uiWorkflowStepRoleTransition);
-              }
-            }
-          }
-        }
-
-        uiWorkflowStepRol.setRoleTransitions(uiWorkflowStepRoleTransitions);
-      }
-    }
-
-    List<PSUiWorkflowStepRoleTransition> workflowApprovedStepRoleTransitions = new ArrayList<>();
-
-    for (String transitionName : defaultTransitions) {
-      PSUiWorkflowStepRoleTransition workflowStepRoleTransition =
-          new PSUiWorkflowStepRoleTransition(transitionName);
-
-      workflowApprovedStepRoleTransitions.add(workflowStepRoleTransition);
-    }
-
-    // Order the list of roles
-    List<PSUiWorkflowStepRole> workflowStepRoleList = workflowApprovedStepRoles;
-    WorkFlowRolesComparator comp = new WorkFlowRolesComparator();
-    Collections.sort(workflowStepRoleList, comp);
-    workflowApprovedStep.setStepRoles(workflowStepRoleList);
+    workflowApprovedStep.setStepRoles(buildStepRoles(workflow, state, true, notificationRoles));
 
     return workflowApprovedStep;
   }
