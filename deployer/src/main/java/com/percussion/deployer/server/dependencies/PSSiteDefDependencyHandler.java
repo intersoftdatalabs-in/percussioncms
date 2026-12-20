@@ -60,6 +60,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -252,6 +253,7 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
       return Collections.emptyList();
     }
     List<IPSGuid> templateGuids = new ArrayList<>();
+    Set<IPSGuid> seenTemplateGuids = new LinkedHashSet<>();
     IPSGuid siteGuid = site.getGUID();
     for (Map.Entry<PSPair<IPSGuid, String>, Collection<IPSGuid>> entry :
         associations.entrySet()) {
@@ -264,7 +266,7 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
         continue;
       }
       for (IPSGuid templateGuid : entry.getValue()) {
-        if (templateGuid != null && !templateGuids.contains(templateGuid)) {
+        if (templateGuid != null && seenTemplateGuids.add(templateGuid)) {
           templateGuids.add(templateGuid);
         }
       }
@@ -498,14 +500,10 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
       // associated templates from the site service DTO before XML serialization (#8596).
       psSite.setAssociatedTemplates(loadAssociatedTemplates(psSite));
       str = psSite.toXML();
-    } catch (PSDeployException e) {
-      throw new PSDeployException(
-          DeploymentErrorCodes.UNEXPECTED_ERROR,
-          e,
-          "Unable to generate a dependency file for Site:" + site.getName());
     } catch (Exception e) {
       throw new PSDeployException(
           DeploymentErrorCodes.UNEXPECTED_ERROR,
+          e,
           "Unable to generate a dependency file for Site:" + site.getName());
     }
 
