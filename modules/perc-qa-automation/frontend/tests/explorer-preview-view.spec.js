@@ -66,9 +66,11 @@ const {
   listedPageSiteNames,
   foldSiteName,
   detailRowHasExactName,
-  detailRowMatchesFoldedSite,
-  treeNodeMatchesFoldedSite,
-  isExplorerSiteRootTestId,
+  classifySiteTreeNodes,
+  detailSiteRowMatchesWanted,
+  nonMatchingSiteTestIds,
+  shouldThrowNoPreviewableRow,
+  formatNoPreviewableRowError,
   workflowCheckInPath,
   numericContentIdFromItemId,
 } = require("./helpers/explorer-preview-view");
@@ -246,14 +248,12 @@ async function siteListingHasContent(page, list, listedName) {
 }
 
 /**
- * Open Sites → the site that owns {@code listed} via the explorer tree
- * (peer #3575 / #3684 / #3696). Product site-select lists Pages chrome.
- * GUID path testids still match when {@code data-node-name} /
- * {@code data-folder-path} / visible label fold to Corporate_Investments.
+ * Open the Sites tree node and wait for its site children (#8741 —
+ * extracted from {@code openSitesThenPages}).
  * @param {import("@playwright/test").Page} page
- * @param {object} [listed]
+ * @returns {Promise<{tree: import("@playwright/test").Locator, sitesNode: import("@playwright/test").Locator, siteTreeNodes: import("@playwright/test").Locator}>}
  */
-async function openSitesThenPages(page, listed) {
+async function openSitesTree(page) {
   const tree = page.locator(`[data-testid="${TEST_IDS.tree}"]`);
   const sitesNode = tree
     .locator(
@@ -274,61 +274,83 @@ async function openSitesThenPages(page, listed) {
     '[data-testid^="tree-node-/Sites/"]:not([data-testid="tree-node-/Sites/"])',
   );
   await expect(siteTreeNodes.first()).toBeVisible({ timeout: 15_000 });
+  return { tree, sitesNode, siteTreeNodes };
+}
 
-  const wanted = new Set(
-    listedPageSiteNames(listed).map((n) => foldSiteName(n)),
-  );
-  const listedName = listed && listed.name ? String(listed.name) : "";
-  const list = page.locator(`[data-testid="${TEST_IDS.list}"]`);
-  const seen = [];
+/**
+ * Read every Sites tree-node descriptor and classify it against the
+ * wanted sites via the pure helper (#8741).
+ * @param {import("@playwright/test").Locator} siteTreeNodes
+ * @param {Set<string>} wanted folded wanted site names
+ * @returns {Promise<{seen: string[], matchingTestIds: string[], allSiteTestIds: string[]}>}
+ */
+async function collectSiteTreeNodes(siteTreeNodes, wanted) {
+  const descriptors = [];
   const siteCount = await siteTreeNodes.count();
-
-  const trySiteNode = async (node) => {
-    await node.click({ force: true });
-    await listWaitReady(page);
-    // Best-effort settle wait: same SPA networkidle caveat as above; the
-    // siteListingHasContent re-check below is the hard gate.
-    // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional site-node settle wait; rejection means already settled or still polling.
-    await page.waitForLoadState("networkidle").catch(() => {});
-    return siteListingHasContent(page, list, listedName);
-  };
-
-  /** @type {string[]} */
-  const matchingTestIds = [];
-  /** @type {string[]} */
-  const allSiteTestIds = [];
   for (let i = 0; i < siteCount; i += 1) {
     const node = siteTreeNodes.nth(i);
-    const testid = (await node.getAttribute("data-testid")) || "";
-    if (!isExplorerSiteRootTestId(testid)) {
-      continue;
-    }
-    const nodeName = (await node.getAttribute("data-node-name")) || "";
-    const folderPath = (await node.getAttribute("data-folder-path")) || "";
-    const label = ((await node.innerText().catch(() => "")) || "").trim();
-    seen.push(`${testid}|${nodeName || label}|${folderPath}`);
-    allSiteTestIds.push(testid);
-    const nameMatch =
-      wanted.size === 0 ||
-      treeNodeMatchesFoldedSite(
-        testid,
-        label,
-        nodeName,
-        wanted,
-        folderPath,
-      );
-    if (nameMatch) {
-      matchingTestIds.push(testid);
+    descriptors.push({
+      testid: (await node.getAttribute("data-testid")) || "",
+      nodeName: (await node.getAttribute("data-node-name")) || "",
+      folderPath: (await node.getAttribute("data-folder-path")) || "",
+      label: ((await node.innerText().catch(() => "")) || "").trim(),
+    });
+  }
+  return classifySiteTreeNodes(descriptors, wanted);
+}
+
+/**
+ * Click one site tree node and report whether its listing has content
+ * (#8741 — extracted from {@code openSitesThenPages}).
+ * @param {import("@playwright/test").Page} page
+ * @param {import("@playwright/test").Locator} list
+ * @param {string} listedName
+ * @param {import("@playwright/test").Locator} tree
+ * @param {string} testid
+ * @returns {Promise<boolean>}
+ */
+async function trySiteTreeNode(page, list, listedName, tree, testid) {
+  const node = tree.locator(`[data-testid="${testid}"]`).first();
+  await node.click({ force: true });
+  await listWaitReady(page);
+  // Best-effort settle wait: same SPA networkidle caveat as openSitesTree;
+  // the siteListingHasContent re-check below is the hard gate.
+  // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional site-node settle wait; rejection means already settled or still polling.
+  await page.waitForLoadState("networkidle").catch(() => {});
+  return siteListingHasContent(page, list, listedName);
+}
+
+/**
+ * Try site tree nodes in order; true on the first whose listing has
+ * content (#8741).
+ * @param {import("@playwright/test").Page} page
+ * @param {import("@playwright/test").Locator} list
+ * @param {string} listedName
+ * @param {import("@playwright/test").Locator} tree
+ * @param {string[]} testids
+ * @returns {Promise<boolean>}
+ */
+async function trySiteTreeNodes(page, list, listedName, tree, testids) {
+  for (const testid of testids || []) {
+    if (await trySiteTreeNode(page, list, listedName, tree, testid)) {
+      return true;
     }
   }
+  return false;
+}
 
-  for (const testid of matchingTestIds) {
-    const node = tree.locator(`[data-testid="${testid}"]`).first();
-    if (await trySiteNode(node)) {
-      return;
-    }
-  }
-
+/**
+ * Detail-row phase: from the Sites listing, open each folder row that
+ * matches the wanted site and report whether its listing has content
+ * (#8741 — extracted from {@code openSitesThenPages}).
+ * @param {import("@playwright/test").Page} page
+ * @param {import("@playwright/test").Locator} list
+ * @param {import("@playwright/test").Locator} sitesNode
+ * @param {Set<string>} wanted folded wanted site names
+ * @param {string} listedName
+ * @returns {Promise<boolean>}
+ */
+async function trySiteDetailRows(page, list, sitesNode, wanted, listedName) {
   const siteRows = list.locator(
     'tbody tr[data-testid^="detail-row-"][data-row-kind="folder"]',
   );
@@ -339,32 +361,51 @@ async function openSitesThenPages(page, listed) {
     const row = siteRows.nth(i);
     const rowText = ((await row.innerText().catch(() => "")) || "").trim();
     const itemName = (await row.getAttribute("data-item-name")) || "";
-    const nameMatch =
-      wanted.size === 0 ||
-      detailRowMatchesFoldedSite(rowText, wanted) ||
-      treeNodeMatchesFoldedSite("", rowText, itemName, wanted);
-    if (!nameMatch) continue;
+    if (!detailSiteRowMatchesWanted({ rowText, itemName }, wanted)) continue;
     await openDetailFolderRow(row);
     if (await siteListingHasContent(page, list, listedName)) {
-      return;
+      return true;
     }
     await sitesNode.click({ force: true });
     await listWaitReady(page);
   }
+  return false;
+}
 
-  for (const testid of allSiteTestIds) {
-    if (matchingTestIds.includes(testid)) continue;
-    const node = tree.locator(`[data-testid="${testid}"]`).first();
-    if (await trySiteNode(node)) {
-      return;
-    }
+/**
+ * Open Sites → the site that owns {@code listed} via the explorer tree
+ * (peer #3575 / #3684 / #3696). Product site-select lists Pages chrome.
+ * GUID path testids still match when {@code data-node-name} /
+ * {@code data-folder-path} / visible label fold to Corporate_Investments.
+ * Phases (#8741): matching tree nodes, then matching detail rows, then
+ * the remaining tree nodes; a REST-listed page with no previewable row
+ * fails loudly instead of skipping on H2.
+ * @param {import("@playwright/test").Page} page
+ * @param {object} [listed]
+ */
+async function openSitesThenPages(page, listed) {
+  const { tree, sitesNode, siteTreeNodes } = await openSitesTree(page);
+  const wanted = new Set(
+    listedPageSiteNames(listed).map((n) => foldSiteName(n)),
+  );
+  const listedName = listed && listed.name ? String(listed.name) : "";
+  const list = page.locator(`[data-testid="${TEST_IDS.list}"]`);
+  const { seen, matchingTestIds, allSiteTestIds } =
+    await collectSiteTreeNodes(siteTreeNodes, wanted);
+
+  if (await trySiteTreeNodes(page, list, listedName, tree, matchingTestIds)) {
+    return;
   }
-
-  if (wanted.size > 0 && listed) {
+  if (await trySiteDetailRows(page, list, sitesNode, wanted, listedName)) {
+    return;
+  }
+  const remaining = nonMatchingSiteTestIds(allSiteTestIds, matchingTestIds);
+  if (await trySiteTreeNodes(page, list, listedName, tree, remaining)) {
+    return;
+  }
+  if (shouldThrowNoPreviewableRow(wanted, listed)) {
     throw new Error(
-      `REST listed page ${listedName || listed.id} but Explorer list has no ` +
-        `previewable row after opening site among ${[...wanted].join(", ")} ` +
-        `(tree=${seen.join("; ") || "none"})`,
+      formatNoPreviewableRowError({ listed, listedName, wantedFolded: wanted, seen }),
     );
   }
 }

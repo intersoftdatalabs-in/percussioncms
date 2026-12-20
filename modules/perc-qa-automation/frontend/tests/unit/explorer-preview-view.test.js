@@ -48,6 +48,13 @@ const {
   isListedPageKid,
   isRestFolderKid,
   nestedRestFolderRel,
+  formatSiteTreeSeenEntry,
+  siteTreeNodeMatchesWanted,
+  classifySiteTreeNodes,
+  detailSiteRowMatchesWanted,
+  nonMatchingSiteTestIds,
+  shouldThrowNoPreviewableRow,
+  formatNoPreviewableRowError,
 } = require("../helpers/explorer-preview-view");
 
 describe("explorer-preview-view helpers (#2733)", () => {
@@ -746,11 +753,184 @@ describe("explorer-preview-view helpers (#2733)", () => {
     assert.match(src, /Accept:\s*["']text\/html["']/);
   });
 
+  it("formatSiteTreeSeenEntry prefers nodeName over label (#8741)", () => {
+    assert.equal(
+      formatSiteTreeSeenEntry({
+        testid: "tree-node-/Sites/Corporate_Investments/",
+        nodeName: "CorporateInvestments",
+        folderPath: "//Sites/CorporateInvestments",
+        label: "Corporate_Investments",
+      }),
+      "tree-node-/Sites/Corporate_Investments/|CorporateInvestments|//Sites/CorporateInvestments",
+    );
+    assert.equal(
+      formatSiteTreeSeenEntry({
+        testid: "tree-node-/Sites/Demo/",
+        nodeName: "",
+        folderPath: "",
+        label: "Demo",
+      }),
+      "tree-node-/Sites/Demo/|Demo|",
+    );
+    assert.equal(formatSiteTreeSeenEntry(null), "||");
+  });
+
+  it("siteTreeNodeMatchesWanted folds finder GUID/name/folderPath (#8741)", () => {
+    const wanted = ["corporateinvestments"];
+    // Empty wanted matches every root (legacy wanted.size===0 branch).
+    assert.equal(siteTreeNodeMatchesWanted({}, []), true);
+    assert.equal(siteTreeNodeMatchesWanted(null, new Set()), true);
+    assert.equal(
+      siteTreeNodeMatchesWanted(
+        { testid: "tree-node-/Sites/Corporate_Investments/", label: "", nodeName: "", folderPath: "" },
+        wanted,
+      ),
+      true,
+    );
+    assert.equal(
+      siteTreeNodeMatchesWanted(
+        { testid: "tree-node-/Sites/16777215-101-703/", label: "Corporate Investments", nodeName: "", folderPath: "" },
+        wanted,
+      ),
+      true,
+    );
+    assert.equal(
+      siteTreeNodeMatchesWanted(
+        { testid: "tree-node-/Sites/16777215-101-703/", label: "", nodeName: "", folderPath: "//Sites/CorporateInvestments" },
+        wanted,
+      ),
+      true,
+    );
+    assert.equal(
+      siteTreeNodeMatchesWanted(
+        { testid: "tree-node-/Sites/Enterprise_Investments/", label: "Enterprise_Investments", nodeName: "", folderPath: "" },
+        wanted,
+      ),
+      false,
+    );
+  });
+
+  it("classifySiteTreeNodes keeps roots in order and drops nested nodes (#8741)", () => {
+    const result = classifySiteTreeNodes(
+      [
+        { testid: "tree-node-/Sites/", nodeName: "Sites", folderPath: "", label: "Sites" },
+        {
+          testid: "tree-node-/Sites/Corporate_Investments/",
+          nodeName: "CorporateInvestments",
+          folderPath: "//Sites/CorporateInvestments",
+          label: "Corporate_Investments",
+        },
+        {
+          testid: "tree-node-/Sites/Corporate_Investments/Pages/",
+          nodeName: "Pages",
+          folderPath: "",
+          label: "Pages",
+        },
+        {
+          testid: "tree-node-/Sites/Enterprise_Investments/",
+          nodeName: "",
+          folderPath: "",
+          label: "Enterprise_Investments",
+        },
+      ],
+      ["corporateinvestments"],
+    );
+    assert.deepEqual(result.allSiteTestIds, [
+      "tree-node-/Sites/Corporate_Investments/",
+      "tree-node-/Sites/Enterprise_Investments/",
+    ]);
+    assert.deepEqual(result.matchingTestIds, [
+      "tree-node-/Sites/Corporate_Investments/",
+    ]);
+    assert.deepEqual(result.seen, [
+      "tree-node-/Sites/Corporate_Investments/|CorporateInvestments|//Sites/CorporateInvestments",
+      "tree-node-/Sites/Enterprise_Investments/|Enterprise_Investments|",
+    ]);
+    // Empty wanted: every root is a match.
+    assert.deepEqual(
+      classifySiteTreeNodes(
+        [{ testid: "tree-node-/Sites/Demo/", label: "Demo" }],
+        [],
+      ).matchingTestIds,
+      ["tree-node-/Sites/Demo/"],
+    );
+    assert.deepEqual(classifySiteTreeNodes(null, ["x"]), {
+      seen: [],
+      matchingTestIds: [],
+      allSiteTestIds: [],
+    });
+  });
+
+  it("detailSiteRowMatchesWanted matches row text or exact item name (#8741)", () => {
+    assert.equal(detailSiteRowMatchesWanted({}, []), true);
+    assert.equal(
+      detailSiteRowMatchesWanted(
+        { rowText: "Corporate_Investments\nsite\n/Sites/Corporate_Investments/", itemName: "" },
+        ["corporateinvestments"],
+      ),
+      true,
+    );
+    assert.equal(
+      detailSiteRowMatchesWanted(
+        { rowText: "Folder\n/Sites/x/", itemName: "Corporate Investments" },
+        ["corporateinvestments"],
+      ),
+      true,
+    );
+    assert.equal(
+      detailSiteRowMatchesWanted(
+        { rowText: "Enterprise_Investments", itemName: "Enterprise_Investments" },
+        ["corporateinvestments"],
+      ),
+      false,
+    );
+  });
+
+  it("nonMatchingSiteTestIds returns untried roots in order (#8741)", () => {
+    assert.deepEqual(
+      nonMatchingSiteTestIds(["a", "b", "c"], ["b"]),
+      ["a", "c"],
+    );
+    assert.deepEqual(nonMatchingSiteTestIds([], ["b"]), []);
+    assert.deepEqual(nonMatchingSiteTestIds(null, null), []);
+  });
+
+  it("shouldThrowNoPreviewableRow/formatNoPreviewableRowError fail loudly only for listed pages (#8741)", () => {
+    assert.equal(shouldThrowNoPreviewableRow(new Set(["x"]), { id: "1" }), true);
+    assert.equal(shouldThrowNoPreviewableRow(new Set(), { id: "1" }), false);
+    assert.equal(shouldThrowNoPreviewableRow(["x"], null), false);
+    assert.equal(
+      formatNoPreviewableRowError({
+        listed: { id: "16777215-101-9" },
+        listedName: "",
+        wantedFolded: ["corporateinvestments"],
+        seen: ["tree-node-/Sites/Corporate_Investments/|CorporateInvestments|"],
+      }),
+      "REST listed page 16777215-101-9 but Explorer list has no previewable row after opening site among corporateinvestments (tree=tree-node-/Sites/Corporate_Investments/|CorporateInvestments|)",
+    );
+    assert.match(
+      formatNoPreviewableRowError({
+        listed: { id: "9", name: "Home" },
+        listedName: "Home",
+        wantedFolded: [],
+        seen: [],
+      }),
+      /REST listed page Home.*\(tree=none\)$/,
+    );
+  });
+
   it("preview spec opens REST-listed site via tree-node then Pages (#3696)", () => {
     const specPath = path.join(__dirname, "..", "explorer-preview-view.spec.js");
     const src = fs.readFileSync(specPath, "utf8");
-    assert.match(src, /treeNodeMatchesFoldedSite/);
-    assert.match(src, /isExplorerSiteRootTestId/);
+    // #8741: matching/classification moved to pure helpers; the spec
+    // orchestrates the tree-node, detail-row, then remaining-node phases.
+    assert.match(src, /classifySiteTreeNodes/);
+    assert.match(src, /detailSiteRowMatchesWanted/);
+    assert.match(src, /nonMatchingSiteTestIds/);
+    assert.match(src, /trySiteTreeNodes/);
+    assert.match(src, /trySiteDetailRows/);
+    assert.match(src, /openSitesTree/);
+    assert.match(src, /collectSiteTreeNodes/);
     assert.match(src, /expandSitesTreeNode/);
     assert.match(src, /data-item-name/);
     assert.match(src, /errors\.TimeoutError/);
