@@ -175,6 +175,7 @@ const putSecurity = pipelinesApi.putSecurity as ReturnType<typeof vi.fn>;
 const getHttpDiagnostics = pipelinesApi.getHttpDiagnostics as ReturnType<typeof vi.fn>;
 const testNotifier = pipelinesApi.testNotifier as ReturnType<typeof vi.fn>;
 const getPager = pipelinesApi.getPager as ReturnType<typeof vi.fn>;
+const putPager = pipelinesApi.putPager as ReturnType<typeof vi.fn>;
 const getLastTrace = pipelinesApi.getLastTrace as ReturnType<typeof vi.fn>;
 const deletePipelineApplication = pipelinesApi.deletePipelineApplication as ReturnType<
   typeof vi.fn
@@ -341,6 +342,7 @@ describe("PipelineDetailPanel", () => {
     putSecurity.mockReset();
     putSecurity.mockResolvedValue({ acl: [], notifierRecipients: [] });
     getPager.mockReset();
+    putPager.mockReset();
     getLastTrace.mockReset();
     deletePipelineApplication.mockReset();
     getPipelineIr.mockResolvedValue({ irVersion: "1.0", source: "NATIVE", resources: [] });
@@ -5348,6 +5350,72 @@ describe("PipelineDetailPanel", () => {
     expect(screen.getByTestId("developer-pipe-pager-error").textContent).toContain(
       DEV_MSG.PIPE_PAGER_ERROR,
     );
+  });
+
+  it("Admin saves pager settings and rewrites inputs from the saved values (#8696)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPager.mockResolvedValue({
+      present: true,
+      maxRowsPerPage: 50,
+      maxPages: -1,
+      maxPageLinks: 10,
+      sort: [],
+    });
+    putPager.mockResolvedValue({
+      present: true,
+      maxRowsPerPage: 25,
+      maxPages: 4,
+      maxPageLinks: 7,
+      sort: [{ column: "name", ascending: false }],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-pipe-pager-rows"), {
+      target: { value: "25" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-pager-pages"), {
+      target: { value: "4" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-pager-links"), {
+      target: { value: "7" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-pager-sort-input"), {
+      target: { value: "name:desc\nage" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-pager-save"));
+    await waitFor(() => {
+      expect(putPager).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        present: true,
+        maxRowsPerPage: 25,
+        maxPages: 4,
+        maxPageLinks: 7,
+        sort: [
+          { column: "name", ascending: false },
+          { column: "age", ascending: true },
+        ],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-pager-notice").textContent).toBe(
+        DEV_MSG.PIPE_PAGER_SAVED,
+      );
+    });
+    // Inputs are rewritten from the saved response, not the typed text.
+    expect((screen.getByTestId("developer-pipe-pager-rows") as HTMLInputElement).value).toBe(
+      "25",
+    );
+    expect((screen.getByTestId("developer-pipe-pager-pages") as HTMLInputElement).value).toBe(
+      "4",
+    );
+    expect((screen.getByTestId("developer-pipe-pager-links") as HTMLInputElement).value).toBe(
+      "7",
+    );
+    expect(
+      (screen.getByTestId("developer-pipe-pager-sort-input") as HTMLTextAreaElement).value,
+    ).toBe("name:desc");
   });
 
   it("Non-admin editors do not see the results paging section", async () => {

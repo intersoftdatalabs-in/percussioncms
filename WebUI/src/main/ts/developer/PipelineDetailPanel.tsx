@@ -101,6 +101,7 @@ import type {
   PipelineMapperEntry,
   PipelinePageDataTank,
   PipelinePager,
+  PipelinePagerSort,
   PipelinePagingMeta,
   PipelineRequestTrace,
   PipelineResultPage,
@@ -2008,6 +2009,209 @@ interface PipelineDraftSnapshot {
   cacheDepsInput: string;
 }
 
+/** Parsed pager numeric inputs; `null` when any field is not a number (#8696). */
+export interface PagerSaveInputs {
+  maxRowsPerPage: number;
+  maxPages: number;
+  maxPageLinks: number;
+}
+
+export function parsePagerSaveInputs(
+  rowsInput: string,
+  pagesInput: string,
+  linksInput: string,
+): PagerSaveInputs | null {
+  const maxRowsPerPage = Number.parseInt(rowsInput.trim() || "-1", 10);
+  const maxPages = Number.parseInt(pagesInput.trim() || "-1", 10);
+  const maxPageLinks = Number.parseInt(linksInput.trim() || "10", 10);
+  if (Number.isNaN(maxRowsPerPage) || Number.isNaN(maxPages) || Number.isNaN(maxPageLinks)) {
+    return null;
+  }
+  return { maxRowsPerPage, maxPages, maxPageLinks };
+}
+
+export function parsePagerSortInput(raw: string): PipelinePagerSort[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const idx = line.lastIndexOf(":");
+      if (idx > 0) {
+        const col = line.slice(0, idx).trim();
+        const dir = line.slice(idx + 1).trim().toLowerCase();
+        return { column: col, ascending: dir !== "desc" };
+      }
+      return { column: line, ascending: true };
+    });
+}
+
+export function formatPagerSortLines(sort: PipelinePagerSort[]): string {
+  return sort
+    .map((s) => `${s.column || ""}:${s.ascending === false ? "desc" : "asc"}`)
+    .filter((line) => !line.startsWith(":"))
+    .join("\n");
+}
+
+/** PageTank editor values that differ from the draft snapshot are sent (#8696). */
+export interface PageTankSaveInputs {
+  schema: string;
+  actionField: string;
+  jsonSchema: string;
+  jsonSchemaRef: string;
+  jsonSchemaEnabled: boolean;
+}
+
+export interface PageTankSnapshotValues {
+  pageTankSchema: string;
+  pageTankActionField: string;
+  pageTankJsonSchema: string;
+  pageTankJsonSchemaRef: string;
+  pageTankJsonSchemaEnabled: boolean;
+}
+
+export function buildPageTankSaveBody(
+  snap: PageTankSnapshotValues | null,
+  inputs: PageTankSaveInputs,
+): PipelinePageDataTank {
+  const body: PipelinePageDataTank = {};
+  if (snap == null || inputs.schema !== snap.pageTankSchema) {
+    body.schemaSource = inputs.schema;
+  }
+  if (snap == null || inputs.actionField !== snap.pageTankActionField) {
+    body.actionTypeXmlField = inputs.actionField;
+  }
+  if (snap == null || inputs.jsonSchema !== snap.pageTankJsonSchema) {
+    body.jsonSchema = inputs.jsonSchema;
+  }
+  if (snap == null || inputs.jsonSchemaRef !== snap.pageTankJsonSchemaRef) {
+    body.jsonSchemaRef = inputs.jsonSchemaRef;
+  }
+  if (snap == null || inputs.jsonSchemaEnabled !== snap.pageTankJsonSchemaEnabled) {
+    body.jsonSchemaEnabled = inputs.jsonSchemaEnabled;
+  }
+  return body;
+}
+
+export interface SavedPageTankState {
+  schema: string;
+  actionField: string;
+  jsonSchema: string;
+  jsonSchemaRef: string;
+  jsonSchemaEnabled: boolean;
+}
+
+export function resolveSavedPageTankState(saved: PipelinePageDataTank): SavedPageTankState {
+  return {
+    schema: saved.schemaSource?.trim() || "",
+    actionField: saved.actionTypeXmlField?.trim() || "",
+    jsonSchema: saved.jsonSchema?.trim() || "",
+    jsonSchemaRef: saved.jsonSchemaRef?.trim() || "",
+    jsonSchemaEnabled: saved.jsonSchemaEnabled === true,
+  };
+}
+
+export type BinarySaveValidationError = "sql-required" | "path-required";
+
+export function binarySaveValidationError(
+  path: string,
+  sqlValues: string[],
+): BinarySaveValidationError | null {
+  const hasSqlBinding = sqlValues.every((v) => v.length > 0);
+  const hasAnySql = sqlValues.some((v) => v.length > 0);
+  if (hasAnySql && !hasSqlBinding) {
+    return "sql-required";
+  }
+  if (!path && !hasSqlBinding) {
+    return "path-required";
+  }
+  return null;
+}
+
+export interface BinarySaveBodyInputs {
+  path: string;
+  contentType: string;
+  sqlTable: string;
+  sqlBlobColumn: string;
+  sqlKeyColumn: string;
+  sqlKeyParam: string;
+  hasSqlBinding: boolean;
+  contentDisposition: string;
+  filename: string;
+}
+
+export function buildBinarySaveBody(input: BinarySaveBodyInputs): PipelineBinaryResource {
+  return {
+    path: input.path || undefined,
+    contentType: input.contentType.trim() || "application/octet-stream",
+    ...(input.hasSqlBinding
+      ? {
+          sqlTable: input.sqlTable,
+          sqlBlobColumn: input.sqlBlobColumn,
+          sqlKeyColumn: input.sqlKeyColumn,
+          sqlKeyParam: input.sqlKeyParam,
+        }
+      : {}),
+    ...(input.contentDisposition ? { contentDisposition: input.contentDisposition } : {}),
+    ...(input.filename.trim() ? { filename: input.filename.trim() } : {}),
+  };
+}
+
+export interface BinarySaveCurrentValues {
+  path: string;
+  contentType: string;
+  sqlTable: string;
+  sqlBlobColumn: string;
+  sqlKeyColumn: string;
+  sqlKeyParam: string;
+  contentDisposition: string;
+  filename: string;
+}
+
+export interface SavedBinaryState {
+  /** Fields the save response carried (truthy), to apply to editor state. */
+  applied: Partial<BinarySaveCurrentValues>;
+  /** Snapshot values: response field when present, else the current editor value. */
+  snapshot: BinarySaveCurrentValues;
+}
+
+export function resolveSavedBinaryState(
+  saved: PipelineBinaryResource,
+  current: BinarySaveCurrentValues,
+): SavedBinaryState {
+  return {
+    applied: {
+      ...(saved.path ? { path: saved.path } : {}),
+      ...(saved.contentType ? { contentType: saved.contentType } : {}),
+      ...(saved.sqlTable ? { sqlTable: saved.sqlTable } : {}),
+      ...(saved.sqlBlobColumn ? { sqlBlobColumn: saved.sqlBlobColumn } : {}),
+      ...(saved.sqlKeyColumn ? { sqlKeyColumn: saved.sqlKeyColumn } : {}),
+      ...(saved.sqlKeyParam ? { sqlKeyParam: saved.sqlKeyParam } : {}),
+      ...(saved.contentDisposition ? { contentDisposition: saved.contentDisposition } : {}),
+      ...(saved.filename ? { filename: saved.filename } : {}),
+    },
+    snapshot: {
+      path: saved.path ?? current.path,
+      contentType: saved.contentType || current.contentType,
+      sqlTable: saved.sqlTable ?? current.sqlTable,
+      sqlBlobColumn: saved.sqlBlobColumn ?? current.sqlBlobColumn,
+      sqlKeyColumn: saved.sqlKeyColumn ?? current.sqlKeyColumn,
+      sqlKeyParam: saved.sqlKeyParam ?? current.sqlKeyParam,
+      contentDisposition: saved.contentDisposition ?? current.contentDisposition,
+      filename: saved.filename ?? current.filename,
+    },
+  };
+}
+
+function applySavedBinaryField(
+  value: string | undefined,
+  setter: (value: string) => void,
+): void {
+  if (value !== undefined) {
+    setter(value);
+  }
+}
+
 export function PipelineDetailPanel({
   idOrName,
   onBack,
@@ -3464,27 +3668,14 @@ export function PipelineDetailPanel({
       setPagerNotice(null);
       return false;
     }
-    const maxRowsPerPage = Number.parseInt(pagerRowsInput.trim() || "-1", 10);
-    const maxPages = Number.parseInt(pagerPagesInput.trim() || "-1", 10);
-    const maxPageLinks = Number.parseInt(pagerLinksInput.trim() || "10", 10);
-    if (Number.isNaN(maxRowsPerPage) || Number.isNaN(maxPages) || Number.isNaN(maxPageLinks)) {
+    const parsed = parsePagerSaveInputs(pagerRowsInput, pagerPagesInput, pagerLinksInput);
+    if (!parsed) {
       setPagerSaveError(DEV_MSG.PIPE_PAGER_SAVE_ERROR);
       setPagerNotice(null);
       return false;
     }
-    const sort = pagerSortInput
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-      .map((line) => {
-        const idx = line.lastIndexOf(":");
-        if (idx > 0) {
-          const col = line.slice(0, idx).trim();
-          const dir = line.slice(idx + 1).trim().toLowerCase();
-          return { column: col, ascending: dir !== "desc" };
-        }
-        return { column: line, ascending: true };
-      });
+    const { maxRowsPerPage, maxPages, maxPageLinks } = parsed;
+    const sort = parsePagerSortInput(pagerSortInput);
     pagerInflight.current = true;
     setPagerBusy(true);
     setPagerSaveError(null);
@@ -3501,10 +3692,7 @@ export function PipelineDetailPanel({
       const normalizedRows = String(saved.maxRowsPerPage ?? maxRowsPerPage);
       const normalizedPages = String(saved.maxPages ?? maxPages);
       const normalizedLinks = String(saved.maxPageLinks ?? maxPageLinks);
-      const normalizedSort = (saved.sort ?? sort)
-        .map((s) => `${s.column || ""}:${s.ascending === false ? "desc" : "asc"}`)
-        .filter((line) => !line.startsWith(":"))
-        .join("\n");
+      const normalizedSort = formatPagerSortLines(saved.sort ?? sort);
       setPager(saved);
       setPagerRowsInput(normalizedRows);
       setPagerPagesInput(normalizedPages);
@@ -4183,46 +4371,33 @@ export function PipelineDetailPanel({
       // import stores an opaque `file:name.dtd` schema source that the strict
       // authoring validation rejects, so editing only the action field must
       // not resend it.
-      const snap = draftSnapshotRef.current;
-      const schema = pageTankSchema.trim();
-      const actionField = pageTankActionField.trim();
-      const jsonSchema = pageTankJsonSchema.trim();
-      const jsonSchemaRef = pageTankJsonSchemaRef.trim();
-      const body: PipelinePageDataTank = {};
-      if (snap == null || schema !== snap.pageTankSchema) {
-        body.schemaSource = schema;
-      }
-      if (snap == null || actionField !== snap.pageTankActionField) {
-        body.actionTypeXmlField = actionField;
-      }
-      if (snap == null || jsonSchema !== snap.pageTankJsonSchema) {
-        body.jsonSchema = jsonSchema;
-      }
-      if (snap == null || jsonSchemaRef !== snap.pageTankJsonSchemaRef) {
-        body.jsonSchemaRef = jsonSchemaRef;
-      }
-      if (snap == null || pageTankJsonSchemaEnabled !== snap.pageTankJsonSchemaEnabled) {
-        body.jsonSchemaEnabled = pageTankJsonSchemaEnabled;
-      }
+      const body = buildPageTankSaveBody(draftSnapshotRef.current, {
+        schema: pageTankSchema.trim(),
+        actionField: pageTankActionField.trim(),
+        jsonSchema: pageTankJsonSchema.trim(),
+        jsonSchemaRef: pageTankJsonSchemaRef.trim(),
+        jsonSchemaEnabled: pageTankJsonSchemaEnabled,
+      });
       if (Object.keys(body).length === 0) {
         return true;
       }
       const saved = await putPageTank(idOrName, resource, body);
       if (!isCurrentSelection(gen)) return false;
-      setPageTankSchema(saved.schemaSource?.trim() || "");
-      setPageTankActionField(saved.actionTypeXmlField?.trim() || "");
-      setPageTankJsonSchema(saved.jsonSchema?.trim() || "");
-      setPageTankJsonSchemaRef(saved.jsonSchemaRef?.trim() || "");
-      setPageTankJsonSchemaEnabled(saved.jsonSchemaEnabled === true);
+      const savedState = resolveSavedPageTankState(saved);
+      setPageTankSchema(savedState.schema);
+      setPageTankActionField(savedState.actionField);
+      setPageTankJsonSchema(savedState.jsonSchema);
+      setPageTankJsonSchemaRef(savedState.jsonSchemaRef);
+      setPageTankJsonSchemaEnabled(savedState.jsonSchemaEnabled);
       setPageTankNotice(DEV_MSG.PIPE_PAGE_TANK_SAVED);
       if (draftSnapshotRef.current) {
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
-          pageTankSchema: saved.schemaSource?.trim() || "",
-          pageTankActionField: saved.actionTypeXmlField?.trim() || "",
-          pageTankJsonSchema: saved.jsonSchema?.trim() || "",
-          pageTankJsonSchemaRef: saved.jsonSchemaRef?.trim() || "",
-          pageTankJsonSchemaEnabled: saved.jsonSchemaEnabled === true,
+          pageTankSchema: savedState.schema,
+          pageTankActionField: savedState.actionField,
+          pageTankJsonSchema: savedState.jsonSchema,
+          pageTankJsonSchemaRef: savedState.jsonSchemaRef,
+          pageTankJsonSchemaEnabled: savedState.jsonSchemaEnabled,
         };
       }
       if (!options?.skipIrRefresh) {
@@ -4708,13 +4883,13 @@ export function PipelineDetailPanel({
     const sqlKeyParam = binarySqlKeyParam.trim();
     const sqlValues = [sqlTable, sqlBlobColumn, sqlKeyColumn, sqlKeyParam];
     const hasSqlBinding = sqlValues.every((v) => v.length > 0);
-    const hasAnySql = sqlValues.some((v) => v.length > 0);
-    if (hasAnySql && !hasSqlBinding) {
+    const validationError = binarySaveValidationError(path, sqlValues);
+    if (validationError === "sql-required") {
       setBinaryError(DEV_MSG.PIPE_BINARY_SQL_REQUIRED);
       setBinaryNotice(null);
       return false;
     }
-    if (!path && !hasSqlBinding) {
+    if (validationError === "path-required") {
       setBinaryError(DEV_MSG.PIPE_BINARY_PATH_REQUIRED);
       setBinaryNotice(null);
       return false;
@@ -4724,41 +4899,52 @@ export function PipelineDetailPanel({
     setBinaryError(null);
     setBinaryNotice(null);
     try {
-      const saved = await putBinaryResource(idOrName, resource, {
-        path: path || undefined,
-        contentType: binaryContentType.trim() || "application/octet-stream",
-        ...(hasSqlBinding
-          ? {
-              sqlTable,
-              sqlBlobColumn,
-              sqlKeyColumn,
-              sqlKeyParam,
-            }
-          : {}),
-        ...(binaryDisposition ? { contentDisposition: binaryDisposition } : {}),
-        ...(binaryFilename.trim() ? { filename: binaryFilename.trim() } : {}),
-      });
+      const saved = await putBinaryResource(
+        idOrName,
+        resource,
+        buildBinarySaveBody({
+          path,
+          contentType: binaryContentType,
+          sqlTable,
+          sqlBlobColumn,
+          sqlKeyColumn,
+          sqlKeyParam,
+          hasSqlBinding,
+          contentDisposition: binaryDisposition,
+          filename: binaryFilename,
+        }),
+      );
       if (!isCurrentSelection(gen)) return false;
-      if (saved.path) setBinaryPath(saved.path);
-      if (saved.contentType) setBinaryContentType(saved.contentType);
-      if (saved.sqlTable) setBinarySqlTable(saved.sqlTable);
-      if (saved.sqlBlobColumn) setBinarySqlBlobColumn(saved.sqlBlobColumn);
-      if (saved.sqlKeyColumn) setBinarySqlKeyColumn(saved.sqlKeyColumn);
-      if (saved.sqlKeyParam) setBinarySqlKeyParam(saved.sqlKeyParam);
-      if (saved.contentDisposition) setBinaryDisposition(saved.contentDisposition);
-      if (saved.filename) setBinaryFilename(saved.filename);
+      const savedState = resolveSavedBinaryState(saved, {
+        path: binaryPath,
+        contentType: binaryContentType,
+        sqlTable: binarySqlTable,
+        sqlBlobColumn: binarySqlBlobColumn,
+        sqlKeyColumn: binarySqlKeyColumn,
+        sqlKeyParam: binarySqlKeyParam,
+        contentDisposition: binaryDisposition,
+        filename: binaryFilename,
+      });
+      applySavedBinaryField(savedState.applied.path, setBinaryPath);
+      applySavedBinaryField(savedState.applied.contentType, setBinaryContentType);
+      applySavedBinaryField(savedState.applied.sqlTable, setBinarySqlTable);
+      applySavedBinaryField(savedState.applied.sqlBlobColumn, setBinarySqlBlobColumn);
+      applySavedBinaryField(savedState.applied.sqlKeyColumn, setBinarySqlKeyColumn);
+      applySavedBinaryField(savedState.applied.sqlKeyParam, setBinarySqlKeyParam);
+      applySavedBinaryField(savedState.applied.contentDisposition, setBinaryDisposition);
+      applySavedBinaryField(savedState.applied.filename, setBinaryFilename);
       setBinaryNotice(DEV_MSG.PIPE_BINARY_SAVED);
       if (draftSnapshotRef.current) {
         draftSnapshotRef.current = {
           ...draftSnapshotRef.current,
-          binaryPath: saved.path ?? binaryPath,
-          binaryContentType: saved.contentType || binaryContentType,
-          binarySqlTable: saved.sqlTable ?? binarySqlTable,
-          binarySqlBlobColumn: saved.sqlBlobColumn ?? binarySqlBlobColumn,
-          binarySqlKeyColumn: saved.sqlKeyColumn ?? binarySqlKeyColumn,
-          binarySqlKeyParam: saved.sqlKeyParam ?? binarySqlKeyParam,
-          binaryDisposition: saved.contentDisposition ?? binaryDisposition,
-          binaryFilename: saved.filename ?? binaryFilename,
+          binaryPath: savedState.snapshot.path,
+          binaryContentType: savedState.snapshot.contentType,
+          binarySqlTable: savedState.snapshot.sqlTable,
+          binarySqlBlobColumn: savedState.snapshot.sqlBlobColumn,
+          binarySqlKeyColumn: savedState.snapshot.sqlKeyColumn,
+          binarySqlKeyParam: savedState.snapshot.sqlKeyParam,
+          binaryDisposition: savedState.snapshot.contentDisposition,
+          binaryFilename: savedState.snapshot.filename,
         };
       }
       if (!options?.skipIrRefresh) {
