@@ -90,6 +90,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -98,6 +99,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
+import org.xml.sax.SAXException;
 
 /**
  * See the interface for documentation.
@@ -248,8 +250,7 @@ public class PSSteppedWorkflowService
           "Parameters values are inconsistent with the values passed in the object");
     }
 
-    String name = uiWorkflow.getWorkflowName();
-    name = (name != null) ? name.trim() : "";
+    String name = trimOrEmpty(uiWorkflow.getWorkflowName());
 
     boolean locked = tryToLockWorkflow(name);
 
@@ -259,103 +260,10 @@ public class PSSteppedWorkflowService
 
       IPSGuidManager gmgr = PSGuidManagerLocator.getGuidMgr();
       IPSGuid wfguid = gmgr.createGuid(PSTypeEnum.WORKFLOW);
-      PSWorkflow newWorkflow = new PSWorkflow();
-
-      // Get the base workflow definition from the xml file
-      String validStringXml = loadBaseWorkflow();
-
-      // Restore the workflow definition into the new workflow
-      newWorkflow.fromXML(validStringXml);
-      newWorkflow.setGUID(wfguid);
       long wfId = wfguid.getUUID();
-      newWorkflow.setName(name);
-
-      correctWorkflowRoles(newWorkflow);
-
-      List<PSState> states = newWorkflow.getStates();
-      for (PSState psState : states) {
-        psState.setWorkflowId(wfId);
-        if (psState.getName().equals(QUICK_EDIT_STATE)) {
-          psState.setContentValidValue("i");
-        } else if (psState.getName().equals(ARCHIVE_STATE)) {
-          psState.setContentValidValue("u");
-        }
-        // Set the new workflow ID to the transitions for the current state
-        List<PSTransition> trans = psState.getTransitions();
-        for (PSTransition psTransition : trans) {
-          psTransition.setWorkflowId(wfId);
-          List<PSNotification> transNotifs = psTransition.getNotifications();
-          for (PSNotification psNotification : transNotifs) {
-            psNotification.setWorkflowId(wfId);
-          }
-
-          // ensure all transitions have the notification message set on them
-          List<PSNotification> notifications = psTransition.getNotifications();
-          if (notifications.isEmpty()) {
-            long notificationId = getNotificationId(newWorkflow);
-            PSNotification notif =
-                createNotification(psTransition.getGUID(), wfguid, notificationId);
-            notifications.add(notif);
-            psTransition.setNotifications(notifications);
-          }
-
-          List<PSTransitionRole> transRoles = psTransition.getTransitionRoles();
-          for (PSTransitionRole psTransitionRole : transRoles) {
-            psTransitionRole.setWorkflowId(wfId);
-          }
-        }
-        // Assign the list of modified transitions for the current state
-        // This is important to avoid issues when saving
-        psState.setTransitions(trans);
-
-        // Set the new workflow ID to the aging transitions for the current state
-        List<PSAgingTransition> agtrans = psState.getAgingTransitions();
-        for (PSAgingTransition psAgingTransition : agtrans) {
-          psAgingTransition.setWorkflowId(wfId);
-          List<PSNotification> transNotifs = psAgingTransition.getNotifications();
-          for (PSNotification psNotification : transNotifs) {
-            psNotification.setWorkflowId(wfId);
-          }
-        }
-        psState.setAgingTransitions(agtrans);
-
-        // Set the new workflow ID to the assigned roles for the current state
-        List<PSAssignedRole> assignedRoles = psState.getAssignedRoles();
-        List<PSWorkflowRole> wfRoles = newWorkflow.getRoles();
-        int roleAdminId = getRoleIdByName(wfRoles, "Admin");
-        int roleDesignerId = getRoleIdByName(wfRoles, "Designer");
-
-        for (PSAssignedRole psAssignedRole : assignedRoles) {
-          psAssignedRole.setWorkflowId(wfId);
-          int roleId = psAssignedRole.getGUID().getUUID();
-          PSAssignmentTypeEnum asType =
-              (roleId == roleAdminId || roleId == roleDesignerId)
-                  ? PSAssignmentTypeEnum.ASSIGNEE
-                  : PSAssignmentTypeEnum.READER;
-          psAssignedRole.setAssignmentType(asType);
-        }
-      }
-
-      // Set the new workflow ID to all workflow roles
-      List<PSWorkflowRole> wfRoles = newWorkflow.getRoles();
-      for (PSWorkflowRole psWorkflowRole : wfRoles) {
-        psWorkflowRole.setWorkflowId(wfId);
-      }
-
-      // Set the new workflow ID to all workflow notification definitions
-      List<PSNotificationDef> wfNotifs = newWorkflow.getNotificationDefs();
-      for (PSNotificationDef psNotificationDef : wfNotifs) {
-        psNotificationDef.setWorkflowId(wfId);
-      }
-
-      // Save the workflow
-      workflowService.saveWorkflow(newWorkflow);
-      // Save the staging roles
-      saveStagingRoles(wfId, uiWorkflow.getStagingRoleNames());
-      if (uiWorkflow.isDefaultWorkflow()) {
-        PSWorkFlowUtils.setDefaultWorkflowName(name);
-        folderService.applyWorkflowToContent(null);
-      }
+      PSWorkflow newWorkflow = buildNewWorkflow(name, wfguid);
+      configureNewWorkflow(newWorkflow, wfguid, wfId);
+      persistNewWorkflow(newWorkflow, wfId, uiWorkflow, name);
 
       // Return the workflow from the DB
       return getWorkflow(name);
@@ -365,6 +273,174 @@ public class PSSteppedWorkflowService
       throw new PSWorkflowEditorServiceException(ex.getMessage(), ex);
     } finally {
       if (locked) tryToUnlockWorkflow(name);
+    }
+  }
+
+  /**
+   * Builds the new workflow object from the base workflow definition, assigns the supplied GUID
+   * and (trimmed) name, and ensures the system roles are present as workflow roles.
+   */
+  private PSWorkflow buildNewWorkflow(String name, IPSGuid wfguid)
+      throws IOException, SAXException, PSDataServiceException {
+    PSWorkflow newWorkflow = new PSWorkflow();
+
+    // Get the base workflow definition from the xml file
+    String validStringXml = loadBaseWorkflow();
+
+    // Restore the workflow definition into the new workflow
+    newWorkflow.fromXML(validStringXml);
+    newWorkflow.setGUID(wfguid);
+    newWorkflow.setName(name);
+
+    correctWorkflowRoles(newWorkflow);
+    return newWorkflow;
+  }
+
+  /**
+   * Retargets every nested object of the base workflow definition (states, transitions, aging
+   * transitions, assigned roles, workflow roles, and notification definitions) to the new
+   * workflow id, ensuring each transition carries a notification.
+   */
+  private void configureNewWorkflow(PSWorkflow newWorkflow, IPSGuid wfguid, long wfId) {
+    for (PSState psState : newWorkflow.getStates()) {
+      configureStateForNewWorkflow(psState, newWorkflow, wfguid, wfId);
+    }
+    retargetWorkflowRoles(newWorkflow, wfId);
+    retargetNotificationDefs(newWorkflow, wfId);
+  }
+
+  private void configureStateForNewWorkflow(
+      PSState psState, PSWorkflow newWorkflow, IPSGuid wfguid, long wfId) {
+    psState.setWorkflowId(wfId);
+    applyNewWorkflowContentValidValue(psState);
+    retargetStateTransitions(psState, newWorkflow, wfguid, wfId);
+    retargetAgingTransitions(psState, wfId);
+
+    // Set the new workflow ID to the assigned roles for the current state
+    int roleAdminId = getRoleIdByName(newWorkflow.getRoles(), "Admin");
+    int roleDesignerId = getRoleIdByName(newWorkflow.getRoles(), "Designer");
+    retargetAssignedRoles(psState, wfId, roleAdminId, roleDesignerId);
+  }
+
+  /** Saves the new workflow and its staging roles, applying it as default when requested. */
+  private void persistNewWorkflow(
+      PSWorkflow newWorkflow, long wfId, PSUiWorkflow uiWorkflow, String name)
+      throws IPSGenericDao.LoadException, IPSGenericDao.SaveException {
+    // Save the workflow
+    workflowService.saveWorkflow(newWorkflow);
+    // Save the staging roles
+    saveStagingRoles(wfId, uiWorkflow.getStagingRoleNames());
+    if (uiWorkflow.isDefaultWorkflow()) {
+      PSWorkFlowUtils.setDefaultWorkflowName(name);
+      folderService.applyWorkflowToContent(null);
+    }
+  }
+
+  private void retargetStateTransitions(
+      PSState psState, PSWorkflow newWorkflow, IPSGuid wfguid, long wfId) {
+    // Set the new workflow ID to the transitions for the current state
+    List<PSTransition> trans = psState.getTransitions();
+    for (PSTransition psTransition : trans) {
+      retargetTransition(psTransition, newWorkflow, wfguid, wfId);
+    }
+    // Assign the list of modified transitions for the current state
+    // This is important to avoid issues when saving
+    psState.setTransitions(trans);
+  }
+
+  private void retargetTransition(
+      PSTransition psTransition, PSWorkflow newWorkflow, IPSGuid wfguid, long wfId) {
+    psTransition.setWorkflowId(wfId);
+    retargetNotifications(psTransition.getNotifications(), wfId);
+    // ensure all transitions have the notification message set on them
+    ensureTransitionHasNotification(psTransition, newWorkflow, wfguid);
+    retargetTransitionRoles(psTransition, wfId);
+  }
+
+  private void ensureTransitionHasNotification(
+      PSTransition psTransition, PSWorkflow newWorkflow, IPSGuid wfguid) {
+    ensureNotificationPresent(
+        psTransition,
+        () -> createNotification(psTransition.getGUID(), wfguid, getNotificationId(newWorkflow)));
+  }
+
+  /**
+   * Adds the supplied notification to the transition when it carries none. The supplier is
+   * invoked only in that case, so callers can defer notification creation (and its workflow
+   * lookup) until a notification is actually missing.
+   */
+  static void ensureNotificationPresent(
+      PSTransition psTransition, Supplier<PSNotification> notificationSupplier) {
+    List<PSNotification> notifications = psTransition.getNotifications();
+    if (notifications.isEmpty()) {
+      notifications.add(notificationSupplier.get());
+      psTransition.setNotifications(notifications);
+    }
+  }
+
+  /** Sets the new workflow id on the supplied notifications. */
+  static void retargetNotifications(List<PSNotification> notifications, long wfId) {
+    for (PSNotification psNotification : notifications) {
+      psNotification.setWorkflowId(wfId);
+    }
+  }
+
+  /** Sets the new workflow id on every transition role of the supplied transition. */
+  static void retargetTransitionRoles(PSTransition psTransition, long wfId) {
+    for (PSTransitionRole psTransitionRole : psTransition.getTransitionRoles()) {
+      psTransitionRole.setWorkflowId(wfId);
+    }
+  }
+
+  /** Quick Edit and Archive states keep their special content-valid values on a new workflow. */
+  static void applyNewWorkflowContentValidValue(PSState psState) {
+    if (psState.getName().equals(QUICK_EDIT_STATE)) {
+      psState.setContentValidValue("i");
+    } else if (psState.getName().equals(ARCHIVE_STATE)) {
+      psState.setContentValidValue("u");
+    }
+  }
+
+  /** Sets the new workflow id on the aging transitions of a state and their notifications. */
+  static void retargetAgingTransitions(PSState psState, long wfId) {
+    List<PSAgingTransition> agtrans = psState.getAgingTransitions();
+    for (PSAgingTransition psAgingTransition : agtrans) {
+      psAgingTransition.setWorkflowId(wfId);
+      retargetNotifications(psAgingTransition.getNotifications(), wfId);
+    }
+    psState.setAgingTransitions(agtrans);
+  }
+
+  /** Admin and Designer assigned roles are assignees; every other assigned role is a reader. */
+  static PSAssignmentTypeEnum assignmentTypeForRoleId(
+      int roleId, int roleAdminId, int roleDesignerId) {
+    return (roleId == roleAdminId || roleId == roleDesignerId)
+        ? PSAssignmentTypeEnum.ASSIGNEE
+        : PSAssignmentTypeEnum.READER;
+  }
+
+  /** Sets workflow id and assignment type on every assigned role of a state. */
+  static void retargetAssignedRoles(
+      PSState psState, long wfId, int roleAdminId, int roleDesignerId) {
+    for (PSAssignedRole psAssignedRole : psState.getAssignedRoles()) {
+      psAssignedRole.setWorkflowId(wfId);
+      int roleId = psAssignedRole.getGUID().getUUID();
+      psAssignedRole.setAssignmentType(
+          assignmentTypeForRoleId(roleId, roleAdminId, roleDesignerId));
+    }
+  }
+
+  /** Sets the new workflow id on all workflow roles. */
+  static void retargetWorkflowRoles(PSWorkflow newWorkflow, long wfId) {
+    for (PSWorkflowRole psWorkflowRole : newWorkflow.getRoles()) {
+      psWorkflowRole.setWorkflowId(wfId);
+    }
+  }
+
+  /** Sets the new workflow id on all workflow notification definitions. */
+  static void retargetNotificationDefs(PSWorkflow newWorkflow, long wfId) {
+    for (PSNotificationDef psNotificationDef : newWorkflow.getNotificationDefs()) {
+      psNotificationDef.setWorkflowId(wfId);
     }
   }
 
