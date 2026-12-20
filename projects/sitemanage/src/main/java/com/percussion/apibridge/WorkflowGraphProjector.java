@@ -55,6 +55,25 @@ public final class WorkflowGraphProjector {
     graph.setPackaged(packaged);
     graph.setDefaultWorkflow(defaultWorkflow);
 
+    List<PSState> ordered = orderedStates(states);
+
+    Map<Long, String> namesById = new LinkedHashMap<>();
+    List<WorkflowGraph.Node> nodes = new ArrayList<>();
+    Set<String> seenNames = new LinkedHashSet<>();
+    collectNodes(ordered, namesById, nodes, seenNames);
+
+    List<String> roleNames = new ArrayList<>();
+    Map<Long, String> roleNamesById = collectRoleNames(roles, roleNames);
+    graph.setRoles(roleNames);
+
+    List<WorkflowGraph.Edge> edges = new ArrayList<>();
+    collectEdges(ordered, namesById, roleNamesById, nodes, seenNames, edges);
+    graph.setNodes(nodes);
+    graph.setEdges(edges);
+    return graph;
+  }
+
+  private static List<PSState> orderedStates(List<PSState> states) {
     List<PSState> ordered = new ArrayList<>();
     if (states != null) {
       for (PSState state : states) {
@@ -64,47 +83,54 @@ public final class WorkflowGraphProjector {
       }
     }
     ordered.sort(Comparator.comparingLong(PSState::getStateId).thenComparing(PSState::getName));
+    return ordered;
+  }
 
-    Map<Long, String> namesById = new LinkedHashMap<>();
-    List<WorkflowGraph.Node> nodes = new ArrayList<>();
-    Set<String> seenNames = new LinkedHashSet<>();
+  private static void collectNodes(
+      List<PSState> ordered,
+      Map<Long, String> namesById,
+      List<WorkflowGraph.Node> nodes,
+      Set<String> seenNames) {
     for (PSState state : ordered) {
       String name = state.getName().trim();
       namesById.put(state.getStateId(), name);
       if (seenNames.add(name.toLowerCase(Locale.ROOT))) {
         nodes.add(
-                new WorkflowGraph.Node(
-                    name,
-                    state.getDescription(),
-                    state.getContentValidValue(),
-                    state.getSortOrder()));
+            new WorkflowGraph.Node(
+                name,
+                state.getDescription(),
+                state.getContentValidValue(),
+                state.getSortOrder()));
       }
     }
+  }
 
+  private static Map<Long, String> collectRoleNames(
+      List<PSWorkflowRole> roles, List<String> roleNames) {
     Map<Long, String> roleNamesById = new LinkedHashMap<>();
-    List<String> roleNames = new ArrayList<>();
-    if (roles != null) {
-      for (PSWorkflowRole role : roles) {
-        if (role == null || StringUtils.isBlank(role.getName()) || role.getGUID() == null) {
-          continue;
-        }
-        String roleName = role.getName().trim();
-        roleNamesById.putIfAbsent(role.getGUID().longValue(), roleName);
-        boolean seenRole = false;
-        for (String existing : roleNames) {
-          if (existing.equalsIgnoreCase(roleName)) {
-            seenRole = true;
-            break;
-          }
-        }
-        if (!seenRole) {
-          roleNames.add(roleName);
-        }
+    if (roles == null) {
+      return roleNamesById;
+    }
+    for (PSWorkflowRole role : roles) {
+      if (role == null || StringUtils.isBlank(role.getName()) || role.getGUID() == null) {
+        continue;
+      }
+      String roleName = role.getName().trim();
+      roleNamesById.putIfAbsent(role.getGUID().longValue(), roleName);
+      if (roleNames.stream().noneMatch(existing -> existing.equalsIgnoreCase(roleName))) {
+        roleNames.add(roleName);
       }
     }
-    graph.setRoles(roleNames);
+    return roleNamesById;
+  }
 
-    List<WorkflowGraph.Edge> edges = new ArrayList<>();
+  private static void collectEdges(
+      List<PSState> ordered,
+      Map<Long, String> namesById,
+      Map<Long, String> roleNamesById,
+      List<WorkflowGraph.Node> nodes,
+      Set<String> seenNames,
+      List<WorkflowGraph.Edge> edges) {
     Set<String> seenEdges = new LinkedHashSet<>();
     for (PSState state : ordered) {
       collect(
@@ -126,9 +152,6 @@ public final class WorkflowGraphProjector {
           edges,
           seenEdges);
     }
-    graph.setNodes(nodes);
-    graph.setEdges(edges);
-    return graph;
   }
 
   private static List<String> allowedRoleNames(
