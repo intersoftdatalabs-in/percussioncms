@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-/** REST-GAPS-01: designGaps are structured {code,message} on CT / Template / Slot. */
+/** REST-GAPS-01: designGaps are structured {code,message} on migrated Developer DTOs. */
 @Tag("UnitTest")
 class DesignGapsStructuredTest {
 
@@ -215,5 +215,53 @@ class DesignGapsStructuredTest {
     assertEquals(
         SystemDefAdaptor.CONTROL_PROPERTY_DESIGN_GAPS,
         SystemDefAdaptor.APPLICATION_FLOW_DESIGN_GAPS);
+  }
+
+  @Test
+  void sharedFieldGroupDesignGaps_useSystemDefSeparateCode() {
+    assertEquals(1, SharedFieldsAdaptor.DESIGN_GAPS.size());
+    assertEquals(SharedFieldsAdaptor.DESIGN_GAPS, SharedFieldsAdaptor.CONTROL_PROPERTY_DESIGN_GAPS);
+    DesignGap gap = SharedFieldsAdaptor.DESIGN_GAPS.get(0);
+    assertEquals("SF_SYSTEM_DEF_SEPARATE", gap.getCode());
+    assertGapMessageContains(SharedFieldsAdaptor.DESIGN_GAPS, "SF_SYSTEM_DEF_SEPARATE", "System def");
+    assertGapsWellFormed(SharedFieldsAdaptor.DESIGN_GAPS);
+  }
+
+  @Test
+  void systemDefDesignGaps_useSharedFieldsSeparateCode() {
+    assertEquals(1, SystemDefAdaptor.DESIGN_GAPS.size());
+    assertEquals(
+        "SYS_SHARED_FIELDS_SEPARATE", SystemDefAdaptor.DESIGN_GAPS.get(0).getCode());
+    assertGapMessageContains(
+        SystemDefAdaptor.DESIGN_GAPS, "SYS_SHARED_FIELDS_SEPARATE", "Shared field groups");
+    assertGapsWellFormed(SystemDefAdaptor.DESIGN_GAPS);
+  }
+
+  @Test
+  void controlDesignGaps_useSystemReadonlyCode() {
+    assertEquals(1, ControlAdaptor.DESIGN_GAPS.size());
+    assertEquals("CTL_SYSTEM_READONLY", ControlAdaptor.DESIGN_GAPS.get(0).getCode());
+    assertGapMessageContains(ControlAdaptor.DESIGN_GAPS, "CTL_SYSTEM_READONLY", "read-only");
+    assertGapsWellFormed(ControlAdaptor.DESIGN_GAPS);
+  }
+
+  @Test
+  void localesDesignGaps_useRuntimeOnlyCode() {
+    assertEquals(1, LocalesAdaptor.DESIGN_GAPS.size());
+    assertEquals("LOC_FORMAT_CHAIN_RUNTIME_ONLY", LocalesAdaptor.DESIGN_GAPS.get(0).getCode());
+    assertGapMessageContains(
+        LocalesAdaptor.DESIGN_GAPS, "LOC_FORMAT_CHAIN_RUNTIME_ONLY", "Format resolution chain");
+    assertGapsWellFormed(LocalesAdaptor.DESIGN_GAPS);
+  }
+
+  @Test
+  void serverConfigDesignGaps_useCreateUnsupportedCode() {
+    assertEquals(1, ServerConfigAdaptor.DESIGN_GAPS.size());
+    assertEquals("CFG_CREATE_UNSUPPORTED", ServerConfigAdaptor.DESIGN_GAPS.get(0).getCode());
+    assertGapMessageContains(
+        ServerConfigAdaptor.DESIGN_GAPS,
+        "CFG_CREATE_UNSUPPORTED",
+        "Configuration create is not supported");
+    assertGapsWellFormed(ServerConfigAdaptor.DESIGN_GAPS);
   }
 }

@@ -152,6 +152,7 @@ class SharedFieldsAdaptorTest {
     assertEquals("required", detail.getFields().get(0).getOccurrence());
     assertNotNull(detail.getDesignGaps());
     assertFalse(detail.getDesignGaps().isEmpty());
+    assertEquals("SF_SYSTEM_DEF_SEPARATE", detail.getDesignGaps().get(0).getCode());
   }
 
   @Test

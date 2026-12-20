@@ -4,25 +4,23 @@
 
 import { get, post, put } from "../client";
 import { PATHS } from "../paths";
+import { normalizeContentTypeDesignGaps } from "./contentTypeLists";
 import { unwrapObjectLockSummary, type ContentTypeLockSummary } from "./contentTypesApi";
+import type { DesignGap } from "./designGaps";
 import type { ServerConfigDef } from "./types";
 
 /**
- * Catalog-level design gaps after SY-02 allow-listed PUT ships (REST-GAPS-02).
+ * Catalog-level design gaps after SY-02 allow-listed PUT ships (REST-GAPS-01/02).
  * Server omits these on list rows and may still attach them on detail; SPA falls
- * back when the wire array is missing/empty. Stale pre-write "create / update /
- * save" strings are stripped by {@link withoutStaleServerConfigWriteGap}.
+ * back when the wire array is missing/empty. Structured `{ code, message }`
+ * matches {@code ServerConfigAdaptor.DESIGN_GAPS}.
  */
-export const SERVER_CONFIG_DESIGN_GAPS: string[] = [
-  "Configuration create is not supported via this API (fixed allow-listed set only)",
+export const SERVER_CONFIG_DESIGN_GAPS: DesignGap[] = [
+  {
+    code: "CFG_CREATE_UNSUPPORTED",
+    message: "Configuration create is not supported via this API (fixed allow-listed set only)",
+  },
 ];
-
-/** Drop pre-write catalog strings now that Admin PUT save ships. */
-const STALE_WRITE_GAP =
-  /(?:configuration\s+)?create\s*\/\s*update\s*\/\s*save|update\s*\/\s*save\s+not\s+supported/i;
-
-/** Drop locking-gap strings now that POST lock/unlock ships. */
-const STALE_LOCK_GAP = /locking\s+and\s+concurrent\s+edit/i;
 
 export type ServerConfigWriteBody = {
   /** File text to persist; empty string is allowed by the REST contract. */
@@ -45,34 +43,8 @@ function parseList(payload: unknown): ServerConfigDef[] {
   throw new Error("Unexpected server config list payload type");
 }
 
-/** Normalize designGaps whether Jackson sent an array, a single string, or a wrapper. */
-function asGapList(gaps: unknown): string[] {
-  if (gaps == null) return [];
-  if (Array.isArray(gaps)) {
-    return gaps.filter((g): g is string => typeof g === "string");
-  }
-  if (typeof gaps === "string") {
-    return [gaps];
-  }
-  if (typeof gaps === "object") {
-    const obj = gaps as Record<string, unknown>;
-    const inner = obj.string ?? obj.item ?? obj.designGap;
-    return asGapList(inner);
-  }
-  return [];
-}
-
-/** Drop stale REST write-gap strings now that SY-02 SPA save ships. */
-export function withoutStaleServerConfigWriteGap(
-  gaps: string[] | undefined | null,
-): string[] {
-  const list = asGapList(gaps);
-  if (list.length === 0) return [];
-  return list.filter((g) => !STALE_WRITE_GAP.test(g) && !STALE_LOCK_GAP.test(g));
-}
-
 function withGaps(c: ServerConfigDef): ServerConfigDef {
-  const fromServer = withoutStaleServerConfigWriteGap(c.designGaps);
+  const fromServer = normalizeContentTypeDesignGaps(c.designGaps);
   return {
     ...c,
     designGaps: fromServer.length > 0 ? fromServer : [...SERVER_CONFIG_DESIGN_GAPS],

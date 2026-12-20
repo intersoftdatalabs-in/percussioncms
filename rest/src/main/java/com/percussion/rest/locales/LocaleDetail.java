@@ -18,6 +18,7 @@
 package com.percussion.rest.locales;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.percussion.rest.DesignGap;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.ArrayList;
@@ -38,10 +39,10 @@ public class LocaleDetail extends LocaleSummary {
   private LocaleFormatSummary format;
 
   /**
-   * Design-gap strings. JAXB JSON may unwrap a one-element list to a scalar string; the SPA
-   * Locales editor normalizes that before {@code .map}.
+   * Structured design gaps ({@code code} + {@code message}). JAXB JSON may unwrap a one-element
+   * list to a single object; the SPA Locales editor normalizes that before {@code .map}.
    */
-  private List<String> designGaps = new ArrayList<>();
+  private List<DesignGap> designGaps = new ArrayList<>();
 
   public LocaleDetail() {}
 
@@ -53,11 +54,11 @@ public class LocaleDetail extends LocaleSummary {
     this.format = format;
   }
 
-  public List<String> getDesignGaps() {
+  public List<DesignGap> getDesignGaps() {
     return designGaps;
   }
 
-  public void setDesignGaps(List<String> designGaps) {
+  public void setDesignGaps(List<DesignGap> designGaps) {
     this.designGaps = designGaps != null ? designGaps : new ArrayList<>();
   }
 }

@@ -36,7 +36,11 @@ const sampleDetail = {
   characterEncoding: "UTF-8",
   content: "<Configuration/>",
   designGaps: [
-    "Configuration create is not supported via this API (fixed allow-listed set only)",
+    {
+      code: "CFG_CREATE_UNSUPPORTED",
+      message:
+        "Configuration create is not supported via this API (fixed allow-listed set only)",
+    },
   ],
 };
 
@@ -190,21 +194,24 @@ describe("ServerConfigDetailPanel", () => {
     });
   });
 
-  it("strips stale CFG_GAP_SAVE strings from design gaps", async () => {
+  it("renders structured {code,message} design gaps", async () => {
     getServerConfigDetail.mockResolvedValue({
       ...sampleDetail,
       designGaps: [
-        "Configuration create / update / save not supported via this API",
-        "Locking and concurrent edit are not exposed on this Developer surface",
+        {
+          code: "CFG_CREATE_UNSUPPORTED",
+          message:
+            "Configuration create is not supported via this API (fixed allow-listed set only)",
+        },
       ],
     });
     render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
     await waitFor(() => {
       expect(screen.getByTestId("developer-cfg-gaps")).toBeTruthy();
     });
-    const gaps = screen.getByTestId("developer-cfg-gaps").textContent || "";
-    expect(gaps).not.toMatch(/Locking/i);
-    expect(gaps).not.toMatch(/create\s*\/\s*update\s*\/\s*save/i);
+    const gaps = screen.getByTestId("developer-cfg-gaps");
+    expect(gaps.textContent).toContain("Configuration create is not supported");
+    expect(gaps.querySelector('[data-gap-code="CFG_CREATE_UNSUPPORTED"]')).toBeTruthy();
   });
 
   it("disables save until lock is held then unlocks", async () => {

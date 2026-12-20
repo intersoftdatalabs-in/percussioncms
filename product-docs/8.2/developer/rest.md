@@ -327,7 +327,8 @@ design lock released on save).
 
 JSON objects use the `LocaleDetail` / `LocaleSummary` wire types (fields include `id`,
 `languageString`, `label`, `description`, `status` (`active` / `inactive`), `baseLocale`,
-`hasFormatProfile`, optional `format`, and `designGaps[]` on detail). Auto-translation rows use
+`hasFormatProfile`, optional `format`, and structured `designGaps[]` on detail — code
+`LOC_FORMAT_CHAIN_RUNTIME_ONLY` reports that the format resolution chain is runtime-only). Auto-translation rows use
 `AutoTranslationRow` (`locale`, `contentTypeId` / `contentTypeName`, `workflowId` / `workflowName`,
 `communityId` / `communityName`). PUT accepts **name or id** for content type, workflow, and
 community. Prefer the generated OpenAPI schema as the integration source of truth.
@@ -1702,8 +1703,9 @@ List entries use `SharedFieldGroupSummary`. Detail uses `SharedFieldGroupDetail`
   `mimeTypeMode`, `mimeTypeValue`, `mnemonic`, `errorLabel`, `showInPreview`,
   `showClearBinary`, `includeInMultiFieldQuery`, `visibleToGlobalQuery`,
   `enableTransformation`, `tokenizeSearchContent`
-- `designGaps[]` strings — remaining gap when present: system-def (global
-  fields) is a separate catalog (**Developer → System definition**).
+- `designGaps[]` structured `{ code, message }` — remaining gap when present:
+  `SF_SYSTEM_DEF_SEPARATE` (system-def / global fields is a separate catalog,
+  **Developer → System definition**).
   **Developer → Shared Fields** chrome can create, save, and delete a **group**,
   add or delete nested fields, and save control properties / choices (this
   catalog). Nested POST/DELETE `.../fields` and GET/PUT `.../controlProperties`
@@ -1836,7 +1838,8 @@ Detail uses `SystemDefDetail`:
 - `fieldCount`, `cacheTimeoutMinutes` (read-only)
 - `fields[]`: `name`, `dataType`, `searchable`, `required`, `readOnly`, `occurrence`
   (`optional` / `required` / `oneOrMore` / `zeroOrMore` / `count` / `unknown`)
-- `designGaps[]` strings — shared-field groups (separate catalog)
+- `designGaps[]` structured `{ code, message }` — remaining gap when present:
+  `SYS_SHARED_FIELDS_SEPARATE` (shared-field groups are a separate catalog)
 
 Control property GET/PUT uses Jackson wrap `SystemDefControlProperties` (same
 nested `properties` / `choices` shape as content-type CD-07 and shared-field
@@ -3125,15 +3128,17 @@ content types** against this API. Content-type side chrome remains
 Some Developer detail payloads include a **`designGaps`** array so clients know what the REST
 surface does **not** yet match full Workbench / design-WS capability.
 
-### Structured shape (Content Type, Template, Slot detail)
+### Structured shape (Content Type, Template, Slot, Shared Fields, System Definition, Controls, Locales, Server Configs)
 
-**Breaking change (REST-GAPS-01):** on **content type**, **template**, and **slot** detail responses,
-`designGaps` is no longer a free-text string array. Each entry is a structured object
+**Breaking change (REST-GAPS-01):** on **content type**, **template**, **slot**, **shared field
+group**, **system definition**, **CE control**, **locale**, and **server configuration** detail
+responses, `designGaps` is no longer a free-text string array. Each entry is a structured object
 (`{ "code", "message" }`). Integrators that treated entries as bare strings must update.
-Other Developer catalog detail resources may still return string arrays until migrated.
-There is no dual-shape / dual-version wire for these three paths in this release.
+Remaining Developer catalog peers (pipelines/applications, relationship types, searches, views)
+may still return string arrays until a later slice migrates them.
+There is no dual-shape / dual-version wire for the migrated paths in this release.
 
-On those three detail responses, each gap is a structured object:
+On those migrated detail responses, each gap is a structured object:
 
 ```json
 {
@@ -3151,8 +3156,13 @@ On those three detail responses, each gap is a structured object:
 | **`code`** | Stable machine-readable id for SPA grouping, docs links, and future i18n keys |
 | **`message`** | English human-readable text for operators (this release) |
 
-Do **not** treat these entries as free-text strings on those three detail paths. Other Developer
-catalog detail resources may still return string arrays until migrated.
+Do **not** treat these entries as free-text strings on the migrated detail paths. Remaining
+Developer catalog detail resources may still return string arrays until migrated.
+
+Migrated detail gap codes in this slice: `SF_SYSTEM_DEF_SEPARATE` (shared field group),
+`SYS_SHARED_FIELDS_SEPARATE` (system definition), `CTL_SYSTEM_READONLY` (CE control detail),
+`LOC_FORMAT_CHAIN_RUNTIME_ONLY` (locale detail), and `CFG_CREATE_UNSUPPORTED` (server
+configuration detail).
 
 Clients should render **`message`** when present and fall back to **`code`** (or a legacy string)
 when needed.
@@ -3173,7 +3183,7 @@ constants), not as `no gaps'."
 
 Content-type detail may still include **extra** per-item gaps (for example control-resolution
 failures); those remain on the detail payload only. Structured `{ code, message }` entries apply
-on the Content Type / Template / Slot detail paths described above.
+on the migrated detail paths described above.
 
 ## Content editor controls (catalog)
 
@@ -3200,7 +3210,9 @@ stylesheet. Packaged **system** controls stay read-only (**409**, no file mutati
 | `DELETE` | `/services/cecontrols/{name}` | **Admin.** Delete a user control (removes the user XSL file and refreshes imports) |
 
 JSON objects use the `ControlDef` wire type. POST/PUT JSON is wrapped under a `ControlDef`
-root (JAXB/Jackson UNWRAP_ROOT_VALUE). Prefer the generated OpenAPI schema as the
+root (JAXB/Jackson UNWRAP_ROOT_VALUE). Detail `designGaps` is a structured `{ code, message }`
+array; code `CTL_SYSTEM_READONLY` reports that packaged system controls are read-only (list
+rows omit the catalog-level array). Prefer the generated OpenAPI schema as the
 integration source of truth.
 
 ### Control write contract (Admin)
@@ -3462,8 +3474,9 @@ PUT requires a held design-session lock (**409** if unlocked or held by another 
 
 JSON objects use the `ServerConfigSummary` wire type (`name`, `displayName`, `fileName`,
 `description`, `typeId`, optional `content` / `mimeType` / `characterEncoding` /
-`contentLength`, and detail-only `designGaps`). Prefer the generated OpenAPI schema as the
-integration source of truth.
+`contentLength`, and detail-only structured `designGaps` `{ code, message }`; code
+`CFG_CREATE_UNSUPPORTED` reports that configuration create is not supported). Prefer the
+generated OpenAPI schema as the integration source of truth.
 
 ### Server configuration write contract (Admin)
 

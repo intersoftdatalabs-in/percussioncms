@@ -5,12 +5,17 @@
 import React, { useEffect, useRef, useState } from "react";
 import { isApiError } from "../api/client";
 import {
+  designGapCode,
+  designGapKey,
+  formatDesignGap,
+  type DesignGapWire,
+} from "../api/developer/designGaps";
+import {
   getServerConfigDetail,
   lockServerConfig,
   SERVER_CONFIG_DESIGN_GAPS,
   unlockServerConfig,
   updateServerConfig,
-  withoutStaleServerConfigWriteGap,
 } from "../api/developer/serverConfigsApi";
 import type { ServerConfigDef } from "../api/developer/types";
 import { catalogColors, errorAlert, metaGrid, monoCell } from "./catalogStyles";
@@ -291,15 +296,11 @@ export function ServerConfigDetailPanel({
     }
   }
 
-  const gaps =
+  const gaps: DesignGapWire[] =
     detail != null
-      ? (() => {
-          const filtered = withoutStaleServerConfigWriteGap(detail.designGaps);
-          if (filtered.length > 0) return filtered;
-          return SERVER_CONFIG_DESIGN_GAPS.length > 0
-            ? SERVER_CONFIG_DESIGN_GAPS
-            : [];
-        })()
+      ? detail.designGaps && detail.designGaps.length > 0
+        ? detail.designGaps
+        : SERVER_CONFIG_DESIGN_GAPS
       : [];
 
   const actionToolbar =
@@ -360,7 +361,9 @@ export function ServerConfigDetailPanel({
                   <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.CFG_GAPS}</h3>
                   <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                     {gaps.map((g, i) => (
-                      <li key={`${g}-${i}`}>{g}</li>
+                      <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                        {formatDesignGap(g)}
+                      </li>
                     ))}
                   </ul>
                 </section>

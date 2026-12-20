@@ -93,7 +93,12 @@ const sampleDetail = {
       occurrence: "required",
     },
   ],
-  designGaps: ["control properties not in this chrome"],
+  designGaps: [
+    {
+      code: "SF_SYSTEM_DEF_SEPARATE",
+      message: "System def (global fields) is a separate catalog (Developer System Def)",
+    },
+  ],
 };
 
 describe("SharedFieldGroupDetailPanel", () => {
@@ -143,18 +148,26 @@ describe("SharedFieldGroupDetailPanel", () => {
     expect(onBack).toHaveBeenCalled();
   });
 
-  it("lists the remaining system-def gap without a stale SPA-editor claim", async () => {
+  it("lists the structured system-def gap without a stale SPA-editor claim", async () => {
     getSharedFieldGroupDetail.mockResolvedValue({
       ...sampleDetail,
-      designGaps: ["System def (global fields) is a separate catalog (Developer System Def)"],
+      designGaps: [
+        {
+          code: "SF_SYSTEM_DEF_SEPARATE",
+          message:
+            "System def (global fields) is a separate catalog (Developer System Def)",
+        },
+      ],
     });
     render(<SharedFieldGroupDetailPanel name="shared" onBack={() => undefined} />);
     await waitFor(() => {
       expect(screen.getByTestId("developer-sf-gaps")).toBeTruthy();
     });
-    const gaps = screen.getByTestId("developer-sf-gaps").textContent || "";
+    const gapsSection = screen.getByTestId("developer-sf-gaps");
+    const gaps = gapsSection.textContent || "";
     expect(gaps).toContain("System def");
     expect(gaps).not.toContain("SPA shared-field editor");
+    expect(gapsSection.querySelector('[data-gap-code="SF_SYSTEM_DEF_SEPARATE"]')).toBeTruthy();
     expect(screen.queryByTestId("developer-sf-fields-table")).toBeTruthy();
   });
 

@@ -80,7 +80,12 @@ const sampleDetail = {
       occurrence: "required",
     },
   ],
-  designGaps: ["write not supported"],
+  designGaps: [
+    {
+      code: "SYS_SHARED_FIELDS_SEPARATE",
+      message: "Shared field groups are a separate catalog (Developer Shared Fields)",
+    },
+  ],
 };
 
 describe("SystemDefPanel", () => {
@@ -158,7 +163,9 @@ describe("SystemDefPanel", () => {
       expect(screen.getByTestId("developer-sys-fields-table")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-sys-fields-table").querySelector('[data-sys-field="sys_title"]')).toBeTruthy();
-    expect(screen.getByTestId("developer-sys-gaps")).toBeTruthy();
+    const gaps = screen.getByTestId("developer-sys-gaps");
+    expect(gaps.textContent).toContain("Shared field groups are a separate catalog");
+    expect(gaps.querySelector('[data-gap-code="SYS_SHARED_FIELDS_SEPARATE"]')).toBeTruthy();
     expect(screen.getByTestId("developer-sys-add")).toBeTruthy();
     expect((screen.getByTestId("developer-sys-save") as HTMLButtonElement).disabled).toBe(true);
   });

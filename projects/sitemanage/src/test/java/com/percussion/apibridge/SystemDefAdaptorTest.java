@@ -134,6 +134,7 @@ class SystemDefAdaptorTest {
     assertEquals("required", detail.getFields().get(0).getOccurrence());
     assertNotNull(detail.getDesignGaps());
     assertFalse(detail.getDesignGaps().isEmpty());
+    assertEquals("SYS_SHARED_FIELDS_SEPARATE", detail.getDesignGaps().get(0).getCode());
   }
 
   @Test

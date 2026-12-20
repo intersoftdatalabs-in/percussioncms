@@ -35,7 +35,12 @@ const sampleDetail = {
   choiceSet: null,
   description: "Text edit control",
   parameters: [{ name: "maxlength", dataType: "number", required: false, defaultValue: "255" }],
-  designGaps: ["gap-a"],
+  designGaps: [
+    {
+      code: "CTL_SYSTEM_READONLY",
+      message: "System controls are read-only packaged defaults",
+    },
+  ],
 };
 
 describe("ControlDetailPanel", () => {
@@ -57,7 +62,9 @@ describe("ControlDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-ctl-detail-title").textContent).toContain("Edit Box");
     expect(screen.getByTestId("developer-ctl-params-table")).toBeTruthy();
-    expect(screen.getByTestId("developer-ctl-gaps").textContent).toContain("gap-a");
+    const gaps = screen.getByTestId("developer-ctl-gaps");
+    expect(gaps.textContent).toContain("System controls are read-only packaged defaults");
+    expect(gaps.querySelector('[data-gap-code="CTL_SYSTEM_READONLY"]')).toBeTruthy();
     expect(getControlDetail).toHaveBeenCalledWith("sys_EditBox");
     fireEvent.click(screen.getByTestId("developer-ctl-back"));
     expect(onBack).toHaveBeenCalled();

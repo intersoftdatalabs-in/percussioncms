@@ -11,7 +11,6 @@ import {
   lockServerConfig,
   unlockServerConfig,
   updateServerConfig,
-  withoutStaleServerConfigWriteGap,
   wrapServerConfigForWire,
 } from "../../../../main/ts/api/developer/serverConfigsApi";
 
@@ -27,30 +26,28 @@ describe("serverConfigsApi SY-02 write", () => {
     });
   });
 
-  it("withoutStaleServerConfigWriteGap drops pre-write save gaps", () => {
-    expect(
-      withoutStaleServerConfigWriteGap([
-        "Configuration create / update / save not supported via this API",
-        "Locking and concurrent edit are not exposed on this Developer surface",
-        "Configuration create is not supported via this API (fixed allow-listed set only)",
-      ]),
-    ).toEqual([
-      "Configuration create is not supported via this API (fixed allow-listed set only)",
-    ]);
-    expect(
-      withoutStaleServerConfigWriteGap({
-        string: "Locking and concurrent edit are not exposed on this Developer surface",
-      } as unknown as string[]),
-    ).toEqual([]);
-  });
-
-  it("getServerConfigDetail strips stale gaps and fills defaults when empty", async () => {
+  it("getServerConfigDetail fills structured defaults when wire omits gaps", async () => {
     const spy = vi.spyOn(client, "get").mockResolvedValue({
       name: "LOG_CONFIG",
-      designGaps: ["Configuration create / update / save not supported via this API"],
     });
     const detail = await getServerConfigDetail("LOG_CONFIG");
     expect(detail.designGaps).toEqual(SERVER_CONFIG_DESIGN_GAPS);
+    spy.mockRestore();
+  });
+
+  it("getServerConfigDetail keeps structured server gaps when present", async () => {
+    const serverGaps = [
+      {
+        code: "CFG_CREATE_UNSUPPORTED",
+        message: "Configuration create is not supported via this API (fixed allow-listed set only)",
+      },
+    ];
+    const spy = vi.spyOn(client, "get").mockResolvedValue({
+      name: "LOG_CONFIG",
+      designGaps: serverGaps,
+    });
+    const detail = await getServerConfigDetail("LOG_CONFIG");
+    expect(detail.designGaps).toEqual(serverGaps);
     spy.mockRestore();
   });
 

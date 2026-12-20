@@ -18,7 +18,6 @@ import {
   normalizeControlName,
   unwrapControlDef,
   updateControl,
-  withoutStaleControlWriteGap,
   wrapControlCreateForWire,
 } from "../../../../main/ts/api/developer/controlsApi";
 
@@ -87,39 +86,47 @@ describe("unwrapControlDef / wrapControlCreateForWire", () => {
   });
 });
 
-describe("withoutStaleControlWriteGap", () => {
+describe("control designGaps normalization", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("drops pre-write catalog gap strings", () => {
-    expect(
-      withoutStaleControlWriteGap([
-        "User control create / edit / delete not supported via this API",
-        "User control edit / delete not supported via this API",
-        "System controls are read-only packaged defaults",
-      ]),
-    ).toEqual(["System controls are read-only packaged defaults"]);
+  it("keeps structured {code,message} gaps from the wire", async () => {
+    const serverGaps = [
+      {
+        code: "CTL_SYSTEM_READONLY",
+        message: "System controls are read-only packaged defaults",
+      },
+    ];
+    vi.spyOn(client, "get").mockResolvedValue({
+      name: "sys_EditBox",
+      scope: "system",
+      designGaps: serverGaps,
+    });
+    const detail = await getControlDetail("sys_EditBox");
+    expect(detail.designGaps).toEqual(serverGaps);
   });
 
   it("coerces a JAXB-unwrapped single designGaps string", async () => {
-    expect(
-      withoutStaleControlWriteGap("System controls are read-only packaged defaults"),
-    ).toEqual(["System controls are read-only packaged defaults"]);
     vi.spyOn(client, "get").mockResolvedValue({
       name: "qaCtl",
       scope: "user",
       designGaps: "System controls are read-only packaged defaults",
     });
     const detail = await getControlDetail("qaCtl");
-    expect(detail.designGaps).toEqual(CONTROL_DESIGN_GAPS);
+    expect(detail.designGaps).toEqual(["System controls are read-only packaged defaults"]);
   });
 });
 
 describe("CONTROL_DESIGN_GAPS", () => {
   it("keeps system-control honesty and drops the XSL editor gap", () => {
-    expect(CONTROL_DESIGN_GAPS).toEqual(["System controls are read-only packaged defaults"]);
-    expect(CONTROL_DESIGN_GAPS.join(" ")).not.toMatch(/XSL source editing/i);
+    expect(CONTROL_DESIGN_GAPS).toEqual([
+      {
+        code: "CTL_SYSTEM_READONLY",
+        message: "System controls are read-only packaged defaults",
+      },
+    ]);
+    expect(JSON.stringify(CONTROL_DESIGN_GAPS)).not.toMatch(/XSL source editing/i);
   });
 });
 

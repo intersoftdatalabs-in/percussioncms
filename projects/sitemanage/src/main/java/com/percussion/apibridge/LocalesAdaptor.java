@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 import com.percussion.i18n.PSLocale;
 import com.percussion.i18n.PSLocaleContentUsability;
 import com.percussion.i18n.PSLocaleFormat;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.locales.ILocalesAdaptor;
 import com.percussion.rest.locales.LocaleDesignLockException;
 import com.percussion.rest.locales.LocaleDetail;
@@ -89,8 +90,11 @@ public class LocalesAdaptor implements ILocalesAdaptor {
 
   static final String ADMIN_REQUIRED = "Admin role required to create, update, or delete locales";
 
-  private static final List<String> DESIGN_GAPS =
-      List.of("Format resolution chain (regional → base → en-us defaults) is runtime-only");
+  static final List<DesignGap> DESIGN_GAPS =
+      List.of(
+          DesignGap.of(
+              "LOC_FORMAT_CHAIN_RUNTIME_ONLY",
+              "Format resolution chain (regional → base → en-us defaults) is runtime-only"));
 
   private static final String LANGUAGE_PATTERN = "[a-z]{2,8}(-[a-z0-9]{1,8})*";
 

@@ -133,18 +133,6 @@ function asFieldArray(value: unknown): SystemDefFieldSummary[] {
   return [];
 }
 
-function asStringArray(value: unknown): string[] {
-  if (value == null) return [];
-  if (typeof value === "string") {
-    const t = value.trim();
-    return t ? [t] : [];
-  }
-  if (Array.isArray(value)) {
-    return value.filter((item): item is string => typeof item === "string");
-  }
-  return [];
-}
-
 /** True when the name matches REST create rules (letter, then word chars, max 50). */
 export function isValidSystemDefFieldName(name: string | undefined | null): boolean {
   if (name == null) return false;
@@ -189,7 +177,7 @@ export function unwrapSystemDefDetail(payload: unknown): SystemDefDetail {
     cacheTimeoutMinutes:
       typeof cacheTimeoutMinutes === "number" ? cacheTimeoutMinutes : undefined,
     fields: asFieldArray(raw.fields),
-    designGaps: asStringArray(raw.designGaps),
+    designGaps: normalizeContentTypeDesignGaps(raw.designGaps),
   };
 }
 

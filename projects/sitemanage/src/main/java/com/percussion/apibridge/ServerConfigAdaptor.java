@@ -8,6 +8,7 @@ import com.percussion.design.objectstore.PSLockedException;
 import com.percussion.design.objectstore.server.IPSLockerId;
 import com.percussion.design.objectstore.server.PSServerXmlObjectStore;
 import com.percussion.design.objectstore.server.PSXmlObjectStoreLockerId;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.ObjectLockSummary;
 import com.percussion.rest.serverconfigs.IServerConfigAdaptor;
 import com.percussion.rest.serverconfigs.ServerConfigSummary;
@@ -61,8 +62,11 @@ public class ServerConfigAdaptor implements IServerConfigAdaptor {
 
   static final String SESSION_REQUIRED = "session and user are required for design lock";
 
-  private static final List<String> DESIGN_GAPS =
-      List.of("Configuration create is not supported via this API (fixed allow-listed set only)");
+  static final List<DesignGap> DESIGN_GAPS =
+      List.of(
+          DesignGap.of(
+              "CFG_CREATE_UNSUPPORTED",
+              "Configuration create is not supported via this API (fixed allow-listed set only)"));
 
   private static final Map<PSConfigurationTypes, String> DISPLAY =
       new EnumMap<>(PSConfigurationTypes.class);

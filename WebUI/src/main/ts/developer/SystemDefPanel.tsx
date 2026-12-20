@@ -18,6 +18,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import {
   addSystemDefField,
   deleteSystemDefField,
@@ -1750,8 +1751,10 @@ export function SystemDefPanel(): React.ReactElement {
         <section style={{ marginTop: "16px" }} data-testid="developer-sys-gaps">
           <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SYS_GAPS}</h3>
           <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-            {detail.designGaps.map((g) => (
-              <li key={g}>{g}</li>
+            {detail.designGaps.map((g, i) => (
+              <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                {formatDesignGap(g)}
+              </li>
             ))}
           </ul>
         </section>

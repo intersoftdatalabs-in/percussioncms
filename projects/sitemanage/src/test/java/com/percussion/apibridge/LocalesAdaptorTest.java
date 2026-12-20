@@ -112,8 +112,10 @@ class LocalesAdaptorTest {
     assertEquals("MM/dd/yyyy", d.getFormat().getDatePattern());
     assertNotNull(d.getDesignGaps());
     assertFalse(d.getDesignGaps().isEmpty());
+    assertEquals("LOC_FORMAT_CHAIN_RUNTIME_ONLY", d.getDesignGaps().get(0).getCode());
     assertFalse(
-        d.getDesignGaps().stream().anyMatch(g -> g.contains("RXLOCALEFORMAT create")));
+        d.getDesignGaps().stream()
+            .anyMatch(g -> g.getMessage().contains("RXLOCALEFORMAT create")));
   }
 
   @Test

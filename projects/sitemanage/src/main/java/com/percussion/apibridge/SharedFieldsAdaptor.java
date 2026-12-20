@@ -94,8 +94,11 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
 
   static final String ADMIN_REQUIRED = "Admin role required to read or write shared field groups";
 
-  private static final List<String> DESIGN_GAPS =
-      List.of("System def (global fields) is a separate catalog (Developer System Def)");
+  static final List<DesignGap> DESIGN_GAPS =
+      List.of(
+          DesignGap.of(
+              "SF_SYSTEM_DEF_SEPARATE",
+              "System def (global fields) is a separate catalog (Developer System Def)"));
 
   /**
    * Structured gaps on GET/PUT {@code .../controlProperties} (same remaining work as group
@@ -103,11 +106,7 @@ public class SharedFieldsAdaptor implements ISharedFieldsAdaptor {
    * add/delete, control-property + choice save on detail) has shipped, so no
    * {@code SF_SPA_EDITOR} gap is reported here anymore.
    */
-  static final List<DesignGap> CONTROL_PROPERTY_DESIGN_GAPS =
-      List.of(
-          DesignGap.of(
-              "SF_SYSTEM_DEF_SEPARATE",
-              "System def (global fields) is a separate catalog (Developer System Def)"));
+  static final List<DesignGap> CONTROL_PROPERTY_DESIGN_GAPS = DESIGN_GAPS;
 
   private static final int MAX_FIELD_NAME_LENGTH = 50;
 
