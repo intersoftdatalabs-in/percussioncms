@@ -203,10 +203,15 @@ function inboxResultsSelector() {
  *   catalogEmpty?: boolean,
  *   leafVisible?: boolean,
  *   treeVisible?: boolean,
+ *   h2?: boolean,
  * }} [detail]
  * @returns {boolean}
  */
 function shouldSkipMissingInboxCatalog(detail = {}) {
+  if (detail.h2 === true) {
+    // H2 QA cells must fail instead of soft-skipping (issue #8650 / #3561).
+    return false;
+  }
   if (detail.leafVisible === true) {
     return false;
   }

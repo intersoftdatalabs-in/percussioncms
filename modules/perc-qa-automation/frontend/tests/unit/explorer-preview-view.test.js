@@ -257,6 +257,18 @@ describe("explorer-preview-view helpers (#2733)", () => {
     );
     assert.equal(isH2QaEnv({ TEST_DB_TYPE: "h2" }), true);
     assert.equal(isH2QaEnv({ TEST_DB_TYPE: "mysql" }), false);
+    // QA-mode cells (perc-devctl qa-up) are H2-only and must never skip
+    // Preview on a missing fixture (#8650).
+    assert.equal(isH2QaEnv({ TEST_CMS_URL: "http://127.0.0.1:9993" }), true);
+    assert.equal(isH2QaEnv({ QA_CMS_URL: "http://127.0.0.1:9993" }), true);
+    assert.equal(isH2QaEnv({}), false);
+    assert.equal(
+      shouldSkipListedPagePreview(
+        { listedPage: null, previewableRowCount: 0 },
+        { TEST_CMS_URL: "http://127.0.0.1:9993" },
+      ),
+      false,
+    );
   });
 
   it("encodeCmsRelPath encodes site-name spaces", () => {

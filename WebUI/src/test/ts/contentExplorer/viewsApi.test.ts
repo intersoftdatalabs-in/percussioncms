@@ -90,6 +90,37 @@ describe("unwrapViewExecuteResult", () => {
     expect(unwrapViewExecuteResult(null).children).toEqual([]);
     expect(unwrapViewExecuteResult("x").children).toEqual([]);
   });
+
+  it("normalizes a single-element children object under ViewExecuteResult (#8650)", () => {
+    const out = unwrapViewExecuteResult({
+      ViewExecuteResult: {
+        children: {
+          id: "16777215-101-10002",
+          name: "qa8650inbox_1",
+          title: "qa8650inbox_1",
+          folderPath: "/Assets/qa8650inbox_1",
+          type: "Simple Text",
+        },
+        displayFormatId: 1,
+        totalCount: 1,
+        startIndex: 1,
+        viewName: "Inbox",
+      },
+    });
+    expect(out.children).toHaveLength(1);
+    expect(out.children?.[0]?.id).toBe("16777215-101-10002");
+    expect(out.children?.[0]?.type).toBe("Simple Text");
+    expect(out.totalCount).toBe(1);
+    expect(out.viewName).toBe("Inbox");
+  });
+
+  it("normalizes a flat single-object children payload (#8650)", () => {
+    const out = unwrapViewExecuteResult({
+      children: { id: "9", title: "Solo" },
+    });
+    expect(out.children).toEqual([{ id: "9", title: "Solo" }]);
+    expect(out.totalCount).toBe(1);
+  });
 });
 
 describe("executeView", () => {

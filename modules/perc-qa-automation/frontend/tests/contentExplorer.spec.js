@@ -23,14 +23,22 @@
  * (`http://localhost:9992` by default). Bring it up via:
  * {@code ./docker/scripts/perc-devctl.py up}.</p>
  *
- * <p>Known bugs as of 2026-07-19 are codified as `test.skip` with a
- * clear note so the failures are visible but don't gate the suite.
- * When a bug is fixed, change `test.skip(...)` to `test(...)` and
- * the test will run.</p>
+ * <p>The 2026-07-19 known-bug skips were retired by #8650
+ * (parent #4530): issue #1387 (FolderAdaptor ClassCastException) is fixed,
+ * so `GET /rest/folders/by-path/Assets` returns the {@code Folder}
+ * envelope and item search runs against the modern searchmanagement
+ * {@code POST /services/searchmanagement/search/get/extendedresults}
+ * endpoint (the retired {@code /rest/items/search} path is 404).</p>
  */
 
 const { test, expect } = require("@playwright/test");
-const { loginAsAdmin, BASE_URL, ADMIN_USERNAME } = require("./helpers/auth");
+const {
+  loginAsAdmin,
+  BASE_URL,
+  adminBasicAuthHeaders,
+} = require("./helpers/auth");
+
+const SEARCH_EXTENDED_URL = `${BASE_URL}/Rhythmyx/services/searchmanagement/search/get/extendedresults`;
 
 test.describe("modern React Content Explorer (US1) — feature 992", () => {
   test.beforeEach(async ({ page }) => {
@@ -51,40 +59,53 @@ test.describe("modern React Content Explorer (US1) — feature 992", () => {
     expect(url).not.toContain("/error");
   });
 
-  test("REST: folder children by path", async ({ request }) => {
-    // KNOWN BROKEN: PSDataItemSummary → PSItemSummary ClassCastException in
-    // com.percussion.apibridge.FolderAdaptor:298 (8.2.0-SNAPSHOT). Fix lands
-    // upstream; until then, this test is skipped to surface the gap without
-    // failing CI.
-    test.skip(
-      true,
-      "BUG: FolderAdaptor throws PSDataItemSummary → PSItemSummary ClassCastException; see PR review notes for tracking",
-    );
-
+  test("REST: folder by path resolves the Assets folder", async ({
+    request,
+  }) => {
+    // #1387 fixed: FolderAdaptor returns the Assets root Folder envelope.
     const res = await request.get(
       `${BASE_URL}/Rhythmyx/rest/folders/by-path/Assets`,
-      {
-        headers: { RX_USEBASICAUTH: "true" },
-      },
+      { headers: adminBasicAuthHeaders() },
     );
     expect(res.status()).toBe(200);
     const body = await res.json();
-    expect(Array.isArray(body) || Array.isArray(body.children)).toBeTruthy();
+    expect(body.Errors, "folder-by-path must not return an error envelope").toBeUndefined();
+    const folder = body.Folder || body;
+    expect(folder, "Folder envelope").toBeTruthy();
+    expect(folder.siteName).toBe("Assets");
+    expect(String(folder.id || "").trim().length).toBeGreaterThan(0);
   });
 
-  test("REST: item search", async ({ request }) => {
-    // KNOWN BROKEN: similar ClassCastException on the items endpoint.
-    test.skip(
-      true,
-      "BUG: items endpoint throws ClassCastException; see PR review notes for tracking",
-    );
-
-    const res = await request.get(
-      `${BASE_URL}/Rhythmyx/rest/items/search?query=Page`,
-      { headers: { RX_USEBASICAUTH: "true" } },
-    );
+  test("REST: item search returns paged results", async ({ request }) => {
+    // /rest/items/search is retired (404); modern Explorer search is the
+    // searchmanagement extendedresults POST (formatId is required, GH-2950).
+    const res = await request.post(SEARCH_EXTENDED_URL, {
+      headers: {
+        ...adminBasicAuthHeaders(),
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      data: {
+        SearchCriteria: {
+          query: "Page",
+          formatId: 9,
+          startIndex: 1,
+          maxResults: 10,
+        },
+      },
+    });
     expect(res.status()).toBe(200);
     const body = await res.json();
-    expect(body).toHaveProperty("items");
+    const paged = body.PagedItemPropertiesList || body;
+    expect(paged, "PagedItemPropertiesList envelope").toBeTruthy();
+    expect(Array.isArray(paged.childrenInPage), "childrenInPage").toBe(true);
+    expect(typeof paged.childrenCount).toBe("number");
+    // H2 QA cells seed demo sites by default (#3001), so "Page" matches.
+    expect(paged.childrenCount).toBeGreaterThan(0);
+    expect(paged.childrenInPage.length).toBeGreaterThan(0);
+    for (const row of paged.childrenInPage) {
+      expect(String(row.id || "").trim().length).toBeGreaterThan(0);
+      expect(String(row.name || row.title || "").trim().length).toBeGreaterThan(0);
+    }
   });
 });

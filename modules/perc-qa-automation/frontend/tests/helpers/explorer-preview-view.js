@@ -22,6 +22,8 @@
 
 "use strict";
 
+const { isH2QaEnv } = require("./explorer-qa-fixtures");
+
 const TEST_IDS = Object.freeze({
   shell: "content-explorer-shell",
   tree: "explorer-tree",
@@ -154,21 +156,10 @@ function noListedPageSkipMessage() {
 }
 
 /**
- * QA H2 matrix ({@code TEST_DB_TYPE=h2}) must not soft-skip Preview.
- * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
- * @returns {boolean}
- */
-function isH2QaEnv(env = process.env) {
-  const db = String(env.TEST_DB_TYPE || env.TEST_DATABASE || "")
-    .trim()
-    .toLowerCase();
-  return db === "h2";
-}
-
-/**
  * Soft-skip Preview open only when this is not H2 QA, REST found no page,
- * and the Explorer list has no previewable row. H2 demo-sites fail instead
- * of skip (#3627).
+ * and the Explorer list has no previewable row. H2 demo-sites (and QA-mode
+ * cells, detected via {@link isH2QaEnv}) fail instead of skip (#3627 /
+ * #8650).
  *
  * @param {{
  *   listedPage?: unknown,

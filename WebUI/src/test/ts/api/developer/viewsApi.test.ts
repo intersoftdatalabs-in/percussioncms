@@ -415,6 +415,20 @@ describe("viewsApi write paths", () => {
         ViewExecuteResult: { children: [{ title: "A" }], totalCount: 1 },
       }).children?.[0]?.title,
     ).toBe("A");
+    // Single-element wire list collapses to one object (#8650).
+    expect(
+      unwrapViewExecuteResult({
+        ViewExecuteResult: {
+          children: { title: "Solo" },
+          totalCount: 1,
+          startIndex: 1,
+          viewName: "Inbox",
+        },
+      }).children,
+    ).toEqual([{ title: "Solo" }]);
+    expect(
+      unwrapViewExecuteResult({ children: { title: "Flat" } }).children,
+    ).toEqual([{ title: "Flat" }]);
   });
 
   it("unwraps GET /services/views/{idOrName} Jackson root", async () => {
