@@ -2,7 +2,7 @@
 
 |          Field           |                                                                       Value                                                                        |
 |--------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Status**               | **Active — product direction (rev 4.1, 2026-07-27)**                                                                                               |
+| **Status**               | **Active — product direction (rev 4.2, 2026-12-20; statuses reconciled to `WebUI/src/main/ts/registry.ts`)**                                     |
 | **Supersedes**           | Track A (Dojo→jQuery as product strategy), Track B dual-mode / soft cutover, bridge-first hybrid, dual production modes, “carry jQuery into React” |
 | **Canonical SPA design** | [`#000-pure-react-spa/design.md`](../#000-pure-react-spa/design.md) (infra PRs 1–9)                                                                |
 | **Module**               | `WebUI/` (React + TypeScript + Vite)                                                                                                               |
@@ -31,15 +31,18 @@
 
 SPA program PR-1…PR-9 built the **front door and shell**:
 
-|   Wave    |                                   What landed                                    |                             Honest status                             |
-|-----------|----------------------------------------------------------------------------------|-----------------------------------------------------------------------|
-| Login     | React `LoginPage` on `rxlogin.jsp`                                               | **Product path** — verify CSRF/errors/return on real CMS              |
-| App shell | TopNav, bootstrap, 401→login, BrowserRouter + filter                             | **Chrome only**                                                       |
-| Routes    | Home, Publish, Workflow, Admin, WB, Explorer mounted                             | **Embedded shells** — functional depth varies; many not product-ready |
-| Cutover   | `index.jsp` → SPA for modern views; obsolete `*Modern.jsp` product hosts deleted | **Routing done**                                                      |
-| Gadgets   | React gadgets section on Home                                                    | **Compose done** — verify widgets work                                |
+|   Wave    |                                   What landed                                    |                                                    Honest status                                                     |
+|-----------|----------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------|
+| Login     | React `LoginPage` on `rxlogin.jsp`                                               | **Shipped** — CSRF/errors/return wired (`auth`/`login` modules)                                                      |
+| App shell | TopNav, bootstrap, 401→login, BrowserRouter + filter                             | **Shipped** (`app/layout`, `app/routes.tsx`)                                                                         |
+| Routes    | SPA entries `home`, `publish`, `workflow`, `admin`, `widget-builder`, `developer`, `design`, `architecture`, `explorer`, `profile`, `assembly`, `editor`, `actionpage` | **Shipped shells** — registry lists `HomeShell`, `PublishingShell`, `WidgetBuilderApp`, `UnavailableView`, `ContentExplorerShell`, `ContentBrowser`, `ClipboardPanel`, `SiteCopyWizard`, `SiteCreateWizard`, `SubfolderCopyWizard`, `DependencyViewer`, `RelationshipsView`, `SearchPanel`, `FolderSecurityPanel`, `ActionToolbar`, `ContextMenu`, `WorkflowAdminShell` (redirect → Admin), `AdminShell`, `DeveloperShell`, `DesignShell`, `ArchitectureShell`, `ActionPageHost`, `Dashboard` + widgets — functional depth varies |
+| Cutover   | `index.jsp` → SPA for modern views; obsolete `*Modern.jsp` product hosts deleted | **Routing done**                                                                                                     |
+| Gadgets   | React gadgets section on Home (`Dashboard` + widget set)                         | **Compose done** — each gadget is interactive (no `UnavailableGadgetShell` stubs remain)                             |
 
-**Vendor Dojo library** was removed from the tree (security). Residual `ps.*` Active Assembly code and jQuery/JSF/GWT layers still exist as **legacy debt to eliminate or replace in React**, not as a long-lived second product UI.
+**Vendor Dojo library** and the vendor `ps.*` Active Assembly runtime were removed from the tree
+(#1197, #8541). Residual jQuery/legacy JSP layers still exist only as **legacy debt to eliminate or
+replace in React** — never as a long-lived second product UI. The former JSF Admin/Publishing,
+GWT `PCM-PkgMgtUI/`, and `WebUI/war/cui/` layers are retired (see `ui-layer-inventory.md`).
 
 ---
 
@@ -63,7 +66,7 @@ Browser
 | New pages                                                   | SPA route (+ server allowlist if deep-linked)                                                            |
 | Legacy full-page exits                                      | Temporary only until that feature is React; then delete exit                                             |
 | Residual `PercModernUI.mount`                               | Only until that host is rewritten or deleted — **no new hosts**                                          |
-| jQuery / Knockout / JSF / GWT / residual Dojo-shaped `ps.*` | **Debt only.** Never import into SPA. Touch only to fix blockers or to **delete** after React acceptance |
+| jQuery / Knockout / JSF / GWT / residual Dojo-shaped `ps.*` | **Debt only** (retired layers: JSF Admin/Publishing, GWT `PCM-PkgMgtUI/`, `war/cui/`, Dojo/`ps.*`). Never import into SPA. Touch only to fix blockers or to **delete** |
 
 ---
 
@@ -80,18 +83,19 @@ Status meanings:
 
 ### Wave 0 — Front door (keep green)
 
-|  Surface   |          Entry           |     Status      |                Notes                 |
-|------------|--------------------------|-----------------|--------------------------------------|
-| Login      | `/rxlogin.jsp`           | Partial → prove | CSRF, locales, errors, return to SPA |
-| App chrome | TopNav / user menu / 401 | Partial → prove | Roles hide/show; logout              |
+|  Surface   |          Entry           |     Status      |                             Notes                             |
+|------------|--------------------------|-----------------|---------------------------------------------------------------|
+| Login      | `/rxlogin.jsp`           | Partial         | React `LoginPage` shipped (CSRF, locales, errors, return SPA) |
+| App chrome | TopNav / user menu / 401 | Partial         | React shell: roles hide/show, logout, deep links              |
 
 ### Wave 1 — **Home first (current focus)**
 
-| Surface  |             Entry             |          Status          |                       Notes                        |
-|----------|-------------------------------|--------------------------|----------------------------------------------------|
-| **Home** | `/cm/app/home`, `?entry=home` | **Shell — not accepted** | User report: shell visible, **nothing functional** |
+| Surface  |             Entry             |          Status          |                                                                 Notes                                                                 |
+|----------|-------------------------------|--------------------------|---------------------------------------------------------------------------------------------------------------------------------------|
+| **Home** | `/cm/app/home`, `?entry=home` | **Partial — SPA shipped** | `HomeShell` renders all six SPA sections on `/home/*` from REST; formal acceptance checklist below still pending sign-off |
 
-**Home sections (each must work):**
+**Home sections (each must work):** all six are implemented under
+`WebUI/src/main/ts/home/sections/` and surfaced by `HomeShell`:
 
 |  Section  |          Route           |                                Must work                                |
 |-----------|--------------------------|-------------------------------------------------------------------------|
@@ -119,26 +123,30 @@ Status meanings:
 
 ### Wave 2 — Primary SPA features (after Home accepted)
 
-Order (adjust only with product reason):
+Order (adjust only with product reason) — each entry is now shipped as a React shell in
+`WebUI/src/main/ts/registry.ts` (`26-119`):
 
-1. **Publish** (`PublishingShell`) — sites, status, logs, design, runtime
-2. **Explorer** (`ContentExplorerShell`) — tree, list, open, core actions
-3. **Admin tools** (`AdminShell`) — tasks, logs, notifications, tools
-4. **Workflow admin** (`WorkflowAdminShell`) — workflows, roles, users, categories
-5. **Widget Builder** (`WidgetBuilderApp`) — if still product-enabled
+1. **Publish** (`PublishingShell`) — `/publish/{sites,status,logs,design,runtime}` (sites, status, logs, design, runtime, editions)
+2. **Explorer** (`ContentExplorerShell`) — `/explorer` primary product path; tree, detail list, open, core actions + `ContentBrowser` picker and panels (`ClipboardPanel`, `SiteCopyWizard`, `SubfolderCopyWizard`, `DependencyViewer`, `RelationshipsView`, `SearchPanel`, `FolderSecurityPanel`, `ActionToolbar`, `ContextMenu`)
+3. **Admin tools** (`AdminShell`) — `/admin/{tasks,logs,notifications,tools,packages,workflow,roles,users,categories}`; unified Admin shell (#3088)
+4. **Workflow admin** (`WorkflowAdminShell`) — folded into `AdminShell` (#3088); registry keeps a redirect-only entry
+5. **Widget Builder** (`WidgetBuilderApp`) — `/widget-builder`
+6. **Developer** (`DeveloperShell`) — `/developer/<section>` (content types, templates, slots, keywords, locales, shared fields, system def, item filters, display formats, action menus, searches, views, extensions, relationship types, workflows, server configs, application files, file/database explorer, problems, object sorter, controls, sites, communities, roles, …)
+7. **Design / Architecture** (`DesignShell` `/design/*`, `ArchitectureShell` `/architecture/*`) — template library + page-template layout/metadata, site nav tree + section dialogs/blog authoring
+8. **Editor / Active Assembly / Action Page** (`EditorHost` `/editor`, `AssemblyHost`/`AssemblyCompareHost` `/assembly`, `ActionPageHost` `/actionpage`) — React editor + AA hosts
 
 Same rule: **feature checklist per screen**, then delete legacy peer.
 
 ### Wave 3 — Remaining product surfaces (SPA or retire)
 
-|                         Surface                          |     Today     |                                                                                       Direction                                                                                        |
-|----------------------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Editor (webmgt / AA)                                     | Legacy exit   | React rewrite (large); interim: fix critical bugs only                                                                                                                                 |
-| Design / Architecture                                    | Legacy exit   | React or retire paths — **placeholder track:** [`design-templates-item-types/`](../design-templates-item-types/README.md) (page + non-page templates, Non-asset items; gaps from Home) |
-| Residual dialog hosts (pickers, search panel, US7 tools) | Bridge mounts | SPA dialogs / explorer actions; then **delete** hosts                                                                                                                                  |
-| Package Manager (GWT)                                    | Legacy        | React when scheduled                                                                                                                                                                   |
-| JSF admin/publishing residual                            | Packaging     | Prefer SPA Admin/Publish; delete dead JSF                                                                                                                                              |
-| Desktop CE / Eclipse                                     | Out of band   | Not SPA; do not block Home                                                                                                                                                             |
+|                         Surface                          |                        Today                        |                                                                               Direction                                                                                |
+|----------------------------------------------------------|-----------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Editor (webmgt / AA)                                     | **React SPA** (`EditorHost` `/editor`, `AssemblyHost`/`AssemblyCompareHost` `/assembly`) | Continue feature depth in React; legacy AA Dojo/ps runtime and JSP hosts retired (#8344, #8541) |
+| Design / Architecture                                    | **React SPA** (`DesignShell` `/design`, `ArchitectureShell` `/architecture`) | Continue feature depth per [`design-templates-item-types/`](../design-templates-item-types/README.md); classic template-editor JSPs retired (#8226) |
+| Residual dialog hosts (pickers, search panel, US7 tools) | **SPA panels** in Explorer shell (`ContentBrowser`, `SearchPanel`, `ClipboardPanel`, `DependencyViewer`, `RelationshipsView`, wizards) | Keep deleting residual bridge JSPs (pilot hosts retired #8173/#8075); `PercModernUI.mount` is delete-bound only |
+| Package Manager (GWT)                                    | **React** — `AdminShell` → Packages tab (`PackagesSection`: packages / visibility / builder) | GWT `PCM-PkgMgtUI/` deleted (#8053 / PR #8058); no GWT remains |
+| JSF admin/publishing residual                            | **Retired** — Admin 100% retired (`AdminShell` replaces all JSF tools); Publishing JSF pages deleted (#1819); `/ui/publishing` + `/ui/pubruntime` are redirect stubs to `PublishingShell` | Dead commented JSF/MyFaces/Trinidad config in `cm/WEB-INF/web.xml` and `js/jsf/Utils.js` removed (#8686); no JSF layer remains |
+| Desktop CE / Eclipse                                     | Out of band                                         | Not SPA; do not block Home                                                                                                                                             |
 
 ---
 
@@ -184,9 +192,12 @@ Earlier plans used **Track A = Dojo→jQuery** and **Track B = React**. That spl
 
 ## 7. Immediate next work (execution)
 
-1. **Home functional recovery (Wave 1)** — diagnose why shell is empty/non-functional (API paths, CSRF, bootstrap, section routing, open-item, create wizards, gadgets). Fix until Home checklist is green.
-2. Update residual docs/AGENTS as Home acceptance lands.
-3. Then Wave 2 screen by screen with the same bar.
+1. **Acceptance depth per screen (Waves 1–3)** — the React shells are mounted; drive the remaining
+   per-screen acceptance checklists (features load data, act, navigate, errors, roles) and delete the
+   last legacy peers as each surface is accepted.
+2. Update residual docs/AGENTS as each acceptance lands (keep `ui-layer-inventory.md` aligned with
+   `WebUI/src/main/ts/registry.ts`).
+3. Keep the §8 verification standard on every screen increment.
 
 Infra PRs (login shell, cutover, path URLs) stay; **value is measured by accepted screens**, starting with Home.
 
@@ -211,7 +222,7 @@ Infra PRs (login shell, cutover, path URLs) stay; **value is measured by accepte
 | [`#000-pure-react-spa/design.md`](../#000-pure-react-spa/design.md)                                 | SPA entry, bootstrap, router, PR 1–9 history                |
 | [`#000-pure-react-spa/residual-bridge-embeds.md`](../#000-pure-react-spa/residual-bridge-embeds.md) | Residual mounts to eliminate                                |
 | [`WebUI/AGENTS.md`](../../../WebUI/AGENTS.md)                                                       | Module agent rules (React-only product)                     |
-| [`ui-layer-inventory.md`](ui-layer-inventory.md)                                                    | Historical inventory (may lag; this plan wins on direction) |
+| [`ui-layer-inventory.md`](ui-layer-inventory.md)                                                    | Layer inventory (reconciled 2026-12-20; this plan wins on direction) |
 
 ---
 
