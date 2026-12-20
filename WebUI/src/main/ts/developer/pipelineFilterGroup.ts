@@ -539,3 +539,188 @@ export function removeNestedFilterPredicate(
     children: children.filter((_, i) => i !== index),
   });
 }
+
+/**
+ * Recursive depth-3+ editing helpers (#8537). A filter path is the list of
+ * child indexes from the root GROUP to a node: `[]` is the root group,
+ * `[1]` is the root's second child, `[1, 0]` is that child's first child,
+ * and so on. Paths address actual `children` entries (predicates and
+ * groups alike), so a GROUP at any depth can be rendered, re-operated, and
+ * grown/shrunk through the same helpers instead of falling through to the
+ * legacy predicate-row rendering. All helpers are immutable and no-op
+ * (return the input group) on an out-of-range path.
+ */
+export type FilterNodePath = readonly number[];
+
+export function isFilterGroupNode(
+  node: PipelineFilterGroup | undefined | null,
+): boolean {
+  if (!node) {
+    return false;
+  }
+  const type = String(node.type ?? "").trim().toUpperCase();
+  if (type === "PREDICATE") {
+    return false;
+  }
+  if (type === "GROUP") {
+    return true;
+  }
+  // Untyped wire nodes: a node carrying children is a group, otherwise a predicate.
+  return Array.isArray(node.children);
+}
+
+export function getFilterNodeAtPath(
+  group: PipelineFilterGroup,
+  path: FilterNodePath,
+): PipelineFilterGroup | undefined {
+  let current: PipelineFilterGroup | undefined = group;
+  for (const index of path) {
+    current = current?.children?.[index];
+    if (!current) {
+      return undefined;
+    }
+  }
+  return current;
+}
+
+function updateFilterNodeAtPath(
+  node: PipelineFilterGroup,
+  path: FilterNodePath,
+  updater: (target: PipelineFilterGroup) => PipelineFilterGroup,
+): PipelineFilterGroup {
+  if (path.length === 0) {
+    return updater(node);
+  }
+  const [head, ...rest] = path;
+  const children = node.children || [];
+  const child = children[head];
+  if (!child) {
+    return node;
+  }
+  const updatedChild = updateFilterNodeAtPath(child, rest, updater);
+  if (updatedChild === child) {
+    return node;
+  }
+  const nextChildren = [...children];
+  nextChildren[head] = updatedChild;
+  return { ...node, children: nextChildren };
+}
+
+export function patchFilterNodeAtPath(
+  group: PipelineFilterGroup,
+  path: FilterNodePath,
+  patch: Partial<PipelineFilterGroup>,
+): PipelineFilterGroup {
+  return updateFilterNodeAtPath(group, path, (target) => ({ ...target, ...patch }));
+}
+
+export function setFilterGroupOpAtPath(
+  group: PipelineFilterGroup,
+  groupPath: FilterNodePath,
+  op: string,
+): PipelineFilterGroup {
+  return updateFilterNodeAtPath(group, groupPath, (target) => ({
+    ...target,
+    type: "GROUP",
+    op,
+  }));
+}
+
+/** New blank GROUP node for depth-3+ authoring (#8537): AND over one blank predicate. */
+export function newFilterGroupNode(op = "AND"): PipelineFilterGroup {
+  return {
+    type: "GROUP",
+    op,
+    children: [predicateNode("", "=", "")],
+  };
+}
+
+/**
+ * Append a blank predicate to the group at `groupPath`. The predicate is
+ * inserted immediately after the group's last predicate (or first when the
+ * group has none) so the canonical saved shape — predicates before nested
+ * groups — that the legacy root/nested editors produce is preserved.
+ */
+export function addFilterPredicateAtGroupPath(
+  group: PipelineFilterGroup,
+  groupPath: FilterNodePath,
+): PipelineFilterGroup {
+  return updateFilterNodeAtPath(group, groupPath, (target) => {
+    const children = [...(target.children || [])];
+    let insertAt = 0;
+    for (let i = 0; i < children.length; i++) {
+      if (!isFilterGroupNode(children[i])) {
+        insertAt = i + 1;
+      }
+    }
+    children.splice(insertAt, 0, predicateNode("", "=", ""));
+    return { ...target, type: "GROUP", children };
+  });
+}
+
+/** Append a blank GROUP (see {@link newFilterGroupNode}) to the group at `groupPath`. */
+export function addFilterGroupAtGroupPath(
+  group: PipelineFilterGroup,
+  groupPath: FilterNodePath,
+  op = "AND",
+): PipelineFilterGroup {
+  return updateFilterNodeAtPath(group, groupPath, (target) => ({
+    ...target,
+    type: "GROUP",
+    children: [...(target.children || []), newFilterGroupNode(op)],
+  }));
+}
+
+/**
+ * Remove the child at `path` (the last entry is the child index within its
+ * parent group). No-op when the parent group would drop to zero children,
+ * and no-op when removing the root group's last predicate — mirroring the
+ * legacy root/nested remove guards so every group keeps at least one child.
+ */
+export function removeFilterChildAtPath(
+  group: PipelineFilterGroup,
+  path: FilterNodePath,
+): PipelineFilterGroup {
+  if (path.length === 0) {
+    return group;
+  }
+  const parentPath = path.slice(0, -1);
+  const childIndex = path[path.length - 1];
+  const parent = getFilterNodeAtPath(group, parentPath);
+  const siblings = parent?.children || [];
+  const child = siblings[childIndex];
+  if (!parent || !child || siblings.length <= 1) {
+    return group;
+  }
+  if (
+    parentPath.length === 0 &&
+    !isFilterGroupNode(child) &&
+    rootFilterPredicates(group).length <= 1
+  ) {
+    return group;
+  }
+  return updateFilterNodeAtPath(group, parentPath, (target) => ({
+    ...target,
+    children: (target.children || []).filter((_, i) => i !== childIndex),
+  }));
+}
+
+/**
+ * Materialize the canonical nested group when a stored root group carries
+ * predicates only (#8537). The legacy editor always rendered a nested
+ * section via {@link nestedFilterGroup}; doing the same for the recursive
+ * editor keeps that section (and its edits, which assemble on first change)
+ * without rewriting stored state until the user actually edits.
+ */
+export function ensureNestedFilterGroup(
+  group: PipelineFilterGroup,
+): PipelineFilterGroup {
+  const hasGroup = (group.children || []).some((child) => isFilterGroupNode(child));
+  if (hasGroup) {
+    return group;
+  }
+  return {
+    ...group,
+    children: [...(group.children || []), nestedFilterGroup(group)],
+  };
+}

@@ -608,6 +608,8 @@ export function wrapPipelineFilterGroupForWire(
  * the server as the number {@code 99}, and editor state holding a number breaks
  * string-only consumers (validation {@code .trim()} checks, controlled inputs).
  * Normalizing at the wire boundary keeps editor state string-typed throughout.
+ * A one-child group's {@code children} also round-trips as a singular object
+ * (#8537) and is coerced back to a one-element array here.
  */
 export function normalizePipelineFilterGroupWire(
   group: PipelineFilterGroup,
@@ -629,11 +631,14 @@ export function normalizePipelineFilterGroupWire(
       .filter((v) => v != null)
       .map((v) => String(v));
   }
-  if (Array.isArray(out.children)) {
-    out.children = out.children.map((child) =>
+  if (out.children != null) {
+    // A group with exactly one child serializes `children` as a single
+    // object, not a one-element array (#8537 depth-3 groups commonly hold
+    // one predicate); coercing here keeps every consumer array-typed.
+    out.children = jacksonSingularAsList<unknown>(out.children).map((child) =>
       child != null && typeof child === "object"
-        ? normalizePipelineFilterGroupWire(child)
-        : child,
+        ? normalizePipelineFilterGroupWire(child as PipelineFilterGroup)
+        : (child as PipelineFilterGroup),
     );
   }
   return out;

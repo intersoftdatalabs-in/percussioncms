@@ -126,18 +126,18 @@ import {
   defaultNestedFilterGroup,
   FILTER_FUNCTION_ARG_PREFIXES,
   FILTER_LEFT_KINDS,
+  addFilterGroupAtGroupPath,
+  addFilterPredicateAtGroupPath,
+  ensureNestedFilterGroup,
+  isFilterGroupNode,
   isFilterUnaryOperator,
-  nestedFilterGroup,
   parseSqlFunctionExpression,
-  patchNestedFilterPredicate,
-  patchRootFilterPredicate,
-  removeNestedFilterPredicate,
-  removeRootFilterPredicate,
-  rootFilterPredicates,
-  setNestedFilterOp,
-  setRootFilterOp,
+  patchFilterNodeAtPath,
+  removeFilterChildAtPath,
+  setFilterGroupOpAtPath,
   SQL_FUNCTION_CATALOG,
   sqlFunctionLeft,
+  type FilterNodePath,
 } from "./pipelineFilterGroup";
 import { PipelineHooksEditor } from "./PipelineHooksEditor";
 import { CatalogPickSelect } from "./PipelineCatalogPicker";
@@ -518,6 +518,221 @@ function FilterPredicateRow(props: {
           </label>
         </>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Recursive filter-group editor (#8537). The server clause tree
+ * (`PSPipelineFilterGroup`) already supports GROUP nodes at any depth; this
+ * editor renders every GROUP child as its own group header (AND/OR operator)
+ * with dynamic add-predicate / add-group / remove controls at every level,
+ * instead of the pre-existing 2-level shape where a depth-3+ GROUP fell
+ * through to predicate rows. The root group and the canonical nested group
+ * (the root's first GROUP child) keep their legacy testids
+ * (`developer-pipe-filter-root-op`, `...-pred-N`, `...-nested-op`,
+ * `...-nested-N`) so existing specs keep working; deeper (or additional)
+ * groups use path-encoded testids such as `developer-pipe-filter-g1-1-op`.
+ * Edits are dispatched to the panel by child-index path and applied with the
+ * path helpers in `pipelineFilterGroup`, which preserve the rest of the tree.
+ */
+function FilterGroupEditor(props: {
+  group: PipelineFilterGroup;
+  path: FilterNodePath;
+  disabled: boolean;
+  leftOptions?: CatalogPickerOption[];
+  canonicalNested?: boolean;
+  removable?: boolean;
+  removeDisabled?: boolean;
+  onPatchNode: (path: FilterNodePath, patch: Partial<PipelineFilterGroup>) => void;
+  onSetGroupOp: (groupPath: FilterNodePath, op: string) => void;
+  onAddPredicate: (groupPath: FilterNodePath) => void;
+  onAddGroup: (groupPath: FilterNodePath) => void;
+  onRemoveChild: (path: FilterNodePath) => void;
+}) {
+  const {
+    group,
+    path,
+    disabled,
+    leftOptions,
+    canonicalNested,
+    removable,
+    removeDisabled,
+    onPatchNode,
+    onSetGroupOp,
+    onAddPredicate,
+    onAddGroup,
+    onRemoveChild,
+  } = props;
+  const isRoot = path.length === 0;
+  const base = `developer-pipe-filter-g${path.join("-")}`;
+  const opTestId = isRoot
+    ? "developer-pipe-filter-root-op"
+    : canonicalNested
+      ? "developer-pipe-filter-nested-op"
+      : `${base}-op`;
+  const addPredicateTestId = isRoot
+    ? "developer-pipe-filter-add-predicate"
+    : canonicalNested
+      ? "developer-pipe-filter-add-nested-predicate"
+      : `${base}-add-predicate`;
+  const addGroupTestId = isRoot
+    ? "developer-pipe-filter-add-group"
+    : canonicalNested
+      ? "developer-pipe-filter-add-nested-group"
+      : `${base}-add-group`;
+  const containerTestId = isRoot
+    ? "developer-pipe-filter-root-group"
+    : canonicalNested
+      ? "developer-pipe-filter-nested-group"
+      : `${base}-group`;
+  const groupLabel = isRoot
+    ? DEV_MSG.PIPE_FILTER_ROOT_OP
+    : canonicalNested
+      ? DEV_MSG.PIPE_FILTER_NESTED_OP
+      : `${DEV_MSG.PIPE_FILTER_GROUP} ${path.length + 1}`;
+  const addPredicateLabel = canonicalNested
+    ? DEV_MSG.PIPE_FILTER_ADD_NESTED_PREDICATE
+    : DEV_MSG.PIPE_FILTER_ADD_PREDICATE;
+  const addGroupLabel = canonicalNested
+    ? DEV_MSG.PIPE_FILTER_ADD_NESTED_GROUP
+    : DEV_MSG.PIPE_FILTER_ADD_GROUP;
+  const removePredicateLabel = canonicalNested
+    ? DEV_MSG.PIPE_FILTER_REMOVE_NESTED_PREDICATE
+    : DEV_MSG.PIPE_FILTER_REMOVE_PREDICATE;
+  // Defensive: a one-child group can arrive with `children` as a singular
+  // object (#8537); wire normalization coerces it, but never crash on it.
+  const rawChildren = group.children as unknown;
+  const children: PipelineFilterGroup[] = Array.isArray(rawChildren)
+    ? rawChildren
+    : rawChildren != null && typeof rawChildren === "object"
+      ? [rawChildren as PipelineFilterGroup]
+      : [];
+  const predicateCount = children.filter((child) => !isFilterGroupNode(child)).length;
+  let predicateOrdinal = 0;
+  let groupSeen = false;
+  return (
+    <div
+      data-testid={containerTestId}
+      style={{
+        marginBottom: "12px",
+        marginLeft: path.length > 1 ? "16px" : undefined,
+        paddingLeft: path.length > 1 ? "12px" : undefined,
+        borderLeft: path.length > 1 ? "2px solid" : undefined,
+      }}
+    >
+      <div style={{ marginBottom: "12px" }}>
+        <label htmlFor={opTestId} style={fieldLabel}>
+          {groupLabel}
+        </label>
+        <select
+          id={opTestId}
+          data-testid={opTestId}
+          value={group.op || (isRoot ? "AND" : "OR")}
+          onChange={(e) => onSetGroupOp(path, e.target.value)}
+          disabled={disabled}
+          style={{ ...textInput, maxWidth: "160px" }}
+        >
+          <option value="AND">AND</option>
+          <option value="OR">OR</option>
+        </select>
+      </div>
+      {children.map((child, childIndex) => {
+        const childPath = [...path, childIndex];
+        if (isFilterGroupNode(child)) {
+          const isCanonical = isRoot && !groupSeen;
+          groupSeen = true;
+          return (
+            <FilterGroupEditor
+              key={childIndex}
+              group={child}
+              path={childPath}
+              disabled={disabled}
+              leftOptions={leftOptions}
+              canonicalNested={isCanonical}
+              removable={!isCanonical}
+              removeDisabled={children.length <= 1}
+              onPatchNode={onPatchNode}
+              onSetGroupOp={onSetGroupOp}
+              onAddPredicate={onAddPredicate}
+              onAddGroup={onAddGroup}
+              onRemoveChild={onRemoveChild}
+            />
+          );
+        }
+        const ordinal = predicateOrdinal;
+        predicateOrdinal += 1;
+        const predicatePrefix = isRoot
+          ? `developer-pipe-filter-pred-${ordinal}`
+          : canonicalNested
+            ? `developer-pipe-filter-nested-${ordinal}`
+            : `${base}-pred-${ordinal}`;
+        // Legacy aria suffixes: bare for the first root row, numbered otherwise.
+        const ariaLabelSuffix =
+          isRoot && ordinal === 0 ? undefined : ` ${ordinal + 1}`;
+        const removePredicateDisabled =
+          disabled || (isRoot ? predicateCount <= 1 : children.length <= 1);
+        return (
+          <div key={childIndex} style={{ marginBottom: "12px" }}>
+            {isRoot ? <span style={fieldLabel}>{DEV_MSG.PIPE_FILTER_PRED}</span> : null}
+            <FilterPredicateRow
+              testPrefix={predicatePrefix}
+              ariaLabelSuffix={ariaLabelSuffix}
+              node={child}
+              disabled={disabled}
+              leftOptions={leftOptions}
+              onChange={(patch) => onPatchNode(childPath, patch)}
+            />
+            <button
+              type="button"
+              data-testid={`${predicatePrefix}-remove`}
+              aria-label={`${removePredicateLabel} ${ordinal + 1}`}
+              disabled={removePredicateDisabled}
+              onClick={() => onRemoveChild(childPath)}
+              style={secondaryButton}
+            >
+              {removePredicateLabel}
+            </button>
+          </div>
+        );
+      })}
+      <div style={{ marginBottom: "12px" }}>
+        <button
+          type="button"
+          data-testid={addPredicateTestId}
+          aria-label={addPredicateLabel}
+          disabled={disabled}
+          onClick={() => onAddPredicate(path)}
+          style={secondaryButton}
+        >
+          {addPredicateLabel}
+        </button>{" "}
+        <button
+          type="button"
+          data-testid={addGroupTestId}
+          aria-label={addGroupLabel}
+          disabled={disabled}
+          onClick={() => onAddGroup(path)}
+          style={secondaryButton}
+        >
+          {addGroupLabel}
+        </button>
+        {removable ? (
+          <>
+            {" "}
+            <button
+              type="button"
+              data-testid={`${base}-remove-group`}
+              aria-label={`${DEV_MSG.PIPE_FILTER_REMOVE_GROUP} ${path.length + 1}`}
+              disabled={disabled || !!removeDisabled}
+              onClick={() => onRemoveChild(path)}
+              style={secondaryButton}
+            >
+              {DEV_MSG.PIPE_FILTER_REMOVE_GROUP}
+            </button>
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -6946,127 +7161,37 @@ export function PipelineDetailPanel({
               <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                 {DEV_MSG.PIPE_FILTER_HINT}
               </p>
-              <div style={{ marginBottom: "12px" }}>
-                <label htmlFor="developer-pipe-filter-root-op" style={fieldLabel}>
-                  {DEV_MSG.PIPE_FILTER_ROOT_OP}
-                </label>
-                <select
-                  id="developer-pipe-filter-root-op"
-                  data-testid="developer-pipe-filter-root-op"
-                  value={filterGroup.op || "AND"}
-                  onChange={(e) =>
-                    setFilterGroup((g) => setRootFilterOp(g, e.target.value))
-                  }
-                  disabled={fieldsLocked || filterBusy}
-                  style={{ ...textInput, maxWidth: "160px" }}
-                >
-                  <option value="AND">AND</option>
-                  <option value="OR">OR</option>
-                </select>
-              </div>
-              {rootFilterPredicates(filterGroup).map((pred, i) => (
-                <div key={i} style={{ marginBottom: "12px" }}>
-                  <span style={fieldLabel}>{DEV_MSG.PIPE_FILTER_PRED}</span>
-                  <FilterPredicateRow
-                    testPrefix={`developer-pipe-filter-pred-${i}`}
-                    ariaLabelSuffix={i === 0 ? undefined : ` ${i + 1}`}
-                    node={pred}
-                    disabled={fieldsLocked || filterBusy}
-                    leftOptions={catalogQualifiedColumns}
-                    onChange={(patch) =>
-                      setFilterGroup((g) => patchRootFilterPredicate(g, i, patch))
-                    }
-                  />
-                  <button
-                    type="button"
-                    data-testid={`developer-pipe-filter-pred-${i}-remove`}
-                    aria-label={`${DEV_MSG.PIPE_FILTER_REMOVE_PREDICATE} ${i + 1}`}
-                    disabled={
-                      fieldsLocked ||
-                      filterBusy ||
-                      rootFilterPredicates(filterGroup).length <= 1
-                    }
-                    onClick={() =>
-                      setFilterGroup((g) => removeRootFilterPredicate(g, i))
-                    }
-                    style={secondaryButton}
-                  >
-                    {DEV_MSG.PIPE_FILTER_REMOVE_PREDICATE}
-                  </button>
-                </div>
-              ))}
-              <div style={{ marginBottom: "12px" }}>
-                <button
-                  type="button"
-                  data-testid="developer-pipe-filter-add-predicate"
-                  aria-label={DEV_MSG.PIPE_FILTER_ADD_PREDICATE}
-                  disabled={fieldsLocked || filterBusy}
-                  onClick={() => setFilterGroup((g) => addRootFilterPredicate(g))}
-                  style={secondaryButton}
-                >
-                  {DEV_MSG.PIPE_FILTER_ADD_PREDICATE}
-                </button>
-              </div>
-              <div style={{ marginBottom: "12px" }}>
-                <label htmlFor="developer-pipe-filter-nested-op" style={fieldLabel}>
-                  {DEV_MSG.PIPE_FILTER_NESTED_OP}
-                </label>
-                <select
-                  id="developer-pipe-filter-nested-op"
-                  data-testid="developer-pipe-filter-nested-op"
-                  value={nestedFilterGroup(filterGroup).op || "OR"}
-                  onChange={(e) =>
-                    setFilterGroup((g) => setNestedFilterOp(g, e.target.value))
-                  }
-                  disabled={fieldsLocked || filterBusy}
-                  style={{ ...textInput, maxWidth: "160px" }}
-                >
-                  <option value="AND">AND</option>
-                  <option value="OR">OR</option>
-                </select>
-              </div>
-              {(nestedFilterGroup(filterGroup).children || []).map((pred, i) => (
-                <div key={i} style={{ marginBottom: "12px" }}>
-                  <FilterPredicateRow
-                    testPrefix={`developer-pipe-filter-nested-${i}`}
-                    ariaLabelSuffix={` ${i + 1}`}
-                    node={pred}
-                    disabled={fieldsLocked || filterBusy}
-                    leftOptions={catalogQualifiedColumns}
-                    onChange={(patch) =>
-                      setFilterGroup((g) => patchNestedFilterPredicate(g, i, patch))
-                    }
-                  />
-                  <button
-                    type="button"
-                    data-testid={`developer-pipe-filter-nested-${i}-remove`}
-                    aria-label={`${DEV_MSG.PIPE_FILTER_REMOVE_NESTED_PREDICATE} ${i + 1}`}
-                    disabled={
-                      fieldsLocked ||
-                      filterBusy ||
-                      (nestedFilterGroup(filterGroup).children || []).length <= 1
-                    }
-                    onClick={() =>
-                      setFilterGroup((g) => removeNestedFilterPredicate(g, i))
-                    }
-                    style={secondaryButton}
-                  >
-                    {DEV_MSG.PIPE_FILTER_REMOVE_NESTED_PREDICATE}
-                  </button>
-                </div>
-              ))}
-              <div style={{ marginBottom: "12px" }}>
-                <button
-                  type="button"
-                  data-testid="developer-pipe-filter-add-nested-predicate"
-                  aria-label={DEV_MSG.PIPE_FILTER_ADD_NESTED_PREDICATE}
-                  disabled={fieldsLocked || filterBusy}
-                  onClick={() => setFilterGroup((g) => addNestedFilterPredicate(g))}
-                  style={secondaryButton}
-                >
-                  {DEV_MSG.PIPE_FILTER_ADD_NESTED_PREDICATE}
-                </button>
-              </div>
+              <FilterGroupEditor
+                group={ensureNestedFilterGroup(filterGroup)}
+                path={[]}
+                disabled={fieldsLocked || filterBusy}
+                leftOptions={catalogQualifiedColumns}
+                onPatchNode={(nodePath, patch) =>
+                  setFilterGroup((g) =>
+                    patchFilterNodeAtPath(ensureNestedFilterGroup(g), nodePath, patch),
+                  )
+                }
+                onSetGroupOp={(groupPath, op) =>
+                  setFilterGroup((g) =>
+                    setFilterGroupOpAtPath(ensureNestedFilterGroup(g), groupPath, op),
+                  )
+                }
+                onAddPredicate={(groupPath) =>
+                  setFilterGroup((g) =>
+                    addFilterPredicateAtGroupPath(ensureNestedFilterGroup(g), groupPath),
+                  )
+                }
+                onAddGroup={(groupPath) =>
+                  setFilterGroup((g) =>
+                    addFilterGroupAtGroupPath(ensureNestedFilterGroup(g), groupPath),
+                  )
+                }
+                onRemoveChild={(childPath) =>
+                  setFilterGroup((g) =>
+                    removeFilterChildAtPath(ensureNestedFilterGroup(g), childPath),
+                  )
+                }
+              />
               <button
                 type="button"
                 data-testid="developer-pipe-filter-save"
