@@ -82,7 +82,12 @@ describe("ViewDetailPanel", () => {
       expect(screen.getByTestId("developer-vw-detail-title")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-vw-detail-title").textContent).toContain("My View");
-    expect(screen.getByTestId("developer-vw-fields-table")).toBeTruthy();
+    const vwFieldsTable = screen.getByTestId("developer-vw-fields-table");
+    expect(vwFieldsTable.tagName).toBe("TABLE");
+    expect(vwFieldsTable.querySelectorAll("thead th")).toHaveLength(5);
+    expect(
+      screen.getByTestId("developer-vw-field-row-0").getAttribute("data-vw-field-name"),
+    ).toBe("sys_contentid");
     expect(screen.getByTestId("developer-vw-gaps").textContent).toContain("gap-a");
     expect(getViewDetail).toHaveBeenCalledWith("My View");
     const acl = screen.getByTestId("developer-vw-acl-stub");
@@ -404,9 +409,12 @@ describe("ViewDetailPanel", () => {
       expect(executeView).toHaveBeenCalledWith("0-18-88", { startIndex: 1, maxResults: 25 });
     });
     await waitFor(() => {
-      expect(screen.getByTestId("developer-vw-execute-results")).toBeTruthy();
+      const results = screen.getByTestId("developer-vw-execute-results");
+      expect(results.tagName).toBe("TABLE");
+      expect(results.querySelectorAll("thead th")).toHaveLength(3);
     });
     expect(screen.getByTestId("developer-vw-execute-row-0").textContent).toContain("Assignment");
+    expect(screen.getByTestId("developer-vw-execute-row-0").textContent).toContain("//Sites/Demo");
   });
 
   it("surfaces execute 400 as invalid URL", async () => {

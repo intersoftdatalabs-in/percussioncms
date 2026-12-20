@@ -239,6 +239,12 @@ test.describe("Developer template Sites tab (#5742)", () => {
     } else {
       const sitesTable = page.locator('[data-testid="developer-tpl-sites-table"]');
       await expect(sitesTable).toBeVisible({ timeout: 20_000 });
+      // #8654: SimpleCatalogTable chrome keeps the 4-column site table.
+      await expect(sitesTable).toHaveJSProperty("tagName", "TABLE");
+      await expect(sitesTable.locator("thead th")).toHaveCount(4);
+      await expect(
+        sitesTable.locator('tbody tr[data-testid="developer-tpl-sites-row-0"]'),
+      ).toHaveCount(1);
       await expect(
         page.locator('[data-testid="developer-tpl-sites-name-0"]'),
       ).toContainText(wireSites[0].name || wireSites[0].label);

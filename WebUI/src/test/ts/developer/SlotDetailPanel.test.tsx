@@ -256,6 +256,10 @@ describe("SlotDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-slot-assoc-table")).toBeTruthy();
     });
+    const assocTable = screen.getByTestId("developer-slot-assoc-table");
+    expect(assocTable.tagName).toBe("TABLE");
+    expect(assocTable.querySelectorAll("thead th")).toHaveLength(3);
+    expect(assocTable.querySelectorAll("tbody tr")).toHaveLength(1);
     expect(screen.getByTestId("developer-slot-assoc-row-0").textContent).toContain("0-2-301");
     expect(screen.getByTestId("developer-slot-gaps").textContent).toContain(
       "Guids only on associations",

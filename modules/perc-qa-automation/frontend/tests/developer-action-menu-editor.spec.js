@@ -331,8 +331,25 @@ test.describe("Developer action menu editor (#4112 / UI-02)", () => {
     await page.locator('[data-testid="developer-am-tab-command"]').click();
     await expect(page.locator('[data-testid="developer-am-param-name-0"]')).toHaveValue("sys_test");
     await expect(page.locator('[data-testid="developer-am-param-value-0"]')).toHaveValue("4185");
+    // #8654: SimpleCatalogTable conversion preserves table/header/row chrome.
+    const amParamsTable = page.locator('[data-testid="developer-am-params-table"]');
+    await expect(amParamsTable).toHaveJSProperty("tagName", "TABLE");
+    await expect(amParamsTable.locator("thead th")).toHaveCount(3);
+    await expect(
+      amParamsTable.locator('tbody tr[data-testid="developer-am-param-row-0"]'),
+    ).toHaveCount(1);
+    await page.screenshot({
+      path: "test-results/live-proof-8654-developer-action-menu-params.png",
+      fullPage: true,
+    });
     await page.locator('[data-testid="developer-am-tab-visibility"]').click();
     await expect(page.locator('[data-testid="developer-am-vis-value-0"]')).toHaveValue("100");
+    const amVisTable = page.locator('[data-testid="developer-am-vis-table"]');
+    await expect(amVisTable).toHaveJSProperty("tagName", "TABLE");
+    await expect(amVisTable.locator("thead th")).toHaveCount(3);
+    await expect(
+      amVisTable.locator('tbody tr[data-testid="developer-am-vis-row-0"]'),
+    ).toHaveCount(1);
 
     await page.locator('[data-testid="developer-am-back"]').click();
     await expect(page.locator('[data-testid="developer-am-panel"]')).toBeVisible({

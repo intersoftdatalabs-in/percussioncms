@@ -55,9 +55,8 @@ import {
   errorAlert,
   metaGrid,
   monoCell,
-  tableHeaderRow,
-  tableRow,
 } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import {
   addDisplayFormatColumn,
   applyColumnSortDirection,
@@ -1592,227 +1591,207 @@ export function DisplayFormatDetailPanel({
           {DEV_MSG.DF_NONE}
         </p>
       ) : (
-        <div style={{ overflowX: "auto" }}>
-          <table
-            data-testid="developer-df-columns-table"
-            style={{
-              width: "100%",
-              borderCollapse: "collapse",
-              fontSize: "0.9rem",
-            }}
-          >
-            <thead>
-              <tr style={tableHeaderRow}>
-                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_POS}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SOURCE}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_COL_LABEL}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_RENDER}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_WIDTH}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_CATEGORIZED}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SORT}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_SORT_DIR}</th>
-                {!packaged ? (
-                  <th style={{ padding: "8px" }}>{DEV_MSG.DF_COL_ACTIONS}</th>
-                ) : null}
-              </tr>
-            </thead>
-            <tbody>
-              {columns.map((c, i) => (
-                <tr
-                  key={`${c.source ?? "col"}-${c.position ?? i}-${i}`}
-                  data-testid={`developer-df-column-row-${i}`}
-                  data-df-column-source={c.source || ""}
-                  style={tableRow}
+        <SimpleCatalogTable
+          tableTestId="developer-df-columns-table"
+          rowTestId="developer-df-column-row"
+          columns={[
+            DEV_MSG.DF_COL_POS,
+            DEV_MSG.DF_COL_SOURCE,
+            DEV_MSG.DF_COL_COL_LABEL,
+            DEV_MSG.DF_COL_RENDER,
+            DEV_MSG.DF_COL_WIDTH,
+            DEV_MSG.DF_COL_CATEGORIZED,
+            DEV_MSG.DF_COL_SORT,
+            DEV_MSG.DF_COL_SORT_DIR,
+            ...(packaged ? [] : [DEV_MSG.DF_COL_ACTIONS]),
+          ]}
+          rows={columns.map((c, i) => ({
+            key: `${c.source ?? "col"}-${c.position ?? i}-${i}`,
+            dataAttrs: { "data-df-column-source": c.source || "" },
+            cells: [
+              c.position != null ? String(c.position) : "—",
+              <span key="source" style={{ fontFamily: "monospace" }}>
+                {c.source || "—"}
+              </span>,
+              packaged ? (
+                c.displayName || "—"
+              ) : (
+                <input
+                  key="label"
+                  type="text"
+                  data-testid={`developer-df-column-label-${i}`}
+                  aria-label={DEV_MSG.DF_COL_COL_LABEL}
+                  style={inputStyle}
+                  value={c.displayName || ""}
+                  disabled={busy || fieldsLocked}
+                  onChange={(e) =>
+                    handleColumnPropertyChange(i, { displayName: e.target.value })
+                  }
+                />
+              ),
+              packaged ? (
+                c.renderType || "—"
+              ) : (
+                <select
+                  key="render"
+                  data-testid={`developer-df-column-render-${i}`}
+                  aria-label={DEV_MSG.DF_COL_RENDER}
+                  style={inputStyle}
+                  value={normalizeColumnRenderType(c.renderType)}
+                  disabled={busy || fieldsLocked}
+                  onChange={(e) =>
+                    handleColumnPropertyChange(i, { renderType: e.target.value })
+                  }
                 >
-                  <td style={{ padding: "8px" }}>
-                    {c.position != null ? String(c.position) : "—"}
-                  </td>
-                  <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                    {c.source || "—"}
-                  </td>
-                  <td style={{ padding: "8px" }}>
-                    {packaged ? (
-                      c.displayName || "—"
-                    ) : (
-                      <input
-                        type="text"
-                        data-testid={`developer-df-column-label-${i}`}
-                        aria-label={DEV_MSG.DF_COL_COL_LABEL}
-                        style={inputStyle}
-                        value={c.displayName || ""}
-                        disabled={busy || fieldsLocked}
-                        onChange={(e) =>
-                          handleColumnPropertyChange(i, { displayName: e.target.value })
+                  {DISPLAY_FORMAT_RENDER_TYPES.map((renderType) => (
+                    <option key={renderType} value={renderType}>
+                      {renderType === "Text"
+                        ? DEV_MSG.DF_RENDER_TEXT
+                        : renderType === "Number"
+                          ? DEV_MSG.DF_RENDER_NUMBER
+                          : renderType === "Date"
+                            ? DEV_MSG.DF_RENDER_DATE
+                            : DEV_MSG.DF_RENDER_IMAGE}
+                    </option>
+                  ))}
+                </select>
+              ),
+              packaged ? (
+                c.width != null && c.width > 0 ? (
+                  String(c.width)
+                ) : (
+                  "—"
+                )
+              ) : (
+                <input
+                  key="width"
+                  type="number"
+                  min={0}
+                  inputMode="numeric"
+                  data-testid={`developer-df-column-width-${i}`}
+                  aria-label={DEV_MSG.DF_COL_WIDTH}
+                  style={{ ...inputStyle, width: "84px" }}
+                  value={c.width != null && c.width > 0 ? String(c.width) : ""}
+                  disabled={busy || fieldsLocked}
+                  onChange={(e) =>
+                    handleColumnPropertyChange(i, {
+                      width: parseColumnWidth(e.target.value),
+                    })
+                  }
+                />
+              ),
+              packaged ? (
+                c.categorized ? (
+                  DEV_MSG.DF_GROUP_CATEGORIZED
+                ) : (
+                  DEV_MSG.DF_GROUP_FLAT
+                )
+              ) : (
+                <select
+                  key="categorized"
+                  data-testid={`developer-df-column-categorized-${i}`}
+                  aria-label={DEV_MSG.DF_COL_CATEGORIZED}
+                  style={inputStyle}
+                  value={c.categorized ? "categorized" : "flat"}
+                  disabled={busy || fieldsLocked}
+                  onChange={(e) =>
+                    handleColumnPropertyChange(i, {
+                      categorized: e.target.value === "categorized",
+                    })
+                  }
+                >
+                  <option value="flat">{DEV_MSG.DF_GROUP_FLAT}</option>
+                  <option value="categorized">{DEV_MSG.DF_GROUP_CATEGORIZED}</option>
+                </select>
+              ),
+              packaged ? (
+                columnSourceKey(c.source) === columnSourceKey(sortSource) ? (
+                  <span key="sort" data-testid={`developer-df-column-sort-readonly-${i}`}>
+                    {DEV_MSG.DF_SORT_DEFAULT}
+                  </span>
+                ) : (
+                  "—"
+                )
+              ) : (
+                <label key="sort" style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                  <input
+                    type="radio"
+                    name="developer-df-default-sort"
+                    data-testid={`developer-df-column-sort-${i}`}
+                    aria-label={DEV_MSG.DF_SORT_DEFAULT}
+                    checked={columnSourceKey(c.source) === columnSourceKey(sortSource)}
+                    disabled={busy || fieldsLocked || !c.source}
+                    onChange={() => handleSetDefaultSort(c.source || "")}
+                  />
+                  {DEV_MSG.DF_SORT_DEFAULT}
+                </label>
+              ),
+              packaged ? (
+                <span key="sort-dir" data-testid={`developer-df-column-sort-dir-readonly-${i}`}>
+                  {isColumnAscendingSort(c) ? DEV_MSG.DF_SORT_ASC : DEV_MSG.DF_SORT_DESC}
+                </span>
+              ) : (
+                <select
+                  key="sort-dir"
+                  data-testid={`developer-df-column-sort-dir-${i}`}
+                  aria-label={DEV_MSG.DF_COL_SORT_DIR}
+                  style={inputStyle}
+                  value={isColumnAscendingSort(c) ? "asc" : "desc"}
+                  disabled={busy || fieldsLocked}
+                  onChange={(e) =>
+                    handleSetSortDirection(c.source || "", e.target.value === "asc")
+                  }
+                >
+                  <option value="asc">{DEV_MSG.DF_SORT_ASC}</option>
+                  <option value="desc">{DEV_MSG.DF_SORT_DESC}</option>
+                </select>
+              ),
+              ...(packaged
+                ? []
+                : [
+                    <div
+                      key="actions"
+                      style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}
+                    >
+                      <button
+                        type="button"
+                        data-testid={`developer-df-column-up-${i}`}
+                        aria-label={DEV_MSG.DF_COLUMNS_MOVE_UP}
+                        disabled={busy || fieldsLocked || i === 0}
+                        onClick={() =>
+                          setDraftColumns(moveDisplayFormatColumn(draftColumns, i, -1))
                         }
-                      />
-                    )}
-                  </td>
-                  <td style={{ padding: "8px" }}>
-                    {packaged ? (
-                      c.renderType || "—"
-                    ) : (
-                      <select
-                        data-testid={`developer-df-column-render-${i}`}
-                        aria-label={DEV_MSG.DF_COL_RENDER}
-                        style={inputStyle}
-                        value={normalizeColumnRenderType(c.renderType)}
-                        disabled={busy || fieldsLocked}
-                        onChange={(e) =>
-                          handleColumnPropertyChange(i, { renderType: e.target.value })
-                        }
+                        style={actionButton}
                       >
-                        {DISPLAY_FORMAT_RENDER_TYPES.map((renderType) => (
-                          <option key={renderType} value={renderType}>
-                            {renderType === "Text"
-                              ? DEV_MSG.DF_RENDER_TEXT
-                              : renderType === "Number"
-                                ? DEV_MSG.DF_RENDER_NUMBER
-                                : renderType === "Date"
-                                  ? DEV_MSG.DF_RENDER_DATE
-                                  : DEV_MSG.DF_RENDER_IMAGE}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </td>
-                  <td style={{ padding: "8px" }}>
-                    {packaged ? (
-                      c.width != null && c.width > 0 ? String(c.width) : "—"
-                    ) : (
-                      <input
-                        type="number"
-                        min={0}
-                        inputMode="numeric"
-                        data-testid={`developer-df-column-width-${i}`}
-                        aria-label={DEV_MSG.DF_COL_WIDTH}
-                        style={{ ...inputStyle, width: "84px" }}
-                        value={c.width != null && c.width > 0 ? String(c.width) : ""}
-                        disabled={busy || fieldsLocked}
-                        onChange={(e) =>
-                          handleColumnPropertyChange(i, {
-                            width: parseColumnWidth(e.target.value),
-                          })
+                        {DEV_MSG.DF_COLUMNS_MOVE_UP}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`developer-df-column-down-${i}`}
+                        aria-label={DEV_MSG.DF_COLUMNS_MOVE_DOWN}
+                        disabled={busy || fieldsLocked || i === columns.length - 1}
+                        onClick={() =>
+                          setDraftColumns(moveDisplayFormatColumn(draftColumns, i, 1))
                         }
-                      />
-                    )}
-                  </td>
-                  <td style={{ padding: "8px" }}>
-                    {packaged ? (
-                      c.categorized ? DEV_MSG.DF_GROUP_CATEGORIZED : DEV_MSG.DF_GROUP_FLAT
-                    ) : (
-                      <select
-                        data-testid={`developer-df-column-categorized-${i}`}
-                        aria-label={DEV_MSG.DF_COL_CATEGORIZED}
-                        style={inputStyle}
-                        value={c.categorized ? "categorized" : "flat"}
-                        disabled={busy || fieldsLocked}
-                        onChange={(e) =>
-                          handleColumnPropertyChange(i, {
-                            categorized: e.target.value === "categorized",
-                          })
-                        }
+                        style={actionButton}
                       >
-                        <option value="flat">{DEV_MSG.DF_GROUP_FLAT}</option>
-                        <option value="categorized">{DEV_MSG.DF_GROUP_CATEGORIZED}</option>
-                      </select>
-                    )}
-                  </td>
-                  <td style={{ padding: "8px" }}>
-                    {packaged ? (
-                      columnSourceKey(c.source) === columnSourceKey(sortSource) ? (
-                        <span data-testid={`developer-df-column-sort-readonly-${i}`}>
-                          {DEV_MSG.DF_SORT_DEFAULT}
-                        </span>
-                      ) : (
-                        "—"
-                      )
-                    ) : (
-                      <label
-                        style={{ display: "flex", alignItems: "center", gap: "4px" }}
+                        {DEV_MSG.DF_COLUMNS_MOVE_DOWN}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`developer-df-column-remove-${i}`}
+                        aria-label={DEV_MSG.DF_COLUMNS_REMOVE}
+                        disabled={busy || fieldsLocked || isSysTitleColumn(c)}
+                        onClick={() => handleRemoveColumn(i)}
+                        style={actionButton}
                       >
-                        <input
-                          type="radio"
-                          name="developer-df-default-sort"
-                          data-testid={`developer-df-column-sort-${i}`}
-                          aria-label={DEV_MSG.DF_SORT_DEFAULT}
-                          checked={
-                            columnSourceKey(c.source) === columnSourceKey(sortSource)
-                          }
-                          disabled={busy || fieldsLocked || !c.source}
-                          onChange={() => handleSetDefaultSort(c.source || "")}
-                        />
-                        {DEV_MSG.DF_SORT_DEFAULT}
-                      </label>
-                    )}
-                  </td>
-                  <td style={{ padding: "8px" }}>
-                    {packaged ? (
-                      <span data-testid={`developer-df-column-sort-dir-readonly-${i}`}>
-                        {isColumnAscendingSort(c)
-                          ? DEV_MSG.DF_SORT_ASC
-                          : DEV_MSG.DF_SORT_DESC}
-                      </span>
-                    ) : (
-                      <select
-                        data-testid={`developer-df-column-sort-dir-${i}`}
-                        aria-label={DEV_MSG.DF_COL_SORT_DIR}
-                        style={inputStyle}
-                        value={isColumnAscendingSort(c) ? "asc" : "desc"}
-                        disabled={busy || fieldsLocked}
-                        onChange={(e) =>
-                          handleSetSortDirection(c.source || "", e.target.value === "asc")
-                        }
-                      >
-                        <option value="asc">{DEV_MSG.DF_SORT_ASC}</option>
-                        <option value="desc">{DEV_MSG.DF_SORT_DESC}</option>
-                      </select>
-                    )}
-                  </td>
-                  {!packaged ? (
-                    <td style={{ padding: "8px" }}>
-                      <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                        <button
-                          type="button"
-                          data-testid={`developer-df-column-up-${i}`}
-                          aria-label={DEV_MSG.DF_COLUMNS_MOVE_UP}
-                          disabled={busy || fieldsLocked || i === 0}
-                          onClick={() =>
-                            setDraftColumns(moveDisplayFormatColumn(draftColumns, i, -1))
-                          }
-                          style={actionButton}
-                        >
-                          {DEV_MSG.DF_COLUMNS_MOVE_UP}
-                        </button>
-                        <button
-                          type="button"
-                          data-testid={`developer-df-column-down-${i}`}
-                          aria-label={DEV_MSG.DF_COLUMNS_MOVE_DOWN}
-                          disabled={busy || fieldsLocked || i === columns.length - 1}
-                          onClick={() =>
-                            setDraftColumns(moveDisplayFormatColumn(draftColumns, i, 1))
-                          }
-                          style={actionButton}
-                        >
-                          {DEV_MSG.DF_COLUMNS_MOVE_DOWN}
-                        </button>
-                        <button
-                          type="button"
-                          data-testid={`developer-df-column-remove-${i}`}
-                          aria-label={DEV_MSG.DF_COLUMNS_REMOVE}
-                          disabled={busy || fieldsLocked || isSysTitleColumn(c)}
-                          onClick={() => handleRemoveColumn(i)}
-                          style={actionButton}
-                        >
-                          {DEV_MSG.DF_COLUMNS_REMOVE}
-                        </button>
-                      </div>
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                        {DEV_MSG.DF_COLUMNS_REMOVE}
+                      </button>
+                    </div>,
+                  ]),
+            ],
+          }))}
+        />
       )}
 
       {!packaged ? (

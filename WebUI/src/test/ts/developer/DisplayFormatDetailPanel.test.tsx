@@ -106,7 +106,11 @@ describe("DisplayFormatDetailPanel", () => {
       expect(screen.getByTestId("developer-df-detail-title")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-df-detail-title").textContent).toContain("Default View");
-    expect(screen.getByTestId("developer-df-columns-table")).toBeTruthy();
+    const dfColumnsTable = screen.getByTestId("developer-df-columns-table");
+    expect(dfColumnsTable.tagName).toBe("TABLE");
+    expect(dfColumnsTable.querySelectorAll("thead th")).toHaveLength(8);
+    expect(dfColumnsTable.querySelector('tbody tr[data-df-column-source="sys_title"]')).toBeTruthy();
+    expect(dfColumnsTable.querySelector('tbody tr[data-testid="developer-df-column-row-0"]')).toBeTruthy();
     expect(screen.queryByTestId("developer-df-gaps")).toBeNull();
     expect(screen.getByTestId("developer-df-column-sort-readonly-0")).toBeTruthy();
     expect(getDisplayFormatDetail).toHaveBeenCalledWith("Default");

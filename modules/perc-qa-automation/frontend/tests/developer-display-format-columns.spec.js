@@ -178,6 +178,11 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
     await expect(page.locator('[data-testid="developer-df-column-editor"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-df-columns-save"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-df-columns-table"]')).toBeVisible();
+    // #8654: SimpleCatalogTable conversion preserves packaged 8-column chrome.
+    const dfColumnsTable = page.locator('[data-testid="developer-df-columns-table"]');
+    await expect(dfColumnsTable).toHaveJSProperty("tagName", "TABLE");
+    await expect(dfColumnsTable.locator("thead th")).toHaveCount(8);
+    await expect(dfColumnsTable.locator("tbody tr").first()).toBeVisible();
 
     assertConsoleClean(pageErrors, consoleErrors);
   });

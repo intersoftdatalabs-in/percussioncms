@@ -140,7 +140,17 @@ describe("TemplateDetailPanel", () => {
     });
     expect(screen.getByTestId("developer-tpl-detail-title").textContent).toContain("Page");
     expect(screen.getByTestId("developer-tpl-bindings")).toBeTruthy();
-    expect(screen.getByTestId("developer-tpl-bindings-table")).toBeTruthy();
+    const bindingsTable = screen.getByTestId("developer-tpl-bindings-table");
+    expect(bindingsTable.tagName).toBe("TABLE");
+    expect(
+      Array.from(bindingsTable.querySelectorAll("thead th")).map((th) => th.textContent),
+    ).toEqual([
+      DEV_MSG.TPL_COL_ORDER,
+      DEV_MSG.TPL_COL_VARIABLE,
+      DEV_MSG.TPL_COL_EXPRESSION,
+      DEV_MSG.TPL_COL_ACTIONS,
+    ]);
+    expect(screen.getByTestId("developer-tpl-binding-row-0")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-slots")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-slots-table")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-source")).toBeTruthy();
@@ -280,6 +290,10 @@ describe("TemplateDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-tpl-tab-db-targets"));
     const section = screen.getByTestId("developer-tpl-db-targets");
     expect(section.textContent).toContain(DEV_MSG.TPL_DB_CONNECTION_HEADING);
+    const dbTargetsTable = screen.getByTestId("developer-tpl-db-targets-table");
+    expect(dbTargetsTable.tagName).toBe("TABLE");
+    expect(dbTargetsTable.querySelectorAll("thead th")).toHaveLength(4);
+    expect(dbTargetsTable.querySelectorAll("tbody tr")).toHaveLength(2);
     // Exactly the $db.* rows: non-DB bindings stay out of the DB targets table.
     expect(screen.getByTestId("developer-tpl-db-target-row-0").textContent).toContain(
       "$db.database",
@@ -734,7 +748,10 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-sites")).toBeTruthy();
     });
-    expect(screen.getByTestId("developer-tpl-sites-table")).toBeTruthy();
+    const sitesTable = screen.getByTestId("developer-tpl-sites-table");
+    expect(sitesTable.tagName).toBe("TABLE");
+    expect(sitesTable.querySelectorAll("thead th")).toHaveLength(4);
+    expect(screen.getByTestId("developer-tpl-sites-row-0")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-sites-name-0").textContent).toContain("EI");
     expect(screen.getByTestId("developer-tpl-sites-guid-0").textContent).toContain("0-4-7");
   });
@@ -898,7 +915,10 @@ describe("TemplateDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-tpl-ct-assoc")).toBeTruthy();
     });
-    expect(screen.getByTestId("developer-tpl-ct-table")).toBeTruthy();
+    const ctTable = screen.getByTestId("developer-tpl-ct-table");
+    expect(ctTable.tagName).toBe("TABLE");
+    expect(ctTable.querySelectorAll("thead th")).toHaveLength(4);
+    expect(screen.getByTestId("developer-tpl-ct-row-0")).toBeTruthy();
     expect(screen.getByTestId("developer-tpl-ct-name-0").textContent).toContain("percPage");
     expect(screen.getByTestId("developer-tpl-ct-guid-0").textContent).toContain("0-6-311");
     expect((screen.getByTestId("developer-tpl-ct-add") as HTMLButtonElement).disabled).toBe(true);

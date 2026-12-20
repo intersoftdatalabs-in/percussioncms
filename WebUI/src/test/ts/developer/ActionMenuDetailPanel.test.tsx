@@ -97,7 +97,10 @@ describe("ActionMenuDetailPanel", () => {
     expect(screen.getByTestId("developer-am-tabs")).toBeTruthy();
     expect(screen.getByTestId("developer-am-tab-usage").getAttribute("aria-selected")).toBe("true");
     fireEvent.click(screen.getByTestId("developer-am-tab-command"));
-    expect(screen.getByTestId("developer-am-params-table")).toBeTruthy();
+    const paramsTable = screen.getByTestId("developer-am-params-table");
+    expect(paramsTable.tagName).toBe("TABLE");
+    expect(paramsTable.querySelectorAll("thead th")).toHaveLength(3);
+    expect(paramsTable.querySelector('tbody tr[data-testid="developer-am-param-row-0"]')).toBeTruthy();
     expect(screen.getByTestId("developer-am-props-empty")).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-am-tab-usage"));
     expect((screen.getByTestId("developer-am-accel") as HTMLInputElement).value).toBe("E");
@@ -705,6 +708,10 @@ describe("ActionMenuDetailPanel", () => {
       expect(screen.getByTestId("developer-am-detail")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("developer-am-tab-visibility"));
+    const visTable = screen.getByTestId("developer-am-vis-table");
+    expect(visTable.tagName).toBe("TABLE");
+    expect(visTable.querySelectorAll("thead th")).toHaveLength(3);
+    expect(screen.getByTestId("developer-am-vis-row-0")).toBeTruthy();
     expect((screen.getByTestId("developer-am-vis-name-0") as HTMLSelectElement).value).toBe(
       "community",
     );
@@ -938,6 +945,11 @@ describe("ActionMenuDetailPanel", () => {
     expect(screen.getByTestId("developer-am-child-row-0").getAttribute("data-am-child-name")).toBe(
       "Open",
     );
+    const childrenTable = screen.getByTestId("developer-am-children-table");
+    expect(childrenTable.tagName).toBe("TABLE");
+    // Read-only child table keeps the two data columns (no actions header).
+    expect(childrenTable.querySelectorAll("thead th")).toHaveLength(2);
+    expect(childrenTable.querySelectorAll("tbody tr")).toHaveLength(1);
   });
 
   it("adds, reorders, removes, and saves children on a user cascading MENU", async () => {

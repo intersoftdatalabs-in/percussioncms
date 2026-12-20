@@ -172,6 +172,11 @@ test.describe("Developer view field-selection (#4111 / UI-08)", () => {
     await expect(page.locator('[data-testid="developer-vw-fields-readonly"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-vw-field-editor"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-vw-fields-save"]')).toHaveCount(0);
+    // #8654: Inbox has no editable field criteria; the converted table is
+    // either present (fields) or the shared empty state is rendered.
+    const vwFieldsTable = page.locator('[data-testid="developer-vw-fields-table"]');
+    const vwFieldsEmpty = page.locator('[data-testid="developer-vw-fields-empty"]');
+    await expect(vwFieldsTable.or(vwFieldsEmpty).first()).toBeVisible();
 
     assertConsoleClean(pageErrors, consoleErrors);
   });
@@ -217,6 +222,14 @@ test.describe("Developer view field-selection (#4111 / UI-08)", () => {
     await page.locator('[data-testid="developer-vw-field-add-value"]').fill("1");
     await page.locator('[data-testid="developer-vw-field-add"]').click();
     await expect(page.locator(`[data-vw-field-name="${addSource}"]`).first()).toBeVisible();
+
+    // #8654: SimpleCatalogTable conversion preserves editable 5-column chrome.
+    const vwFieldsTable = page.locator('[data-testid="developer-vw-fields-table"]');
+    await expect(vwFieldsTable).toHaveJSProperty("tagName", "TABLE");
+    await expect(vwFieldsTable.locator("thead th")).toHaveCount(5);
+    await expect(
+      vwFieldsTable.locator('tbody tr[data-testid="developer-vw-field-row-0"]'),
+    ).toHaveCount(1);
 
     const secondSource = await sourceSelect.evaluate((el) => {
       const options = Array.from(el.options || []);

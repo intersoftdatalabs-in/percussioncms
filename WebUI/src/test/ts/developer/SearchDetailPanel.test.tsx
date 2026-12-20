@@ -81,7 +81,14 @@ describe("SearchDetailPanel", () => {
       expect(screen.getByTestId("developer-sr-detail-title")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-sr-detail-title").textContent).toContain("All Content");
-    expect(screen.getByTestId("developer-sr-fields-table")).toBeTruthy();
+    const srFieldsTable = screen.getByTestId("developer-sr-fields-table");
+    expect(srFieldsTable.tagName).toBe("TABLE");
+    expect(srFieldsTable.querySelectorAll("thead th")).toHaveLength(5);
+    expect(
+      screen
+        .getByTestId("developer-sr-field-row-0")
+        .getAttribute("data-sr-field-name"),
+    ).toBe("sys_title");
     expect(screen.getByTestId("developer-sr-gaps").textContent).toContain("gap-a");
     expect(getSearchDetail).toHaveBeenCalledWith("All Content");
     const acl = screen.getByTestId("developer-sr-acl-stub");

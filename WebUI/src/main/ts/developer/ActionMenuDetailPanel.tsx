@@ -79,9 +79,8 @@ import {
   errorAlert,
   metaGrid,
   monoCell,
-  tableHeaderRow,
-  tableRow,
 } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { ActionMenuCopyDialog } from "./ActionMenuCopyDialog";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
@@ -1099,69 +1098,52 @@ function hasFollowUpUi03(
                     {DEV_MSG.AM_NONE}
                   </p>
                 ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-am-params-table"
-                      style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_PARAM}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_VALUE}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_ACTIONS}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {parameters.map((p, i) => (
-                          <tr
-                            key={`param-${i}`}
-                            data-testid={`developer-am-param-row-${i}`}
-                            style={tableRow}
-                          >
-                            <td style={{ padding: "8px" }}>
-                              <input
-                                data-testid={`developer-am-param-name-${i}`}
-                                aria-label={DEV_MSG.AM_COL_PARAM}
-                                style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
-                                value={p.name || ""}
-                                disabled={fieldDisabled}
-                                onChange={(e) => {
-                                  const next = [...parameters];
-                                  next[i] = { ...p, name: e.target.value };
-                                  setParameters(next);
-                                }}
-                              />
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              <input
-                                data-testid={`developer-am-param-value-${i}`}
-                                aria-label={DEV_MSG.AM_COL_VALUE}
-                                style={{ ...inputStyle, width: "100%" }}
-                                value={p.value || ""}
-                                disabled={fieldDisabled}
-                                onChange={(e) => {
-                                  const next = [...parameters];
-                                  next[i] = { ...p, value: e.target.value };
-                                  setParameters(next);
-                                }}
-                              />
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              <button
-                                type="button"
-                                data-testid={`developer-am-param-remove-${i}`}
-                                aria-label={DEV_MSG.AM_REMOVE_PARAM}
-                                disabled={fieldDisabled}
-                                onClick={() => setParameters(parameters.filter((_, j) => j !== i))}
-                              >
-                                {DEV_MSG.AM_REMOVE_PARAM}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SimpleCatalogTable
+                    tableTestId="developer-am-params-table"
+                    rowTestId="developer-am-param-row"
+                    columns={[DEV_MSG.AM_COL_PARAM, DEV_MSG.AM_COL_VALUE, DEV_MSG.AM_COL_ACTIONS]}
+                    rows={parameters.map((p, i) => ({
+                      key: `param-${i}`,
+                      cells: [
+                        <input
+                          key="name"
+                          data-testid={`developer-am-param-name-${i}`}
+                          aria-label={DEV_MSG.AM_COL_PARAM}
+                          style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                          value={p.name || ""}
+                          disabled={fieldDisabled}
+                          onChange={(e) => {
+                            const next = [...parameters];
+                            next[i] = { ...p, name: e.target.value };
+                            setParameters(next);
+                          }}
+                        />,
+                        <input
+                          key="value"
+                          data-testid={`developer-am-param-value-${i}`}
+                          aria-label={DEV_MSG.AM_COL_VALUE}
+                          style={{ ...inputStyle, width: "100%" }}
+                          value={p.value || ""}
+                          disabled={fieldDisabled}
+                          onChange={(e) => {
+                            const next = [...parameters];
+                            next[i] = { ...p, value: e.target.value };
+                            setParameters(next);
+                          }}
+                        />,
+                        <button
+                          key="remove"
+                          type="button"
+                          data-testid={`developer-am-param-remove-${i}`}
+                          aria-label={DEV_MSG.AM_REMOVE_PARAM}
+                          disabled={fieldDisabled}
+                          onClick={() => setParameters(parameters.filter((_, j) => j !== i))}
+                        >
+                          {DEV_MSG.AM_REMOVE_PARAM}
+                        </button>,
+                      ],
+                    }))}
+                  />
                 )}
                 <button
                   type="button"
@@ -1176,33 +1158,20 @@ function hasFollowUpUi03(
               {extraProps.length > 0 ? (
                 <section style={{ marginTop: "16px" }} data-testid="developer-am-props">
                   <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.AM_PROPS}</h3>
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-am-props-table"
-                      style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_PROP}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_VALUE}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {extraProps.map((p, i) => (
-                          <tr
-                            key={`${p.name ?? "prop"}-${i}`}
-                            data-testid={`developer-am-prop-row-${i}`}
-                            style={tableRow}
-                          >
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {p.name || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>{p.value || "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SimpleCatalogTable
+                    tableTestId="developer-am-props-table"
+                    rowTestId="developer-am-prop-row"
+                    columns={[DEV_MSG.AM_COL_PROP, DEV_MSG.AM_COL_VALUE]}
+                    rows={extraProps.map((p, i) => ({
+                      key: `${p.name ?? "prop"}-${i}`,
+                      cells: [
+                        <span key="name" style={{ fontFamily: "monospace" }}>
+                          {p.name || "—"}
+                        </span>,
+                        p.value || "—",
+                      ],
+                    }))}
+                  />
                 </section>
               ) : (
                 <section style={{ marginTop: "16px" }} data-testid="developer-am-props">
@@ -1229,83 +1198,64 @@ function hasFollowUpUi03(
                   {DEV_MSG.AM_NONE}
                 </p>
               ) : (
-                <div style={{ overflowX: "auto" }}>
-                  <table
-                    data-testid="developer-am-vis-table"
-                    style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                  >
-                    <thead>
-                      <tr style={tableHeaderRow}>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_CONTEXT}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_VALUE}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_ACTIONS}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibility.map((row, i) => (
-                        <tr
-                          key={`vis-${i}`}
-                          data-testid={`developer-am-vis-row-${i}`}
-                          style={tableRow}
-                        >
-                          <td style={{ padding: "8px" }}>
-                            <select
-                              data-testid={`developer-am-vis-name-${i}`}
-                              aria-label={DEV_MSG.AM_COL_CONTEXT}
-                              style={inputStyle}
-                              value={row.name || ""}
-                              disabled={fieldDisabled}
-                              onChange={(e) => {
-                                const next = [...visibility];
-                                next[i] = { ...row, name: e.target.value };
-                                setVisibility(next);
-                              }}
-                            >
-                              <option value="">{DEV_MSG.AM_UNSET}</option>
-                              {ACTION_MENU_VISIBILITY_ALIASES.map((alias) => (
-                                <option key={alias} value={alias}>
-                                  {alias}
-                                </option>
-                              ))}
-                              {["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"].map(
-                                (id) => (
-                                  <option key={`vis-id-${id}`} value={id}>
-                                    {id}
-                                  </option>
-                                ),
-                              )}
-                            </select>
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            <input
-                              data-testid={`developer-am-vis-value-${i}`}
-                              aria-label={DEV_MSG.AM_COL_VALUE}
-                              style={inputStyle}
-                              value={row.value || ""}
-                              disabled={fieldDisabled}
-                              onChange={(e) => {
-                                const next = [...visibility];
-                                next[i] = { ...row, value: e.target.value };
-                                setVisibility(next);
-                              }}
-                            />
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            <button
-                              type="button"
-                              data-testid={`developer-am-vis-remove-${i}`}
-                              aria-label={DEV_MSG.AM_REMOVE_VIS}
-                              disabled={fieldDisabled}
-                              onClick={() => setVisibility(visibility.filter((_, j) => j !== i))}
-                            >
-                              {DEV_MSG.AM_REMOVE_VIS}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <SimpleCatalogTable
+                  tableTestId="developer-am-vis-table"
+                  rowTestId="developer-am-vis-row"
+                  columns={[DEV_MSG.AM_COL_CONTEXT, DEV_MSG.AM_COL_VALUE, DEV_MSG.AM_COL_ACTIONS]}
+                  rows={visibility.map((row, i) => ({
+                    key: `vis-${i}`,
+                    cells: [
+                      <select
+                        key="context"
+                        data-testid={`developer-am-vis-name-${i}`}
+                        aria-label={DEV_MSG.AM_COL_CONTEXT}
+                        style={inputStyle}
+                        value={row.name || ""}
+                        disabled={fieldDisabled}
+                        onChange={(e) => {
+                          const next = [...visibility];
+                          next[i] = { ...row, name: e.target.value };
+                          setVisibility(next);
+                        }}
+                      >
+                        <option value="">{DEV_MSG.AM_UNSET}</option>
+                        {ACTION_MENU_VISIBILITY_ALIASES.map((alias) => (
+                          <option key={alias} value={alias}>
+                            {alias}
+                          </option>
+                        ))}
+                        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"].map((id) => (
+                          <option key={`vis-id-${id}`} value={id}>
+                            {id}
+                          </option>
+                        ))}
+                      </select>,
+                      <input
+                        key="value"
+                        data-testid={`developer-am-vis-value-${i}`}
+                        aria-label={DEV_MSG.AM_COL_VALUE}
+                        style={inputStyle}
+                        value={row.value || ""}
+                        disabled={fieldDisabled}
+                        onChange={(e) => {
+                          const next = [...visibility];
+                          next[i] = { ...row, value: e.target.value };
+                          setVisibility(next);
+                        }}
+                      />,
+                      <button
+                        key="remove"
+                        type="button"
+                        data-testid={`developer-am-vis-remove-${i}`}
+                        aria-label={DEV_MSG.AM_REMOVE_VIS}
+                        disabled={fieldDisabled}
+                        onClick={() => setVisibility(visibility.filter((_, j) => j !== i))}
+                      >
+                        {DEV_MSG.AM_REMOVE_VIS}
+                      </button>,
+                    ],
+                  }))}
+                />
               )}
               <button
                 type="button"
@@ -1324,99 +1274,84 @@ function hasFollowUpUi03(
                   {DEV_MSG.AM_NONE}
                 </p>
               ) : (
-                <div style={{ overflowX: "auto" }}>
-                  <table
-                    data-testid="developer-am-uictx-table"
-                    style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                  >
-                    <thead>
-                      <tr style={tableHeaderRow}>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_MODE_ID}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_MODE_NAME}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_CTX_ID}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_CTX_NAME}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.AM_COL_ACTIONS}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {uiContexts.map((row, i) => (
-                        <tr
-                          key={`uictx-${i}`}
-                          data-testid={`developer-am-uictx-row-${i}`}
-                          style={tableRow}
-                        >
-                          <td style={{ padding: "8px" }}>
-                            <input
-                              data-testid={`developer-am-uictx-mode-${i}`}
-                              aria-label={DEV_MSG.AM_COL_MODE_ID}
-                              style={{ ...inputStyle, fontFamily: "monospace" }}
-                              value={row.modeId || ""}
-                              disabled={fieldDisabled}
-                              onChange={(e) => {
-                                const next = [...uiContexts];
-                                next[i] = { ...row, modeId: e.target.value };
-                                setUiContexts(next);
-                              }}
-                            />
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            <input
-                              data-testid={`developer-am-uictx-mode-name-${i}`}
-                              aria-label={DEV_MSG.AM_COL_MODE_NAME}
-                              style={inputStyle}
-                              value={row.modeName || ""}
-                              disabled={fieldDisabled}
-                              onChange={(e) => {
-                                const next = [...uiContexts];
-                                next[i] = { ...row, modeName: e.target.value };
-                                setUiContexts(next);
-                              }}
-                            />
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            <input
-                              data-testid={`developer-am-uictx-context-${i}`}
-                              aria-label={DEV_MSG.AM_COL_CTX_ID}
-                              style={{ ...inputStyle, fontFamily: "monospace" }}
-                              value={row.contextId || ""}
-                              disabled={fieldDisabled}
-                              onChange={(e) => {
-                                const next = [...uiContexts];
-                                next[i] = { ...row, contextId: e.target.value };
-                                setUiContexts(next);
-                              }}
-                            />
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            <input
-                              data-testid={`developer-am-uictx-context-name-${i}`}
-                              aria-label={DEV_MSG.AM_COL_CTX_NAME}
-                              style={inputStyle}
-                              value={row.contextName || ""}
-                              disabled={fieldDisabled}
-                              onChange={(e) => {
-                                const next = [...uiContexts];
-                                next[i] = { ...row, contextName: e.target.value };
-                                setUiContexts(next);
-                              }}
-                            />
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            <button
-                              type="button"
-                              data-testid={`developer-am-uictx-remove-${i}`}
-                              aria-label={DEV_MSG.AM_REMOVE_UI}
-                              disabled={fieldDisabled}
-                              onClick={() => setUiContexts(uiContexts.filter((_, j) => j !== i))}
-                            >
-                              {DEV_MSG.AM_REMOVE_UI}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <SimpleCatalogTable
+                  tableTestId="developer-am-uictx-table"
+                  rowTestId="developer-am-uictx-row"
+                  columns={[
+                    DEV_MSG.AM_COL_MODE_ID,
+                    DEV_MSG.AM_COL_MODE_NAME,
+                    DEV_MSG.AM_COL_CTX_ID,
+                    DEV_MSG.AM_COL_CTX_NAME,
+                    DEV_MSG.AM_COL_ACTIONS,
+                  ]}
+                  rows={uiContexts.map((row, i) => ({
+                    key: `uictx-${i}`,
+                    cells: [
+                      <input
+                        key="mode"
+                        data-testid={`developer-am-uictx-mode-${i}`}
+                        aria-label={DEV_MSG.AM_COL_MODE_ID}
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={row.modeId || ""}
+                        disabled={fieldDisabled}
+                        onChange={(e) => {
+                          const next = [...uiContexts];
+                          next[i] = { ...row, modeId: e.target.value };
+                          setUiContexts(next);
+                        }}
+                      />,
+                      <input
+                        key="mode-name"
+                        data-testid={`developer-am-uictx-mode-name-${i}`}
+                        aria-label={DEV_MSG.AM_COL_MODE_NAME}
+                        style={inputStyle}
+                        value={row.modeName || ""}
+                        disabled={fieldDisabled}
+                        onChange={(e) => {
+                          const next = [...uiContexts];
+                          next[i] = { ...row, modeName: e.target.value };
+                          setUiContexts(next);
+                        }}
+                      />,
+                      <input
+                        key="context"
+                        data-testid={`developer-am-uictx-context-${i}`}
+                        aria-label={DEV_MSG.AM_COL_CTX_ID}
+                        style={{ ...inputStyle, fontFamily: "monospace" }}
+                        value={row.contextId || ""}
+                        disabled={fieldDisabled}
+                        onChange={(e) => {
+                          const next = [...uiContexts];
+                          next[i] = { ...row, contextId: e.target.value };
+                          setUiContexts(next);
+                        }}
+                      />,
+                      <input
+                        key="context-name"
+                        data-testid={`developer-am-uictx-context-name-${i}`}
+                        aria-label={DEV_MSG.AM_COL_CTX_NAME}
+                        style={inputStyle}
+                        value={row.contextName || ""}
+                        disabled={fieldDisabled}
+                        onChange={(e) => {
+                          const next = [...uiContexts];
+                          next[i] = { ...row, contextName: e.target.value };
+                          setUiContexts(next);
+                        }}
+                      />,
+                      <button
+                        key="remove"
+                        type="button"
+                        data-testid={`developer-am-uictx-remove-${i}`}
+                        aria-label={DEV_MSG.AM_REMOVE_UI}
+                        disabled={fieldDisabled}
+                        onClick={() => setUiContexts(uiContexts.filter((_, j) => j !== i))}
+                      >
+                        {DEV_MSG.AM_REMOVE_UI}
+                      </button>,
+                    ],
+                  }))}
+                />
               )}
               <button
                 type="button"
@@ -1670,85 +1605,74 @@ function hasFollowUpUi03(
                     {DEV_MSG.AM_CHILDREN_EMPTY}
                   </p>
                 ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-am-children-table"
-                      style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.AM_CHILDREN_COL_NAME}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.AM_CHILDREN_COL_LABEL}</th>
-                          {childrenWritable ? (
-                            <th style={{ padding: "8px" }}>{DEV_MSG.AM_CHILDREN_COL_ACTIONS}</th>
-                          ) : null}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {children.map((c, i) => (
-                          <tr
-                            key={`${c.name ?? "child"}-${i}`}
-                            data-testid={`developer-am-child-row-${i}`}
-                            data-am-child-name={c.name || ""}
-                            style={tableRow}
-                          >
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {c.name || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {catalog.find(
-                                (row) =>
-                                  (row.name || "").trim().toLowerCase() ===
-                                  (c.name || "").trim().toLowerCase(),
-                              )?.label || "—"}
-                            </td>
-                            {childrenWritable ? (
-                              <td style={{ padding: "8px" }}>
-                                <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-am-child-up-${i}`}
-                                    aria-label={DEV_MSG.AM_CHILDREN_MOVE_UP}
-                                    disabled={fieldDisabled || i === 0}
-                                    onClick={() =>
-                                      setDraftChildren(moveActionMenuChild(draftChildren, i, -1))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.AM_CHILDREN_MOVE_UP}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-am-child-down-${i}`}
-                                    aria-label={DEV_MSG.AM_CHILDREN_MOVE_DOWN}
-                                    disabled={fieldDisabled || i === children.length - 1}
-                                    onClick={() =>
-                                      setDraftChildren(moveActionMenuChild(draftChildren, i, 1))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.AM_CHILDREN_MOVE_DOWN}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-am-child-remove-${i}`}
-                                    aria-label={DEV_MSG.AM_CHILDREN_REMOVE}
-                                    disabled={fieldDisabled}
-                                    onClick={() =>
-                                      setDraftChildren(removeActionMenuChild(draftChildren, i))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.AM_CHILDREN_REMOVE}
-                                  </button>
-                                </div>
-                              </td>
-                            ) : null}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SimpleCatalogTable
+                    tableTestId="developer-am-children-table"
+                    rowTestId="developer-am-child-row"
+                    columns={[
+                      DEV_MSG.AM_CHILDREN_COL_NAME,
+                      DEV_MSG.AM_CHILDREN_COL_LABEL,
+                      ...(childrenWritable ? [DEV_MSG.AM_CHILDREN_COL_ACTIONS] : []),
+                    ]}
+                    rows={children.map((c, i) => ({
+                      key: `${c.name ?? "child"}-${i}`,
+                      dataAttrs: { "data-am-child-name": c.name || "" },
+                      cells: [
+                        <span key="name" style={{ fontFamily: "monospace" }}>
+                          {c.name || "—"}
+                        </span>,
+                        catalog.find(
+                          (row) =>
+                            (row.name || "").trim().toLowerCase() ===
+                            (c.name || "").trim().toLowerCase(),
+                        )?.label || "—",
+                        ...(childrenWritable
+                          ? [
+                              <div
+                                key="actions"
+                                style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}
+                              >
+                                <button
+                                  type="button"
+                                  data-testid={`developer-am-child-up-${i}`}
+                                  aria-label={DEV_MSG.AM_CHILDREN_MOVE_UP}
+                                  disabled={fieldDisabled || i === 0}
+                                  onClick={() =>
+                                    setDraftChildren(moveActionMenuChild(draftChildren, i, -1))
+                                  }
+                                  style={actionButton}
+                                >
+                                  {DEV_MSG.AM_CHILDREN_MOVE_UP}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`developer-am-child-down-${i}`}
+                                  aria-label={DEV_MSG.AM_CHILDREN_MOVE_DOWN}
+                                  disabled={fieldDisabled || i === children.length - 1}
+                                  onClick={() =>
+                                    setDraftChildren(moveActionMenuChild(draftChildren, i, 1))
+                                  }
+                                  style={actionButton}
+                                >
+                                  {DEV_MSG.AM_CHILDREN_MOVE_DOWN}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`developer-am-child-remove-${i}`}
+                                  aria-label={DEV_MSG.AM_CHILDREN_REMOVE}
+                                  disabled={fieldDisabled}
+                                  onClick={() =>
+                                    setDraftChildren(removeActionMenuChild(draftChildren, i))
+                                  }
+                                  style={actionButton}
+                                >
+                                  {DEV_MSG.AM_CHILDREN_REMOVE}
+                                </button>
+                              </div>,
+                            ]
+                          : []),
+                      ],
+                    }))}
+                  />
                 )}
                 {childrenWritable ? (
                   <div

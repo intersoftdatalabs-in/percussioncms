@@ -42,9 +42,8 @@ import {
   catalogColors,
   errorAlert,
   metaGrid,
-  tableHeaderRow,
-  tableRow,
 } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { DeveloperNameCopyDialog } from "./DeveloperNameCopyDialog";
 import {
@@ -991,125 +990,114 @@ export function SearchDetailPanel({
                     {DEV_MSG.SR_NONE}
                   </p>
                 ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-sr-fields-table"
-                      style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SR_COL_FIELD}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SR_COL_OP}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SR_COL_VALUE}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SR_COL_FTYPE}</th>
-                          {!hideFieldEditor ? (
-                            <th style={{ padding: "8px" }}>{DEV_MSG.SR_COL_ACTIONS}</th>
-                          ) : null}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {fields.map((f, i) => (
-                          <tr
-                            key={`${f.fieldName ?? "f"}-${i}`}
-                            data-testid={`developer-sr-field-row-${i}`}
-                            data-sr-field-name={f.fieldName || ""}
-                            style={tableRow}
+                  <SimpleCatalogTable
+                    tableTestId="developer-sr-fields-table"
+                    rowTestId="developer-sr-field-row"
+                    columns={[
+                      DEV_MSG.SR_COL_FIELD,
+                      DEV_MSG.SR_COL_OP,
+                      DEV_MSG.SR_COL_VALUE,
+                      DEV_MSG.SR_COL_FTYPE,
+                      ...(hideFieldEditor ? [] : [DEV_MSG.SR_COL_ACTIONS]),
+                    ]}
+                    rows={fields.map((f, i) => ({
+                      key: `${f.fieldName ?? "f"}-${i}`,
+                      dataAttrs: { "data-sr-field-name": f.fieldName || "" },
+                      cells: [
+                        <span key="field" style={{ fontFamily: "monospace" }}>
+                          {f.fieldName || f.displayName || "—"}
+                        </span>,
+                        !hideFieldEditor ? (
+                          <select
+                            key="op"
+                            data-testid={`developer-sr-field-op-${i}`}
+                            style={inputStyle}
+                            value={f.operator || "like"}
+                            disabled={fieldsTabDisabled}
+                            onChange={(e) =>
+                              setDraftFields(
+                                updateSearchFieldCriterion(draftFields, i, {
+                                  operator: e.target.value,
+                                }),
+                              )
+                            }
                           >
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {f.fieldName || f.displayName || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {!hideFieldEditor ? (
-                                <select
-                                  data-testid={`developer-sr-field-op-${i}`}
-                                  style={inputStyle}
-                                  value={f.operator || "like"}
-                                  disabled={fieldsTabDisabled}
-                                  onChange={(e) =>
-                                    setDraftFields(
-                                      updateSearchFieldCriterion(draftFields, i, {
-                                        operator: e.target.value,
-                                      }),
-                                    )
+                            {SEARCH_FIELD_OPERATORS.map((op) => (
+                              <option key={op.value} value={op.value}>
+                                {op.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          f.operator || "—"
+                        ),
+                        !hideFieldEditor ? (
+                          <input
+                            key="value"
+                            data-testid={`developer-sr-field-value-${i}`}
+                            style={inputStyle}
+                            value={f.fieldValue || ""}
+                            disabled={fieldsTabDisabled}
+                            onChange={(e) =>
+                              setDraftFields(
+                                updateSearchFieldCriterion(draftFields, i, {
+                                  fieldValue: e.target.value,
+                                }),
+                              )
+                            }
+                          />
+                        ) : (
+                          f.fieldValue || "—"
+                        ),
+                        f.fieldType || "—",
+                        ...(hideFieldEditor
+                          ? []
+                          : [
+                              <div
+                                key="actions"
+                                style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}
+                              >
+                                <button
+                                  type="button"
+                                  data-testid={`developer-sr-field-up-${i}`}
+                                  aria-label={DEV_MSG.SR_FIELDS_MOVE_UP}
+                                  disabled={fieldsTabDisabled || i === 0}
+                                  onClick={() =>
+                                    setDraftFields(moveSearchFieldCriterion(draftFields, i, -1))
                                   }
+                                  style={actionButton}
                                 >
-                                  {SEARCH_FIELD_OPERATORS.map((op) => (
-                                    <option key={op.value} value={op.value}>
-                                      {op.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : (
-                                f.operator || "—"
-                              )}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {!hideFieldEditor ? (
-                                <input
-                                  data-testid={`developer-sr-field-value-${i}`}
-                                  style={inputStyle}
-                                  value={f.fieldValue || ""}
-                                  disabled={fieldsTabDisabled}
-                                  onChange={(e) =>
-                                    setDraftFields(
-                                      updateSearchFieldCriterion(draftFields, i, {
-                                        fieldValue: e.target.value,
-                                      }),
-                                    )
+                                  {DEV_MSG.SR_FIELDS_MOVE_UP}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`developer-sr-field-down-${i}`}
+                                  aria-label={DEV_MSG.SR_FIELDS_MOVE_DOWN}
+                                  disabled={fieldsTabDisabled || i === fields.length - 1}
+                                  onClick={() =>
+                                    setDraftFields(moveSearchFieldCriterion(draftFields, i, 1))
                                   }
-                                />
-                              ) : (
-                                f.fieldValue || "—"
-                              )}
-                            </td>
-                            <td style={{ padding: "8px" }}>{f.fieldType || "—"}</td>
-                            {!hideFieldEditor ? (
-                              <td style={{ padding: "8px" }}>
-                                <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-sr-field-up-${i}`}
-                                    aria-label={DEV_MSG.SR_FIELDS_MOVE_UP}
-                                    disabled={fieldsTabDisabled || i === 0}
-                                    onClick={() =>
-                                      setDraftFields(moveSearchFieldCriterion(draftFields, i, -1))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.SR_FIELDS_MOVE_UP}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-sr-field-down-${i}`}
-                                    aria-label={DEV_MSG.SR_FIELDS_MOVE_DOWN}
-                                    disabled={fieldsTabDisabled || i === fields.length - 1}
-                                    onClick={() =>
-                                      setDraftFields(moveSearchFieldCriterion(draftFields, i, 1))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.SR_FIELDS_MOVE_DOWN}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-sr-field-remove-${i}`}
-                                    aria-label={DEV_MSG.SR_FIELDS_REMOVE}
-                                    disabled={fieldsTabDisabled}
-                                    onClick={() =>
-                                      setDraftFields(removeSearchFieldCriterion(draftFields, i))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.SR_FIELDS_REMOVE}
-                                  </button>
-                                </div>
-                              </td>
-                            ) : null}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                                  style={actionButton}
+                                >
+                                  {DEV_MSG.SR_FIELDS_MOVE_DOWN}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`developer-sr-field-remove-${i}`}
+                                  aria-label={DEV_MSG.SR_FIELDS_REMOVE}
+                                  disabled={fieldsTabDisabled}
+                                  onClick={() =>
+                                    setDraftFields(removeSearchFieldCriterion(draftFields, i))
+                                  }
+                                  style={actionButton}
+                                >
+                                  {DEV_MSG.SR_FIELDS_REMOVE}
+                                </button>
+                              </div>,
+                            ]),
+                      ],
+                    }))}
+                  />
                 )}
                 {!hideFieldEditor && !isNew ? (
                   <div
