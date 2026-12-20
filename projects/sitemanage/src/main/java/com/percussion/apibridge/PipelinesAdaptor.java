@@ -6163,34 +6163,52 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return problems;
     }
     for (PipelineResourceIr resource : doc.getResources()) {
-      if (resource == null) {
-        continue;
+      if (resource != null) {
+        validateNativeResource(resource, problems);
       }
-      String resourceName = resource.getName() != null ? resource.getName() : "";
-      PipelineStagesIr stages = resource.getStages();
-      BackendTankStageIr tank = stages != null ? stages.getBackendTank() : null;
-      List<BackendTableRefIr> tables =
-          tank != null && tank.getTables() != null ? tank.getTables() : List.of();
-      Set<String> tableAliases = new HashSet<>();
-      for (BackendTableRefIr table : tables) {
-        if (table == null) {
-          continue;
-        }
-        if (table.getAlias() != null && !table.getAlias().isBlank()) {
-          tableAliases.add(table.getAlias().trim().toUpperCase(Locale.ROOT));
-        }
-        if (table.getTable() != null && !table.getTable().isBlank()) {
-          String tableName = table.getTable().trim();
-          tableAliases.add(tableName.toUpperCase(Locale.ROOT));
-          tableAliases.add(bareColumnName(tableName).toUpperCase(Locale.ROOT));
-        }
-      }
-      validateNativeMapper(resource, resourceName, tank, tables, tableAliases, problems);
-      validateNativeUpdaterKeys(resource, resourceName, problems);
-      validateNativeJoins(resourceName, tank, tables, tableAliases, problems);
-      validateNativeSelector(resource, resourceName, problems);
     }
     return problems;
+  }
+
+  /** Per-resource native-IR checks, in the original mapper/updater/joins/selector order. */
+  private static void validateNativeResource(
+      PipelineResourceIr resource, List<ApplicationValidationProblem> problems) {
+    String resourceName = resource.getName() != null ? resource.getName() : "";
+    PipelineStagesIr stages = resource.getStages();
+    BackendTankStageIr tank = stages != null ? stages.getBackendTank() : null;
+    List<BackendTableRefIr> tables = backendTables(tank);
+    Set<String> tableAliases = tableAliases(tables);
+    validateNativeMapper(resource, resourceName, tank, tables, tableAliases, problems);
+    validateNativeUpdaterKeys(resource, resourceName, problems);
+    validateNativeJoins(resourceName, tank, tables, tableAliases, problems);
+    validateNativeSelector(resource, resourceName, problems);
+  }
+
+  /** Backend tank tables, or an empty list when the tank (or its table list) is absent. */
+  private static List<BackendTableRefIr> backendTables(BackendTankStageIr tank) {
+    return tank != null && tank.getTables() != null ? tank.getTables() : List.of();
+  }
+
+  /** Upper-case alias / table / bare-table names a qualified backend reference may use. */
+  private static Set<String> tableAliases(List<BackendTableRefIr> tables) {
+    Set<String> tableAliases = new HashSet<>();
+    for (BackendTableRefIr table : tables) {
+      if (table != null) {
+        addTableAliases(table, tableAliases);
+      }
+    }
+    return tableAliases;
+  }
+
+  private static void addTableAliases(BackendTableRefIr table, Set<String> tableAliases) {
+    if (table.getAlias() != null && !table.getAlias().isBlank()) {
+      tableAliases.add(table.getAlias().trim().toUpperCase(Locale.ROOT));
+    }
+    if (table.getTable() != null && !table.getTable().isBlank()) {
+      String tableName = table.getTable().trim();
+      tableAliases.add(tableName.toUpperCase(Locale.ROOT));
+      tableAliases.add(bareColumnName(tableName).toUpperCase(Locale.ROOT));
+    }
   }
 
   /** Mapper-vs-tank checks: blank/duplicate fields, condition/transform validity, alias breaks. */
@@ -6212,80 +6230,147 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     for (int i = 0; i < mapper.getMappings().size(); i++) {
       MappingEntryIr entry = mapper.getMappings().get(i);
       String path = "resources/" + resourceName + "/mapper[" + (i + 1) + "]";
-      if (entry == null
-          || entry.getDocumentField() == null
-          || entry.getDocumentField().isBlank()) {
-        problems.add(
-            nativeProblem(
-                CollectingApplicationValidator.SEVERITY_ERROR,
-                "NATIVE_IR_MAPPER",
-                path,
-                resourceName,
-                "Mapping row " + (i + 1) + " has no documentField"));
+      String documentField =
+          requireMappingDocumentField(entry, i, path, resourceName, problems);
+      if (documentField == null) {
         continue;
       }
-      String documentField = entry.getDocumentField().trim();
-      if (!seenDocumentFields.add(documentField.toLowerCase(Locale.ROOT))) {
-        problems.add(
-            nativeProblem(
-                CollectingApplicationValidator.SEVERITY_ERROR,
-                "NATIVE_IR_MAPPER",
-                path,
-                resourceName,
-                "Duplicate mapping documentField '" + documentField + "'"));
-      }
-      if (entry.getBackend() == null || entry.getBackend().isBlank()) {
-        problems.add(
-            nativeProblem(
-                CollectingApplicationValidator.SEVERITY_ERROR,
-                "NATIVE_IR_MAPPER",
-                path,
-                resourceName,
-                "Mapping row " + (i + 1) + " has no backend field"));
-      }
-      try {
-        if (entry.getCondition() != null && !entry.getCondition().isBlank()) {
-          PSPipelineMappingEvaluator.validateCondition(entry.getCondition());
-        }
-      } catch (IllegalArgumentException e) {
-        problems.add(
-            nativeProblem(
-                CollectingApplicationValidator.SEVERITY_ERROR,
-                "NATIVE_IR_CONDITION",
-                path,
-                resourceName,
-                e.getMessage()));
-      }
-      try {
-        PSPipelineMappingEvaluator.validateTransform(
-            entry.getTransform(), entry.getTransformArgs());
-      } catch (IllegalArgumentException e) {
-        problems.add(
-            nativeProblem(
-                CollectingApplicationValidator.SEVERITY_ERROR,
-                "NATIVE_IR_TRANSFORM",
-                path,
-                resourceName,
-                e.getMessage()));
-      }
-      if (aliasCheckApplies
-          && MappingEntryIr.BACKEND_KIND_COLUMN.equals(entry.getBackendKind())
-          && entry.getBackend() != null
-          && entry.getBackend().contains(".")) {
-        String alias = qualifiedAlias(entry.getBackend());
-        if (!alias.isEmpty() && !tableAliases.contains(alias.toUpperCase(Locale.ROOT))) {
-          problems.add(
-              nativeProblem(
-                  CollectingApplicationValidator.SEVERITY_ERROR,
-                  "NATIVE_IR_MAPPER_TANK",
-                  path,
-                  resourceName,
-                  "Mapping backend '" + entry.getBackend().trim() + "' references table alias '"
-                      + alias + "' which is not a backend tank table on resource "
-                      + resourceName));
-        }
-      }
+      checkDuplicateDocumentField(
+          documentField, seenDocumentFields, path, resourceName, problems);
+      checkMappingBackendPresent(entry, i, path, resourceName, problems);
+      validateMappingCondition(entry, path, resourceName, problems);
+      validateMappingTransform(entry, path, resourceName, problems);
+      validateMappingTankAlias(
+          entry, aliasCheckApplies, tableAliases, path, resourceName, problems);
     }
+  }
+
+  /**
+   * Trimmed document field for one mapper row, or {@code null} (with a problem recorded) when the
+   * row is null or has no document field — the caller then skips the row, as before.
+   */
+  private static String requireMappingDocumentField(
+      MappingEntryIr entry,
+      int i,
+      String path,
+      String resourceName,
+      List<ApplicationValidationProblem> problems) {
+    if (entry == null
+        || entry.getDocumentField() == null
+        || entry.getDocumentField().isBlank()) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_MAPPER",
+              path,
+              resourceName,
+              "Mapping row " + (i + 1) + " has no documentField"));
+      return null;
+    }
+    return entry.getDocumentField().trim();
+  }
+
+  /** Duplicate document fields (case-insensitive) within one mapper are an error. */
+  private static void checkDuplicateDocumentField(
+      String documentField,
+      Set<String> seenDocumentFields,
+      String path,
+      String resourceName,
+      List<ApplicationValidationProblem> problems) {
+    if (!seenDocumentFields.add(documentField.toLowerCase(Locale.ROOT))) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_MAPPER",
+              path,
+              resourceName,
+              "Duplicate mapping documentField '" + documentField + "'"));
+    }
+  }
+
+  private static void checkMappingBackendPresent(
+      MappingEntryIr entry,
+      int i,
+      String path,
+      String resourceName,
+      List<ApplicationValidationProblem> problems) {
+    if (entry.getBackend() == null || entry.getBackend().isBlank()) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_MAPPER",
+              path,
+              resourceName,
+              "Mapping row " + (i + 1) + " has no backend field"));
+    }
+  }
+
+  private static void validateMappingCondition(
+      MappingEntryIr entry,
+      String path,
+      String resourceName,
+      List<ApplicationValidationProblem> problems) {
+    try {
+      if (entry.getCondition() != null && !entry.getCondition().isBlank()) {
+        PSPipelineMappingEvaluator.validateCondition(entry.getCondition());
+      }
+    } catch (IllegalArgumentException e) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_CONDITION",
+              path,
+              resourceName,
+              e.getMessage()));
+    }
+  }
+
+  private static void validateMappingTransform(
+      MappingEntryIr entry,
+      String path,
+      String resourceName,
+      List<ApplicationValidationProblem> problems) {
+    try {
+      PSPipelineMappingEvaluator.validateTransform(
+          entry.getTransform(), entry.getTransformArgs());
+    } catch (IllegalArgumentException e) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_TRANSFORM",
+              path,
+              resourceName,
+              e.getMessage()));
+    }
+  }
+
+  /** Qualified column backends must reference a backend-tank table alias (non-HTTP tanks). */
+  private static void validateMappingTankAlias(
+      MappingEntryIr entry,
+      boolean aliasCheckApplies,
+      Set<String> tableAliases,
+      String path,
+      String resourceName,
+      List<ApplicationValidationProblem> problems) {
+    if (!aliasCheckApplies
+        || !MappingEntryIr.BACKEND_KIND_COLUMN.equals(entry.getBackendKind())
+        || entry.getBackend() == null
+        || !entry.getBackend().contains(".")) {
+      return;
+    }
+    String alias = qualifiedAlias(entry.getBackend());
+    if (alias.isEmpty() || tableAliases.contains(alias.toUpperCase(Locale.ROOT))) {
+      return;
+    }
+    problems.add(
+        nativeProblem(
+            CollectingApplicationValidator.SEVERITY_ERROR,
+            "NATIVE_IR_MAPPER_TANK",
+            path,
+            resourceName,
+            "Mapping backend '" + entry.getBackend().trim() + "' references table alias '"
+                + alias + "' which is not a backend tank table on resource "
+                + resourceName));
   }
 
   /** Stale updater keys: entries that no longer match any mapped backend column (UPD-03 mirror). */
@@ -6427,6 +6512,27 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     String path = "resources/" + resourceName + "/backendTank/joins";
     List<BackendJoinIr> joins = tank.getJoins() != null ? tank.getJoins() : List.of();
+    if (hasBrokenTankShape(resourceName, tank, tables, joins, path, problems)) {
+      return;
+    }
+    warnJoinCountMismatch(resourceName, tank, joins, path, problems);
+    for (int i = 0; i < joins.size(); i++) {
+      validateNativeJoinEdge(joins.get(i), i, path, resourceName, tableAliases, problems);
+    }
+  }
+
+  /**
+   * Tank-shape breaks that stop further join checks (declared count with no edges, multi-table
+   * tank with no edges, single table with edges). Returns {@code true} when a problem was
+   * recorded and edge checks must be skipped, preserving the original early-return order.
+   */
+  private static boolean hasBrokenTankShape(
+      String resourceName,
+      BackendTankStageIr tank,
+      List<BackendTableRefIr> tables,
+      List<BackendJoinIr> joins,
+      String path,
+      List<ApplicationValidationProblem> problems) {
     if (joins.isEmpty() && tank.getJoinCount() > 0) {
       problems.add(
           nativeProblem(
@@ -6436,7 +6542,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
               resourceName,
               "Backend tank declares joinCount " + tank.getJoinCount()
                   + " but has no join edges on resource " + resourceName));
-      return;
+      return true;
     }
     if (tables.size() > 1 && joins.isEmpty()) {
       problems.add(
@@ -6447,7 +6553,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
               resourceName,
               "Backend tank has " + tables.size()
                   + " tables but no join edges on resource " + resourceName));
-      return;
+      return true;
     }
     if (tables.size() == 1 && !joins.isEmpty()) {
       problems.add(
@@ -6457,8 +6563,18 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
               path,
               resourceName,
               "Backend tank has join edges but only one table on resource " + resourceName));
-      return;
+      return true;
     }
+    return false;
+  }
+
+  /** Inventory drift: declared {@code joinCount} disagrees with the edge list (warning only). */
+  private static void warnJoinCountMismatch(
+      String resourceName,
+      BackendTankStageIr tank,
+      List<BackendJoinIr> joins,
+      String path,
+      List<ApplicationValidationProblem> problems) {
     if (tank.getJoinCount() != joins.size()) {
       problems.add(
           nativeProblem(
@@ -6470,47 +6586,64 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
                   + " does not match join edges (" + joins.size() + ") on resource "
                   + resourceName));
     }
-    for (int i = 0; i < joins.size(); i++) {
-      BackendJoinIr join = joins.get(i);
-      String joinPath = path + "[" + (i + 1) + "]";
-      if (join == null) {
-        continue;
-      }
-      if (join.isTranslatorPresent()) {
-        problems.add(
-            nativeProblem(
-                CollectingApplicationValidator.SEVERITY_ERROR,
-                "NATIVE_IR_JOIN",
-                joinPath,
-                resourceName,
-                "Join edge " + (i + 1) + " carries a classic translator the SQL planner "
-                    + "rejects on resource " + resourceName));
-      }
-      for (String side : new String[] {join.getLeft(), join.getRight()}) {
-        if (side == null || side.isBlank() || !side.contains(".")) {
-          problems.add(
-              nativeProblem(
-                  CollectingApplicationValidator.SEVERITY_ERROR,
-                  "NATIVE_IR_JOIN",
-                  joinPath,
-                  resourceName,
-                  "Join edge " + (i + 1) + " side '" + side
-                      + "' is not a qualified ALIAS.COLUMN reference on resource "
-                      + resourceName));
-          continue;
-        }
-        String alias = qualifiedAlias(side);
-        if (!alias.isEmpty() && !tableAliases.contains(alias.toUpperCase(Locale.ROOT))) {
-          problems.add(
-              nativeProblem(
-                  CollectingApplicationValidator.SEVERITY_ERROR,
-                  "NATIVE_IR_JOIN",
-                  joinPath,
-                  resourceName,
-                  "Join edge " + (i + 1) + " references unknown table alias '" + alias
-                      + "' on resource " + resourceName));
-        }
-      }
+  }
+
+  /** One join edge: classic translators are rejected; each side must name a known table alias. */
+  private static void validateNativeJoinEdge(
+      BackendJoinIr join,
+      int i,
+      String path,
+      String resourceName,
+      Set<String> tableAliases,
+      List<ApplicationValidationProblem> problems) {
+    if (join == null) {
+      return;
+    }
+    String joinPath = path + "[" + (i + 1) + "]";
+    if (join.isTranslatorPresent()) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_JOIN",
+              joinPath,
+              resourceName,
+              "Join edge " + (i + 1) + " carries a classic translator the SQL planner "
+                  + "rejects on resource " + resourceName));
+    }
+    for (String side : new String[] {join.getLeft(), join.getRight()}) {
+      validateJoinSide(side, i, joinPath, resourceName, tableAliases, problems);
+    }
+  }
+
+  private static void validateJoinSide(
+      String side,
+      int i,
+      String joinPath,
+      String resourceName,
+      Set<String> tableAliases,
+      List<ApplicationValidationProblem> problems) {
+    if (side == null || side.isBlank() || !side.contains(".")) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_JOIN",
+              joinPath,
+              resourceName,
+              "Join edge " + (i + 1) + " side '" + side
+                  + "' is not a qualified ALIAS.COLUMN reference on resource "
+                  + resourceName));
+      return;
+    }
+    String alias = qualifiedAlias(side);
+    if (!alias.isEmpty() && !tableAliases.contains(alias.toUpperCase(Locale.ROOT))) {
+      problems.add(
+          nativeProblem(
+              CollectingApplicationValidator.SEVERITY_ERROR,
+              "NATIVE_IR_JOIN",
+              joinPath,
+              resourceName,
+              "Join edge " + (i + 1) + " references unknown table alias '" + alias
+                  + "' on resource " + resourceName));
     }
   }
 

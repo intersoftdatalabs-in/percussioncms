@@ -5262,6 +5262,124 @@ class PipelinesAdaptorTest {
   }
 
   @Test
+  void nativeIrProblems_flagsBlankMapperRowsAndBadCondition() {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName("DatasetQ");
+    PipelineStagesIr stages = new PipelineStagesIr();
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    BackendTableRefIr t1 = new BackendTableRefIr();
+    t1.setAlias("T1");
+    t1.setTable("PSX_ADMINLOOKUP");
+    tank.setTables(List.of(t1));
+    stages.setBackendTank(tank);
+    MapperStageIr mapper = new MapperStageIr();
+    mapper.setPresent(true);
+    MappingEntryIr blankField = new MappingEntryIr();
+    blankField.setDocumentField(" ");
+    blankField.setBackend("T1.NAME");
+    MappingEntryIr blankBackend = new MappingEntryIr();
+    blankBackend.setDocumentField("name");
+    blankBackend.setBackend(" ");
+    MappingEntryIr badCondition = new MappingEntryIr();
+    badCondition.setDocumentField("title");
+    badCondition.setBackend("T1.TITLE");
+    badCondition.setBackendKind(MappingEntryIr.BACKEND_KIND_COLUMN);
+    badCondition.setCondition("qty >> 5");
+    List<MappingEntryIr> mappings = new ArrayList<>();
+    mappings.add(null);
+    mappings.add(blankField);
+    mappings.add(blankBackend);
+    mappings.add(badCondition);
+    mapper.setMappings(mappings);
+    stages.setMapper(mapper);
+    resource.setStages(stages);
+    doc.getResources().add(resource);
+
+    List<ApplicationValidationProblem> problems = PipelinesAdaptor.nativeIrProblems(doc);
+    assertTrue(
+        problems.stream()
+            .anyMatch(
+                p ->
+                    "NATIVE_IR_MAPPER".equals(p.getCode())
+                        && p.getMessage() != null
+                        && p.getMessage().contains("has no documentField")),
+        problems.toString());
+    assertTrue(
+        problems.stream()
+            .anyMatch(
+                p ->
+                    "NATIVE_IR_MAPPER".equals(p.getCode())
+                        && p.getMessage() != null
+                        && p.getMessage().contains("has no backend field")),
+        problems.toString());
+    assertTrue(
+        problems.stream().anyMatch(p -> "NATIVE_IR_CONDITION".equals(p.getCode())),
+        problems.toString());
+  }
+
+  @Test
+  void nativeIrProblems_flagsJoinEdgeBreaksAndJoinCountMismatch() {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
+    doc.getApp().setName("sys_cmpDocuments");
+    PipelineResourceIr resource = new PipelineResourceIr();
+    resource.setName("DatasetQ");
+    PipelineStagesIr stages = new PipelineStagesIr();
+    BackendTankStageIr tank = new BackendTankStageIr();
+    tank.setPresent(true);
+    BackendTableRefIr t1 = new BackendTableRefIr();
+    t1.setAlias("T1");
+    t1.setTable("PSX_ADMINLOOKUP");
+    BackendTableRefIr t2 = new BackendTableRefIr();
+    t2.setAlias("T2");
+    t2.setTable("PSX_LOOKUP_EXTRA");
+    tank.setTables(List.of(t1, t2));
+    tank.setJoinCount(5);
+    BackendJoinIr translatorEdge = new BackendJoinIr();
+    translatorEdge.setTranslatorPresent(true);
+    translatorEdge.setLeft("T1.ID");
+    translatorEdge.setRight("NOPE");
+    BackendJoinIr unknownAliasEdge = new BackendJoinIr();
+    unknownAliasEdge.setLeft("ZZZ.ID");
+    unknownAliasEdge.setRight("T2.ID");
+    tank.setJoins(List.of(translatorEdge, unknownAliasEdge));
+    stages.setBackendTank(tank);
+    resource.setStages(stages);
+    doc.getResources().add(resource);
+
+    List<ApplicationValidationProblem> problems = PipelinesAdaptor.nativeIrProblems(doc);
+    assertTrue(
+        problems.stream()
+            .anyMatch(
+                p ->
+                    CollectingApplicationValidator.SEVERITY_WARNING.equals(p.getSeverity())
+                        && p.getMessage() != null
+                        && p.getMessage().contains("joinCount 5 does not match")),
+        problems.toString());
+    assertTrue(
+        problems.stream()
+            .anyMatch(
+                p -> p.getMessage() != null && p.getMessage().contains("classic translator")),
+        problems.toString());
+    assertTrue(
+        problems.stream()
+            .anyMatch(
+                p ->
+                    p.getMessage() != null
+                        && p.getMessage().contains("side 'NOPE' is not a qualified")),
+        problems.toString());
+    assertTrue(
+        problems.stream()
+            .anyMatch(
+                p -> p.getMessage() != null && p.getMessage().contains("unknown table alias 'ZZZ'")),
+        problems.toString());
+  }
+
+  @Test
   void putUpdater_requiresAdmin() {
     PSApplicationSummary sum = summary(7, "sys_cmpDocuments", "docs", true, "r", false, false);
     PipelinesAdaptor adaptor =
