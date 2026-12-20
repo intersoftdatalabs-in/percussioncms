@@ -114,7 +114,13 @@ test.describe("Developer Object ACL design vs runtime permissions (#2283)", () =
     const aclTable = page.locator('[data-testid="developer-ct-acl-table"]');
     const aclLoading = page.locator('[data-testid="developer-ct-acl-loading"]');
 
-    await expect(aclLoading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    // Best-effort settle wait (#8672): terminal-state expect below still gates.
+    await expect(aclLoading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-object-acl-design-runtime] loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
+    });
     await expect(
       aclTable.or(aclEmpty).or(aclError).or(aclNoEntries).first(),
     ).toBeVisible({
@@ -258,7 +264,13 @@ test.describe("Developer Object ACL design vs runtime permissions (#2283)", () =
       '[data-testid="developer-tpl-acl-loading"]',
     );
 
-    await expect(aclLoading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    // Best-effort settle wait (#8672): terminal-state expect below still gates.
+    await expect(aclLoading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-object-acl-design-runtime] loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
+    });
     await expect(
       aclTable.or(aclEmpty).or(aclError).or(aclNoEntries).first(),
     ).toBeVisible({

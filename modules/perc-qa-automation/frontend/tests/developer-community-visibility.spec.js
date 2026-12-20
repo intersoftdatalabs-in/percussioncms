@@ -109,8 +109,13 @@ test.describe("Developer community visibility polish (#2250)", () => {
       '[data-testid="developer-comm-visibility-loading"]',
     );
 
-    await expect(visLoading).toBeHidden({ timeout: 30_000 }).catch(() => {
-      // loading may never appear if response was instant
+    // Best-effort settle wait (#8672): loading may never appear if the
+    // response was instant; the terminal-state expect below still gates.
+    await expect(visLoading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-community-visibility] loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
     });
     await expect(visTable.or(visEmpty).or(visErr).first()).toBeVisible({
       timeout: 30_000,
@@ -130,7 +135,13 @@ test.describe("Developer community visibility polish (#2250)", () => {
     const emptyType = page.locator(
       '[data-testid="developer-comm-visibility-empty-type"]',
     );
-    await expect(visLoading).toBeHidden({ timeout: 30_000 }).catch(() => {});
+    // Best-effort settle wait (#8672): terminal-state expect below still gates.
+    await expect(visLoading).toBeHidden({ timeout: 30_000 }).catch((err) => {
+      console.warn(
+        "[developer-community-visibility] loading settle wait skipped: " +
+          (err && err.message ? err.message.split("\n")[0] : err),
+      );
+    });
     await expect(visTable.or(emptyType).or(visEmpty).or(visErr).first()).toBeVisible({
       timeout: 30_000,
     });
