@@ -158,7 +158,6 @@ function assertConsoleClean(pageErrors, consoleErrors) {
 async function createSlot(page, name, label) {
   await page.locator('[data-testid="developer-slot-new"]').click();
   await expect(page.locator('[data-testid="developer-slot-detail"]')).toBeVisible();
-  await page.locator('[data-testid="developer-slot-tab-associations"]').click();
   await page.locator('[data-testid="developer-slot-name"]').fill(name);
   await page.locator('[data-testid="developer-slot-label"]').fill(label);
   await page.locator('[data-testid="developer-slot-create-wizard-next"]').click();
@@ -246,6 +245,10 @@ test.describe("Developer slot association names (#4462 / AS-01)", () => {
     const name = uniqueSlotName();
     const label = `QA 4462 ${name}`;
     await createSlot(page, name, label);
+    await page.locator('[data-testid="developer-slot-tab-associations"]').click();
+    await expect(page.locator('[data-testid="developer-slot-associations"]')).toBeVisible({
+      timeout: 20_000,
+    });
 
     await expect(page.locator('[data-testid="developer-slot-assoc-ct"]')).toBeDisabled();
     await lockSlot(page);
@@ -260,6 +263,13 @@ test.describe("Developer slot association names (#4462 / AS-01)", () => {
     await expect(page.locator('[data-testid="developer-slot-assoc-tpl-name-0"]')).toHaveText(
       tpl,
     );
+    // #8654: SimpleCatalogTable conversion preserves table/header/row chrome.
+    const slotAssocTable = page.locator('[data-testid="developer-slot-assoc-table"]');
+    await expect(slotAssocTable).toHaveJSProperty("tagName", "TABLE");
+    await expect(slotAssocTable.locator("thead th")).toHaveCount(3);
+    await expect(
+      slotAssocTable.locator('tbody tr[data-testid="developer-slot-assoc-row-0"]'),
+    ).toHaveCount(1);
 
     await page.locator('[data-testid="developer-slot-lock-save"]').click();
     const notice = page.locator('[data-testid="developer-slot-detail-notice"]');

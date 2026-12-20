@@ -147,6 +147,14 @@ test.describe("Developer search field-selection (#4110 / UI-08)", () => {
     });
     await expect(page.locator('[data-testid="developer-sr-field-editor"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-sr-fields-save"]')).toHaveCount(0);
+    // #8654: SimpleCatalogTable conversion preserves table/header/row chrome.
+    const srFieldsTable = page.locator('[data-testid="developer-sr-fields-table"]');
+    await expect(srFieldsTable).toBeVisible();
+    await expect(srFieldsTable).toHaveJSProperty("tagName", "TABLE");
+    await expect(srFieldsTable.locator("thead th")).toHaveCount(4);
+    await expect(
+      srFieldsTable.locator('tbody tr[data-testid="developer-sr-field-row-0"]'),
+    ).toHaveCount(1);
 
     assertConsoleClean(pageErrors, consoleErrors);
   });

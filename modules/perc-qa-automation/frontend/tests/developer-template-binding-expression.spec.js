@@ -82,12 +82,14 @@ test.describe("Developer template binding expression show-more (#2901 UI-SRC-02)
 
     const firstRow = page.locator(catalogRowSelector("developer-tpl-row", 0));
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
-    const openBtn = firstRow.locator("button");
-    await expect(
-      openBtn,
-      "first template row should expose Open control when selectionKey is set",
-    ).toBeVisible({ timeout: 5_000 });
-    await openBtn.click();
+    const openBtn = firstRow.locator('button[aria-label^="Open "]');
+    if ((await openBtn.count()) === 0) {
+      throw new Error(
+        "first template row should expose Open control when selectionKey is set",
+      );
+    }
+    await expect(openBtn.first()).toBeVisible({ timeout: 5_000 });
+    await openBtn.first().click();
 
     await expect(
       page.locator('[data-testid="developer-tpl-detail"]'),
@@ -113,6 +115,14 @@ test.describe("Developer template binding expression show-more (#2901 UI-SRC-02)
       ).toContainText(/None/i);
       return;
     }
+
+    // #8654: SimpleCatalogTable conversion preserves table/header/row chrome.
+    const bindingsTable = page.locator('[data-testid="developer-tpl-bindings-table"]');
+    await expect(bindingsTable).toHaveJSProperty("tagName", "TABLE");
+    await expect(bindingsTable.locator("thead th")).toHaveCount(4);
+    await expect(
+      bindingsTable.locator('tbody tr[data-testid="developer-tpl-binding-row-0"]'),
+    ).toHaveCount(1);
 
     await expect(expr0).toBeVisible({ timeout: 10_000 });
     // Clamp is applied as max-width on the textarea.

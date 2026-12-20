@@ -51,9 +51,8 @@ import {
   detailSectionGroup,
   monoCell,
   mutedCell,
-  tableHeaderRow,
-  tableRow,
 } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import {
   DeveloperObjectEditor,
   type DeveloperObjectTab,
@@ -386,9 +385,8 @@ function BindingExpressionCell({
   const long = isLongBindingExpression(value);
   const effectiveExpanded = resolveBindingExpressionExpanded(long, expanded);
   return (
-    <td
+    <div
       style={{
-        padding: "8px",
         maxWidth: EXPRESSION_CLAMP_MAX_WIDTH_PX,
         verticalAlign: "top",
       }}
@@ -410,7 +408,7 @@ function BindingExpressionCell({
         busy={busy}
         onToggleExpand={onToggleExpand}
       />
-    </td>
+    </div>
   );
 }
 
@@ -3071,94 +3069,78 @@ export function TemplateDetailPanel({
                 {bindings.length === 0 ? (
                   <p style={{ color: catalogColors.empty }}>{DEV_MSG.TPL_NONE}</p>
                 ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-tpl-bindings-table"
-                      style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        fontSize: "0.95rem",
-                      }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ORDER}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_VARIABLE}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_EXPRESSION}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {bindings.map((b, i) => (
-                          <tr
-                            key={b.rowId}
-                            style={tableRow}
-                            data-testid={`developer-tpl-binding-row-${i}`}
-                          >
-                            <td style={{ padding: "8px", width: 72 }}>
-                              <input
-                                type="number"
-                                data-testid={`developer-tpl-binding-order-${i}`}
-                                style={{ ...inputStyle, width: 64 }}
-                                value={b.executionOrder ?? i + 1}
-                                min={1}
-                                disabled={busy}
-                                onChange={(e) =>
-                                  updateBinding(i, {
-                                    executionOrder: Number(e.target.value) || i + 1,
-                                  })
-                                }
-                                onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
-                              />
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              <input
-                                data-testid={`developer-tpl-binding-var-${i}`}
-                                style={{ ...inputStyle, fontFamily: "monospace" }}
-                                value={b.variable || ""}
-                                disabled={busy}
-                                ref={(el) => {
-                                  if (el) {
-                                    bindingVarInputRefs.current.set(i, el);
-                                  } else {
-                                    bindingVarInputRefs.current.delete(i);
-                                  }
-                                }}
-                                onChange={(e) => updateBinding(i, { variable: e.target.value })}
-                                onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
-                              />
-                            </td>
-                            <BindingExpressionCell
-                              index={i}
-                              value={b.expression || ""}
-                              busy={busy}
-                              expanded={expandedExprRows.has(i)}
-                              onChange={(next) => updateBinding(i, { expression: next })}
-                              onToggleExpand={() => toggleExprExpanded(i)}
-                              onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
-                            />
-                            <td style={{ padding: "8px" }}>
-                              <button
-                                type="button"
-                                data-testid={`developer-tpl-binding-remove-${i}`}
-                                disabled={busy}
-                                onClick={() => removeBinding(i)}
-                                style={{
-                                  background: "transparent",
-                                  border: `1px solid ${catalogColors.softBorder}`,
-                                  borderRadius: "4px",
-                                  padding: "4px 8px",
-                                  cursor: busy ? "not-allowed" : "pointer",
-                                }}
-                              >
-                                {DEV_MSG.TPL_BINDING_REMOVE}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SimpleCatalogTable
+                    tableTestId="developer-tpl-bindings-table"
+                    rowTestId="developer-tpl-binding-row"
+                    columns={[
+                      DEV_MSG.TPL_COL_ORDER,
+                      DEV_MSG.TPL_COL_VARIABLE,
+                      DEV_MSG.TPL_COL_EXPRESSION,
+                      DEV_MSG.TPL_COL_ACTIONS,
+                    ]}
+                    rows={bindings.map((b, i) => ({
+                      key: b.rowId,
+                      cells: [
+                        <input
+                          key="order"
+                          type="number"
+                          data-testid={`developer-tpl-binding-order-${i}`}
+                          style={{ ...inputStyle, width: 64 }}
+                          value={b.executionOrder ?? i + 1}
+                          min={1}
+                          disabled={busy}
+                          onChange={(e) =>
+                            updateBinding(i, {
+                              executionOrder: Number(e.target.value) || i + 1,
+                            })
+                          }
+                          onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
+                        />,
+                        <input
+                          key="var"
+                          data-testid={`developer-tpl-binding-var-${i}`}
+                          style={{ ...inputStyle, fontFamily: "monospace" }}
+                          value={b.variable || ""}
+                          disabled={busy}
+                          ref={(el) => {
+                            if (el) {
+                              bindingVarInputRefs.current.set(i, el);
+                            } else {
+                              bindingVarInputRefs.current.delete(i);
+                            }
+                          }}
+                          onChange={(e) => updateBinding(i, { variable: e.target.value })}
+                          onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
+                        />,
+                        <BindingExpressionCell
+                          key="expr"
+                          index={i}
+                          value={b.expression || ""}
+                          busy={busy}
+                          expanded={expandedExprRows.has(i)}
+                          onChange={(next) => updateBinding(i, { expression: next })}
+                          onToggleExpand={() => toggleExprExpanded(i)}
+                          onKeyDown={(e) => handleBindingRowKeyDown(i, e)}
+                        />,
+                        <button
+                          key="remove"
+                          type="button"
+                          data-testid={`developer-tpl-binding-remove-${i}`}
+                          disabled={busy}
+                          onClick={() => removeBinding(i)}
+                          style={{
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            padding: "4px 8px",
+                            cursor: busy ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          {DEV_MSG.TPL_BINDING_REMOVE}
+                        </button>,
+                      ],
+                    }))}
+                  />
                 )}
                 <button
                   type="button"
@@ -3295,70 +3277,52 @@ export function TemplateDetailPanel({
                     {DEV_MSG.TPL_DB_TABLES_NONE}
                   </p>
                 ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-tpl-db-targets-table"
-                      style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        fontSize: "0.95rem",
-                      }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ORDER}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_VARIABLE}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_EXPRESSION}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {dbTargetBindings.map((b, i) => (
-                          <tr
-                            key={(b as BindingRow).rowId ?? `${b.variable ?? ""}-${i}`}
-                            style={tableRow}
-                            data-testid={`developer-tpl-db-target-row-${i}`}
-                          >
-                            <td style={{ padding: "8px", ...monoCell }}>
-                              {b.executionOrder ?? i + 1}
-                            </td>
-                            <td style={{ padding: "8px", ...monoCell }}>
-                              {b.variable || ""}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              <input
-                                type="text"
-                                data-testid={`developer-tpl-db-target-expr-${i}`}
-                                style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
-                                value={b.expression || ""}
-                                disabled={busy}
-                                onChange={(e) =>
-                                  setDbTargetField(b.variable || "", e.target.value)
-                                }
-                              />
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              <button
-                                type="button"
-                                data-testid={`developer-tpl-db-target-remove-${i}`}
-                                disabled={busy}
-                                onClick={() => removeDbTargetField(b.variable || "")}
-                                style={{
-                                  background: "transparent",
-                                  border: `1px solid ${catalogColors.softBorder}`,
-                                  borderRadius: "4px",
-                                  padding: "4px 8px",
-                                  cursor: busy ? "not-allowed" : "pointer",
-                                }}
-                              >
-                                {DEV_MSG.TPL_BINDING_REMOVE}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SimpleCatalogTable
+                    tableTestId="developer-tpl-db-targets-table"
+                    rowTestId="developer-tpl-db-target-row"
+                    columns={[
+                      DEV_MSG.TPL_COL_ORDER,
+                      DEV_MSG.TPL_COL_VARIABLE,
+                      DEV_MSG.TPL_COL_EXPRESSION,
+                      DEV_MSG.TPL_COL_ACTIONS,
+                    ]}
+                    rows={dbTargetBindings.map((b, i) => ({
+                      key: (b as BindingRow).rowId ?? `${b.variable ?? ""}-${i}`,
+                      cells: [
+                        <span key="order" style={monoCell}>
+                          {b.executionOrder ?? i + 1}
+                        </span>,
+                        <span key="variable" style={monoCell}>
+                          {b.variable || ""}
+                        </span>,
+                        <input
+                          key="expr"
+                          type="text"
+                          data-testid={`developer-tpl-db-target-expr-${i}`}
+                          style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                          value={b.expression || ""}
+                          disabled={busy}
+                          onChange={(e) => setDbTargetField(b.variable || "", e.target.value)}
+                        />,
+                        <button
+                          key="remove"
+                          type="button"
+                          data-testid={`developer-tpl-db-target-remove-${i}`}
+                          disabled={busy}
+                          onClick={() => removeDbTargetField(b.variable || "")}
+                          style={{
+                            background: "transparent",
+                            border: `1px solid ${catalogColors.softBorder}`,
+                            borderRadius: "4px",
+                            padding: "4px 8px",
+                            cursor: busy ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          {DEV_MSG.TPL_BINDING_REMOVE}
+                        </button>,
+                      ],
+                    }))}
+                  />
                 )}
               </div>
             </section>
@@ -3462,69 +3426,56 @@ export function TemplateDetailPanel({
                   {DEV_MSG.TPL_CT_EMPTY}
                 </p>
               ) : (
-                <div style={{ overflowX: "auto" }}>
-                  <table
-                    data-testid="developer-tpl-ct-table"
-                    style={{
-                      width: "100%",
-                      borderCollapse: "collapse",
-                      fontSize: "0.95rem",
-                    }}
-                  >
-                    <thead>
-                      <tr style={tableHeaderRow}>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_CT_COL_GUID}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {contentTypes.map((ct, i) => (
-                        <tr
-                          key={refKey(ct, i)}
-                          style={tableRow}
-                          data-testid={`developer-tpl-ct-row-${i}`}
-                        >
-                          <td style={{ padding: "8px" }}>{ct.label || "—"}</td>
-                          <td
-                            style={{ padding: "8px", fontFamily: "monospace" }}
-                            data-testid={`developer-tpl-ct-name-${i}`}
-                          >
-                            {ct.name || "—"}
-                          </td>
-                          <td
-                            style={{ padding: "8px", fontFamily: "monospace" }}
-                            data-testid={`developer-tpl-ct-guid-${i}`}
-                          >
-                            {ct.guid?.stringValue ||
-                              (ct.guid?.uuid != null ? String(ct.guid.uuid) : "—")}
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            <button
-                              type="button"
-                              data-testid={`developer-tpl-ct-remove-${i}`}
-                              aria-label={`${DEV_MSG.TPL_CT_REMOVE} ${
-                                ct.name || ct.label || `row ${i}`
-                              }`}
-                              disabled={busy || !heldLock}
-                              onClick={() => removeContentType(i)}
-                              style={{
-                                background: "transparent",
-                                border: `1px solid ${catalogColors.softBorder}`,
-                                borderRadius: "4px",
-                                padding: "4px 8px",
-                                cursor: busy || !heldLock ? "not-allowed" : "pointer",
-                              }}
-                            >
-                              {DEV_MSG.TPL_CT_REMOVE}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <SimpleCatalogTable
+                  tableTestId="developer-tpl-ct-table"
+                  rowTestId="developer-tpl-ct-row"
+                  columns={[
+                    DEV_MSG.TPL_COL_LABEL,
+                    DEV_MSG.TPL_COL_NAME,
+                    DEV_MSG.TPL_CT_COL_GUID,
+                    DEV_MSG.TPL_COL_ACTIONS,
+                  ]}
+                  rows={contentTypes.map((ct, i) => ({
+                    key: refKey(ct, i),
+                    cells: [
+                      ct.label || "—",
+                      <span
+                        key="name"
+                        style={{ fontFamily: "monospace" }}
+                        data-testid={`developer-tpl-ct-name-${i}`}
+                      >
+                        {ct.name || "—"}
+                      </span>,
+                      <span
+                        key="guid"
+                        style={{ fontFamily: "monospace" }}
+                        data-testid={`developer-tpl-ct-guid-${i}`}
+                      >
+                        {ct.guid?.stringValue ||
+                          (ct.guid?.uuid != null ? String(ct.guid.uuid) : "—")}
+                      </span>,
+                      <button
+                        key="remove"
+                        type="button"
+                        data-testid={`developer-tpl-ct-remove-${i}`}
+                        aria-label={`${DEV_MSG.TPL_CT_REMOVE} ${
+                          ct.name || ct.label || `row ${i}`
+                        }`}
+                        disabled={busy || !heldLock}
+                        onClick={() => removeContentType(i)}
+                        style={{
+                          background: "transparent",
+                          border: `1px solid ${catalogColors.softBorder}`,
+                          borderRadius: "4px",
+                          padding: "4px 8px",
+                          cursor: busy || !heldLock ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        {DEV_MSG.TPL_CT_REMOVE}
+                      </button>,
+                    ],
+                  }))}
+                />
               )}
               <div
                 style={{
@@ -3614,69 +3565,56 @@ export function TemplateDetailPanel({
                   {DEV_MSG.TPL_SITES_EMPTY}
                 </p>
               ) : (
-                <div style={{ overflowX: "auto" }}>
-                  <table
-                    data-testid="developer-tpl-sites-table"
-                    style={{
-                      width: "100%",
-                      borderCollapse: "collapse",
-                      fontSize: "0.95rem",
-                    }}
-                  >
-                    <thead>
-                      <tr style={tableHeaderRow}>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_LABEL}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_NAME}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_CT_COL_GUID}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sites.map((site, i) => (
-                        <tr
-                          key={refKey(site, i)}
-                          style={tableRow}
-                          data-testid={`developer-tpl-sites-row-${i}`}
-                        >
-                          <td style={{ padding: "8px" }}>{site.label || "—"}</td>
-                          <td
-                            style={{ padding: "8px", fontFamily: "monospace" }}
-                            data-testid={`developer-tpl-sites-name-${i}`}
-                          >
-                            {site.name || "—"}
-                          </td>
-                          <td
-                            style={{ padding: "8px", fontFamily: "monospace" }}
-                            data-testid={`developer-tpl-sites-guid-${i}`}
-                          >
-                            {site.guid?.stringValue ||
-                              (site.guid?.uuid != null ? String(site.guid.uuid) : "—")}
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            <button
-                              type="button"
-                              data-testid={`developer-tpl-sites-remove-${i}`}
-                              aria-label={`${DEV_MSG.TPL_SITE_REMOVE} ${
-                                site.name || site.label || `row ${i}`
-                              }`}
-                              disabled={busy || !heldLock}
-                              onClick={() => removeSite(i)}
-                              style={{
-                                background: "transparent",
-                                border: `1px solid ${catalogColors.softBorder}`,
-                                borderRadius: "4px",
-                                padding: "4px 8px",
-                                cursor: busy || !heldLock ? "not-allowed" : "pointer",
-                              }}
-                            >
-                              {DEV_MSG.TPL_SITE_REMOVE}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <SimpleCatalogTable
+                  tableTestId="developer-tpl-sites-table"
+                  rowTestId="developer-tpl-sites-row"
+                  columns={[
+                    DEV_MSG.TPL_COL_LABEL,
+                    DEV_MSG.TPL_COL_NAME,
+                    DEV_MSG.TPL_CT_COL_GUID,
+                    DEV_MSG.TPL_COL_ACTIONS,
+                  ]}
+                  rows={sites.map((site, i) => ({
+                    key: refKey(site, i),
+                    cells: [
+                      site.label || "—",
+                      <span
+                        key="name"
+                        style={{ fontFamily: "monospace" }}
+                        data-testid={`developer-tpl-sites-name-${i}`}
+                      >
+                        {site.name || "—"}
+                      </span>,
+                      <span
+                        key="guid"
+                        style={{ fontFamily: "monospace" }}
+                        data-testid={`developer-tpl-sites-guid-${i}`}
+                      >
+                        {site.guid?.stringValue ||
+                          (site.guid?.uuid != null ? String(site.guid.uuid) : "—")}
+                      </span>,
+                      <button
+                        key="remove"
+                        type="button"
+                        data-testid={`developer-tpl-sites-remove-${i}`}
+                        aria-label={`${DEV_MSG.TPL_SITE_REMOVE} ${
+                          site.name || site.label || `row ${i}`
+                        }`}
+                        disabled={busy || !heldLock}
+                        onClick={() => removeSite(i)}
+                        style={{
+                          background: "transparent",
+                          border: `1px solid ${catalogColors.softBorder}`,
+                          borderRadius: "4px",
+                          padding: "4px 8px",
+                          cursor: busy || !heldLock ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        {DEV_MSG.TPL_SITE_REMOVE}
+                      </button>,
+                    ],
+                  }))}
+                />
               )}
               <div
                 style={{

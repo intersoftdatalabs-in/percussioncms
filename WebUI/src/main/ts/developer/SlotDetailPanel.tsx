@@ -52,7 +52,8 @@ import {
   type DesignGapWire,
 } from "../api/developer/designGaps";
 import type { SlotAssociationSummary, SlotDetail } from "../api/developer/types";
-import { catalogColors, backButton, errorAlert, metaGrid, monoCell, tableHeaderRow, tableRow } from "./catalogStyles";
+import { catalogColors, backButton, errorAlert, metaGrid, monoCell } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import {
   DeveloperLockToolbar,
   fillLockTemplate,
@@ -2008,76 +2009,63 @@ export function SlotDetailPanel({
                     {DEV_MSG.SLOT_NONE}
                   </p>
                 ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-slot-assoc-table"
-                      style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        fontSize: "0.95rem",
-                      }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SLOT_COL_CT}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SLOT_COL_TPL}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SLOT_COL_ACTIONS}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {associations.map((a, i) => {
-                          const ctDisplay = assocDisplay(
-                            a.contentTypeName,
-                            a.contentTypeLabel,
-                            a.contentTypeGuid,
-                          );
-                          const tplDisplay = assocDisplay(
-                            a.templateName,
-                            a.templateLabel,
-                            a.templateGuid,
-                          );
-                          return (
-                            <tr
-                              key={assocKey(a, i)}
-                              style={tableRow}
-                              data-testid={`developer-slot-assoc-row-${i}`}
-                            >
-                              <td
-                                style={{ padding: "8px", fontFamily: "monospace" }}
-                                data-testid={`developer-slot-assoc-ct-name-${i}`}
-                              >
-                                {ctDisplay}
-                              </td>
-                              <td
-                                style={{ padding: "8px", fontFamily: "monospace" }}
-                                data-testid={`developer-slot-assoc-tpl-name-${i}`}
-                              >
-                                {tplDisplay}
-                              </td>
-                              <td style={{ padding: "8px" }}>
-                                <button
-                                  type="button"
-                                  data-testid={`developer-slot-assoc-remove-${i}`}
-                                  aria-label={`Remove association ${ctDisplay} / ${tplDisplay}`}
-                                  disabled={!assocEditable}
-                                  onClick={() => removeAssociation(i)}
-                                  style={{
-                                    background: "transparent",
-                                    border: `1px solid ${catalogColors.softBorder}`,
-                                    borderRadius: "4px",
-                                    padding: "4px 8px",
-                                    cursor: assocEditable ? "pointer" : "not-allowed",
-                                  }}
-                                >
-                                  {DEV_MSG.SLOT_ASSOC_REMOVE}
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SimpleCatalogTable
+                    tableTestId="developer-slot-assoc-table"
+                    rowTestId="developer-slot-assoc-row"
+                    columns={[
+                      DEV_MSG.SLOT_COL_CT,
+                      DEV_MSG.SLOT_COL_TPL,
+                      DEV_MSG.SLOT_COL_ACTIONS,
+                    ]}
+                    rows={associations.map((a, i) => {
+                      const ctDisplay = assocDisplay(
+                        a.contentTypeName,
+                        a.contentTypeLabel,
+                        a.contentTypeGuid,
+                      );
+                      const tplDisplay = assocDisplay(
+                        a.templateName,
+                        a.templateLabel,
+                        a.templateGuid,
+                      );
+                      return {
+                        key: assocKey(a, i),
+                        cells: [
+                          <span
+                            key="ct"
+                            style={{ fontFamily: "monospace" }}
+                            data-testid={`developer-slot-assoc-ct-name-${i}`}
+                          >
+                            {ctDisplay}
+                          </span>,
+                          <span
+                            key="tpl"
+                            style={{ fontFamily: "monospace" }}
+                            data-testid={`developer-slot-assoc-tpl-name-${i}`}
+                          >
+                            {tplDisplay}
+                          </span>,
+                          <button
+                            key="remove"
+                            type="button"
+                            data-testid={`developer-slot-assoc-remove-${i}`}
+                            aria-label={`Remove association ${ctDisplay} / ${tplDisplay}`}
+                            disabled={!assocEditable}
+                            onClick={() => removeAssociation(i)}
+                            style={{
+                              background: "transparent",
+                              border: `1px solid ${catalogColors.softBorder}`,
+                              borderRadius: "4px",
+                              padding: "4px 8px",
+                              cursor: assocEditable ? "pointer" : "not-allowed",
+                            }}
+                          >
+                            {DEV_MSG.SLOT_ASSOC_REMOVE}
+                          </button>,
+                        ],
+                      };
+                    })}
+                  />
                 )}
                 <div
                   style={{

@@ -60,9 +60,8 @@ import {
   errorAlert,
   metaGrid,
   monoCell,
-  tableHeaderRow,
-  tableRow,
 } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import { DeveloperNameCopyDialog } from "./DeveloperNameCopyDialog";
 import {
@@ -1094,123 +1093,114 @@ export function ViewDetailPanel({
                     {DEV_MSG.VW_NONE}
                   </p>
                 ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-vw-fields-table"
-                      style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.VW_COL_FIELD}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.VW_COL_OP}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.VW_COL_VALUE}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.VW_COL_FTYPE}</th>
-                          {fieldsEditable ? <th style={{ padding: "8px" }} /> : null}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {fields.map((f, i) => (
-                          <tr
-                            key={`${f.fieldName ?? "f"}-${i}`}
-                            data-testid={`developer-vw-field-row-${i}`}
-                            data-vw-field-name={f.fieldName || ""}
-                            style={tableRow}
+                  <SimpleCatalogTable
+                    tableTestId="developer-vw-fields-table"
+                    rowTestId="developer-vw-field-row"
+                    columns={[
+                      DEV_MSG.VW_COL_FIELD,
+                      DEV_MSG.VW_COL_OP,
+                      DEV_MSG.VW_COL_VALUE,
+                      DEV_MSG.VW_COL_FTYPE,
+                      ...(fieldsEditable ? [""] : []),
+                    ]}
+                    rows={fields.map((f, i) => ({
+                      key: `${f.fieldName ?? "f"}-${i}`,
+                      dataAttrs: { "data-vw-field-name": f.fieldName || "" },
+                      cells: [
+                        <span key="field" style={{ fontFamily: "monospace" }}>
+                          {f.fieldName || f.displayName || "—"}
+                        </span>,
+                        fieldsEditable ? (
+                          <select
+                            key="op"
+                            data-testid={`developer-vw-field-op-${i}`}
+                            style={inputStyle}
+                            value={f.operator || "equal"}
+                            disabled={fieldsTabDisabled}
+                            onChange={(e) =>
+                              setDraftFields(
+                                patchViewFieldCriterion(draftFields, i, {
+                                  operator: e.target.value,
+                                }),
+                              )
+                            }
                           >
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {f.fieldName || f.displayName || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {fieldsEditable ? (
-                                <select
-                                  data-testid={`developer-vw-field-op-${i}`}
-                                  style={inputStyle}
-                                  value={f.operator || "equal"}
-                                  disabled={fieldsTabDisabled}
-                                  onChange={(e) =>
-                                    setDraftFields(
-                                      patchViewFieldCriterion(draftFields, i, {
-                                        operator: e.target.value,
-                                      }),
-                                    )
+                            {VIEW_FIELD_OPERATORS.map((op) => (
+                              <option key={op.value} value={op.value}>
+                                {op.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          f.operator || "—"
+                        ),
+                        fieldsEditable ? (
+                          <input
+                            key="value"
+                            data-testid={`developer-vw-field-value-${i}`}
+                            style={inputStyle}
+                            value={f.fieldValue || ""}
+                            disabled={fieldsTabDisabled}
+                            onChange={(e) =>
+                              setDraftFields(
+                                patchViewFieldCriterion(draftFields, i, {
+                                  fieldValue: e.target.value,
+                                }),
+                              )
+                            }
+                          />
+                        ) : (
+                          f.fieldValue || "—"
+                        ),
+                        f.fieldType || "—",
+                        ...(fieldsEditable
+                          ? [
+                              <div
+                                key="actions"
+                                style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}
+                              >
+                                <button
+                                  type="button"
+                                  data-testid={`developer-vw-field-up-${i}`}
+                                  aria-label={DEV_MSG.VW_FIELDS_MOVE_UP}
+                                  disabled={fieldsTabDisabled || i === 0}
+                                  onClick={() =>
+                                    setDraftFields(moveViewFieldCriterion(draftFields, i, -1))
                                   }
+                                  style={actionButton}
                                 >
-                                  {VIEW_FIELD_OPERATORS.map((op) => (
-                                    <option key={op.value} value={op.value}>
-                                      {op.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : (
-                                f.operator || "—"
-                              )}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {fieldsEditable ? (
-                                <input
-                                  data-testid={`developer-vw-field-value-${i}`}
-                                  style={inputStyle}
-                                  value={f.fieldValue || ""}
-                                  disabled={fieldsTabDisabled}
-                                  onChange={(e) =>
-                                    setDraftFields(
-                                      patchViewFieldCriterion(draftFields, i, {
-                                        fieldValue: e.target.value,
-                                      }),
-                                    )
+                                  {DEV_MSG.VW_FIELDS_MOVE_UP}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`developer-vw-field-down-${i}`}
+                                  aria-label={DEV_MSG.VW_FIELDS_MOVE_DOWN}
+                                  disabled={fieldsTabDisabled || i === fields.length - 1}
+                                  onClick={() =>
+                                    setDraftFields(moveViewFieldCriterion(draftFields, i, 1))
                                   }
-                                />
-                              ) : (
-                                f.fieldValue || "—"
-                              )}
-                            </td>
-                            <td style={{ padding: "8px" }}>{f.fieldType || "—"}</td>
-                            {fieldsEditable ? (
-                              <td style={{ padding: "8px" }}>
-                                <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-vw-field-up-${i}`}
-                                    aria-label={DEV_MSG.VW_FIELDS_MOVE_UP}
-                                    disabled={fieldsTabDisabled || i === 0}
-                                    onClick={() =>
-                                      setDraftFields(moveViewFieldCriterion(draftFields, i, -1))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.VW_FIELDS_MOVE_UP}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-vw-field-down-${i}`}
-                                    aria-label={DEV_MSG.VW_FIELDS_MOVE_DOWN}
-                                    disabled={fieldsTabDisabled || i === fields.length - 1}
-                                    onClick={() =>
-                                      setDraftFields(moveViewFieldCriterion(draftFields, i, 1))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.VW_FIELDS_MOVE_DOWN}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid={`developer-vw-field-remove-${i}`}
-                                    aria-label={DEV_MSG.VW_FIELDS_REMOVE}
-                                    disabled={fieldsTabDisabled}
-                                    onClick={() =>
-                                      setDraftFields(removeViewFieldCriterion(draftFields, i))
-                                    }
-                                    style={actionButton}
-                                  >
-                                    {DEV_MSG.VW_FIELDS_REMOVE}
-                                  </button>
-                                </div>
-                              </td>
-                            ) : null}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                                  style={actionButton}
+                                >
+                                  {DEV_MSG.VW_FIELDS_MOVE_DOWN}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`developer-vw-field-remove-${i}`}
+                                  aria-label={DEV_MSG.VW_FIELDS_REMOVE}
+                                  disabled={fieldsTabDisabled}
+                                  onClick={() =>
+                                    setDraftFields(removeViewFieldCriterion(draftFields, i))
+                                  }
+                                  style={actionButton}
+                                >
+                                  {DEV_MSG.VW_FIELDS_REMOVE}
+                                </button>
+                              </div>,
+                            ]
+                          : []),
+                      ],
+                    }))}
+                  />
                 )}
 
                 {fieldsEditable ? (
@@ -1332,33 +1322,25 @@ export function ViewDetailPanel({
                       {DEV_MSG.VW_EXECUTE_EMPTY}
                     </p>
                   ) : (
-                    <div style={{ overflowX: "auto" }}>
-                      <table
-                        data-testid="developer-vw-execute-results"
-                        style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-                      >
-                        <thead>
-                          <tr style={tableHeaderRow}>
-                            <th style={{ padding: "8px" }}>{DEV_MSG.VW_COL_RESULT_TITLE}</th>
-                            <th style={{ padding: "8px" }}>{DEV_MSG.VW_COL_RESULT_TYPE}</th>
-                            <th style={{ padding: "8px" }}>{DEV_MSG.VW_COL_RESULT_PATH}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(executeResult.children ?? []).map((row, i) => (
-                            <tr
-                              key={`${row.id ?? "r"}-${i}`}
-                              data-testid={`developer-vw-execute-row-${i}`}
-                              style={tableRow}
-                            >
-                              <td style={{ padding: "8px" }}>{row.title || row.name || "—"}</td>
-                              <td style={{ padding: "8px" }}>{row.type || "—"}</td>
-                              <td style={monoCell}>{row.folderPath || "—"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                    <SimpleCatalogTable
+                      tableTestId="developer-vw-execute-results"
+                      rowTestId="developer-vw-execute-row"
+                      columns={[
+                        DEV_MSG.VW_COL_RESULT_TITLE,
+                        DEV_MSG.VW_COL_RESULT_TYPE,
+                        DEV_MSG.VW_COL_RESULT_PATH,
+                      ]}
+                      rows={(executeResult.children ?? []).map((row, i) => ({
+                        key: `${row.id ?? "r"}-${i}`,
+                        cells: [
+                          row.title || row.name || "—",
+                          row.type || "—",
+                          <span key="path" style={monoCell}>
+                            {row.folderPath || "—"}
+                          </span>,
+                        ],
+                      }))}
+                    />
                   )}
                 </section>
               ) : null}
