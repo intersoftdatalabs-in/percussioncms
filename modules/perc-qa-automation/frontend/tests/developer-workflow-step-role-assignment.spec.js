@@ -207,6 +207,7 @@ test.describe("Developer workflow step role assignment (slice 61 / #5140)", () =
         name,
         { timeout: 30_000 },
       );
+      await page.locator('[data-testid="developer-wf-tab-steps"]').click();
       await expect(page.locator('[data-testid="developer-wf-role-assign-table"]')).toBeVisible({
         timeout: 30_000,
       });
@@ -403,6 +404,7 @@ test.describe("Developer workflow step role assignment (slice 61 / #5140)", () =
         "Default Workflow",
         { timeout: 30_000 },
       );
+      await page.locator('[data-testid="developer-wf-tab-steps"]').click();
       await expect(page.locator('[data-testid="developer-wf-role-assign"]')).toBeVisible({
         timeout: 30_000,
       });
@@ -414,6 +416,7 @@ test.describe("Developer workflow step role assignment (slice 61 / #5140)", () =
       await page
         .locator(catalogOpenByExactName("developer-wf-open", "data-wf-name", name))
         .click();
+      await page.locator('[data-testid="developer-wf-tab-steps"]').click();
       await expect(page.locator('[data-testid="developer-wf-role-assign-confirm"]')).toBeVisible({
         timeout: 30_000,
       });

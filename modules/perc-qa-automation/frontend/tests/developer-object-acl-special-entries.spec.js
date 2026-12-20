@@ -82,7 +82,7 @@ test.describe("Developer Object ACL Default/AnyCommunity specials (#2281)", () =
 
     const firstRow = page.locator(catalogRowSelector("developer-ct-row", 0));
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
-    const openBtn = firstRow.locator("button");
+    const openBtn = firstRow.locator('button[aria-label^="Open "]');
     await expect(
       openBtn,
       "first content-type row should expose Open when selectionKey is set",

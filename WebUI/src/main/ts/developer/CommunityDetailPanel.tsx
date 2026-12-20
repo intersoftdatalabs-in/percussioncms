@@ -65,9 +65,8 @@ import {
   errorAlert,
   metaGrid,
   monoCell,
-  tableHeaderRow,
-  tableRow,
 } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
   DeveloperCreateWizardShell,
@@ -1556,48 +1555,34 @@ export function CommunityDetailPanel({
             ) : null}
 
             {displayedObjects.length > 0 ? (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-comm-visibility-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_OBJ_TYPE}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_OBJ_NAME}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_OBJ_LABEL}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.COMM_COL_OBJ_GUID}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {displayedObjects.map((o, i) => (
-                      <tr
-                        key={
-                          o.guid?.stringValue ||
-                          `${o.type || "obj"}:${o.name || o.id || i}`
-                        }
-                        style={tableRow}
-                      >
-                        <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                          {o.type || "—"}
-                        </td>
-                        <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                          {o.name || "—"}
-                        </td>
-                        <td style={{ padding: "8px" }}>{o.label || "—"}</td>
-                        <td style={{ padding: "8px", fontFamily: "monospace", fontSize: "0.85rem" }}>
-                          {o.guid?.stringValue ||
-                            (o.id != null ? String(o.id) : "—")}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <SimpleCatalogTable
+                tableTestId="developer-comm-visibility-table"
+                rowTestId="developer-comm-visibility-row"
+                columns={[
+                  DEV_MSG.COMM_COL_OBJ_TYPE,
+                  DEV_MSG.COMM_COL_OBJ_NAME,
+                  DEV_MSG.COMM_COL_OBJ_LABEL,
+                  DEV_MSG.COMM_COL_OBJ_GUID,
+                ]}
+                rows={displayedObjects.map((o, i) => ({
+                  key:
+                    o.guid?.stringValue ||
+                    `${o.type || "obj"}:${o.name || o.id || i}`,
+                  cells: [
+                    <span key="type" style={monoCell}>
+                      {o.type || "—"}
+                    </span>,
+                    <span key="name" style={monoCell}>
+                      {o.name || "—"}
+                    </span>,
+                    o.label || "—",
+                    <span key="guid" style={{ fontFamily: "monospace", fontSize: "0.85rem" }}>
+                      {o.guid?.stringValue ||
+                        (o.id != null ? String(o.id) : "—")}
+                    </span>,
+                  ],
+                }))}
+              />
             ) : null}
           </section>
             </div>

@@ -145,4 +145,113 @@ describe("CatalogTable helpers", () => {
     expect(row.getAttribute("data-df-name")).toBe("By_Author");
     expect(screen.queryByTestId("injected")).toBeNull();
   });
+
+  it("SimpleCatalogTable supports explicit row test id, aria-selected, double-click, and row style", () => {
+    const onRow = vi.fn();
+    const onDouble = vi.fn();
+    render(
+      <SimpleCatalogTable
+        tableTestId="cat-table"
+        rowTestId="cat-row"
+        columns={["Name"]}
+        rows={[
+          {
+            key: "custom",
+            testId: "custom-row-id",
+            ariaSelected: true,
+            onClick: onRow,
+            onDoubleClick: onDouble,
+            style: { background: "#ebf8ff" },
+            cells: ["Snippet"],
+          },
+        ]}
+      />,
+    );
+    const row = screen.getByTestId("custom-row-id");
+    expect(screen.queryByTestId("cat-row-0")).toBeNull();
+    expect(row.getAttribute("aria-selected")).toBe("true");
+    expect(row.style.background).toBe("rgb(235, 248, 255)");
+    fireEvent.click(row);
+    fireEvent.doubleClick(row);
+    expect(onRow).toHaveBeenCalledTimes(1);
+    expect(onDouble).toHaveBeenCalledTimes(1);
+  });
+
+  it("SimpleCatalogTable supports rich columns and grouped header rows", () => {
+    render(
+      <SimpleCatalogTable
+        tableTestId="cat-table"
+        tableDataAttrs={{ "data-acl-layered": "true", "data-testid": "ignored" }}
+        rowTestId="cat-row"
+        headerRows={[
+          {
+            testId: "layer-headers",
+            cells: [
+              { label: "Entry", rowSpan: 2, style: { minWidth: "10rem" } },
+              {
+                label: "Design access",
+                colSpan: 2,
+                testId: "layer-design",
+                title: "design hint",
+                dataAttrs: { "data-acl-layer": "design" },
+                style: { textAlign: "center" },
+              },
+            ],
+          },
+          {
+            testId: "perm-headers",
+            cells: [
+              {
+                label: "Read",
+                testId: "perm-header-READ",
+                title: "READ",
+                dataAttrs: { "data-acl-permission": "READ" },
+                style: { textAlign: "center" },
+              },
+              {
+                label: "Update",
+                testId: "perm-header-UPDATE",
+                title: "UPDATE",
+                dataAttrs: { "data-acl-permission": "UPDATE" },
+                style: { textAlign: "center" },
+              },
+            ],
+          },
+        ]}
+        rows={[{ key: "r1", cells: ["entry", "read", "update"] }]}
+      />,
+    );
+    const table = screen.getByTestId("cat-table");
+    expect(table.getAttribute("data-acl-layered")).toBe("true");
+    expect(screen.queryByTestId("ignored")).toBeNull();
+    expect(screen.getByTestId("layer-headers")).toBeTruthy();
+    expect(screen.getByTestId("perm-headers")).toBeTruthy();
+    const design = screen.getByTestId("layer-design");
+    expect(design.textContent).toBe("Design access");
+    expect(design.getAttribute("data-acl-layer")).toBe("design");
+    expect(design.getAttribute("title")).toBe("design hint");
+    expect(design.getAttribute("colspan")).toBe("2");
+    const read = screen.getByTestId("perm-header-READ");
+    expect(read.getAttribute("data-acl-permission")).toBe("READ");
+    expect(read.style.textAlign).toBe("center");
+    expect(table.querySelectorAll("thead tr")).toHaveLength(2);
+  });
+
+  it("SimpleCatalogTable accepts object columns with test ids and data attrs", () => {
+    render(
+      <SimpleCatalogTable
+        tableTestId="cat-table"
+        rowTestId="cat-row"
+        columns={[
+          { label: "Name" },
+          { label: "Id", testId: "col-id", title: "identifier", dataAttrs: { "data-col": "id" } },
+        ]}
+        rows={[{ key: "a", cells: ["Alpha", "1"] }]}
+      />,
+    );
+    const idHeader = screen.getByTestId("col-id");
+    expect(idHeader.textContent).toBe("Id");
+    expect(idHeader.getAttribute("title")).toBe("identifier");
+    expect(idHeader.getAttribute("data-col")).toBe("id");
+  });
 });

@@ -24,6 +24,7 @@
  * Refs #2282, #2274, #2262, #1690.
  */
 
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
@@ -109,6 +110,22 @@ test.describe("Developer default ACL preferences (#2282)", () => {
       await expect(
         page.locator('[data-testid="developer-prefs-acl-layer-runtime"]'),
       ).toContainText(/Runtime visibility/i);
+
+      // #8655: SimpleCatalogTable conversion preserves the grouped 2-row
+      // header testids and row identity testids on the live surface.
+      await expect(table.locator("thead tr")).toHaveCount(2);
+      await expect(
+        page.locator('[data-testid="developer-prefs-acl-layer-headers"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="developer-prefs-acl-perm-headers"]'),
+      ).toBeVisible();
+      const aclRows = page.locator('[data-testid^="developer-prefs-acl-row-"]');
+      expect(await aclRows.count()).toBeGreaterThan(0);
+      await page.screenshot({
+        path: path.join("test-results", "live-proof-8655-developer-prefs-acl.png"),
+        fullPage: true,
+      });
     }
   });
 });

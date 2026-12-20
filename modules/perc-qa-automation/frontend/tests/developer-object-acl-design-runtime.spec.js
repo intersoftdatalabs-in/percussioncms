@@ -88,7 +88,7 @@ test.describe("Developer Object ACL design vs runtime permissions (#2283)", () =
 
     const firstRow = page.locator(catalogRowSelector("developer-ct-row", 0));
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
-    const openBtn = firstRow.locator("button");
+    const openBtn = firstRow.locator('button[aria-label^="Open "]');
     await expect(
       openBtn,
       "first content-type row should expose Open when selectionKey is set",
@@ -231,7 +231,7 @@ test.describe("Developer Object ACL design vs runtime permissions (#2283)", () =
 
     const firstRow = page.locator(catalogRowSelector("developer-tpl-row", 0));
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
-    const openBtn = firstRow.locator("button");
+    const openBtn = firstRow.locator('button[aria-label^="Open "]');
     await expect(
       openBtn,
       "first template row should expose Open when selectionKey is set",

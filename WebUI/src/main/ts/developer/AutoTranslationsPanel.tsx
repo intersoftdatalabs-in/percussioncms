@@ -36,7 +36,7 @@ import type {
   WorkflowDef,
 } from "../api/developer/types";
 import { catalogColors, backButton, errorAlert } from "./catalogStyles";
-import { CatalogHint, CatalogStatus } from "./CatalogTable";
+import { CatalogHint, CatalogStatus, SimpleCatalogTable } from "./CatalogTable";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -275,91 +275,79 @@ export function AutoTranslationsPanel({
       {rows.length === 0 ? (
         <CatalogStatus testId="developer-at-empty">{DEV_MSG.AT_EMPTY}</CatalogStatus>
       ) : (
-        <div style={{ overflowX: "auto" }}>
-          <table
-            data-testid="developer-at-table"
-            style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.95rem" }}
-          >
-            <thead>
-              <tr style={{ textAlign: "left", borderBottom: `2px solid ${catalogColors.headerBorder}` }}>
-                <th style={{ padding: "8px" }}>{DEV_MSG.AT_COL_LOCALE}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.AT_COL_TYPE}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.AT_COL_WORKFLOW}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.AT_COL_COMMUNITY}</th>
-                <th style={{ padding: "8px" }} />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => (
-                <tr
-                  key={row.clientKey}
-                  data-testid={`developer-at-row-${index}`}
-                  data-at-locale={row.locale || ""}
-                  data-at-type={row.contentTypeName || ""}
-                  style={{ borderBottom: `1px solid ${catalogColors.rowBorder}` }}
-                >
-                  <td style={{ padding: "6px" }}>
-                    <input
-                      list="developer-at-locale-options"
-                      data-testid={`developer-at-locale-${index}`}
-                      aria-label={DEV_MSG.AT_COL_LOCALE}
-                      value={row.locale || ""}
-                      onChange={(e) => patchRow(index, { locale: e.target.value })}
-                      style={{ ...inputStyle, fontFamily: "monospace" }}
-                    />
-                  </td>
-                  <td style={{ padding: "6px" }}>
-                    <input
-                      list="developer-at-type-options"
-                      data-testid={`developer-at-type-${index}`}
-                      aria-label={DEV_MSG.AT_COL_TYPE}
-                      value={row.contentTypeName || ""}
-                      onChange={(e) =>
-                        patchRow(index, { contentTypeName: e.target.value, contentTypeId: undefined })
-                      }
-                      style={{ ...inputStyle, fontFamily: "monospace" }}
-                    />
-                  </td>
-                  <td style={{ padding: "6px" }}>
-                    <input
-                      list="developer-at-workflow-options"
-                      data-testid={`developer-at-workflow-${index}`}
-                      aria-label={DEV_MSG.AT_COL_WORKFLOW}
-                      value={row.workflowName || ""}
-                      onChange={(e) =>
-                        patchRow(index, { workflowName: e.target.value, workflowId: undefined })
-                      }
-                      style={inputStyle}
-                    />
-                  </td>
-                  <td style={{ padding: "6px" }}>
-                    <input
-                      list="developer-at-community-options"
-                      data-testid={`developer-at-community-${index}`}
-                      aria-label={DEV_MSG.AT_COL_COMMUNITY}
-                      value={row.communityName || ""}
-                      onChange={(e) =>
-                        patchRow(index, { communityName: e.target.value, communityId: undefined })
-                      }
-                      style={inputStyle}
-                    />
-                  </td>
-                  <td style={{ padding: "6px" }}>
-                    <button
-                      type="button"
-                      data-testid={`developer-at-remove-${index}`}
-                      aria-label={`${DEV_MSG.AT_REMOVE} ${index + 1}`}
-                      onClick={() => removeRow(index)}
-                      style={smallBtnStyle}
-                    >
-                      {DEV_MSG.AT_REMOVE}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <SimpleCatalogTable
+          tableTestId="developer-at-table"
+          rowTestId="developer-at-row"
+          columns={[
+            DEV_MSG.AT_COL_LOCALE,
+            DEV_MSG.AT_COL_TYPE,
+            DEV_MSG.AT_COL_WORKFLOW,
+            DEV_MSG.AT_COL_COMMUNITY,
+            "",
+          ]}
+          rows={rows.map((row, index) => ({
+            key: row.clientKey,
+            testId: `developer-at-row-${index}`,
+            dataAttrs: {
+              "data-at-locale": row.locale || "",
+              "data-at-type": row.contentTypeName || "",
+            },
+            cells: [
+              <input
+                key="locale"
+                list="developer-at-locale-options"
+                data-testid={`developer-at-locale-${index}`}
+                aria-label={DEV_MSG.AT_COL_LOCALE}
+                value={row.locale || ""}
+                onChange={(e) => patchRow(index, { locale: e.target.value })}
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+              />,
+              <input
+                key="type"
+                list="developer-at-type-options"
+                data-testid={`developer-at-type-${index}`}
+                aria-label={DEV_MSG.AT_COL_TYPE}
+                value={row.contentTypeName || ""}
+                onChange={(e) =>
+                  patchRow(index, { contentTypeName: e.target.value, contentTypeId: undefined })
+                }
+                style={{ ...inputStyle, fontFamily: "monospace" }}
+              />,
+              <input
+                key="workflow"
+                list="developer-at-workflow-options"
+                data-testid={`developer-at-workflow-${index}`}
+                aria-label={DEV_MSG.AT_COL_WORKFLOW}
+                value={row.workflowName || ""}
+                onChange={(e) =>
+                  patchRow(index, { workflowName: e.target.value, workflowId: undefined })
+                }
+                style={inputStyle}
+              />,
+              <input
+                key="community"
+                list="developer-at-community-options"
+                data-testid={`developer-at-community-${index}`}
+                aria-label={DEV_MSG.AT_COL_COMMUNITY}
+                value={row.communityName || ""}
+                onChange={(e) =>
+                  patchRow(index, { communityName: e.target.value, communityId: undefined })
+                }
+                style={inputStyle}
+              />,
+              <button
+                key="remove"
+                type="button"
+                data-testid={`developer-at-remove-${index}`}
+                aria-label={`${DEV_MSG.AT_REMOVE} ${index + 1}`}
+                onClick={() => removeRow(index)}
+                style={smallBtnStyle}
+              >
+                {DEV_MSG.AT_REMOVE}
+              </button>,
+            ],
+          }))}
+        />
       )}
 
       <datalist id="developer-at-locale-options">

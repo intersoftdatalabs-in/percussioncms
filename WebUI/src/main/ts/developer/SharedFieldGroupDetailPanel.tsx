@@ -56,10 +56,9 @@ import {
   errorAlert,
   metaGrid,
   monoCell,
-  tableHeaderRow,
-  tableRow,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import { SimpleCatalogTable } from "./CatalogTable";
 import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
@@ -1092,84 +1091,56 @@ export function SharedFieldGroupDetailPanel({
                     {DEV_MSG.SF_NONE}
                   </p>
                 ) : (
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-sf-fields-table"
-                      style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        fontSize: "0.9rem",
-                      }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SF_COL_FIELD}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SF_COL_DATATYPE}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SF_COL_OCCURRENCE}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SF_COL_REQUIRED}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SF_COL_SEARCH}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SF_COL_READONLY}</th>
-                          <th style={{ padding: "8px" }}>{DEV_MSG.SF_COL_ACTIONS}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {fields.map((f, i) => (
-                          <tr
-                            key={f.name || `f-${i}`}
-                            data-testid={`developer-sf-field-row-${i}`}
-                            data-sf-field={f.name || undefined}
-                            style={tableRow}
-                          >
-                            <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                              {f.name || "—"}
-                            </td>
-                            <td style={{ padding: "8px" }}>{f.dataType || "—"}</td>
-                            <td style={{ padding: "8px" }}>{f.occurrence || "—"}</td>
-                            <td style={{ padding: "8px" }}>
-                              {f.required == null
-                                ? "—"
-                                : f.required
-                                  ? DEV_MSG.YES
-                                  : DEV_MSG.NO}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {f.searchable == null
-                                ? "—"
-                                : f.searchable
-                                  ? DEV_MSG.YES
-                                  : DEV_MSG.NO}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              {f.readOnly == null
-                                ? "—"
-                                : f.readOnly
-                                  ? DEV_MSG.YES
-                                  : DEV_MSG.NO}
-                            </td>
-                            <td style={{ padding: "8px" }}>
-                              <button
-                                type="button"
-                                data-testid="developer-sf-field-delete"
-                                aria-label={`${DEV_MSG.SF_FIELD_DELETE} ${f.name || ""}`}
-                                disabled={fieldDisabled || !f.name}
-                                onClick={(ev) => requestDeleteField(ev, f.name || "")}
-                                style={{
-                                  padding: "4px 10px",
-                                  background: "#c53030",
-                                  color: "#fff",
-                                  border: "none",
-                                  borderRadius: "4px",
-                                  cursor: busy || !f.name ? "not-allowed" : "pointer",
-                                }}
-                              >
-                                {DEV_MSG.SF_FIELD_DELETE}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SimpleCatalogTable
+                    tableTestId="developer-sf-fields-table"
+                    rowTestId="developer-sf-field-row"
+                    columns={[
+                      DEV_MSG.SF_COL_FIELD,
+                      DEV_MSG.SF_COL_DATATYPE,
+                      DEV_MSG.SF_COL_OCCURRENCE,
+                      DEV_MSG.SF_COL_REQUIRED,
+                      DEV_MSG.SF_COL_SEARCH,
+                      DEV_MSG.SF_COL_READONLY,
+                      DEV_MSG.SF_COL_ACTIONS,
+                    ]}
+                    rows={fields.map((f, i) => ({
+                      key: f.name || `f-${i}`,
+                      testId: `developer-sf-field-row-${i}`,
+                      dataAttrs: { "data-sf-field": f.name || undefined },
+                      cells: [
+                        <span key="name" style={monoCell}>
+                          {f.name || "—"}
+                        </span>,
+                        f.dataType || "—",
+                        f.occurrence || "—",
+                        f.required == null ? "—" : f.required ? DEV_MSG.YES : DEV_MSG.NO,
+                        f.searchable == null
+                          ? "—"
+                          : f.searchable
+                            ? DEV_MSG.YES
+                            : DEV_MSG.NO,
+                        f.readOnly == null ? "—" : f.readOnly ? DEV_MSG.YES : DEV_MSG.NO,
+                        <button
+                          key="delete"
+                          type="button"
+                          data-testid="developer-sf-field-delete"
+                          aria-label={`${DEV_MSG.SF_FIELD_DELETE} ${f.name || ""}`}
+                          disabled={fieldDisabled || !f.name}
+                          onClick={(ev) => requestDeleteField(ev, f.name || "")}
+                          style={{
+                            padding: "4px 10px",
+                            background: "#c53030",
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: busy || !f.name ? "not-allowed" : "pointer",
+                          }}
+                        >
+                          {DEV_MSG.SF_FIELD_DELETE}
+                        </button>,
+                      ],
+                    }))}
+                  />
                 )}
               </section>
 
@@ -1517,40 +1488,22 @@ export function SharedFieldGroupDetailPanel({
                 </p>
               ) : null}
               {!usageLoading && !usageError && (usage?.usedBy?.length || 0) > 0 ? (
-                <div style={{ overflowX: "auto" }}>
-                  <table
-                    data-testid="developer-sf-usage-table"
-                    style={{
-                      width: "100%",
-                      borderCollapse: "collapse",
-                      fontSize: "0.9rem",
-                    }}
-                  >
-                    <thead>
-                      <tr style={tableHeaderRow}>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.SF_USAGE_COL_TYPE}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.SF_USAGE_COL_ID}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(usage?.usedBy || []).map((entry, i) => (
-                        <tr
-                          key={entry.contentTypeName || `u-${i}`}
-                          data-testid={`developer-sf-usage-row-${i}`}
-                          data-ct-name={entry.contentTypeName || undefined}
-                          style={tableRow}
-                        >
-                          <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                            {entry.contentTypeName || "—"}
-                          </td>
-                          <td style={{ padding: "8px" }}>
-                            {entry.contentTypeId != null ? entry.contentTypeId : "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <SimpleCatalogTable
+                  tableTestId="developer-sf-usage-table"
+                  rowTestId="developer-sf-usage-row"
+                  columns={[DEV_MSG.SF_USAGE_COL_TYPE, DEV_MSG.SF_USAGE_COL_ID]}
+                  rows={(usage?.usedBy || []).map((entry, i) => ({
+                    key: entry.contentTypeName || `u-${i}`,
+                    testId: `developer-sf-usage-row-${i}`,
+                    dataAttrs: { "data-ct-name": entry.contentTypeName || undefined },
+                    cells: [
+                      <span key="type" style={monoCell}>
+                        {entry.contentTypeName || "—"}
+                      </span>,
+                      entry.contentTypeId != null ? entry.contentTypeId : "—",
+                    ],
+                  }))}
+                />
               ) : null}
             </section>
           ),

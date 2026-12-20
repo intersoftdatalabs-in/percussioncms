@@ -121,7 +121,7 @@ test.describe("Developer AS-09 template snippet library (#4307)", () => {
 
     const firstRow = page.locator(catalogRowSelector("developer-tpl-row", 0));
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
-    const openBtn = firstRow.locator("button");
+    const openBtn = firstRow.locator('button[aria-label^="Open "]');
     await expect(openBtn).toBeVisible({ timeout: 5_000 });
     await openBtn.click();
 

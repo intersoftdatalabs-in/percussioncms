@@ -25,12 +25,8 @@ import {
   updateWorkflowStep,
   WORKFLOW_STEP_CONTENT_VALID_VALUES,
 } from "../api/developer/workflowsApi";
-import {
-  catalogColors,
-  errorAlert,
-  tableHeaderRow,
-  tableRow,
-} from "./catalogStyles";
+import { catalogColors, errorAlert } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import {
@@ -83,67 +79,52 @@ function formatStepPerms(step: WorkflowStepSummary): string {
   return Array.isArray(step.permissionNames) ? step.permissionNames.join(", ") : "";
 }
 
-function WorkflowStepRow({
-  step,
-  index,
-  onEdit,
-}: {
-  step: WorkflowStepSummary;
-  index: number;
-  onEdit: (stepName: string) => void;
-}): React.ReactElement {
+function workflowStepCells(
+  step: WorkflowStepSummary,
+  index: number,
+  onEdit: (stepName: string) => void,
+): React.ReactNode[] {
   const roles = formatStepRoles(step);
   const perms = formatStepPerms(step);
   const transitions = formatStepTransitionNames(step);
 
-  return (
-    <tr data-testid={`developer-wf-step-row-${index}`} style={tableRow}>
-      <td
-        style={{ padding: "8px", fontFamily: "monospace" }}
-        data-testid={`developer-wf-step-name-${index}`}
+  return [
+    <span
+      key="name"
+      style={{ fontFamily: "monospace" }}
+      data-testid={`developer-wf-step-name-${index}`}
+    >
+      {step.stepName || "—"}
+    </span>,
+    <span key="desc" data-testid={`developer-wf-step-desc-${index}`}>
+      {step.description || "—"}
+    </span>,
+    <span key="cv" data-testid={`developer-wf-step-cv-${index}`}>
+      {formatStepEligibility(step) || "—"}
+    </span>,
+    <span key="sort" data-testid={`developer-wf-step-sort-${index}`}>
+      {step.sortOrder != null ? String(step.sortOrder) : "—"}
+    </span>,
+    perms || "—",
+    roles || "—",
+    <span
+      key="transitions"
+      data-testid={`developer-wf-step-transitions-${index}`}
+    >
+      {transitions || "—"}
+    </span>,
+    step.stepName ? (
+      <button
+        key="edit"
+        type="button"
+        data-testid={`developer-wf-step-edit-${index}`}
+        style={detailSmallBtnStyle}
+        onClick={() => onEdit(step.stepName as string)}
       >
-        {step.stepName || "—"}
-      </td>
-      <td
-        style={{ padding: "8px" }}
-        data-testid={`developer-wf-step-desc-${index}`}
-      >
-        {step.description || "—"}
-      </td>
-      <td
-        style={{ padding: "8px" }}
-        data-testid={`developer-wf-step-cv-${index}`}
-      >
-        {formatStepEligibility(step) || "—"}
-      </td>
-      <td
-        style={{ padding: "8px" }}
-        data-testid={`developer-wf-step-sort-${index}`}
-      >
-        {step.sortOrder != null ? String(step.sortOrder) : "—"}
-      </td>
-      <td style={{ padding: "8px" }}>{perms || "—"}</td>
-      <td style={{ padding: "8px" }}>{roles || "—"}</td>
-      <td
-        style={{ padding: "8px" }}
-        data-testid={`developer-wf-step-transitions-${index}`}
-      >
-        {transitions || "—"}
-      </td>
-      <td style={{ padding: "8px" }}>
-        {step.stepName ? (
-          <button
-            type="button"
-            data-testid={`developer-wf-step-edit-${index}`}
-            style={detailSmallBtnStyle}
-            onClick={() => onEdit(step.stepName as string)}
-          >
-            {DEV_MSG.WF_STEP_EDIT}
-          </button>
-        ) : null}
-      </td>
-    </tr>
-  );
+        {DEV_MSG.WF_STEP_EDIT}
+      </button>
+    ) : null,
+  ];
 }
 
 function WorkflowStepsTable({
@@ -157,35 +138,25 @@ function WorkflowStepsTable({
     return <p style={{ color: catalogColors.empty }}>{DEV_MSG.WF_NONE}</p>;
   }
   return (
-    <div style={{ overflowX: "auto" }}>
-      <table
-        data-testid="developer-wf-steps-table"
-        style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-      >
-        <thead>
-          <tr style={tableHeaderRow}>
-            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP}</th>
-            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP_DESC}</th>
-            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP_ELIGIBILITY}</th>
-            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP_SORT}</th>
-            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_PERMS}</th>
-            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_ROLES}</th>
-            <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_TRANSITIONS}</th>
-            <th style={{ padding: "8px" }} />
-          </tr>
-        </thead>
-        <tbody>
-          {steps.map((s, i) => (
-            <WorkflowStepRow
-              key={`${s.stepName ?? "s"}-${i}`}
-              step={s}
-              index={i}
-              onEdit={onEditStep}
-            />
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <SimpleCatalogTable
+      tableTestId="developer-wf-steps-table"
+      rowTestId="developer-wf-step-row"
+      columns={[
+        DEV_MSG.WF_COL_STEP,
+        DEV_MSG.WF_COL_STEP_DESC,
+        DEV_MSG.WF_COL_STEP_ELIGIBILITY,
+        DEV_MSG.WF_COL_STEP_SORT,
+        DEV_MSG.WF_COL_PERMS,
+        DEV_MSG.WF_COL_ROLES,
+        DEV_MSG.WF_COL_TRANSITIONS,
+        "",
+      ]}
+      rows={steps.map((s, i) => ({
+        key: `${s.stepName ?? "s"}-${i}`,
+        testId: `developer-wf-step-row-${i}`,
+        cells: workflowStepCells(s, i, onEditStep),
+      }))}
+    />
   );
 }
 

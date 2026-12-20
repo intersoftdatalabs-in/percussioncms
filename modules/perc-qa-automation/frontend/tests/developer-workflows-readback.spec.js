@@ -219,6 +219,7 @@ test.describe("Developer workflows catalog readback (#5917)", () => {
     await expect(
       page.locator('[data-testid="developer-wf-detail-title"]'),
     ).toContainText(PACKAGED_WORKFLOW, { timeout: 20_000 });
+    await page.locator('[data-testid="developer-wf-tab-steps"]').click();
     await expect(page.locator('[data-testid="developer-wf-steps"]')).toBeVisible();
     const stepsTable = page.locator('[data-testid="developer-wf-steps-table"]');
     await expect(stepsTable).toBeVisible({ timeout: 20_000 });
@@ -271,9 +272,11 @@ test.describe("Developer workflows catalog readback (#5917)", () => {
     // behavior: workflowDescription is "" on the detail payload while the
     // metadata list carries it), so the description input stays empty here.
     // Description readback is proven on the catalog row below.
+    await page.locator('[data-testid="developer-wf-tab-general"]').click();
     await expect(
       page.locator('[data-testid="developer-wf-description-editor"]'),
     ).toBeVisible();
+    await page.locator('[data-testid="developer-wf-tab-steps"]').click();
     const createdStepsTable = page.locator('[data-testid="developer-wf-steps-table"]');
     await expect(createdStepsTable).toBeVisible({ timeout: 20_000 });
     await expect(createdStepsTable).toContainText("Draft");

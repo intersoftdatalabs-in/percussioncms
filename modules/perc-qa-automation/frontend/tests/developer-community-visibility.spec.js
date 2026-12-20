@@ -152,7 +152,8 @@ test.describe("Developer community visibility polish (#2250)", () => {
       ).toBeVisible({ timeout: 5_000 });
     }
 
-    // Roles section still present for assignment feedback surface
+    // Roles tab still present for assignment feedback surface
+    await page.locator('[data-testid="developer-comm-tab-roles"]').click();
     await expect(page.locator('[data-testid="developer-comm-roles"]')).toBeVisible();
     await expect(
       page.locator('[data-testid="developer-comm-roles-save"]'),
