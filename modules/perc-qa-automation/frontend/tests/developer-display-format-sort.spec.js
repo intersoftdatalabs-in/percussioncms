@@ -23,6 +23,9 @@
  * Admin sets default sort via SPA PUT columns + sortedColumnNames; GET
  * reloads that column and descending/ascending flags.
  *
+ * Edit-mode fields are lock-gated (#8044): the REST-created format opens
+ * read-only until the lock toolbar Edit button is clicked (#8716).
+ *
  * Surface-filtered QA:
  * <pre>
  *   perc-devctl qa-up
@@ -236,7 +239,11 @@ test.describe("Developer display format default sort (#4221 / UI-05)", () => {
     await page.locator('[data-testid="developer-df-tab-columns"]').click();
     await expect(page.locator('[data-testid="developer-df-column-editor"]')).toBeVisible();
 
+    // #8716: column picker stays disabled until lock Edit is clicked.
     const sourceSelect = page.locator('[data-testid="developer-df-column-source"]');
+    await expect(sourceSelect).toBeDisabled();
+    await page.locator('[data-testid="developer-df-lock-edit"]').click();
+    await expect(sourceSelect).toBeEnabled();
     const addSource = await sourceSelect.evaluate((el) => {
       const options = Array.from(el.options || []);
       const hit = options.find(
