@@ -1117,11 +1117,14 @@ class ActionMenuAdaptorWriteTest {
 
   @Test
   void findAllowedTransitions_clearsRequestHibernateIndex() {
+    // Behavioral contract lives in ActionMenuAdaptorTransitionsTest; this pin keeps the
+    // ThreadLocal index cleanup on the invalid-input path (null contentIds is now 400-worthy).
     ActionMenuAdaptor indexed =
         new ActionMenuAdaptor(designWs, () -> true, () -> List.of());
     indexed.requestHibernateIndex();
     assertTrue(ActionMenuAdaptor.isRequestHibernateIndexBound());
-    assertTrue(indexed.findAllowedTransitions(null, null).isEmpty());
+    assertThrows(
+        IllegalArgumentException.class, () -> indexed.findAllowedTransitions(null, null));
     assertFalse(ActionMenuAdaptor.isRequestHibernateIndexBound());
   }
 
