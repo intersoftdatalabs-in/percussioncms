@@ -134,9 +134,13 @@ test.describe("Developer item filter editor (#4438 / AS-07)", () => {
     await expect(page.locator('[data-testid="developer-if-name"]')).toHaveValue(filterName);
     await expect(page.locator('[data-testid="developer-if-name"]')).toBeDisabled();
 
+    // #8049: post-create view is lock-gated — Edit acquires the lock, Save persists.
+    await page.locator('[data-testid="developer-if-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-if-description"]')).toBeEnabled();
     await page.locator('[data-testid="developer-if-description"]').fill(savedDescription);
-    await expect(saveBtn).toBeEnabled();
-    await saveBtn.click();
+    const lockSave = page.locator('[data-testid="developer-if-lock-save"]');
+    await expect(lockSave).toBeEnabled();
+    await lockSave.click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Save failed: ${(await saveError.innerText()).trim()}`);
@@ -197,10 +201,13 @@ test.describe("Developer item filter editor (#4438 / AS-07)", () => {
       timeout: 20_000,
     });
 
+    // #8049: reopen is lock-gated — Edit acquires the lock before Clear/Save.
+    await page.locator('[data-testid="developer-if-lock-edit"]').click();
     await page.locator('[data-testid="developer-if-rules-clear"]').click();
     await expect(page.locator('[data-testid="developer-if-rules-empty"]')).toBeVisible();
-    await expect(saveBtn).toBeEnabled();
-    await saveBtn.click();
+    const lockSave = page.locator('[data-testid="developer-if-lock-save"]');
+    await expect(lockSave).toBeEnabled();
+    await lockSave.click();
     await expect(notice.or(saveError).first()).toBeVisible({ timeout: 20_000 });
     if (await saveError.isVisible()) {
       throw new Error(`Clear rules failed: ${(await saveError.innerText()).trim()}`);

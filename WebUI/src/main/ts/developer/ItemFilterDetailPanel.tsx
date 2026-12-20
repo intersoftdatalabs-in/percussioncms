@@ -39,10 +39,9 @@ import {
   errorAlert,
   metaGrid,
   monoCell,
-  tableHeaderRow,
-  tableRow,
 } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import { SimpleCatalogTable } from "./CatalogTable";
 import {
   DeveloperCreateWizardShell,
   type DeveloperCreateWizardStep,
@@ -633,128 +632,107 @@ export function ItemFilterDetailPanel({
           {DEV_MSG.IF_NONE}
         </p>
       ) : (
-        <div style={{ overflowX: "auto" }}>
-          <table
-            data-testid="developer-if-rules-table"
-            style={{
-              width: "100%",
-              borderCollapse: "collapse",
-              fontSize: "0.9rem",
-            }}
-          >
-            <thead>
-              <tr style={tableHeaderRow}>
-                <th style={{ padding: "8px" }}>{DEV_MSG.IF_COL_RULE}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.IF_COL_PARAMS}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.IF_COL_ACTIONS}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {draftRules.map((r, i) => (
-                <tr
-                  key={r.ruleId?.stringValue || `draft-rule-${i}`}
-                  data-testid={`developer-if-rule-row-${i}`}
-                  style={tableRow}
-                >
-                  <td style={{ padding: "8px", verticalAlign: "top" }}>
+        <SimpleCatalogTable
+          tableTestId="developer-if-rules-table"
+          rowTestId="developer-if-rule-row"
+          columns={[DEV_MSG.IF_COL_RULE, DEV_MSG.IF_COL_PARAMS, DEV_MSG.IF_COL_ACTIONS]}
+          rows={draftRules.map((r, i) => ({
+            key: r.ruleId?.stringValue || `draft-rule-${i}`,
+            testId: `developer-if-rule-row-${i}`,
+            cells: [
+              <input
+                key="name"
+                data-testid={`developer-if-rule-name-${i}`}
+                style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
+                value={r.name ?? ""}
+                disabled={fieldDisabled}
+                onChange={(e) => updateRule(i, { name: e.target.value })}
+                autoComplete="off"
+                aria-label={DEV_MSG.IF_COL_RULE}
+                list="developer-if-rule-options"
+              />,
+              <div key="params" data-testid={`developer-if-rule-params-${i}`}>
+                {(r.params || []).map((p, pi) => (
+                  <div
+                    key={`param-${i}-${pi}`}
+                    data-testid={`developer-if-rule-param-${i}-${pi}`}
+                    style={{
+                      display: "flex",
+                      gap: "6px",
+                      flexWrap: "wrap",
+                      marginBottom: "6px",
+                      alignItems: "center",
+                    }}
+                  >
                     <input
-                      data-testid={`developer-if-rule-name-${i}`}
-                      style={{ ...inputStyle, fontFamily: "monospace", width: "100%" }}
-                      value={r.name ?? ""}
+                      data-testid={`developer-if-rule-param-name-${i}-${pi}`}
+                      style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 100px" }}
+                      value={p.name ?? ""}
                       disabled={fieldDisabled}
-                      onChange={(e) => updateRule(i, { name: e.target.value })}
+                      placeholder={DEV_MSG.IF_PARAM_NAME}
+                      onChange={(e) =>
+                        updateRuleParam(i, pi, { name: e.target.value })
+                      }
                       autoComplete="off"
-                      aria-label={DEV_MSG.IF_COL_RULE}
-                      list="developer-if-rule-options"
                     />
-                  </td>
-                  <td style={{ padding: "8px", verticalAlign: "top" }}>
-                    <div data-testid={`developer-if-rule-params-${i}`}>
-                      {(r.params || []).map((p, pi) => (
-                        <div
-                          key={`param-${i}-${pi}`}
-                          data-testid={`developer-if-rule-param-${i}-${pi}`}
-                          style={{
-                            display: "flex",
-                            gap: "6px",
-                            flexWrap: "wrap",
-                            marginBottom: "6px",
-                            alignItems: "center",
-                          }}
-                        >
-                          <input
-                            data-testid={`developer-if-rule-param-name-${i}-${pi}`}
-                            style={{ ...inputStyle, fontFamily: "monospace", flex: "1 1 100px" }}
-                            value={p.name ?? ""}
-                            disabled={fieldDisabled}
-                            placeholder={DEV_MSG.IF_PARAM_NAME}
-                            onChange={(e) =>
-                              updateRuleParam(i, pi, { name: e.target.value })
-                            }
-                            autoComplete="off"
-                          />
-                          <input
-                            data-testid={`developer-if-rule-param-value-${i}-${pi}`}
-                            style={{ ...inputStyle, flex: "1 1 100px" }}
-                            value={p.value ?? ""}
-                            disabled={fieldDisabled}
-                            placeholder={DEV_MSG.IF_PARAM_VALUE}
-                            onChange={(e) =>
-                              updateRuleParam(i, pi, { value: e.target.value })
-                            }
-                            autoComplete="off"
-                          />
-                          <button
-                            type="button"
-                            data-testid={`developer-if-rule-param-remove-${i}-${pi}`}
-                            aria-label={DEV_MSG.IF_PARAM_REMOVE}
-                            disabled={fieldDisabled}
-                            onClick={() =>
-                              updateRule(i, {
-                                params: (r.params || []).filter((_, idx) => idx !== pi),
-                              })
-                            }
-                            style={actionButton}
-                          >
-                            {DEV_MSG.IF_PARAM_REMOVE}
-                          </button>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        data-testid={`developer-if-rule-param-add-${i}`}
-                        aria-label={DEV_MSG.IF_PARAM_ADD}
-                        disabled={fieldDisabled}
-                        onClick={() =>
-                          updateRule(i, {
-                            params: [...(r.params || []), emptyParam()],
-                          })
-                        }
-                        style={actionButton}
-                      >
-                        {DEV_MSG.IF_PARAM_ADD}
-                      </button>
-                    </div>
-                  </td>
-                  <td style={{ padding: "8px", verticalAlign: "top" }}>
+                    <input
+                      data-testid={`developer-if-rule-param-value-${i}-${pi}`}
+                      style={{ ...inputStyle, flex: "1 1 100px" }}
+                      value={p.value ?? ""}
+                      disabled={fieldDisabled}
+                      placeholder={DEV_MSG.IF_PARAM_VALUE}
+                      onChange={(e) =>
+                        updateRuleParam(i, pi, { value: e.target.value })
+                      }
+                      autoComplete="off"
+                    />
                     <button
                       type="button"
-                      data-testid={`developer-if-rule-remove-${i}`}
-                      aria-label={DEV_MSG.IF_RULE_REMOVE}
+                      data-testid={`developer-if-rule-param-remove-${i}-${pi}`}
+                      aria-label={DEV_MSG.IF_PARAM_REMOVE}
                       disabled={fieldDisabled}
                       onClick={() =>
-                        setDraftRules((prev) => prev.filter((_, idx) => idx !== i))
+                        updateRule(i, {
+                          params: (r.params || []).filter((_, idx) => idx !== pi),
+                        })
                       }
                       style={actionButton}
                     >
-                      {DEV_MSG.IF_RULE_REMOVE}
+                      {DEV_MSG.IF_PARAM_REMOVE}
                     </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  data-testid={`developer-if-rule-param-add-${i}`}
+                  aria-label={DEV_MSG.IF_PARAM_ADD}
+                  disabled={fieldDisabled}
+                  onClick={() =>
+                    updateRule(i, {
+                      params: [...(r.params || []), emptyParam()],
+                    })
+                  }
+                  style={actionButton}
+                >
+                  {DEV_MSG.IF_PARAM_ADD}
+                </button>
+              </div>,
+              <button
+                key="remove"
+                type="button"
+                data-testid={`developer-if-rule-remove-${i}`}
+                aria-label={DEV_MSG.IF_RULE_REMOVE}
+                disabled={fieldDisabled}
+                onClick={() =>
+                  setDraftRules((prev) => prev.filter((_, idx) => idx !== i))
+                }
+                style={actionButton}
+              >
+                {DEV_MSG.IF_RULE_REMOVE}
+              </button>,
+            ],
+          }))}
+        />
       )}
       <div
         style={{

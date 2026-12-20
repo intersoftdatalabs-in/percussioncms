@@ -361,6 +361,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     // Reload round-trips the saved property (edit save must not wipe it).
     await page.locator('[data-testid="developer-rt-back"]').click();
     await rtOpen(page, name).click();
+    await page.locator('[data-testid="developer-rt-tab-properties"]').click();
     await expect(page.locator('[data-testid="developer-rt-userprop-name-0"]')).toHaveValue(
       "qa_slotid",
     );
@@ -382,6 +383,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
 
     await page.locator('[data-testid="developer-rt-back"]').click();
     await rtOpen(page, name).click();
+    await page.locator('[data-testid="developer-rt-tab-properties"]').click();
     await expect(page.locator('[data-testid="developer-rt-userprop-empty"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-rt-userprop-name-0"]')).toHaveCount(0);
 
@@ -410,6 +412,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
       copyFrom: "ActiveAssembly-Mandatory",
     });
 
+    await page.locator('[data-testid="developer-rt-tab-effects"]').click();
     const addCond = page.locator('[data-testid="developer-rt-effect-cond-add-0"]');
     const effectsNone = page.locator('[data-testid="developer-rt-effects"]');
     await expect(addCond.or(effectsNone).first()).toBeVisible({ timeout: 20_000 });
@@ -466,6 +469,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
 
     await page.locator('[data-testid="developer-rt-back"]').click();
     await rtOpen(page, name).click();
+    await page.locator('[data-testid="developer-rt-tab-effects"]').click();
     await expect(page.locator('[data-testid="developer-rt-effect-cond-var-0-0"]')).toHaveValue(
       "sys_title",
     );
@@ -593,6 +597,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
 
     // Fresh user types ship no effects: add one with a function property.
+    await page.locator('[data-testid="developer-rt-tab-effects"]').click();
     await expect(page.locator('[data-testid="developer-rt-effect-add"]')).toBeVisible();
     await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-effect-add"]').click();
@@ -622,6 +627,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     // Reload round-trips the added effect and its parameter.
     await page.locator('[data-testid="developer-rt-back"]').click();
     await rtOpen(page, name).click();
+    await page.locator('[data-testid="developer-rt-tab-effects"]').click();
     await expect(page.locator('[data-testid="developer-rt-effect-param-0-0"]')).toHaveValue(
       "fn1",
     );
@@ -664,6 +670,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     const notice = page.locator('[data-testid="developer-rt-editor-notice"]');
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
 
+    await page.locator('[data-testid="developer-rt-tab-cloning"]').click();
     await expect(page.locator('[data-testid="developer-rt-clone-overrides"]')).toBeVisible();
     await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-clone-add"]').click();
@@ -690,6 +697,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     // Reload round-trips the condition row.
     await page.locator('[data-testid="developer-rt-back"]').click();
     await rtOpen(page, name).click();
+    await page.locator('[data-testid="developer-rt-tab-cloning"]').click();
     await expect(page.locator('[data-testid="developer-rt-clone-cond-var-0-0"]')).toHaveValue(
       "sys_title",
     );
@@ -739,6 +747,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     const saveError = page.locator('[data-testid="developer-rt-detail-error"]');
 
     // Persist an effect first so the replace targets a stored row.
+    await page.locator('[data-testid="developer-rt-tab-effects"]').click();
     await page.locator('[data-testid="developer-rt-lock-edit"]').click();
     await page.locator('[data-testid="developer-rt-effect-add"]').click();
     await page.locator('[data-testid="developer-rt-effect-ext-0"]').fill(extRef);
@@ -770,6 +779,7 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     // Reload round-trips the replacement (single row, new parameter).
     await page.locator('[data-testid="developer-rt-back"]').click();
     await rtOpen(page, name).click();
+    await page.locator('[data-testid="developer-rt-tab-effects"]').click();
     await expect(page.locator('[data-testid="developer-rt-effect-param-0-0"]')).toHaveValue(
       "fn2",
     );

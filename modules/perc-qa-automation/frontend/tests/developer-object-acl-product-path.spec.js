@@ -106,7 +106,7 @@ async function openFirstCatalogDetail(page, ids) {
 
   const firstRow = page.locator(catalogRowSelector(ids.rowBase, 0));
   await expect(firstRow).toBeVisible({ timeout: 15_000 });
-  const openBtn = firstRow.locator("button");
+  const openBtn = firstRow.locator('button[aria-label^="Open "]');
   await expect(
     openBtn,
     `first ${ids.catalogLabel} row should expose Open when selectionKey is set`,
@@ -446,7 +446,7 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
 
     const firstRow = page.locator(catalogRowSelector("developer-tpl-row", 0));
     await expect(firstRow).toBeVisible({ timeout: 15_000 });
-    const openBtn = firstRow.locator("button");
+    const openBtn = firstRow.locator('button[aria-label^="Open "]');
     await expect(openBtn).toBeVisible({ timeout: 5_000 });
     await openBtn.click();
 
@@ -667,8 +667,8 @@ test.describe("Developer Object ACL product path (#2642 / #2605 B5) @object-acl-
       guidText && guidText !== "—" && guidText !== "-",
       `action-menu detail GUID must be present (got "${guidText}")`,
     ).toBeTruthy();
-    const mode = await page.locator('[data-testid="developer-am-editor-tab-security"]').click();
-    await assertLayeredObjectAcl(page, "developer-am-acl", "action-menu");
+    await page.locator('[data-testid="developer-am-editor-tab-security"]').click();
+    const mode = await assertLayeredObjectAcl(page, "developer-am-acl", "action-menu");
     expect(
       ["table", "empty", "no-entries"],
       `action-menu Object ACL must load with GUID "${guidText}" (got mode=${mode})`,

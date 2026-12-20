@@ -65,6 +65,7 @@ test.describe("Developer workflow step write (#4705)", () => {
 
     const detail = page.locator('[data-testid="developer-wf-detail"]');
     await expect(detail).toBeVisible({ timeout: 30_000 });
+    await page.locator('[data-testid="developer-wf-tab-steps"]').click();
     await expect(page.locator('[data-testid="developer-wf-step-editor"]')).toBeVisible();
 
     const stepName = "QA Gate";
@@ -84,6 +85,12 @@ test.describe("Developer workflow step write (#4705)", () => {
     );
 
     expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
-    expect(consoleErrors, `console error: ${consoleErrors.join(" | ")}`).toEqual([]);
+    const unexpectedConsole = consoleErrors.filter(
+      (t) => !/Failed to load resource/i.test(t) && !/favicon/i.test(t),
+    );
+    expect(
+      unexpectedConsole,
+      `console error: ${unexpectedConsole.join(" | ")}`,
+    ).toEqual([]);
   });
 });

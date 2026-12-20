@@ -25,7 +25,8 @@ import {
   useDialogEscape,
   useDialogFocusTrap,
 } from "../architecture/useDialogEscape";
-import { catalogColors, monoCell, mutedCell, tableHeaderRow, tableRow } from "./catalogStyles";
+import { catalogColors, monoCell, mutedCell } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -269,53 +270,35 @@ export function SnippetLibraryDialog({
           </p>
         ) : (
           <div style={{ overflowX: "auto", maxHeight: 280 }}>
-            <table
-              data-testid="developer-tpl-snippet-table"
-              style={{
-                width: "100%",
-                borderCollapse: "collapse",
-                fontSize: "0.9rem",
-              }}
-            >
-              <thead>
-                <tr style={tableHeaderRow}>
-                  <th style={{ padding: "8px", textAlign: "left" }}>
-                    {DEV_MSG.TPL_SNIPPET_COL_TITLE}
-                  </th>
-                  <th style={{ padding: "8px", textAlign: "left" }}>
-                    {DEV_MSG.TPL_SNIPPET_COL_CATEGORY}
-                  </th>
-                  <th style={{ padding: "8px", textAlign: "left" }}>
-                    {DEV_MSG.TPL_SNIPPET_COL_ID}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((s) => {
-                  const active = s.id === selectedId;
-                  return (
-                    <tr
-                      key={s.id}
-                      style={{
-                        ...tableRow,
-                        background: active ? "#ebf8ff" : undefined,
-                        cursor: "pointer",
-                      }}
-                      data-testid={`developer-tpl-snippet-row-${s.id}`}
-                      aria-selected={active}
-                      onClick={() => setSelectedId(s.id)}
-                      onDoubleClick={() => handleInsert(s)}
-                    >
-                      <td style={{ padding: "8px" }}>{s.title || "—"}</td>
-                      <td style={{ padding: "8px", ...mutedCell }}>
-                        {tableCategoryLabel(s.category)}
-                      </td>
-                      <td style={{ padding: "8px", ...monoCell }}>{s.id}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <SimpleCatalogTable
+              tableTestId="developer-tpl-snippet-table"
+              rowTestId="developer-tpl-snippet-row"
+              columns={[
+                { label: DEV_MSG.TPL_SNIPPET_COL_TITLE, style: { textAlign: "left" } },
+                { label: DEV_MSG.TPL_SNIPPET_COL_CATEGORY, style: { textAlign: "left" } },
+                { label: DEV_MSG.TPL_SNIPPET_COL_ID, style: { textAlign: "left" } },
+              ]}
+              rows={filtered.map((s) => {
+                const active = s.id === selectedId;
+                return {
+                  key: s.id,
+                  testId: `developer-tpl-snippet-row-${s.id}`,
+                  ariaSelected: active,
+                  style: { background: active ? "#ebf8ff" : undefined },
+                  onClick: () => setSelectedId(s.id),
+                  onDoubleClick: () => handleInsert(s),
+                  cells: [
+                    s.title || "—",
+                    <span key="category" style={mutedCell}>
+                      {tableCategoryLabel(s.category)}
+                    </span>,
+                    <span key="id" style={monoCell}>
+                      {s.id}
+                    </span>,
+                  ],
+                };
+              })}
+            />
           </div>
         )}
 

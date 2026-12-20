@@ -28,7 +28,8 @@ import {
 } from "../api/developer/workflowsApi";
 import type { WorkflowStepRoleAssignment } from "../api/developer/types";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
-import { catalogColors, errorAlert, tableHeaderRow, tableRow } from "./catalogStyles";
+import { catalogColors, errorAlert } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import {
@@ -836,63 +837,54 @@ export function WorkflowStepRoleAssignmentSection({
           {DEV_MSG.WF_ROLE_ASSIGN_EMPTY}
         </p>
       ) : (
-        <div style={{ overflowX: "auto" }}>
-          <table
-            data-testid="developer-wf-role-assign-table"
-            style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}
-          >
-            <thead>
-              <tr style={tableHeaderRow}>
-                <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_STEP}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.WF_COL_ROLES}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.WF_ROLE_ASSIGN_TYPE}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.WF_ROLE_NOTIFY_FLAG}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.WF_ROLE_INBOX_FLAG}</th>
-                <th style={{ padding: "8px" }}>{DEV_MSG.WF_ROLE_ADHOC_FLAG}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, i) => (
-                <tr
-                  key={`${row.stepName ?? "s"}-${row.roleName ?? "r"}-${i}`}
-                  data-testid={`developer-wf-role-assign-row-${i}`}
-                  style={tableRow}
-                >
-                  <td style={{ padding: "8px" }}>{row.stepName || "—"}</td>
-                  <td style={{ padding: "8px" }}>{row.roleName || "—"}</td>
-                  <td
-                    style={{ padding: "8px" }}
-                    data-testid={`developer-wf-role-assign-type-${i}`}
-                    data-assignment-type={normalizeAssignmentType(row.assignmentType)}
-                  >
-                    {assignmentTypeLabel(row.assignmentType) || "—"}
-                  </td>
-                  <td
-                    style={{ padding: "8px" }}
-                    data-testid={`developer-wf-role-notify-${i}`}
-                    data-notify={storedNotify(row) ? "true" : "false"}
-                  >
-                    {storedNotify(row) ? DEV_MSG.WF_ROLE_NOTIFY_ON : DEV_MSG.WF_ROLE_NOTIFY_OFF}
-                  </td>
-                  <td
-                    style={{ padding: "8px" }}
-                    data-testid={`developer-wf-role-inbox-${i}`}
-                    data-inbox={storedInbox(row) ? "true" : "false"}
-                  >
-                    {storedInbox(row) ? DEV_MSG.WF_ROLE_INBOX_ON : DEV_MSG.WF_ROLE_INBOX_OFF}
-                  </td>
-                  <td
-                    style={{ padding: "8px" }}
-                    data-testid={`developer-wf-role-adhoc-${i}`}
-                    data-adhoc={storedAdhoc(row)}
-                  >
-                    {adhocLabel(row.adhocType)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <SimpleCatalogTable
+          tableTestId="developer-wf-role-assign-table"
+          rowTestId="developer-wf-role-assign-row"
+          columns={[
+            DEV_MSG.WF_COL_STEP,
+            DEV_MSG.WF_COL_ROLES,
+            DEV_MSG.WF_ROLE_ASSIGN_TYPE,
+            DEV_MSG.WF_ROLE_NOTIFY_FLAG,
+            DEV_MSG.WF_ROLE_INBOX_FLAG,
+            DEV_MSG.WF_ROLE_ADHOC_FLAG,
+          ]}
+          rows={rows.map((row, i) => ({
+            key: `${row.stepName ?? "s"}-${row.roleName ?? "r"}-${i}`,
+            testId: `developer-wf-role-assign-row-${i}`,
+            cells: [
+              row.stepName || "—",
+              row.roleName || "—",
+              <span
+                key="type"
+                data-testid={`developer-wf-role-assign-type-${i}`}
+                data-assignment-type={normalizeAssignmentType(row.assignmentType)}
+              >
+                {assignmentTypeLabel(row.assignmentType) || "—"}
+              </span>,
+              <span
+                key="notify"
+                data-testid={`developer-wf-role-notify-${i}`}
+                data-notify={storedNotify(row) ? "true" : "false"}
+              >
+                {storedNotify(row) ? DEV_MSG.WF_ROLE_NOTIFY_ON : DEV_MSG.WF_ROLE_NOTIFY_OFF}
+              </span>,
+              <span
+                key="inbox"
+                data-testid={`developer-wf-role-inbox-${i}`}
+                data-inbox={storedInbox(row) ? "true" : "false"}
+              >
+                {storedInbox(row) ? DEV_MSG.WF_ROLE_INBOX_ON : DEV_MSG.WF_ROLE_INBOX_OFF}
+              </span>,
+              <span
+                key="adhoc"
+                data-testid={`developer-wf-role-adhoc-${i}`}
+                data-adhoc={storedAdhoc(row)}
+              >
+                {adhocLabel(row.adhocType)}
+              </span>,
+            ],
+          }))}
+        />
       )}
       {canOffer && editable.length > 0 ? (
         <div style={{ marginTop: "12px" }}>

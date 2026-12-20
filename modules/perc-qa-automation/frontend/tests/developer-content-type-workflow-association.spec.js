@@ -266,12 +266,19 @@ test.describe("Developer workflow association dialog (#6062 / FR §5.5)", () => 
       const initialNames = new Set(
         (await inPageGetAllowedWorkflows(page, opened)).workflows || [],
       );
-      const pickable = catalogBefore.workflows.filter((n) => !initialNames.has(n));
+      // UI rows can include the type's default workflow even when the REST
+      // allowedWorkflows list is sparse; treat anything visible in the
+      // initial stage as already associated so the dialog never duplicates it.
+      const pickable = catalogBefore.workflows.filter(
+        (n) => !initialNames.has(n) && !initialRows.some((row) => row.includes(n)),
+      );
 
       if (pickable.length === 0) {
         // Fully associated seed: disassociate one edge in the draft so the
         // dialog has something to re-associate. Nothing is saved.
-        const victim = initialNames.values().next().value;
+        const victim =
+          initialNames.values().next().value ||
+          catalogBefore.workflows.find((n) => initialRows.some((row) => row.includes(n)));
         expect(victim, "type has at least one workflow edge to stage with").toBeTruthy();
         const victimIndex = (await workflowRowNames(wfSection)).findIndex((row) =>
           row.includes(victim),

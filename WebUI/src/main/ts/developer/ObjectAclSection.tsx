@@ -30,7 +30,8 @@ import type {
   ObjectAclPermission,
 } from "../api/developer/types";
 import { isSessionRedirectError, type ApiError } from "../api/client";
-import { catalogColors, errorAlert, tableHeaderRow, tableRow } from "./catalogStyles";
+import { catalogColors, errorAlert, monoCell } from "./catalogStyles";
+import { SimpleCatalogTable, type SimpleCatalogColumn } from "./CatalogTable";
 import {
   mergeTemplateOntoAclEntries,
   shouldApplyDefaultAclTemplate,
@@ -750,165 +751,144 @@ export function ObjectAclSection({
           ) : null}
           {/* Always render Design + Runtime headers — even with zero draft rows
               (#3377). Runtime-relevant kinds must not wait for a first entry. */}
-          <div style={{ overflowX: "auto", marginTop: "8px" }}>
-            <table
-              data-testid={`${testIdPrefix}-table`}
-              data-acl-show-runtime={showRuntimeColumns ? "true" : "false"}
-              data-acl-object-kind={objectKind ?? "unknown"}
-              style={{
-                width: "100%",
-                borderCollapse: "collapse",
-                fontSize: "0.9rem",
+          <div style={{ marginTop: "8px" }}>
+            <SimpleCatalogTable
+              tableTestId={`${testIdPrefix}-table`}
+              tableDataAttrs={{
+                "data-acl-show-runtime": showRuntimeColumns ? "true" : "false",
+                "data-acl-object-kind": objectKind ?? "unknown",
               }}
-            >
-              <thead>
-                {/* Layer group headers — Design access | Runtime visibility (CD-19) */}
-                <tr
-                  style={tableHeaderRow}
-                  data-testid={`${testIdPrefix}-layer-headers`}
-                >
-                  <th style={{ padding: "8px" }} rowSpan={2}>
-                    {DEV_MSG.ACL_COL_ENTRY}
-                  </th>
-                  <th style={{ padding: "8px" }} rowSpan={2}>
-                    {DEV_MSG.ACL_COL_TYPE}
-                  </th>
-                  <th
-                    colSpan={designPerms.length}
-                    style={{
-                      padding: "6px 8px",
-                      textAlign: "center",
-                      fontSize: "0.8rem",
-                      borderBottom: `1px solid ${catalogColors.softBorder}`,
-                      background: "rgba(0,0,0,0.02)",
-                    }}
-                    title={DEV_MSG.ACL_LAYER_DESIGN_HINT}
-                    data-testid={`${testIdPrefix}-layer-design`}
-                    data-acl-layer={"design" satisfies AclPermissionLayer}
-                  >
-                    {DEV_MSG.ACL_LAYER_DESIGN}
-                  </th>
-                  {showRuntimeColumns ? (
-                    <th
-                      colSpan={runtimePerms.length}
-                      style={{
+              rowTestId={`${testIdPrefix}-row`}
+              headerRows={[
+                {
+                  testId: `${testIdPrefix}-layer-headers`,
+                  cells: [
+                    { label: DEV_MSG.ACL_COL_ENTRY, rowSpan: 2 },
+                    { label: DEV_MSG.ACL_COL_TYPE, rowSpan: 2 },
+                    {
+                      label: DEV_MSG.ACL_LAYER_DESIGN,
+                      colSpan: designPerms.length,
+                      style: {
                         padding: "6px 8px",
                         textAlign: "center",
                         fontSize: "0.8rem",
                         borderBottom: `1px solid ${catalogColors.softBorder}`,
                         background: "rgba(0,0,0,0.02)",
-                      }}
-                      title={DEV_MSG.ACL_LAYER_RUNTIME_HINT}
-                      data-testid={`${testIdPrefix}-layer-runtime`}
-                      data-acl-layer={"runtime" satisfies AclPermissionLayer}
-                    >
-                      {DEV_MSG.ACL_LAYER_RUNTIME}
-                    </th>
-                  ) : null}
-                  <th style={{ padding: "8px" }} rowSpan={2}>
-                    {DEV_MSG.ACL_COL_ACTIONS}
-                  </th>
-                </tr>
-                <tr
-                  style={tableHeaderRow}
-                  data-testid={`${testIdPrefix}-perm-headers`}
-                >
-                  {visiblePermissions.map((p) => (
-                    <th
-                      key={p}
-                      style={{
-                        padding: "8px",
-                        textAlign: "center",
-                        fontSize: "0.8rem",
-                        fontWeight: 500,
-                      }}
-                      data-testid={`${testIdPrefix}-perm-header-${p}`}
-                      data-acl-permission={p}
-                      title={p}
-                    >
-                      {permissionColumnLabel(p)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {draftEntries.map((e) => {
-                    const key = e.clientKey;
-                    const chosen = selected[key] ?? new Set<string>();
-                    const label = entryLabel(e);
-                    const kind = specialAclKind(e);
-                    const removable = canRemoveAclEntry(e);
-                    return (
-                      <tr
-                        key={key}
-                        style={tableRow}
-                        data-testid={`${testIdPrefix}-row-${key}`}
-                        data-special-acl={kind ?? undefined}
-                      >
-                        <td style={{ padding: "8px" }}>
-                          <span data-testid={`${testIdPrefix}-label-${key}`}>{label}</span>
-                          {kind ? (
-                            <span
-                              data-testid={`${testIdPrefix}-special-badge-${kind}`}
-                              style={{
-                                marginLeft: "8px",
-                                fontSize: "0.75rem",
-                                color: catalogColors.muted,
-                              }}
-                            >
-                              {DEV_MSG.ACL_SPECIAL_PROTECTED}
-                            </span>
-                          ) : null}
-                        </td>
-                        <td
-                          style={{ padding: "8px", fontFamily: "monospace" }}
-                          data-testid={`${testIdPrefix}-type-${key}`}
+                      },
+                      title: DEV_MSG.ACL_LAYER_DESIGN_HINT,
+                      testId: `${testIdPrefix}-layer-design`,
+                      dataAttrs: { "data-acl-layer": "design" satisfies AclPermissionLayer },
+                    },
+                    ...(showRuntimeColumns
+                      ? ([
+                          {
+                            label: DEV_MSG.ACL_LAYER_RUNTIME,
+                            colSpan: runtimePerms.length,
+                            style: {
+                              padding: "6px 8px",
+                              textAlign: "center",
+                              fontSize: "0.8rem",
+                              borderBottom: `1px solid ${catalogColors.softBorder}`,
+                              background: "rgba(0,0,0,0.02)",
+                            },
+                            title: DEV_MSG.ACL_LAYER_RUNTIME_HINT,
+                            testId: `${testIdPrefix}-layer-runtime`,
+                            dataAttrs: {
+                              "data-acl-layer": "runtime" satisfies AclPermissionLayer,
+                            },
+                          },
+                        ] as SimpleCatalogColumn[])
+                      : []),
+                    { label: DEV_MSG.ACL_COL_ACTIONS, rowSpan: 2 },
+                  ],
+                },
+                {
+                  testId: `${testIdPrefix}-perm-headers`,
+                  cells: visiblePermissions.map((p) => ({
+                    label: permissionColumnLabel(p),
+                    key: p,
+                    style: {
+                      textAlign: "center",
+                      fontSize: "0.8rem",
+                      fontWeight: 500,
+                    },
+                    testId: `${testIdPrefix}-perm-header-${p}`,
+                    dataAttrs: { "data-acl-permission": p },
+                    title: p,
+                  })),
+                },
+              ]}
+              rows={draftEntries.map((e) => {
+                const key = e.clientKey;
+                const chosen = selected[key] ?? new Set<string>();
+                const label = entryLabel(e);
+                const kind = specialAclKind(e);
+                const removable = canRemoveAclEntry(e);
+                return {
+                  key,
+                  testId: `${testIdPrefix}-row-${key}`,
+                  dataAttrs: { "data-special-acl": kind ?? undefined },
+                  cells: [
+                    <>
+                      <span data-testid={`${testIdPrefix}-label-${key}`}>{label}</span>
+                      {kind ? (
+                        <span
+                          data-testid={`${testIdPrefix}-special-badge-${kind}`}
+                          style={{
+                            marginLeft: "8px",
+                            fontSize: "0.75rem",
+                            color: catalogColors.muted,
+                          }}
                         >
-                          {entryTypeLabel(e)}
-                        </td>
-                        {visiblePermissions.map((p) => (
-                          <td key={p} style={{ padding: "8px", textAlign: "center" }}>
-                            <input
-                              type="checkbox"
-                              data-testid={`${testIdPrefix}-perm-${key}-${p}`}
-                              checked={chosen.has(p)}
-                              disabled={busy}
-                              onChange={() => togglePerm(key, p)}
-                              aria-label={`${permissionColumnLabel(p)} (${p}) for ${label}`}
-                            />
-                          </td>
-                        ))}
-                        <td style={{ padding: "8px" }}>
-                          {removable ? (
-                            <button
-                              type="button"
-                              data-testid={`${testIdPrefix}-remove-${key}`}
-                              aria-label={`Remove ACL entry ${label}`}
-                              disabled={busy}
-                              onClick={() => removeEntry(key)}
-                              style={{
-                                ...smallBtnStyle,
-                                cursor: busy ? "not-allowed" : "pointer",
-                              }}
-                            >
-                              {DEV_MSG.ACL_ENTRY_REMOVE}
-                            </button>
-                          ) : (
-                            <span
-                              data-testid={`${testIdPrefix}-protected-${key}`}
-                              style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
-                              title={DEV_MSG.ACL_SPECIAL_HINT}
-                            >
-                              {DEV_MSG.ACL_SPECIAL_PROTECTED}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          {DEV_MSG.ACL_SPECIAL_PROTECTED}
+                        </span>
+                      ) : null}
+                    </>,
+                    <span key="type" style={monoCell} data-testid={`${testIdPrefix}-type-${key}`}>
+                      {entryTypeLabel(e)}
+                    </span>,
+                    ...visiblePermissions.map((p) => (
+                      <span key={p} style={{ display: "inline-block", textAlign: "center" }}>
+                        <input
+                          type="checkbox"
+                          data-testid={`${testIdPrefix}-perm-${key}-${p}`}
+                          checked={chosen.has(p)}
+                          disabled={busy}
+                          onChange={() => togglePerm(key, p)}
+                          aria-label={`${permissionColumnLabel(p)} (${p}) for ${label}`}
+                        />
+                      </span>
+                    )),
+                    removable ? (
+                      <button
+                        key="remove"
+                        type="button"
+                        data-testid={`${testIdPrefix}-remove-${key}`}
+                        aria-label={`Remove ACL entry ${label}`}
+                        disabled={busy}
+                        onClick={() => removeEntry(key)}
+                        style={{
+                          ...smallBtnStyle,
+                          cursor: busy ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        {DEV_MSG.ACL_ENTRY_REMOVE}
+                      </button>
+                    ) : (
+                      <span
+                        key="protected"
+                        data-testid={`${testIdPrefix}-protected-${key}`}
+                        style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+                        title={DEV_MSG.ACL_SPECIAL_HINT}
+                      >
+                        {DEV_MSG.ACL_SPECIAL_PROTECTED}
+                      </span>
+                    ),
+                  ],
+                };
+              })}
+            />
+          </div>
 
           {missingSpecials.length > 0 ? (
             <div

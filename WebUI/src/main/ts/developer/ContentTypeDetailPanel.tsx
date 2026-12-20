@@ -121,6 +121,7 @@ import {
 } from "./ContentTypeFieldRulesSection";
 import { extractRestErrorMessage, isApiError } from "../api/client";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
+import { SimpleCatalogTable } from "./CatalogTable";
 import {
   DeveloperLockToolbar,
   fillLockTemplate,
@@ -165,7 +166,7 @@ import { DEV_MSG } from "./messages";
 import {
   catalogColors,
   detailSectionGroup,
-  tableHeaderRow,
+  monoCell,
   tableRow,
 } from "./catalogStyles";
 import {
@@ -3416,272 +3417,253 @@ export function ContentTypeDetailPanel({
               aria-label={DEV_MSG.CT_FIELDS_TABLE_REGION}
               data-testid="developer-ct-fields-scroll-region"
             >
-              <table
-                data-testid="developer-ct-fields-table"
-                style={{
-                  width: "100%",
-                  borderCollapse: "collapse",
-                  fontSize: "0.9rem",
-                }}
-              >
-                <thead>
-                  <tr style={tableHeaderRow}>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_FIELD}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_ORIGIN}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_DATATYPE}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_CONTROL}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_REQUIRED}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_READONLY}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_OCCURRENCE}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_RULES}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_SEARCH}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_FIELDSET}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.CT_COL_ACTIONS}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {fieldRows.map((f) => {
-                    const rules: string[] = [];
-                    if (f.hasValidation) rules.push(DEV_MSG.CT_RULE_VALIDATION);
-                    if (f.hasVisibilityRules) rules.push(DEV_MSG.CT_RULE_VISIBILITY);
-                    if (f.hasInputTranslation) rules.push(DEV_MSG.CT_RULE_IN_XFORM);
-                    if (f.hasOutputTranslation) rules.push(DEV_MSG.CT_RULE_OUT_XFORM);
-                    const k = fieldKey(f);
-                    const draft = fieldDrafts[k];
-                    const isLocal = (f.fieldType || "").toLowerCase() === "local";
-                    const isShared = (f.fieldType || "").toLowerCase() === "shared";
-                    return (
-                      <tr
-                        key={k}
-                        data-testid="developer-ct-field-row"
-                        data-field-name={f.name || ""}
-                        data-field-origin={(f.fieldType || "").toLowerCase()}
-                        style={tableRow}
+              <SimpleCatalogTable
+                tableTestId="developer-ct-fields-table"
+                rowTestId="developer-ct-field-row"
+                columns={[
+                  DEV_MSG.CT_COL_FIELD,
+                  DEV_MSG.CT_COL_ORIGIN,
+                  DEV_MSG.CT_COL_DATATYPE,
+                  DEV_MSG.CT_COL_CONTROL,
+                  DEV_MSG.CT_COL_REQUIRED,
+                  DEV_MSG.CT_COL_READONLY,
+                  DEV_MSG.CT_COL_OCCURRENCE,
+                  DEV_MSG.CT_COL_RULES,
+                  DEV_MSG.CT_COL_SEARCH,
+                  DEV_MSG.CT_COL_FIELDSET,
+                  DEV_MSG.CT_COL_ACTIONS,
+                ]}
+                rows={fieldRows.map((f) => {
+                  const rules: string[] = [];
+                  if (f.hasValidation) rules.push(DEV_MSG.CT_RULE_VALIDATION);
+                  if (f.hasVisibilityRules) rules.push(DEV_MSG.CT_RULE_VISIBILITY);
+                  if (f.hasInputTranslation) rules.push(DEV_MSG.CT_RULE_IN_XFORM);
+                  if (f.hasOutputTranslation) rules.push(DEV_MSG.CT_RULE_OUT_XFORM);
+                  const k = fieldKey(f);
+                  const draft = fieldDrafts[k];
+                  const isLocal = (f.fieldType || "").toLowerCase() === "local";
+                  const isShared = (f.fieldType || "").toLowerCase() === "shared";
+                  return {
+                    key: k,
+                    testId: "developer-ct-field-row",
+                    dataAttrs: {
+                      "data-field-name": f.name || "",
+                      "data-field-origin": (f.fieldType || "").toLowerCase(),
+                    },
+                    cells: [
+                      <>
+                        {draft && isLocal ? (
+                          <input
+                            type="text"
+                            autoComplete="off"
+                            data-testid={`developer-ct-field-label-${f.name}`}
+                            aria-label={`${DEV_MSG.CT_FIELD_LABEL} ${f.name}`}
+                            style={inputStyle}
+                            value={draft.label}
+                            disabled={!canEdit}
+                            readOnly={!canEdit}
+                            aria-disabled={canEdit ? undefined : true}
+                            onChange={(e) => {
+                              if (!canEdit) {
+                                return;
+                              }
+                              setFieldLabel(k, e.target.value);
+                            }}
+                          />
+                        ) : (
+                          <div>{f.label || f.name}</div>
+                        )}
+                        <div
+                          style={{
+                            fontFamily: "monospace",
+                            color: catalogColors.empty,
+                            fontSize: "0.85rem",
+                          }}
+                        >
+                          {f.name}
+                        </div>
+                      </>,
+                      <span
+                        key="origin"
+                        data-testid={`developer-ct-field-origin-${f.name || k}`}
                       >
-                        <td style={{ padding: "8px" }}>
-                          {draft && isLocal ? (
-                            <input
-                              type="text"
-                              autoComplete="off"
-                              data-testid={`developer-ct-field-label-${f.name}`}
-                              aria-label={`${DEV_MSG.CT_FIELD_LABEL} ${f.name}`}
-                              style={inputStyle}
-                              value={draft.label}
-                              disabled={!canEdit}
-                              readOnly={!canEdit}
-                              aria-disabled={canEdit ? undefined : true}
-                              onChange={(e) => {
-                                if (!canEdit) {
-                                  return;
-                                }
-                                setFieldLabel(k, e.target.value);
-                              }}
-                            />
-                          ) : (
-                            <div>{f.label || f.name}</div>
-                          )}
-                          <div
+                        {f.fieldType || "—"}
+                      </span>,
+                      <span key="datatype" style={monoCell}>
+                        {f.dataType || "—"}
+                      </span>,
+                      <span key="control" style={monoCell}>
+                        {f.control || "—"}
+                      </span>,
+                      draft && isLocal ? (
+                        <input
+                          key="required"
+                          type="checkbox"
+                          data-testid={`developer-ct-field-required-${f.name}`}
+                          checked={draft.required}
+                          disabled={!canEdit}
+                          onChange={() => toggleField(k, "required")}
+                          aria-label={`Required ${f.name}`}
+                        />
+                      ) : f.required ? (
+                        DEV_MSG.YES
+                      ) : (
+                        DEV_MSG.NO
+                      ),
+                      f.readOnly ? DEV_MSG.YES : DEV_MSG.NO,
+                      <span
+                        key="occurrence"
+                        style={monoCell}
+                        data-testid="developer-ct-field-occurrence"
+                      >
+                        {f.occurrence || "—"}
+                      </span>,
+                      <span
+                        key="rules"
+                        style={{ fontSize: "0.85rem", color: catalogColors.muted }}
+                        data-testid="developer-ct-field-rules"
+                      >
+                        {rules.length > 0 ? rules.join(", ") : "—"}
+                      </span>,
+                      draft ? (
+                        <input
+                          key="search"
+                          type="checkbox"
+                          data-testid={`developer-ct-field-search-${f.name}`}
+                          checked={draft.searchable}
+                          disabled={!canEdit}
+                          onChange={() => toggleField(k, "searchable")}
+                          aria-label={`Searchable ${f.name}`}
+                        />
+                      ) : f.searchable ? (
+                        DEV_MSG.YES
+                      ) : (
+                        DEV_MSG.NO
+                      ),
+                      <span key="fieldset" style={monoCell}>
+                        {f.fieldSet || "—"}
+                      </span>,
+                      !f.fieldSet && f.name ? (
+                        <div key="actions" style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            data-testid={`developer-ct-field-up-${f.name}`}
+                            aria-label={`${DEV_MSG.CT_FIELD_MOVE_UP} ${f.name}`}
+                            disabled={!canEdit || fieldOrder.indexOf(f.name) <= 0}
+                            onClick={() => moveParentField(f.name || "", -1)}
                             style={{
-                              fontFamily: "monospace",
-                              color: catalogColors.empty,
-                              fontSize: "0.85rem",
+                              ...smallBtnStyle,
+                              cursor: canEdit ? "pointer" : "not-allowed",
                             }}
                           >
-                            {f.name}
-                          </div>
-                        </td>
-                        <td
-                          style={{ padding: "8px" }}
-                          data-testid={`developer-ct-field-origin-${f.name || k}`}
-                        >
-                          {f.fieldType || "—"}
-                        </td>
-                        <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                          {f.dataType || "—"}
-                        </td>
-                        <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                          {f.control || "—"}
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          {draft && isLocal ? (
-                            <input
-                              type="checkbox"
-                              data-testid={`developer-ct-field-required-${f.name}`}
-                              checked={draft.required}
+                            {DEV_MSG.CT_FIELD_MOVE_UP}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`developer-ct-field-down-${f.name}`}
+                            aria-label={`${DEV_MSG.CT_FIELD_MOVE_DOWN} ${f.name}`}
+                            disabled={
+                              !canEdit ||
+                              fieldOrder.indexOf(f.name) < 0 ||
+                              fieldOrder.indexOf(f.name) >= fieldOrder.length - 1
+                            }
+                            onClick={() => moveParentField(f.name || "", 1)}
+                            style={{
+                              ...smallBtnStyle,
+                              cursor: canEdit ? "pointer" : "not-allowed",
+                            }}
+                          >
+                            {DEV_MSG.CT_FIELD_MOVE_DOWN}
+                          </button>
+                          {isLocal ? (
+                            <button
+                              type="button"
+                              data-testid={`developer-ct-field-delete-${f.name}`}
+                              aria-label={`${DEV_MSG.CT_FIELD_DELETE} ${f.name}`}
                               disabled={!canEdit}
-                              onChange={() => toggleField(k, "required")}
-                              aria-label={`Required ${f.name}`}
-                            />
-                          ) : f.required ? (
-                            DEV_MSG.YES
-                          ) : (
-                            DEV_MSG.NO
-                          )}
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          {f.readOnly ? DEV_MSG.YES : DEV_MSG.NO}
-                        </td>
-                        <td
-                          style={{ padding: "8px", fontFamily: "monospace" }}
-                          data-testid="developer-ct-field-occurrence"
-                        >
-                          {f.occurrence || "—"}
-                        </td>
-                        <td
-                          style={{ padding: "8px", fontSize: "0.85rem", color: catalogColors.muted }}
-                          data-testid="developer-ct-field-rules"
-                        >
-                          {rules.length > 0 ? rules.join(", ") : "—"}
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          {draft ? (
-                            <input
-                              type="checkbox"
-                              data-testid={`developer-ct-field-search-${f.name}`}
-                              checked={draft.searchable}
+                              onClick={(ev) => requestDeleteLocalField(ev, f.name || "")}
+                              style={{
+                                ...smallBtnStyle,
+                                cursor: canEdit ? "pointer" : "not-allowed",
+                              }}
+                            >
+                              {DEV_MSG.CT_FIELD_DELETE}
+                            </button>
+                          ) : isShared && f.name ? (
+                            <button
+                              type="button"
+                              data-testid={`developer-ct-field-detach-${f.name}`}
+                              aria-label={`${DEV_MSG.CT_FIELD_DETACH} ${f.name}`}
                               disabled={!canEdit}
-                              onChange={() => toggleField(k, "searchable")}
-                              aria-label={`Searchable ${f.name}`}
-                            />
-                          ) : f.searchable ? (
-                            DEV_MSG.YES
-                          ) : (
-                            DEV_MSG.NO
-                          )}
-                        </td>
-                        <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                          {f.fieldSet || "—"}
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          {!f.fieldSet && f.name ? (
-                            <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                              <button
-                                type="button"
-                                data-testid={`developer-ct-field-up-${f.name}`}
-                                aria-label={`${DEV_MSG.CT_FIELD_MOVE_UP} ${f.name}`}
-                                disabled={
-                                  !canEdit || fieldOrder.indexOf(f.name) <= 0
-                                }
-                                onClick={() => moveParentField(f.name || "", -1)}
-                                style={{
-                                  ...smallBtnStyle,
-                                  cursor: canEdit ? "pointer" : "not-allowed",
-                                }}
-                              >
-                                {DEV_MSG.CT_FIELD_MOVE_UP}
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`developer-ct-field-down-${f.name}`}
-                                aria-label={`${DEV_MSG.CT_FIELD_MOVE_DOWN} ${f.name}`}
-                                disabled={
-                                  !canEdit ||
-                                  fieldOrder.indexOf(f.name) < 0 ||
-                                  fieldOrder.indexOf(f.name) >= fieldOrder.length - 1
-                                }
-                                onClick={() => moveParentField(f.name || "", 1)}
-                                style={{
-                                  ...smallBtnStyle,
-                                  cursor: canEdit ? "pointer" : "not-allowed",
-                                }}
-                              >
-                                {DEV_MSG.CT_FIELD_MOVE_DOWN}
-                              </button>
-                              {isLocal ? (
-                                <button
-                                  type="button"
-                                  data-testid={`developer-ct-field-delete-${f.name}`}
-                                  aria-label={`${DEV_MSG.CT_FIELD_DELETE} ${f.name}`}
-                                  disabled={!canEdit}
-                                  onClick={(ev) => requestDeleteLocalField(ev, f.name || "")}
-                                  style={{
-                                    ...smallBtnStyle,
-                                    cursor: canEdit ? "pointer" : "not-allowed",
-                                  }}
-                                >
-                                  {DEV_MSG.CT_FIELD_DELETE}
-                                </button>
-                              ) : isShared && f.name ? (
-                                <button
-                                  type="button"
-                                  data-testid={`developer-ct-field-detach-${f.name}`}
-                                  aria-label={`${DEV_MSG.CT_FIELD_DETACH} ${f.name}`}
-                                  disabled={!canEdit}
-                                  onClick={(ev) => requestDetachSharedField(ev, f.name || "")}
-                                  style={{
-                                    ...smallBtnStyle,
-                                    cursor: canEdit ? "pointer" : "not-allowed",
-                                  }}
-                                >
-                                  {DEV_MSG.CT_FIELD_DETACH}
-                                </button>
-                              ) : null}
-                            </div>
-                          ) : f.fieldSet && f.name ? (
-                            <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                              <button
-                                type="button"
-                                data-testid={`developer-ct-child-field-up-${f.name}`}
-                                aria-label={`${DEV_MSG.CT_FIELD_MOVE_UP} ${f.name}`}
-                                disabled={
-                                  !canEdit ||
-                                  ((childFieldOrders[f.fieldSet] || []).indexOf(f.name) <= 0)
-                                }
-                                onClick={() =>
-                                  moveChildField(f.fieldSet || "", f.name || "", -1)
-                                }
-                                style={{
-                                  ...smallBtnStyle,
-                                  cursor: canEdit ? "pointer" : "not-allowed",
-                                }}
-                              >
-                                {DEV_MSG.CT_FIELD_MOVE_UP}
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`developer-ct-child-field-down-${f.name}`}
-                                aria-label={`${DEV_MSG.CT_FIELD_MOVE_DOWN} ${f.name}`}
-                                disabled={
-                                  !canEdit ||
-                                  (childFieldOrders[f.fieldSet] || []).indexOf(f.name) < 0 ||
-                                  (childFieldOrders[f.fieldSet] || []).indexOf(f.name) >=
-                                    (childFieldOrders[f.fieldSet] || []).length - 1
-                                }
-                                onClick={() =>
-                                  moveChildField(f.fieldSet || "", f.name || "", 1)
-                                }
-                                style={{
-                                  ...smallBtnStyle,
-                                  cursor: canEdit ? "pointer" : "not-allowed",
-                                }}
-                              >
-                                {DEV_MSG.CT_FIELD_MOVE_DOWN}
-                              </button>
-                              {isLocal ? (
-                                <button
-                                  type="button"
-                                  data-testid={`developer-ct-field-delete-${f.name}`}
-                                  aria-label={`${DEV_MSG.CT_FIELD_DELETE} ${f.name}`}
-                                  disabled={!canEdit}
-                                  onClick={(ev) => requestDeleteLocalField(ev, f.name || "")}
-                                  style={{
-                                    ...smallBtnStyle,
-                                    cursor: canEdit ? "pointer" : "not-allowed",
-                                  }}
-                                >
-                                  {DEV_MSG.CT_FIELD_DELETE}
-                                </button>
-                              ) : null}
-                            </div>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                              onClick={(ev) => requestDetachSharedField(ev, f.name || "")}
+                              style={{
+                                ...smallBtnStyle,
+                                cursor: canEdit ? "pointer" : "not-allowed",
+                              }}
+                            >
+                              {DEV_MSG.CT_FIELD_DETACH}
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : f.fieldSet && f.name ? (
+                        <div key="actions" style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            data-testid={`developer-ct-child-field-up-${f.name}`}
+                            aria-label={`${DEV_MSG.CT_FIELD_MOVE_UP} ${f.name}`}
+                            disabled={
+                              !canEdit ||
+                              ((childFieldOrders[f.fieldSet] || []).indexOf(f.name) <= 0)
+                            }
+                            onClick={() => moveChildField(f.fieldSet || "", f.name || "", -1)}
+                            style={{
+                              ...smallBtnStyle,
+                              cursor: canEdit ? "pointer" : "not-allowed",
+                            }}
+                          >
+                            {DEV_MSG.CT_FIELD_MOVE_UP}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`developer-ct-child-field-down-${f.name}`}
+                            aria-label={`${DEV_MSG.CT_FIELD_MOVE_DOWN} ${f.name}`}
+                            disabled={
+                              !canEdit ||
+                              (childFieldOrders[f.fieldSet] || []).indexOf(f.name) < 0 ||
+                              (childFieldOrders[f.fieldSet] || []).indexOf(f.name) >=
+                                (childFieldOrders[f.fieldSet] || []).length - 1
+                            }
+                            onClick={() => moveChildField(f.fieldSet || "", f.name || "", 1)}
+                            style={{
+                              ...smallBtnStyle,
+                              cursor: canEdit ? "pointer" : "not-allowed",
+                            }}
+                          >
+                            {DEV_MSG.CT_FIELD_MOVE_DOWN}
+                          </button>
+                          {isLocal ? (
+                            <button
+                              type="button"
+                              data-testid={`developer-ct-field-delete-${f.name}`}
+                              aria-label={`${DEV_MSG.CT_FIELD_DELETE} ${f.name}`}
+                              disabled={!canEdit}
+                              onClick={(ev) => requestDeleteLocalField(ev, f.name || "")}
+                              style={{
+                                ...smallBtnStyle,
+                                cursor: canEdit ? "pointer" : "not-allowed",
+                              }}
+                            >
+                              {DEV_MSG.CT_FIELD_DELETE}
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : (
+                        "—"
+                      ),
+                    ],
+                  };
+                })}
+              />
             </div>
           </section>
           <div

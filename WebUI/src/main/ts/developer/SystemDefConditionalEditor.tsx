@@ -22,6 +22,7 @@ import type {
   SystemDefConditionalStylesheet,
 } from "../api/developer/types";
 import { catalogColors } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { DEV_MSG } from "./messages";
 
 export type SystemDefConditionDraft = {
@@ -255,162 +256,155 @@ export function SystemDefConditionalEditor({
           {DEV_MSG.SYS_COND_EMPTY}
         </p>
       ) : (
-        <table
-          data-testid={`${prefix}-cond-table-${handlerIndex}`}
-          style={{ width: "100%", borderCollapse: "collapse" }}
-        >
-          <thead>
-            <tr style={{ textAlign: "left", fontSize: "0.85rem" }}>
-              <th style={{ padding: "4px" }}>{DEV_MSG.SYS_COND_COL_HREF}</th>
-              <th style={{ padding: "4px" }}>{DEV_MSG.SYS_COND_COL_RULES}</th>
-              <th style={{ padding: "4px" }}>{DEV_MSG.SYS_COND_COL_ACTIONS}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, ci) => (
-              <tr key={ci} data-testid={`${prefix}-cond-row-${handlerIndex}-${ci}`}>
-                <td style={{ padding: "4px", verticalAlign: "top", minWidth: "18rem" }}>
-                  <input
-                    type="text"
-                    data-testid={`${prefix}-cond-href-${handlerIndex}-${ci}`}
-                    aria-label={`${DEV_MSG.SYS_COND_COL_HREF} ${handlerName || handlerIndex} ${ci}`}
-                    style={{ ...inputStyle, width: "100%", fontFamily: "monospace" }}
-                    value={row.href}
-                    disabled={disabled}
-                    onChange={(e) => updateRow(ci, { ...row, href: e.target.value })}
-                  />
-                </td>
-                <td style={{ padding: "4px", verticalAlign: "top" }}>
-                  {row.conditions.length === 0 ? (
-                    <p
-                      data-testid={`${prefix}-cond-clause-empty-${handlerIndex}-${ci}`}
-                      style={{ color: catalogColors.empty, margin: "0 0 4px" }}
-                    >
-                      {DEV_MSG.SYS_COND_RULE_EMPTY}
-                    </p>
-                  ) : (
-                    row.conditions.map((clause, qi) => (
-                      <div
-                        key={qi}
-                        data-testid={`${prefix}-cond-clause-${handlerIndex}-${ci}-${qi}`}
-                        style={{
-                          display: "flex",
-                          flexWrap: "wrap",
-                          gap: "4px",
-                          alignItems: "center",
-                          marginBottom: "4px",
-                        }}
-                      >
-                        <input
-                          type="text"
-                          data-testid={`${prefix}-cond-var-${handlerIndex}-${ci}-${qi}`}
-                          aria-label={DEV_MSG.SYS_COND_RULE_VAR}
-                          style={{ ...inputStyle, width: "8rem", fontFamily: "monospace" }}
-                          value={clause.variable}
-                          disabled={disabled}
-                          onChange={(e) =>
-                            updateClause(ci, qi, { ...clause, variable: e.target.value })
-                          }
-                        />
-                        <input
-                          type="text"
-                          data-testid={`${prefix}-cond-op-${handlerIndex}-${ci}-${qi}`}
-                          aria-label={DEV_MSG.SYS_COND_RULE_OP}
-                          style={{ ...inputStyle, width: "5rem", fontFamily: "monospace" }}
-                          value={clause.operator}
-                          disabled={disabled}
-                          onChange={(e) =>
-                            updateClause(ci, qi, { ...clause, operator: e.target.value })
-                          }
-                        />
-                        <input
-                          type="text"
-                          data-testid={`${prefix}-cond-val-${handlerIndex}-${ci}-${qi}`}
-                          aria-label={DEV_MSG.SYS_COND_RULE_VALUE}
-                          style={{ ...inputStyle, width: "8rem", fontFamily: "monospace" }}
-                          value={clause.value}
-                          disabled={disabled}
-                          onChange={(e) =>
-                            updateClause(ci, qi, { ...clause, value: e.target.value })
-                          }
-                        />
-                        <select
-                          data-testid={`${prefix}-cond-bool-${handlerIndex}-${ci}-${qi}`}
-                          aria-label={DEV_MSG.SYS_COND_RULE_BOOL}
-                          style={inputStyle}
-                          value={clause.booleanOperator}
-                          disabled={disabled}
-                          onChange={(e) =>
-                            updateClause(ci, qi, {
-                              ...clause,
-                              booleanOperator: e.target.value,
-                            })
-                          }
-                        >
-                          <option value="AND">AND</option>
-                          <option value="OR">OR</option>
-                        </select>
-                        <button
-                          type="button"
-                          data-testid={`${prefix}-cond-clause-remove-${handlerIndex}-${ci}-${qi}`}
-                          aria-label={`${DEV_MSG.SYS_COND_RULE_REMOVE} ${qi + 1}`}
-                          disabled={disabled}
-                          onClick={() => removeClause(ci, qi)}
-                          style={disabled ? disabledRemoveStyle : removeButtonStyle}
-                        >
-                          {DEV_MSG.SYS_COND_RULE_REMOVE}
-                        </button>
-                      </div>
-                    ))
-                  )}
-                  <button
-                    type="button"
-                    data-testid={`${prefix}-cond-clause-add-${handlerIndex}-${ci}`}
-                    disabled={disabled}
-                    onClick={() => addClause(ci)}
-                    style={smallButtonStyle}
+        <SimpleCatalogTable
+          tableTestId={`${prefix}-cond-table-${handlerIndex}`}
+          rowTestId={`${prefix}-cond-row-${handlerIndex}`}
+          columns={[
+            DEV_MSG.SYS_COND_COL_HREF,
+            DEV_MSG.SYS_COND_COL_RULES,
+            DEV_MSG.SYS_COND_COL_ACTIONS,
+          ]}
+          rows={rows.map((row, ci) => ({
+            key: String(ci),
+            testId: `${prefix}-cond-row-${handlerIndex}-${ci}`,
+            cells: [
+              <input
+                type="text"
+                data-testid={`${prefix}-cond-href-${handlerIndex}-${ci}`}
+                aria-label={`${DEV_MSG.SYS_COND_COL_HREF} ${handlerName || handlerIndex} ${ci}`}
+                style={{ ...inputStyle, width: "100%", fontFamily: "monospace" }}
+                value={row.href}
+                disabled={disabled}
+                onChange={(e) => updateRow(ci, { ...row, href: e.target.value })}
+              />,
+              <>
+                {row.conditions.length === 0 ? (
+                  <p
+                    data-testid={`${prefix}-cond-clause-empty-${handlerIndex}-${ci}`}
+                    style={{ color: catalogColors.empty, margin: "0 0 4px" }}
                   >
-                    {DEV_MSG.SYS_COND_ADD_RULE}
-                  </button>
-                </td>
-                <td style={{ padding: "4px", verticalAlign: "top" }}>
-                  <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      data-testid={`${prefix}-cond-up-${handlerIndex}-${ci}`}
-                      aria-label={`${DEV_MSG.SYS_COND_UP} ${ci + 1}`}
-                      disabled={disabled || ci === 0}
-                      onClick={() => moveRow(ci, -1)}
-                      style={smallButtonStyle}
+                    {DEV_MSG.SYS_COND_RULE_EMPTY}
+                  </p>
+                ) : (
+                  row.conditions.map((clause, qi) => (
+                    <div
+                      key={qi}
+                      data-testid={`${prefix}-cond-clause-${handlerIndex}-${ci}-${qi}`}
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "4px",
+                        alignItems: "center",
+                        marginBottom: "4px",
+                      }}
                     >
-                      {DEV_MSG.SYS_COND_UP}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`${prefix}-cond-down-${handlerIndex}-${ci}`}
-                      aria-label={`${DEV_MSG.SYS_COND_DOWN} ${ci + 1}`}
-                      disabled={disabled || ci === rows.length - 1}
-                      onClick={() => moveRow(ci, 1)}
-                      style={smallButtonStyle}
-                    >
-                      {DEV_MSG.SYS_COND_DOWN}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`${prefix}-cond-remove-${handlerIndex}-${ci}`}
-                      aria-label={`${DEV_MSG.SYS_COND_REMOVE} ${ci + 1}`}
-                      disabled={disabled}
-                      onClick={() => onChange(rows.filter((_, i) => i !== ci))}
-                      style={disabled ? disabledRemoveStyle : removeButtonStyle}
-                    >
-                      {DEV_MSG.SYS_COND_REMOVE}
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                      <input
+                        type="text"
+                        data-testid={`${prefix}-cond-var-${handlerIndex}-${ci}-${qi}`}
+                        aria-label={DEV_MSG.SYS_COND_RULE_VAR}
+                        style={{ ...inputStyle, width: "8rem", fontFamily: "monospace" }}
+                        value={clause.variable}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          updateClause(ci, qi, { ...clause, variable: e.target.value })
+                        }
+                      />
+                      <input
+                        type="text"
+                        data-testid={`${prefix}-cond-op-${handlerIndex}-${ci}-${qi}`}
+                        aria-label={DEV_MSG.SYS_COND_RULE_OP}
+                        style={{ ...inputStyle, width: "5rem", fontFamily: "monospace" }}
+                        value={clause.operator}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          updateClause(ci, qi, { ...clause, operator: e.target.value })
+                        }
+                      />
+                      <input
+                        type="text"
+                        data-testid={`${prefix}-cond-val-${handlerIndex}-${ci}-${qi}`}
+                        aria-label={DEV_MSG.SYS_COND_RULE_VALUE}
+                        style={{ ...inputStyle, width: "8rem", fontFamily: "monospace" }}
+                        value={clause.value}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          updateClause(ci, qi, { ...clause, value: e.target.value })
+                        }
+                      />
+                      <select
+                        data-testid={`${prefix}-cond-bool-${handlerIndex}-${ci}-${qi}`}
+                        aria-label={DEV_MSG.SYS_COND_RULE_BOOL}
+                        style={inputStyle}
+                        value={clause.booleanOperator}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          updateClause(ci, qi, {
+                            ...clause,
+                            booleanOperator: e.target.value,
+                          })
+                        }
+                      >
+                        <option value="AND">AND</option>
+                        <option value="OR">OR</option>
+                      </select>
+                      <button
+                        type="button"
+                        data-testid={`${prefix}-cond-clause-remove-${handlerIndex}-${ci}-${qi}`}
+                        aria-label={`${DEV_MSG.SYS_COND_RULE_REMOVE} ${qi + 1}`}
+                        disabled={disabled}
+                        onClick={() => removeClause(ci, qi)}
+                        style={disabled ? disabledRemoveStyle : removeButtonStyle}
+                      >
+                        {DEV_MSG.SYS_COND_RULE_REMOVE}
+                      </button>
+                    </div>
+                  ))
+                )}
+                <button
+                  type="button"
+                  data-testid={`${prefix}-cond-clause-add-${handlerIndex}-${ci}`}
+                  disabled={disabled}
+                  onClick={() => addClause(ci)}
+                  style={smallButtonStyle}
+                >
+                  {DEV_MSG.SYS_COND_ADD_RULE}
+                </button>
+              </>,
+              <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  data-testid={`${prefix}-cond-up-${handlerIndex}-${ci}`}
+                  aria-label={`${DEV_MSG.SYS_COND_UP} ${ci + 1}`}
+                  disabled={disabled || ci === 0}
+                  onClick={() => moveRow(ci, -1)}
+                  style={smallButtonStyle}
+                >
+                  {DEV_MSG.SYS_COND_UP}
+                </button>
+                <button
+                  type="button"
+                  data-testid={`${prefix}-cond-down-${handlerIndex}-${ci}`}
+                  aria-label={`${DEV_MSG.SYS_COND_DOWN} ${ci + 1}`}
+                  disabled={disabled || ci === rows.length - 1}
+                  onClick={() => moveRow(ci, 1)}
+                  style={smallButtonStyle}
+                >
+                  {DEV_MSG.SYS_COND_DOWN}
+                </button>
+                <button
+                  type="button"
+                  data-testid={`${prefix}-cond-remove-${handlerIndex}-${ci}`}
+                  aria-label={`${DEV_MSG.SYS_COND_REMOVE} ${ci + 1}`}
+                  disabled={disabled}
+                  onClick={() => onChange(rows.filter((_, i) => i !== ci))}
+                  style={disabled ? disabledRemoveStyle : removeButtonStyle}
+                >
+                  {DEV_MSG.SYS_COND_REMOVE}
+                </button>
+              </div>,
+            ],
+          }))}
+        />
       )}
       {!valid ? (
         <p

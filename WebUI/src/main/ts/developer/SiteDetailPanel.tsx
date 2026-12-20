@@ -19,9 +19,8 @@ import {
   errorAlert,
   metaGrid,
   monoCell,
-  tableHeaderRow,
-  tableRow,
 } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
   DeveloperLockToolbar,
@@ -598,70 +597,51 @@ export function SiteDetailPanel({
               {DEV_MSG.SITE_TPLS_EMPTY}
             </p>
           ) : (
-            <div style={{ overflowX: "auto" }}>
-              <table
-                data-testid="developer-site-templates-table"
-                style={{
-                  width: "100%",
-                  borderCollapse: "collapse",
-                  fontSize: "0.95rem",
-                }}
-              >
-                <thead>
-                  <tr style={tableHeaderRow}>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.SITE_COL_NAME}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.SITE_COL_GUID}</th>
-                    <th style={{ padding: "8px" }}>{DEV_MSG.TPL_COL_ACTIONS}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {templates.map((t, i) => (
-                    <tr
-                      key={refKey(t, i)}
-                      style={tableRow}
-                      data-testid={`developer-site-templates-row-${i}`}
-                    >
-                      <td
-                        style={{ padding: "8px", fontFamily: "monospace" }}
-                        data-testid={`developer-site-templates-name-${i}`}
-                      >
-                        {t.name || t.label || "—"}
-                      </td>
-                      <td
-                        style={{ padding: "8px", fontFamily: "monospace" }}
-                        data-testid={`developer-site-templates-guid-${i}`}
-                      >
-                        {t.guid?.stringValue ||
-                          (t.guid?.uuid != null ? String(t.guid.uuid) : "—")}
-                      </td>
-                      <td style={{ padding: "8px" }}>
-                        <button
-                          type="button"
-                          data-testid={`developer-site-templates-remove-${i}`}
-                          aria-label={`${DEV_MSG.SITE_TPL_REMOVE} ${
-                            t.name || t.label || `row ${i}`
-                          }`}
-                          disabled={tplAssocLocked}
-                          onClick={() => removeSiteTemplate(i)}
-                          style={{
-                            background: "transparent",
-                            border: `1px solid ${catalogColors.softBorder}`,
-                            borderRadius: "4px",
-                            padding: "4px 8px",
-                            cursor:
-                              tplAssocLocked
-                                ? "not-allowed"
-                                : "pointer",
-                          }}
-                        >
-                          {DEV_MSG.SITE_TPL_REMOVE}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <SimpleCatalogTable
+              tableTestId="developer-site-templates-table"
+              rowTestId="developer-site-templates-row"
+              columns={[DEV_MSG.SITE_COL_NAME, DEV_MSG.SITE_COL_GUID, DEV_MSG.TPL_COL_ACTIONS]}
+              rows={templates.map((t, i) => ({
+                key: refKey(t, i),
+                testId: `developer-site-templates-row-${i}`,
+                cells: [
+                  <span
+                    key="name"
+                    style={monoCell}
+                    data-testid={`developer-site-templates-name-${i}`}
+                  >
+                    {t.name || t.label || "—"}
+                  </span>,
+                  <span
+                    key="guid"
+                    style={monoCell}
+                    data-testid={`developer-site-templates-guid-${i}`}
+                  >
+                    {t.guid?.stringValue ||
+                      (t.guid?.uuid != null ? String(t.guid.uuid) : "—")}
+                  </span>,
+                  <button
+                    key="remove"
+                    type="button"
+                    data-testid={`developer-site-templates-remove-${i}`}
+                    aria-label={`${DEV_MSG.SITE_TPL_REMOVE} ${
+                      t.name || t.label || `row ${i}`
+                    }`}
+                    disabled={tplAssocLocked}
+                    onClick={() => removeSiteTemplate(i)}
+                    style={{
+                      background: "transparent",
+                      border: `1px solid ${catalogColors.softBorder}`,
+                      borderRadius: "4px",
+                      padding: "4px 8px",
+                      cursor: tplAssocLocked ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {DEV_MSG.SITE_TPL_REMOVE}
+                  </button>,
+                ],
+              }))}
+            />
           )}
           <div
             style={{

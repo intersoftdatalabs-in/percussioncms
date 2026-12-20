@@ -22,12 +22,8 @@ import {
   useDialogEscape,
   useDialogFocusTrap,
 } from "../architecture/useDialogEscape";
-import {
-  catalogColors,
-  mutedCell,
-  tableHeaderRow,
-  tableRow,
-} from "./catalogStyles";
+import { catalogColors, mutedCell } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 
@@ -226,46 +222,44 @@ export function WorkflowAssociationDialog({
             {query.trim() ? DEV_MSG.WF_SEARCH_EMPTY : DEV_MSG.WF_EMPTY}
           </p>
         ) : (
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={tableHeaderRow}>
-                <th style={{ textAlign: "left", padding: "6px 8px" }}>
-                  <span className="visually-hidden">{DEV_MSG.CT_WF_ASSOC_TITLE}</span>
-                </th>
-                <th style={{ textAlign: "left", padding: "6px 8px" }}>
-                  {DEV_MSG.WF_COL_NAME}
-                </th>
-                <th style={{ textAlign: "left", padding: "6px 8px" }}>
-                  {DEV_MSG.WF_COL_DESC}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((d) => {
-                const name = workflowNameOf(d);
-                const dup = associated.has(name.toLowerCase());
-                return (
-                  <tr key={name} style={tableRow} data-testid={`developer-wf-assoc-row-${name}`}>
-                    <td style={{ padding: "6px 8px" }}>
-                      <input
-                        type="radio"
-                        name="wf-assoc-pick"
-                        data-testid={`developer-wf-assoc-pick-${name}`}
-                        checked={selectedName === name}
-                        onChange={() => setSelectedName(name)}
-                        aria-label={name}
-                      />
-                    </td>
-                    <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>{name}</td>
-                    <td style={{ padding: "6px 8px", ...mutedCell }}>
-                      {d.workflowDescription || "—"}
-                      {dup ? ` (${DEV_MSG.CT_WF_ASSOC_DUP_SHORT})` : ""}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <SimpleCatalogTable
+            tableTestId="developer-wf-assoc-table"
+            rowTestId="developer-wf-assoc-row"
+            columns={[
+              {
+                label: <span className="visually-hidden">{DEV_MSG.CT_WF_ASSOC_TITLE}</span>,
+                style: { textAlign: "left" },
+              },
+              { label: DEV_MSG.WF_COL_NAME, style: { textAlign: "left" } },
+              { label: DEV_MSG.WF_COL_DESC, style: { textAlign: "left" } },
+            ]}
+            rows={filtered.map((d) => {
+              const name = workflowNameOf(d);
+              const dup = associated.has(name.toLowerCase());
+              return {
+                key: name,
+                testId: `developer-wf-assoc-row-${name}`,
+                cells: [
+                  <input
+                    key="pick"
+                    type="radio"
+                    name="wf-assoc-pick"
+                    data-testid={`developer-wf-assoc-pick-${name}`}
+                    checked={selectedName === name}
+                    onChange={() => setSelectedName(name)}
+                    aria-label={name}
+                  />,
+                  <span key="name" style={{ fontFamily: "monospace" }}>
+                    {name}
+                  </span>,
+                  <span key="desc" style={mutedCell}>
+                    {d.workflowDescription || "—"}
+                    {dup ? ` (${DEV_MSG.CT_WF_ASSOC_DUP_SHORT})` : ""}
+                  </span>,
+                ],
+              };
+            })}
+          />
         )}
 
         {selectedIsDuplicate ? (
