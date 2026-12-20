@@ -9360,5 +9360,1884 @@
     <tu tuid="perc.ui.developer@Locale">
       <tuv xml:lang="en-us"><seg>Locale</seg></tuv>
     </tu>
+    <!-- Developer i18n batch C (issue #8682, parent #1690): perc.ui.developer@* keys referenced from WebUI/src/main/ts, alphabetical slice Locale auto-translations cleared. through Search title, id, or text. en-us only. -->
+    <tu tuid="perc.ui.developer@Locale auto-translations cleared.">
+      <tuv xml:lang="en-us"><seg>Locale auto-translations cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale auto-translations saved.">
+      <tuv xml:lang="en-us"><seg>Locale auto-translations saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale calendar cleared.">
+      <tuv xml:lang="en-us"><seg>Locale calendar cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale calendar saved.">
+      <tuv xml:lang="en-us"><seg>Locale calendar saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale currency code cleared.">
+      <tuv xml:lang="en-us"><seg>Locale currency code cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale currency code saved.">
+      <tuv xml:lang="en-us"><seg>Locale currency code saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale currency pattern cleared.">
+      <tuv xml:lang="en-us"><seg>Locale currency pattern cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale currency pattern saved.">
+      <tuv xml:lang="en-us"><seg>Locale currency pattern saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale date pattern cleared.">
+      <tuv xml:lang="en-us"><seg>Locale date pattern cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale date pattern saved.">
+      <tuv xml:lang="en-us"><seg>Locale date pattern saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale date-time pattern cleared.">
+      <tuv xml:lang="en-us"><seg>Locale date-time pattern cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale date-time pattern saved.">
+      <tuv xml:lang="en-us"><seg>Locale date-time pattern saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale decimal separator cleared.">
+      <tuv xml:lang="en-us"><seg>Locale decimal separator cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale decimal separator saved.">
+      <tuv xml:lang="en-us"><seg>Locale decimal separator saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale default timezone cleared.">
+      <tuv xml:lang="en-us"><seg>Locale default timezone cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale default timezone saved.">
+      <tuv xml:lang="en-us"><seg>Locale default timezone saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale deleted.">
+      <tuv xml:lang="en-us"><seg>Locale deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale description">
+      <tuv xml:lang="en-us"><seg>Locale description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale description cleared.">
+      <tuv xml:lang="en-us"><seg>Locale description cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale description saved.">
+      <tuv xml:lang="en-us"><seg>Locale description saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale edit session">
+      <tuv xml:lang="en-us"><seg>Locale edit session</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale editor sections">
+      <tuv xml:lang="en-us"><seg>Locale editor sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale enabled status saved.">
+      <tuv xml:lang="en-us"><seg>Locale enabled status saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale fallback chain cleared.">
+      <tuv xml:lang="en-us"><seg>Locale fallback chain cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale fallback chain saved.">
+      <tuv xml:lang="en-us"><seg>Locale fallback chain saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale first day of week cleared.">
+      <tuv xml:lang="en-us"><seg>Locale first day of week cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale first day of week saved.">
+      <tuv xml:lang="en-us"><seg>Locale first day of week saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale grouping separator cleared.">
+      <tuv xml:lang="en-us"><seg>Locale grouping separator cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale grouping separator saved.">
+      <tuv xml:lang="en-us"><seg>Locale grouping separator saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale is locked or has dependents and was not changed. Dependencies were not ignored.">
+      <tuv xml:lang="en-us"><seg>Locale is locked or has dependents and was not changed. Dependencies were not ignored.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale label">
+      <tuv xml:lang="en-us"><seg>Locale label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale label saved.">
+      <tuv xml:lang="en-us"><seg>Locale label saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale measurement system cleared.">
+      <tuv xml:lang="en-us"><seg>Locale measurement system cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale measurement system saved.">
+      <tuv xml:lang="en-us"><seg>Locale measurement system saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale numbering system cleared.">
+      <tuv xml:lang="en-us"><seg>Locale numbering system cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale numbering system saved.">
+      <tuv xml:lang="en-us"><seg>Locale numbering system saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale saved.">
+      <tuv xml:lang="en-us"><seg>Locale saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale text direction cleared.">
+      <tuv xml:lang="en-us"><seg>Locale text direction cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale text direction saved.">
+      <tuv xml:lang="en-us"><seg>Locale text direction saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale time pattern cleared.">
+      <tuv xml:lang="en-us"><seg>Locale time pattern cleared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale time pattern saved.">
+      <tuv xml:lang="en-us"><seg>Locale time pattern saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale was not found.">
+      <tuv xml:lang="en-us"><seg>Locale was not found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locale × content-type rows for automatic translation. Save replaces the full set. An empty table clears all rows. Unknown locale or content type is 400; a design lock held by another user is 409.">
+      <tuv xml:lang="en-us"><seg>Locale × content-type rows for automatic translation. Save replaces the full set. An empty table clears all rows. Unknown locale or content type is 400; a design lock held by another user is 409.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Location">
+      <tuv xml:lang="en-us"><seg>Location</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock">
+      <tuv xml:lang="en-us"><seg>Lock</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock acquired {0}">
+      <tuv xml:lang="en-us"><seg>Lock acquired {0}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock configuration">
+      <tuv xml:lang="en-us"><seg>Lock configuration</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock details">
+      <tuv xml:lang="en-us"><seg>Lock details</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock the configuration before saving.">
+      <tuv xml:lang="en-us"><seg>Lock the configuration before saving.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock the file before saving.">
+      <tuv xml:lang="en-us"><seg>Lock the file before saving.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock the file before saving. Save stays disabled until you hold the lock.">
+      <tuv xml:lang="en-us"><seg>Lock the file before saving. Save stays disabled until you hold the lock.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock this content type before deleting. The lock was not stolen.">
+      <tuv xml:lang="en-us"><seg>Lock this content type before deleting. The lock was not stolen.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock this content type before detaching a shared field.">
+      <tuv xml:lang="en-us"><seg>Lock this content type before detaching a shared field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock this content type before including a field.">
+      <tuv xml:lang="en-us"><seg>Lock this content type before including a field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock this content type before renaming. The lock was not stolen.">
+      <tuv xml:lang="en-us"><seg>Lock this content type before renaming. The lock was not stolen.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock this content type before saving.">
+      <tuv xml:lang="en-us"><seg>Lock this content type before saving.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock this slot before saving finder, relationship, finder arguments, or associations.">
+      <tuv xml:lang="en-us"><seg>Lock this slot before saving finder, relationship, finder arguments, or associations.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock this template before saving.">
+      <tuv xml:lang="en-us"><seg>Lock this template before saving.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to add or delete a local field (POST/DELETE .../fields; origin always local). After lock, edit a local field display label, move parent fields up or down, and toggle searchable / required. Include an existing system or shared field from the picker (origin stays system/shared). Save writes order and labels while the lock is held and does not unlock. Reset order discards unsaved moves. Child field sets are not reordered here. System and shared labels stay read-only.">
+      <tuv xml:lang="en-us"><seg>Lock to add or delete a local field (POST/DELETE .../fields; origin always local). After lock, edit a local field display label, move parent fields up or down, and toggle searchable / required. Include an existing system or shared field from the picker (origin stays system/shared). Save writes order and labels while the lock is held and does not unlock. Reset order discards unsaved moves. Child field sets are not reordered here. System and shared labels stay read-only.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to edit display-control parameter values and the choice catalog for the selected field, then save. Save replaces property values. Unchanged catalogs are omitted so they are not cleared. Type none clears the catalog. Save does not unlock.">
+      <tuv xml:lang="en-us"><seg>Lock to edit display-control parameter values and the choice catalog for the selected field, then save. Save replaces property values. Unchanged catalogs are omitted so they are not cleared. Type none clears the catalog. Save does not unlock.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to edit finder, relationship, finder arguments, and content-type/template associations. Save does not release the lock. Properties-only saves omit unchanged finder and association fields.">
+      <tuv xml:lang="en-us"><seg>Lock to edit finder, relationship, finder arguments, and content-type/template associations. Save does not release the lock. Properties-only saves omit unchanged finder and association fields.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to edit item-level input/output translations, validations, and pipe pre/post exits. Save replaces the set (held lock) and does not unlock. Apply-when on translations and validations is written on save.">
+      <tuv xml:lang="en-us"><seg>Lock to edit item-level input/output translations, validations, and pipe pre/post exits. Save replaces the set (held lock) and does not unlock. Apply-when on translations and validations is written on save.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to edit, save while the lock is held, then unlock. Save does not release the lock.">
+      <tuv xml:lang="en-us"><seg>Lock to edit, save while the lock is held, then unlock. Save does not release the lock.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to edit. Add or remove workflows by name, set the default, then save. Save replaces the allowed-workflow set and does not unlock.">
+      <tuv xml:lang="en-us"><seg>Lock to edit. Add or remove workflows by name, set the default, then save. Save replaces the allowed-workflow set and does not unlock.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to edit. One expression per line for validation, visibility, apply-when, and translations; use the row controls to add, edit, reorder, or remove read-only (editability) rules. Save writes GET/PUT .../fields/{field}/ruleExpressions while the lock is held. This is not the Workbench visual rule builder.">
+      <tuv xml:lang="en-us"><seg>Lock to edit. One expression per line for validation, visibility, apply-when, and translations; use the row controls to add, edit, reorder, or remove read-only (editability) rules. Save writes GET/PUT .../fields/{field}/ruleExpressions while the lock is held. This is not the Workbench visual rule builder.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to edit. One expression per line for validation, visibility, apply-when, and translations; use the row controls to add, edit, reorder, or remove read-only (editability) rules. Save writes GET/PUT .../sharedfields/{group}/fields/{field}/ruleExpressions (request lock released on save). This is not the Workbench visual rule builder.">
+      <tuv xml:lang="en-us"><seg>Lock to edit. One expression per line for validation, visibility, apply-when, and translations; use the row controls to add, edit, reorder, or remove read-only (editability) rules. Save writes GET/PUT .../sharedfields/{group}/fields/{field}/ruleExpressions (request lock released on save). This is not the Workbench visual rule builder.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to edit. none clears the icon. specified is a file path or name. fromFileField is a file field name. Save writes while the lock is held and does not unlock. Upload a binary icon (.png, .gif, .jpg, .jpeg, .ico) to store it under rx_resources/images/ContentTypeIcons/ and set specified.">
+      <tuv xml:lang="en-us"><seg>Lock to edit. none clears the icon. specified is a file path or name. fromFileField is a file field name. Save writes while the lock is held and does not unlock. Upload a binary icon (.png, .gif, .jpg, .jpeg, .ico) to store it under rx_resources/images/ContentTypeIcons/ and set specified.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock to set or clear this field's choice source (none, local list, keyword, lookup, or table). Properties-only save leaves the catalog unchanged. Type none clears it.">
+      <tuv xml:lang="en-us"><seg>Lock to set or clear this field's choice source (none, local list, keyword, lookup, or table). Properties-only save leaves the catalog unchanged. Type none clears it.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lock, then add or remove content-type &lt;-&gt; template pairs by name or GUID. Save applies a full replace.">
+      <tuv xml:lang="en-us"><seg>Lock, then add or remove content-type &lt;-&gt; template pairs by name or GUID. Save applies a full replace.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locked">
+      <tuv xml:lang="en-us"><seg>Locked</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locked by you">
+      <tuv xml:lang="en-us"><seg>Locked by you</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locked by {0}">
+      <tuv xml:lang="en-us"><seg>Locked by {0}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locked by {0} at {1}">
+      <tuv xml:lang="en-us"><seg>Locked by {0} at {1}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locked. Activate for lock details.">
+      <tuv xml:lang="en-us"><seg>Locked. Activate for lock details.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Locking and concurrent edit are not exposed on this Developer surface">
+      <tuv xml:lang="en-us"><seg>Locking and concurrent edit are not exposed on this Developer surface</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lookup">
+      <tuv xml:lang="en-us"><seg>Lookup</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lookup choice catalogs need a lookup href.">
+      <tuv xml:lang="en-us"><seg>Lookup choice catalogs need a lookup href.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lookup href">
+      <tuv xml:lang="en-us"><seg>Lookup href</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Lookup name">
+      <tuv xml:lang="en-us"><seg>Lookup name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@MIME">
+      <tuv xml:lang="en-us"><seg>MIME</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Make default">
+      <tuv xml:lang="en-us"><seg>Make default</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Manage resources">
+      <tuv xml:lang="en-us"><seg>Manage resources</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mapper mappings">
+      <tuv xml:lang="en-us"><seg>Mapper mappings</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mark field required">
+      <tuv xml:lang="en-us"><seg>Mark field required</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mark field searchable">
+      <tuv xml:lang="en-us"><seg>Mark field searchable</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Marks one field searchable, or clears that flag, with the content type field update. Other fields stay. The type-level search indexing flag stays. The new flag shows only after that save succeeds. Cancel does not write.">
+      <tuv xml:lang="en-us"><seg>Marks one field searchable, or clears that flag, with the content type field update. Other fields stay. The type-level search indexing flag stays. The new flag shows only after that save succeeds. Cancel does not write.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Marks one local field required, or clears that flag, with the content type field update. Other fields stay. The content type label and the description stay. Shared and system fields have no required editor. The new flag shows only after that save succeeds. Cancel does not write.">
+      <tuv xml:lang="en-us"><seg>Marks one local field required, or clears that flag, with the content type field update. Other fields stay. The content type label and the description stay. Shared and system fields have no required editor. The new flag shows only after that save succeeds. Cancel does not write.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Max errors to stop validation">
+      <tuv xml:lang="en-us"><seg>Max errors to stop validation</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Max page links">
+      <tuv xml:lang="en-us"><seg>Max page links</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Max pages">
+      <tuv xml:lang="en-us"><seg>Max pages</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Max rows per page">
+      <tuv xml:lang="en-us"><seg>Max rows per page</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Measurement system">
+      <tuv xml:lang="en-us"><seg>Measurement system</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Menu to add">
+      <tuv xml:lang="en-us"><seg>Menu to add</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Message">
+      <tuv xml:lang="en-us"><seg>Message</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Method">
+      <tuv xml:lang="en-us"><seg>Method</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Method map">
+      <tuv xml:lang="en-us"><seg>Method map</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Method name">
+      <tuv xml:lang="en-us"><seg>Method name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Method parameters">
+      <tuv xml:lang="en-us"><seg>Method parameters</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Methods">
+      <tuv xml:lang="en-us"><seg>Methods</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mime type mode">
+      <tuv xml:lang="en-us"><seg>Mime type mode</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mime type value">
+      <tuv xml:lang="en-us"><seg>Mime type value</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Misc">
+      <tuv xml:lang="en-us"><seg>Misc</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Missing">
+      <tuv xml:lang="en-us"><seg>Missing</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mnemonic (ALT key)">
+      <tuv xml:lang="en-us"><seg>Mnemonic (ALT key)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mnemonic key">
+      <tuv xml:lang="en-us"><seg>Mnemonic key</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mode">
+      <tuv xml:lang="en-us"><seg>Mode</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mode id">
+      <tuv xml:lang="en-us"><seg>Mode id</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mode-uicontext mappings. modeId and contextId must be numeric. Leave empty to keep stored mappings.">
+      <tuv xml:lang="en-us"><seg>Mode-uicontext mappings. modeId and contextId must be numeric. Leave empty to keep stored mappings.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mode: Virtual Site">
+      <tuv xml:lang="en-us"><seg>Mode: Virtual Site</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Mode: traditional repository Site">
+      <tuv xml:lang="en-us"><seg>Mode: traditional repository Site</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move">
+      <tuv xml:lang="en-us"><seg>Move</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move down">
+      <tuv xml:lang="en-us"><seg>Move down</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move entry down">
+      <tuv xml:lang="en-us"><seg>Move entry down</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move entry up">
+      <tuv xml:lang="en-us"><seg>Move entry up</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move read-only rule down">
+      <tuv xml:lang="en-us"><seg>Move read-only rule down</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move read-only rule up">
+      <tuv xml:lang="en-us"><seg>Move read-only rule up</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move under parent">
+      <tuv xml:lang="en-us"><seg>Move under parent</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Move up">
+      <tuv xml:lang="en-us"><seg>Move up</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Moving section...">
+      <tuv xml:lang="en-us"><seg>Moving section...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@NULL">
+      <tuv xml:lang="en-us"><seg>NULL</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name A to Z">
+      <tuv xml:lang="en-us"><seg>Name A to Z</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name Z to A">
+      <tuv xml:lang="en-us"><seg>Name Z to A</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name a key below, pick a least-privilege preset, then Save scopes. The key appears only after the server accepts the save.">
+      <tuv xml:lang="en-us"><seg>Name a key below, pick a least-privilege preset, then Save scopes. The key appears only after the server accepts the save.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name and category">
+      <tuv xml:lang="en-us"><seg>Name and category</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name and handler">
+      <tuv xml:lang="en-us"><seg>Name and handler</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name and label">
+      <tuv xml:lang="en-us"><seg>Name and label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name and settings">
+      <tuv xml:lang="en-us"><seg>Name and settings</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name cannot be changed after create.">
+      <tuv xml:lang="en-us"><seg>Name cannot be changed after create.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name cannot be changed after the action menu is created.">
+      <tuv xml:lang="en-us"><seg>Name cannot be changed after the action menu is created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name cannot be changed after the extension is created.">
+      <tuv xml:lang="en-us"><seg>Name cannot be changed after the extension is created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name cannot be changed after the search is created.">
+      <tuv xml:lang="en-us"><seg>Name cannot be changed after the search is created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name cannot be changed after the view is created.">
+      <tuv xml:lang="en-us"><seg>Name cannot be changed after the view is created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name cannot be renamed after create.">
+      <tuv xml:lang="en-us"><seg>Name cannot be renamed after create.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name is required and must not contain path separators.">
+      <tuv xml:lang="en-us"><seg>Name is required and must not contain path separators.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name is required, must not contain spaces or wildcards.">
+      <tuv xml:lang="en-us"><seg>Name is required, must not contain spaces or wildcards.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Name is required, must start with a letter, and use only letters, digits, '.', '_' or '-'.">
+      <tuv xml:lang="en-us"><seg>Name is required, must start with a letter, and use only letters, digits, '.', '_' or '-'.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Native statement">
+      <tuv xml:lang="en-us"><seg>Native statement</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Navigation sections">
+      <tuv xml:lang="en-us"><seg>Navigation sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Navigator panels plug in here (issue #7491).">
+      <tuv xml:lang="en-us"><seg>Navigator panels plug in here (issue #7491).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Nested filter groups">
+      <tuv xml:lang="en-us"><seg>Nested filter groups</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Nested filter groups saved.">
+      <tuv xml:lang="en-us"><seg>Nested filter groups saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Nested group">
+      <tuv xml:lang="en-us"><seg>Nested group</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New API key">
+      <tuv xml:lang="en-us"><seg>New API key</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New action menu">
+      <tuv xml:lang="en-us"><seg>New action menu</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New community">
+      <tuv xml:lang="en-us"><seg>New community</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New content type">
+      <tuv xml:lang="en-us"><seg>New content type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New display format">
+      <tuv xml:lang="en-us"><seg>New display format</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New extension">
+      <tuv xml:lang="en-us"><seg>New extension</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New field name">
+      <tuv xml:lang="en-us"><seg>New field name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New file path">
+      <tuv xml:lang="en-us"><seg>New file path</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New folder">
+      <tuv xml:lang="en-us"><seg>New folder</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New folder path">
+      <tuv xml:lang="en-us"><seg>New folder path</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New interval (minutes)">
+      <tuv xml:lang="en-us"><seg>New interval (minutes)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New item filter">
+      <tuv xml:lang="en-us"><seg>New item filter</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New locale">
+      <tuv xml:lang="en-us"><seg>New locale</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New menu name">
+      <tuv xml:lang="en-us"><seg>New menu name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New name">
+      <tuv xml:lang="en-us"><seg>New name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New parent">
+      <tuv xml:lang="en-us"><seg>New parent</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New relationship type">
+      <tuv xml:lang="en-us"><seg>New relationship type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New relative path">
+      <tuv xml:lang="en-us"><seg>New relative path</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New role">
+      <tuv xml:lang="en-us"><seg>New role</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New role name">
+      <tuv xml:lang="en-us"><seg>New role name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New search">
+      <tuv xml:lang="en-us"><seg>New search</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New shared field group">
+      <tuv xml:lang="en-us"><seg>New shared field group</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New site">
+      <tuv xml:lang="en-us"><seg>New site</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New slot">
+      <tuv xml:lang="en-us"><seg>New slot</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New system field">
+      <tuv xml:lang="en-us"><seg>New system field</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New user control">
+      <tuv xml:lang="en-us"><seg>New user control</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New view">
+      <tuv xml:lang="en-us"><seg>New view</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New window">
+      <tuv xml:lang="en-us"><seg>New window</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@New workflow">
+      <tuv xml:lang="en-us"><seg>New workflow</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No ACL entries yet - add a principal below.">
+      <tuv xml:lang="en-us"><seg>No ACL entries yet - add a principal below.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No API keys registered yet.">
+      <tuv xml:lang="en-us"><seg>No API keys registered yet.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No CMS/resource files under this application.">
+      <tuv xml:lang="en-us"><seg>No CMS/resource files under this application.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No Database Explorer datasources are configured.">
+      <tuv xml:lang="en-us"><seg>No Database Explorer datasources are configured.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No File Explorer roots are configured.">
+      <tuv xml:lang="en-us"><seg>No File Explorer roots are configured.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No IR resources returned for this application.">
+      <tuv xml:lang="en-us"><seg>No IR resources returned for this application.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No Reader or Assignee roles can be removed from this workflow.">
+      <tuv xml:lang="en-us"><seg>No Reader or Assignee roles can be removed from this workflow.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No application-flow redirects returned.">
+      <tuv xml:lang="en-us"><seg>No application-flow redirects returned.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No applications returned.">
+      <tuv xml:lang="en-us"><seg>No applications returned.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No assembled site to preview. Run Build Virtual Site first.">
+      <tuv xml:lang="en-us"><seg>No assembled site to preview. Run Build Virtual Site first.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No assigned roles on this workflow.">
+      <tuv xml:lang="en-us"><seg>No assigned roles on this workflow.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No auto-translation rows for this locale.">
+      <tuv xml:lang="en-us"><seg>No auto-translation rows for this locale.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No auto-translation rows for this locale. Add a row, or save to clear this locale.">
+      <tuv xml:lang="en-us"><seg>No auto-translation rows for this locale. Add a row, or save to clear this locale.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No auto-translation rows. Save to clear the set, or add a row.">
+      <tuv xml:lang="en-us"><seg>No auto-translation rows. Save to clear the set, or add a row.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No available items.">
+      <tuv xml:lang="en-us"><seg>No available items.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No child menus.">
+      <tuv xml:lang="en-us"><seg>No child menus.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No choices on this keyword.">
+      <tuv xml:lang="en-us"><seg>No choices on this keyword.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No cloning field overrides.">
+      <tuv xml:lang="en-us"><seg>No cloning field overrides.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No columns for this table.">
+      <tuv xml:lang="en-us"><seg>No columns for this table.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No communities match the current filter.">
+      <tuv xml:lang="en-us"><seg>No communities match the current filter.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No communities returned for the visibility navigator.">
+      <tuv xml:lang="en-us"><seg>No communities returned for the visibility navigator.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No condition clauses yet.">
+      <tuv xml:lang="en-us"><seg>No condition clauses yet.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No conditional entries. Add one to attach a rule-based stylesheet or redirect.">
+      <tuv xml:lang="en-us"><seg>No conditional entries. Add one to attach a rule-based stylesheet or redirect.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No conditions (always applied).">
+      <tuv xml:lang="en-us"><seg>No conditions (always applied).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No conditions (always eligible).">
+      <tuv xml:lang="en-us"><seg>No conditions (always eligible).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No content loaded for this configuration.">
+      <tuv xml:lang="en-us"><seg>No content loaded for this configuration.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No content type includes this shared field.">
+      <tuv xml:lang="en-us"><seg>No content type includes this shared field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No content types associated.">
+      <tuv xml:lang="en-us"><seg>No content types associated.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No content types yet — use New to create one.">
+      <tuv xml:lang="en-us"><seg>No content types yet — use New to create one.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No control property values for this field.">
+      <tuv xml:lang="en-us"><seg>No control property values for this field.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No database publishing target tables configured.">
+      <tuv xml:lang="en-us"><seg>No database publishing target tables configured.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No design objects in the current catalog.">
+      <tuv xml:lang="en-us"><seg>No design objects in the current catalog.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No design problems for this session.">
+      <tuv xml:lang="en-us"><seg>No design problems for this session.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No display formats match the current filter.">
+      <tuv xml:lang="en-us"><seg>No display formats match the current filter.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No exact format row stored for this language string. Uncheck and save to clear a stored row.">
+      <tuv xml:lang="en-us"><seg>No exact format row stored for this language string. Uncheck and save to clear a stored row.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No execution contexts (all contexts).">
+      <tuv xml:lang="en-us"><seg>No execution contexts (all contexts).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No extra init parameters.">
+      <tuv xml:lang="en-us"><seg>No extra init parameters.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No fallback chain stored.">
+      <tuv xml:lang="en-us"><seg>No fallback chain stored.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No fields to edit.">
+      <tuv xml:lang="en-us"><seg>No fields to edit.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No last trace yet. Enable tracing and Test invoke.">
+      <tuv xml:lang="en-us"><seg>No last trace yet. Enable tracing and Test invoke.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No legacy variants found.">
+      <tuv xml:lang="en-us"><seg>No legacy variants found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No local choice entries.">
+      <tuv xml:lang="en-us"><seg>No local choice entries.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No locales yet — use New to create one.">
+      <tuv xml:lang="en-us"><seg>No locales yet — use New to create one.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No methods. Add a method or save to clear the map.">
+      <tuv xml:lang="en-us"><seg>No methods. Add a method or save to clear the map.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No navigation sections yet.">
+      <tuv xml:lang="en-us"><seg>No navigation sections yet.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No notification definitions.">
+      <tuv xml:lang="en-us"><seg>No notification definitions.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No notifications on this transition.">
+      <tuv xml:lang="en-us"><seg>No notifications on this transition.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No objects match the current name filter. Clear the filter or broaden the query.">
+      <tuv xml:lang="en-us"><seg>No objects match the current name filter. Clear the filter or broaden the query.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No read-only rules. Use Add read-only rule to create one.">
+      <tuv xml:lang="en-us"><seg>No read-only rules. Use Add read-only rule to create one.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No regular transitions on this workflow.">
+      <tuv xml:lang="en-us"><seg>No regular transitions on this workflow.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No result paging is configured for this resource.">
+      <tuv xml:lang="en-us"><seg>No result paging is configured for this resource.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No roles in this group.">
+      <tuv xml:lang="en-us"><seg>No roles in this group.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No roles match the current filter.">
+      <tuv xml:lang="en-us"><seg>No roles match the current filter.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No roles returned.">
+      <tuv xml:lang="en-us"><seg>No roles returned.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No roles yet — use Create role to add one.">
+      <tuv xml:lang="en-us"><seg>No roles yet — use Create role to add one.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No rows in this table.">
+      <tuv xml:lang="en-us"><seg>No rows in this table.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No rows returned.">
+      <tuv xml:lang="en-us"><seg>No rows returned.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No runtime parameters. Add one or save to clear the list.">
+      <tuv xml:lang="en-us"><seg>No runtime parameters. Add one or save to clear the list.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No selected items.">
+      <tuv xml:lang="en-us"><seg>No selected items.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No server configs returned.">
+      <tuv xml:lang="en-us"><seg>No server configs returned.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No sites associated.">
+      <tuv xml:lang="en-us"><seg>No sites associated.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No slots match the current filter.">
+      <tuv xml:lang="en-us"><seg>No slots match the current filter.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No snippets match the filter.">
+      <tuv xml:lang="en-us"><seg>No snippets match the filter.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No sort columns configured.">
+      <tuv xml:lang="en-us"><seg>No sort columns configured.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No states in this workflow graph.">
+      <tuv xml:lang="en-us"><seg>No states in this workflow graph.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No stylesheet associations returned.">
+      <tuv xml:lang="en-us"><seg>No stylesheet associations returned.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No tables or views in this catalog.">
+      <tuv xml:lang="en-us"><seg>No tables or views in this catalog.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No template entries — add principals below or reset to system default.">
+      <tuv xml:lang="en-us"><seg>No template entries — add principals below or reset to system default.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No templates associated.">
+      <tuv xml:lang="en-us"><seg>No templates associated.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No user properties.">
+      <tuv xml:lang="en-us"><seg>No user properties.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No users on this role.">
+      <tuv xml:lang="en-us"><seg>No users on this role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No validation problems.">
+      <tuv xml:lang="en-us"><seg>No validation problems.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No visible design objects returned for this community.">
+      <tuv xml:lang="en-us"><seg>No visible design objects returned for this community.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No visible objects of this type for this community. Try another type or All types.">
+      <tuv xml:lang="en-us"><seg>No visible objects of this type for this community. Try another type or All types.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@No workflows match the current filter.">
+      <tuv xml:lang="en-us"><seg>No workflows match the current filter.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@None (clear catalog)">
+      <tuv xml:lang="en-us"><seg>None (clear catalog)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Not locked">
+      <tuv xml:lang="en-us"><seg>Not locked</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Not required">
+      <tuv xml:lang="en-us"><seg>Not required</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Not saved yet in this session">
+      <tuv xml:lang="en-us"><seg>Not saved yet in this session</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Not searchable">
+      <tuv xml:lang="en-us"><seg>Not searchable</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notification attached.">
+      <tuv xml:lang="en-us"><seg>Notification attached.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notification definition created.">
+      <tuv xml:lang="en-us"><seg>Notification definition created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notification definition deleted.">
+      <tuv xml:lang="en-us"><seg>Notification definition deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notification definition saved.">
+      <tuv xml:lang="en-us"><seg>Notification definition saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notification definitions">
+      <tuv xml:lang="en-us"><seg>Notification definitions</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notification detached.">
+      <tuv xml:lang="en-us"><seg>Notification detached.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notification subject is required.">
+      <tuv xml:lang="en-us"><seg>Notification subject is required.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notifications">
+      <tuv xml:lang="en-us"><seg>Notifications</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notify">
+      <tuv xml:lang="en-us"><seg>Notify</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Notify saved.">
+      <tuv xml:lang="en-us"><seg>Notify saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Null label">
+      <tuv xml:lang="en-us"><seg>Null label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Null sort">
+      <tuv xml:lang="en-us"><seg>Null sort</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Null value">
+      <tuv xml:lang="en-us"><seg>Null value</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Nullable">
+      <tuv xml:lang="en-us"><seg>Nullable</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Object ACL created and default template applied.">
+      <tuv xml:lang="en-us"><seg>Object ACL created and default template applied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Object GUID not available - cannot load ACL.">
+      <tuv xml:lang="en-us"><seg>Object GUID not available - cannot load ACL.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Object Sorter">
+      <tuv xml:lang="en-us"><seg>Object Sorter</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Object storage">
+      <tuv xml:lang="en-us"><seg>Object storage</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Object storage uses the root path only (no Git remote). Treat the directory as a local object-key bucket (Markdown, HTML, or JSON). Save sourceKind=object-storage, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target. Cloud URLs and access keys are never sent on the REST envelope.">
+      <tuv xml:lang="en-us"><seg>Object storage uses the root path only (no Git remote). Treat the directory as a local object-key bucket (Markdown, HTML, or JSON). Save sourceKind=object-storage, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target. Cloud URLs and access keys are never sent on the REST envelope.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Object type">
+      <tuv xml:lang="en-us"><seg>Object type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Off">
+      <tuv xml:lang="en-us"><seg>Off</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Omit when null">
+      <tuv xml:lang="en-us"><seg>Omit when null</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@On">
+      <tuv xml:lang="en-us"><seg>On</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@On server">
+      <tuv xml:lang="en-us"><seg>On server</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@One extension FQN per line. Optional literal parameter after | (e.g. Java/global/percussion/generic/sys_ToUpperCase | sys_title).">
+      <tuv xml:lang="en-us"><seg>One extension FQN per line. Optional literal parameter after | (e.g. Java/global/percussion/generic/sys_ToUpperCase | sys_title).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Only an external link can be deleted here.">
+      <tuv xml:lang="en-us"><seg>Only an external link can be deleted here.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Only if null">
+      <tuv xml:lang="en-us"><seg>Only if null</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Open">
+      <tuv xml:lang="en-us"><seg>Open</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Open datasource">
+      <tuv xml:lang="en-us"><seg>Open datasource</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Open folder">
+      <tuv xml:lang="en-us"><seg>Open folder</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Open in">
+      <tuv xml:lang="en-us"><seg>Open in</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Open root">
+      <tuv xml:lang="en-us"><seg>Open root</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Open source">
+      <tuv xml:lang="en-us"><seg>Open source</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Open table">
+      <tuv xml:lang="en-us"><seg>Open table</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Open {0}">
+      <tuv xml:lang="en-us"><seg>Open {0}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Open {0} in its catalog">
+      <tuv xml:lang="en-us"><seg>Open {0} in its catalog</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@OpenAPI">
+      <tuv xml:lang="en-us"><seg>OpenAPI</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@OpenAPI 3 generated from this pipeline's IR resources (view or download YAML/JSON). Not published to an external registry.">
+      <tuv xml:lang="en-us"><seg>OpenAPI 3 generated from this pipeline's IR resources (view or download YAML/JSON). Not published to an external registry.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@OpenAPI YAML">
+      <tuv xml:lang="en-us"><seg>OpenAPI YAML</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@OpenAPI YAML uses the root path only (no Git remote). Point at a local OpenAPI 3 YAML fixture directory (openapi.yaml or _config.yaml openapi.file). Save sourceKind=openapi-yaml, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target after a local OpenAPI YAML Build. Missing build stays unavailable. Live spec fetches, remote URLs, and credentials are never sent on the REST envelope.">
+      <tuv xml:lang="en-us"><seg>OpenAPI YAML uses the root path only (no Git remote). Point at a local OpenAPI 3 YAML fixture directory (openapi.yaml or _config.yaml openapi.file). Save sourceKind=openapi-yaml, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target after a local OpenAPI YAML Build. Missing build stays unavailable. Live spec fetches, remote URLs, and credentials are never sent on the REST envelope.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@OpenAPI snapshot published.">
+      <tuv xml:lang="en-us"><seg>OpenAPI snapshot published.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Opens the last assembled home in a new tab after Build (Git filesystem, CSV filesystem, SQL database, HTTP JSON, Object storage, RSS / Atom, iCalendar, Sitemap XML, Robots.txt, llms.txt, OpenAPI YAML, AsyncAPI YAML, GraphQL SDL, or JSON Schema). Same-origin preview of the build output. Requires Admin.">
+      <tuv xml:lang="en-us"><seg>Opens the last assembled home in a new tab after Build (Git filesystem, CSV filesystem, SQL database, HTTP JSON, Object storage, RSS / Atom, iCalendar, Sitemap XML, Robots.txt, llms.txt, OpenAPI YAML, AsyncAPI YAML, GraphQL SDL, or JSON Schema). Same-origin preview of the build output. Requires Admin.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional Git remote. Leave blank to keep the local root path. When set, Build clones or fetches on the CMS host (https://, ssh://, file://, or git@host:path). Branch defaults to main. The server validates the URL.">
+      <tuv xml:lang="en-us"><seg>Optional Git remote. Leave blank to keep the local root path. When set, Build clones or fetches on the CMS host (https://, ssh://, file://, or git@host:path). Branch defaults to main. The server validates the URL.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional Name: value lines sent with the request. Credential and hop-by-hop headers (Authorization, Cookie, …) are rejected.">
+      <tuv xml:lang="en-us"><seg>Optional Name: value lines sent with the request. Credential and hop-by-hop headers (Authorization, Cookie, …) are rejected.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional Name=value lines appended URL-encoded to the request.">
+      <tuv xml:lang="en-us"><seg>Optional Name=value lines appended URL-encoded to the request.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional description">
+      <tuv xml:lang="en-us"><seg>Optional description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional dotted JSON path selecting the records node (e.g. $.data.items). Blank keeps the whole-document heuristic.">
+      <tuv xml:lang="en-us"><seg>Optional dotted JSON path selecting the records node (e.g. $.data.items). Blank keeps the whole-document heuristic.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional parameter value (e.g. sys_title)">
+      <tuv xml:lang="en-us"><seg>Optional parameter value (e.g. sys_title)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional rule list: the override applies only when every clause matches. Empty clears on save.">
+      <tuv xml:lang="en-us"><seg>Optional rule list: the override applies only when every clause matches. Empty clears on save.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Optional. Defaults to {name}.xml when blank.">
+      <tuv xml:lang="en-us"><seg>Optional. Defaults to {name}.xml when blank.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Or drop an ItemDefData XML file here.">
+      <tuv xml:lang="en-us"><seg>Or drop an ItemDefData XML file here.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Organize a Developer design catalog (Content Types, Templates, Slots, Keywords, or Workflows). Choose a sort or move rows in custom order. This is an auxiliary aid — it does not rename or delete objects.">
+      <tuv xml:lang="en-us"><seg>Organize a Developer design catalog (Content Types, Templates, Slots, Keywords, or Workflows). Choose a sort or move rows in custom order. This is an auxiliary aid — it does not rename or delete objects.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Origin / schema ($db.origin)">
+      <tuv xml:lang="en-us"><seg>Origin / schema ($db.origin)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Origin must be system or shared.">
+      <tuv xml:lang="en-us"><seg>Origin must be system or shared.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Output path">
+      <tuv xml:lang="en-us"><seg>Output path</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Output translation">
+      <tuv xml:lang="en-us"><seg>Output translation</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Output translations">
+      <tuv xml:lang="en-us"><seg>Output translations</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Override content-editor field values when this type clones an item. Field name plus a UDF (for example Java/global/percussion/generic/sys_Literal). Empty list clears on save.">
+      <tuv xml:lang="en-us"><seg>Override content-editor field values when this type clones an item. Field name plus a UDF (for example Java/global/percussion/generic/sys_Literal). Empty list clears on save.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Overview">
+      <tuv xml:lang="en-us"><seg>Overview</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@PK">
+      <tuv xml:lang="en-us"><seg>PK</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@PSXUserContext/User/Name">
+      <tuv xml:lang="en-us"><seg>PSXUserContext/User/Name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Packaged and system-default workflows cannot be renamed.">
+      <tuv xml:lang="en-us"><seg>Packaged and system-default workflows cannot be renamed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Packaged or default workflows cannot be edited from this surface.">
+      <tuv xml:lang="en-us"><seg>Packaged or default workflows cannot be edited from this surface.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Packaged or default workflows cannot change assignment type from this surface.">
+      <tuv xml:lang="en-us"><seg>Packaged or default workflows cannot change assignment type from this surface.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Packaged workflow">
+      <tuv xml:lang="en-us"><seg>Packaged workflow</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Packaged/system searches cannot be field-edited.">
+      <tuv xml:lang="en-us"><seg>Packaged/system searches cannot be field-edited.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Packaged/system searches cannot be renamed.">
+      <tuv xml:lang="en-us"><seg>Packaged/system searches cannot be renamed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Page">
+      <tuv xml:lang="en-us"><seg>Page</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Page Data Tank">
+      <tuv xml:lang="en-us"><seg>Page Data Tank</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Page Data Tank saved.">
+      <tuv xml:lang="en-us"><seg>Page Data Tank saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Page tank">
+      <tuv xml:lang="en-us"><seg>Page tank</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pages written">
+      <tuv xml:lang="en-us"><seg>Pages written</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Param name">
+      <tuv xml:lang="en-us"><seg>Param name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Param value">
+      <tuv xml:lang="en-us"><seg>Param value</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Parent">
+      <tuv xml:lang="en-us"><seg>Parent</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Parent table ($db.parent)">
+      <tuv xml:lang="en-us"><seg>Parent table ($db.parent)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Parent window">
+      <tuv xml:lang="en-us"><seg>Parent window</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Path">
+      <tuv xml:lang="en-us"><seg>Path</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Path deleted.">
+      <tuv xml:lang="en-us"><seg>Path deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Path renamed.">
+      <tuv xml:lang="en-us"><seg>Path renamed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pick a catalog field">
+      <tuv xml:lang="en-us"><seg>Pick a catalog field</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pick a key to edit its scope set. Presets select the smallest set for the job; custom combinations are allowed and labelled Custom. The row updates only after the server accepts the save. Revoke removes a key after a confirmation.">
+      <tuv xml:lang="en-us"><seg>Pick a key to edit its scope set. Presets select the smallest set for the job; custom combinations are allowed and labelled Custom. The row updates only after the server accepts the save. Revoke removes a key after a confirmation.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pick an XML application to browse its CMS/resource files (Workbench System Design). Distinct from Server Configs.">
+      <tuv xml:lang="en-us"><seg>Pick an XML application to browse its CMS/resource files (Workbench System Design). Distinct from Server Configs.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pick one workflow from the catalog. Confirm stages it for save; cancel changes nothing.">
+      <tuv xml:lang="en-us"><seg>Pick one workflow from the catalog. Confirm stages it for save; cancel changes nothing.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipe">
+      <tuv xml:lang="en-us"><seg>Pipe</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipe IR">
+      <tuv xml:lang="en-us"><seg>Pipe IR</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline Apps">
+      <tuv xml:lang="en-us"><seg>Pipeline Apps</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline application deleted.">
+      <tuv xml:lang="en-us"><seg>Pipeline application deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline application imported.">
+      <tuv xml:lang="en-us"><seg>Pipeline application imported.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline application not found.">
+      <tuv xml:lang="en-us"><seg>Pipeline application not found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline edit session">
+      <tuv xml:lang="en-us"><seg>Pipeline edit session</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline editor sections">
+      <tuv xml:lang="en-us"><seg>Pipeline editor sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline resource added.">
+      <tuv xml:lang="en-us"><seg>Pipeline resource added.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline resource deleted.">
+      <tuv xml:lang="en-us"><seg>Pipeline resource deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline resource updated.">
+      <tuv xml:lang="en-us"><seg>Pipeline resource updated.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline-ir-v1 structure (resources, stage presence, backend tanks, mapper mappings, imported result pages). Native IR when present; otherwise a classic import preview. Path-safe classic stylesheets are listed for inspect; Admins can persist an HTTP backend tank (loopback/local fixture URL) without a graph editor.">
+      <tuv xml:lang="en-us"><seg>Pipeline-ir-v1 structure (resources, stage presence, backend tanks, mapper mappings, imported result pages). Native IR when present; otherwise a classic import preview. Path-safe classic stylesheets are listed for inspect; Admins can persist an HTTP backend tank (loopback/local fixture URL) without a graph editor.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Point this resource at a loopback or bundled local HTTP fixture. Cloud URLs and credentials are rejected. Classic XML Applications are not rewritten.">
+      <tuv xml:lang="en-us"><seg>Point this resource at a loopback or bundled local HTTP fixture. Cloud URLs and credentials are rejected. Classic XML Applications are not rewritten.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Point this resource at a named allow-listed JDBC datasource. The server connection-tests before save and fails closed — a failed test is named and nothing is saved. Classic XML Applications are not rewritten.">
+      <tuv xml:lang="en-us"><seg>Point this resource at a named allow-listed JDBC datasource. The server connection-tests before save and fails closed — a failed test is named and nothing is saved. Classic XML Applications are not rewritten.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Post-execute URL">
+      <tuv xml:lang="en-us"><seg>Post-execute URL</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Post-exits">
+      <tuv xml:lang="en-us"><seg>Post-exits</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pre-execute URL">
+      <tuv xml:lang="en-us"><seg>Pre-execute URL</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pre-exits">
+      <tuv xml:lang="en-us"><seg>Pre-exits</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Predicate">
+      <tuv xml:lang="en-us"><seg>Predicate</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Preferences">
+      <tuv xml:lang="en-us"><seg>Preferences</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Preparing download...">
+      <tuv xml:lang="en-us"><seg>Preparing download...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Present">
+      <tuv xml:lang="en-us"><seg>Present</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Presentation cleared. Test invoke returns raw JSON or XML.">
+      <tuv xml:lang="en-us"><seg>Presentation cleared. Test invoke returns raw JSON or XML.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Preset">
+      <tuv xml:lang="en-us"><seg>Preset</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Preview assembled site">
+      <tuv xml:lang="en-us"><seg>Preview assembled site</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Preview file">
+      <tuv xml:lang="en-us"><seg>Preview file</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Preview shows the first {0} bytes of {1} bytes.">
+      <tuv xml:lang="en-us"><seg>Preview shows the first {0} bytes of {1} bytes.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Problems">
+      <tuv xml:lang="en-us"><seg>Problems</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Processing &amp; Data">
+      <tuv xml:lang="en-us"><seg>Processing &amp; Data</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Property name">
+      <tuv xml:lang="en-us"><seg>Property name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Protected">
+      <tuv xml:lang="en-us"><seg>Protected</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Publish Virtual Site">
+      <tuv xml:lang="en-us"><seg>Publish Virtual Site</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Publish snapshot">
+      <tuv xml:lang="en-us"><seg>Publish snapshot</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Publishing Virtual Site...">
+      <tuv xml:lang="en-us"><seg>Publishing Virtual Site...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Publishing snapshot…">
+      <tuv xml:lang="en-us"><seg>Publishing snapshot…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Query parameters">
+      <tuv xml:lang="en-us"><seg>Query parameters</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@REGULAR">
+      <tuv xml:lang="en-us"><seg>REGULAR</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@RSS / Atom">
+      <tuv xml:lang="en-us"><seg>RSS / Atom</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@RSS / Atom uses the root path only (no Git remote). Point at a local RSS or Atom fixture directory (feed.xml / atom.xml or _config.yaml rss.file). Save sourceKind=rss-atom, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target. Live feed URLs and credentials are never sent on the REST envelope.">
+      <tuv xml:lang="en-us"><seg>RSS / Atom uses the root path only (no Git remote). Point at a local RSS or Atom fixture directory (feed.xml / atom.xml or _config.yaml rss.file). Save sourceKind=rss-atom, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target. Live feed URLs and credentials are never sent on the REST envelope.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Re-scan">
+      <tuv xml:lang="en-us"><seg>Re-scan</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Re-scanning...">
+      <tuv xml:lang="en-us"><seg>Re-scanning...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Read">
+      <tuv xml:lang="en-us"><seg>Read</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Read-only (editability)">
+      <tuv xml:lang="en-us"><seg>Read-only (editability)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Read-only listing of tables and views. SQL, DDL, and write are not supported on this surface.">
+      <tuv xml:lang="en-us"><seg>Read-only listing of tables and views. SQL, DDL, and write are not supported on this surface.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Read-only listing. Directories open; files open a read-only preview with download. Drag into CMS and upload are not supported on this surface.">
+      <tuv xml:lang="en-us"><seg>Read-only listing. Directories open; files open a read-only preview with download. Drag into CMS and upload are not supported on this surface.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Read-only rule">
+      <tuv xml:lang="en-us"><seg>Read-only rule</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Reader">
+      <tuv xml:lang="en-us"><seg>Reader</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Redirect href">
+      <tuv xml:lang="en-us"><seg>Redirect href</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Refresh hint">
+      <tuv xml:lang="en-us"><seg>Refresh hint</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Relationship type deleted.">
+      <tuv xml:lang="en-us"><seg>Relationship type deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Relationship type edit session">
+      <tuv xml:lang="en-us"><seg>Relationship type edit session</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Relationship type editor sections">
+      <tuv xml:lang="en-us"><seg>Relationship type editor sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Relationship type not found.">
+      <tuv xml:lang="en-us"><seg>Relationship type not found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Relationship type saved.">
+      <tuv xml:lang="en-us"><seg>Relationship type saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Relative file path (for example ApplicationFiles/new.txt)">
+      <tuv xml:lang="en-us"><seg>Relative file path (for example ApplicationFiles/new.txt)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Relative files under the application root. Open a file to edit and save (Admin). Admins can create, delete, and rename/move folders and files.">
+      <tuv xml:lang="en-us"><seg>Relative files under the application root. Open a file to edit and save (Admin). Admins can create, delete, and rename/move folders and files.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Relative folder path (for example ApplicationFiles/new-folder)">
+      <tuv xml:lang="en-us"><seg>Relative folder path (for example ApplicationFiles/new-folder)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remote URL">
+      <tuv xml:lang="en-us"><seg>Remote URL</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove UI context">
+      <tuv xml:lang="en-us"><seg>Remove UI context</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove a role">
+      <tuv xml:lang="en-us"><seg>Remove a role</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove all">
+      <tuv xml:lang="en-us"><seg>Remove all</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove choice">
+      <tuv xml:lang="en-us"><seg>Remove choice</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove choice {0}">
+      <tuv xml:lang="en-us"><seg>Remove choice {0}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove clause">
+      <tuv xml:lang="en-us"><seg>Remove clause</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove datasource backend">
+      <tuv xml:lang="en-us"><seg>Remove datasource backend</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove group">
+      <tuv xml:lang="en-us"><seg>Remove group</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove init parameter">
+      <tuv xml:lang="en-us"><seg>Remove init parameter</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove join">
+      <tuv xml:lang="en-us"><seg>Remove join</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove method">
+      <tuv xml:lang="en-us"><seg>Remove method</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove nested predicate">
+      <tuv xml:lang="en-us"><seg>Remove nested predicate</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove one Reader or Assignee role from one step. The role stays listed until the server accepts the delete. Other steps keep that role.">
+      <tuv xml:lang="en-us"><seg>Remove one Reader or Assignee role from one step. The role stays listed until the server accepts the delete. Other steps keep that role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove predicate">
+      <tuv xml:lang="en-us"><seg>Remove predicate</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove read-only rule">
+      <tuv xml:lang="en-us"><seg>Remove read-only rule</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove role">
+      <tuv xml:lang="en-us"><seg>Remove role</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove rule">
+      <tuv xml:lang="en-us"><seg>Remove rule</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove runtime parameter">
+      <tuv xml:lang="en-us"><seg>Remove runtime parameter</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove table">
+      <tuv xml:lang="en-us"><seg>Remove table</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove the choice {0}? The keyword is not deleted. The label, description, sequence, and the other choices stay.">
+      <tuv xml:lang="en-us"><seg>Remove the choice {0}? The keyword is not deleted. The label, description, sequence, and the other choices stay.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove this role from the step? It stays listed until the delete succeeds.">
+      <tuv xml:lang="en-us"><seg>Remove this role from the step? It stays listed until the delete succeeds.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove this slot from the template? The slot stays until the server succeeds. Cancel does not remove.">
+      <tuv xml:lang="en-us"><seg>Remove this slot from the template? The slot stays until the server succeeds. Cancel does not remove.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove this user from the role? The name stays until the server succeeds. Cancel does not remove.">
+      <tuv xml:lang="en-us"><seg>Remove this user from the role? The name stays until the server succeeds. Cancel does not remove.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Remove visibility context">
+      <tuv xml:lang="en-us"><seg>Remove visibility context</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Removes one choice with the keyword update. The choice is gone only after that save succeeds. Cancel does not write. Removing the last choice clears the list and does not delete the keyword.">
+      <tuv xml:lang="en-us"><seg>Removes one choice with the keyword update. The choice is gone only after that save succeeds. Cancel does not write. Removing the last choice clears the list and does not delete the keyword.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Removing...">
+      <tuv xml:lang="en-us"><seg>Removing...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Removing…">
+      <tuv xml:lang="en-us"><seg>Removing…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename / move">
+      <tuv xml:lang="en-us"><seg>Rename / move</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename community">
+      <tuv xml:lang="en-us"><seg>Rename community</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename content type">
+      <tuv xml:lang="en-us"><seg>Rename content type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename folder">
+      <tuv xml:lang="en-us"><seg>Rename folder</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename search">
+      <tuv xml:lang="en-us"><seg>Rename search</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename section">
+      <tuv xml:lang="en-us"><seg>Rename section</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename site">
+      <tuv xml:lang="en-us"><seg>Rename site</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename this custom search. The catalog and title show the new name only after the server accepts it. Label, description, type, display format, and field criteria stay as they are.">
+      <tuv xml:lang="en-us"><seg>Rename this custom search. The catalog and title show the new name only after the server accepts it. Label, description, type, display format, and field criteria stay as they are.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename this custom view. The catalog and title show the new name only after the server accepts it. Label, description, type, display format, url, and field criteria stay as they are.">
+      <tuv xml:lang="en-us"><seg>Rename this custom view. The catalog and title show the new name only after the server accepts it. Label, description, type, display format, url, and field criteria stay as they are.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename this custom workflow. The catalog and title show the new name only after the server accepts it. Description, steps, transitions, and roles stay as they are.">
+      <tuv xml:lang="en-us"><seg>Rename this custom workflow. The catalog and title show the new name only after the server accepts it. Description, steps, transitions, and roles stay as they are.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename this site. The catalog and title show the new name only after the server accepts it.">
+      <tuv xml:lang="en-us"><seg>Rename this site. The catalog and title show the new name only after the server accepts it.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename view">
+      <tuv xml:lang="en-us"><seg>Rename view</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rename workflow">
+      <tuv xml:lang="en-us"><seg>Rename workflow</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Renaming section...">
+      <tuv xml:lang="en-us"><seg>Renaming section...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Reordering section...">
+      <tuv xml:lang="en-us"><seg>Reordering section...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Repeated aging transition saved.">
+      <tuv xml:lang="en-us"><seg>Repeated aging transition saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Replace file">
+      <tuv xml:lang="en-us"><seg>Replace file</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Repository">
+      <tuv xml:lang="en-us"><seg>Repository</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Repository (traditional)">
+      <tuv xml:lang="en-us"><seg>Repository (traditional)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Request JSON">
+      <tuv xml:lang="en-us"><seg>Request JSON</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Request JSON must be a valid JSON object.">
+      <tuv xml:lang="en-us"><seg>Request JSON must be a valid JSON object.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Request extension">
+      <tuv xml:lang="en-us"><seg>Request extension</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Request headers">
+      <tuv xml:lang="en-us"><seg>Request headers</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Request pages and content editors listed on the classic application catalog. Pipe IR structure (stages, tanks, mapper) is shown below when available. Use a data-set name as the Test invoke resource when the app has native pipe IR.">
+      <tuv xml:lang="en-us"><seg>Request pages and content editors listed on the classic application catalog. Pipe IR structure (stages, tanks, mapper) is shown below when available. Use a data-set name as the Test invoke resource when the app has native pipe IR.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Request tracing">
+      <tuv xml:lang="en-us"><seg>Request tracing</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Request tracing saved.">
+      <tuv xml:lang="en-us"><seg>Request tracing saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required for Java handlers (initParameters.className).">
+      <tuv xml:lang="en-us"><seg>Required for Java handlers (initParameters.className).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required for JavaScript handlers (initParameters.scriptBody): the executable script, as in Workbench Extensions.xml.">
+      <tuv xml:lang="en-us"><seg>Required for JavaScript handlers (initParameters.scriptBody): the executable script, as in Workbench Extensions.xml.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required for a custom URL view. Classic relative path (for example ../sys_cxViews/myapp.xml), no spaces or schemes.">
+      <tuv xml:lang="en-us"><seg>Required for a custom URL view. Classic relative path (for example ../sys_cxViews/myapp.xml), no spaces or schemes.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required for a custom search. Relative or absolute URI, no spaces.">
+      <tuv xml:lang="en-us"><seg>Required for a custom search. Relative or absolute URI, no spaces.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required on create. No spaces or wildcards. Cannot be renamed later.">
+      <tuv xml:lang="en-us"><seg>Required on create. No spaces or wildcards. Cannot be renamed later.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required unique name. Spaces are allowed. Duplicate names are rejected.">
+      <tuv xml:lang="en-us"><seg>Required unique name. Spaces are allowed. Duplicate names are rejected.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required. Unique, no spaces or wildcards. Letters, digits, underscore, period, and hyphen only.">
+      <tuv xml:lang="en-us"><seg>Required. Unique, no spaces or wildcards. Letters, digits, underscore, period, and hyphen only.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required. Unique, no spaces, wildcards, or path characters.">
+      <tuv xml:lang="en-us"><seg>Required. Unique, no spaces, wildcards, or path characters.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required. Unique, no spaces. Letters, digits, underscore, and period only.">
+      <tuv xml:lang="en-us"><seg>Required. Unique, no spaces. Letters, digits, underscore, and period only.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Required. Valid Java identifier. New registrations use context user/.">
+      <tuv xml:lang="en-us"><seg>Required. Valid Java identifier. New registrations use context user/.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Reset">
+      <tuv xml:lang="en-us"><seg>Reset</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Reset order">
+      <tuv xml:lang="en-us"><seg>Reset order</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Reset to system default">
+      <tuv xml:lang="en-us"><seg>Reset to system default</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Resource">
+      <tuv xml:lang="en-us"><seg>Resource</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Resource ($db.resource)">
+      <tuv xml:lang="en-us"><seg>Resource ($db.resource)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Resource cache">
+      <tuv xml:lang="en-us"><seg>Resource cache</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Response path">
+      <tuv xml:lang="en-us"><seg>Response path</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Restrict this user display format to selected communities. Clearing the list saves all communities (the same state as All communities).">
+      <tuv xml:lang="en-us"><seg>Restrict this user display format to selected communities. Clearing the list saves all communities (the same state as All communities).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Restrict to one role">
+      <tuv xml:lang="en-us"><seg>Restrict to one role</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Result page (HTML)">
+      <tuv xml:lang="en-us"><seg>Result page (HTML)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Result page saved.">
+      <tuv xml:lang="en-us"><seg>Result page saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Result pages">
+      <tuv xml:lang="en-us"><seg>Result pages</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Results paging">
+      <tuv xml:lang="en-us"><seg>Results paging</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Results paging saved.">
+      <tuv xml:lang="en-us"><seg>Results paging saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Retrieve bytes">
+      <tuv xml:lang="en-us"><seg>Retrieve bytes</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Retrieving…">
+      <tuv xml:lang="en-us"><seg>Retrieving…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Retry">
+      <tuv xml:lang="en-us"><seg>Retry</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Return empty document when no rows match">
+      <tuv xml:lang="en-us"><seg>Return empty document when no rows match</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Return type">
+      <tuv xml:lang="en-us"><seg>Return type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Reusable email definitions (description, subject, body) stored on this workflow. Definitions are attached to regular transitions in the section below. Packaged and system-default workflows stay read-only.">
+      <tuv xml:lang="en-us"><seg>Reusable email definitions (description, subject, body) stored on this workflow. Definitions are attached to regular transitions in the section below. Packaged and system-default workflows stay read-only.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Review and create">
+      <tuv xml:lang="en-us"><seg>Review and create</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Review clone">
+      <tuv xml:lang="en-us"><seg>Review clone</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Revoke API key &quot;{0}&quot; and remove its scopes? This cannot be undone.">
+      <tuv xml:lang="en-us"><seg>Revoke API key "{0}" and remove its scopes? This cannot be undone.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Revoke key">
+      <tuv xml:lang="en-us"><seg>Revoke key</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Right (alias.column)">
+      <tuv xml:lang="en-us"><seg>Right (alias.column)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Robots.txt">
+      <tuv xml:lang="en-us"><seg>Robots.txt</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Robots.txt uses the root path only (no Git remote). Point at a local robots.txt fixture directory (robots.txt or _config.yaml robots.file). Save sourceKind=robots-txt, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target after a local robots.txt Build. Missing build stays unavailable. Live crawl URLs and credentials are never sent on the REST envelope.">
+      <tuv xml:lang="en-us"><seg>Robots.txt uses the root path only (no Git remote). Point at a local robots.txt fixture directory (robots.txt or _config.yaml robots.file). Save sourceKind=robots-txt, then Build Virtual Site, then Preview assembled site. Publish Virtual Site copies assembled files to the Site filesystem target after a local robots.txt Build. Missing build stays unavailable. Live crawl URLs and credentials are never sent on the REST envelope.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role added.">
+      <tuv xml:lang="en-us"><seg>Role added.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role browse groups">
+      <tuv xml:lang="en-us"><seg>Role browse groups</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role copied.">
+      <tuv xml:lang="en-us"><seg>Role copied.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role created.">
+      <tuv xml:lang="en-us"><seg>Role created.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role deleted.">
+      <tuv xml:lang="en-us"><seg>Role deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role description saved.">
+      <tuv xml:lang="en-us"><seg>Role description saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role home page saved.">
+      <tuv xml:lang="en-us"><seg>Role home page saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role membership saved ({0} roles).">
+      <tuv xml:lang="en-us"><seg>Role membership saved ({0} roles).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role removed.">
+      <tuv xml:lang="en-us"><seg>Role removed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role to add">
+      <tuv xml:lang="en-us"><seg>Role to add</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Role to remove">
+      <tuv xml:lang="en-us"><seg>Role to remove</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Roles (comma-separated)">
+      <tuv xml:lang="en-us"><seg>Roles (comma-separated)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Root group">
+      <tuv xml:lang="en-us"><seg>Root group</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Root path">
+      <tuv xml:lang="en-us"><seg>Root path</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Root path is required when source kind is Virtual.">
+      <tuv xml:lang="en-us"><seg>Root path is required when source kind is Virtual.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Root path must not contain '..' path segments.">
+      <tuv xml:lang="en-us"><seg>Root path must not contain '..' path segments.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Row preview (read-only)">
+      <tuv xml:lang="en-us"><seg>Row preview (read-only)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rows">
+      <tuv xml:lang="en-us"><seg>Rows</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rule and parameter editing not supported via this chrome">
+      <tuv xml:lang="en-us"><seg>Rule and parameter editing not supported via this chrome</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Rules and create">
+      <tuv xml:lang="en-us"><seg>Rules and create</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Running">
+      <tuv xml:lang="en-us"><seg>Running</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Runs the CMS static build for this Virtual Site using the saved source properties (save first if you changed them). Requires Admin. Output defaults to the server tmp/virtual-sites tree.">
+      <tuv xml:lang="en-us"><seg>Runs the CMS static build for this Virtual Site using the saved source properties (save first if you changed them). Requires Admin. Output defaults to the server tmp/virtual-sites tree.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Runtime &amp; Diagnostics">
+      <tuv xml:lang="en-us"><seg>Runtime &amp; Diagnostics</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Runtime parameter description">
+      <tuv xml:lang="en-us"><seg>Runtime parameter description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Runtime parameter name">
+      <tuv xml:lang="en-us"><seg>Runtime parameter name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Runtime parameter type">
+      <tuv xml:lang="en-us"><seg>Runtime parameter type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Runtime visibility">
+      <tuv xml:lang="en-us"><seg>Runtime visibility</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Runtime visibility (RUNTIME_VISIBLE) controls Content Explorer / community visibility for this object at runtime.">
+      <tuv xml:lang="en-us"><seg>Runtime visibility (RUNTIME_VISIBLE) controls Content Explorer / community visibility for this object at runtime.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@SE-05 navigator: expand a community to load design objects visible to it, then expand type groups (content types, templates, workflows, …).">
+      <tuv xml:lang="en-us"><seg>SE-05 navigator: expand a community to load design objects visible to it, then expand type groups (content types, templates, workflows, …).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id">
+      <tuv xml:lang="en-us"><seg>SELECT contentid FROM CONTENTSTATUS WHERE contentid = :id</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@SQL (default)">
+      <tuv xml:lang="en-us"><seg>SQL (default)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@SQL backend tables &amp; joins">
+      <tuv xml:lang="en-us"><seg>SQL backend tables &amp; joins</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@SQL backend tank saved.">
+      <tuv xml:lang="en-us"><seg>SQL backend tank saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@SQL database">
+      <tuv xml:lang="en-us"><seg>SQL database</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@SQL database uses the root path only (no Git remote). JDBC URL, user, and query stay in _config.yaml (in-memory H2). Save, then Build Virtual Site, then Publish Virtual Site to copy assembled files to the Site filesystem target. Passwords are never sent on the REST envelope.">
+      <tuv xml:lang="en-us"><seg>SQL database uses the root path only (no Git remote). JDBC URL, user, and query stay in _config.yaml (in-memory H2). Save, then Build Virtual Site, then Publish Virtual Site to copy assembled files to the Site filesystem target. Passwords are never sent on the REST envelope.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@SQL type">
+      <tuv xml:lang="en-us"><seg>SQL type</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Same lines as link-report.txt under the output directory. Link problems do not fail the build (HTTP 200).">
+      <tuv xml:lang="en-us"><seg>Same lines as link-report.txt under the output directory. Link problems do not fail the build (HTTP 200).</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Same window">
+      <tuv xml:lang="en-us"><seg>Same window</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save HTTP tank">
+      <tuv xml:lang="en-us"><seg>Save HTTP tank</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save Page Data Tank">
+      <tuv xml:lang="en-us"><seg>Save Page Data Tank</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save SQL backend tank">
+      <tuv xml:lang="en-us"><seg>Save SQL backend tank</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save Virtual Site source">
+      <tuv xml:lang="en-us"><seg>Save Virtual Site source</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save Virtual Site source before building so the server uses the latest properties.">
+      <tuv xml:lang="en-us"><seg>Save Virtual Site source before building so the server uses the latest properties.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save Virtual Site source before publishing so the server uses the latest properties. The Site publishing filesystem root must be configured.">
+      <tuv xml:lang="en-us"><seg>Save Virtual Site source before publishing so the server uses the latest properties. The Site publishing filesystem root must be configured.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save action">
+      <tuv xml:lang="en-us"><seg>Save action</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save application flow">
+      <tuv xml:lang="en-us"><seg>Save application flow</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save approvals">
+      <tuv xml:lang="en-us"><seg>Save approvals</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save auto-translations">
+      <tuv xml:lang="en-us"><seg>Save auto-translations</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save binary resource">
+      <tuv xml:lang="en-us"><seg>Save binary resource</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save cache">
+      <tuv xml:lang="en-us"><seg>Save cache</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save calendar">
+      <tuv xml:lang="en-us"><seg>Save calendar</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save children">
+      <tuv xml:lang="en-us"><seg>Save children</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save columns">
+      <tuv xml:lang="en-us"><seg>Save columns</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save communities">
+      <tuv xml:lang="en-us"><seg>Save communities</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save configuration">
+      <tuv xml:lang="en-us"><seg>Save configuration</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save content types">
+      <tuv xml:lang="en-us"><seg>Save content types</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save control properties">
+      <tuv xml:lang="en-us"><seg>Save control properties</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save currency code">
+      <tuv xml:lang="en-us"><seg>Save currency code</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save currency pattern">
+      <tuv xml:lang="en-us"><seg>Save currency pattern</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save datasource backend">
+      <tuv xml:lang="en-us"><seg>Save datasource backend</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save date column">
+      <tuv xml:lang="en-us"><seg>Save date column</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save date pattern">
+      <tuv xml:lang="en-us"><seg>Save date pattern</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save date-time pattern">
+      <tuv xml:lang="en-us"><seg>Save date-time pattern</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save decimal separator">
+      <tuv xml:lang="en-us"><seg>Save decimal separator</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save default">
+      <tuv xml:lang="en-us"><seg>Save default</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save default ACL template">
+      <tuv xml:lang="en-us"><seg>Save default ACL template</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save default timezone">
+      <tuv xml:lang="en-us"><seg>Save default timezone</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save description">
+      <tuv xml:lang="en-us"><seg>Save description</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save enabled status">
+      <tuv xml:lang="en-us"><seg>Save enabled status</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save external link">
+      <tuv xml:lang="en-us"><seg>Save external link</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save fallback chain">
+      <tuv xml:lang="en-us"><seg>Save fallback chain</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save field criteria">
+      <tuv xml:lang="en-us"><seg>Save field criteria</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save field mappings">
+      <tuv xml:lang="en-us"><seg>Save field mappings</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save field rules">
+      <tuv xml:lang="en-us"><seg>Save field rules</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save fields">
+      <tuv xml:lang="en-us"><seg>Save fields</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save file">
+      <tuv xml:lang="en-us"><seg>Save file</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save filter groups">
+      <tuv xml:lang="en-us"><seg>Save filter groups</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save first day of week">
+      <tuv xml:lang="en-us"><seg>Save first day of week</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save grouping separator">
+      <tuv xml:lang="en-us"><seg>Save grouping separator</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save home page">
+      <tuv xml:lang="en-us"><seg>Save home page</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save interval">
+      <tuv xml:lang="en-us"><seg>Save interval</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save keyword">
+      <tuv xml:lang="en-us"><seg>Save keyword</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save keyword label">
+      <tuv xml:lang="en-us"><seg>Save keyword label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save keyword sequence">
+      <tuv xml:lang="en-us"><seg>Save keyword sequence</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save label">
+      <tuv xml:lang="en-us"><seg>Save label</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save locale auto-translations">
+      <tuv xml:lang="en-us"><seg>Save locale auto-translations</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save measurement system">
+      <tuv xml:lang="en-us"><seg>Save measurement system</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save name">
+      <tuv xml:lang="en-us"><seg>Save name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save nested AND/OR selector groups on this native resource. Test invoke honors the nested predicate against the local/H2 fixture. Malformed groups and non-local HTTP backends are rejected.">
+      <tuv xml:lang="en-us"><seg>Save nested AND/OR selector groups on this native resource. Test invoke honors the nested predicate against the local/H2 fixture. Malformed groups and non-local HTTP backends are rejected.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save notification">
+      <tuv xml:lang="en-us"><seg>Save notification</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save numbering system">
+      <tuv xml:lang="en-us"><seg>Save numbering system</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save object ACL">
+      <tuv xml:lang="en-us"><seg>Save object ACL</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save ordered document to backend mapping rows on this native resource. Test invoke projects HTTP fixture rows through these mappings. An empty row list clears the stage.">
+      <tuv xml:lang="en-us"><seg>Save ordered document to backend mapping rows on this native resource. Test invoke projects HTTP fixture rows through these mappings. An empty row list clears the stage.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save pager">
+      <tuv xml:lang="en-us"><seg>Save pager</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save required">
+      <tuv xml:lang="en-us"><seg>Save required</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save result page">
+      <tuv xml:lang="en-us"><seg>Save result page</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save role">
+      <tuv xml:lang="en-us"><seg>Save role</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save scopes">
+      <tuv xml:lang="en-us"><seg>Save scopes</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save searchable">
+      <tuv xml:lang="en-us"><seg>Save searchable</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save selector">
+      <tuv xml:lang="en-us"><seg>Save selector</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save sends display name, description, dimension, choice set, and XSL source as shown. A blank description is cleared. Blank dimension or choice set uses single / none. Leave XSL blank to regenerate the server default stylesheet.">
+      <tuv xml:lang="en-us"><seg>Save sends display name, description, dimension, choice set, and XSL source as shown. A blank description is cleared. Blank dimension or choice set uses single / none. Leave XSL blank to regenerate the server default stylesheet.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save sequence">
+      <tuv xml:lang="en-us"><seg>Save sequence</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save site">
+      <tuv xml:lang="en-us"><seg>Save site</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save step">
+      <tuv xml:lang="en-us"><seg>Save step</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save stylesheets">
+      <tuv xml:lang="en-us"><seg>Save stylesheets</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save text direction">
+      <tuv xml:lang="en-us"><seg>Save text direction</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save time pattern">
+      <tuv xml:lang="en-us"><seg>Save time pattern</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save tracing">
+      <tuv xml:lang="en-us"><seg>Save tracing</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save transition">
+      <tuv xml:lang="en-us"><seg>Save transition</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save user control">
+      <tuv xml:lang="en-us"><seg>Save user control</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save value">
+      <tuv xml:lang="en-us"><seg>Save value</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Save webhook hooks">
+      <tuv xml:lang="en-us"><seg>Save webhook hooks</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saved">
+      <tuv xml:lang="en-us"><seg>Saved</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saved choices">
+      <tuv xml:lang="en-us"><seg>Saved choices</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saved.">
+      <tuv xml:lang="en-us"><seg>Saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saved. Lock released.">
+      <tuv xml:lang="en-us"><seg>Saved. Lock released.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saves the description only. The role name and its members stay the same. Cancel does not call the server.">
+      <tuv xml:lang="en-us"><seg>Saves the description only. The role name and its members stay the same. Cancel does not call the server.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saves the home page only. A blank value clears it. The description and members stay the same. The row updates only after the server accepts the change.">
+      <tuv xml:lang="en-us"><seg>Saves the home page only. A blank value clears it. The description and members stay the same. The row updates only after the server accepts the change.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving Virtual Site source...">
+      <tuv xml:lang="en-us"><seg>Saving Virtual Site source...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving children...">
+      <tuv xml:lang="en-us"><seg>Saving children...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving columns...">
+      <tuv xml:lang="en-us"><seg>Saving columns...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving communities...">
+      <tuv xml:lang="en-us"><seg>Saving communities...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving description...">
+      <tuv xml:lang="en-us"><seg>Saving description...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving external link...">
+      <tuv xml:lang="en-us"><seg>Saving external link...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving field criteria...">
+      <tuv xml:lang="en-us"><seg>Saving field criteria...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving fields…">
+      <tuv xml:lang="en-us"><seg>Saving fields…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving site...">
+      <tuv xml:lang="en-us"><seg>Saving site...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving template...">
+      <tuv xml:lang="en-us"><seg>Saving template...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving...">
+      <tuv xml:lang="en-us"><seg>Saving...</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Schema">
+      <tuv xml:lang="en-us"><seg>Schema</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Schema source">
+      <tuv xml:lang="en-us"><seg>Schema source</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Schema source URL">
+      <tuv xml:lang="en-us"><seg>Schema source URL</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Scopes">
+      <tuv xml:lang="en-us"><seg>Scopes</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search deleted.">
+      <tuv xml:lang="en-us"><seg>Search deleted.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search edit session">
+      <tuv xml:lang="en-us"><seg>Search edit session</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search editor sections">
+      <tuv xml:lang="en-us"><seg>Search editor sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search field conditions. On a user or standard search, add, remove, or reorder criteria and save.">
+      <tuv xml:lang="en-us"><seg>Search field conditions. On a user or standard search, add, remove, or reorder criteria and save.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search name is invalid. Use a name without spaces or wildcards.">
+      <tuv xml:lang="en-us"><seg>Search name is invalid. Use a name without spaces or wildcards.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search name or label…">
+      <tuv xml:lang="en-us"><seg>Search name or label…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search not found.">
+      <tuv xml:lang="en-us"><seg>Search not found.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search renamed.">
+      <tuv xml:lang="en-us"><seg>Search renamed.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search saved.">
+      <tuv xml:lang="en-us"><seg>Search saved.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Search title, id, or text">
+      <tuv xml:lang="en-us"><seg>Search title, id, or text</seg></tuv>
+    </tu>
   </body>
 </tmx>
