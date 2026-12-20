@@ -224,7 +224,8 @@ public class PSExplorerMessagesTmxParityTest {
    * assets were moved} (PR #8502); slice 2 continues in document order with the next 60 keys
    * through {@code That site name is not valid. Use letters, digits, spaces, hyphens, or
    * underscores.}. Later #8486 slices continue in document order after that key and extend this
-   * list.
+   * list. Slice 3 (issue #8079, continuing the #8486 batch-A order) adds the next 60 keys in
+   * document order through {@code Hide items}.
    */
   private static final List<String> BATCH_A_8486_ENGLISH =
       List.of(
@@ -349,7 +350,75 @@ public class PSExplorerMessagesTmxParityTest {
           "Rename site panel",
           "Open a site under Sites to rename it.",
           "New site name",
-          "That site name is not valid. Use letters, digits, spaces, hyphens, or underscores.");
+          "That site name is not valid. Use letters, digits, spaces, hyphens, or underscores.",
+          "You do not have permission to rename this site.",
+          "A site or site folder already uses that name.",
+          "The site could not be renamed.",
+          "Site copy completed",
+          "Site copy was rejected (HTTP 400). Check the source site and target name.",
+          "You do not have permission to copy this site (HTTP 403).",
+          "Site copy conflicts with an existing site or a copy already in progress (HTTP 409).",
+          "Site type",
+          "Site details",
+          "Base template",
+          "Create site panel",
+          "Show or hide create site wizard",
+          "Template name",
+          "Creates a traditional repository site. Managed navigation is optional. A page"
+              + " template is not required.",
+          "Creates a page-based site. Managed navigation is required. Choose a page template"
+              + " on the next step.",
+          "Creates a Virtual site. Managed navigation and a page template are not used. Git"
+              + " source path can be set here or later on Developer Sites.",
+          "Git source (root path, config file) is configured on Developer → Sites after create"
+              + " if you skip the optional path below.",
+          "Git root path (optional)",
+          "Optional filesystem path for virtual.sourceKind git-filesystem. Leave blank to"
+              + " finish source settings on Developer → Sites.",
+          "Root path must not contain .. segments.",
+          "Repository",
+          "Traditional",
+          "Include managed navigation",
+          "When unchecked, the site folder is created without a NavTree or homepage. You can add"
+              + " navigation later in Explorer. Virtual Sites do not use this option.",
+          "Page sites always include managed navigation.",
+          "Loading base templates…",
+          "Could not load base templates",
+          "Enter a valid site name",
+          "Enter a valid site name, template name, and base template",
+          "You do not have permission to create a site",
+          "Could not create the site (invalid name or existing NavTree)",
+          "Create site",
+          "Creating site…",
+          "Site {name} created",
+          "Subfolder Copy",
+          "Source folder",
+          "Subfolder copy panel",
+          "Show or hide subfolder copy wizard",
+          "Open a folder to copy it to another location.",
+          "Folder copy needs a source folder and a destination folder (HTTP 400)",
+          "You do not have permission to copy this folder (HTTP 403)",
+          "The source or destination folder was not found (HTTP 404). The source folder was not"
+              + " deleted.",
+          "Could not copy the folder (destination conflict, HTTP 409). The source folder was not"
+              + " deleted.",
+          "Dependencies",
+          "Outgoing relationships",
+          "Incoming relationships",
+          "Active Assembly links",
+          "Site / taxonomy edges",
+          "Local dependencies",
+          "Reverse dependencies",
+          "Client-side preview",
+          "Loading relationship summary…",
+          "Could not load relationship summary",
+          "This item was not found.",
+          "No known dependencies for this item.",
+          "Show or hide dependency viewer",
+          "Dependency viewer panel",
+          "Select a content item to view its dependencies.",
+          "Show items",
+          "Hide items");
 
   /** Batch-A locales back-filled for issue #8486 (base tags; regionals inherit via lookup chain). */
   private static final List<String> BATCH_A_8486_LOCALES =
@@ -878,6 +947,81 @@ public class PSExplorerMessagesTmxParityTest {
         List.of(),
         offenders,
         "i18n_translate.json cache disagrees with #8621 copy-edit: " + offenders);
+  }
+
+  /**
+   * Copy-edits for issue #8079 batch-A slice 3 (following the #8491/#8514/#8601/#8611/#8621
+   * pattern): engine renderings that used wrong-sense stems ({@code Artikel}/{@code artículo}/
+   * {@code articolo}/{@code artikel}/{@code varen} for "item" against the Element-family stems
+   * their sibling keys in this slice already use; de/pl verb-phrase "reverse dependencies"; nl
+   * "sitemap" for site folder against the slice's map stem), token damage (es {@code ..} rendered
+   * as an ellipsis; tr {@code git-filesystem} code token translated), border words for graph
+   * edges (fr/it/nl/pt against de Kanten / sv kanter / pl Krawędzie), register/compound slips
+   * (es tú forms amid usted siblings; sv {@code Bas mall} and {@code ...} ellipses; nb
+   * {@code sidepanel}/{@code Sidesider}/{@code Kilde mappe}), and plain wrong senses (pl
+   * {@code Magazyn} warehouse for Repository, pl "links to teams" for Assembly links, it singular
+   * assembly-link grammar, sv garbled dependency-viewer panel). Each corrected segment uses the
+   * faithful stem already established by sibling keys in this file.
+   */
+  private static final Map<String, Map<String, String>> SLICE3_COPY_EDIT_8079 =
+      Map.ofEntries(
+          Map.entry("Reverse dependencies", Map.ofEntries(Map.entry("de", "Umgekehrte Abhängigkeiten"), Map.entry("pl", "Odwrotne zależności"))),
+          Map.entry("This item was not found.", Map.ofEntries(Map.entry("de", "Dieses Element wurde nicht gefunden."), Map.entry("es", "Este elemento no se encontró."), Map.entry("it", "Questo elemento non è stato trovato."), Map.entry("nl", "Dit item is niet gevonden."), Map.entry("sv", "Detta objekt hittades inte."), Map.entry("nb", "Dette elementet ble ikke funnet."))),
+          Map.entry("Show items", Map.ofEntries(Map.entry("de", "Elemente anzeigen"), Map.entry("nl", "Toon items"), Map.entry("sv", "Visa objekt"))),
+          Map.entry("Creating site…", Map.ofEntries(Map.entry("de", "Website wird erstellt…"), Map.entry("sv", "Skapar webbplats…"))),
+          Map.entry("Root path must not contain .. segments.", Map.ofEntries(Map.entry("es", "La ruta raíz no debe contener segmentos .."))),
+          Map.entry("You do not have permission to create a site", Map.ofEntries(Map.entry("es", "No tiene permiso para crear un sitio."))),
+          Map.entry("You do not have permission to copy this folder (HTTP 403)", Map.ofEntries(Map.entry("es", "No tiene permiso para copiar esta carpeta (HTTP 403)"))),
+          Map.entry("Site / taxonomy edges", Map.ofEntries(Map.entry("fr", "Arêtes du site/taxonomie"), Map.entry("it", "Archi del sito/tassonomia"), Map.entry("nl", "Site-/taxonomieverbindingen"), Map.entry("pt", "Arestas do site/taxonomia"))),
+          Map.entry("Active Assembly links", Map.ofEntries(Map.entry("it", "Collegamenti di assembly attivi"), Map.entry("pl", "Aktywne łącza Assembly"))),
+          Map.entry("A site or site folder already uses that name.", Map.ofEntries(Map.entry("nl", "Een site of een map van een site gebruikt die naam al."))),
+          Map.entry("When unchecked, the site folder is created without a NavTree or homepage. You can add navigation later in Explorer. Virtual Sites do not use this option.", Map.ofEntries(Map.entry("nl", "Indien uitgeschakeld, wordt de map van de site aangemaakt zonder NavTree of startpagina. U kunt later navigatie toevoegen in Verkenner. Virtuele sites maken geen gebruik van deze optie."))),
+          Map.entry("Hide items", Map.ofEntries(Map.entry("nl", "Items verbergen"), Map.entry("sv", "Dölj objekt"), Map.entry("nb", "Skjul elementer"), Map.entry("pl", "Ukryj elementy"))),
+          Map.entry("Base template", Map.ofEntries(Map.entry("sv", "Basmall"))),
+          Map.entry("Loading base templates…", Map.ofEntries(Map.entry("sv", "Laddar basmallar…"))),
+          Map.entry("Loading relationship summary…", Map.ofEntries(Map.entry("sv", "Läser in relationssammanfattning…"))),
+          Map.entry("Subfolder Copy", Map.ofEntries(Map.entry("sv", "Kopiera undermapp"))),
+          Map.entry("Dependency viewer panel", Map.ofEntries(Map.entry("sv", "Panel för beroendevisare"))),
+          Map.entry("Create site panel", Map.ofEntries(Map.entry("nb", "Panel for å opprette nettsted"))),
+          Map.entry("Page sites always include managed navigation.", Map.ofEntries(Map.entry("nb", "Nettsteder med sider inkluderer alltid administrert navigasjon."))),
+          Map.entry("Source folder", Map.ofEntries(Map.entry("nb", "Kildemappe"))),
+          Map.entry("Repository", Map.ofEntries(Map.entry("pl", "Repozytorium"))),
+          Map.entry("Optional filesystem path for virtual.sourceKind git-filesystem. Leave blank to finish source settings on Developer → Sites.", Map.ofEntries(Map.entry("tr", "virtual.sourceKind git-filesystem için isteğe bağlı dosya sistemi yolu. Geliştirici → Siteler'de kaynak ayarlarını tamamlamak için boş bırakın."))));
+
+  @Test
+  public void slice3CopyEdit8079_usesFaithfulUiWording() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : SLICE3_COPY_EDIT_8079.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(), offenders, "CmsUi.tmx #8079 slice-3 copy-edit wording regressed: " + offenders);
+  }
+
+  /**
+   * Guards the #7116 invariant for the #8079 slice-3 copy-edits: each corrected segment's
+   * shared-cache entry ({@code sha256(target + "\0" + source)}) must match the shipped TMX,
+   * otherwise a pipeline re-run would write the rejected engine rendering back over the copy-edit.
+   */
+  @Test
+  public void slice3CopyEdit8079Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : SLICE3_COPY_EDIT_8079.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8079 slice-3 copy-edit: " + offenders);
   }
 
   /** Mirror of {@code i18n_translate.cache_key}: {@code sha256(target + "\0" + text)}. */
