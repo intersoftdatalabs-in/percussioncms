@@ -52,6 +52,13 @@ SKIP_LABELS = frozenset(
     }
 )
 
+# Debt-class issues never count toward the refill low-water mark: every
+# Work seat files p7/p8 `Residual:` tech-debt issues, and counting them
+# suppressed the refill indefinitely (observed 2026-12-19/20: actionable
+# 16-21, always above low-water, while only ~4 product slices were open).
+DEBT_LABELS = frozenset({"tech-debt"})
+DEBT_PRIORITY_LABELS = frozenset({"p7", "p8"})
+
 EPIC_TITLE_RE = re.compile(
     r"(?:\bepic\b|post-p0\s+follow-ons|next\s+product\s+increments)",
     re.IGNORECASE,
@@ -92,6 +99,17 @@ def is_actionable_issue(issue: dict[str, Any]) -> bool:
     if EPIC_TITLE_RE.search(title):
         return False
     return True
+
+
+def is_debt_issue(issue: dict[str, Any]) -> bool:
+    """Return True if an issue is tech-debt class (`tech-debt` label or p7/p8)."""
+    labels = _label_names(issue)
+    return bool(labels & DEBT_LABELS or labels & DEBT_PRIORITY_LABELS)
+
+
+def is_product_actionable_issue(issue: dict[str, Any]) -> bool:
+    """Return True if an issue is actionable PRODUCT work (counts for refill)."""
+    return is_actionable_issue(issue) and not is_debt_issue(issue)
 
 
 def compute_refill_deficit(
@@ -169,7 +187,7 @@ def build_refill_prompt(
 
     return (
         f"You are running an automated OpenSpec backlog refill for `{repo}`.\n"
-        f"Current actionable unblocked backlog: {actionable_count}. "
+        f"Current actionable product backlog: {actionable_count}. "
         f"Target refill count: up to {deficit} FAT vertical-slice GitHub issues.\n\n"
         f"Open non-blocked epics/trackers:\n{epic_lines}\n\n"
         "Instructions (strictly follow AGENTS.md and AGENTS.local.md):\n"
@@ -404,7 +422,9 @@ def run_refill(
             return json.loads(proc.stdout or "[]")
 
     issues = fetch_open_issues(repo)
-    actionable = [i for i in issues if is_actionable_issue(i)]
+    actionable_all = [i for i in issues if is_actionable_issue(i)]
+    actionable = [i for i in actionable_all if not is_debt_issue(i)]
+    actionable_debt_count = len(actionable_all) - len(actionable)
     epics = [i for i in issues if is_epic_issue(i)]
     deficit = compute_refill_deficit(len(actionable), low_water, target, max_issues)
 
@@ -412,6 +432,8 @@ def run_refill(
         return 0, {
             "status": "above_low_water",
             "actionable_count": len(actionable),
+            "actionable_debt_count": actionable_debt_count,
+            "actionable_total_count": len(actionable_all),
             "low_water": low_water,
             "open_issues": len(issues),
         }
@@ -424,6 +446,8 @@ def run_refill(
         payload: dict[str, Any] = {
             "status": "dry_run_would_refill",
             "actionable_count": len(actionable),
+            "actionable_debt_count": actionable_debt_count,
+            "actionable_total_count": len(actionable_all),
             "low_water": low_water,
             "target": target,
             "deficit": deficit,
@@ -492,6 +516,8 @@ def run_refill(
             "fallback_used": False,
             "exit_code": 0,
             "actionable_count": len(actionable),
+            "actionable_debt_count": actionable_debt_count,
+            "actionable_total_count": len(actionable_all),
             "deficit": deficit,
             "model": model,
             "effort": effort,
@@ -517,6 +543,8 @@ def run_refill(
             "agy_skipped_quota": agy_quota_remaining > 0,
             "exit_code": codex_rc,
             "actionable_count": len(actionable),
+            "actionable_debt_count": actionable_debt_count,
+            "actionable_total_count": len(actionable_all),
             "deficit": deficit,
             "model": codex_model or "codex-default",
             "effort": codex_effort,
@@ -529,6 +557,8 @@ def run_refill(
         "fallback_used": False,
         "exit_code": agy_rc,
         "actionable_count": len(actionable),
+        "actionable_debt_count": actionable_debt_count,
+        "actionable_total_count": len(actionable_all),
         "deficit": deficit,
         "model": model,
         "effort": effort,
