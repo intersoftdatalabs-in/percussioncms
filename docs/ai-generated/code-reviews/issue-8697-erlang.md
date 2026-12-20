@@ -32,3 +32,14 @@ approve
 - Status: open
 
 > Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+
+### LLM review (agy / gemini-helium-low)
+
+No blocking issues found.
+
+- `[NON-BLOCKING]` [night-queue-claim.py](scripts/night-queue-claim.py#L369-L399): `claim()` grew in nesting/complexity (already noted in [issue-8697-erlang.md](docs/ai-generated/code-reviews/issue-8697-erlang.md#L27-L32) as `complexity.cognitive` suggestion: cognitive=28, cyclomatic=15). Could optionally extract the stale label-less expiry check/release branch into a small helper.
+
+**Verification:**
+- `git diff origin/main...HEAD` reviewed (4 files, 154 insertions, 3 deletions).
+- `pytest scripts/test_night_queue_claim.py` → 24 passed.
+- Path portability, contract behavior, docs (`scripts/README.md`), and Erlang report location are all clean.
