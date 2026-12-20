@@ -80,6 +80,31 @@ describe("empty-recycling helpers", () => {
     assert.match(uniqueSeedFolderName("bad name!"), /^badname-/);
   });
 
+  it("uniqueSeedFolderName never collides within the same millisecond (#8712)", () => {
+    // Regression: the old `${Date.now()}-${Math.floor(Math.random() * 1e4)}`
+    // suffix collides deterministically when the clock and RNG repeat.
+    // Freeze both at their worst case and require every name to be unique.
+    const realNow = Date.now;
+    const realRandom = Math.random;
+    try {
+      Date.now = () => 1700000000000;
+      Math.random = () => 0.3037;
+      const names = new Set();
+      for (let i = 0; i < 1000; i += 1) {
+        names.add(uniqueSeedFolderName("qa"));
+      }
+      assert.equal(names.size, 1000);
+      for (const name of names) {
+        assert.match(name, /^qa-[0-9a-z]+-[0-9a-z]+$/);
+      }
+    } finally {
+      Date.now = realNow;
+      Math.random = realRandom;
+    }
+    // Restored clock/RNG still produce unique names afterwards.
+    assert.notEqual(uniqueSeedFolderName("qa"), uniqueSeedFolderName("qa"));
+  });
+
   it("cmsUrl joins base and path without double slash", () => {
     assert.equal(
       cmsUrl("http://127.0.0.1:9993/", "/Rhythmyx/services/x"),

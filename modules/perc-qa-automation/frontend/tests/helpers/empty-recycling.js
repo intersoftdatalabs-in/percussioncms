@@ -103,13 +103,23 @@ function purgedTotal(body) {
 }
 
 /**
+ * Monotonically increasing suffix for {@link uniqueSeedFolderName} (#8712).
+ *
+ * <p>A counter (not a 0..9999 random draw) guarantees back-to-back calls in
+ * the same millisecond never collide within this process, regardless of the
+ * clock or RNG output.</p>
+ */
+let uniqueSeedCounter = 0;
+
+/**
  * Unique folder name for seed recycle fixtures (ASCII-safe).
  * @param {string} [prefix]
  * @returns {string}
  */
 function uniqueSeedFolderName(prefix) {
   const p = String(prefix || "qa-empty-recycl").replace(/[^a-zA-Z0-9_-]/g, "");
-  return `${p}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4)}`;
+  uniqueSeedCounter += 1;
+  return `${p}-${Date.now().toString(36)}-${uniqueSeedCounter.toString(36)}`;
 }
 
 /**
