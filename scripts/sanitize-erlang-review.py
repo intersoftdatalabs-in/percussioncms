@@ -137,6 +137,84 @@ def _suffix_accepted(
     return bool(not strong and suffix[0] in entries)
 
 
+def _validated_worktree_suffix(
+    after: list[str], repo_root: Path, entries: set[str]
+) -> list[str] | None:
+    """First suffix after dropping 2/1/0 leading segments that validates."""
+    for drop in (2, 1, 0):
+        suffix = after[drop:]
+        if _suffix_accepted(suffix, repo_root, entries):
+            return suffix
+    return None
+
+
+def _structural_worktree_suffix(
+    seg: str, idx: int, segments: list[str], after: list[str]
+) -> list[str] | None:
+    """Repo suffix from the known host layouts when no repo root is known."""
+    two_segment_layout = seg == ".worktrees" or (
+        seg == "worktrees" and idx > 0 and segments[idx - 1] == ".opencode"
+    )
+    if two_segment_layout and len(after) > 2:
+        return after[2:]
+    if seg == "worktrees" and len(after) > 1:
+        return after[1:]
+    return None
+
+
+def _worktree_anchor_suffix(
+    segments: list[str], repo_root: Path | None, entries: set[str]
+) -> list[str] | None:
+    """Suffix after a ``worktrees``/``.worktrees`` segment.
+
+    Validated against the real repo when known (``<ws>/<wt>/<repo-path>``
+    host/Kilo layouts or ``<wt>/<repo-path>``); structural layout only as
+    fallback when the repo root could not be detected.
+    """
+    for idx, seg in enumerate(segments):
+        if seg not in _WORKTREE_SEGMENTS:
+            continue
+        after = segments[idx + 1:]
+        if repo_root is not None:
+            suffix = _validated_worktree_suffix(after, repo_root, entries)
+        else:
+            suffix = _structural_worktree_suffix(seg, idx, segments, after)
+        if suffix is not None:
+            return suffix
+    return None
+
+
+def _named_segment_suffix(
+    segments: list[str], name: str, repo_root: Path, entries: set[str]
+) -> list[str] | None:
+    """Suffix after the first ``/<name>/`` segment that validates."""
+    for idx, seg in enumerate(segments):
+        if seg != name:
+            continue
+        suffix = segments[idx + 1:]
+        if _suffix_accepted(suffix, repo_root, entries):
+            return suffix
+    return None
+
+
+def _existing_suffix(
+    segments: list[str], repo_root: Path
+) -> list[str] | None:
+    """Longest suffix of *segments* that exists under *repo_root*."""
+    for start in range(len(segments)):
+        suffix = segments[start:]
+        if repo_root.joinpath(*suffix).exists():
+            return suffix
+    return None
+
+
+def _join_url_suffix(suffix: list[str], sep: str, frag: str) -> str:
+    # mkd-code-review[paths.hardcoded_sep]: joining URL path segments with
+    # '/' builds a repo-relative link target (#8628), not an OS path.
+    out = "/".join(suffix)
+    return f"{out}#{frag}" if sep and frag else out
+
+
 def _repo_relative_from_file_url(
     url: str, repo_root: Path | None = None
 ) -> str | None:
@@ -161,47 +239,17 @@ def _repo_relative_from_file_url(
     if not segments or "..." in segments or ".." in segments:
         return None
     entries = _top_level_entries(repo_root)
-
-    def finish(suffix: list[str]) -> str:
-        out = "/".join(suffix)
-        return f"{out}#{frag}" if sep and frag else out
-
-    # 1. Worktree anchors: .../<ws>/<wt>/<repo-path> (host/Kilo layouts) or
-    #    .../worktrees/<wt>/<repo-path>. Validate against the real repo when
-    #    known; fall back to the structural layout only when it is not.
-    for idx, seg in enumerate(segments):
-        if seg not in _WORKTREE_SEGMENTS:
-            continue
-        after = segments[idx + 1:]
-        if repo_root is not None:
-            for drop in (2, 1, 0):
-                suffix = after[drop:]
-                if _suffix_accepted(suffix, repo_root, entries):
-                    return finish(suffix)
-        elif seg == ".worktrees" or (
-            seg == "worktrees" and idx > 0 and segments[idx - 1] == ".opencode"
-        ):
-            if len(after) > 2:
-                return finish(after[2:])
-        elif seg == "worktrees" and len(after) > 1:
-            return finish(after[1:])
-
-    if repo_root is None:
+    suffix = _worktree_anchor_suffix(segments, repo_root, entries)
+    if suffix is None and repo_root is None:
         return None
-
-    # 2. Repo-dirname anchor (primary checkout, e.g. .../percussioncms/<repo-path>).
-    for idx, seg in enumerate(segments):
-        if seg == repo_root.name:
-            suffix = segments[idx + 1:]
-            if _suffix_accepted(suffix, repo_root, entries):
-                return finish(suffix)
-
-    # 3. Longest suffix that actually exists under the repo root.
-    for start in range(len(segments)):
-        suffix = segments[start:]
-        if repo_root.joinpath(*suffix).exists():
-            return finish(suffix)
-    return None
+    if suffix is None:
+        assert repo_root is not None
+        # Primary checkout anchor (.../percussioncms/<repo-path>), then the
+        # longest suffix that actually exists under the repo root.
+        suffix = _named_segment_suffix(
+            segments, repo_root.name, repo_root, entries
+        ) or _existing_suffix(segments, repo_root)
+    return _join_url_suffix(suffix, sep, frag) if suffix is not None else None
 
 
 def _peel_trailing_punct(raw: str) -> tuple[str, str]:

@@ -58,7 +58,7 @@ class SanitizeTests(unittest.TestCase):
             "--models /home/nate/workspaces/mkd-workspace/mkd-code-review/"
             "config/models.openrouter-free.toml\n"
         )
-        # mkd-code-review[paths.hardcoded_sep]: redactor fixture data;
+        # mkd-code-review[paths.hardcoded_sep]: redactor fixture data (#8628);
         # foreign text path, not a filesystem join.
         self.assertNotIn("/home/nate", out)
         self.assertIn("models.<llm-model>.toml", out)
@@ -132,6 +132,8 @@ class SanitizeTests(unittest.TestCase):
             self._REPO_ROOT,
         )
         self.assertNotIn("file://", out)
+        # mkd-code-review[paths.hardcoded_sep]: redactor fixture data (#8628);
+        # foreign text path, not a filesystem join.
         self.assertNotIn("/home/nate", out)
         # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
         self.assertIn("](docs/ai-generated/code-reviews/issue-1-erlang.md#L3)", out)
@@ -248,6 +250,8 @@ class SanitizeTests(unittest.TestCase):
             # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL.
             self.assertIn("](projects/Foo.java)", cleaned)
             # Non-URL content is outside this mode's scope and stays as-is.
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture data (#8628);
+            # foreign text path, not a filesystem join.
             self.assertIn("/home/nate/.local/share/mkd/agents/erlang", cleaned)
 
     def test_find_leaks_detects_raw_report(self) -> None:
