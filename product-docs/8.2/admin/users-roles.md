@@ -63,6 +63,37 @@ user. **Default landing page** lists the same remaining apps as profile Preferen
 clears the user override so the role homepage applies. A stale stored Editor or
 Design value still appears once so you can clear it.
 
+### Admin → Users — Import from Directory (LDAP)
+
+Open **Admin → Users** and choose **Import from Directory** to import existing
+directory (LDAP) accounts into the CMS user list without creating local
+password accounts for them.
+
+1. The dialog first checks directory status
+   (`GET /services/user/user/external/status`). If the directory service is
+   not configured or disabled, the dialog shows **Directory Service is not
+   configured or disabled.** and offers no search — configure the directory
+   integration on the server first, then reopen the dialog.
+2. Type a query in **Search directory users...** and choose **Search**
+   (`GET /services/user/user/external/find/{query}`; a blank query sends no
+   request). Matching directory users are listed by name; an empty result
+   shows **No users found**.
+3. Check one or more users. The **Import (n)** button stays disabled until at
+   least one user is checked, and its count tracks the current selection.
+4. Choose **Import (n)** to import the selected users
+   (`POST /services/user/user/import` with
+   `ImportUsers.externalUsers[].name`). On success the dialog shows
+   **Imported successfully.**, clears the search and selection, and — when you
+   close the dialog — reloads the **Admin → Users** list so the imported
+   accounts appear there. A failed search or import stays in the dialog as an
+   error and imports nothing.
+
+Importing creates the CMS user records for the selected directory accounts;
+the dialog has no role picker. Assign roles afterwards from the user editor
+in **Admin → Users**, as with any other account. See
+[Workflow Admin](id:admin-workflow-admin) for how Users, Roles, Workflow, and
+Categories fit together in the Admin shell.
+
 ## Workflow
 
 Workflow states gate who can edit and publish. Common patterns:
