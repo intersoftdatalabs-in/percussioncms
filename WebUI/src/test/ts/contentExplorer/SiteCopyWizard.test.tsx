@@ -38,13 +38,31 @@ const SITE_COPY_WIZARD_ROUND_TRIP_TIMEOUT = 15_000;
 const SITE_COPY_WIZARD_TEST_TIMEOUT = 30_000;
 
 describe("SiteCopyWizard", () => {
-  it("renders the 5-step wizard at step 0 (source)", () => {
+  it("renders the 4-step wizard at step 0 (source)", () => {
     render(<SiteCopyWizard />);
     expect(screen.getByTestId("site-copy-wizard")).toBeTruthy();
     expect(screen.getByTestId("site-copy-step-source")).toBeTruthy();
     expect(screen.getByTestId("site-copy-step-count").textContent).toMatch(
-      /Step 1.*of 5/,
+      /Step 1.*of 4/,
     );
+  });
+
+  it("offers no workflows/templates Options step (#8706)", () => {
+    render(<SiteCopyWizard initialSource="A" initialTarget="B" />);
+    // Walk source -> target -> confirm: no options step or inputs appear.
+    fireEvent.click(screen.getByTestId("site-copy-next"));
+    expect(screen.getByTestId("site-copy-step-target")).toBeTruthy();
+    expect(screen.queryByTestId("site-copy-step-options")).toBeNull();
+    expect(screen.queryByTestId("site-copy-workflows")).toBeNull();
+    expect(screen.queryByTestId("site-copy-templates")).toBeNull();
+    fireEvent.click(screen.getByTestId("site-copy-next"));
+    expect(screen.getByTestId("site-copy-step-confirm")).toBeTruthy();
+    expect(
+      screen.getByTestId("site-copy-confirm-summary").textContent,
+    ).not.toContain("Workflows");
+    expect(
+      screen.getByTestId("site-copy-confirm-summary").textContent,
+    ).not.toContain("Templates");
   });
 
   it("Next is disabled at step 0 when source is empty", () => {
@@ -83,8 +101,7 @@ describe("SiteCopyWizard", () => {
       target: { value: "B" },
     });
     fireEvent.click(screen.getByTestId("site-copy-next"));
-    fireEvent.click(screen.getByTestId("site-copy-next"));
-    // Step 3 = confirm; Run button appears at the final step.
+    // Step 2 = confirm; Run button appears at the final step.
     expect(screen.getByTestId("site-copy-step-confirm")).toBeTruthy();
     fireEvent.click(screen.getByTestId("site-copy-next"));
     expect(screen.getByTestId("site-copy-step-progress")).toBeTruthy();
@@ -97,6 +114,9 @@ describe("SiteCopyWizard", () => {
     const req: PSSiteCopyRequest = submit.mock.calls[0]?.[0];
     expect(req.sourceSite).toBe("A");
     expect(req.targetSite).toBe("B");
+    // #8706: no workflow/template narrowing is offered or sent.
+    expect("workflows" in req).toBe(false);
+    expect("templates" in req).toBe(false);
     expect(screen.getByTestId("site-copy-progress").textContent).toContain(
       "Site copy completed",
     );
@@ -117,7 +137,6 @@ describe("SiteCopyWizard", () => {
     });
     fireEvent.click(screen.getByTestId("site-copy-next"));
     fireEvent.click(screen.getByTestId("site-copy-next"));
-    fireEvent.click(screen.getByTestId("site-copy-next"));
     fireEvent.click(screen.getByTestId("site-copy-run"));
     await waitFor(() => {
       expect(submit).toHaveBeenCalledTimes(1);
@@ -136,7 +155,6 @@ describe("SiteCopyWizard", () => {
       body: null,
     });
     render(<SiteCopyWizard submit={submit} initialSource="A" initialTarget="A" />);
-    fireEvent.click(screen.getByTestId("site-copy-next"));
     fireEvent.click(screen.getByTestId("site-copy-next"));
     fireEvent.click(screen.getByTestId("site-copy-next"));
     fireEvent.click(screen.getByTestId("site-copy-next"));

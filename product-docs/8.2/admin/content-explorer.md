@@ -1044,7 +1044,7 @@ under Sites to copy it.** instead of the wizard. It does not create an empty sit
 (**Create Site** does that) and it does not copy a single subfolder
 (**Subfolder Copy** does that).
 
-The wizard runs **Step 1–5 of 5**: Source site → Target site → Options →
+The wizard runs **Step 1–4 of 4**: Source site → Target site →
 Confirm → Progress. **Next** stays disabled while the source or target name is
 blank, **Back** returns to the previous step, and **Submit** appears only on the
 Progress step.
@@ -1053,15 +1053,15 @@ Progress step.
 |------|----------------|
 | Source site | Prefilled from the open site. You can change the name before continuing |
 | Target site | New site name, plus a **Target folder** path (defaults to `/`). An asset-folder path is sent only when it is not blank or `/` |
-| Options | **Workflows (or \*)** and **Templates (or \*)**, both defaulting to `*`. These values are echoed on Confirm, but the wizard's default request does not send them — see the note below |
-| Confirm | Review source, target, workflows, and templates before submitting |
+| Confirm | Review source and target before submitting |
 | Run | Posts `POST /services/sitemanage/site/copy` with a `SiteCopyRequest` body (`srcSite`, `copySite`, optional `assetFolder`) |
 
-> The **Options** step collects workflow/template values and the Confirm step
-> echoes them, but the shipped wizard request carries only `srcSite`,
-> `copySite`, and the optional `assetFolder`. Do not rely on the Options fields
-> to narrow which workflows or templates are copied; leave them at `*` unless
-> you are verifying the Confirm summary.
+> Site Copy always copies the **whole site** — all content, workflows, and
+> templates. There is no step to narrow the copy to selected workflows or
+> templates: an earlier wizard collected **Workflows (or \*)** /
+> **Templates (or \*)** values and echoed them on Confirm, but never sent
+> them to the server, so the step was removed rather than silently
+> ignored (#8706).
 
 | Result | What Explorer shows |
 |--------|---------------------|

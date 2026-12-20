@@ -171,6 +171,21 @@ test.describe("modern React Content Explorer — site copy chrome (#2767)", () =
           .locator(`[data-testid="${TEST_IDS.sourceInput}"]`)
           .inputValue();
         expect(sourceVal.length).toBeGreaterThan(0);
+        // #8706: the dead Workflows/Templates Options step is gone —
+        // the wizard is 4 steps and offers no narrowing choice the
+        // server would ignore.
+        await expect(
+          page.locator(`[data-testid="${TEST_IDS.stepCount}"]`),
+        ).toContainText("of 4");
+        await expect(
+          page.locator(`[data-testid="${TEST_IDS.stepOptions}"]`),
+        ).toHaveCount(0);
+        await expect(
+          page.locator(`[data-testid="${TEST_IDS.workflowsInput}"]`),
+        ).toHaveCount(0);
+        await expect(
+          page.locator(`[data-testid="${TEST_IDS.templatesInput}"]`),
+        ).toHaveCount(0);
       }
     },
   );
@@ -213,7 +228,9 @@ test.describe("modern React Content Explorer — site copy chrome (#2767)", () =
       expect(sourceName.length).toBeGreaterThan(0);
 
       const targetName = `${sourceName}-copy-${Date.now()}`;
+      let capturedWireBody = null;
       await page.route("**/sitemanage/site/copy", async (route) => {
+        capturedWireBody = route.request().postDataJSON();
         await route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -225,7 +242,6 @@ test.describe("modern React Content Explorer — site copy chrome (#2767)", () =
       await page.locator('[data-testid="site-copy-target"]').fill(targetName);
       await page.locator('[data-testid="site-copy-next"]').click();
       await page.locator('[data-testid="site-copy-next"]').click();
-      await page.locator('[data-testid="site-copy-next"]').click();
       await page.locator('[data-testid="site-copy-run"]').click();
       await expect(page.locator('[data-testid="site-copy-progress"]')).toContainText(
         "Site copy completed",
@@ -233,12 +249,23 @@ test.describe("modern React Content Explorer — site copy chrome (#2767)", () =
       await expect(page.locator('[data-testid="site-copy-result-name"]')).toContainText(
         targetName,
       );
+      // #8706: the wire body carries only the honored site-copy fields —
+      // no workflows/templates narrowing the server would drop.
+      expect(capturedWireBody).not.toBeNull();
+      const wireRequest = capturedWireBody.SiteCopyRequest;
+      expect(wireRequest.srcSite).toBe(sourceName);
+      expect(wireRequest.copySite).toBe(targetName);
+      expect(wireRequest).not.toHaveProperty("workflows");
+      expect(wireRequest).not.toHaveProperty("templates");
+      // C5 live proof (#8706) — passing surface screenshot.
+      await page.screenshot({
+        path: "test-results/live-proof-8706-explorer-site-copy.png",
+      });
       await page.unroute("**/sitemanage/site/copy");
 
       await page.locator('[data-testid="site-copy-cancel"]').click();
       await page.locator('[data-testid="site-copy-next"]').click();
       await page.locator('[data-testid="site-copy-target"]').fill(sourceName);
-      await page.locator('[data-testid="site-copy-next"]').click();
       await page.locator('[data-testid="site-copy-next"]').click();
       await page.locator('[data-testid="site-copy-next"]').click();
       const copyResponse = page.waitForResponse(

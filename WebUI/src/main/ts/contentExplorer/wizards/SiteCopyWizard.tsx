@@ -17,12 +17,19 @@
 /**
  * Site Copy wizard (US7 / T076).
  *
- * <p>Five-step flow driven by {@link createWizard}:
- * {@code source → target → options → confirm → progress → done}.
+ * <p>Four-step flow driven by {@link createWizard}:
+ * {@code source → target → confirm → progress → done}.
  * The host supplies the submit handler; the wizard collects the
  * {@link PSSiteCopyRequest} payload and delegates transport to the
  * supplied {@link SiteCopyWizardProps.submit} function (default
  * implementation POSTs to {@code /Rhythmyx/rest/sitemanage/site/copy}).</p>
+ *
+ * <p>There is no Options step (#8706): the former Workflows/Templates
+ * fields were collected and echoed on Confirm but never sent on the
+ * wire, and the server site-copy contract has no workflow/template
+ * narrowing semantics (it clones all site content and templates).
+ * Offering the choice would silently promise a filtered copy, so the
+ * wizard no longer offers it.</p>
  */
 
 import React, { useState } from "react";
@@ -52,7 +59,7 @@ export interface SiteCopyWizardProps {
   onSettled?: (ok: boolean) => void;
 }
 
-const STEPS = ["source", "target", "options", "confirm", "progress"];
+const STEPS = ["source", "target", "confirm", "progress"];
 
 export function SiteCopyWizard(
   props: SiteCopyWizardProps,
@@ -69,8 +76,6 @@ export function SiteCopyWizard(
   const [sourceSite, setSourceSite] = useState(initialSource);
   const [targetSite, setTargetSite] = useState(initialTarget);
   const [targetFolder, setTargetFolder] = useState("/");
-  const [workflows, setWorkflows] = useState("*");
-  const [templates, setTemplates] = useState("*");
   const [copiedName, setCopiedName] = useState("");
 
   async function defaultSubmit(req: PSSiteCopyRequest): Promise<void> {
@@ -86,8 +91,6 @@ export function SiteCopyWizard(
       sourceSite,
       targetSite,
       targetFolder,
-      workflows,
-      templates,
     };
     try {
       const fn = submitOverride ?? defaultSubmit;
@@ -162,40 +165,6 @@ export function SiteCopyWizard(
         );
       case 2:
         return (
-          <fieldset data-testid="site-copy-step-options">
-            <legend>{message(EXPLORER_MSG.SITE_COPY_STEP_OPTIONS)}</legend>
-            <label
-              htmlFor="site-copy-workflows"
-              style={{ display: "block", margin: "4px 0" }}
-            >
-              Workflows (or *)
-              <input
-                id="site-copy-workflows"
-                type="text"
-                data-testid="site-copy-workflows"
-                value={workflows}
-                onChange={(e) => setWorkflows(e.target.value)}
-                style={{ marginLeft: 8, width: 240 }}
-              />
-            </label>
-            <label
-              htmlFor="site-copy-templates"
-              style={{ display: "block", margin: "4px 0" }}
-            >
-              Templates (or *)
-              <input
-                id="site-copy-templates"
-                type="text"
-                data-testid="site-copy-templates"
-                value={templates}
-                onChange={(e) => setTemplates(e.target.value)}
-                style={{ marginLeft: 8, width: 240 }}
-              />
-            </label>
-          </fieldset>
-        );
-      case 3:
-        return (
           <fieldset data-testid="site-copy-step-confirm">
             <legend>{message(EXPLORER_MSG.SITE_COPY_STEP_CONFIRM)}</legend>
             <ul
@@ -208,16 +177,10 @@ export function SiteCopyWizard(
               <li>
                 <strong>Target:</strong> <code>{targetSite}{targetFolder}</code>
               </li>
-              <li>
-                <strong>Workflows:</strong> <code>{workflows}</code>
-              </li>
-              <li>
-                <strong>Templates:</strong> <code>{templates}</code>
-              </li>
             </ul>
           </fieldset>
         );
-      case 4:
+      case 3:
         return (
           <fieldset data-testid="site-copy-step-progress">
             <legend>{message(EXPLORER_MSG.SITE_COPY_STEP_PROGRESS)}</legend>

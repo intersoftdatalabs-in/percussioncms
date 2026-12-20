@@ -34,6 +34,11 @@ describe("explorer-site-copy helpers (#2767)", () => {
     assert.equal(TEST_IDS.siteCopyMenu, "explorer-content-site-copy");
     assert.equal(TEST_IDS.wizard, "site-copy-wizard");
     assert.equal(TEST_IDS.siteCopyPanel, "explorer-site-copy-panel");
+    // #8706: removed Options-step ids stay in the helper so specs can
+    // assert their absence on the live surface.
+    assert.equal(TEST_IDS.stepOptions, "site-copy-step-options");
+    assert.equal(TEST_IDS.workflowsInput, "site-copy-workflows");
+    assert.equal(TEST_IDS.templatesInput, "site-copy-templates");
   });
 
   it("builds explorer SPA entry URL with cache buster", () => {

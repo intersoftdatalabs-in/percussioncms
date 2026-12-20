@@ -16,6 +16,10 @@ const TEST_IDS = Object.freeze({
   siteCopyHint: "explorer-site-copy-hint",
   wizard: "site-copy-wizard",
   sourceInput: "site-copy-source",
+  stepCount: "site-copy-step-count",
+  stepOptions: "site-copy-step-options",
+  workflowsInput: "site-copy-workflows",
+  templatesInput: "site-copy-templates",
   tree: "explorer-tree",
   detailList: "detail-list",
 });
