@@ -40,10 +40,13 @@ public interface IPSWidgetBuilderService {
   boolean isWidgetBuilderEnabled();
 
   /**
-   * Checks if the current definition has been deployed.
+   * Checks if the current definition has been deployed by verifying that the generated widget
+   * package ({@code <prefix>.widget.<name>.ppkg}) exists under the widgets-generated location used
+   * by {@link #deployWidget(long)}.
    *
    * @param definitionId the widget definition ID
-   * @return true if the widget is deployed, false otherwise
+   * @return true if the widget is deployed; false if it has not been deployed, the definition is
+   *     missing/unknown, or it cannot form a valid package specification
    */
   boolean isWidgetDefinitionDeployed(long definitionId);
 
