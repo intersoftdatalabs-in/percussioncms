@@ -823,6 +823,63 @@ public class PSExplorerMessagesTmxParityTest {
         "i18n_translate.json cache disagrees with #8611 copy-edit: " + offenders);
   }
 
+  /**
+   * Copy-edit for issue #8621 (residual batch-A explorer wording backlog found while auditing
+   * #8486 for #8611, following the #8491/#8514/#8601/#8611 pattern): {@code
+   * perc.ui.explorer@Clone} shipped noun/loanword forms in de (Klon), es (Clon), it (Clone), nl
+   * (Kloon), pt (Clone), pl (Klon) and tr (Klon) while fr Cloner, sv Klona and nb Klone already
+   * used verb forms. Each corrected segment uses the faithful UI-verb stem established by sibling
+   * {@code Clone to folder} in this file (de klonen, es Clonar, it Clona, nl Klonen, pt Clonar, pl
+   * Sklonuj, tr klonla), rendered as the standalone capitalized action label.
+   */
+  private static final Map<String, Map<String, String>> BATCH_A_COPY_EDIT_8621 =
+      Map.of(
+          "Clone",
+          Map.of(
+              "de", "Klonen",
+              "es", "Clonar",
+              "it", "Clona",
+              "nl", "Klonen",
+              "pt", "Clonar",
+              "pl", "Sklonuj",
+              "tr", "Klonla"));
+
+  @Test
+  public void batchACopyEdit8621_usesFaithfulUiWording() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : BATCH_A_COPY_EDIT_8621.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(), offenders, "CmsUi.tmx #8621 copy-edit wording regressed: " + offenders);
+  }
+
+  /**
+   * Guards the #7116 invariant for the #8621 copy-edit: each corrected segment's shared-cache
+   * entry ({@code sha256(target + "\0" + source)}) must match the shipped TMX, otherwise a
+   * pipeline re-run would write the noun-form machine rendering back over the copy-edit.
+   */
+  @Test
+  public void batchACopyEdit8621Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : BATCH_A_COPY_EDIT_8621.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8621 copy-edit: " + offenders);
+  }
+
   /** Mirror of {@code i18n_translate.cache_key}: {@code sha256(target + "\0" + text)}. */
   private static String translateCacheKey(String text, String target) throws Exception {
     MessageDigest digest = MessageDigest.getInstance("SHA-256");
