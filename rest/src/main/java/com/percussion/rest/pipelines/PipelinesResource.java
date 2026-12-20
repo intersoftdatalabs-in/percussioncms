@@ -1933,7 +1933,10 @@ public class PipelinesResource {
       summary = "Create a native pipeline resource",
       description =
           "Admin only. Adds a query, update, or binary resource to the application's native"
-              + " pipeline IR (APP-03). Duplicate resource names return 409.",
+              + " pipeline IR (APP-03). Optionally bootstraps the resource's inline JSON Schema"
+              + " Page Data Tank from a JSON Schema or sample JSON document (bootstrapMode=BLANK|"
+              + "JSON_SCHEMA|SAMPLE_JSON plus bootstrapDocument; parent #1690 §4). Duplicate"
+              + " resource names return 409.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1949,6 +1952,49 @@ public class PipelinesResource {
       @PathParam("app") String app, PipelineResourceRequest request) {
     try {
       return requireAdaptor().createResource(uriInfo.getBaseUri(), app, request);
+    } catch (RuntimeException e) {
+      throw mapMutationFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Admin: duplicate an existing native pipeline resource (parent #1690 UI-P-06, #8552). Deep
+   * copies the source resource's stages, mappings, hooks, and bindings under a new name.
+   * Duplicate target names return 409; a missing source resource returns 404.
+   */
+  @POST
+  @Path("/{app}/resources/{resource}/copy")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Duplicate a native pipeline resource",
+      description =
+          "Admin only. Deep copies an existing native pipeline resource (stages, mappings,"
+              + " hooks, webhook hooks, binary bindings, result pages) under a new resource name"
+              + " (UI-P-06). Duplicate target names return 409; a missing source resource"
+              + " returns 404.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Created copy",
+            content = @Content(schema = @Schema(implementation = PipelineResourceIr.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid resource name or body"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Application or source resource not found"),
+        @ApiResponse(responseCode = "409", description = "Target resource name already exists"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public PipelineResourceIr copyResource(
+      @PathParam("app") String app,
+      @PathParam("resource") String resource,
+      PipelineResourceCopyRequest request) {
+    try {
+      if (request == null) {
+        throw new WebApplicationException("Resource copy body is required", 400);
+      }
+      return requireAdaptor().copyResource(uriInfo.getBaseUri(), app, resource, request);
     } catch (RuntimeException e) {
       throw mapMutationFailure(e);
     } catch (Exception e) {

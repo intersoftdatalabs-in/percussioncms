@@ -109,7 +109,7 @@ public final class PSPipelineHookExecutor {
     }
     Map<String, Object> resolved =
         PSPipelineHookParameterResolver.resolve(
-            hook.getParameters(), requestParams(run.context()));
+            hook.getParameters(), requestParams(run.context()), request(run.context()));
     invoker.invoke(
         new PipelineHookInvocation(run.phase(), hook, resolved, run.context(), run.result()));
     recordOutcome(run, label, "ok", "ok");
@@ -120,7 +120,8 @@ public final class PSPipelineHookExecutor {
     try {
       Map<String, Object> meta =
           run.result() != null && run.result().getMeta() != null ? run.result().getMeta() : null;
-      return PSPipelineHookCondition.matches(hook.getCondition(), requestParams(run.context()), meta);
+      return PSPipelineHookCondition.matches(
+          hook.getCondition(), requestParams(run.context()), meta, request(run.context()));
     } catch (IllegalArgumentException e) {
       String msg = e.getMessage() != null ? e.getMessage() : "Invalid hook condition";
       throw new PSPipelineIrException(msg, e);
@@ -158,6 +159,10 @@ public final class PSPipelineHookExecutor {
       return Map.of();
     }
     return request.getParams();
+  }
+
+  private static PipelineExecuteRequest request(PipelineHookContext ctx) {
+    return ctx != null ? ctx.getRequest() : null;
   }
 
   private static String hookLabel(PipelineHookIr hook, String ref) {

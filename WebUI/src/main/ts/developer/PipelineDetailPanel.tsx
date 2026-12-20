@@ -21,6 +21,7 @@ import { extractRestErrorMessage, isApiError } from "../api/client";
 import {
   jacksonSingularAsList,
   jacksonSingularAsStringList,
+  copyPipelineResource,
   createPipelineResource,
   createPipelineResourceFromTable,
   deleteDatasourceBackend,
@@ -1837,6 +1838,8 @@ export function PipelineDetailPanel({
   const [resNewName, setResNewName] = useState("");
   const [resNewKind, setResNewKind] = useState("QUERY");
   const [resNewDesc, setResNewDesc] = useState("");
+  const [resBootstrapMode, setResBootstrapMode] = useState("BLANK");
+  const [resBootstrapDoc, setResBootstrapDoc] = useState("");
   const [resCrudBusy, setResCrudBusy] = useState(false);
   const [resCrudError, setResCrudError] = useState<string | null>(null);
   const [resCrudNotice, setResCrudNotice] = useState<string | null>(null);
@@ -2103,6 +2106,8 @@ export function PipelineDetailPanel({
     setResNewName("");
     setResNewKind("QUERY");
     setResNewDesc("");
+    setResBootstrapMode("BLANK");
+    setResBootstrapDoc("");
     setResCrudBusy(false);
     setResCrudError(null);
     setResCrudNotice(null);
@@ -2917,6 +2922,13 @@ export function PipelineDetailPanel({
       setResCrudNotice(null);
       return;
     }
+    const bootstrapMode = resBootstrapMode.trim() || "BLANK";
+    const bootstrapDocument = resBootstrapDoc.trim();
+    if (bootstrapMode !== "BLANK" && !bootstrapDocument) {
+      setResCrudError(DEV_MSG.PIPE_RES_BOOTSTRAP_REQUIRED);
+      setResCrudNotice(null);
+      return;
+    }
     resCrudInflight.current = true;
     setResCrudBusy(true);
     setResCrudError(null);
@@ -2925,17 +2937,66 @@ export function PipelineDetailPanel({
       const created = await createPipelineResource(detail.name || idOrName, {
         name,
         kind: resNewKind,
-        description: resNewDesc.trim() || undefined,
+        ...(resNewDesc.trim() ? { description: resNewDesc.trim() } : {}),
+        ...(bootstrapMode !== "BLANK"
+          ? { bootstrapMode, bootstrapDocument }
+          : {}),
       });
       setResNewName("");
       setResNewDesc("");
+      setResBootstrapMode("BLANK");
+      setResBootstrapDoc("");
       setResCrudNotice(
         created.name ? `${DEV_MSG.PIPE_RES_ADDED} (${created.name})` : DEV_MSG.PIPE_RES_ADDED,
       );
       if (created.name) {
         setResourceName(created.name);
       }
-      await refreshIrSilently({ suppressSync: true });
+      // A schema bootstrap populates the Page Data Tank editor, so sync the
+      // fresh IR into the stage editors (legacy blank create keeps suppress).
+      await refreshIrSilently({ suppressSync: bootstrapMode === "BLANK" });
+    } catch (err) {
+      setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
+    } finally {
+      resCrudInflight.current = false;
+      setResCrudBusy(false);
+    }
+  }
+
+  async function onCopyResource(): Promise<void> {
+    if (!detail || resCrudInflight.current) return;
+    const source = resourceName.trim();
+    const target = resNewName.trim();
+    if (!source) {
+      setResCrudError(DEV_MSG.PIPE_RES_CRUD_ERROR);
+      setResCrudNotice(null);
+      return;
+    }
+    if (!target) {
+      setResCrudError(DEV_MSG.PIPE_RES_COPY_NAME_REQUIRED);
+      setResCrudNotice(null);
+      return;
+    }
+    resCrudInflight.current = true;
+    setResCrudBusy(true);
+    setResCrudError(null);
+    setResCrudNotice(null);
+    try {
+      const created = await copyPipelineResource(detail.name || idOrName, source, {
+        name: target,
+        ...(resNewDesc.trim() ? { description: resNewDesc.trim() } : {}),
+      });
+      setResNewName("");
+      setResNewDesc("");
+      setResCrudNotice(
+        created.name
+          ? `${DEV_MSG.PIPE_RES_DUPLICATED} (${created.name})`
+          : DEV_MSG.PIPE_RES_DUPLICATED,
+      );
+      if (created.name) {
+        setResourceName(created.name);
+      }
+      await refreshIrSilently();
     } catch (err) {
       setResCrudError(panelErrMsg(err, DEV_MSG.PIPE_RES_CRUD_ERROR));
     } finally {
@@ -5548,6 +5609,15 @@ export function PipelineDetailPanel({
                       </button>
                       <button
                         type="button"
+                        data-testid="developer-pipe-res-copy"
+                        disabled={resCrudBusy || !resourceName.trim()}
+                        onClick={() => void onCopyResource()}
+                        style={resCrudBusy || !resourceName.trim() ? disabledSecondary : secondaryButton}
+                      >
+                        {resCrudBusy ? DEV_MSG.PIPE_RES_DUPLICATING : DEV_MSG.PIPE_RES_DUPLICATE}
+                      </button>
+                      <button
+                        type="button"
                         data-testid="developer-pipe-res-rename"
                         disabled={resCrudBusy || !resourceName.trim()}
                         onClick={() => void onUpdateResource()}
@@ -5564,6 +5634,56 @@ export function PipelineDetailPanel({
                       >
                         {resCrudBusy ? DEV_MSG.PIPE_RES_DELETING : DEV_MSG.PIPE_RES_DELETE}
                       </button>
+                    </div>
+                    <div
+                      data-testid="developer-pipe-res-bootstrap"
+                      style={{
+                        marginTop: "10px",
+                        paddingTop: "8px",
+                        borderTop: `1px solid ${catalogColors.softBorder}`,
+                      }}
+                    >
+                      <p
+                        data-testid="developer-pipe-res-bootstrap-hint"
+                        style={{ color: catalogColors.muted, fontSize: "0.85rem", margin: "0 0 8px" }}
+                      >
+                        {DEV_MSG.PIPE_RES_BOOTSTRAP_HINT}
+                      </p>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                        <label htmlFor="developer-pipe-res-bootstrap-mode" style={fieldLabel}>
+                          {DEV_MSG.PIPE_RES_BOOTSTRAP_MODE}
+                        </label>
+                        <select
+                          id="developer-pipe-res-bootstrap-mode"
+                          data-testid="developer-pipe-res-bootstrap-mode"
+                          value={resBootstrapMode}
+                          disabled={resCrudBusy}
+                          onChange={(e) => setResBootstrapMode(e.target.value)}
+                          style={{ ...textInput, maxWidth: "190px" }}
+                        >
+                          <option value="BLANK">{DEV_MSG.PIPE_RES_BOOTSTRAP_BLANK}</option>
+                          <option value="JSON_SCHEMA">{DEV_MSG.PIPE_RES_BOOTSTRAP_JSON_SCHEMA}</option>
+                          <option value="SAMPLE_JSON">{DEV_MSG.PIPE_RES_BOOTSTRAP_SAMPLE_JSON}</option>
+                        </select>
+                      </div>
+                      {resBootstrapMode !== "BLANK" ? (
+                        <div style={{ marginTop: "8px" }}>
+                          <label htmlFor="developer-pipe-res-bootstrap-doc" style={fieldLabel}>
+                            {DEV_MSG.PIPE_RES_BOOTSTRAP_DOC}
+                          </label>
+                          <textarea
+                            id="developer-pipe-res-bootstrap-doc"
+                            data-testid="developer-pipe-res-bootstrap-doc"
+                            value={resBootstrapDoc}
+                            disabled={resCrudBusy}
+                            onChange={(e) => setResBootstrapDoc(e.target.value)}
+                            style={{ ...textInput, width: "100%", minHeight: "72px" }}
+                            placeholder={DEV_MSG.PIPE_RES_BOOTSTRAP_DOC_PLACEHOLDER}
+                            autoComplete="off"
+                            spellCheck={false}
+                          />
+                        </div>
+                      ) : null}
                     </div>
                     <div
                       data-testid="developer-pipe-from-table"

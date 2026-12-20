@@ -1967,4 +1967,49 @@ public class PipelinesResourceTest {
     assertEquals(400, ex.getResponse().getStatus());
     verify(adaptor, never()).createResourceFromTable(any(), any(), any());
   }
+
+  @Test
+  public void copyResourceDelegatesToAdaptor() {
+    PipelineResourceCopyRequest req = new PipelineResourceCopyRequest();
+    req.setName("itemsCopy");
+    req.setDescription("copy");
+    PipelineResourceIr resIr = new PipelineResourceIr();
+    resIr.setName("itemsCopy");
+    resIr.setKind("QUERY");
+    when(adaptor.copyResource(any(), eq("app"), eq("items"), eq(req))).thenReturn(resIr);
+
+    PipelineResourceIr out = resource.copyResource("app", "items", req);
+
+    assertEquals("itemsCopy", out.getName());
+    verify(adaptor).copyResource(any(), eq("app"), eq("items"), eq(req));
+  }
+
+  @Test
+  public void copyResourceRejectsNullBodyWith400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.copyResource("app", "items", null));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, never()).copyResource(any(), any(), any(), any());
+  }
+
+  @Test
+  public void copyResourceDuplicateMapsTo409AndMissingTo404() {
+    PipelineResourceCopyRequest req = new PipelineResourceCopyRequest();
+    req.setName("dup");
+    when(adaptor.copyResource(any(), eq("app"), eq("items"), eq(req)))
+        .thenThrow(new WebApplicationException("Pipeline resource already exists: dup", 409));
+    WebApplicationException dup =
+        assertThrows(
+            WebApplicationException.class, () -> resource.copyResource("app", "items", req));
+    assertEquals(409, dup.getResponse().getStatus());
+
+    req.setName("fresh");
+    when(adaptor.copyResource(any(), eq("app"), eq("missing"), eq(req)))
+        .thenThrow(new WebApplicationException("Pipeline resource not found", 404));
+    WebApplicationException missing =
+        assertThrows(
+            WebApplicationException.class, () -> resource.copyResource("app", "missing", req));
+    assertEquals(404, missing.getResponse().getStatus());
+  }
 }

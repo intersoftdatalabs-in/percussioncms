@@ -18,6 +18,7 @@
 package com.percussion.services.pipeline;
 
 import com.percussion.services.pipeline.model.PipelineIrDocument;
+import com.percussion.services.pipeline.model.PipelineResourceIr;
 import java.util.Objects;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
@@ -50,6 +51,30 @@ public final class PSPipelineIrJsonCodec {
       return MAPPER.writeValueAsString(document);
     } catch (JacksonException e) {
       throw new PSPipelineIrException("Failed to encode pipeline IR as JSON", e);
+    }
+  }
+
+  /**
+   * Deep-copy one pipeline resource through the same JSON codec used for IR persistence (parent
+   * #1690, #8552 UI-P-06 resource duplicate). Copies stages, hooks, webhook hooks, binary, and
+   * result-page bindings so mutating the copy never alters the source resource.
+   *
+   * @param resource resource to copy, never {@code null}
+   * @return independent deep copy, never {@code null}
+   * @throws PSPipelineIrException when encoding or decoding fails
+   */
+  public static PipelineResourceIr copyResource(PipelineResourceIr resource)
+      throws PSPipelineIrException {
+    Objects.requireNonNull(resource, "resource");
+    try {
+      PipelineResourceIr copy =
+          MAPPER.readValue(MAPPER.writeValueAsString(resource), PipelineResourceIr.class);
+      if (copy == null) {
+        throw new PSPipelineIrException("Pipeline resource copy decoded to null");
+      }
+      return copy;
+    } catch (JacksonException e) {
+      throw new PSPipelineIrException("Failed to copy pipeline resource as JSON", e);
     }
   }
 

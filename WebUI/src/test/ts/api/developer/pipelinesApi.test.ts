@@ -60,6 +60,7 @@ import {
   unwrapPipelineUpdater,
   putUpdater,
   guessPipelineMapper,
+  copyPipelineResource,
   createPipelineResourceFromTable,
   wrapPipelineTransactionModeForWire,
   unwrapPipelineTransactionMode,
@@ -959,6 +960,23 @@ describe("pipelinesApi mapper mappings persist (#6714)", () => {
     expect(out.mappings).toEqual([
       { documentField: "orderId", backend: "o.ORDER_ID", backendKind: "COLUMN" },
     ]);
+  });
+
+  it("copyPipelineResource POSTs wrapped copy request and unwraps resource", async () => {
+    const spy = vi.spyOn(client, "post").mockResolvedValue({
+      PipelineResourceIr: { name: "itemsCopy", kind: "QUERY" },
+    });
+    const out = await copyPipelineResource("app x", "items/one", {
+      name: "itemsCopy",
+      description: "copy desc",
+    });
+    expect(String(spy.mock.calls[0][0])).toContain(
+      `/pipelines/${encodeURIComponent("app x")}/resources/${encodeURIComponent("items/one")}/copy`,
+    );
+    expect(spy.mock.calls[0][1]).toEqual({
+      PipelineResourceCopyRequest: { name: "itemsCopy", description: "copy desc" },
+    });
+    expect(out.name).toBe("itemsCopy");
   });
 
   it("createPipelineResourceFromTable POSTs wrapped request and unwraps resource", async () => {

@@ -550,11 +550,31 @@ public interface IPipelinesAdaptor {
 
   /**
    * Admin: add a native IR resource (query, update, or binary) to a pipeline application (APP-03).
+   * When {@code request.bootstrapMode} is {@code JSON_SCHEMA} the inline Page Data Tank JSON
+   * Schema is validated and enabled on the created resource; {@code SAMPLE_JSON} infers and
+   * enables the inline schema from the sample document (parent #1690 §4, #8552).
    *
    * @return created IR resource
    */
   PipelineResourceIr createResource(
       URI baseUri, String appName, PipelineResourceRequest request);
+
+  /**
+   * Admin: duplicate an existing native pipeline resource (parent #1690 UI-P-06, #8552). Deep
+   * copies stages, mappings, hooks, webhook hooks, binary bindings, and result pages under the
+   * requested new resource name. Duplicate names are 409; a missing source resource is 404.
+   *
+   * @param baseUri request base URI (reserved for HATEOAS)
+   * @param appName pipeline application name
+   * @param resourceName source resource name
+   * @param request new resource name plus optional description override
+   * @return created copy, never {@code null}
+   */
+  PipelineResourceIr copyResource(
+      URI baseUri,
+      String appName,
+      String resourceName,
+      PipelineResourceCopyRequest request);
 
   /**
    * Admin: create a native IR resource from a live JDBC table (§4 "From database table"). Reads

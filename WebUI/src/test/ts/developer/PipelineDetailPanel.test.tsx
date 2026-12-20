@@ -105,6 +105,7 @@ vi.mock("../../../main/ts/api/developer/pipelinesApi", async (importOriginal) =>
   getCacheConfig: vi.fn().mockResolvedValue({ present: false, enabled: false, additionalKeys: [], dependencies: [] }),
   putCacheConfig: vi.fn(),
   createPipelineResource: vi.fn(),
+  copyPipelineResource: vi.fn(),
   createPipelineResourceFromTable: vi.fn(),
   updatePipelineResource: vi.fn(),
   deletePipelineResource: vi.fn(),
@@ -145,6 +146,8 @@ const putFilterGroup = pipelinesApi.putFilterGroup as ReturnType<typeof vi.fn>;
 const putMapper = pipelinesApi.putMapper as ReturnType<typeof vi.fn>;
 const guessPipelineMapper = pipelinesApi.guessPipelineMapper as ReturnType<typeof vi.fn>;
 const putUpdater = pipelinesApi.putUpdater as ReturnType<typeof vi.fn>;
+const createPipelineResource = pipelinesApi.createPipelineResource as ReturnType<typeof vi.fn>;
+const copyPipelineResource = pipelinesApi.copyPipelineResource as ReturnType<typeof vi.fn>;
 const createPipelineResourceFromTable = pipelinesApi.createPipelineResourceFromTable as ReturnType<
   typeof vi.fn
 >;
@@ -287,6 +290,8 @@ describe("PipelineDetailPanel", () => {
     putFilterGroup.mockReset();
     putMapper.mockReset();
     guessPipelineMapper.mockReset();
+    createPipelineResource.mockReset();
+    copyPipelineResource.mockReset();
     createPipelineResourceFromTable.mockReset();
     listDatabaseExplorerDatasources.mockReset();
     listDatabaseExplorerDatasources.mockResolvedValue([]);
@@ -5807,6 +5812,150 @@ describe("PipelineDetailPanel", () => {
         kind: "QUERY",
         datasourceId: "cms",
         table: "ORDERS",
+      });
+    });
+  });
+
+  it("Admin duplicates the selected resource via copyPipelineResource (#8552)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    copyPipelineResource.mockResolvedValue({
+      name: "contenteditorCopy",
+      kind: "QUERY",
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-overview"));
+
+    // Copy requires a target name.
+    fireEvent.click(screen.getByTestId("developer-pipe-res-copy"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-res-error").textContent).toBe(
+        "Enter a new resource name before duplicating the selected resource.",
+      );
+    });
+    expect(copyPipelineResource).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("developer-pipe-res-name"), {
+      target: { value: "contenteditorCopy" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-res-desc"), {
+      target: { value: "copy desc" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-res-copy"));
+    await waitFor(() => {
+      expect(copyPipelineResource).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        name: "contenteditorCopy",
+        description: "copy desc",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-res-notice").textContent).toContain(
+        "contenteditorCopy",
+      );
+    });
+  });
+
+  it("Admin creates a resource bootstrapped from a sample JSON document (#8552)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    createPipelineResource.mockResolvedValue({ name: "ordersSample", kind: "QUERY" });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-lock-edit")).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-tab-overview"));
+
+    fireEvent.change(screen.getByTestId("developer-pipe-res-name"), {
+      target: { value: "ordersSample" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-res-bootstrap-mode"), {
+      target: { value: "SAMPLE_JSON" },
+    });
+    // Blank document fails closed before calling the API.
+    fireEvent.click(screen.getByTestId("developer-pipe-res-add"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-res-error").textContent).toBe(
+        "Enter a JSON Schema or sample JSON document for the selected bootstrap mode.",
+      );
+    });
+    expect(createPipelineResource).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("developer-pipe-res-bootstrap-doc"), {
+      target: { value: "{\"id\":1,\"name\":\"Widget\"}" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-res-add"));
+    await waitFor(() => {
+      expect(createPipelineResource).toHaveBeenCalledWith("sys_cmpDocuments", {
+        name: "ordersSample",
+        kind: "QUERY",
+        bootstrapMode: "SAMPLE_JSON",
+        bootstrapDocument: "{\"id\":1,\"name\":\"Widget\"}",
+      });
+    });
+  });
+
+  it("hooks editor exposes Value-system sources and DATE type (#8552)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    putHooks.mockImplementation(async (_app: string, _resource: string, body: unknown) => body);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-hooks")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-post-add"));
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-post-0-extension"), {
+      target: { value: "builtin/pipeline/sys_markResult" },
+    });
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-post-0-condition"), {
+      target: { value: "user.roles contains Admin" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-post-0-param-add"));
+    const sourceSelect = screen.getByTestId(
+      "developer-pipe-hooks-post-0-param-0-source",
+    ) as HTMLSelectElement;
+    expect(Array.from(sourceSelect.options).map((o) => o.value)).toEqual([
+      "LITERAL",
+      "REQUEST_PARAM",
+      "USER_CONTEXT",
+      "HEADER",
+      "COOKIE",
+      "CMS_ITEM_STATUS",
+    ]);
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-post-0-param-0-name"), {
+      target: { value: "createdBy" },
+    });
+    fireEvent.change(sourceSelect, { target: { value: "USER_CONTEXT" } });
+    fireEvent.change(screen.getByTestId("developer-pipe-hooks-post-0-param-0-value"), {
+      target: { value: " name " },
+    });
+    const typeSelect = screen.getByTestId(
+      "developer-pipe-hooks-post-0-param-0-type",
+    ) as HTMLSelectElement;
+    expect(Array.from(typeSelect.options).map((o) => o.value)).toContain("DATE");
+    fireEvent.change(typeSelect, { target: { value: "DATE" } });
+
+    fireEvent.click(screen.getByTestId("developer-pipe-hooks-save"));
+    await waitFor(() => {
+      expect(putHooks).toHaveBeenCalledWith("sys_cmpDocuments", "contenteditor", {
+        pre: [],
+        post: [
+          {
+            extensionRef: "builtin/pipeline/sys_markResult",
+            condition: "user.roles contains Admin",
+            parameters: [
+              {
+                name: "createdBy",
+                value: "name",
+                source: "USER_CONTEXT",
+                valueType: "DATE",
+              },
+            ],
+            onError: "FAIL",
+          },
+        ],
       });
     });
   });

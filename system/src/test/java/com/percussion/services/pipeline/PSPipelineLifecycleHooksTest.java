@@ -104,6 +104,51 @@ class PSPipelineLifecycleHooksTest {
     assertThrows(
         IllegalArgumentException.class, () -> PSPipelineHookCondition.validate("1BAD == x"));
     assertThrows(IllegalArgumentException.class, () -> PSPipelineHookCondition.validate("TYPE == "));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> PSPipelineHookCondition.validate("cms.BOGUS.COLUMN == x"));
+    assertThrows(
+        IllegalArgumentException.class, () -> PSPipelineHookCondition.validate("cms.CONTENTSTATUS == x"));
+  }
+
+  @Test
+  @DisplayName("condition evaluator supports Value-system subjects (#8552)")
+  void condition_evaluatesValueSystemSubjects() {
+    PipelineExecuteRequest request = PipelineExecuteRequest.empty();
+    request.setUserContext(
+        Map.of("name", "nate", "roles", List.of("Admin", "Translations_Team")));
+    request.setHeaders(Map.of("X-QA-Role", "editor"));
+    request.setCookies(Map.of("perc_qa", "on"));
+    request.setCmsItemStatus(
+        Map.of("CONTENTSTATUS.CREATEDBY", "nate", "STATES.STATENAME", "Live"));
+
+    assertTrue(PSPipelineHookCondition.matches("user.name == nate", Map.of(), null, request));
+    assertTrue(
+        PSPipelineHookCondition.matches("user.roles contains Admin", Map.of(), null, request));
+    assertTrue(
+        PSPipelineHookCondition.matches(
+            "user.roles contains Translations", Map.of(), null, request));
+    assertFalse(
+        PSPipelineHookCondition.matches("user.roles contains Guest", Map.of(), null, request));
+    assertTrue(
+        PSPipelineHookCondition.matches("header.X-QA-Role == editor", Map.of(), null, request));
+    assertTrue(
+        PSPipelineHookCondition.matches(
+            "header.HTTP_X_QA_ROLE == editor", Map.of(), null, request));
+    assertTrue(
+        PSPipelineHookCondition.matches("cookie.perc_qa == on", Map.of(), null, request));
+    assertTrue(
+        PSPipelineHookCondition.matches(
+            "cms.CONTENTSTATUS.CREATEDBY == nate", Map.of(), null, request));
+    assertTrue(
+        PSPipelineHookCondition.matches(
+            "cms.STATES.STATENAME == Live", Map.of(), null, request));
+    assertFalse(
+        PSPipelineHookCondition.matches("user.name == nate", Map.of(), null, null));
+    assertTrue(
+        PSPipelineHookCondition.matches("user.roles exists", Map.of(), null, request));
+    assertTrue(
+        PSPipelineHookCondition.matches("cookie.missing notExists", Map.of(), null, request));
   }
 
   @Test
@@ -190,6 +235,145 @@ class PSPipelineLifecycleHooksTest {
   }
 
   @Test
+  @DisplayName("named parameters resolve Value-system sources and DATE values (#8552)")
+  void parameterResolver_resolvesValueSystemSourcesAndDate() throws Exception {
+    PipelineExecuteRequest request = PipelineExecuteRequest.empty();
+    request.setParams(Map.of("createdAt", "2026-02-03"));
+    request.setUserContext(
+        Map.of("name", "nate", "roles", List.of("Admin", "Translations_Team")));
+    request.setHeaders(Map.of("X-QA-Role", "editor"));
+    request.setCookies(Map.of("perc_qa", "on"));
+    request.setCmsItemStatus(
+        Map.of("CONTENTSTATUS.CREATEDBY", "nate", "STATES.STATENAME", "Live"));
+
+    PipelineHookParamIr user = sourceParam("userName", "name", "USER_CONTEXT");
+    PipelineHookParamIr header = sourceParam("role", "HTTP_X_QA_ROLE", "HEADER");
+    PipelineHookParamIr cookie = sourceParam("qaCookie", "perc_qa", "COOKIE");
+    PipelineHookParamIr cms =
+        sourceParam("createdBy", "CONTENTSTATUS.CREATEDBY", "CMS_ITEM_STATUS");
+    PipelineHookParamIr dateLiteral = new PipelineHookParamIr("stamp", "2026-01-15T10:30:00Z");
+    dateLiteral.setValueType(PipelineHookParamIr.TYPE_DATE);
+    PipelineHookParamIr dateParam = sourceParam("createdAt", "createdAt", "REQUEST_PARAM");
+    dateParam.setValueType(PipelineHookParamIr.TYPE_DATE);
+    PipelineHookParamIr missing = sourceParam("missingUser", "noSuchKey", "USER_CONTEXT");
+
+    Map<String, Object> resolved =
+        PSPipelineHookParameterResolver.resolve(
+            List.of(user, header, cookie, cms, dateLiteral, dateParam, missing),
+            request.getParams(),
+            request);
+
+    assertEquals("nate", resolved.get("userName"));
+    assertEquals("editor", resolved.get("role"));
+    assertEquals("on", resolved.get("qaCookie"));
+    assertEquals("nate", resolved.get("createdBy"));
+    assertEquals(
+        java.sql.Timestamp.from(java.time.Instant.parse("2026-01-15T10:30:00Z")),
+        resolved.get("stamp"));
+    assertEquals(
+        java.sql.Timestamp.valueOf("2026-02-03 00:00:00"), resolved.get("createdAt"));
+    assertTrue(resolved.containsKey("missingUser"));
+    assertNull(resolved.get("missingUser"));
+
+    PipelineHookParamIr badCms = sourceParam("bad", "BOGUS.COLUMN", "CMS_ITEM_STATUS");
+    assertThrows(
+        PSPipelineIrException.class,
+        () ->
+            PSPipelineHookParameterResolver.resolve(
+                List.of(badCms), request.getParams(), request));
+    PipelineHookParamIr badDate = new PipelineHookParamIr("badDate", "not-a-date");
+    badDate.setValueType(PipelineHookParamIr.TYPE_DATE);
+    assertThrows(
+        PSPipelineIrException.class,
+        () -> PSPipelineHookParameterResolver.resolve(List.of(badDate), Map.of()));
+  }
+
+  @Test
+  @DisplayName("validator accepts Value-system sources and DATE, rejects bad shapes (#8552)")
+  void validator_acceptsValueSystemSourcesAndDate() throws Exception {
+    PipelineHooksIr valid = new PipelineHooksIr();
+    PipelineHookIr hook = hookWithRef(PSPipelineBuiltinExits.REF_MARK_RESULT);
+    hook.setCondition("user.roles contains Admin");
+    PipelineHookParamIr user = sourceParam("userName", "name", "USER_CONTEXT");
+    PipelineHookParamIr header = sourceParam("role", "X-QA-Role", "HEADER");
+    PipelineHookParamIr cookie = sourceParam("qaCookie", "perc_qa", "COOKIE");
+    PipelineHookParamIr cms =
+        sourceParam("createdBy", "CONTENTSTATUS.CREATEDBY", "CMS_ITEM_STATUS");
+    PipelineHookParamIr date = new PipelineHookParamIr("stamp", "2026-01-15");
+    date.setValueType(PipelineHookParamIr.TYPE_DATE);
+    hook.setParameters(List.of(user, header, cookie, cms, date));
+    valid.setPost(List.of(hook));
+    PSPipelineHooksValidator.validate(valid);
+
+    PipelineHookIr blankHeader = hookWithRef(PSPipelineBuiltinExits.REF_MARK_RESULT);
+    blankHeader.setParameters(List.of(sourceParam("role", " ", "HEADER")));
+    assertInvalid(blankHeader);
+    PipelineHookIr badCms = hookWithRef(PSPipelineBuiltinExits.REF_MARK_RESULT);
+    badCms.setParameters(List.of(sourceParam("createdBy", "BOGUS.COLUMN", "CMS_ITEM_STATUS")));
+    assertInvalid(badCms);
+    PipelineHookIr badDate = hookWithRef(PSPipelineBuiltinExits.REF_MARK_RESULT);
+    PipelineHookParamIr badDateParam = new PipelineHookParamIr("when", "not-a-date");
+    badDateParam.setValueType(PipelineHookParamIr.TYPE_DATE);
+    badDate.setParameters(List.of(badDateParam));
+    assertInvalid(badDate);
+    PipelineHookIr badCondition = hookWithRef(PSPipelineBuiltinExits.REF_MARK_RESULT);
+    badCondition.setCondition("cms.BOGUS.COLUMN == x");
+    assertInvalid(badCondition);
+  }
+
+  @Test
+  @DisplayName("executor resolves Value-system params and gates hooks by Value-system conditions")
+  void executor_resolvesValueSystemParamsAndConditions() throws Exception {
+    PipelineIrDocument doc = new PipelineIrDocument();
+    doc.getApp().setName("valueHooksApp");
+    PipelineResourceIr res = new PipelineResourceIr();
+    res.setName("R");
+    res.setKind(PipelineResourceIr.KIND_QUERY);
+    doc.getResources().add(res);
+    PipelineExecuteRequest req = PipelineExecuteRequest.empty();
+    req.setUserContext(Map.of("name", "nate", "roles", List.of("Admin")));
+    req.setHeaders(Map.of("X-QA-Role", "editor"));
+    PipelineHookContextFixture fixture = new PipelineHookContextFixture(doc, res, req);
+    PipelineExecuteResult result = new PipelineExecuteResult();
+    result.setAppName("valueHooksApp");
+
+    PSPipelineHookExecutor executor = new PSPipelineHookExecutor();
+
+    // Post-hook stamps createdBy from USER_CONTEXT and a Date value when the role gate matches.
+    PipelineHookIr stamp = hookWithRef(PSPipelineBuiltinExits.REF_MARK_RESULT);
+    stamp.setCondition("user.roles contains Admin");
+    PipelineHookParamIr createdBy = sourceParam("createdBy", "name", "USER_CONTEXT");
+    PipelineHookParamIr stampDate = new PipelineHookParamIr("stampDate", "2026-01-15");
+    stampDate.setValueType(PipelineHookParamIr.TYPE_DATE);
+    stamp.setParameters(List.of(createdBy, stampDate));
+    // A second post-hook conditioned on a header that does not match stays skipped (no failure).
+    PipelineHookIr skipped = hookWithRef(PSPipelineBuiltinExits.REF_FAIL);
+    skipped.setCondition("header.X-QA-Role == nobody");
+    executor.runPost(List.of(stamp, skipped), fixture.context, result, null);
+    assertEquals("nate", result.getMeta().get("hook.createdBy"));
+    assertTrue(result.getMeta().get("hook.stampDate") instanceof java.sql.Timestamp);
+    assertTrue(
+        result.getMeta().keySet().stream().noneMatch(k -> k.startsWith("hook.message")),
+        "skipped FAIL hook must not run: " + result.getMeta());
+    assertTrue(
+        fixture.context.getHookTrace().stream().anyMatch(t -> t.contains("skipped (condition)")),
+        "skipped hook trace recorded: " + fixture.context.getHookTrace());
+
+    // Pre-hook writes a Value-system parameter into request params (Scenario P2 createdBy).
+    PipelineHookIr setCreatedBy = hookWithRef(PSPipelineBuiltinExits.REF_SET_REQUEST_PARAM);
+    setCreatedBy.setCondition("header.X-QA-Role == editor");
+    setCreatedBy.setParameters(List.of(sourceParam("createdBy", "name", "USER_CONTEXT")));
+    executor.runPre(List.of(setCreatedBy), fixture.context, null);
+    assertEquals("nate", req.getParams().get("createdBy"));
+  }
+
+  private static PipelineHookParamIr sourceParam(String name, String value, String source) {
+    PipelineHookParamIr param = new PipelineHookParamIr(name, value);
+    param.setSource(source);
+    return param;
+  }
+
+  @Test
   @DisplayName("validator rejects blank/unsafe refs, bad policies, conditions, params")
   void validator_acceptsValidAndRejectsInvalid() throws Exception {
     PipelineHooksIr valid = new PipelineHooksIr();
@@ -217,7 +401,7 @@ class PSPipelineLifecycleHooksTest {
     assertInvalid(dupParams);
     PipelineHookIr badSource = hookWithRef("builtin/pipeline/sys_setRequestParam");
     PipelineHookParamIr badSourceParam = new PipelineHookParamIr("a", "1");
-    badSourceParam.setSource("COOKIE");
+    badSourceParam.setSource("BOGUS");
     badSource.setParameters(List.of(badSourceParam));
     assertInvalid(badSource);
     PipelineHookIr badNumber = hookWithRef("builtin/pipeline/sys_setRequestParam");

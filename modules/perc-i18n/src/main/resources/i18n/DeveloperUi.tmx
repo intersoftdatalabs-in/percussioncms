@@ -5548,5 +5548,68 @@
     <tu tuid="perc.ui.developer@View copied.">
       <tuv xml:lang="en-us"><seg>View copied.</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@User context">
+      <tuv xml:lang="en-us"><seg>User context</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Header">
+      <tuv xml:lang="en-us"><seg>Header</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Cookie">
+      <tuv xml:lang="en-us"><seg>Cookie</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@CMS item status">
+      <tuv xml:lang="en-us"><seg>CMS item status</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Source key or name">
+      <tuv xml:lang="en-us"><seg>Source key or name</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Date (ISO)">
+      <tuv xml:lang="en-us"><seg>Date (ISO)</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@DATE hook parameter values must be ISO date or date-time.">
+      <tuv xml:lang="en-us"><seg>DATE hook parameter values must be ISO date or date-time.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@CMS_ITEM_STATUS hook parameters need TABLE.COLUMN over CONTENTSTATUS, WORKFLOWAPPS, or STATES.">
+      <tuv xml:lang="en-us"><seg>CMS_ITEM_STATUS hook parameters need TABLE.COLUMN over CONTENTSTATUS, WORKFLOWAPPS, or STATES.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Value-system hook parameters need a source name or key.">
+      <tuv xml:lang="en-us"><seg>Value-system hook parameters need a source name or key.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Duplicate selected resource">
+      <tuv xml:lang="en-us"><seg>Duplicate selected resource</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Duplicating…">
+      <tuv xml:lang="en-us"><seg>Duplicating…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Pipeline resource duplicated.">
+      <tuv xml:lang="en-us"><seg>Pipeline resource duplicated.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Bootstrap schema">
+      <tuv xml:lang="en-us"><seg>Bootstrap schema</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Blank">
+      <tuv xml:lang="en-us"><seg>Blank</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@From JSON Schema">
+      <tuv xml:lang="en-us"><seg>From JSON Schema</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@From sample JSON">
+      <tuv xml:lang="en-us"><seg>From sample JSON</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Create a resource from a JSON Schema or infer and enable its inline Page Data Tank schema from a sample JSON document.">
+      <tuv xml:lang="en-us"><seg>Create a resource from a JSON Schema or infer and enable its inline Page Data Tank schema from a sample JSON document.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@JSON Schema or sample JSON document">
+      <tuv xml:lang="en-us"><seg>JSON Schema or sample JSON document</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@{&quot;type&quot;:&quot;object&quot;,&quot;properties&quot;:{&quot;id&quot;:{&quot;type&quot;:&quot;integer&quot;}}}">
+      <tuv xml:lang="en-us"><seg>{"type":"object","properties":{"id":{"type":"integer"}}}</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Enter a JSON Schema or sample JSON document for the selected bootstrap mode.">
+      <tuv xml:lang="en-us"><seg>Enter a JSON Schema or sample JSON document for the selected bootstrap mode.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Enter a new resource name before duplicating the selected resource.">
+      <tuv xml:lang="en-us"><seg>Enter a new resource name before duplicating the selected resource.</seg></tuv>
+    </tu>
   </body>
 </tmx>

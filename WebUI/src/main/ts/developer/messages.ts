@@ -1773,6 +1773,12 @@ export const DEV_MSG_KEYS = {
   PIPE_HOOKS_PARAM_SOURCE: "perc.ui.developer@Source",
   PIPE_HOOKS_SOURCE_LITERAL: "perc.ui.developer@Literal",
   PIPE_HOOKS_SOURCE_REQUEST: "perc.ui.developer@Request param",
+  PIPE_HOOKS_SOURCE_USER_CONTEXT: "perc.ui.developer@User context",
+  PIPE_HOOKS_SOURCE_HEADER: "perc.ui.developer@Header",
+  PIPE_HOOKS_SOURCE_COOKIE: "perc.ui.developer@Cookie",
+  PIPE_HOOKS_SOURCE_CMS_ITEM_STATUS: "perc.ui.developer@CMS item status",
+  PIPE_HOOKS_SOURCE_NAME: "perc.ui.developer@Source key or name",
+  PIPE_HOOKS_PARAM_TYPE_DATE: "perc.ui.developer@Date (ISO)",
   PIPE_HOOKS_PARAM_TYPE: "perc.ui.developer@Type",
   PIPE_HOOKS_ADD_PARAM: "perc.ui.developer@Add parameter",
   PIPE_HOOKS_REMOVE_HOOK: "perc.ui.developer@Remove hook",
@@ -1800,6 +1806,12 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@NUMBER hook parameter values must be numeric.",
   PIPE_HOOKS_PARAM_BOOLEAN_INVALID:
     "perc.ui.developer@BOOLEAN hook parameter values must be true or false.",
+  PIPE_HOOKS_PARAM_DATE_INVALID:
+    "perc.ui.developer@DATE hook parameter values must be ISO date or date-time.",
+  PIPE_HOOKS_PARAM_CMS_INVALID:
+    "perc.ui.developer@CMS_ITEM_STATUS hook parameters need TABLE.COLUMN over CONTENTSTATUS, WORKFLOWAPPS, or STATES.",
+  PIPE_HOOKS_SOURCE_NAME_REQUIRED:
+    "perc.ui.developer@Value-system hook parameters need a source name or key.",
   PIPE_FILTER: "perc.ui.developer@Nested filter groups",
   PIPE_FILTER_HINT:
     "perc.ui.developer@Save nested AND/OR selector groups on this native resource. Test invoke honors the nested predicate against the local/H2 fixture. Malformed groups and non-local HTTP backends are rejected.",
@@ -1990,6 +2002,23 @@ export const DEV_MSG_KEYS = {
   PIPE_RES_DELETE: "perc.ui.developer@Delete selected resource",
   PIPE_RES_DELETING: "perc.ui.developer@Deleting…",
   PIPE_RES_DELETED: "perc.ui.developer@Pipeline resource deleted.",
+  PIPE_RES_DUPLICATE: "perc.ui.developer@Duplicate selected resource",
+  PIPE_RES_DUPLICATING: "perc.ui.developer@Duplicating…",
+  PIPE_RES_DUPLICATED: "perc.ui.developer@Pipeline resource duplicated.",
+  PIPE_RES_BOOTSTRAP_MODE: "perc.ui.developer@Bootstrap schema",
+  PIPE_RES_BOOTSTRAP_BLANK: "perc.ui.developer@Blank",
+  PIPE_RES_BOOTSTRAP_JSON_SCHEMA: "perc.ui.developer@From JSON Schema",
+  PIPE_RES_BOOTSTRAP_SAMPLE_JSON: "perc.ui.developer@From sample JSON",
+  PIPE_RES_BOOTSTRAP_HINT:
+    "perc.ui.developer@Create a resource from a JSON Schema or infer and enable its inline Page Data Tank schema from a sample JSON document.",
+  PIPE_RES_BOOTSTRAP_DOC:
+    "perc.ui.developer@JSON Schema or sample JSON document",
+  PIPE_RES_BOOTSTRAP_DOC_PLACEHOLDER:
+    "perc.ui.developer@{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}",
+  PIPE_RES_BOOTSTRAP_REQUIRED:
+    "perc.ui.developer@Enter a JSON Schema or sample JSON document for the selected bootstrap mode.",
+  PIPE_RES_COPY_NAME_REQUIRED:
+    "perc.ui.developer@Enter a new resource name before duplicating the selected resource.",
   PIPE_RES_CRUD_ERROR: "perc.ui.developer@Could not update pipeline resource.",
   PIPE_FILTER_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving filter groups.",

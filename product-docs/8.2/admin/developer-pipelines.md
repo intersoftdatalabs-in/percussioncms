@@ -49,12 +49,19 @@ calling Admin REST `POST /services/pipelines`,
 stops it on save; enabling starts it on save. Non-Admin sessions do not see the
 lifecycle controls.
 
-In the **Overview → Pipe IR** section, **Admins** can also **Add**, **Update /
-rename**, and **Delete** native IR resources (`QUERY`, `UPDATE`, `BINARY`) via
+In the **Overview → Pipe IR** section, **Admins** can also **Add**, **Duplicate
+selected resource**, **Update / rename**, and **Delete** native IR resources
+(`QUERY`, `UPDATE`, `BINARY`) via
 `POST /services/pipelines/{app}/resources`,
+`POST /services/pipelines/{app}/resources/{resource}/copy`,
 `PUT /services/pipelines/{app}/resources/{resource}`, and
 `DELETE /services/pipelines/{app}/resources/{resource}` without rewriting classic
-XML Applications.
+XML Applications. Add supports a **Bootstrap schema** mode: **Blank** keeps the
+legacy empty resource, **From JSON Schema** validates the supplied inline
+schema, and **From sample JSON** infers an inline schema from a sample JSON
+document; both schema modes attach an enabled inline **Page Data Tank** JSON
+Schema contract to the new resource. Duplicate deep-copies stages, mappings,
+hooks, webhook hooks, binary bindings, and result pages under a new name.
 
 The IR section calls `GET /services/pipelines/{idOrName}/ir`. When a native IR
 file exists under `ObjectStore/pipeline-ir/`, that document is shown (`source`
@@ -121,17 +128,25 @@ stays on `GET …/openapi`.
   `GET/PUT /services/pipelines/{app}/resources/{resource}/hooks`. Each hook
   carries an `extensionRef` (the editor suggests `/services/extensions` catalog
   FQNs and also accepts built-in ids or Java exit class names), ordered
-  **named parameters** (`name`, `value`, `source` = `LITERAL` or
-  `REQUEST_PARAM`, `valueType` = `STRING` | `NUMBER` | `BOOLEAN`), an optional
+  **named parameters** (`name`, `value`, `source` = `LITERAL`,
+  `REQUEST_PARAM`, `USER_CONTEXT`, `HEADER`, `COOKIE`, or `CMS_ITEM_STATUS`,
+  `valueType` = `STRING` | `NUMBER` | `BOOLEAN` | `DATE`), an optional
   **condition** expression, and an `onError` policy of `FAIL` (default: stop
   the pipeline, HTTP 400 from Test invoke) or `CONTINUE` (record the failure in
-  the hook trace and keep going). Conditions are single predicates over request
-  parameters (or `meta.<key>` for post hooks): `name exists`, `name notExists`,
-  `name == value`, `!=`, `>`, `>=`, `<`, `<=`, `contains` with quoted or bare
-  operands; an absent subject never satisfies a comparison. Saving is a full
-  replace (empty lists clear that phase) and validates fail-closed: blank or
-  unsafe extension refs, unknown policies, malformed conditions, duplicate
-  parameter names, and uncoercible numeric/boolean literals return **400**.
+  the hook trace and keep going). Condition subjects resolve request parameters
+  (bare or `param.<key>`), post-hook result metadata (`meta.<key>`), or the
+  server-trusted Value system maps: `user.<key>` (for example `user.roles
+  contains Admin`), `header.<key>` (CGI `HTTP_*` names accepted),
+  `cookie.<key>`, and `cms.TABLE.COLUMN` over `CONTENTSTATUS`, `WORKFLOWAPPS`,
+  or `STATES`. Operators are `exists`, `notExists`, `==`, `!=`, `>`, `>=`,
+  `<`, `<=`, and `contains` with quoted or bare operands; an absent subject
+  never satisfies a comparison, and `contains` matches any element of a
+  collection such as `user.roles`. `DATE` values accept ISO dates/date-times
+  and coerce to a timestamp bind. Saving is a full replace (empty lists clear
+  that phase) and validates fail-closed: blank or unsafe extension refs, unknown
+  policies, malformed conditions, duplicate parameter names, blank Value-system
+  source names, invalid CMS `TABLE.COLUMN` references, and uncoercible
+  numeric/boolean/date literals return **400**.
   Built-in exits are `builtin/pipeline/sys_setRequestParam` (pre: writes named
   parameters into execute request params), `builtin/pipeline/sys_markResult`
   (post: writes named parameters to result meta as `hook.<name>`), and
@@ -216,14 +231,20 @@ stays on `GET …/openapi`.
   (for example `qty > 5`). The condition is one predicate over the source row —
   `exists`, `notExists`, `==`, `!=`, `>`, `>=`, `<`, `<=`, or `contains` — and a
   **false** condition omits that document field for the row at execute time
-  (selectively for HTTP rows and SQL post-projection rows alike). Blank means
-  the mapping always applies; malformed conditions are **400** at save.
+  (selectively for HTTP rows and SQL post-projection rows alike). On SQL
+  **INSERT** and **UPDATE** writes the same condition is evaluated against the
+  input row: a false condition omits the mapped column from the generated
+  INSERT/SET, while a true condition writes the transformed value. Blank means
+  the mapping always applies; malformed conditions are **400** at save and fail
+  closed at execute.
 - **Mapper transforms** apply a safe built-in function to the mapped value after
   it is read: `upper`, `lower`, `trim`, `title`, `slug`, `length`, `default`,
   `prefix`, `suffix`, or `replace`, with comma-separated literal arguments
   (`default`/`prefix`/`suffix` take one argument, `replace` takes a search and
-  a replacement, the rest take none). Unknown transforms and wrong argument
-  counts are **400** at save and fail closed at execute.
+  a replacement, the rest take none). Transforms run in both read (QUERY
+  projection) and write (INSERT/UPDATE column values) directions. Unknown
+  transforms and wrong argument counts are **400** at save and fail closed at
+  execute.
 - **Return empty document when no rows match** (`allowEmptyDocReturn`) is
   honored at runtime in both adapters. When the backend result is empty,
   **checked** returns the empty document (no rows); **unchecked** (the classic
@@ -515,6 +536,29 @@ remains available when a catalog is empty or unavailable.
    note and the manual inputs keep working. Surface-filtered Playwright lives
    under
    `modules/perc-qa-automation/frontend/tests/developer-pipelines-catalog-pickers.spec.js`.
+
+## Product path — resource duplicate & JSON Schema / sample JSON bootstrap
+
+1. As **Admin**, open an application detail page and choose **Edit** so the
+   resource controls unlock.
+2. To **duplicate** a resource, select the source resource name (for example in
+   **Test invoke**), enter the new name and optional description in
+   **Manage resources**, and choose **Duplicate selected resource**. The server
+   deep-copies the source resource's stages, mappings, updater policy, hooks,
+   webhook hooks, binary bindings, and result pages under the new name via
+   `POST /services/pipelines/{app}/resources/{resource}/copy`. A missing source
+   resource is **404**; an existing target name is **409**; a blank or unsafe
+   target name is **400**.
+3. To **bootstrap** a new resource from a schema, enter the resource name, choose
+   **Bootstrap schema** = **From JSON Schema** or **From sample JSON**, paste the
+   schema or sample document, and choose **Add resource**
+   (`POST /services/pipelines/{app}/resources` with `bootstrapMode` and
+   `bootstrapDocument`). **From JSON Schema** validates the inline schema;
+   **From sample JSON** infers an object/array schema (primitive property types,
+   nested objects, and array item types; no required keys are guessed). Both
+   attach an enabled inline **Page Data Tank** JSON Schema contract. Blank or
+   malformed documents, unknown modes, and schema bootstrap on `BINARY`
+   resources fail closed with **400** before anything is persisted.
 
 ## Product path — JDBC datasource backend
 
@@ -852,14 +896,24 @@ matching every payload.
    name**, optional **Condition** (for example `mode == run` or
    `meta.adapterType == HTTP`), and **On error** `FAIL` or `CONTINUE`. Use ↑/↓
    to reorder hooks within a phase.
-3. Add **Named parameters** per hook: **Parameter name**, **Value**, **Source**
-   (`Literal` or `Request param` — request-param sources resolve the execute
-   request parameter at runtime), and **Type** (`String`, `Number`, `Boolean`).
+3. Add **Named parameters** per hook: **Parameter name**, **Source** (`Literal`,
+   `Request param`, `User context`, `Header`, `Cookie`, or `CMS item status`),
+   the source key/name (for example `name`, `X-QA-Role`, `perc_qa`, or
+   `CONTENTSTATUS.CREATEDBY`), and **Type** (`String`, `Number`, `Boolean`, or
+   `Date (ISO)`). Non-literal sources resolve from the execute request's
+   server-trusted context maps, so a `User context`/`name` parameter stamps the
+   authenticated user (for example a `createdBy` pre-hook parameter) and a
+   `CMS item status` parameter reads `TABLE.COLUMN` values over
+   `CONTENTSTATUS`, `WORKFLOWAPPS`, or `STATES`.
+   Conditions can use the same Value system subjects — for example
+   `user.roles contains Admin` to gate a PII-redaction post-hook, or
+   `header.X-QA-Role == editor` — alongside request parameters and
+   `meta.<key>`.
 4. Choose **Save lifecycle hooks**. Blank extension refs, blank or duplicate
-   parameter names, and invalid number/boolean literals fail closed in the
-   editor (no request sent); server-side validation returns **400** with a
-   clear error. Reload the detail page to confirm the saved order and values
-   persist.
+   parameter names, blank source names, invalid CMS references, and invalid
+   number/boolean/date literals fail closed in the editor (no request sent);
+   server-side validation returns **400** with a clear error. Reload the detail
+   page to confirm the saved order and values persist.
 5. Save an **HTTP datasource** tank (bundled HTTP fixture), then open **Test
    invoke**, provide sample params (for example `{"params": {"mode": "run"}}`),
    check **Allow mutations (explicit confirm)**, and choose **Test Invoke
@@ -1220,15 +1274,16 @@ The chrome calls:
 | HTTP tank | `PUT /services/pipelines/{app}/resources/{resource}/backendTank` (**Admin**) |
 | SQL backend tank | `PUT /services/pipelines/{app}/resources/{resource}/sqlBackendTank` (**Admin**; tables + ANSI joins; optional allow-listed `datasourceId` routes execution) |
 | Create resource from table | `POST /services/pipelines/{app}/resources/fromTable` (**Admin**; live JDBC introspection → SQL backend tank + starter `COLUMN` mappings; duplicate **409**) |
+| Create / duplicate resource | `POST /services/pipelines/{app}/resources` (**Admin**; optional `bootstrapMode` `BLANK`\|`JSON_SCHEMA`\|`SAMPLE_JSON` + `bootstrapDocument` attaches an enabled inline Page Data Tank schema); `POST /services/pipelines/{app}/resources/{resource}/copy` (**Admin**; deep copy under `{name, description?}`; duplicate target **409**, missing source **404**) |
 | Guess mappings | `POST /services/pipelines/{app}/resources/{resource}/mapper/guess` (**Admin**; read-only name-similarity preview `{documentFields?, backendColumns?}`; defaults backend columns to live JDBC metadata for a datasource-bound SQL tank) |
 | Selector | `PUT /services/pipelines/{app}/resources/{resource}/selector` (**Admin**; `nativeStatement` single-SELECT validated + `unique` DISTINCT) |
 | Page Data Tank | `PUT /services/pipelines/{app}/resources/{resource}/pageTank` (**Admin**; `schemaSource` absolute URL — a `file` URL must name a catalog schema — + `actionTypeXmlField` + opt-in `jsonSchema` / `jsonSchemaRef` / `jsonSchemaEnabled` contract) |
 | Schema catalog | `GET /services/pipelines/{app}/schemas` (**Admin**; DTD/XSD/JSON/XML schema definitions from the application file tree + server `DTD` directory, each with its ready-to-save `file` URL) |
 | Webhook hooks | `PUT /services/pipelines/{app}/resources/{resource}/webhookHooks` (**Admin**) |
-| Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params, condition, `onError` FAIL\|CONTINUE) |
+| Lifecycle hooks | `GET` / `PUT /services/pipelines/{app}/resources/{resource}/hooks` (**Admin**; ordered pre/post `extensionRef`, named params with `LITERAL`/`REQUEST_PARAM`/`USER_CONTEXT`/`HEADER`/`COOKIE`/`CMS_ITEM_STATUS` sources and `STRING`/`NUMBER`/`BOOLEAN`/`DATE` types, condition over params/`meta.`/`user.`/`header.`/`cookie.`/`cms.`, `onError` FAIL\|CONTINUE) |
 | Filter groups | `PUT /services/pipelines/{app}/resources/{resource}/filterGroup` (**Admin**; predicate `leftKind` `COLUMN` or `FUNCTION` allow-listed SQL function expression, `#8551**) |
 | Function catalog | `GET /services/pipelines/functions` (**Admin**; allow-listed SQL functions, built-in mapper transforms, and registered custom UDFs incl. extension-backed `IPSUdfProcessor` entries, `#8551**) |
-| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform` (built-in, registered UDF, or identity), `transformArgs` (literal or Value-system operands); stage carries `allowEmptyDocReturn`; rows validated against the current backend tank + enabled JSON Schema — inline or `jsonSchemaRef`-backed, loaded fail-closed from the pipeline store — **400** per offending row) |
+| Field mappings | `PUT /services/pipelines/{app}/resources/{resource}/mapper` (**Admin**; rows carry optional `condition`, `transform` (built-in, registered UDF, or identity), `transformArgs` (literal or Value-system operands); conditions/transforms run in QUERY projection and INSERT/UPDATE write direction; stage carries `allowEmptyDocReturn`; rows validated against the current backend tank + enabled JSON Schema — inline or `jsonSchemaRef`-backed, loaded fail-closed from the pipeline store — **400** per offending row) |
 | Update policy | `PUT /services/pipelines/{app}/resources/{resource}/updater` (**Admin**; datasource-bound SQL tanks validate `keyColumns` against live primary-key/unique-index metadata; multi-table tanks require table-qualified `alias.column` keys) |
 | Transaction scope | `PUT /services/pipelines/{app}/resources/{resource}/transactionMode` (**Admin**; `{mode: none\|row\|all}`; update-kind resources only; `all` makes multi-table fan-out atomic) |
 | Edit metadata | `PUT /services/pipelines/{idOrName}` (**Admin**; `{description?, requestRoot?}`; null preserves, blank description clears; locked design **409**) |

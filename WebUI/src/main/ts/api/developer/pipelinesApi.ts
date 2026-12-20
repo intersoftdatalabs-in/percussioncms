@@ -47,6 +47,7 @@ import type {
   PipelinePageDataTank,
   PipelinePager,
   PipelineRequestTrace,
+  PipelineResourceCopyRequest,
   PipelineResourceFromTableRequest,
   PipelineResourceRequest,
   PipelineSchemaCatalogEntry,
@@ -1419,6 +1420,27 @@ export async function createPipelineResource(
   const payload = await post<unknown>(`${PATHS.PIPELINES}/${appKey}/resources`, {
     PipelineResourceRequest: body,
   });
+  return unwrapPipelineIrResource(payload);
+}
+
+/** Jackson WRAP_ROOT_VALUE root for {@link PipelineResourceCopyRequest}. */
+export const PIPELINE_RESOURCE_COPY_REQUEST_ROOT = "PipelineResourceCopyRequest";
+
+/**
+ * POST /services/pipelines/{app}/resources/{resource}/copy — Admin duplicate an
+ * existing native resource under a new name (UI-P-06, #8552).
+ */
+export async function copyPipelineResource(
+  app: string,
+  resource: string,
+  body: PipelineResourceCopyRequest,
+): Promise<PipelineIrResource> {
+  const appKey = encodeURIComponent(app);
+  const resourceKey = encodeURIComponent(resource);
+  const payload = await post<unknown>(
+    `${PATHS.PIPELINES}/${appKey}/resources/${resourceKey}/copy`,
+    { [PIPELINE_RESOURCE_COPY_REQUEST_ROOT]: body },
+  );
   return unwrapPipelineIrResource(payload);
 }
 

@@ -58,6 +58,7 @@ import com.percussion.extension.IPSExtensionManager;
 import com.percussion.rest.pipelines.PipelineFilterGroup;
 import com.percussion.rest.pipelines.PipelineFunctionDescriptor;
 import com.percussion.rest.pipelines.PipelinePageDataTank;
+import com.percussion.rest.pipelines.PipelineResourceCopyRequest;
 import com.percussion.rest.pipelines.PipelineResourceFromTableRequest;
 import com.percussion.rest.pipelines.PipelineResourceRequest;
 import com.percussion.rest.pipelines.PipelineResultPage;
@@ -106,6 +107,8 @@ import com.percussion.services.pipeline.PSPipelineFilterGroup;
 import com.percussion.services.pipeline.PSPipelineFunctionCatalog;
 import com.percussion.services.pipeline.PSPipelineUdfRegistry;
 import com.percussion.services.pipeline.PSPipelineIrException;
+import com.percussion.services.pipeline.PSPipelineIrJsonCodec;
+import com.percussion.services.pipeline.PSPipelineJsonSchemaBootstrap;
 import com.percussion.services.pipeline.PSPipelineJsonSchemaRefLoader;
 import com.percussion.services.pipeline.PSPipelineJsonSchemaValidator;
 import com.percussion.services.pipeline.PSPipelineMappingEvaluator;
@@ -3633,7 +3636,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     String normalizedSource = normalizedSource(dto.getSource());
     param.setSource(normalizedSource);
     String rawValue = dto.getValue();
-    if (PipelineHookParamIr.SOURCE_REQUEST_PARAM.equals(normalizedSource) && rawValue != null) {
+    if (!PipelineHookParamIr.SOURCE_LITERAL.equals(normalizedSource) && rawValue != null) {
       rawValue = rawValue.trim();
     }
     param.setValue(rawValue);
@@ -7185,13 +7188,122 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         resource.setDescription(request.getDescription().trim());
       }
       resource.setRequestPage(requestPage);
+      applyCreateBootstrap(resource, request);
       doc.getResources().add(resource);
       ir.save(doc);
       return resource;
+    } catch (WebApplicationException e) {
+      throw e;
     } catch (PSPipelineIrException e) {
       throw new WebApplicationException(
           e.getMessage() != null ? e.getMessage() : "Failed to create pipeline resource", 400);
     }
+  }
+
+  /**
+   * Apply the optional "From JSON Schema / Sample JSON" bootstrap (parent #1690 §4, #8552) to a
+   * newly created resource: validates the supplied schema (or infers one from the sample document)
+   * and attaches an enabled inline Page Data Tank JSON Schema contract. Blank mode keeps the
+   * legacy blank resource. Unknown modes and malformed documents fail closed with 400 before
+   * anything is persisted.
+   */
+  private static void applyCreateBootstrap(
+      PipelineResourceIr resource, PipelineResourceRequest request) {
+    String mode =
+        request.getBootstrapMode() != null
+            ? request.getBootstrapMode().trim().toUpperCase(Locale.ROOT)
+            : "";
+    if (mode.isEmpty() || "BLANK".equals(mode) || "NONE".equals(mode)) {
+      return;
+    }
+    if (!"JSON_SCHEMA".equals(mode) && !"SAMPLE_JSON".equals(mode)) {
+      throw new WebApplicationException(
+          "bootstrapMode must be BLANK, JSON_SCHEMA, or SAMPLE_JSON", 400);
+    }
+    if (PipelineResourceIr.KIND_BINARY.equals(resource.getKind())) {
+      throw new WebApplicationException(
+          "JSON Schema bootstrap is not supported for BINARY resources", 400);
+    }
+    String document = request.getBootstrapDocument();
+    String schemaText;
+    try {
+      schemaText =
+          "JSON_SCHEMA".equals(mode)
+              ? PSPipelineJsonSchemaBootstrap.validateInlineSchema(document)
+              : PSPipelineJsonSchemaBootstrap.schemaFromSampleJson(document);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Invalid bootstrap document", 400);
+    }
+    PageTankStageIr pageTank = new PageTankStageIr();
+    pageTank.setPresent(true);
+    pageTank.setJsonSchema(requireValidInlineJsonSchema(schemaText));
+    pageTank.setJsonSchemaEnabled(true);
+    PipelineStagesIr stages =
+        resource.getStages() != null ? resource.getStages() : new PipelineStagesIr();
+    stages.setPageTank(pageTank);
+    resource.setStages(stages);
+  }
+
+  /**
+   * Admin: duplicate an existing native pipeline resource (UI-P-06, #8552) as an independent deep
+   * copy under a new name. Duplicate target names are 409; missing source resources are 404.
+   */
+  @Override
+  public PipelineResourceIr copyResource(
+      URI baseUri,
+      String appName,
+      String resourceName,
+      PipelineResourceCopyRequest request) {
+    requireAdmin();
+    String trimmedApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
+    if (request == null) {
+      throw new WebApplicationException("Resource copy body is required", 400);
+    }
+    String newName = requireValidResourceName(request.getName());
+    PSSecurityToken tok = currentPagerToken();
+    String name = resolveApplicationName(trimmedApp, summaryLoader.apply(tok));
+    if (name == null) {
+      throw new WebApplicationException("Application not found", 404);
+    }
+    try {
+      IPSPipelineIrService ir = irSupplier.get();
+      PipelineIrDocument doc = loadOrImportPipelineDocument(ir, name, tok);
+      PipelineResourceIr source = doc.findResource(safeResource);
+      if (source == null) {
+        throw new WebApplicationException("Pipeline resource not found", 404);
+      }
+      if (doc.findResource(newName) != null) {
+        throw new WebApplicationException("Pipeline resource already exists: " + newName, 409);
+      }
+      PipelineResourceIr copy = PSPipelineIrJsonCodec.copyResource(source);
+      copy.setName(newName);
+      if (request.getDescription() != null) {
+        copy.setDescription(request.getDescription().trim());
+      }
+      copy.setRequestPage(copiedRequestPage(source, newName));
+      doc.getResources().add(copy);
+      ir.save(doc);
+      return copy;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Failed to copy pipeline resource", 400);
+    }
+  }
+
+  /** Request page for a duplicated resource: renamed default page, else the source page. */
+  private static String copiedRequestPage(PipelineResourceIr source, String newName) {
+    String page = source != null ? source.getRequestPage() : null;
+    if (StringUtils.isBlank(page)
+        || (source != null
+            && source.getName() != null
+            && page.trim().equals(source.getName().trim()))) {
+      return newName;
+    }
+    return normalizeOptionalRequestPage(page, newName);
   }
 
   /**
