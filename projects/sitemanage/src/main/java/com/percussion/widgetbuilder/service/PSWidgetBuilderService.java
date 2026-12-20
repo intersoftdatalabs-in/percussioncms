@@ -32,6 +32,7 @@ import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.server.PSServer;
 import com.percussion.services.notification.IPSNotificationService;
 import com.percussion.services.widgetbuilder.IPSWidgetBuilderDefinitionDao;
+import com.percussion.services.widgetbuilder.PSWidgetBuilderDefinition;
 import com.percussion.share.service.IPSSystemProperties;
 import com.percussion.widgetbuilder.data.PSWidgetBuilderDefinitionData;
 import com.percussion.widgetbuilder.data.PSWidgetBuilderDefinitionDataList;
@@ -47,6 +48,7 @@ import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import java.io.File;
 import java.io.FileFilter;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -75,6 +77,11 @@ public class PSWidgetBuilderService implements IPSWidgetBuilderService {
   private IPSSystemProperties systemProps;
 
   private static final Logger log = LogManager.getLogger(IPSConstants.WIDGET_BUILDER_LOG);
+
+  private static final String RX_RESOURCES_DIR = "rx_resources";
+  private static final String WIDGETS_GENERATED_DIR = "widgets_generated";
+  private static final String VAR_DIR = "var";
+  private static final String PACKAGE_EXTENSION = ".ppkg";
 
   @Autowired
   public PSWidgetBuilderService(
@@ -105,8 +112,80 @@ public class PSWidgetBuilderService implements IPSWidgetBuilderService {
   @Path("/deployed/{definitionId}")
   @Produces(MediaType.TEXT_PLAIN)
   public boolean isWidgetDefinitionDeployed(@PathParam("definitionId") final long definitionId) {
-    // TODO: Implement actual deployment check logic
-    return true;
+    var definitionOpt = dao.find(definitionId);
+    if (definitionOpt.isEmpty()) {
+      return false;
+    }
+    final String packageFileName;
+    try {
+      // Mirror deployWidget: the generated package is named from the definition spec.
+      packageFileName = buildPackageSpec(definitionOpt.get()).getPackageName() + PACKAGE_EXTENSION;
+    } catch (RuntimeException e) {
+      // An incomplete or malformed definition cannot be deployed by deployWidget().
+      log.debug(
+          "Widget definition {} cannot have been deployed: {}", definitionId, e.getMessage());
+      return false;
+    }
+    return getWidgetPackageDirectories().stream()
+        .map(dir -> dir.resolve(packageFileName))
+        .anyMatch(Files::isRegularFile);
+  }
+
+  /**
+   * Directories where {@link #deployWidget(long)} leaves the generated widget package: the primary
+   * {@code rx_resources/widgets_generated} target, plus the mutable {@code var/widgets_generated}
+   * copy used for persistence in docker SAAS installs.
+   */
+  private List<java.nio.file.Path> getWidgetPackageDirectories() {
+    var rxDir = PSServer.getRxDir().toPath();
+    var primaryDir = rxDir.resolve(RX_RESOURCES_DIR).resolve(WIDGETS_GENERATED_DIR);
+    if (!isSaasEnabled()) {
+      return List.of(primaryDir);
+    }
+    var mutableDir = rxDir.resolve(VAR_DIR).resolve(WIDGETS_GENERATED_DIR);
+    return List.of(primaryDir, mutableDir);
+  }
+
+  private boolean isSaasEnabled() {
+    var serverProps = PSServer.getServerProps();
+    return serverProps != null
+        && StringUtils.equalsIgnoreCase(serverProps.getProperty(SAAS_FLAG), "true");
+  }
+
+  /**
+   * Builds the package specification for a widget definition using the same data source as {@link
+   * #deployWidget(long)}.
+   */
+  private PSWidgetPackageSpec buildPackageSpec(PSWidgetBuilderDefinition definition) {
+    var spec =
+        new PSWidgetPackageSpec(
+            definition.getPrefix().orElse(""),
+            definition.getPublisherUrl().orElse(""),
+            definition.getLabel().orElse(""),
+            definition.getDescription().orElse(""),
+            definition.getVersion().orElse(""),
+            PSServer.getVersion());
+    spec.setResponsive(definition.isResponsive());
+    if (StringUtils.isNotBlank(definition.getWidgetTrayCustomizedIconPath().orElse(""))) {
+      spec.setWidgetTrayCustomizedIconPath(
+          definition.getWidgetTrayCustomizedIconPath().orElse(""));
+    }
+    if (StringUtils.isNotBlank(definition.getToolTipMessage().orElse(""))) {
+      spec.setTooTipMessage(definition.getToolTipMessage().orElse(""));
+    }
+    if (StringUtils.isNotBlank(definition.getFields())) {
+      spec.setFields(PSWidgetBuilderFieldsListData.fromXml(definition.getFields()).getFields());
+    }
+    if (StringUtils.isNotBlank(definition.getCssFiles())) {
+      spec.setCssFiles(
+          PSWidgetBuilderResourceListData.fromXml(definition.getCssFiles()).getResourceList());
+    }
+    if (StringUtils.isNotBlank(definition.getJsFiles())) {
+      spec.setJsFiles(
+          PSWidgetBuilderResourceListData.fromXml(definition.getJsFiles()).getResourceList());
+    }
+    spec.setWidgetHtml(definition.getWidgetHtml());
+    return spec;
   }
 
   @Override
@@ -228,8 +307,8 @@ public class PSWidgetBuilderService implements IPSWidgetBuilderService {
   public void deployWidget(@PathParam("definitionId") final long definitionId) {
     var srcFile =
         new File(PSServer.getRxDir(), "sys_resources/widgetbuilder/percWidgetTemplate.zip");
-    var tmpDir = new File(PSServer.getRxDir(), "rx_resources/widgets_generated/temp");
-    var tgtDir = new File(PSServer.getRxDir(), "rx_resources/widgets_generated");
+    var tgtDir = new File(new File(PSServer.getRxDir(), RX_RESOURCES_DIR), WIDGETS_GENERATED_DIR);
+    var tmpDir = new File(tgtDir, "temp");
     if (!tgtDir.exists() && !tgtDir.mkdirs()) {
       log.error("Unable to create target widget directory: {}", tgtDir.getAbsolutePath());
       throw new RuntimeException(
@@ -245,34 +324,7 @@ public class PSWidgetBuilderService implements IPSWidgetBuilderService {
       Validate.isTrue(definitionOpt.isPresent(), "Widget definition not found for deployment");
       var definition = definitionOpt.get();
       var builder = new PSWidgetPackageBuilder(srcFile, tmpDir);
-      var spec =
-          new PSWidgetPackageSpec(
-              definition.getPrefix().orElse(""),
-              definition.getPublisherUrl().orElse(""),
-              definition.getLabel().orElse(""),
-              definition.getDescription().orElse(""),
-              definition.getVersion().orElse(""),
-              PSServer.getVersion());
-      spec.setResponsive(definition.isResponsive());
-      if (StringUtils.isNotBlank(definition.getWidgetTrayCustomizedIconPath().orElse(""))) {
-        spec.setWidgetTrayCustomizedIconPath(
-            definition.getWidgetTrayCustomizedIconPath().orElse(""));
-      }
-      if (StringUtils.isNotBlank(definition.getToolTipMessage().orElse(""))) {
-        spec.setTooTipMessage(definition.getToolTipMessage().orElse(""));
-      }
-      if (StringUtils.isNotBlank(definition.getFields())) {
-        spec.setFields(PSWidgetBuilderFieldsListData.fromXml(definition.getFields()).getFields());
-      }
-      if (StringUtils.isNotBlank(definition.getCssFiles())) {
-        spec.setCssFiles(
-            PSWidgetBuilderResourceListData.fromXml(definition.getCssFiles()).getResourceList());
-      }
-      if (StringUtils.isNotBlank(definition.getJsFiles())) {
-        spec.setJsFiles(
-            PSWidgetBuilderResourceListData.fromXml(definition.getJsFiles()).getResourceList());
-      }
-      spec.setWidgetHtml(definition.getWidgetHtml());
+      var spec = buildPackageSpec(definition);
       var result = builder.generatePackage(tgtDir, spec);
       if (result.exists()) {
         var client = new PSLocalDeployerClient();
@@ -305,10 +357,9 @@ public class PSWidgetBuilderService implements IPSWidgetBuilderService {
    * @param ppkg Package file to be copied. Null value will result in a RuntimeException thrown
    */
   private void copyWidgetMutables(File ppkg) {
-    if (PSServer.getServerProps() != null
-        && StringUtils.equalsIgnoreCase(PSServer.getServerProps().getProperty(SAAS_FLAG), "true")) {
-      var mutableDir = new File(PSServer.getRxDir(), "var");
-      var mutableWidgetDir = new File(mutableDir, "widgets_generated");
+    if (isSaasEnabled()) {
+      var mutableDir = new File(PSServer.getRxDir(), VAR_DIR);
+      var mutableWidgetDir = new File(mutableDir, WIDGETS_GENERATED_DIR);
       var objectStoreDir = new File(PSServer.getRxDir(), "ObjectStore");
       var mutableObjectStoreDir = new File(mutableDir, "ObjectStore");
 
