@@ -17,6 +17,7 @@
 package com.percussion.rest.acls;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,14 +25,18 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.Guid;
+import com.percussion.rest.GuidList;
 import com.percussion.rest.JacksonContextResolver;
+import com.percussion.rest.ObjectTypeEnum;
 import com.percussion.rest.Status;
 import com.percussion.security.IPSTypedPrincipal;
 import jakarta.ws.rs.WebApplicationException;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -175,5 +180,106 @@ public class AclResourceTest {
 
     assertSame(created, resource.createAcl(request));
     verify(adaptor).createAcl(eq(guid), eq(request.getOwner()));
+  }
+
+  private static GuidList guidListOf(String... stringValues) {
+    GuidList guids = new GuidList();
+    for (String value : stringValues) {
+      Guid guid = new Guid();
+      guid.setStringValue(value);
+      guids.add(guid);
+    }
+    return guids;
+  }
+
+  @Test
+  public void filterByCommunitiesDelegatesToAdaptor() {
+    GuidList requested = guidListOf("0-17-7", "0-17-8");
+    GuidList visible = guidListOf("0-17-7");
+    when(adaptor.filterByCommunities(eq(requested), eq(List.of("Default")))).thenReturn(visible);
+
+    GuidList out = resource.filterByCommunities(requested, List.of("Default"));
+
+    assertSame(visible, out);
+    verify(adaptor).filterByCommunities(eq(requested), eq(List.of("Default")));
+  }
+
+  @Test
+  public void filterByCommunitiesNullOrEmptyInputReturnsEmptyList() {
+    assertNotNull(resource.filterByCommunities(null, List.of("Default")));
+    assertTrue(resource.filterByCommunities(null, List.of("Default")).isEmpty());
+    assertTrue(resource.filterByCommunities(guidListOf("0-17-7"), List.of()).isEmpty());
+    assertTrue(resource.filterByCommunities(guidListOf("0-17-7"), null).isEmpty());
+    assertTrue(resource.filterByCommunities(new GuidList(), List.of("Default")).isEmpty());
+    verify(adaptor, never()).filterByCommunities(any(), any());
+  }
+
+  @Test
+  public void filterByCommunitiesAdaptorNullReturnsEmptyList() {
+    GuidList requested = guidListOf("0-17-7");
+    when(adaptor.filterByCommunities(any(GuidList.class), any())).thenReturn(null);
+
+    GuidList out = resource.filterByCommunities(requested, List.of("UnknownCommunity"));
+
+    assertNotNull(out);
+    assertTrue(out.isEmpty());
+  }
+
+  @Test
+  public void filterByCommunitiesWrapsAdaptorFailure() {
+    GuidList requested = guidListOf("0-17-7");
+    when(adaptor.filterByCommunities(any(GuidList.class), any()))
+        .thenThrow(new RuntimeException("denied"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.filterByCommunities(requested, List.of("Default")));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void findObjectsVisibleToCommunitiesDelegatesToAdaptor() {
+    GuidList visible = guidListOf("0-4-5");
+    when(adaptor.findObjectsVisibleToCommunities(eq(List.of("Default")), eq(ObjectTypeEnum.TEMPLATE)))
+        .thenReturn(visible);
+
+    GuidList out =
+        resource.findObjectsVisibleToCommunities(List.of("Default"), ObjectTypeEnum.TEMPLATE);
+
+    assertSame(visible, out);
+    verify(adaptor)
+        .findObjectsVisibleToCommunities(eq(List.of("Default")), eq(ObjectTypeEnum.TEMPLATE));
+  }
+
+  @Test
+  public void findObjectsVisibleToCommunitiesWithoutCommunitiesReturnsEmptyList() {
+    assertNotNull(resource.findObjectsVisibleToCommunities(null, null));
+    assertTrue(resource.findObjectsVisibleToCommunities(null, null).isEmpty());
+    assertTrue(resource.findObjectsVisibleToCommunities(List.of(), ObjectTypeEnum.TEMPLATE).isEmpty());
+    verify(adaptor, never()).findObjectsVisibleToCommunities(any(), any());
+  }
+
+  @Test
+  public void findObjectsVisibleToCommunitiesAdaptorNullReturnsEmptyList() {
+    when(adaptor.findObjectsVisibleToCommunities(any(), any())).thenReturn(null);
+
+    GuidList out =
+        resource.findObjectsVisibleToCommunities(List.of("UnknownCommunity"), null);
+
+    assertNotNull(out);
+    assertTrue(out.isEmpty());
+  }
+
+  @Test
+  public void findObjectsVisibleToCommunitiesWrapsAdaptorFailure() {
+    when(adaptor.findObjectsVisibleToCommunities(any(), any()))
+        .thenThrow(new RuntimeException("denied"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.findObjectsVisibleToCommunities(List.of("Default"), null));
+    assertEquals(500, ex.getResponse().getStatus());
   }
 }

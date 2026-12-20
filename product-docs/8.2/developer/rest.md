@@ -2184,6 +2184,34 @@ including **Default**, **AnyCommunity**, and any USER you saved (for example Adm
 Entries use `principal.name` only; the principal type lives on `type.type`
 (`USER`, `COMMUNITY`, `ROLE`, …). A bare array body is HTTP 400.
 
+### ACLs by community
+
+Two endpoints filter design-time ACLs and securable objects by community
+runtime visibility (`RUNTIME_VISIBLE`). Both never return `null`: empty or
+missing input yields an empty `GuidList` (HTTP 200), and an unknown community
+name simply matches nothing.
+
+| Method | Path | Parameters |
+|--------|------|------------|
+| `POST` | `/services/acls/community/filter` | Body: `GuidList` JSON array of ACL GUIDs (same shape as `POST /services/acls/bulk`). Query: repeatable `community` (for example `?community=Default&community=MyCommunity`). Returns the subset of the supplied ACL GUIDs whose objects are visible to at least one supplied community. |
+| `GET` | `/services/acls/community` | Query: repeatable `community` (required for a non-empty result) and optional `objectType` (an `ObjectTypeEnum` name such as `TEMPLATE` or `DISPLAY_FORMAT`; omit it to match all types). Returns the GUIDs of objects visible to at least one supplied community. |
+
+Examples:
+
+```text
+POST /services/acls/community/filter?community=Default
+     body: {"GuidList":[{"stringValue":"0-17-7"},{"stringValue":"0-17-8"}]}
+                                       → [{"stringValue":"0-17-7",…}] when only that ACL's
+                                         object is visible
+
+GET  /services/acls/community?community=Default&objectType=TEMPLATE
+                                       → [{"stringValue":"0-4-5",…}] visible template GUIDs
+```
+
+Service failures are HTTP 500, like the other `/services/acls` endpoints. The
+caller supplies community names explicitly; there is no implicit "current
+user's communities" default on `GET /services/acls/community`.
+
 ## Action menus (design catalog)
 
 Content Explorer **action menu** definitions (Developer **Action Menus**) are exposed

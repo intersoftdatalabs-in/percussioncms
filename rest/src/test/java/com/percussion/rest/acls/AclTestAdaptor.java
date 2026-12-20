@@ -75,12 +75,12 @@ public class AclTestAdaptor implements IAclAdaptor {
 
   @Override
   public GuidList filterByCommunities(GuidList aclList, List<String> communityNames) {
-    return null;
+    return new GuidList();
   }
 
   @Override
   public GuidList findObjectsVisibleToCommunities(
       List<String> communityNames, ObjectTypeEnum objectType) {
-    return null;
+    return new GuidList();
   }
 }
