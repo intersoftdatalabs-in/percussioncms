@@ -100,7 +100,7 @@ public class DesignGapTest {
   private static void assertStructuredGapWire(Object dto, String code) {
     ObjectMapper mapper = new JacksonContextResolver().getContext(dto.getClass());
     String json = mapper.writeValueAsString(dto);
-    String expected = "\"designGaps\":[{\"code\":\"" + code + "\"";
+    String expected = "\"designGaps\":[{\"code\":\"%s\"".formatted(code);
     assertTrue(
         json.contains(expected), () -> "expected " + expected + ", got: " + json);
     assertTrue(
