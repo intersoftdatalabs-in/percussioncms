@@ -180,28 +180,39 @@ public final class PSClassicPipelineImporter {
     if (acl == null) {
       return;
     }
+    meta.setAcl(mapAclEntries(acl.getEntries()));
+    meta.setAclMultiMembership(aclMultiMembership(acl));
+  }
+
+  private static List<PipelineAclEntryIr> mapAclEntries(PSCollection aclEntries) {
     List<PipelineAclEntryIr> entries = new ArrayList<>();
-    PSCollection aclEntries = acl.getEntries();
-    if (aclEntries != null) {
-      for (Object o : aclEntries) {
-        if (!(o instanceof PSAclEntry entry)) {
-          continue;
-        }
-        PipelineAclEntryIr ir = new PipelineAclEntryIr();
-        ir.setName(entry.getName());
-        if (entry.isRole()) {
-          ir.setType(PipelineAclEntryIr.TYPE_ROLE);
-        } else if (entry.isGroup()) {
-          ir.setType(PipelineAclEntryIr.TYPE_GROUP);
-        } else {
-          ir.setType(PipelineAclEntryIr.TYPE_USER);
-        }
-        ir.setAccessLevel(entry.getAccessLevel());
-        entries.add(ir);
+    if (aclEntries == null) {
+      return entries;
+    }
+    for (Object o : aclEntries) {
+      if (o instanceof PSAclEntry entry) {
+        entries.add(mapAclEntry(entry));
       }
     }
-    meta.setAcl(entries);
-    meta.setAclMultiMembership(aclMultiMembership(acl));
+    return entries;
+  }
+
+  private static PipelineAclEntryIr mapAclEntry(PSAclEntry entry) {
+    PipelineAclEntryIr ir = new PipelineAclEntryIr();
+    ir.setName(entry.getName());
+    ir.setType(aclEntryType(entry));
+    ir.setAccessLevel(entry.getAccessLevel());
+    return ir;
+  }
+
+  private static String aclEntryType(PSAclEntry entry) {
+    if (entry.isRole()) {
+      return PipelineAclEntryIr.TYPE_ROLE;
+    }
+    if (entry.isGroup()) {
+      return PipelineAclEntryIr.TYPE_GROUP;
+    }
+    return PipelineAclEntryIr.TYPE_USER;
   }
 
   private static String aclMultiMembership(PSAcl acl) {

@@ -4097,6 +4097,67 @@ describe("PipelineDetailPanel", () => {
     expect(putSecurity).not.toHaveBeenCalled();
   });
 
+  it("styles Save security as disabled while the design lock is not held (#8498)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security")).toBeTruthy();
+    });
+    const saveButton = screen.getByTestId("developer-pipe-security-save") as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    expect(saveButton.style.cursor).toBe("not-allowed");
+
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+    await waitFor(() => {
+      expect(saveButton.disabled).toBe(false);
+    });
+    expect(saveButton.style.cursor).toBe("pointer");
+  });
+
+  it("rejects blank recipients, missing server, and invalid key before saving security (#8498)", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-lock-edit"));
+
+    fireEvent.click(screen.getByTestId("developer-pipe-security-recipient-add"));
+    fireEvent.click(screen.getByTestId("developer-pipe-security-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security-save-error").textContent).toBe(
+        DEV_MSG.PIPE_SECURITY_RECIPIENT_REQUIRED,
+      );
+    });
+    expect(putSecurity).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("developer-pipe-security-recipient-name-0"), {
+      target: { value: "ops@example.test" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-security-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security-save-error").textContent).toBe(
+        DEV_MSG.PIPE_SECURITY_SERVER_REQUIRED,
+      );
+    });
+    expect(putSecurity).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("developer-pipe-security-notifier-server"), {
+      target: { value: "smtp.example.test" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-security-encryptor-required"));
+    fireEvent.change(screen.getByTestId("developer-pipe-security-encryptor-key-strength"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(screen.getByTestId("developer-pipe-security-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-security-save-error").textContent).toBe(
+        DEV_MSG.PIPE_SECURITY_KEY_INVALID,
+      );
+    });
+    expect(putSecurity).not.toHaveBeenCalled();
+  });
+
   it("renders numeric validation problem codes without crashing", async () => {
     getApplicationDetail.mockResolvedValue(sampleDetail);
     getApplicationValidation.mockResolvedValue({

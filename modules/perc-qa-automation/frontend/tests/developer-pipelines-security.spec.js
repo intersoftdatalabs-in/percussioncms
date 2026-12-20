@@ -185,7 +185,12 @@ test.describe("Developer Pipelines application security (#8403 / parent #1690)",
 
         await openPipelinesCatalog(page);
         await openPipelineDetail(page, appName);
+        const saveButton = page.locator('[data-testid="developer-pipe-security-save"]');
+        await expect(saveButton).toBeDisabled();
+        await expect(saveButton).toHaveCSS("cursor", "not-allowed");
         await page.locator('[data-testid="developer-pipe-lock-edit"]').click();
+        await expect(saveButton).toBeEnabled();
+        await expect(saveButton).toHaveCSS("cursor", "pointer");
 
         await page.locator('[data-testid="developer-pipe-security-acl-add"]').click();
         const aclRows = page.locator('[data-testid^="developer-pipe-security-acl-row-"]');
