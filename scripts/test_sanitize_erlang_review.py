@@ -23,6 +23,7 @@ from __future__ import annotations
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
@@ -216,6 +217,89 @@ class SanitizeTests(unittest.TestCase):
                     "](scripts/README.md)",
                     out,
                 )
+
+    def test_file_link_username_worktrees_nonexistent_target_rewritten(self) -> None:
+        # No strong candidate exists (target absent from this checkout), yet
+        # the real .opencode/worktrees layout anchor must beat the username
+        # segment equal to ``worktrees``.
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL (#8634; precedent #8628).
+            "- [Deleted.md](file:///home/worktrees/.opencode/worktrees/ws/wt/"
+            "scripts/DeletedFile.md)\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        self.assertIn(
+            # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL (#8634).
+            "](scripts/DeletedFile.md)",
+            out,
+        )
+
+    def test_file_link_username_dot_worktrees_nonexistent_target_rewritten(
+        self,
+    ) -> None:
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL (#8634; precedent #8628).
+            "- [Deleted.md](file:///home/.worktrees/.opencode/worktrees/ws/wt/"
+            "scripts/DeletedFile.md)\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        self.assertIn(
+            # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL (#8634).
+            "](scripts/DeletedFile.md)",
+            out,
+        )
+
+    def test_file_link_no_repo_root_structural_collision_usernames_rewritten(
+        self,
+    ) -> None:
+        # Outside a checkout (structural fallback) the definitive
+        # .opencode/worktrees layout must still beat username collision
+        # segments equal to ``worktrees``/``.worktrees``.
+        urls = (
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL (#8634; precedent #8628).
+            "/home/worktrees/.opencode/worktrees/ws/wt/scripts/README.md",
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL (#8634; precedent #8628).
+            "/home/.worktrees/.opencode/worktrees/ws/wt/scripts/README.md",
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL (#8634; precedent #8628).
+            "/home/nat/.opencode/worktrees/ws/wt/scripts/README.md",
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL (#8634; precedent #8628).
+            "/home/nat/.worktrees/ws/wt/scripts/README.md",
+        )
+        with mock.patch.object(
+            sanitize_erlang_review, "_detect_repo_root", return_value=None
+        ):
+            for url in urls:
+                with self.subTest(url=url):
+                    out = sanitize_erlang_review.sanitize_text(
+                        f"- [README.md](file://{url})\n"
+                    )
+                    self.assertNotIn("file://", out)
+                    self.assertIn(
+                        # mkd-code-review[paths.hardcoded_sep]: expected URL (#8634).
+                        "](scripts/README.md)",
+                        out,
+                    )
+
+    def test_file_link_nested_worktrees_segment_does_not_win_strong_match(
+        self,
+    ) -> None:
+        # A repo path containing a ``worktrees/<a>/<b>/`` segment whose tail
+        # is an existing root file must not strong-match ahead of the real
+        # .opencode/worktrees anchor's weak top-level candidate.
+        out = sanitize_erlang_review.sanitize_text(
+            # mkd-code-review[paths.hardcoded_sep]: redactor fixture URL (#8634; precedent #8628).
+            "- [README.md](file:///home/nat/.opencode/worktrees/ws/wt/scripts/"
+            "worktrees/a/b/README.md)\n",
+            self._REPO_ROOT,
+        )
+        self.assertNotIn("file://", out)
+        self.assertIn(
+            # mkd-code-review[paths.hardcoded_sep]: expected repo-relative URL (#8634).
+            "](scripts/worktrees/a/b/README.md)",
+            out,
+        )
 
     def test_bare_file_url_rewritten(self) -> None:
         out = sanitize_erlang_review.sanitize_text(

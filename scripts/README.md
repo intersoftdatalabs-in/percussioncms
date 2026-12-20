@@ -680,7 +680,13 @@ debug lines.
   (`file://~/.../worktrees/<ws>/<wt>/<repo-path>#L10`, `file:///home/<u>/...`,
   `file:///C:/Users/<u>/...`) → repo-relative `<repo-path>#L10` (only when the
   suffix validates against the detected repo root; illustrative/elided
-  examples such as `file:///C:/...` or `file://localhost/...` are untouched);
+  examples such as `file:///C:/...` or `file://localhost/...` are untouched).
+  Layout-specific anchors (`.opencode/worktrees/<ws>/<wt>/`,
+  `.worktrees/<ws>/<wt>/`) are ranked ahead of bare `worktrees/<wt>/`
+  segments in repo-root and structural-fallback modes, so username segments
+  equal to `worktrees`/`.worktrees` (including nonexistent-target links) and
+  nested `worktrees` segments inside a repo path cannot shadow the real
+  anchor;
   `/home/<u>` / `/Users/<u>` / `C:\Users\<u>` → `~`;
   worktree paths → `<worktree>`; any `.../models.<profile>.toml` path →
   `models.<profile>.toml`; `OPENROUTER_API_KEY` → `<llm-provider-key-env>`;

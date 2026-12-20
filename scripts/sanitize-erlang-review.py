@@ -44,6 +44,12 @@ operator-machine details that must not ship in the repo or on the forge:
   ``file://~/.opencode/...``) are left untouched.
 - ``--fix-file-urls <dir>`` rewrites only ``file://`` links in the checked-in
   backlog, leaving every other byte unchanged (no unrelated churn).
+- Worktree anchors are ranked by layout confidence before validation:
+  ``/.opencode/worktrees/<ws>/<wt>/`` then ``~/.worktrees/<ws>/<wt>/`` then a
+  bare ``worktrees/<wt>/`` segment, in both repo-root and structural-fallback
+  modes. A username equal to ``worktrees``/``.worktrees`` (even when the
+  target file does not exist in this checkout) or a ``worktrees`` segment
+  inside a repo path therefore cannot shadow the real anchor.
 - ``pathlib.Path`` everywhere; no hardcoded filesystem separators; stdlib only.
 - Home-directory collapse (Unix, macOS, and Windows home prefixes) is
   deliberately generic: it redacts ANY username, not just the current
@@ -153,18 +159,36 @@ def _validated_worktree_suffix(
     return None
 
 
-def _structural_worktree_suffix(
-    seg: str, idx: int, segments: list[str], after: list[str]
-) -> list[str] | None:
-    """Repo suffix from the known host layouts when no repo root is known."""
-    two_segment_layout = seg == ".worktrees" or (
-        seg == "worktrees" and idx > 0 and segments[idx - 1] == ".opencode"
-    )
-    if two_segment_layout and len(after) > 2:
-        return after[2:]
-    if seg == "worktrees" and len(after) > 1:
-        return after[1:]
-    return None
+def _worktree_anchor_groups(
+    segments: list[str],
+) -> list[tuple[int, list[list[str]]]]:
+    """Anchor tails grouped by layout confidence, most definitive first.
+
+    ``/.opencode/worktrees/<ws>/<wt>/...`` (OpenCode host layout) ranks
+    ahead of ``~/.worktrees/<ws>/<wt>/...`` (Kilo layout), which ranks
+    ahead of a bare ``worktrees/<wt>/...`` segment. A username segment
+    equal to ``worktrees``/``.worktrees`` therefore cannot shadow the real
+    layout anchor even when the linked target is absent from the checkout,
+    and a later ``worktrees`` segment inside a repo path cannot steal a
+    strong match from the real anchor's weak candidate.
+
+    Each entry pairs the leading segments to drop (layout depth) with the
+    anchor tails in that group.
+    """
+    opencode: list[list[str]] = []
+    kilo: list[list[str]] = []
+    bare: list[list[str]] = []
+    for idx, seg in enumerate(segments):
+        if seg not in _WORKTREE_SEGMENTS:
+            continue
+        after = segments[idx + 1:]
+        if seg == "worktrees" and idx > 0 and segments[idx - 1] == ".opencode":
+            opencode.append(after)
+        elif seg == ".worktrees":
+            kilo.append(after)
+        else:
+            bare.append(after)
+    return [(2, opencode), (2, kilo), (1, bare)]
 
 
 def _strong_first_worktree_suffix(
@@ -172,13 +196,11 @@ def _strong_first_worktree_suffix(
 ) -> list[str] | None:
     """First suffix validating strongly (existing path), else weakly.
 
-    Strong validation across ALL anchors/drops must win before any weak
-    top-level-entry acceptance. Otherwise a username segment equal to
-    ``worktrees``/``.worktrees`` (e.g.
-    ``/home/worktrees/.opencode/worktrees/<ws>/<wt>/scripts/README.md``)
-    is a spurious first anchor whose drop-0 suffix weakly validates
-    (``.opencode`` is a tracked top-level entry), mangling the link
-    before the real later anchor is ever reached.
+    Strong validation across ALL anchors/drops in the group must win before
+    any weak top-level-entry acceptance. Otherwise a spurious anchor whose
+    drop-0 suffix weakly validates (e.g. ``.opencode`` is a tracked
+    top-level entry) would mangle the link before a later real anchor in
+    the same group is reached.
     """
     for strong in (True, False):
         for after in anchors:
@@ -190,6 +212,16 @@ def _strong_first_worktree_suffix(
     return None
 
 
+def _structural_drop_suffix(
+    anchors: list[list[str]], drop: int
+) -> list[str] | None:
+    """First anchor tail after dropping *drop* leading layout segments."""
+    for after in anchors:
+        if len(after) > drop:
+            return after[drop:]
+    return None
+
+
 def _worktree_anchor_suffix(
     segments: list[str], repo_root: Path | None, entries: set[str]
 ) -> list[str] | None:
@@ -197,19 +229,14 @@ def _worktree_anchor_suffix(
 
     Validated against the real repo when known (``<ws>/<wt>/<repo-path>``
     host/Kilo layouts or ``<wt>/<repo-path>``); structural layout only as
-    fallback when the repo root could not be detected.
+    fallback when the repo root could not be detected. Layout-specific
+    anchors are tried before generic ``worktrees`` segments in both modes.
     """
-    if repo_root is not None:
-        anchors = [
-            segments[idx + 1:]
-            for idx, seg in enumerate(segments)
-            if seg in _WORKTREE_SEGMENTS
-        ]
-        return _strong_first_worktree_suffix(anchors, repo_root, entries)
-    for idx, seg in enumerate(segments):
-        if seg not in _WORKTREE_SEGMENTS:
-            continue
-        suffix = _structural_worktree_suffix(seg, idx, segments, segments[idx + 1:])
+    for drop, anchors in _worktree_anchor_groups(segments):
+        if repo_root is not None:
+            suffix = _strong_first_worktree_suffix(anchors, repo_root, entries)
+        else:
+            suffix = _structural_drop_suffix(anchors, drop)
         if suffix is not None:
             return suffix
     return None
