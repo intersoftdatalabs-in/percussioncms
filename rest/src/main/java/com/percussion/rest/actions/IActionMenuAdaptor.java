@@ -47,7 +47,21 @@ public interface IActionMenuAdaptor {
    */
   List<ActionMenu> findAllowedTransitions(Integer[] contentIds, Integer[] assignmentTypeIds);
 
-  /** Finds allowed content types for the given content IDs. */
+  /**
+   * Finds the content-type creation menus allowed for the given folder/item scope.
+   *
+   * <p>Percussion has no per-folder content-type restriction list: creatable types are the
+   * content types visible to a community. When {@code contentIds} is {@code null}/empty
+   * (or carries no positive id) the menus are unscoped — the caller's session-community
+   * list, as before. When folder/item ids are supplied, each id is resolved to its
+   * community and only types visible to those communities are returned (union across ids;
+   * an all-community item imposes no constraint; structured grouping menus are pruned to
+   * surviving leaves). Ids supplied but none resolvable — unknown, or outside the caller's
+   * communities — fail closed with an empty list.
+   *
+   * @param contentIds folder/item ids defining the creation scope; {@code null} allowed
+   * @return allowed content-type menus, never {@code null}
+   */
   List<ActionMenu> findAllowedContentTypes(Integer[] contentIds);
 
   /** Finds allowed templates for the given content ID. */

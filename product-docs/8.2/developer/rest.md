@@ -2201,7 +2201,9 @@ label / description / menuType plus Workbench **Usage**, **Command**, and
 user `MENU` are composed in that chrome via `PUT /services/actions/{idOrName}/children`
 (ordered `ActionMenuList`; identity PUT still ignores nested `children`) —
 see [Developer Action Menus](id:admin-developer-action-menus). Finder helpers
-(`GET /services/actions/find`, content-type and template finders) are unchanged.
+(`GET /services/actions/find`, content-type and template finders) are unchanged by
+catalog writes (the content-type finder itself is scope-aware since #8645; see
+**Allowed content types** below).
 After POST the editor notice confirms the save. Packaged menus (for example
 **Copy**) are **409** on PUT/DELETE, not **404**.
 
@@ -2281,6 +2283,7 @@ children in order (or the previous children when the write was rejected).
 | `PUT` | `/services/actions/{idOrName}/children` | **Admin.** Replace ordered child associations on a user cascading MENU |
 | `DELETE` | `/services/actions/{idOrName}` | **Admin.** Delete a user action menu (`deleteActions`, `ignoreDependencies=false`) |
 | `POST` | `/services/actions/find/transitions` | Allowed workflow transitions for the current user on the given content items (synthesized `MENUITEM`s, not catalog menus) |
+| `POST` | `/services/actions/find/types` | Content-type creation menus allowed for the given folder/item scope (see below) |
 
 JSON may wrap a single item as `ActionMenu`. **Create** `POST /services/actions`
 sends that envelope (or a flat object with `name`). The collection POST is bound
@@ -2303,6 +2306,19 @@ workflow service); `assignmentTypeIds` is a legacy compatibility field that is v
 be positive (**400** otherwise, including a missing/empty body); no session/user is
 **403**; an unknown content id is **404** (generic body, id not echoed); when the user may
 take no transition the result is an empty list (**200**).
+
+**Allowed content types** (`POST /services/actions/find/types`, body
+`{"AllowedContentTypeMenusRequest":{"contentIds":[…]}}` or the flat object) returns the
+content-type creation menus Explorer offers under **New Item**. Percussion has no
+per-folder content-type restriction list — creatable types are the content types visible
+to a community, which is how the legacy generator scoped them (to the session community).
+Supplying folder/item `contentIds` now scopes the result to those items' communities
+(union across ids; an all-community item imposes no constraint; grouped menus are pruned
+to their surviving types). A missing/empty `contentIds` (including `0`, which the reader
+produces for unparsable ids) keeps the legacy session-community list unchanged. Ids that
+supplied a scope but none of which resolve — unknown, or in a community the caller cannot
+see — return an empty list (**200**) rather than creation menus for an unverifiable
+folder.
 
 ## Views (design catalog)
 

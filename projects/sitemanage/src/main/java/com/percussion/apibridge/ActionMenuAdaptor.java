@@ -28,7 +28,10 @@ import com.percussion.cms.objectstore.PSMenuModeContextMapping;
 import com.percussion.cms.objectstore.PSAction;
 import com.percussion.rest.Guid;
 import com.percussion.cms.objectstore.PSChildActions;
+import com.percussion.cms.objectstore.PSComponentSummary;
+import com.percussion.cms.objectstore.PSItemDefSummary;
 import com.percussion.cms.objectstore.PSMenuChild;
+import com.percussion.cms.objectstore.server.PSItemDefManager;
 import com.percussion.rest.actions.ActionMenu;
 import com.percussion.rest.actions.ActionMenuList;
 import com.percussion.rest.actions.ActionMenuModeUIContext;
@@ -73,9 +76,12 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import java.util.concurrent.ConcurrentHashMap;
@@ -130,6 +136,9 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
   private final Supplier<IPSWorkflowService> workflowServiceSupplier;
   private final Supplier<List<String>> userRolesSupplier;
   private final IntSupplier communityIdSupplier;
+  private final Supplier<List<PSActionMenu>> contentTypeMenusSupplier;
+  private final Function<Integer, PSComponentSummary> componentSummaryLoader;
+  private final IntFunction<Set<String>> communityContentTypeNames;
 
   /**
    * How long a bulk-loaded id to uiContexts snapshot stays valid. Explorer calls
@@ -218,6 +227,34 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
       Supplier<IPSWorkflowService> workflowServiceSupplier,
       Supplier<List<String>> userRolesSupplier,
       IntSupplier communityIdSupplier) {
+    this(
+        service,
+        adminChecker,
+        hibernateMenus,
+        uiContextsCacheTtlMillis,
+        workflowServiceSupplier,
+        userRolesSupplier,
+        communityIdSupplier,
+        null,
+        null,
+        null);
+  }
+
+  /**
+   * Package-visible for unit tests covering {@link #findAllowedContentTypes} without a live
+   * content-type menu helper, component-summary loader, or item-def catalog.
+   */
+  ActionMenuAdaptor(
+      IPSUiDesignWs service,
+      BooleanSupplier adminChecker,
+      Supplier<List<PSActionMenu>> hibernateMenus,
+      long uiContextsCacheTtlMillis,
+      Supplier<IPSWorkflowService> workflowServiceSupplier,
+      Supplier<List<String>> userRolesSupplier,
+      IntSupplier communityIdSupplier,
+      Supplier<List<PSActionMenu>> contentTypeMenusSupplier,
+      Function<Integer, PSComponentSummary> componentSummaryLoader,
+      IntFunction<Set<String>> communityContentTypeNames) {
     this.service = service;
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.hibernateMenus = hibernateMenus != null ? hibernateMenus : this::loadHibernateMenus;
@@ -232,6 +269,18 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
         communityIdSupplier != null
             ? communityIdSupplier
             : ActionMenuAdaptor::resolveCurrentCommunityId;
+    this.contentTypeMenusSupplier =
+        contentTypeMenusSupplier != null
+            ? contentTypeMenusSupplier
+            : () -> PSContentTypeActionMenuHelper.getInstance().getContentTypeMenus(null);
+    this.componentSummaryLoader =
+        componentSummaryLoader != null
+            ? componentSummaryLoader
+            : ActionMenuAdaptor::loadVisibleComponentSummary;
+    this.communityContentTypeNames =
+        communityContentTypeNames != null
+            ? communityContentTypeNames
+            : ActionMenuAdaptor::visibleContentTypeNames;
   }
 
   /**
@@ -504,16 +553,190 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
     }
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Percussion creatability has no per-folder content-type restriction list: since the
+   * legacy {@code PSGenerateContentTypeList} extension, the types offered for creation are
+   * the content types visible to a community (session community today). This adaptor now
+   * honors the supplied scope instead of always using the session community:
+   *
+   * <ul>
+   *   <li>{@code null}/empty (or all non-positive) ids stay unscoped: the legacy
+   *       session-community list, unchanged.
+   *   <li>Folder/item ids resolve to their component summaries; the creatable types are
+   *       then the union of the types visible to each resolved item's community (an
+   *       all-community item, community {@code <= 0}, imposes no constraint). Structured
+   *       grouping menus are pruned to surviving leaves.
+   *   <li>Ids supplied but none resolvable (unknown, or outside the caller's communities)
+   *       fail closed with an empty list rather than offering creation menus for an
+   *       unverifiable folder context.
+   * </ul>
+   */
   @Override
   public List<ActionMenu> findAllowedContentTypes(Integer[] contentIds) {
     try {
-      return ApiUtils.convertPSActionMenuList(
-          PSContentTypeActionMenuHelper.getInstance().getContentTypeMenus(null));
+      List<ActionMenu> menus =
+          ApiUtils.convertPSActionMenuList(contentTypeMenusSupplier.get());
+      List<Integer> scopeIds = normalizeScopeIds(contentIds);
+      if (scopeIds.isEmpty()) {
+        return menus;
+      }
+      boolean anyResolved = false;
+      boolean anyAllCommunity = false;
+      Set<Integer> communities = new LinkedHashSet<>();
+      for (int contentId : scopeIds) {
+        PSComponentSummary summary;
+        try {
+          summary = componentSummaryLoader.apply(contentId);
+        } catch (RuntimeException e) {
+          log.debug(
+              "Allowed content-type scope resolution failed for contentId {}: {}",
+              contentId,
+              e.getMessage());
+          continue;
+        }
+        if (summary == null) {
+          continue;
+        }
+        anyResolved = true;
+        int communityId = summary.getCommunityId();
+        if (communityId <= 0) {
+          anyAllCommunity = true;
+        } else {
+          communities.add(communityId);
+        }
+      }
+      if (!anyResolved) {
+        return Collections.emptyList();
+      }
+      if (anyAllCommunity || communities.isEmpty()) {
+        return menus;
+      }
+      Set<String> allowedTypeNames = new LinkedHashSet<>();
+      for (int communityId : communities) {
+        Set<String> names = communityContentTypeNames.apply(communityId);
+        if (names != null) {
+          allowedTypeNames.addAll(names);
+        }
+      }
+      return filterMenusByContentTypeNames(menus, allowedTypeNames);
     } catch (RuntimeException e) {
       log.error("Error finding allowed content-type menus: {}", e.getMessage(), e);
       return Collections.emptyList();
     } finally {
       clearRequestHibernateIndex();
+    }
+  }
+
+  /**
+   * Drops {@code null}/non-positive ids and de-duplicates (first-seen order). The REST
+   * reader already coerces unparsable ids to {@code 0}, so {@code 0} must read as "no
+   * scope", never as a folder. Package-visible for unit tests.
+   */
+  static List<Integer> normalizeScopeIds(Integer[] contentIds) {
+    if (contentIds == null || contentIds.length == 0) {
+      return List.of();
+    }
+    LinkedHashSet<Integer> distinct = new LinkedHashSet<>();
+    for (Integer contentId : contentIds) {
+      if (contentId != null && contentId > 0) {
+        distinct.add(contentId);
+      }
+    }
+    return new ArrayList<>(distinct);
+  }
+
+  /**
+   * Keeps only leaves whose menu name (the content type name) is in {@code
+   * allowedTypeNames} (case-insensitive); parent menus survive only with surviving
+   * children, whose lists are replaced in place. Operates on freshly converted DTOs.
+   * Package-visible for unit tests.
+   */
+  static List<ActionMenu> filterMenusByContentTypeNames(
+      List<ActionMenu> menus, Set<String> allowedTypeNames) {
+    if (menus == null || menus.isEmpty()) {
+      return List.of();
+    }
+    Set<String> allowed = new LinkedHashSet<>();
+    if (allowedTypeNames != null) {
+      for (String name : allowedTypeNames) {
+        if (StringUtils.isNotBlank(name)) {
+          allowed.add(name.trim().toLowerCase(Locale.ROOT));
+        }
+      }
+    }
+    return filterMenuTreeByContentTypeNames(menus, allowed);
+  }
+
+  private static List<ActionMenu> filterMenuTreeByContentTypeNames(
+      List<ActionMenu> menus, Set<String> allowedLowerNames) {
+    List<ActionMenu> out = new ArrayList<>();
+    for (ActionMenu menu : menus) {
+      if (menu == null) {
+        continue;
+      }
+      List<ActionMenu> children = menu.getChildren();
+      if (children == null || children.isEmpty()) {
+        String name = menu.getName();
+        if (name != null && allowedLowerNames.contains(name.trim().toLowerCase(Locale.ROOT))) {
+          out.add(menu);
+        }
+      } else {
+        List<ActionMenu> keptChildren =
+            filterMenuTreeByContentTypeNames(children, allowedLowerNames);
+        if (!keptChildren.isEmpty()) {
+          menu.setChildren(new ActionMenuList(keptChildren));
+          out.add(menu);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Production scope loader: the component summary for {@code contentId}, or {@code null}
+   * when the id is unknown or outside the caller's communities (the raw summary loaders
+   * perform no caller AuthZ check, so the {@link ItemIdentityAdaptor} visibility guard is
+   * applied here exactly as in the identity batch lookup).
+   */
+  static PSComponentSummary loadVisibleComponentSummary(int contentId) {
+    PSComponentSummary summary;
+    try {
+      summary = PSWebserviceUtils.getItemSummary(contentId);
+    } catch (Exception e) {
+      log.debug("Component summary lookup failed for contentId {}: {}", contentId, e.getMessage());
+      return null;
+    }
+    if (summary == null || !ItemIdentityAdaptor.isVisibleToCaller(summary)) {
+      return null;
+    }
+    return summary;
+  }
+
+  /**
+   * Production catalog lookup: names of the content types visible to {@code communityId}
+   * ({@link PSItemDefManager#getSummaries(int)}), which is the same visibility rule the
+   * legacy content-type menu generator applies for the session community. Lookup failures
+   * fail closed with an empty set.
+   */
+  static Set<String> visibleContentTypeNames(int communityId) {
+    try {
+      Set<String> names = new LinkedHashSet<>();
+      for (PSItemDefSummary summary :
+          PSItemDefManager.getInstance().getSummaries(communityId)) {
+        if (summary != null && StringUtils.isNotBlank(summary.getName())) {
+          names.add(summary.getName());
+        }
+      }
+      return names;
+    } catch (RuntimeException e) {
+      log.error(
+          "Failed to list visible content types for community {}: {}",
+          communityId,
+          e.getMessage(),
+          e);
+      return Set.of();
     }
   }
 
