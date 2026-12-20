@@ -739,7 +739,11 @@ marker — so runners on other machines skip it. State: `scratch/claims.json`.
 
 - **Rules in code**: never claims assigned / closed / already-claimed issues
   (returned as `conflicts`); earliest claim comment wins a race; a release
-  removes the label only when no other runner's claim is active; the stale
+  removes the label only when no other runner's claim is active; `claim`
+  treats a label-less claim marker older than `--stale-hours` (default 24) as
+  expired when no open PR covers the issue (#8697) — it posts a `scope=all`
+  release marker first and then claims normally, while a marker whose issue
+  still carries the `in progress` label is never expired by `claim`; the stale
   sweep skips assigned issues, issues with a covering open PR and the current
   cycle's claims. `release-closed` (#6890) releases this cycle's claims whose
   issues are now CLOSED and clears the label from every other CLOSED issue

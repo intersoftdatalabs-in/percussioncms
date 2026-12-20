@@ -52,6 +52,10 @@ Subcommands (all write/refresh ``scratch/claims.json``):
   sweep-stale     clear claims older than ``--stale-hours`` (default 24)
                   with no covering open PR; never touches assigned issues
                   or the current cycle's claims
+  claim           also treats a label-less claim marker older than the
+                  stale window (``--stale-hours``, default 24) with no
+                  covering open PR as expired (#8697): posts a scope=all
+                  release marker, then claims normally
 
 Ties: if two runners claim in the same window, the earliest claim comment
 (GitHub server ``createdAt``) wins; the loser posts a release and yields.
@@ -362,9 +366,10 @@ class Claimer:
         save_state(self.path, self.state)
 
     # -- claim
-    def claim(self, numbers: list[int]) -> dict:
+    def claim(self, numbers: list[int], stale_hours: int = 24) -> dict:
         self._require_cycle()
         claimed, conflicts = [], []
+        covered: set[int] | None = None
         for n in numbers:
             rec = self.state.get("claims", {}).get(str(n), {})
             if rec.get("state") in ("claimed", "pr_opened"):
@@ -377,6 +382,21 @@ class Claimer:
                 self._record(n, state="conflict", reason="lookup_failed")
                 continue
             reason, owner = self._blocked(issue)
+            if reason == "claimed_by_other":
+                others = [a for a in active_claims(issue) if a["cycle"] != self.cycle]
+                mine = [a for a in active_claims(issue) if a["cycle"] == self.cycle]
+                if others and not mine and self._expired_label_less(issue, others, stale_hours):
+                    if covered is None:
+                        covered = covered_issues(self.gh.open_prs())
+                    if n not in covered:
+                        reason, owner = "", ""
+                        self.gh.comment(
+                            n,
+                            self._release_body(
+                                "stale_claim_marker_over_" + str(stale_hours) + "h_no_label",
+                                scope="all",
+                            ),
+                        )
             if reason:
                 conflicts.append({"issue": n, "reason": reason, "owner": owner})
                 self._record(n, state="conflict", reason=reason, owner=owner)
@@ -396,6 +416,23 @@ class Claimer:
             self._record(n, state="claimed", at=iso(self.now()))
             claimed.append(n)
         return {"cycle_id": self.cycle, "claimed": claimed, "conflicts": conflicts}
+
+    def _expired_label_less(self, issue: dict, claims: list[dict], stale_hours: int) -> bool:
+        """True when every claim marker is label-less and older than stale_hours.
+
+        A claim comment whose issue no longer carries the ``in progress``
+        label and whose marker is older than the stale window is dead: a
+        prose-only release removed the label without posting a release
+        marker (#8697). It stays authoritative while the label is present.
+        """
+        if has_label(issue):
+            return False
+        cutoff = self.now() - _dt.timedelta(hours=stale_hours)
+        for a in claims:
+            at = parse_ts(a.get("at") or "")
+            if at is None or at >= cutoff:
+                return False
+        return True
 
     def _blocked(self, issue: dict) -> tuple[str, str]:
         if str(issue.get("state", "OPEN")).upper() != "OPEN":
@@ -627,6 +664,8 @@ def main(argv: list[str] | None = None, runner: Runner = default_runner) -> int:
     s = sub.add_parser("claim")
     s.add_argument("--queue", help="decision-front.json / triage.json")
     s.add_argument("--issues", help="comma-separated issue numbers")
+    s.add_argument("--stale-hours", type=int, default=24,
+                   help="label-less claim markers older than this are expired (default 24)")
 
     s = sub.add_parser("release")
     s.add_argument("--issues", required=True)
@@ -652,7 +691,7 @@ def main(argv: list[str] | None = None, runner: Runner = default_runner) -> int:
         out = c.init(args.cycle_id, Path(args.work_dir))
     elif args.cmd == "claim":
         nums = (queue_numbers(Path(args.queue)) if args.queue else []) + parse_csv(args.issues)
-        out = c.claim(list(dict.fromkeys(nums)))
+        out = c.claim(list(dict.fromkeys(nums)), max(1, args.stale_hours))
     elif args.cmd == "release":
         out = c.release(parse_csv(args.issues), args.reason)
     elif args.cmd == "release-unfinished":
