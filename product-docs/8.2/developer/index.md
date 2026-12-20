@@ -22,10 +22,23 @@ Extension points, REST, assemblers, Virtual Sites, and building Percussion CMS 8
 - [Nav slots manifest authoring](id:developer-nav-slots-manifest)
 - [Form widget rich-text editor](id:developer-widget-editor)
 - [Widget Builder](id:developer-widget-builder)
+- [Auto Translations](id:developer-auto-translations)
+- [Developer Preferences](id:developer-preferences)
+- [Community Visibility Navigator](id:developer-community-visibility)
 - [Calendar 2.0 widget runtime](id:developer-calendar-widget)
 - [Build from source](id:developer-build-source)
 
 Operators using **Developer → Content types** lock/save/copy chrome: [Developer Content Types](id:admin-developer-content-types).
+
+Operators using **Developer → Locales** create/save/delete chrome and the
+auto-translation set editor: [Developer Locales](id:admin-developer-locales),
+[Auto Translations](id:developer-auto-translations).
+
+Operators using **Developer → Preferences** (default object ACL template):
+[Developer Preferences](id:developer-preferences).
+
+Operators using **Developer → Community Visibility** (read-only navigator by
+community and object type): [Community Visibility Navigator](id:developer-community-visibility).
 
 Operators using **Developer → Workflows** allowed content types, create / copy /
 update / delete chrome: [Developer Workflows](id:admin-developer-workflows).
