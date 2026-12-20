@@ -312,6 +312,33 @@ async function seedInboxAssignmentFixture(request, baseUrl, headers, opts = {}) 
 }
 
 /**
+ * DELETE one fixture URL. Cleanup failures are logged (never swallowed)
+ * and reported as status 0.
+ *
+ * @param {import("@playwright/test").APIRequestContext} request
+ * @param {string} url
+ * @param {Record<string, string>} headers admin basic-auth headers
+ * @param {string} label
+ * @returns {Promise<number>} HTTP status, or 0 when the call threw
+ */
+async function deleteFixtureBestEffort(request, url, headers, label) {
+  try {
+    const res = await request.delete(url, {
+      headers: { ...headers, Accept: "application/json" },
+    });
+    if (!res.ok() && res.status() !== 404) {
+      console.warn(`${label} HTTP ${res.status()}`);
+    }
+    return res.status();
+  } catch (err) {
+    const first =
+      String(err && err.message ? err.message : err).split("\n")[0];
+    console.warn(`${label} failed: ${first}`);
+    return 0;
+  }
+}
+
+/**
  * Best-effort recycle + purge of a seeded Inbox fixture. Cleanup failures
  * are logged (never swallowed) but do not fail an otherwise-green test.
  *
@@ -334,42 +361,20 @@ async function cleanupInboxAssignmentFixture(
   const name = String(fixture.name || "").trim();
   const itemId = String(fixture.itemId || "").trim();
   if (name) {
-    try {
-      const res = await request.delete(inboxFixtureRecycleUrl(baseUrl, name), {
-        headers: { ...headers, Accept: "application/json" },
-      });
-      out.recycled = res.status();
-      if (!res.ok() && res.status() !== 404) {
-        console.warn(
-          `inbox fixture recycle ${name} HTTP ${res.status()}`,
-        );
-      }
-    } catch (err) {
-      console.warn(
-        `inbox fixture recycle ${name} failed: ${
-          String(err && err.message ? err.message : err).split("\n")[0]
-        }`,
-      );
-    }
+    out.recycled = await deleteFixtureBestEffort(
+      request,
+      inboxFixtureRecycleUrl(baseUrl, name),
+      headers,
+      `inbox fixture recycle ${name}`,
+    );
   }
   if (itemId) {
-    try {
-      const res = await request.delete(inboxFixturePurgeUrl(baseUrl, itemId), {
-        headers: { ...headers, Accept: "application/json" },
-      });
-      out.purged = res.status();
-      if (!res.ok() && res.status() !== 404) {
-        console.warn(
-          `inbox fixture purge ${itemId} HTTP ${res.status()}`,
-        );
-      }
-    } catch (err) {
-      console.warn(
-        `inbox fixture purge ${itemId} failed: ${
-          String(err && err.message ? err.message : err).split("\n")[0]
-        }`,
-      );
-    }
+    out.purged = await deleteFixtureBestEffort(
+      request,
+      inboxFixturePurgeUrl(baseUrl, itemId),
+      headers,
+      `inbox fixture purge ${itemId}`,
+    );
   }
   return out;
 }
