@@ -713,6 +713,124 @@ function pickSiteTreeNodeTestId(testids, wantedFolded) {
   return sub || pool[0] || null;
 }
 
+/**
+ * One {@code seen} diagnostic entry for a Sites tree node (#8741 —
+ * extracted from {@code openSitesThenPages} in the preview spec).
+ * @param {{testid?: string, nodeName?: string, folderPath?: string, label?: string}} node
+ * @returns {string}
+ */
+function formatSiteTreeSeenEntry(node) {
+  const d = node || {};
+  return `${d.testid || ""}|${d.nodeName || d.label || ""}|${d.folderPath || ""}`;
+}
+
+/**
+ * True when a Sites tree-node descriptor matches the wanted folded site
+ * names; an empty wanted set matches every root (#8741 — extracted from
+ * {@code openSitesThenPages}).
+ * @param {{testid?: string, nodeName?: string, folderPath?: string, label?: string}} node
+ * @param {Iterable<string>} wantedFolded
+ * @returns {boolean}
+ */
+function siteTreeNodeMatchesWanted(node, wantedFolded) {
+  const wanted = [...(wantedFolded || [])].filter(Boolean);
+  if (wanted.length === 0) return true;
+  const d = node || {};
+  return treeNodeMatchesFoldedSite(
+    d.testid || "",
+    d.label || "",
+    d.nodeName || "",
+    wanted,
+    d.folderPath || "",
+  );
+}
+
+/**
+ * Classify Sites tree-node descriptors into diagnostics, all root
+ * testids, and the subset matching the wanted sites — preserving
+ * document order and skipping non-root nodes (#8741 — extracted from
+ * {@code openSitesThenPages}).
+ * @param {Array<object>} nodes tree-node attribute descriptors
+ * @param {Iterable<string>} wantedFolded
+ * @returns {{seen: string[], matchingTestIds: string[], allSiteTestIds: string[]}}
+ */
+function classifySiteTreeNodes(nodes, wantedFolded) {
+  const seen = [];
+  const matchingTestIds = [];
+  const allSiteTestIds = [];
+  for (const node of nodes || []) {
+    if (!node || !isExplorerSiteRootTestId(node.testid)) continue;
+    seen.push(formatSiteTreeSeenEntry(node));
+    allSiteTestIds.push(node.testid);
+    if (siteTreeNodeMatchesWanted(node, wantedFolded)) {
+      matchingTestIds.push(node.testid);
+    }
+  }
+  return { seen, matchingTestIds, allSiteTestIds };
+}
+
+/**
+ * True when a detail-list site row matches the wanted folded sites: the
+ * full row text, or the row's item name, folds to a wanted name; an
+ * empty wanted set matches every row (#8741 — extracted from
+ * {@code openSitesThenPages}).
+ * @param {{rowText?: string, itemName?: string}} row
+ * @param {Iterable<string>} wantedFolded
+ * @returns {boolean}
+ */
+function detailSiteRowMatchesWanted(row, wantedFolded) {
+  const wanted = [...(wantedFolded || [])].filter(Boolean);
+  if (wanted.length === 0) return true;
+  const d = row || {};
+  return (
+    detailRowMatchesFoldedSite(d.rowText || "", wanted) ||
+    treeNodeMatchesFoldedSite("", d.rowText || "", d.itemName || "", wanted)
+  );
+}
+
+/**
+ * Site testids not already tried as name matches, in document order
+ * (#8741 — extracted from {@code openSitesThenPages}).
+ * @param {string[]} allSiteTestIds
+ * @param {string[]} matchingTestIds
+ * @returns {string[]}
+ */
+function nonMatchingSiteTestIds(allSiteTestIds, matchingTestIds) {
+  const matching = new Set(matchingTestIds || []);
+  return [...(allSiteTestIds || [])].filter((id) => !matching.has(id));
+}
+
+/**
+ * True when the spec must fail loudly: a REST-listed page named a site
+ * but no Explorer phase found a previewable row (#8741 — extracted
+ * from {@code openSitesThenPages}).
+ * @param {Iterable<string>} wantedFolded
+ * @param {unknown} listed
+ * @returns {boolean}
+ */
+function shouldThrowNoPreviewableRow(wantedFolded, listed) {
+  const wanted = [...(wantedFolded || [])].filter(Boolean);
+  return wanted.length > 0 && Boolean(listed);
+}
+
+/**
+ * Diagnostic message for {@link shouldThrowNoPreviewableRow} (#8741 —
+ * extracted from {@code openSitesThenPages}).
+ * @param {{listed?: object, listedName?: string, wantedFolded?: Iterable<string>, seen?: string[]}} detail
+ * @returns {string}
+ */
+function formatNoPreviewableRowError(detail = {}) {
+  const listed = detail.listed || {};
+  const label = detail.listedName || listed.id || "";
+  const wanted = [...(detail.wantedFolded || [])].filter(Boolean);
+  const seen = detail.seen || [];
+  return (
+    `REST listed page ${label} but Explorer list has no ` +
+    `previewable row after opening site among ${wanted.join(", ")} ` +
+    `(tree=${seen.join("; ") || "none"})`
+  );
+}
+
 module.exports = {
   TEST_IDS,
   explorerEntryUrl,
@@ -750,4 +868,11 @@ module.exports = {
   isExplorerSiteRootTestId,
   pickSiteTreeNodeTestId,
   classifyListSnapshot,
+  formatSiteTreeSeenEntry,
+  siteTreeNodeMatchesWanted,
+  classifySiteTreeNodes,
+  detailSiteRowMatchesWanted,
+  nonMatchingSiteTestIds,
+  shouldThrowNoPreviewableRow,
+  formatNoPreviewableRowError,
 };
