@@ -121,7 +121,9 @@ vars actually reach the plugin and the bash tool.
   `opencode-go/muse-ember-1.1` (while `erlang-review` shells out to
   `agy` `gemini-helium-low` with `codex` fallback, and
   `scripts/night-backlog-refill.py` falls back to `codex exec` when `agy`
-  fails or is unavailable). If an overridden `google-ai-plan` run hits quota
+  fails or is unavailable; its low-water count is **product-only** —
+  actionable `tech-debt` / p7 / p8 `Residual:` issues are reported as
+  `actionable_debt_count` but never suppress the FAT product refill). If an overridden `google-ai-plan` run hits quota
   exhaustion, `.opencode/plugins/night/index.ts` records a cooldown marker at
   `<worktree>/scratch/google-ai-plan-quota.json` and switches editing/fixing
   agents to `opencode-go/muse-ember-1.1` (keeping `work-deepseek` on

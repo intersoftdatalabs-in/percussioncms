@@ -45,6 +45,26 @@ def test_is_actionable_issue_filters_blocked_in_progress_assigned_and_epics():
     assert mod.is_actionable_issue({"title": "[8.2] Developer module — post-P0 follow-ons", "labels": [], "assignees": []}) is False
 
 
+def test_is_debt_issue_and_product_actionable_classification():
+    mod = _load_module()
+    residual = {
+        "title": "Residual: deployer: complexity.cognitive",
+        "labels": [{"name": "p8"}, {"name": "tech-debt"}],
+        "assignees": [],
+    }
+    assert mod.is_debt_issue(residual) is True
+    assert mod.is_product_actionable_issue(residual) is False
+    # p7/p8 priority alone is debt even without the tech-debt label (#8596 shape).
+    assert mod.is_debt_issue({"title": "Residual: x", "labels": [{"name": "p8"}], "assignees": []}) is True
+    # tech-debt label wins over a product priority.
+    assert mod.is_debt_issue({"title": "x", "labels": [{"name": "p2"}, {"name": "tech-debt"}], "assignees": []}) is True
+    product = {"title": "[4530] Next slice", "labels": [{"name": "p2"}, {"name": "enhancement"}], "assignees": []}
+    assert mod.is_debt_issue(product) is False
+    assert mod.is_product_actionable_issue(product) is True
+    # Unlabeled-priority builder output still counts as product (conservative).
+    assert mod.is_product_actionable_issue({"title": "Task", "labels": [], "assignees": []}) is True
+
+
 def test_compute_refill_deficit_thresholds():
     mod = _load_module()
     assert mod.compute_refill_deficit(12, low_water=12, target=24, max_issues=18) == 0
@@ -188,6 +208,102 @@ def test_run_refill_orchestration_gates_and_dry_run(tmp_path):
     assert payload["status"] == "refill_completed"
     assert len(invoked) == 1
     assert (tmp_path / "night-refill.state").read_text(encoding="utf-8").strip() == "500000"
+
+
+def test_run_refill_deficit_ignores_actionable_debt(tmp_path):
+    """Regression (2026-12-20): p8 Residual debt must not suppress the refill.
+
+    Live shape that night: actionable total 16-21 (above low-water 12) but
+    only ~4 product slices open — every cycle returned above_low_water and
+    the FAT product refill never fired.
+    """
+    mod = _load_module()
+    ok_auth = lambda: "✓ Logged in to github.com account natechadwick-intsof\n- Active account: true\n"
+    product = [
+        {"number": i, "title": f"[4530] Slice {i}", "labels": [{"name": "p2"}], "assignees": []}
+        for i in range(1, 5)
+    ]
+    debt = [
+        {
+            "number": 100 + i,
+            "title": f"Residual: module-{i}: complexity.cognitive",
+            "labels": [{"name": "p8"}, {"name": "tech-debt"}],
+            "assignees": [],
+        }
+        for i in range(16)
+    ]
+    rc, payload = mod.run_refill(
+        repo="org/repo",
+        low_water=12,
+        target=24,
+        max_issues=18,
+        cooldown_secs=21600,
+        state_dir=tmp_path,
+        worktree=tmp_path,
+        model="gemini-pro-orchestrator-neon",
+        effort="",
+        timeout_secs=1800,
+        expected_gh_account="natechadwick-intsof",
+        dry_run=True,
+        get_auth_output=ok_auth,
+        fetch_open_issues=lambda r: product + debt,
+    )
+    assert rc == 0
+    assert payload["status"] == "dry_run_would_refill"
+    assert payload["actionable_count"] == 4
+    assert payload["actionable_debt_count"] == 16
+    assert payload["actionable_total_count"] == 20
+    assert payload["deficit"] == 18
+
+    # Product at/above low-water still suppresses, with debt audited separately.
+    product12 = product + [
+        {"number": 50 + i, "title": f"[1690] Slice {i}", "labels": [{"name": "p2"}], "assignees": []}
+        for i in range(8)
+    ]
+    rc, payload = mod.run_refill(
+        repo="org/repo",
+        low_water=12,
+        target=24,
+        max_issues=18,
+        cooldown_secs=21600,
+        state_dir=tmp_path,
+        worktree=tmp_path,
+        model="gemini-pro-orchestrator-neon",
+        effort="",
+        timeout_secs=1800,
+        expected_gh_account="natechadwick-intsof",
+        dry_run=True,
+        get_auth_output=ok_auth,
+        fetch_open_issues=lambda r: product12 + debt,
+    )
+    assert rc == 0
+    assert payload["status"] == "above_low_water"
+    assert payload["actionable_count"] == 12
+    assert payload["actionable_debt_count"] == 16
+
+    # Completed payloads carry the same auditable breakdown.
+    rc, payload = mod.run_refill(
+        repo="org/repo",
+        low_water=12,
+        target=24,
+        max_issues=18,
+        cooldown_secs=21600,
+        state_dir=tmp_path,
+        worktree=tmp_path,
+        model="gemini-pro-orchestrator-neon",
+        effort="",
+        timeout_secs=1800,
+        expected_gh_account="natechadwick-intsof",
+        dry_run=False,
+        get_auth_output=ok_auth,
+        fetch_open_issues=lambda r: product + debt,
+        invoke_agy=lambda c, w, t, l: 0,
+    )
+    assert rc == 0
+    assert payload["status"] == "refill_completed"
+    assert payload["actionable_count"] == 4
+    assert payload["actionable_debt_count"] == 16
+    assert payload["actionable_total_count"] == 20
 
 
 def test_run_refill_does_not_stamp_cooldown_on_failure(tmp_path):
