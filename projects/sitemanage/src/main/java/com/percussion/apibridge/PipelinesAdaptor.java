@@ -260,6 +260,25 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   private static final java.util.Set<String> SCHEMA_CATALOG_EXTENSIONS =
       java.util.Set.of(".dtd", ".xsd", ".json", ".xml");
 
+  /** Exact normalized SQL join-type tokens mapped to their canonical IR join type. */
+  private static final Map<String, String> SQL_JOIN_TYPE_ALIASES =
+      Map.ofEntries(
+          Map.entry("INNER", BackendJoinIr.TYPE_INNER),
+          Map.entry("INNERJOIN", BackendJoinIr.TYPE_INNER),
+          Map.entry("INNER_JOIN", BackendJoinIr.TYPE_INNER),
+          Map.entry("LEFT", BackendJoinIr.TYPE_LEFT),
+          Map.entry("LEFTOUTER", BackendJoinIr.TYPE_LEFT),
+          Map.entry("LEFT_OUTER", BackendJoinIr.TYPE_LEFT),
+          Map.entry("LEFT_OUTER_JOIN", BackendJoinIr.TYPE_LEFT),
+          Map.entry("RIGHT", BackendJoinIr.TYPE_RIGHT),
+          Map.entry("RIGHTOUTER", BackendJoinIr.TYPE_RIGHT),
+          Map.entry("RIGHT_OUTER", BackendJoinIr.TYPE_RIGHT),
+          Map.entry("RIGHT_OUTER_JOIN", BackendJoinIr.TYPE_RIGHT),
+          Map.entry("FULL", BackendJoinIr.TYPE_FULL),
+          Map.entry("FULLOUTER", BackendJoinIr.TYPE_FULL),
+          Map.entry("FULL_OUTER", BackendJoinIr.TYPE_FULL),
+          Map.entry("FULL_OUTER_JOIN", BackendJoinIr.TYPE_FULL));
+
   static final String ADMIN_REQUIRED =
       "Admin role required to start, stop, enable, disable, validate, import or export applications, persist HTTP backend tanks, persist selector or Page Data Tank authoring, persist filter groups, persist binary resources, persist result pages, or manage request tracing";
 
@@ -1211,14 +1230,8 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
   public PipelineTestInvokeResult testInvoke(
       URI baseUri, String appName, String resourceName, PipelineTestInvokeRequest request) {
     // baseUri builds the trace link; validation mirrors execute (no path echo on errors).
-    if (StringUtils.isBlank(appName) || !isSafeApplicationName(appName.trim())) {
-      throw new WebApplicationException("Invalid pipeline application name", 400);
-    }
-    if (StringUtils.isBlank(resourceName) || !isSafeResourceName(resourceName.trim())) {
-      throw new WebApplicationException("Invalid pipeline resource name", 400);
-    }
-    String safeApp = appName.trim();
-    String safeResource = resourceName.trim();
+    String safeApp = requireValidApplicationName(appName);
+    String safeResource = requireValidResourceName(resourceName);
     PipelineTestInvokeRequest req = request != null ? request : new PipelineTestInvokeRequest();
     IPSPipelineRuntimeService runtime = runtimeSupplier.get();
     enforceActiveGate(safeApp);
@@ -1230,6 +1243,29 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (resource == null) {
       throw new WebApplicationException("Pipeline application or resource not found", 404);
     }
+    requireExplicitConfirmForTestInvoke(doc, resource, req);
+    PipelineExecuteRequest exec = toTestInvokeExecuteRequest(req);
+    try {
+      PipelineExecuteResult result = runtime.execute(doc, resource, exec);
+      PipelineTestInvokeResult out = new PipelineTestInvokeResult();
+      out.setResult(result);
+      if (isCurrentUserAdmin()) {
+        out.setTrace(runtime.getLastTrace(safeApp));
+      }
+      out.setTraceUri(testInvokeTraceUri(baseUri, safeApp));
+      return out;
+    } catch (PSPipelineIrException e) {
+      throw toExecuteFailure(e, "Pipeline test invoke failed");
+    }
+  }
+
+  /**
+   * Test invoke is read-only unless the caller passes {@code confirm=true}: update-kind resources
+   * and resources/apps with webhooks, lifecycle hooks, or a configured notifier fail closed with
+   * 400 in this fixed order.
+   */
+  private static void requireExplicitConfirmForTestInvoke(
+      PipelineIrDocument doc, PipelineResourceIr resource, PipelineTestInvokeRequest req) {
     if (PipelineResourceIr.KIND_UPDATE.equals(resource.getKind())
         && !Boolean.TRUE.equals(req.getConfirm())) {
       throw new WebApplicationException(
@@ -1255,6 +1291,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
               + " without it test invoke is read-only and no notification is sent",
           400);
     }
+  }
+
+  /** Maps a test-invoke body to the runtime execute request and stamps trusted context. */
+  private PipelineExecuteRequest toTestInvokeExecuteRequest(PipelineTestInvokeRequest req) {
     PipelineExecuteRequest exec = new PipelineExecuteRequest();
     exec.setParams(req.getParams());
     exec.setRows(req.getRows());
@@ -1263,18 +1303,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     exec.setPage(req.getPage());
     exec.setPageSize(req.getPageSize());
     populateTrustedContext(exec);
-    try {
-      PipelineExecuteResult result = runtime.execute(doc, resource, exec);
-      PipelineTestInvokeResult out = new PipelineTestInvokeResult();
-      out.setResult(result);
-      if (isCurrentUserAdmin()) {
-        out.setTrace(runtime.getLastTrace(safeApp));
-      }
-      out.setTraceUri(testInvokeTraceUri(baseUri, safeApp));
-      return out;
-    } catch (PSPipelineIrException e) {
-      throw toExecuteFailure(e, "Pipeline test invoke failed");
-    }
+    return exec;
   }
 
   /**
@@ -1303,7 +1332,13 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     } catch (RuntimeException e) {
       log.debug("No current PSRequest while building trusted pipeline context: {}", e.getMessage());
     }
-    // VAL-04: authenticated user context from the user service.
+    applyTrustedUserContext(req);
+    applyTrustedServletContext(req, psReq);
+    applyTrustedCmsItemStatus(req, psReq);
+  }
+
+  /** VAL-04: authenticated user context from the user service. */
+  private void applyTrustedUserContext(PipelineExecuteRequest req) {
     try {
       if (userService != null) {
         PSCurrentUser current = userService.getCurrentUser();
@@ -1314,7 +1349,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     } catch (Exception e) {
       log.warn("Unable to resolve trusted user context for pipeline execute: {}", e.getMessage());
     }
-    // VAL-03: headers + cookies from the live servlet request.
+  }
+
+  /** VAL-03: headers + cookies from the live servlet request. */
+  private void applyTrustedServletContext(PipelineExecuteRequest req, PSRequest psReq) {
     try {
       HttpServletRequest servletReq = psReq != null ? psReq.getServletRequest() : null;
       if (servletReq != null) {
@@ -1326,7 +1364,10 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     } catch (RuntimeException e) {
       log.warn("Unable to resolve trusted header/cookie context: {}", e.getMessage());
     }
-    // VAL-05: CMS item status for the sys_contentid in scope (servlet param wins, then body params).
+  }
+
+  /** VAL-05: CMS item status for the sys_contentid in scope (servlet param wins, then body params). */
+  private void applyTrustedCmsItemStatus(PipelineExecuteRequest req, PSRequest psReq) {
     try {
       String contentId = psReq != null ? psReq.getParameter(IPSHtmlParameters.SYS_CONTENTID) : null;
       if (StringUtils.isBlank(contentId) && req.getParams() != null) {
@@ -1916,31 +1957,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
         throw new WebApplicationException("Pipeline application or resource not found", 404);
       }
       PipelineResourceIr resourceIr = doc.findResource(safeResource);
-      if (resourceIr == null
-          || resourceIr.getStages() == null
-          || resourceIr.getStages().getBackendTank() == null
-          || !resourceIr.getStages().getBackendTank().isDatasourceAdapter()) {
-        throw new WebApplicationException("No datasource backend configured", 404);
-      }
-      BackendTankStageIr tank = resourceIr.getStages().getBackendTank();
-      String removedId = tank.getDatasourceId();
-      tank.setDatasourceId(null);
-      if (BackendTankStageIr.ADAPTER_JDBC.equalsIgnoreCase(
-          tank.getAdapterType() != null ? tank.getAdapterType().trim() : "")) {
-        tank.setAdapterType(null);
-      }
-      boolean hasTables = tank.getTables() != null && !tank.getTables().isEmpty();
-      boolean hasJoins = tank.getJoins() != null && !tank.getJoins().isEmpty();
-      if (!hasTables && !hasJoins) {
-        tank.setPresent(false);
-      }
+      BackendTankStageIr tank = requireDatasourceBackendTank(resourceIr);
+      String removedId = clearDatasourceBinding(tank);
       ir.save(doc);
 
-      PipelineDatasourceBackend removed = new PipelineDatasourceBackend();
-      removed.setAdapterType(BackendTankStageIr.ADAPTER_JDBC);
-      removed.setDatasourceId(removedId);
-      removed.setConnectionMessage("Datasource backend removed for '" + removedId + "'");
-      return removed;
+      return toRemovedDatasourceBackend(removedId);
     } catch (PSPipelineIrException e) {
       String msg = e.getMessage() != null ? e.getMessage() : "Failed to remove datasource backend";
       if (isNotFoundMessage(msg)) {
@@ -1948,6 +1969,45 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       }
       throw new WebApplicationException(msg, 400);
     }
+  }
+
+  /** Returns the resource's datasource-backed tank or fails closed with 404. */
+  private static BackendTankStageIr requireDatasourceBackendTank(PipelineResourceIr resourceIr) {
+    if (resourceIr == null
+        || resourceIr.getStages() == null
+        || resourceIr.getStages().getBackendTank() == null
+        || !resourceIr.getStages().getBackendTank().isDatasourceAdapter()) {
+      throw new WebApplicationException("No datasource backend configured", 404);
+    }
+    return resourceIr.getStages().getBackendTank();
+  }
+
+  /**
+   * Clears the datasource binding on the tank (dropping the JDBC marker and presence when no
+   * tables/joins remain) and returns the removed datasource id.
+   */
+  private static String clearDatasourceBinding(BackendTankStageIr tank) {
+    String removedId = tank.getDatasourceId();
+    tank.setDatasourceId(null);
+    if (BackendTankStageIr.ADAPTER_JDBC.equalsIgnoreCase(
+        tank.getAdapterType() != null ? tank.getAdapterType().trim() : "")) {
+      tank.setAdapterType(null);
+    }
+    boolean hasTables = tank.getTables() != null && !tank.getTables().isEmpty();
+    boolean hasJoins = tank.getJoins() != null && !tank.getJoins().isEmpty();
+    if (!hasTables && !hasJoins) {
+      tank.setPresent(false);
+    }
+    return removedId;
+  }
+
+  /** Converts the removed datasource binding to the REST echo shape. */
+  private static PipelineDatasourceBackend toRemovedDatasourceBackend(String removedId) {
+    PipelineDatasourceBackend removed = new PipelineDatasourceBackend();
+    removed.setAdapterType(BackendTankStageIr.ADAPTER_JDBC);
+    removed.setDatasourceId(removedId);
+    removed.setConnectionMessage("Datasource backend removed for '" + removedId + "'");
+    return removed;
   }
 
   @Override
@@ -2980,31 +3040,48 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
           "Resource already has an HTTP backend tank", Response.Status.CONFLICT);
     }
     backend.setPresent(true);
-    if (adapterType != null) {
-      backend.setAdapterType(adapterType);
-    } else if (backend.getAdapterType() == null || backend.getAdapterType().isBlank()) {
-      backend.setAdapterType(BackendTankStageIr.ADAPTER_SQL);
-    }
-    if (datasourceId != null && !clearDatasource) {
-      backend.setDatasourceId(datasourceId);
-    } else if (clearDatasource) {
-      backend.setDatasourceId(null);
-    }
-    String effectiveDatasourceId =
-        backend.getDatasourceId() != null ? backend.getDatasourceId().trim() : "";
-    if (effectiveDatasourceId.isEmpty()
-        && BackendTankStageIr.ADAPTER_JDBC.equalsIgnoreCase(
-            backend.getAdapterType() != null ? backend.getAdapterType().trim() : "")) {
-      // A JDBC adapter marker without a datasource binding routes nothing; normalize
-      // to SQL so direct REST callers cannot persist a dangling JDBC adapter.
-      backend.setAdapterType(BackendTankStageIr.ADAPTER_SQL);
-    }
+    resolveAttachedAdapterType(backend, adapterType);
+    applyTankDatasourceBinding(backend, datasourceId, clearDatasource);
+    normalizeDanglingJdbcAdapter(backend);
     backend.setTables(tables);
     backend.setJoins(joins);
     backend.setJoinCount(joins.size());
     stages.setBackendTank(backend);
     resourceIr.setStages(stages);
     return backend;
+  }
+
+  /** Applied adapter type wins; otherwise a blank stored type defaults to SQL. */
+  private static void resolveAttachedAdapterType(BackendTankStageIr backend, String adapterType) {
+    if (adapterType != null) {
+      backend.setAdapterType(adapterType);
+    } else if (backend.getAdapterType() == null || backend.getAdapterType().isBlank()) {
+      backend.setAdapterType(BackendTankStageIr.ADAPTER_SQL);
+    }
+  }
+
+  /** A non-blank datasource id binds the tank; a blank one clears the stored binding. */
+  private static void applyTankDatasourceBinding(
+      BackendTankStageIr backend, String datasourceId, boolean clearDatasource) {
+    if (datasourceId != null && !clearDatasource) {
+      backend.setDatasourceId(datasourceId);
+    } else if (clearDatasource) {
+      backend.setDatasourceId(null);
+    }
+  }
+
+  /**
+   * A JDBC adapter marker without a datasource binding routes nothing; normalize to SQL so direct
+   * REST callers cannot persist a dangling JDBC adapter.
+   */
+  private static void normalizeDanglingJdbcAdapter(BackendTankStageIr backend) {
+    String effectiveDatasourceId =
+        backend.getDatasourceId() != null ? backend.getDatasourceId().trim() : "";
+    if (effectiveDatasourceId.isEmpty()
+        && BackendTankStageIr.ADAPTER_JDBC.equalsIgnoreCase(
+            backend.getAdapterType() != null ? backend.getAdapterType().trim() : "")) {
+      backend.setAdapterType(BackendTankStageIr.ADAPTER_SQL);
+    }
   }
 
   /**
@@ -3134,6 +3211,20 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     if (tables.size() < 2) {
       return;
     }
+    Map<String, Set<String>> adjacency = buildJoinAdjacency(tables, joins);
+    Set<String> visited = collectReachableAliases(adjacency, tables.get(0));
+    if (visited.size() != adjacency.size()) {
+      throw new WebApplicationException(
+          "SQL backend joins must connect all backend tables"
+              + " (disconnected join graph) on resource: "
+              + resourceName,
+          400);
+    }
+  }
+
+  /** Undirected alias adjacency from persisted tables and join edges (both upper-cased). */
+  private static Map<String, Set<String>> buildJoinAdjacency(
+      List<BackendTableRefIr> tables, List<BackendJoinIr> joins) {
     Map<String, Set<String>> adjacency = new LinkedHashMap<>();
     for (BackendTableRefIr t : tables) {
       adjacency.putIfAbsent(t.getAlias().toUpperCase(Locale.ROOT), new HashSet<>());
@@ -3144,30 +3235,31 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       adjacency.computeIfAbsent(left, k -> new HashSet<>()).add(right);
       adjacency.computeIfAbsent(right, k -> new HashSet<>()).add(left);
     }
+    return adjacency;
+  }
+
+  /** Depth-first reachable aliases starting from {@code startTable}'s alias. */
+  private static Set<String> collectReachableAliases(
+      Map<String, Set<String>> adjacency, BackendTableRefIr startTable) {
     Set<String> visited = new HashSet<>();
     List<String> frontier =
-        new ArrayList<>(List.of(tables.get(0).getAlias().toUpperCase(Locale.ROOT)));
+        new ArrayList<>(List.of(startTable.getAlias().toUpperCase(Locale.ROOT)));
     while (!frontier.isEmpty()) {
       String current = frontier.remove(frontier.size() - 1);
       if (!visited.add(current)) {
         continue;
       }
       Set<String> neighbors = adjacency.get(current);
-      if (neighbors != null) {
-        for (String neighbor : neighbors) {
-          if (!visited.contains(neighbor)) {
-            frontier.add(neighbor);
-          }
+      if (neighbors == null) {
+        continue;
+      }
+      for (String neighbor : neighbors) {
+        if (!visited.contains(neighbor)) {
+          frontier.add(neighbor);
         }
       }
     }
-    if (visited.size() != adjacency.size()) {
-      throw new WebApplicationException(
-          "SQL backend joins must connect all backend tables"
-              + " (disconnected join graph) on resource: "
-              + resourceName,
-          400);
-    }
+    return visited;
   }
 
   /** Normalize a join type to its canonical form; blank means INNER, anything else is 400. */
@@ -3176,26 +3268,9 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       return BackendJoinIr.TYPE_INNER;
     }
     String t = joinType.trim().toUpperCase(Locale.ROOT).replace(' ', '_');
-    if ("INNER".equals(t) || "INNERJOIN".equals(t) || "INNER_JOIN".equals(t)) {
-      return BackendJoinIr.TYPE_INNER;
-    }
-    if ("LEFT".equals(t)
-        || "LEFTOUTER".equals(t)
-        || "LEFT_OUTER".equals(t)
-        || "LEFT_OUTER_JOIN".equals(t)) {
-      return BackendJoinIr.TYPE_LEFT;
-    }
-    if ("RIGHT".equals(t)
-        || "RIGHTOUTER".equals(t)
-        || "RIGHT_OUTER".equals(t)
-        || "RIGHT_OUTER_JOIN".equals(t)) {
-      return BackendJoinIr.TYPE_RIGHT;
-    }
-    if ("FULL".equals(t)
-        || "FULLOUTER".equals(t)
-        || "FULL_OUTER".equals(t)
-        || "FULL_OUTER_JOIN".equals(t)) {
-      return BackendJoinIr.TYPE_FULL;
+    String canonical = SQL_JOIN_TYPE_ALIASES.get(t);
+    if (canonical != null) {
+      return canonical;
     }
     throw new WebApplicationException(
         "SQL backend join " + (index + 1) + " has an unsupported join type", 400);
@@ -4241,27 +4316,31 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     List<PipelineMapperEntry> rows = new ArrayList<>();
     if (stage != null && stage.getMappings() != null) {
       for (MappingEntryIr entry : stage.getMappings()) {
-        if (entry == null) {
-          continue;
+        if (entry != null) {
+          rows.add(toMapperEntry(entry));
         }
-        PipelineMapperEntry row = new PipelineMapperEntry();
-        row.setDocumentField(entry.getDocumentField());
-        row.setBackend(entry.getBackend());
-        row.setBackendKind(entry.getBackendKind());
-        if (entry.getCondition() != null && !entry.getCondition().isBlank()) {
-          row.setCondition(entry.getCondition());
-        }
-        if (entry.getTransform() != null && !entry.getTransform().isBlank()) {
-          row.setTransform(entry.getTransform());
-        }
-        if (entry.getTransformArgs() != null && !entry.getTransformArgs().isEmpty()) {
-          row.setTransformArgs(new ArrayList<>(entry.getTransformArgs()));
-        }
-        rows.add(row);
       }
     }
     out.setMappings(rows);
     return out;
+  }
+
+  /** Convert one persisted IR mapping entry to its REST echo row, eliding blank optional fields. */
+  private static PipelineMapperEntry toMapperEntry(MappingEntryIr entry) {
+    PipelineMapperEntry row = new PipelineMapperEntry();
+    row.setDocumentField(entry.getDocumentField());
+    row.setBackend(entry.getBackend());
+    row.setBackendKind(entry.getBackendKind());
+    if (entry.getCondition() != null && !entry.getCondition().isBlank()) {
+      row.setCondition(entry.getCondition());
+    }
+    if (entry.getTransform() != null && !entry.getTransform().isBlank()) {
+      row.setTransform(entry.getTransform());
+    }
+    if (entry.getTransformArgs() != null && !entry.getTransformArgs().isEmpty()) {
+      row.setTransformArgs(new ArrayList<>(entry.getTransformArgs()));
+    }
+    return row;
   }
 
   @Override
@@ -7050,41 +7129,56 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     try {
       persistOps.saveApplicationMetadata(
           resolved.name, newDescription, newRequestRoot, resolved.token);
-    } catch (WebApplicationException | IllegalStateException e) {
-      throw e;
     } catch (PSNotFoundException e) {
       return null;
-    } catch (PSNonUniqueException e) {
-      throw new WebApplicationException(
+    } catch (Exception e) {
+      throw mapMetadataUpdateFailure(e, resolved.name);
+    }
+    syncNativeIrMetadata(resolved.name, newDescription, newRequestRoot);
+    return detailAfterLifecycle(resolved);
+  }
+
+  /**
+   * Maps a classic metadata save failure to the exception the REST layer rethrows. Runtime
+   * failures ({@link WebApplicationException} / {@link IllegalStateException} / other unchecked)
+   * propagate unchanged; checked failures map to their contract status.
+   */
+  private static RuntimeException mapMetadataUpdateFailure(Exception e, String name) {
+    if (e instanceof WebApplicationException || e instanceof IllegalStateException) {
+      return (RuntimeException) e;
+    }
+    if (e instanceof PSNonUniqueException) {
+      return new WebApplicationException(
           "Application request root already in use", Response.Status.CONFLICT);
-    } catch (PSLockedException | PSNotLockedException e) {
-      throw new WebApplicationException(
+    }
+    if (e instanceof PSLockedException || e instanceof PSNotLockedException) {
+      return new WebApplicationException(
           "Application design is locked by another session", Response.Status.CONFLICT);
-    } catch (PSSystemValidationException e) {
+    }
+    if (e instanceof PSSystemValidationException) {
       String msg =
           StringUtils.isNotBlank(e.getMessage())
               ? e.getMessage()
               : "Application failed validation";
-      throw new WebApplicationException(msg, Response.Status.BAD_REQUEST);
-    } catch (PSAuthorizationException e) {
-      throw new WebApplicationException(ADMIN_REQUIRED, Response.Status.FORBIDDEN);
-    } catch (RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      // A requestRoot rename onto an existing root directory surfaces from the object
-      // store wrapped in PSServerException (cause PSNonUniqueException) — that is a
-      // conflict, not a 500 (live #8406 QA run).
-      for (Throwable cur = e; cur != null; cur = cur.getCause()) {
-        if (cur instanceof PSNonUniqueException) {
-          throw new WebApplicationException(
-              "Application request root already in use", Response.Status.CONFLICT);
-        }
-      }
-      log.error("Failed to update pipeline application metadata {}", resolved.name, e);
-      throw new IllegalStateException("Failed to update pipeline application metadata", e);
+      return new WebApplicationException(msg, Response.Status.BAD_REQUEST);
     }
-    syncNativeIrMetadata(resolved.name, newDescription, newRequestRoot);
-    return detailAfterLifecycle(resolved);
+    if (e instanceof PSAuthorizationException) {
+      return new WebApplicationException(ADMIN_REQUIRED, Response.Status.FORBIDDEN);
+    }
+    if (e instanceof RuntimeException runtime) {
+      return runtime;
+    }
+    // A requestRoot rename onto an existing root directory surfaces from the object
+    // store wrapped in PSServerException (cause PSNonUniqueException) — that is a
+    // conflict, not a 500 (live #8406 QA run).
+    for (Throwable cur = e; cur != null; cur = cur.getCause()) {
+      if (cur instanceof PSNonUniqueException) {
+        return new WebApplicationException(
+            "Application request root already in use", Response.Status.CONFLICT);
+      }
+    }
+    log.error("Failed to update pipeline application metadata {}", name, e);
+    return new IllegalStateException("Failed to update pipeline application metadata", e);
   }
 
   /**
@@ -7174,13 +7268,7 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new WebApplicationException("Native IR JSON is required", 400);
     }
     IPSPipelineIrService ir = irSupplier.get();
-    PipelineIrDocument doc;
-    try {
-      doc = ir.fromJson(json);
-    } catch (PSPipelineIrException e) {
-      throw new WebApplicationException(
-          e.getMessage() != null ? e.getMessage() : "Invalid Native IR JSON", 400);
-    }
+    PipelineIrDocument doc = parseNativeIrForImport(ir, json);
     String name = validateNativeIrForImport(doc);
     PSRequest req = PSSecurityFilter.getCurrentRequest();
     if (req == null) {
@@ -7188,6 +7276,27 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     }
     PSSecurityToken tok = req.getSecurityToken();
     assertApplicationNameUnique(name, summaryLoader.apply(tok));
+    requireAbsentNativeIr(ir, name);
+    prepareNativeIrImportDoc(name, doc);
+    PSApplication blank = buildImportApplicationShell(doc, name);
+    saveNewApplicationForImport(blank, tok, name);
+    saveImportedNativeIr(ir, doc, name, tok);
+    return loadDetailAfterImport(name, tok, blank);
+  }
+
+  /** Parses imported Native IR JSON, mapping parse failures to the 400 import contract. */
+  private static PipelineIrDocument parseNativeIrForImport(
+      IPSPipelineIrService ir, String json) {
+    try {
+      return ir.fromJson(json);
+    } catch (PSPipelineIrException e) {
+      throw new WebApplicationException(
+          e.getMessage() != null ? e.getMessage() : "Invalid Native IR JSON", 400);
+    }
+  }
+
+  /** Fails closed with 409 when the native IR already exists for the validated app name. */
+  private static void requireAbsentNativeIr(IPSPipelineIrService ir, String name) {
     try {
       if (ir.exists(name)) {
         throw new WebApplicationException(
@@ -7197,11 +7306,19 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       throw new WebApplicationException(
           e.getMessage() != null ? e.getMessage() : "Failed to import Native IR", 400);
     }
+  }
+
+  /** Stamps the imported IR document as native and defaults a blank request root to the name. */
+  private static void prepareNativeIrImportDoc(String name, PipelineIrDocument doc) {
     doc.setSource(PipelineIrDocument.SOURCE_NATIVE);
     doc.getApp().setName(name);
     if (StringUtils.isBlank(doc.getApp().getRequestRoot())) {
       doc.getApp().setRequestRoot(name);
     }
+  }
+
+  /** Creates the blank classic application shell mirroring imported native IR app metadata. */
+  private PSApplication buildImportApplicationShell(PipelineIrDocument doc, String name) {
     PSApplication blank = persistOps.createEmptyApplication();
     blank.setId(0);
     blank.setName(name);
@@ -7210,6 +7327,15 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       blank.setDescription(doc.getApp().getDescription().trim());
     }
     blank.setEnabled(doc.getApp().isEnabled());
+    return blank;
+  }
+
+  /**
+   * Persists the classic shell for an imported native IR app, mapping save failures to the import
+   * contract (409 duplicate, 400 validation, 403 authorization, rollback on late failures).
+   */
+  private void saveNewApplicationForImport(
+      PSApplication blank, PSSecurityToken tok, String name) {
     try {
       persistOps.saveNewApplication(blank, tok);
     } catch (WebApplicationException | IllegalStateException e) {
@@ -7218,32 +7344,49 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
     } catch (PSNonUniqueException | PSLockedException e) {
       throw new WebApplicationException("Application already exists: " + name, 409);
     } catch (PSSystemValidationException e) {
-      rollbackPartialImport(name, tok);
-      String msg =
-          StringUtils.isNotBlank(e.getMessage())
-              ? e.getMessage()
-              : "Invalid pipeline application settings";
-      throw new WebApplicationException(msg, Response.Status.BAD_REQUEST);
+      throw rollbackAndRejectInvalidImport(e, name, tok);
     } catch (PSAuthorizationException e) {
       throw new WebApplicationException(ADMIN_REQUIRED, Response.Status.FORBIDDEN);
     } catch (RuntimeException e) {
       rollbackPartialImport(name, tok);
       throw mapImportSaveFailure(e, name);
     } catch (Exception e) {
-      // A requestRoot collision wrapped in PSServerException is a conflict, not a 500
-      // (peer updateApplicationMetadata cause-walk, agy non-blocking #8406). Check before
-      // rollback: a wrapped PSNonUnique means a competing app owns the name/root, and
-      // deleting here could remove that winner's application (agy non-blocking #8406).
-      for (Throwable cur = e; cur != null; cur = cur.getCause()) {
-        if (cur instanceof PSNonUniqueException) {
-          throw new WebApplicationException(
-              "Application already exists: " + name, Response.Status.CONFLICT);
-        }
-      }
-      rollbackPartialImport(name, tok);
-      log.error("Failed to import Native IR pipeline application {}", name, e);
-      throw new IllegalStateException("Failed to import Native IR pipeline application", e);
+      throw mapImportUnexpectedFailure(e, name, tok);
     }
+  }
+
+  /** Rolls back the partial shell and maps a validation failure to the 400 import contract. */
+  private WebApplicationException rollbackAndRejectInvalidImport(
+      PSSystemValidationException e, String name, PSSecurityToken tok) {
+    rollbackPartialImport(name, tok);
+    String msg =
+        StringUtils.isNotBlank(e.getMessage())
+            ? e.getMessage()
+            : "Invalid pipeline application settings";
+    return new WebApplicationException(msg, Response.Status.BAD_REQUEST);
+  }
+
+  /**
+   * Maps an unexpected classic-shell save failure. A wrapped {@link PSNonUniqueException} is a 409
+   * before rollback (a competing app owns the name/root; deleting here could remove that winner's
+   * application, agy non-blocking #8406); anything else rolls back and fails with a 500.
+   */
+  private RuntimeException mapImportUnexpectedFailure(
+      Exception e, String name, PSSecurityToken tok) {
+    for (Throwable cur = e; cur != null; cur = cur.getCause()) {
+      if (cur instanceof PSNonUniqueException) {
+        return new WebApplicationException(
+            "Application already exists: " + name, Response.Status.CONFLICT);
+      }
+    }
+    rollbackPartialImport(name, tok);
+    log.error("Failed to import Native IR pipeline application {}", name, e);
+    return new IllegalStateException("Failed to import Native IR pipeline application", e);
+  }
+
+  /** Persists the native IR document, rolling the classic shell back on any save failure. */
+  private void saveImportedNativeIr(
+      IPSPipelineIrService ir, PipelineIrDocument doc, String name, PSSecurityToken tok) {
     try {
       ir.save(doc);
     } catch (PSPipelineIrException e) {
@@ -7256,6 +7399,11 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
       rollbackPartialImport(name, tok);
       throw e;
     }
+  }
+
+  /** Loads the created application detail, falling back to the shell and stamping active state. */
+  private ApplicationDetail loadDetailAfterImport(
+      String name, PSSecurityToken tok, PSApplication blank) {
     ApplicationDetail detail = detailLoader.load(name, tok);
     if (detail == null) {
       detail = toDetail(blank);
