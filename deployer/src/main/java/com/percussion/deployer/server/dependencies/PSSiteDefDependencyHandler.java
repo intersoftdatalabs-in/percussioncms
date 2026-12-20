@@ -32,7 +32,10 @@ import com.percussion.deployer.services.PSDeployServiceException;
 import com.percussion.deployer.services.PSDeployServiceLocator;
 import com.percussion.error.PSDeployException;
 import com.percussion.security.PSSecurityToken;
+import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.IPSAssemblyTemplate;
+import com.percussion.services.assembly.PSAssemblyException;
+import com.percussion.services.assembly.PSAssemblyServiceLocator;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.guidmgr.PSGuidUtils;
@@ -46,17 +49,23 @@ import com.percussion.services.sitemgr.PSSiteManagerLocator;
 import com.percussion.services.sitemgr.data.PSSite;
 import com.percussion.services.sitemgr.data.PSSiteProperty;
 import com.percussion.utils.guid.IPSGuid;
+import com.percussion.utils.types.PSPair;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -130,15 +139,13 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
    * m_namedSites
    */
   private void init() {
-    m_siteMgr = PSSiteManagerLocator.getSiteManager();
-
     if (m_namedSites != null) m_namedSites.clear();
     else m_namedSites = new HashMap<>();
 
-    if (m_guidSites != null) m_namedSites.clear();
+    if (m_guidSites != null) m_guidSites.clear();
     else m_guidSites = new HashMap<>();
 
-    List<IPSSite> sites = m_siteMgr.findAllSites();
+    List<IPSSite> sites = getSiteManager().findAllSites();
 
     Iterator<IPSSite> it = sites.iterator();
     while (it.hasNext()) {
@@ -197,25 +204,115 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
       throws PSDeployException, PSNotFoundException {
 
     List<PSDependency> deps = new ArrayList<>();
-    Iterator<IPSAssemblyTemplate> it = ((PSSite) site).getAssociatedTemplates().iterator();
 
     PSDependencyHandler tHandler =
         getDependencyHandler(PSTemplateDefDependencyHandler.DEPENDENCY_TYPE);
     PSDependencyHandler vHandler =
         getDependencyHandler(PSVariantDefDependencyHandler.DEPENDENCY_TYPE);
 
-    while (it.hasNext()) {
-      IPSAssemblyTemplate tmp = it.next();
-      String depId = String.valueOf(tmp.getGUID().longValue());
-      PSDependency child = null;
-      if (tmp.isVariant()) child = vHandler.getDependency(tok, depId);
-      else child = tHandler.getDependency(tok, depId);
+    for (IPSGuid templateGuid : getAssociatedTemplateGuids(site)) {
+      String depId = String.valueOf(templateGuid.longValue());
+      // Template and variant handlers each return null for the other kind, so trying the
+      // template handler first matches the previous isVariant() branch without loading the
+      // lazy PSSite.templates collection.
+      PSDependency child = tHandler.getDependency(tok, depId);
+      if (child == null) {
+        child = vHandler.getDependency(tok, depId);
+      }
 
       if (child != null) {
         deps.add(child);
       }
     }
     return deps;
+  }
+
+  /**
+   * Returns the template GUIDs associated with the supplied site from the site service's
+   * materialized association map instead of the detached lazy {@code PSSite.templates} collection
+   * (#8596).
+   *
+   * @param site the site, may be <code>null</code>.
+   * @return the associated template GUIDs, never <code>null</code>, may be empty.
+   * @throws PSDeployException if the site service association lookup fails.
+   */
+  private List<IPSGuid> getAssociatedTemplateGuids(IPSSite site) throws PSDeployException {
+    if (site == null || site.getGUID() == null) {
+      return Collections.emptyList();
+    }
+    Map<PSPair<IPSGuid, String>, Collection<IPSGuid>> associations;
+    try {
+      associations = getSiteManager().findSiteTemplatesAssociations();
+    } catch (RuntimeException e) {
+      throw new PSDeployException(
+          DeploymentErrorCodes.UNEXPECTED_ERROR,
+          e,
+          "Could not load template associations for site " + site.getName());
+    }
+    if (associations == null || associations.isEmpty()) {
+      return Collections.emptyList();
+    }
+    List<IPSGuid> templateGuids = new ArrayList<>();
+    Set<IPSGuid> seenTemplateGuids = new LinkedHashSet<>();
+    IPSGuid siteGuid = site.getGUID();
+    for (Map.Entry<PSPair<IPSGuid, String>, Collection<IPSGuid>> entry :
+        associations.entrySet()) {
+      if (entry == null || entry.getKey() == null || entry.getValue() == null) {
+        continue;
+      }
+      IPSGuid associatedSiteGuid = entry.getKey().getFirst();
+      if (associatedSiteGuid == null
+          || associatedSiteGuid.longValue() != siteGuid.longValue()) {
+        continue;
+      }
+      for (IPSGuid templateGuid : entry.getValue()) {
+        if (templateGuid != null && seenTemplateGuids.add(templateGuid)) {
+          templateGuids.add(templateGuid);
+        }
+      }
+    }
+    return templateGuids;
+  }
+
+  /**
+   * Loads the templates associated with the supplied site through the assembly service so callers
+   * can serialize or install the site without touching the detached lazy {@code PSSite.templates}
+   * collection (#8596).
+   *
+   * @param site the site, may be <code>null</code>.
+   * @return the loaded templates, never <code>null</code>, may be empty.
+   * @throws PSDeployException if the template lookup fails.
+   */
+  private Set<IPSAssemblyTemplate> loadAssociatedTemplates(IPSSite site) throws PSDeployException {
+    List<IPSGuid> templateGuids = getAssociatedTemplateGuids(site);
+    if (templateGuids.isEmpty()) {
+      return new HashSet<>();
+    }
+    IPSAssemblyService assemblyService;
+    try {
+      assemblyService = getAssemblyService();
+    } catch (RuntimeException e) {
+      throw new PSDeployException(
+          DeploymentErrorCodes.UNEXPECTED_ERROR,
+          e,
+          "Could not load assembly service for site " + site.getName());
+    }
+    Set<IPSAssemblyTemplate> templates = new HashSet<>();
+    for (IPSGuid templateGuid : templateGuids) {
+      try {
+        IPSAssemblyTemplate template = assemblyService.loadUnmodifiableTemplate(templateGuid);
+        if (template != null) {
+          templates.add(template);
+        }
+      } catch (PSAssemblyException e) {
+        log.warn(
+            "Skipping associated template {} for site {}: {}",
+            templateGuid,
+            site.getName(),
+            e.getLocalizedMessage());
+      }
+    }
+    return templates;
   }
 
   /**
@@ -260,7 +357,7 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
     PSDependencyHandler edtnHandler =
         getDependencyHandler(PSEditionDefDependencyHandler.DEPENDENCY_TYPE);
 
-    List<IPSEdition> editions = m_pubSvc.findAllEditionsBySite(site.getGUID());
+    List<IPSEdition> editions = getPublisherService().findAllEditionsBySite(site.getGUID());
     for (IPSEdition edition : editions) {
       IPSGuid edtnId = edition.getGUID();
       PSDependency edtnDep = edtnHandler.getDependency(tok, String.valueOf(edtnId.longValue()));
@@ -398,10 +495,15 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
     if (site == null) throw new IllegalArgumentException("depData may not be null");
     String str;
     try {
-      str = ((PSSite) site).toXML();
+      PSSite psSite = (PSSite) site;
+      // PSSite.templates is a lazy collection and the site is detached here, so hydrate the
+      // associated templates from the site service DTO before XML serialization (#8596).
+      psSite.setAssociatedTemplates(loadAssociatedTemplates(psSite));
+      str = psSite.toXML();
     } catch (Exception e) {
       throw new PSDeployException(
           DeploymentErrorCodes.UNEXPECTED_ERROR,
+          e,
           "Unable to generate a dependency file for Site:" + site.getName());
     }
 
@@ -495,7 +597,7 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
    */
   public IPSSite deserializeDataFile(IPSSite s, String tmpStr) throws PSDeployException {
     IPSSite site = null;
-    if (s == null) site = m_siteMgr.createSite();
+    if (s == null) site = getSiteManager().createSite();
     else site = s;
 
     try {
@@ -555,7 +657,7 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
     Integer ver = null;
     if (!isNew) {
       try {
-        site = m_siteMgr.loadSite(site.getGUID());
+        site = getSiteManager().loadSite(site.getGUID());
       } catch (PSNotFoundException e) {
         throw new PSDeployException(
             DeploymentErrorCodes.UNEXPECTED_ERROR,
@@ -564,7 +666,9 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
       ver = ((PSSite) site).getVersion();
       ((PSSite) site).setVersion(null);
       // keep the slots out of SITE, they are not needed for template
-      // associations anyways
+      // associations anyways. The site is detached here and PSSite.templates
+      // is lazy, so load the templates through the service DTO first (#8596).
+      ((PSSite) site).setAssociatedTemplates(loadAssociatedTemplates(site));
       Iterator<IPSAssemblyTemplate> tmpIt = site.getAssociatedTemplates().iterator();
       while (tmpIt.hasNext()) {
         IPSAssemblyTemplate t = tmpIt.next();
@@ -596,7 +700,7 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
     ((PSSite) s).setVersion(null);
     ((PSSite) s).setVersion(ver);
     try {
-      m_siteMgr.saveSite(s);
+      getSiteManager().saveSite(s);
     } catch (Exception e1) {
       throw new PSDeployException(
           DeploymentErrorCodes.UNEXPECTED_ERROR,
@@ -706,11 +810,53 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
   /** Constant for this handler's supported type */
   static final String DEPENDENCY_TYPE = "SiteDef";
 
+  /** Get the site manager, lazily resolved from the Spring service locator. */
+  private IPSSiteManager getSiteManager() {
+    if (m_siteMgr == null) {
+      m_siteMgr = PSSiteManagerLocator.getSiteManager();
+    }
+    return m_siteMgr;
+  }
+
+  /** Get the publisher service, lazily resolved from the Spring service locator. */
+  private IPSPublisherService getPublisherService() {
+    if (m_pubSvc == null) {
+      m_pubSvc = PSPublisherServiceLocator.getPublisherService();
+    }
+    return m_pubSvc;
+  }
+
+  /** Get the assembly service, lazily resolved from the Spring service locator. */
+  private IPSAssemblyService getAssemblyService() {
+    if (m_assemblySvc == null) {
+      m_assemblySvc = PSAssemblyServiceLocator.getAssemblyService();
+    }
+    return m_assemblySvc;
+  }
+
+  /** Package-private test seam: inject the site manager without a Spring context. */
+  void setSiteManagerForTest(IPSSiteManager siteMgr) {
+    m_siteMgr = siteMgr;
+  }
+
+  /** Package-private test seam: inject the publisher service without a Spring context. */
+  void setPublisherServiceForTest(IPSPublisherService pubSvc) {
+    m_pubSvc = pubSvc;
+  }
+
+  /** Package-private test seam: inject the assembly service without a Spring context. */
+  void setAssemblyServiceForTest(IPSAssemblyService assemblySvc) {
+    m_assemblySvc = assemblySvc;
+  }
+
+  /** Logger for this handler. */
+  private static final Logger log = LogManager.getLogger(PSSiteDefDependencyHandler.class);
+
   /** List of child types supported by this handler, it will never be <code>null</code> or empty. */
   private static List<String> ms_childTypes = new ArrayList<>();
 
-  /** Get the site manager */
-  private static IPSSiteManager m_siteMgr = PSSiteManagerLocator.getSiteManager();
+  /** Get the site manager, lazily resolved from the Spring locator. */
+  private IPSSiteManager m_siteMgr = null;
 
   /** List of sites stored using their names */
   private HashMap<String, IPSSite> m_namedSites = null;
@@ -718,8 +864,11 @@ public class PSSiteDefDependencyHandler extends PSDataObjectDependencyHandler {
   /** List of sites stored using their guids */
   private HashMap<IPSGuid, IPSSite> m_guidSites = null;
 
-  /** Get the publisher service */
-  private static IPSPublisherService m_pubSvc = PSPublisherServiceLocator.getPublisherService();
+  /** Get the publisher service, lazily resolved from the Spring locator. */
+  private IPSPublisherService m_pubSvc = null;
+
+  /** Get the assembly service, lazily resolved from the Spring locator. */
+  private IPSAssemblyService m_assemblySvc = null;
 
   static {
     ms_childTypes.add(PSEditionDefDependencyHandler.DEPENDENCY_TYPE);
