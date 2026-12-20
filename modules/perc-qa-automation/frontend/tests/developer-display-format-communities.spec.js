@@ -22,6 +22,9 @@
  * GET detail matches. Empty / All communities is one persist state. Packaged
  * formats stay read-only.
  *
+ * Edit-mode fields are lock-gated (#8044): the REST-created format opens
+ * read-only until the lock toolbar Edit button is clicked (#8716).
+ *
  * Surface-filtered QA:
  * <pre>
  *   perc-devctl qa-up
@@ -289,6 +292,10 @@ test.describe("Developer display format communities (#4098 / UI-05)", () => {
     const communityBox = page.locator('[data-testid="developer-df-community-Default"]');
     await expect(communityBox).toBeVisible({ timeout: 20_000 });
     const allBox = page.locator('[data-testid="developer-df-communities-all"]');
+    // #8716: community controls stay disabled until lock Edit is clicked.
+    await expect(allBox).toBeDisabled();
+    await page.locator('[data-testid="developer-df-lock-edit"]').click();
+    await expect(allBox).toBeEnabled();
     await expect(communityBox).toBeChecked({ timeout: 10_000 });
     await expect(allBox).not.toBeChecked();
     await allBox.check();

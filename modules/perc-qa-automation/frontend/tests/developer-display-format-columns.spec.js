@@ -23,6 +23,11 @@
  * named user format, GET by name is 200 with that name (not 404 / not
  * By_Author). SPA add/remove/reorder on that user DF round-trips.
  *
+ * Edit-mode fields are lock-gated (#8044): a REST-created format opens
+ * read-only (column picker disabled) until the lock toolbar Edit button
+ * is clicked, so each reopened detail must enter edit mode before
+ * column interactions (#8716).
+ *
  * Surface-filtered QA:
  * <pre>
  *   perc-devctl qa-up
@@ -37,6 +42,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { catalogOpenByExactName } = require("./helpers/developer-catalog-selectors");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 function developerDisplayFormatsUrl() {
   const q = new URLSearchParams({
@@ -257,7 +263,12 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
     await expect(page.locator('[data-testid="developer-df-column-editor"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-df-columns-readonly"]')).toHaveCount(0);
 
+    // #8716: edit-mode fields stay disabled until the lock Edit button is
+    // clicked (fieldsLocked, #8044) — mirror the properties spec flow.
     const sourceSelect = page.locator('[data-testid="developer-df-column-source"]');
+    await expect(sourceSelect).toBeDisabled();
+    await page.locator('[data-testid="developer-df-lock-edit"]').click();
+    await expect(sourceSelect).toBeEnabled();
     const addSource = await sourceSelect.evaluate((el) => {
       const options = Array.from(el.options || []);
       const hit = options.find(
@@ -271,6 +282,7 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
     await expect(
       page.locator(`[data-df-column-source="${addSource}"]`).first(),
     ).toBeVisible();
+    await proofScreenshot(page, "issue-8716-display-format-columns.png");
 
     const downBtn = page.locator('[data-testid="developer-df-column-down-0"]');
     if (await downBtn.isEnabled()) {
@@ -313,6 +325,9 @@ test.describe("Developer display format columns (#4097 / UI-08)", () => {
       page.locator(`[data-df-column-source="${addSource}"]`).first(),
     ).toBeVisible();
 
+    // Reopened detail is read-only again (#8716): re-enter edit mode
+    // before removing the column / enabling the columns Save button.
+    await page.locator('[data-testid="developer-df-lock-edit"]').click();
     const addedRow = page.locator(`[data-df-column-source="${addSource}"]`).first();
     const removeBtn = addedRow.locator('[data-testid^="developer-df-column-remove-"]');
     await expect(removeBtn).toBeEnabled();
