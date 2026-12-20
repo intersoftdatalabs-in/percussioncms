@@ -218,41 +218,54 @@ public final class PSPipelineHookCondition {
     if (op == null) {
       throw invalid("unsupported operator '" + opToken + "'");
     }
-    Source source = Source.PARAM;
-    String key = rawSubject;
+    SubjectRef subject = parseSubject(rawSubject);
+    validateSubject(subject, rawSubject);
+    String operand = parseOperand(cursor, op);
+    cursor.requireEnd();
+    return new Parsed(subject.source(), subject.key(), op, operand);
+  }
+
+  /** Splits a raw subject token into its source and key by recognized prefix. */
+  private static SubjectRef parseSubject(String rawSubject) {
     if (rawSubject.startsWith("param.")) {
-      key = rawSubject.substring("param.".length());
-    } else if (rawSubject.startsWith("meta.")) {
-      source = Source.META;
-      key = rawSubject.substring("meta.".length());
-    } else if (rawSubject.startsWith("user.")) {
-      source = Source.USER_CONTEXT;
-      key = rawSubject.substring("user.".length());
-    } else if (rawSubject.startsWith("header.")) {
-      source = Source.HEADER;
-      key = rawSubject.substring("header.".length());
-    } else if (rawSubject.startsWith("cookie.")) {
-      source = Source.COOKIE;
-      key = rawSubject.substring("cookie.".length());
-    } else if (rawSubject.startsWith("cms.")) {
-      source = Source.CMS_ITEM_STATUS;
-      key = rawSubject.substring("cms.".length());
+      return new SubjectRef(Source.PARAM, rawSubject.substring("param.".length()));
     }
-    if (!KEY.matcher(key).matches()) {
+    if (rawSubject.startsWith("meta.")) {
+      return new SubjectRef(Source.META, rawSubject.substring("meta.".length()));
+    }
+    if (rawSubject.startsWith("user.")) {
+      return new SubjectRef(Source.USER_CONTEXT, rawSubject.substring("user.".length()));
+    }
+    if (rawSubject.startsWith("header.")) {
+      return new SubjectRef(Source.HEADER, rawSubject.substring("header.".length()));
+    }
+    if (rawSubject.startsWith("cookie.")) {
+      return new SubjectRef(Source.COOKIE, rawSubject.substring("cookie.".length()));
+    }
+    if (rawSubject.startsWith("cms.")) {
+      return new SubjectRef(Source.CMS_ITEM_STATUS, rawSubject.substring("cms.".length()));
+    }
+    return new SubjectRef(Source.PARAM, rawSubject);
+  }
+
+  private static void validateSubject(SubjectRef subject, String rawSubject) {
+    if (!KEY.matcher(subject.key()).matches()) {
       throw invalid("invalid subject '" + rawSubject + "'");
     }
-    if (source == Source.CMS_ITEM_STATUS
-        && !PSPipelineValueCoercion.isSupportedCmsItemStatus(key)) {
+    if (subject.source() == Source.CMS_ITEM_STATUS
+        && !PSPipelineValueCoercion.isSupportedCmsItemStatus(subject.key())) {
       throw invalid(
           "CMS subject must be TABLE.COLUMN over CONTENTSTATUS, WORKFLOWAPPS, or STATES: "
               + rawSubject);
     }
-    String operand = null;
-    if (!Operation.EXISTS.equals(op) && !Operation.NOT_EXISTS.equals(op)) {
-      operand = cursor.operand();
+  }
+
+  /** Operand is present for every operator except {@code exists} / {@code notExists}. */
+  private static String parseOperand(Cursor cursor, Operation op) {
+    if (Operation.EXISTS.equals(op) || Operation.NOT_EXISTS.equals(op)) {
+      return null;
     }
-    cursor.requireEnd();
-    return new Parsed(source, key, op, operand);
+    return cursor.operand();
   }
 
   private static IllegalArgumentException invalid(String detail) {
@@ -294,6 +307,8 @@ public final class PSPipelineHookCondition {
     COOKIE,
     CMS_ITEM_STATUS
   }
+
+  private record SubjectRef(Source source, String key) {}
 
   private record Parsed(Source source, String key, Operation operation, String operand) {}
 
