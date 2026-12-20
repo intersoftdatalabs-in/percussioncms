@@ -87,11 +87,13 @@ Tests: Vitest 400/403/409 suites; Playwright unmatched-template + denied-403
   snippet preview) and #6225 (PR #6247, editor slot picker), both merged to
   `main`; T011 ticked in `tasks.md`, closeout recorded in
   `checklists/closeout.md` (2026-11-13).
-- **FR-008** (Compare / `sys_Compare`): only WebUI hit is the legacy blocklist
-  entry `sys_compare` in `DATA_FLOW_PATH_MARKERS`
-  (`WebUI/src/main/ts/contentExplorer/actionDispatch.ts`) — i.e. explicitly
-  *not* routed to React. Backend `compareRevisions` (`PSItemService` /
-  `IPSItemService`, `PSItemServiceCompareRevisionsTest`) serves the **revision
-  compare** surface (`editor-host-revision-compare.spec.js`,
-  `explorer-revision-compare.spec.js`), not assembly Compare. No hidden assembly
-  Compare implementation. Decision: **defer** — recorded in `checklists/closeout.md` (T012).
+- **FR-008** (Compare / `sys_Compare`): **shipped in #8117 / PR #8185**
+  (reconciled 2026-12-20, #8656). React `AssemblyCompareHost.tsx` renders at
+  `spa.jsp?entry=assembly&mode=compare` (`AssemblyRoute.tsx:26-33`) over
+  `GET /services/assembly/revision-compare` (`assemblyCompareApi.ts:233`);
+  the Explorer Compare action routes to it (`actionDispatch.ts:538-556`,
+  `isAssemblyCompareAction`), and the legacy `compare.jsp` windows are
+  redirect shims. Vitest `AssemblyCompareHost.test.tsx`; Playwright
+  `explorer-assembly-compare.spec.js`; product-docs
+  `8.2/admin/content-explorer.md`. (Decision #6105's 2026-11-12 deferral is
+  recorded in `checklists/closeout.md` T012 and was superseded by #8117.)

@@ -21,12 +21,12 @@
 
 ## Backend (T005 go/no-go)
 
-**GO — no new adaptor work.** `POST /actions/find/transitions` (`ActionMenuResource.getAllowedTransitions`) → `IActionMenuAdaptor.findAllowedTransitions` → `ActionMenuAdaptor` in sitemanage apibridge (line 249). Same pattern for content-type/template menus (`getAllowedContentTypeMenus`, `getAllowedTemplateMenus`). Probe: existing wiring + server workflow service; US1 Vitest matrix exercises the client projection, Playwright exercises the live path.
+**GO — reconciled 2026-12-20 (#8656).** Original "no new adaptor work" note was stale: both `ActionMenuResource.getAllowedTransitions` and `ActionMenuAdaptor.findAllowedTransitions` were empty stubs at audit. Implemented in #8644 / PR #8660 — `POST /actions/find/transitions` (`ActionMenuResource.java:236`) → `IActionMenuAdaptor.findAllowedTransitions` (`IActionMenuAdaptor.java:48`) → `ActionMenuAdaptor.java:411` in sitemanage apibridge. Same pattern for content-type/template menus (`getAllowedContentTypeMenus`, `getAllowedTemplateMenus`). Separate `ActionMenuResource.loadActions(List<Guid>)` stub (`ActionMenuResource.java:193`) remains open as #8646. US1 Vitest matrix exercises the client projection, Playwright exercises the live path.
 
 ## Frontend inventory (T006 deltas feeding WP1–WP3)
 
 - Menus: `ContextMenu.tsx`, `ExplorerMenuBar.tsx`, `menuCatalogLoad.ts`, `actionDispatch.ts`, `actionEnablement.ts` + `workflowMenuActions.ts`/`workflowEligibility.ts` (WP1 delta: post-execute recompute T011).
-- Properties: `ItemPropertiesPanel.tsx` (display-title only → WP2 build), `FolderSecurityPanel.tsx` + folder dialogs (WP2 inventory per group).
+- Properties: `ItemPropertiesPanel.tsx` (General/Display edit + full read-only metadata rows delivered by #8113 / PR #8150 — no longer display-title only), `FolderSecurityPanel.tsx` + folder dialogs (WP2 inventory per group).
 - New-content: `contentTypeChoices.ts`, `ContentTypePickerDialog.tsx`, `TemplatePickerDialog.tsx`, `CreatePageDialog.tsx`, `CreateAssetDialog.tsx` (WP3 delta: exact-set proof).
 - Bulk: `ReducedActions.tsx`, `multi*.ts` (WP4 delta: per-item result reporting).
 

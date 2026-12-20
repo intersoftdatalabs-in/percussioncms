@@ -29,29 +29,25 @@ When Explorer **Active Assembly** runs we already know the content id and the pa
 
 Field editing is **not** invented here. When the Content Editor (`specs/995-react-content-editor`) is wired, the overlay can use **contenteditable** against known content ids / types on the assembled output. Slot add / create / arrange use `GET /services/assembly/slot-relationships/canvas` plus add / move / template-slot / delete REST when a slot (and for arrange, a relationship) is selected on the AA canvas.
 
-## In scope (later)
+## In scope (later) — reconciled as SHIPPED 2026-12-20 (#8656)
 
 - Contenteditable / content-type overlay for **rich** (HTML) assembled fields —
   **owned by spec 996, not #5622** (decision #6106, recorded 2026-11-12;
-  evidence `checklists/closeout.md` R15). #5622 (TipTap epic) explicitly
-  excludes the AA overlay ("except noting candidate fitness"), and no AA
-  toolbar/i18n/a11y slice exists: scalar overlay persist is shipped (#3475
-  CLOSED), single-HTML-field save is shipped (#5296/PR #5307), but no
-  rich-toolbar surface exists in `WebUI/src/main/ts/assembly/` (no
-  toolbar/TipTap/rich references as of this decision). Building a toolbar
-  without a requesting slice would violate the vertical-increment rule, so:
-  **defer to a future 996 slice** (toolbar + i18n + a11y for the AA overlay,
-  reusing #5622's TipTap candidate fitness when scheduled). Revisit trigger:
-  file a new 996 slice referencing this note when rich AA editing is
-  scheduled. Residual tracking lives in umbrella #4530 (OPEN).
-- Compare (`sys_Compare`): **deferred — not planned** (decision #6105, recorded
-  2026-11-12; evidence `checklists/closeout.md` T012 via #6154). No React
-  Compare surface exists — `sys_compare` appears only in the legacy-Data-Flow
-  blocklist (`DATA_FLOW_PATH_MARKERS`, `actionDispatch.ts`), and the legacy
-  `sys_Compare` XML application is not an acceptable stand-in. Building a new
-  Compare host without a requesting slice would violate the vertical-increment
-  rule. Revisit trigger: file a new issue referencing this note when a Compare
-  consumer slice is scheduled.
+  evidence `checklists/closeout.md` R15). Originally deferred; **shipped in
+  #8118 / PR #8194**: `WebUI/src/main/ts/assembly/RichTextToolbar.tsx` +
+  `richTextCommands.ts` wired into `AssemblyHost.tsx`; Vitest
+  `RichTextToolbar.test.tsx`, `richTextCommands.test.ts`,
+  `AssemblyHost.richToolbar.test.tsx`; Playwright
+  `assembly-richtext-toolbar.spec.js`; product-docs
+  `8.2/admin/content-explorer.md`.
+- Compare (`sys_Compare`): decision #6105 (2026-11-12; evidence
+  `checklists/closeout.md` T012 via #6154) deferred it; **shipped in #8117 /
+  PR #8185**. React `AssemblyCompareHost.tsx` at
+  `spa.jsp?entry=assembly&mode=compare` (`AssemblyRoute.tsx:26-33`) backed by
+  `assemblyCompareApi.ts` (`GET /services/assembly/revision-compare`); the
+  Explorer Compare action routes to it (`actionDispatch.ts:538-556`), and the
+  legacy `compare.jsp` windows are redirect shims. Vitest
+  `AssemblyCompareHost.test.tsx`; Playwright `explorer-assembly-compare.spec.js`.
 
 Scalar text overlay, slot add / create / arrange, and itemmanagement persist are implemented on the preview-first host.
 
