@@ -80,6 +80,17 @@ public final class PSPipelineHttpHostAllowList {
   /** Outcome of evaluating one candidate URL/host against the effective allow-list. */
   public record Evaluation(boolean allowed, String host, String scheme, String reason) {}
 
+  /** Scheme {@code ://} prefix split from an entry token; {@code scheme} is {@code null} when unpinned. */
+  private record SchemeSplit(String scheme, String value) {}
+
+  /** Whether one matching entry permits the URL scheme, or the reason it does not. */
+  private record SchemeVerdict(boolean permitted, String mismatchReason) {
+
+    static SchemeVerdict mismatch(String reason) {
+      return new SchemeVerdict(false, reason);
+    }
+  }
+
   private final List<Entry> entries;
   private final List<String> invalidEntries;
 
@@ -212,17 +223,42 @@ public final class PSPipelineHttpHostAllowList {
 
   Evaluation evaluate(String scheme, String rawHost) {
     String host = normalizeHost(rawHost);
+    Evaluation early = earlyEvaluation(host, scheme);
+    if (early != null) {
+      return early;
+    }
+    return scanEntries(host, scheme);
+  }
+
+  /**
+   * Verdicts that precede the entry scan: a missing host, a hard-blocked (metadata) host, and
+   * loopback. Returns {@code null} when the configured entries must decide.
+   */
+  private static Evaluation earlyEvaluation(String host, String scheme) {
+    String schemeLabel = schemeOrEmpty(scheme);
     if (host == null || host.isEmpty()) {
-      return new Evaluation(false, "", scheme != null ? scheme : "", "host is required");
+      return new Evaluation(false, "", schemeLabel, "host is required");
     }
     if (isHardBlockedHost(host)) {
-      return new Evaluation(false, host, scheme != null ? scheme : "", "host is a reserved/metadata address");
+      return new Evaluation(false, host, schemeLabel, "host is a reserved/metadata address");
     }
     if (PSPipelineHttpUrl.isLiteralLoopback(host)) {
-      return new Evaluation(true, host, scheme != null ? scheme : "", "loopback host");
+      return new Evaluation(true, host, schemeLabel, "loopback host");
     }
-    // Scan every matching entry: a scheme mismatch on one entry must not shadow a later entry
-    // that permits this scheme (declaration order must not change the verdict).
+    return null;
+  }
+
+  private static String schemeOrEmpty(String scheme) {
+    return scheme != null ? scheme : "";
+  }
+
+  /**
+   * Scan every matching entry: a scheme mismatch on one entry must not shadow a later entry that
+   * permits this scheme (declaration order must not change the verdict). When no entry permits,
+   * the first scheme-mismatch reason wins; otherwise the configured / loopback-only fallback
+   * applies.
+   */
+  private Evaluation scanEntries(String host, String scheme) {
     String schemeMismatchReason = null;
     for (Entry entry : entries) {
       if (!matchesHost(entry, host)) {
@@ -232,39 +268,46 @@ public final class PSPipelineHttpHostAllowList {
         return new Evaluation(
             true, host, "", "allow-listed by " + entry.describe() + " (scheme not checked for a bare host)");
       }
-      if (entry.scheme() == null) {
-        if ("https".equals(scheme)) {
-          return new Evaluation(true, host, scheme, "allow-listed by " + entry.describe());
-        }
-        if (schemeMismatchReason == null) {
-          schemeMismatchReason =
-              "non-loopback host "
-                  + entry.describe()
-                  + " requires https (pin http:// in the allow-list to allow http)";
-        }
-        continue;
-      }
-      if (entry.scheme().equals(scheme)) {
+      SchemeVerdict verdict = checkScheme(entry, scheme);
+      if (verdict.permitted()) {
         return new Evaluation(true, host, scheme, "allow-listed by " + entry.describe());
       }
       if (schemeMismatchReason == null) {
-        schemeMismatchReason =
-            "allow-list entry "
-                + entry.describe()
-                + " pins scheme "
-                + entry.scheme()
-                + " but URL uses "
-                + scheme;
+        schemeMismatchReason = verdict.mismatchReason();
       }
     }
     if (schemeMismatchReason != null) {
       return new Evaluation(false, host, scheme, schemeMismatchReason);
     }
     if (isConfigured()) {
-      return new Evaluation(false, host, scheme != null ? scheme : "", "host is not in pipeline.http.allowedHosts");
+      return new Evaluation(false, host, schemeOrEmpty(scheme), "host is not in pipeline.http.allowedHosts");
     }
     return new Evaluation(
-        false, host, scheme != null ? scheme : "", "loopback only (pipeline.http.allowedHosts unconfigured)");
+        false, host, schemeOrEmpty(scheme), "loopback only (pipeline.http.allowedHosts unconfigured)");
+  }
+
+  /**
+   * Whether {@code entry} permits {@code scheme} (non-null): a bare (unpinned) entry permits only
+   * {@code https}; a scheme-pinned entry permits only its pinned scheme.
+   */
+  private static SchemeVerdict checkScheme(Entry entry, String scheme) {
+    if (entry.scheme() == null) {
+      return "https".equals(scheme)
+          ? new SchemeVerdict(true, null)
+          : SchemeVerdict.mismatch(
+              "non-loopback host "
+                  + entry.describe()
+                  + " requires https (pin http:// in the allow-list to allow http)");
+    }
+    return entry.scheme().equals(scheme)
+        ? new SchemeVerdict(true, null)
+        : SchemeVerdict.mismatch(
+            "allow-list entry "
+                + entry.describe()
+                + " pins scheme "
+                + entry.scheme()
+                + " but URL uses "
+                + scheme);
   }
 
   /**
@@ -305,46 +348,71 @@ public final class PSPipelineHttpHostAllowList {
   }
 
   private static Entry parseEntry(String token) {
-    String value = token;
-    String scheme = null;
-    int schemeSep = value.indexOf("://");
-    if (schemeSep > 0) {
-      String candidate = value.substring(0, schemeSep).toLowerCase(Locale.ROOT);
-      if (!"http".equals(candidate) && !"https".equals(candidate)) {
-        return null;
-      }
-      scheme = candidate;
-      value = value.substring(schemeSep + 3);
-    }
-    if (value.isEmpty() || value.contains(" ") || value.contains("@") || value.contains("?")
-        || value.contains("#") || value.contains("[") || value.contains("]")) {
+    SchemeSplit split = splitScheme(token);
+    if (split == null || containsIllegalEntryChars(split.value())) {
       return null;
     }
+    String value = split.value();
     // A slash is only legal as the CIDR separator; anything else (paths) is invalid.
     if (value.contains("/") && !value.matches("[^/]+/\\d{1,2}")) {
       return null;
     }
     String lower = value.toLowerCase(Locale.ROOT);
-    if (lower.contains("/")) {
-      String[] parts = lower.split("/", -1);
-      if (parts.length != 2) {
-        return null;
-      }
-      long[] ip = parseIpv4(parts[0]);
-      if (ip == null) {
-        return null;
-      }
-      int prefix;
-      try {
-        prefix = Integer.parseInt(parts[1]);
-      } catch (NumberFormatException e) {
-        return null;
-      }
-      if (prefix < 1 || prefix > 32) {
-        return null;
-      }
-      return new Entry(scheme, parts[0], false, true, prefix);
+    return lower.contains("/")
+        ? parseCidrEntry(split.scheme(), lower)
+        : parseHostEntry(split.scheme(), lower);
+  }
+
+  /**
+   * Split an optional {@code http://} / {@code https://} scheme pin from {@code token}. Returns
+   * {@code null} when a {@code ://} separator is present but the scheme is neither http nor https.
+   */
+  private static SchemeSplit splitScheme(String token) {
+    int schemeSep = token.indexOf("://");
+    if (schemeSep <= 0) {
+      return new SchemeSplit(null, token);
     }
+    String candidate = token.substring(0, schemeSep).toLowerCase(Locale.ROOT);
+    if (!"http".equals(candidate) && !"https".equals(candidate)) {
+      return null;
+    }
+    return new SchemeSplit(candidate, token.substring(schemeSep + 3));
+  }
+
+  /** True when {@code value} is empty or carries a character no entry form may contain. */
+  private static boolean containsIllegalEntryChars(String value) {
+    return value.isEmpty()
+        || value.contains(" ")
+        || value.contains("@")
+        || value.contains("?")
+        || value.contains("#")
+        || value.contains("[")
+        || value.contains("]");
+  }
+
+  /** Parse a CIDR entry ({@code <ipv4>/<prefix>}); the caller has verified the slash shape. */
+  private static Entry parseCidrEntry(String scheme, String lower) {
+    String[] parts = lower.split("/", -1);
+    if (parts.length != 2) {
+      return null;
+    }
+    if (parseIpv4(parts[0]) == null) {
+      return null;
+    }
+    int prefix;
+    try {
+      prefix = Integer.parseInt(parts[1]);
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    if (prefix < 1 || prefix > 32) {
+      return null;
+    }
+    return new Entry(scheme, parts[0], false, true, prefix);
+  }
+
+  /** Parse a hostname / IPv4 / wildcard-suffix entry (no CIDR slash). */
+  private static Entry parseHostEntry(String scheme, String lower) {
     boolean wildcard = lower.startsWith("*.");
     String pattern = wildcard ? lower.substring(2) : lower;
     if (pattern.isEmpty() || pattern.contains("*")) {
@@ -353,14 +421,20 @@ public final class PSPipelineHttpHostAllowList {
     if (pattern.endsWith(".")) {
       pattern = pattern.substring(0, pattern.length() - 1);
     }
-    if (!HOSTNAME.matcher(pattern).matches() && parseIpv4(pattern) == null
-        && !"localhost".equals(pattern)) {
+    if (!isValidHostPattern(pattern)) {
       return null;
     }
     if (wildcard && parseIpv4(pattern) != null) {
       return null;
     }
     return new Entry(scheme, pattern, wildcard, false, -1);
+  }
+
+  /** True when {@code pattern} is a hostname, an IPv4 literal, or {@code localhost}. */
+  private static boolean isValidHostPattern(String pattern) {
+    return HOSTNAME.matcher(pattern).matches()
+        || parseIpv4(pattern) != null
+        || "localhost".equals(pattern);
   }
 
   private static long[] parseIpv4(String value) {
