@@ -2506,7 +2506,6 @@ export const DEV_MSG_KEYS = {
   IF_RULE_PICKER_HINT:
     "perc.ui.developer@Pick a registered item filter rule extension from the suggestions, or type a custom extension name.",
   IF_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
-  IF_GAP_RULE_EDIT: "perc.ui.developer@Rule and parameter editing not supported via this chrome",
   DF_LOADING: "perc.ui.developer@Loading display formats...",
   DF_EMPTY: "perc.ui.developer@No display formats returned.",
   DF_SEARCH_EMPTY: "perc.ui.developer@No display formats match the current filter.",
@@ -2633,9 +2632,6 @@ export const DEV_MSG_KEYS = {
   DF_TAB_COLUMNS: "perc.ui.developer@Columns",
   DF_TAB_COMMUNITIES: "perc.ui.developer@Communities",
   DF_TAB_SECURITY: "perc.ui.developer@Security",
-  DF_GAP_WRITE: "perc.ui.developer@Allowed-community editing is not in this chrome.",
-  DF_GAP_COLUMNS_EDIT: "perc.ui.developer@Default sort column and direction can be set on user formats.",
-  DF_GAP_COMMUNITIES: "perc.ui.developer@Allowed-community editing not supported via this API",
   AM_LOADING: "perc.ui.developer@Loading action menus...",
   AM_EMPTY: "perc.ui.developer@No action menus returned.",
   AM_ERROR: "perc.ui.developer@Could not load action menus.",
@@ -2662,7 +2658,6 @@ export const DEV_MSG_KEYS = {
   AM_COL_VALUE: "perc.ui.developer@Value",
   AM_COL_ACTIONS: "perc.ui.developer@Actions",
   AM_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
-  AM_GAP_CHILDREN: "perc.ui.developer@Cascading child menu composition not supported via this API",
   AM_TAB_IDENTITY: "perc.ui.developer@Identity",
   AM_TAB_USAGE: "perc.ui.developer@Usage",
   AM_TAB_COMMAND: "perc.ui.developer@Command",
@@ -2703,8 +2698,7 @@ export const DEV_MSG_KEYS = {
   AM_USAGE_HINT:
     "perc.ui.developer@Workbench Usage: handler, accelerator, mnemonic, tooltip, icon, launch window, multi-select, and refresh hint.",
   AM_COMMAND_HINT:
-    "perc.ui.developer@Workbench Command: URL, target, target style, and URL parameters.",  AM_GAP_UI03: "perc.ui.developer@Usage / command / visibility tab completeness is a later slice.",
-  AM_GAP_VISIBILITY: "perc.ui.developer@Visibility context editing not supported via this API",
+    "perc.ui.developer@Workbench Command: URL, target, target style, and URL parameters.",
   AM_CHILDREN: "perc.ui.developer@Child menus",
   AM_CHILDREN_HINT:
     "perc.ui.developer@Associate existing menus as ordered children of this cascading MENU, then save. Child identity is the catalog name.",
@@ -3002,7 +2996,6 @@ export const DEV_MSG_KEYS = {
   VW_COL_VALUE: "perc.ui.developer@Value",
   VW_COL_FTYPE: "perc.ui.developer@Type",
   VW_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
-  VW_GAP_FIELDS: "perc.ui.developer@View field criterion editing not supported via this API",
   VW_GAP_PROTECTED:
     "perc.ui.developer@Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
   VW_GAP_SEARCHES: "perc.ui.developer@Searches are a separate catalog (Developer Searches / UI-06)",
@@ -3069,7 +3062,6 @@ export const DEV_MSG_KEYS = {
   EX_INIT_APPLY: "perc.ui.developer@Apply",
   EX_INIT_CANCEL: "perc.ui.developer@Cancel",
   EX_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
-  EX_GAP_METHODS: "perc.ui.developer@Extension method map editing not supported via this chrome",
   EX_GAP_WORKBENCH:
     "perc.ui.developer@Workbench parameter dialog parity beyond fields on the wire DTO",
   EX_NEW: "perc.ui.developer@New extension",
@@ -3744,8 +3736,6 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@That role was not removed. Admin and None assignments stay on the workflow-admin editor.",
   WF_ROLE_REMOVE_BAD: "perc.ui.developer@Choose a Reader or Assignee role already on the step.",
   WF_ROLE_REMOVE_MISSING: "perc.ui.developer@That step or role was not found.",
-  WF_GAP_WRITE:
-    "perc.ui.developer@Workflow update / delete is not supported from this Developer surface",
   WF_GAP_CT:
     "perc.ui.developer@Content type workflow association can also be edited on the content type detail panel",
   CFG_LOADING: "perc.ui.developer@Loading server configs...",
@@ -3775,12 +3765,6 @@ export const DEV_MSG_KEYS = {
   CFG_FORBIDDEN: "perc.ui.developer@Admin role required to save server configurations.",
   CFG_NOT_FOUND: "perc.ui.developer@Configuration not found or not allow-listed.",
   CFG_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
-  /** @deprecated Retained for i18n key stability; SPA write retires this gap for writable peers. */
-  CFG_GAP_SAVE:
-    "perc.ui.developer@Configuration create / update / save not supported via this API",
-  /** @deprecated Retained for i18n key stability; SPA lock/unlock retires this gap. */
-  CFG_GAP_LOCK:
-    "perc.ui.developer@Locking and concurrent edit are not exposed on this Developer surface",
   CFG_LOCK: "perc.ui.developer@Lock configuration",
   CFG_UNLOCK: "perc.ui.developer@Unlock configuration",
   CFG_LOCK_TOOLBAR: "perc.ui.developer@Server configuration design session",
@@ -4085,7 +4069,6 @@ export const DEV_MSG_KEYS = {
   CTL_PARAMS: "perc.ui.developer@Parameters",
   CTL_NONE: "perc.ui.developer@None",
   CTL_GAPS: "perc.ui.developer@Design gaps (not in this API yet)",
-  CTL_GAP_XSL: "perc.ui.developer@Control XSL source editing not supported via this API",
   CTL_GAP_SYS: "perc.ui.developer@System controls are read-only packaged defaults",
   SITE_LOADING: "perc.ui.developer@Loading sites...",
   SITE_EMPTY: "perc.ui.developer@No sites returned.",
@@ -4350,8 +4333,6 @@ export const DEV_MSG_KEYS = {
   SITE_VIRT_PUBLISH_SUCCESS: "perc.ui.developer@Virtual Site published.",
   SITE_VIRT_PUBLISH_FILES: "perc.ui.developer@Files copied",
   SITE_VIRT_PUBLISH_DEST: "perc.ui.developer@Destination path",
-  PLACEHOLDER_TITLE: "perc.ui.developer@Not implemented yet",
-  PLACEHOLDER_BODY: "perc.ui.developer@This section is planned for Developer P0. See docs/ai-generated/tasks/developer-module-p0 and docs/developer-module.",
   SLUSH_AVAILABLE: "perc.ui.developer@Available",
   SLUSH_SELECTED: "perc.ui.developer@Selected",
   SLUSH_FILTER_AVAILABLE: "perc.ui.developer@Filter available…",

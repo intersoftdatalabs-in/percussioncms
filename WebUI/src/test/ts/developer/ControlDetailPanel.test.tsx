@@ -525,7 +525,11 @@ describe("ControlDetailPanel", () => {
       expect(screen.getByTestId("developer-ctl-gaps")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-ctl-gaps").textContent).toContain(DEV_MSG.CTL_GAP_SYS);
-    expect(screen.getByTestId("developer-ctl-gaps").textContent).not.toContain(DEV_MSG.CTL_GAP_XSL);
+    // #8685: CTL_GAP_XSL was pruned as a dead stale gap key; the retired claim
+    // must never resurface on the control detail surface.
+    expect(screen.getByTestId("developer-ctl-gaps").textContent).not.toContain(
+      "Control XSL source editing not supported via this API",
+    );
   });
 
   it("surfaces PUT 403, 404, 400, and system 409 on save", async () => {
