@@ -353,9 +353,10 @@ export interface NodeRelationshipSummary {
 // fields; if a field is missing on the server, add it via a sitemanage
 // change with a service-contract test (T052a) and threat-model note (T052b).
 //
-// See `specs/992-react-content-explorer/contracts/search-api.md` (TODO if
-// not present; US5 contract path is the sitemanage OpenAPI generator for
-// PSSearchRestService at `/Rhythmyx/services/searchmanagement/search/get/extendedresults`).
+// Wire contract: the sitemanage DTOs above and the live provider
+// `PSSearchRestService` at
+// `/Rhythmyx/services/searchmanagement/search/get/extendedresults` (typed
+// client: `WebUI/src/main/ts/api/contentExplorer/searchApi.ts`).
 
 /**
  * Wire body for `POST /searchmanagement/search/get/extendedresults`.

@@ -42,8 +42,11 @@ import org.junit.jupiter.api.Test;
  * gone, and the surviving XSL/Java call sites must not reference Dojo or {@code ps.*} again.
  * {@code importTemplate.jsp} stays alive as the {@code common_js.jsp} Playwright host (until
  * #8077); its reflected {@code message} parameter is covered by the WebUI security test.
+ *
+ * <p>#8686 retired the dead JSF Trinidad helper script {@code js/jsf/Utils.js} (IE6-only
+ * {@code psJsfUtil} helpers with zero callers once the JSF layers are gone).
  */
-@DisplayName("Legacy UI retirement guards (issues #8076, #8541)")
+@DisplayName("Legacy UI retirement guards (issues #8076, #8541, #8686)")
 class PSLegacyUiRetirementTest {
 
   private static Path applicationsDir() {
@@ -127,6 +130,17 @@ class PSLegacyUiRetirementTest {
     assertAbsent(applicationFiles, "html/sys_aaPageFooter.html");
     assertAbsent(applicationFiles, "html/tests/testTest.html");
     assertAbsent(applicationFiles, "js/editorinline.js");
+  }
+
+  @Test
+  @DisplayName("Dead JSF Trinidad IE6 helper script is removed (#8686)")
+  void deadJsfUtilScriptIsRemoved() {
+    Path applicationFiles =
+        resolveLogical(applicationsDir(), "sys_resources/ApplicationFiles");
+    assertAbsent(applicationFiles, "js/jsf/Utils.js");
+    assertFalse(
+        Files.exists(resolveLogical(applicationFiles, "js/jsf")),
+        "js/jsf directory must not return once the dead JSF helper is retired");
   }
 
   @Test

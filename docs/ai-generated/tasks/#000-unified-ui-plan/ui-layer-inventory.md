@@ -1,6 +1,7 @@
 # UI Layer Inventory & Technical Research
 
 **Created**: 2026-02-27
+**Reconciled**: 2026-12-20 (#8686) — retired JSF Publishing, GWT `PCM-PkgMgtUI/`, and CUI layers marked retired; React component list aligned with `WebUI/src/main/ts/registry.ts`
 **Purpose**: Detailed technical inventory supporting the [Unified UI Plan](unified-ui-plan.md)
 
 ---
@@ -226,45 +227,56 @@ callers; bookmarks 301 to SPA Admin). With #8175, #8176, and #8344 landed,
 
 ## Layer 3: Rhythmyx Publishing — MyFaces/JSF
 
-**Technology**: JSF (MyFaces) + Apache Trinidad components
-**Config**: `system/ear/WEB-INF/publishing-faces-config.xml`
+**Status**: **Retired (100%)** — reconciled 2026-12-20 (#8686).
+**Technology**: JSF (MyFaces) + Apache Trinidad components — removed from the tree.
+**Config**: `system/ear/WEB-INF/publishing-faces-config.xml` — no longer present; dead commented
+JSF/MyFaces/Trinidad bootstrap config in `WebUI/src/main/webapp/cm/WEB-INF/web.xml` and the
+IE6-only `js/jsf/Utils.js` helper were deleted in #8686. Distribution cleanup of faces/Trinidad
+config is guarded by `ObsoleteWebInfArtifactsCleanupTest` (`modules/perc-distribution-tree`).
 
-**Publishing JSP pages (28)**:
+**Publishing JSP pages — all deleted** (#1819 removed the deep Design pages and kept only redirect
+stubs). The two remaining JSPs under `WebUI/src/main/webapp/ui/publishing/` and `ui/pubruntime/`
+are 301 redirects (`/cm/app/?view=publish&section=design|runtime`) that resolve to the React
+`PublishingShell` (`/cm/app/publish/{sites,status,logs,design,runtime}`):
 
-|                       Page                        |                                                                               Feature                                                                                |
-|---------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `SiteList.jsp` / `SiteEditor.jsp`                 | Publishing site management                                                                                                                                           |
-| `EditionList.jsp` / `EditionEditor.jsp`           | Edition management                                                                                                                                                   |
-| `ContentlistView.jsp` / `ContentlistEditor.jsp`   | Content list management                                                                                                                                              |
-| `ContextList.jsp` / `ContextEditor.jsp`           | Publishing context management                                                                                                                                        |
-| `DeliveryTypeList.jsp` / `DeliveryTypeEditor.jsp` | Delivery type management                                                                                                                                             |
-| `LocationSchemeEditor.jsp`                        | Location scheme configuration                                                                                                                                        |
-| `ActiveJobStatus.jsp`                             | Active publishing job status                                                                                                                                         |
-| `RuntimeEdition.jsp` / `RuntimeEditionList.jsp`   | Runtime edition execution                                                                                                                                            |
-| `AllPubLogs.jsp` / `SitePubLogs.jsp`              | Publishing logs                                                                                                                                                      |
-| `JobPubLog.jsp` / `ItemPubLog.jsp`                | Job/item level logs — server consumer rewired (#1844): `PSRunEdition` `$sys.editionLogUrl` → `/cm/app/?view=publish&section=logs`; JSP delete still deferred (#1818) |
-| `DemandPublish.jsp`                               | On-demand publishing — server consumer rewired (#1842): `PSDemandPublishServlet` → `/cm/app/?view=publish&section=status`; JSP delete still deferred (#1818)         |
+|                  Former Page (deleted)                   |                                              Former feature                                              |
+|----------------------------------------------------------|----------------------------------------------------------------------------------------------------------|
+| `SiteList.jsp` / `SiteEditor.jsp`                        | Publishing site management — React `PublishingShell` (`sites`)                                           |
+| `EditionList.jsp` / `EditionEditor.jsp`                  | Edition management — React `PublishingShell`                                                             |
+| `ContentlistView.jsp` / `ContentlistEditor.jsp`          | Content list management — React `PublishingShell` (`design`)                                             |
+| `ContextList.jsp` / `ContextEditor.jsp`                  | Publishing context management — React `PublishingShell` (`design`)                                       |
+| `DeliveryTypeList.jsp` / `DeliveryTypeEditor.jsp`        | Delivery type management — React `PublishingShell` (`design`)                                            |
+| `LocationSchemeEditor.jsp`                               | Location scheme configuration — React `PublishingShell` (`design`)                                       |
+| `ActiveJobStatus.jsp`                                    | Active publishing job status — React `PublishingShell` (`status`)                                        |
+| `RuntimeEdition.jsp` / `RuntimeEditionList.jsp`          | Runtime edition execution — React `PublishingShell` (`runtime`)                                          |
+| `AllPubLogs.jsp` / `SitePubLogs.jsp`                     | Publishing logs — React `PublishingShell` (`logs`)                                                       |
+| `JobPubLog.jsp` / `ItemPubLog.jsp`                       | Job/item level logs — `PSRunEdition` `$sys.editionLogUrl` → `/cm/app/?view=publish&section=logs`; JSP deleted |
+| `DemandPublish.jsp`                                      | On-demand publishing — `PSDemandPublishServlet` → `/cm/app/?view=publish&section=status`; JSP deleted    |
 
 ---
 
 ## Layer 4: Package Manager — GWT/SmartGWT
 
-**Module**: `PCM-PkgMgtUI/`
-**Technology**: Google Web Toolkit (GWT) + SmartGWT
-**Entry Point**: `PkgMgtUI.java` (implements `com.google.gwt.core.client.EntryPoint`)
+**Status**: **Retired** — reconciled 2026-12-20 (#8686).
 
-**Key classes**:
+**Former module**: `PCM-PkgMgtUI/` — **deleted** (#8053 / PR #8058; the GWT entry point and all
+key classes below are gone from the tree).
+**Technology**: Google Web Toolkit (GWT) + SmartGWT — no GWT sources remain.
 
-|              Class              |                Purpose                 |
-|---------------------------------|----------------------------------------|
-| `PkgMgtUI.java`                 | Main entry point, data sources, layout |
-| `PSPackagesTab.java`            | Packages listing tab                   |
-| `PSVisibilityTab.java`          | Package visibility configuration       |
-| `PSCommPkgSelectionDialog.java` | Community package selection dialog     |
-| `PSConvertToSourceDialog.java`  | Convert-to-source dialog               |
-| `PSUninstallPackageDialog.java` | Package uninstall dialog               |
+**Former key classes (deleted)**:
 
-**Exclusive Features**: Package install/uninstall, package visibility per community
+|              Class              |                Former purpose                 |
+|---------------------------------|-----------------------------------------------|
+| `PkgMgtUI.java`                 | Main entry point, data sources, layout        |
+| `PSPackagesTab.java`            | Packages listing tab                          |
+| `PSVisibilityTab.java`          | Package visibility configuration              |
+| `PSCommPkgSelectionDialog.java` | Community package selection dialog            |
+| `PSConvertToSourceDialog.java`  | Convert-to-source dialog                      |
+| `PSUninstallPackageDialog.java` | Package uninstall dialog                      |
+
+**Replacement**: React `AdminShell` → Packages tab (`WebUI/src/main/ts/admin/packages/`:
+`PackagesSection.tsx`, `PackageBuilderView.tsx`, `PackageVisibilityView.tsx`) — package
+install/uninstall, package visibility per community, and package builder.
 
 ---
 
@@ -306,31 +318,47 @@ the dead `perc_admin.packed.min.css` include.
 
 ## Layer 6: Contributor UI — RequireJS/Knockout
 
-**Entry**: `WebUI/war/cui/index.html` → loads RequireJS bootstrap
-**Technology**: RequireJS + Knockout.js + jQuery UI + widGEL + Bootstrap 3
+**Status**: **Retired** — reconciled 2026-12-20 (#8686).
 
-**Widgets**:
+**Former entry**: `WebUI/war/cui/index.html` — **not present in the tree** (no `WebUI/war/cui/`
+or `cm/cui/` tree exists; the former RequireJS/Knockout contributor assets are gone).
+**Former technology**: RequireJS + Knockout.js + jQuery UI + widGEL + Bootstrap 3 — no
+RequireJS/Knockout contributor sources remain.
 
-|      Widget       |                         Feature                         |
-|-------------------|---------------------------------------------------------|
-| `app/`            | Main shell with tab navigation                          |
-| `contentList/`    | Content listing (thumbnails, bookmarks, recent, search) |
-| `search/`         | Search functionality                                    |
-| `pagewizard/`     | Page creation wizard                                    |
-| `assetwizard/`    | Asset creation wizard                                   |
-| `blogpostwizard/` | Blog post creation wizard                               |
-| `addwizard/`      | Generic add-item wizard                                 |
-| `basedialog/`     | Base dialog component                                   |
+**Former widgets (all replaced by React)**:
+
+|      Former widget       |                    Replacement                     |
+|--------------------------|----------------------------------------------------|
+| `app/`                   | React SPA shell (`AppRoutes` / `TopNav`)           |
+| `contentList/`           | React `HomeShell` sections + `ContentExplorerShell` |
+| `search/`                | React `SearchPanel` (Explorer + slot-add picker)   |
+| `pagewizard/`            | React `CreateSection` / page wizards                |
+| `assetwizard/`           | React `CreateSection` / `ContentBrowser`            |
+| `blogpostwizard/`        | React `ArchitectureShell` blog authoring            |
+| `addwizard/`             | React Home `CreateSection`                          |
+| `basedialog/`            | React dialogs (`GadgetSettingsModal`, `ContentBrowser`, …) |
 
 ---
 
 ## Layer 7: React Modern
 
 **Entry**: `WebUI/src/main/ts/index.ts`
-**Build**: Vite 6 + TypeScript 5.8
-**Bridge**: `window.PercModernUI.mount(elementId, componentName, props)`
+**Build**: Vite 8 + TypeScript (product `tsc` 7; lint parser side-by-side TS 6), React 19
+**Bridge**: `window.PercModernUI.mount(elementId, componentName, props)` — legacy debt only; no
+product page mounts new bridge islands (SPA entries live in `app/routes.tsx` / `allowlists.ts`).
 
-**Registered components**: Dashboard (24 widgets), HelloWorld — see `registry.ts`
+**Registered components (32, `registry.ts:26-119`)**: `HelloWorld`, `Dashboard`,
+`WorkflowStatusWidget`, `ActivityWidget`, `ProcessMonitorWidget`, `EffectivenessWidget`,
+`AssetsStatusWidget`, `BulkUploadWidget`, `ReportsWidget`, `TrafficWidget`, `HomeShell`,
+`PublishingShell`, `WidgetBuilderApp`, `UnavailableView`, `ContentExplorerShell`,
+`ContentBrowser`, `ClipboardPanel`, `SiteCopyWizard`, `SiteCreateWizard`, `SubfolderCopyWizard`,
+`DependencyViewer`, `RelationshipsView`, `SearchPanel`, `FolderSecurityPanel`, `ActionToolbar`,
+`ContextMenu`, `WorkflowAdminShell` (redirect → `AdminShell`), `AdminShell`, `DeveloperShell`,
+`DesignShell`, `ArchitectureShell`, `ActionPageHost`.
+
+**SPA entries** (`app/deepLinks/allowlists.ts`): `home`, `publish`, `workflow`, `admin`,
+`widget-builder`, `developer`, `design`, `architecture`, `explorer`, `profile`, `assembly`,
+`editor`, `actionpage`, `unavailable`.
 
 **API client**: Typed Fetch wrapper with CSRF injection in `api/client.ts`
 
@@ -353,49 +381,54 @@ the dead `perc_admin.packed.min.css` include.
 
 ## Feature-to-Layer Matrix
 
-|      CMS Feature       |  DCE (1)  | JSF Admin (2) | JSF Pub (3) |  GWT (4)  | jQuery (5) |  CUI (6)  | React (7) | Workbench (8) |
-|------------------------|-----------|---------------|-------------|-----------|------------|-----------|-----------|---------------|
-| Dashboard/Home         |           |               |             |           | legacy     |           | **done**  |               |
-| Content Browsing       | yes       |               |             |           | yes        | yes       |           |               |
-| Content Editing        | yes       |               |             |           | yes        |           |           |               |
-| Content Search         | yes       |               |             |           | yes        | yes       |           |               |
-| Workflow Transitions   | yes       |               |             |           | yes        | yes       |           |               |
-| Workflow Admin         |           |               |             |           | exclusive  |           |           |               |
-| Page/Asset Creation    |           |               |             |           | yes        | yes       |           |               |
-| Blog Post Creation     |           |               |             |           |            | exclusive |           |               |
-| Template Design/Layout |           |               |             |           | exclusive  |           |           |               |
-| Template Style/CSS     |           |               |             |           | exclusive  |           |           |               |
-| Site Architecture/Nav  |           |               |             |           | exclusive  |           |           |               |
-| User Management        |           |               |             |           | exclusive  |           |           |               |
-| Role Management        |           |               |             |           | exclusive  |           |           |               |
-| Category/Taxonomy      |           |               |             |           | exclusive  |           |           |               |
-| Publishing Status/Logs |           |               |             |           | exclusive  |           |           |               |
-| Pub Server Config      |           |               |             |           | exclusive  |           |           |               |
-| Publishing Reports     |           |               |             |           | exclusive  |           |           |               |
-| Widget Builder         |           |               |             |           | exclusive  |           |           |               |
-| Revision Comparison    |           |               |             |           | exclusive  |           |           |               |
-| Clipboard/Copy-Paste   | exclusive |               |             |           |            |           |           |               |
-| Server Console         |           | exclusive     |             |           |            |           |           |               |
-| Scheduled Tasks        |           | exclusive     |             |           |            |           |           |               |
-| Task Notifications     |           | exclusive     |             |           |            |           |           |               |
-| Consistency Checker    |           | exclusive     |             |           |            |           |           |               |
-| DB Fix (RxFix)         |           |               |             |           |            |           | **done**  |               |
-| Variant Migration      |           |               |             |           |            |           | **done**  |               |
-| Pub Site CRUD          |           |               | exclusive   |           |            |           |           |               |
-| Edition CRUD           |           |               | exclusive   |           |            |           |           |               |
-| Content List Design    |           |               | exclusive   |           |            |           |           |               |
-| Pub Context Mgmt       |           |               | exclusive   |           |            |           |           |               |
-| Delivery Type Mgmt     |           |               | exclusive   |           |            |           |           |               |
-| Location Scheme Config |           |               | exclusive   |           |            |           |           |               |
-| Pub Runtime (jobs)     |           |               | exclusive   |           |            |           |           |               |
-| Package Management     |           |               |             | exclusive |            |           |           |               |
-| Package Visibility     |           |               |             | exclusive |            |           |           |               |
-| Content Type Editor    |           |               |             |           |            |           |           | exclusive     |
-| System Design          |           |               |             |           |            |           |           | exclusive     |
-| XML Application Editor |           |               |             |           |            |           |           | exclusive     |
-| Active Assembly        | Dojo 7    |               |             |           |            |           |           |               |
-| Content Browser (AA)   | Dojo 7    |               |             |           |            |           |           |               |
-| Relationship Editor    | Dojo 7    |               |             |           |            |           |           |               |
+**Layer 2 (JSF Admin), Layer 3 (JSF Publishing), Layer 4 (GWT `PCM-PkgMgtUI/`), and Layer 6
+(RequireJS/Knockout `war/cui/`) are retired** — no active code remains from those layers. React
+shells own the product surfaces; legacy jQuery views remain only as delete-bound debt (Layer 5),
+and Desktop CE (Layer 1) is out of band for 8.2 core admin.
+
+| CMS Feature | React surface (`WebUI/src/main/ts/`) | Retired / legacy peer |
+|---|---|---|
+| Dashboard/Home | `HomeShell` `/home/*` (Recent, Bookmarks, Library, Search, Create, Gadgets) + `Dashboard` widgets | classic Home retired (#8074) |
+| Content Browsing | `ContentExplorerShell` `/explorer` + `ContentBrowser` picker | classic Finder/DCE retired (#8394/#8173) |
+| Content Editing | `EditorHost` `/editor` (TipTap fields, workflow, child tables) | JSF webmgt / legacy views retired (#8074/#8344) |
+| Content Search | `SearchPanel` (Explorer + slot-add picker `enableSearch`) | legacy search host retired (#8173) |
+| Workflow Transitions | `EditorWorkflowPanel`, `ActionPageHost` transitions | legacy AA actions retired (#8541) |
+| Workflow Admin | `AdminShell` tabs `workflow`, `roles`, `users`, `categories` (`WorkflowAdminShell` redirect-only) | JSF Admin retired |
+| Page/Asset Creation | `HomeShell` Create section + wizards | classic site/template JSPs retired (#8226) |
+| Blog Post Creation | `ArchitectureShell` blog dialogs (`BlogPropertiesDialog`, `BlogPostsDialog`) | CUI retired |
+| Template Design/Layout | `DesignShell` (`TemplateLibraryPanel`, `PageTemplateLayoutPanel`, layout CSS editor) | JSF Publishing design pages deleted (#1819) |
+| Template Style/CSS | `DesignShell` `TemplateSourceEditor` + `ui-themes/` theme system | JSF Publishing retired (#1819) |
+| Site Architecture/Nav | `ArchitectureShell` `/architecture` (`NavTree`, section dialogs) | `siteArchitecture.jsp` retired |
+| User Management | `AdminShell` `users` tab | JSF Admin retired (#8175/#8176/#8344) |
+| Role Management | `AdminShell` `roles` tab | JSF Admin retired (#8175/#8176/#8344) |
+| Category/Taxonomy | `AdminShell` `categories` tab | JSF Admin retired (#8175/#8176/#8344) |
+| Publishing Status/Logs | `PublishingShell` `status`, `logs` sections | JSF Publishing retired |
+| Pub Server Config | `PublishingShell` server components (`ServerList`/`ServerEditor`) | JSF Publishing retired |
+| Publishing Reports | `PublishingShell` runtime/status reporting panels | legacy jQuery reports — delete-bound debt |
+| Widget Builder | `WidgetBuilderApp` `/widget-builder` | legacy `widgetBuilder.jsp` retired (#8074) |
+| Revision Comparison | `AssemblyCompareHost` (`/assembly?mode=compare`) + `editorRevisions` | legacy `compare.jsp` retired (#8117) |
+| Clipboard/Copy-Paste | `ClipboardPanel` (Explorer clipboard toggle) | DCE (Layer 1) out of band for 8.2 |
+| Server Console | `AdminShell` → Tools → `ServerConsolePanel` | JSF `console.jsp` retired (#8175) |
+| Scheduled Tasks | `AdminShell` `tasks` tab (`TasksSection`) | JSF `ScheduledTask*.jsp` retired (#6140) |
+| Task Notifications | `AdminShell` `notifications` tab (`TaskNotifications`) | JSF `TaskNotification*.jsp` retired (#6140/#6160) |
+| Consistency Checker | `AdminShell` → Tools → `DoctorPanel` (`check-consistency` + folded RxFix) | JSF `ConsistencyChecker*.jsp` retired (#6140/#8207) |
+| DB Fix (RxFix) | `AdminShell` → Tools → `DoctorPanel` (legacy `rxfix` deep link → doctor) | JSF `RxFix*.jsp` retired (#8176/#8197) |
+| Variant Migration | `AdminShell` → Tools → `VariantMigrationPanel` | JSF `ConvertVariant*.jsp` retired (#8176) |
+| Pub Site CRUD | `PublishingShell` `sites` (`SitesSection`, `SiteWorkspace`) | JSF `Site*Editor.jsp` deleted (#1819) |
+| Edition CRUD | `PublishingShell` `design` Editions (`EditionEditor`, schedule/priority/comment) | JSF `Edition*Editor.jsp` deleted (#1819) |
+| Content List Design | `PublishingShell` `design` Content Lists (`ContentListEditor`) | JSF `Contentlist*Editor.jsp` deleted (#1819) |
+| Pub Context Mgmt | `PublishingShell` `design` Contexts (`ContextsPanel`) | JSF `Context*Editor.jsp` deleted (#1819) |
+| Delivery Type Mgmt | `PublishingShell` `design` Delivery Types (`DeliveryTypesPanel`) | JSF `DeliveryType*Editor.jsp` deleted (#1819) |
+| Location Scheme Config | `PublishingShell` `design` Contexts (`ContextsPanel` location-scheme editor) | JSF `LocationSchemeEditor.jsp` deleted (#1819) |
+| Pub Runtime (jobs) | `PublishingShell` `runtime` (`RuntimeSection`) | JSF `RuntimeEdition*.jsp` deleted (#1819) |
+| Package Management | `AdminShell` `packages` (`PackagesSection`, `PackageBuilderView`) | GWT `PCM-PkgMgtUI/` deleted (#8058) |
+| Package Visibility | `AdminShell` `packages` (`PackageVisibilityView`) | GWT `PCM-PkgMgtUI/` deleted (#8058) |
+| Content Type Editor | `DeveloperShell` `content-types` (`ContentTypesPanel`) | Workbench/legacy |
+| System Design | `DeveloperShell` `system-def` (`SystemDefPanel`) + object catalogs | Workbench/legacy |
+| XML Application Editor | Workbench (external) — no SPA peer | Workbench (external) |
+| Active Assembly | `AssemblyHost` `/assembly` + `ActionPageHost` | Dojo `ps.aa.*` retired (#8541) |
+| Content Browser (AA) | `ContentBrowser` picker / slot-add (`AssemblyHost`) | Dojo `ps.content.*` retired (#8541) |
+| Relationship Editor | `RelationshipsView` (Explorer relationships toggle) + AA relationship panels | legacy AA relationships retired (#8541) |
 
 ---
 

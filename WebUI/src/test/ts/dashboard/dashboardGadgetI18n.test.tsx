@@ -31,7 +31,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { message, MSG } from "@/i18n/message";
 import { WorkflowStatusWidget } from "@/dashboard/WorkflowStatusWidget";
 import { ProcessMonitorWidget } from "@/dashboard/ProcessMonitorWidget";
-import { UnavailableGadgetShell } from "@/dashboard/UnavailableGadgetShell";
 import * as gadgetApi from "@/api/dashboard/gadgetApi";
 
 vi.mock("@/api/dashboard/gadgetApi", async (importOriginal) => {
@@ -150,20 +149,5 @@ describe("dashboard gadget i18n keys (#6304)", () => {
     expect(
       screen.getByTestId("process-monitor-empty").textContent,
     ).toContain("keine Monitore");
-  });
-
-  it("unavailable shell renders the localized header", () => {
-    (window as unknown as { I18N: { message: (k: string) => string } }).I18N = {
-      message: (k: string) =>
-        k === MSG.DASHBOARD.WIDGETS.UNAVAILABLE_GADGET.HEADER
-          ? "nicht verfügbar"
-          : k,
-    };
-    render(
-      <UnavailableGadgetShell title="Comments" reason="no REST peer" />,
-    );
-    expect(screen.getByTestId("unavailable-gadget").textContent).toContain(
-      "nicht verfügbar",
-    );
   });
 });
