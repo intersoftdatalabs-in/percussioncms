@@ -202,6 +202,7 @@ def test_run_refill_orchestration_gates_and_dry_run(tmp_path):
         get_auth_output=ok_auth,
         fetch_open_issues=lambda r: issues,
         invoke_agy=lambda c, w, t, l: invoked.append(c) or 0,
+        run_command=_no_drafts_run_command,
         now_fn=lambda: 500000.0,
     )
     assert rc == 0
@@ -298,6 +299,7 @@ def test_run_refill_deficit_ignores_actionable_debt(tmp_path):
         get_auth_output=ok_auth,
         fetch_open_issues=lambda r: product + debt,
         invoke_agy=lambda c, w, t, l: 0,
+        run_command=_no_drafts_run_command,
     )
     assert rc == 0
     assert payload["status"] == "refill_completed"
@@ -390,6 +392,7 @@ def test_run_refill_falls_back_to_codex_when_agy_fails(tmp_path):
         fetch_open_issues=lambda r: issues,
         invoke_agy=lambda c, w, t, l: agy_calls.append(c) or 124,
         invoke_codex=lambda c, w, t, l: codex_calls.append(c) or 0,
+        run_command=_no_drafts_run_command,
         now_fn=lambda: 700000.0,
     )
     assert rc == 0
@@ -490,6 +493,7 @@ def _refill_kwargs(tmp_path, mod, **over):
         expected_gh_account="acct",
         get_auth_output=lambda: "Logged in to github.com account acct\n  - Active account: true\n",
         fetch_open_issues=lambda repo: [],
+        run_command=lambda cmd, cwd: (0, "", ""),
         now_fn=lambda: 5000.0,
     )
     kwargs.update(over)
@@ -536,3 +540,363 @@ def test_run_refill_non_quota_failure_does_not_write_marker(tmp_path):
     )
     mod.run_refill(**kw, force=True)
     assert not (tmp_path / "state" / mod.AGY_QUOTA_MARKER_FILENAME).exists()
+
+
+DRAFT_DIR = "openspec/changes/refill-20261220-explorer-developer"
+DRAFT_PORCELAIN_Z = (
+    "\0".join(
+        [
+            f"?? {DRAFT_DIR}/proposal.md",
+            f"?? {DRAFT_DIR}/design.md",
+            f"?? {DRAFT_DIR}/tasks.md",
+            f"?? {DRAFT_DIR}/analysis.md",
+            "?? openspec/changes/some-other-change/x.md",
+            f" M {DRAFT_DIR}/tasks.md",
+            f"R  {DRAFT_DIR}/analysis.md",
+            "openspec/changes/refill-20261219-old/analysis.md",
+        ]
+    )
+    + "\0"
+)
+
+
+def _no_drafts_run_command(cmd, cwd):
+    return (0, "", "")
+
+
+def _fake_spec_pr_runner(
+    calls,
+    *,
+    porcelain=DRAFT_PORCELAIN_Z,
+    fail_step=None,
+    detached_oid=None,
+    taken_branches=(),
+    remote_taken_branches=(),
+):
+    def run(cmd, cwd):
+        calls.append(list(cmd))
+        if cmd[:2] == ["git", "status"]:
+            return (0, porcelain, "")
+        if cmd[:2] == ["git", "symbolic-ref"]:
+            return (1, "", "") if detached_oid else (0, "night-issue-prs\n", "")
+        if cmd[:2] == ["git", "rev-parse"]:
+            if len(cmd) > 2 and cmd[2] == "HEAD":
+                return (0, detached_oid + "\n", "") if detached_oid else (1, "", "")
+            name = cmd[3].removeprefix("refs/heads/") if len(cmd) > 3 else ""
+            return (0, "abc\n", "") if name in taken_branches else (1, "", "unknown ref")
+        if cmd[:2] == ["git", "ls-remote"]:
+            name = cmd[-1]
+            if name in remote_taken_branches:
+                return (0, f"deadbeef\trefs/heads/{name}\n", "")
+            return (0, "", "")
+        if cmd[:2] == ["git", "push"] and fail_step == "push":
+            return (1, "", "rejected")
+        if cmd[:3] == ["gh", "pr", "create"]:
+            if fail_step == "pr_create":
+                return (1, "", "boom")
+            return (0, "https://github.com/org/repo/pull/42\n", "")
+        return (0, "", "")
+
+    return run
+
+
+def test_parse_refill_draft_paths_filters_and_dedupes():
+    mod = _load_module()
+    assert mod.parse_refill_draft_paths(DRAFT_PORCELAIN_Z) == [
+        f"{DRAFT_DIR}/proposal.md",
+        f"{DRAFT_DIR}/design.md",
+        f"{DRAFT_DIR}/tasks.md",
+        f"{DRAFT_DIR}/analysis.md",
+    ]
+    assert mod.parse_refill_draft_paths("") == []
+    assert mod.parse_refill_draft_paths("?? README.md\0") == []
+    # -z output never C-quotes, so spaced paths survive intact (finding: quoted-path drop).
+    assert mod.parse_refill_draft_paths(f"?? {DRAFT_DIR}/my analysis.md\0") == [
+        f"{DRAFT_DIR}/my analysis.md"
+    ]
+
+
+def test_commit_and_open_spec_pr_creates_branch_commit_push_pr(tmp_path):
+    mod = _load_module()
+    calls: list[list[str]] = []
+    result = mod.commit_and_open_spec_pr(
+        cwd=tmp_path,
+        repo="org/repo",
+        runner="agy",
+        now_fn=lambda: 1797753600.0,
+        run_command=_fake_spec_pr_runner(calls),
+    )
+    assert result["status"] == "created"
+    assert result["branch"] == "docs/refill-20261220-explorer-developer"
+    assert result["url"] == "https://github.com/org/repo/pull/42"
+    assert result["drafts"] == ["refill-20261220-explorer-developer"]
+
+    flat = [" ".join(c) for c in calls]
+    assert any(c.startswith("git checkout -b docs/refill-20261220-explorer-developer") for c in flat)
+    add_cmd = next(c for c in calls if c[:2] == ["git", "add"])
+    # analysis.md (the future-run audit trail) is checked in with the draft.
+    assert f"{DRAFT_DIR}/analysis.md" in add_cmd
+    assert f"{DRAFT_DIR}/proposal.md" in add_cmd
+    commit_cmd = next(c for c in calls if c[:2] == ["git", "commit"])
+    # `--only` + explicit draft paths: unrelated pre-staged files must not be swept in.
+    assert "--only" in commit_cmd and f"{DRAFT_DIR}/analysis.md" in commit_cmd
+    assert any(a.startswith("docs(openspec): backlog-refill draft") for a in commit_cmd)
+    assert any(c[:3] == ["git", "push", "-u"] for c in calls)
+    pr_cmd = next(c for c in calls if c[:3] == ["gh", "pr", "create"])
+    assert "--base" in pr_cmd and "main" in pr_cmd
+    analysis_body = pr_cmd[-1]
+    assert "analysis.md" in analysis_body
+    # Original branch restored last.
+    assert calls[-1] == ["git", "checkout", "night-issue-prs"]
+
+
+def test_commit_and_open_spec_pr_no_drafts_and_failure_surface(tmp_path):
+    mod = _load_module()
+    calls: list[list[str]] = []
+    result = mod.commit_and_open_spec_pr(
+        cwd=tmp_path,
+        repo="org/repo",
+        runner="agy",
+        run_command=_fake_spec_pr_runner(calls, porcelain=""),
+    )
+    assert result == {"status": "no_drafts"}
+    assert not any(c[:2] == ["git", "checkout"] and "-b" in c for c in calls)
+
+    calls = []
+    result = mod.commit_and_open_spec_pr(
+        cwd=tmp_path,
+        repo="org/repo",
+        runner="codex",
+        run_command=_fake_spec_pr_runner(calls, fail_step="pr_create"),
+    )
+    assert result["status"] == "failed"
+    assert result["step"] == "pr_create"
+    assert "boom" in result["error"]
+    assert result["drafts"] == ["refill-20261220-explorer-developer"]
+    # Post-commit failure: HEAD stays on the docs branch (draft recoverable there).
+    assert calls[-1][:3] == ["gh", "pr", "create"]
+    assert ["git", "checkout", "night-issue-prs"] not in calls
+
+
+def test_build_refill_prompt_requires_analysis_and_host_checkin():
+    mod = _load_module()
+    prompt = mod.build_refill_prompt("org/repo", 3, [], 2, runner="agy")
+    assert "analysis.md" in prompt
+    assert "prior committed refill drafts" in prompt
+    assert "host script checks them in" in prompt
+    assert "Do NOT commit or push anything yourself" in prompt
+
+
+def test_run_refill_checks_in_spec_draft_on_success(tmp_path):
+    mod = _load_module()
+    ok_auth = lambda: "✓ Logged in to github.com account natechadwick-intsof\n- Active account: true\n"
+    issues = [{"number": 1, "title": "Task 1", "labels": [], "assignees": []}]
+    calls: list[list[str]] = []
+    rc, payload = mod.run_refill(
+        repo="org/repo",
+        low_water=12,
+        target=24,
+        max_issues=18,
+        cooldown_secs=21600,
+        state_dir=tmp_path,
+        worktree=tmp_path,
+        model="gemini-pro-orchestrator-neon",
+        effort="",
+        timeout_secs=1800,
+        expected_gh_account="natechadwick-intsof",
+        dry_run=False,
+        get_auth_output=ok_auth,
+        fetch_open_issues=lambda r: issues,
+        invoke_agy=lambda c, w, t, l: 0,
+        run_command=_fake_spec_pr_runner(calls),
+        now_fn=lambda: 1797753600.0,
+    )
+    assert rc == 0
+    assert payload["status"] == "refill_completed"
+    assert payload["spec_pr_status"] == "created"
+    assert payload["spec_pr_branch"] == "docs/refill-20261220-explorer-developer"
+    assert payload["spec_pr_url"] == "https://github.com/org/repo/pull/42"
+
+
+def test_run_refill_spec_pr_failure_is_not_false_green(tmp_path):
+    """Check-in failure: distinct status, non-zero rc, cooldown NOT stamped."""
+    mod = _load_module()
+    ok_auth = lambda: "✓ Logged in to github.com account natechadwick-intsof\n- Active account: true\n"
+    issues = [{"number": 1, "title": "Task 1", "labels": [], "assignees": []}]
+    calls: list[list[str]] = []
+    rc, payload = mod.run_refill(
+        repo="org/repo",
+        low_water=12,
+        target=24,
+        max_issues=18,
+        cooldown_secs=21600,
+        state_dir=tmp_path,
+        worktree=tmp_path,
+        model="gemini-pro-orchestrator-neon",
+        effort="",
+        timeout_secs=1800,
+        expected_gh_account="natechadwick-intsof",
+        dry_run=False,
+        get_auth_output=ok_auth,
+        fetch_open_issues=lambda r: issues,
+        invoke_agy=lambda c, w, t, l: 0,
+        run_command=_fake_spec_pr_runner(calls, fail_step="push"),
+        now_fn=lambda: 1797753600.0,
+    )
+    assert rc == 1
+    assert payload["status"] == "refill_completed_spec_pr_failed"
+    assert payload["spec_pr_status"] == "failed"
+    assert payload["spec_pr_branch"] == "docs/refill-20261220-explorer-developer"
+    assert not (tmp_path / "night-refill.state").exists()
+
+
+def test_commit_and_open_spec_pr_detached_head_restores_oid(tmp_path):
+    mod = _load_module()
+    calls: list[list[str]] = []
+    oid = "deadbeefcafe1234"
+    result = mod.commit_and_open_spec_pr(
+        cwd=tmp_path,
+        repo="org/repo",
+        runner="agy",
+        run_command=_fake_spec_pr_runner(calls, detached_oid=oid),
+    )
+    assert result["status"] == "created"
+    assert calls[-1] == ["git", "checkout", oid]
+
+
+def test_commit_and_open_spec_pr_branch_collision_suffixes(tmp_path):
+    mod = _load_module()
+    base = "docs/refill-20261220-explorer-developer"
+    # Locally taken.
+    calls: list[list[str]] = []
+    result = mod.commit_and_open_spec_pr(
+        cwd=tmp_path,
+        repo="org/repo",
+        runner="agy",
+        run_command=_fake_spec_pr_runner(calls, taken_branches={base}),
+    )
+    assert result["branch"] == f"{base}-2"
+    # Remote-only taken (pruned locally): ls-remote probe must catch it.
+    calls = []
+    result = mod.commit_and_open_spec_pr(
+        cwd=tmp_path,
+        repo="org/repo",
+        runner="agy",
+        run_command=_fake_spec_pr_runner(calls, remote_taken_branches={base}),
+    )
+    assert result["branch"] == f"{base}-2"
+
+
+def test_commit_and_open_spec_pr_multi_draft_branch_name(tmp_path):
+    mod = _load_module()
+    porcelain = (
+        "?? openspec/changes/refill-20261220-a/proposal.md\0"
+        "?? openspec/changes/refill-20261220-b/analysis.md\0"
+    )
+    calls: list[list[str]] = []
+    result = mod.commit_and_open_spec_pr(
+        cwd=tmp_path,
+        repo="org/repo",
+        runner="agy",
+        now_fn=lambda: 1797753600.0,
+        run_command=_fake_spec_pr_runner(calls, porcelain=porcelain),
+    )
+    assert result["status"] == "created"
+    assert result["branch"] == "docs/refill-20261220"
+
+
+def test_run_refill_codex_success_checks_in_spec_draft(tmp_path):
+    mod = _load_module()
+    ok_auth = lambda: "✓ Logged in to github.com account natechadwick-intsof\n- Active account: true\n"
+    issues = [{"number": 1, "title": "Task 1", "labels": [], "assignees": []}]
+    calls: list[list[str]] = []
+    rc, payload = mod.run_refill(
+        repo="org/repo",
+        low_water=12,
+        target=24,
+        max_issues=18,
+        cooldown_secs=21600,
+        state_dir=tmp_path,
+        worktree=tmp_path,
+        model="gemini-pro-orchestrator-neon",
+        effort="",
+        timeout_secs=1800,
+        expected_gh_account="natechadwick-intsof",
+        dry_run=False,
+        get_auth_output=ok_auth,
+        fetch_open_issues=lambda r: issues,
+        invoke_agy=lambda c, w, t, l: 1,
+        invoke_codex=lambda c, w, t, l: 0,
+        run_command=_fake_spec_pr_runner(calls),
+        now_fn=lambda: 1797753600.0,
+    )
+    assert rc == 0
+    assert payload["status"] == "refill_completed"
+    assert payload["runner"] == "codex"
+    assert payload["spec_pr_status"] == "created"
+    assert (tmp_path / "night-refill.state").exists()
+
+
+def test_commit_and_open_spec_pr_real_git_commits_only_drafts(tmp_path):
+    """Real-git behavioral test: pre-staged unrelated files must not be swept in."""
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        import pytest
+
+        pytest.skip("git not available")
+    mod = _load_module()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        proc = subprocess.run(
+            ["git", *args], cwd=str(repo), capture_output=True, text=True, check=False
+        )
+        assert proc.returncode == 0, proc.stderr
+        return proc.stdout
+
+    git("init", "-b", "main")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Tester")
+    (repo / "README.md").write_text("seed\n", encoding="utf-8")
+    git("add", "README.md")
+    git("commit", "-m", "seed")
+
+    draft = repo / DRAFT_DIR
+    draft.mkdir(parents=True)
+    for name in ("proposal.md", "design.md", "tasks.md", "analysis.md"):
+        (draft / name).write_text(f"# {name}\n", encoding="utf-8")
+    unrelated = repo / "unrelated.txt"
+    unrelated.write_text("keep me staged\n", encoding="utf-8")
+    git("add", "unrelated.txt")
+
+    gh_calls: list[list[str]] = []
+
+    def run(cmd, cwd):
+        if cmd[0] == "gh":
+            gh_calls.append(list(cmd))
+            return (0, "https://github.com/org/repo/pull/99\n", "")
+        if cmd[:2] == ["git", "push"]:
+            return (0, "", "")
+        if cmd[:2] == ["git", "ls-remote"]:
+            return (0, "", "")
+        return mod._default_run_command(cmd, cwd)
+
+    result = mod.commit_and_open_spec_pr(cwd=repo, repo="org/repo", runner="agy", run_command=run)
+    assert result["status"] == "created", result
+    assert result["branch"] == "docs/refill-20261220-explorer-developer"
+
+    committed = git("show", "--name-only", "--pretty=format:", result["branch"])
+    committed_files = sorted(line for line in committed.splitlines() if line.strip())
+    assert committed_files == sorted(
+        f"{DRAFT_DIR}/{name}" for name in ("proposal.md", "design.md", "tasks.md", "analysis.md")
+    )
+    # Unrelated file was pre-staged before the run and must remain uncommitted.
+    status = git("status", "--porcelain=v1", "-z")
+    assert "unrelated.txt" in status
+    assert "unrelated.txt" not in committed_files
+    # Back on the original branch.
+    assert git("symbolic-ref", "--short", "HEAD").strip() == "main"
+    assert gh_calls and gh_calls[0][:3] == ["gh", "pr", "create"]

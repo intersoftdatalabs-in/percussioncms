@@ -64,6 +64,11 @@ EPIC_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 
+AGY_RUNNER_FOOTER = (
+    "`> Co-Authored by Antigravity CLI using Gemini 4 Neon (Medium) with agent Antigravity.`"
+)
+CODEX_RUNNER_FOOTER = "`> Co-Authored by Codex CLI with agent night-backlog-refill.`"
+
 
 def _label_names(issue: dict[str, Any]) -> set[str]:
     out: set[str] = set()
@@ -180,9 +185,7 @@ def build_refill_prompt(
     ) or "- (none listed — audit specs/*/tasks.md and docs/ai-generated/tasks/#000-unified-ui-plan/)"
 
     footer = (
-        "`> Co-Authored by Codex CLI with agent night-backlog-refill.`"
-        if runner == "codex"
-        else "`> Co-Authored by Antigravity CLI using Gemini 4 Neon (Medium) with agent Antigravity.`"
+        CODEX_RUNNER_FOOTER if runner == "codex" else AGY_RUNNER_FOOTER
     )
 
     return (
@@ -194,19 +197,30 @@ def build_refill_prompt(
         "1. Verify `gh auth status --no-refresh` untruncated shows `natechadwick-intsof` active. "
         "Never run auth write/switch/login/token commands.\n"
         "2. Fan out parallel `research` subagents to audit the open epics above, `specs/*/tasks.md`, "
+        "prior committed refill drafts under `openspec/changes/refill-*/` (reconcile their `tasks.md` "
+        "items against `origin/main` — shipped items are dedupe evidence, never re-file them), "
         "and modernization trackers (`docs/ai-generated/tasks/#000-unified-ui-plan/`) against `origin/main` "
         "using `git ls-files`, `git grep`, and `file:line` checks.\n"
         "3. Deduplicate every candidate against BOTH open AND recently closed issues/PRs. "
         "If a bullet under `## Planned children` in a parent epic is already shipped on `main`, strike it through.\n"
         "4. Draft an OpenSpec change under `openspec/changes/refill-<YYYYMMDD>-<slug>/` "
         "(`proposal.md`, `design.md`, `tasks.md`) grouping real remaining gaps into FAT vertical slices "
-        "(backend + UI + unit/Playwright tests + `product-docs` check). "
-        "Do NOT edit production source files and do NOT commit or push rule files.\n"
+        "(backend + UI + unit/Playwright tests + `product-docs` check), plus `analysis.md` in the same "
+        "directory capturing the audit trail a future refill needs: per-epic findings, every candidate "
+        "slice considered with its dedupe verdict (filed as #N / excluded as existing #N / already "
+        "shipped at file:line), verified counts (e.g. TMX key tallies), and intentionally deferred "
+        "items. Write `analysis.md` for a future auditor with no other context — it is committed with "
+        "the draft and is the next run's starting point. "
+        "Do NOT edit production source files. Do NOT commit or push anything yourself: leave the draft "
+        "files uncommitted in the working tree — the host script checks them in on a `docs/refill-*` "
+        "branch and opens the PR.\n"
         f"5. File up to {deficit} FAT GitHub issues via `gh issue create --repo {repo}` "
         "(`--milestone 8.2`, unassigned, unblocked, `p2`, labeled `backlog-refill`), citing `Parent: #<epic>`, "
         "exact `file:line` scope, acceptance criteria, verification commands, and ending with:\n"
         f"{footer}\n"
-        "6. If zero genuine gaps remain, print `backlog_exhausted` instead of inventing filler.\n"
+        "6. If zero genuine gaps remain, print `backlog_exhausted` instead of inventing filler. "
+        "In your final summary, always name the draft directory (or `backlog_exhausted`) and every "
+        "filed issue number.\n"
     )
 
 
@@ -345,6 +359,213 @@ def _run_cli_subprocess(
             return 124
 
 
+RunCommand = Callable[[list[str], Path], tuple[int, str, str]]
+
+
+_SPEC_PR_COMMAND_TIMEOUT_SECS = 120
+
+
+def _default_run_command(cmd: list[str], cwd: Path) -> tuple[int, str, str]:
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_SPEC_PR_COMMAND_TIMEOUT_SECS,
+        )
+        return proc.returncode, proc.stdout or "", proc.stderr or ""
+    except FileNotFoundError as exc:
+        return 127, "", f"{cmd[0]}: {exc}"
+    except subprocess.TimeoutExpired:
+        return 124, "", f"timeout after {_SPEC_PR_COMMAND_TIMEOUT_SECS}s: {' '.join(cmd[:3])}"
+
+
+def parse_refill_draft_paths(porcelain_z: str) -> list[str]:
+    """Extract uncommitted `openspec/changes/refill-*/` paths from `git status -z` output.
+
+    `-z` output is NUL-separated with no path quoting (plain porcelain
+    C-quotes spaced/non-ASCII paths, which would drop them) and uses `/`
+    separators on every platform. Rename/copy entries carry the destination
+    path first, followed by a bare source-path token that must be consumed
+    as part of the previous entry.
+    """
+    out: list[str] = []
+    expect_source = False
+    for token in porcelain_z.split("\0"):
+        if not token:
+            continue
+        if expect_source:
+            expect_source = False
+            continue
+        if len(token) < 4 or token[2] != " ":
+            continue
+        status = token[:2]
+        path = token[3:]
+        if "R" in status or "C" in status:
+            expect_source = True
+        parts = path.split("/")
+        if (
+            len(parts) >= 3
+            and parts[0] == "openspec"
+            and parts[1] == "changes"
+            and parts[2].startswith("refill-")
+            and path not in out
+        ):
+            out.append(path)
+    return out
+
+
+def commit_and_open_spec_pr(
+    *,
+    cwd: Path,
+    repo: str,
+    runner: str,
+    now_fn: Callable[[], float] = time.time,
+    run_command: RunCommand | None = None,
+) -> dict[str, Any]:
+    """Check in any new refill OpenSpec draft(s) in `cwd` and open a docs PR for them.
+
+    The runner agent only drafts files (proposal/design/tasks + analysis.md);
+    check-in is host-owned and deterministic: branch `docs/<draft-name>`,
+    commit only the `openspec/changes/refill-*/` paths, push, `gh pr create`.
+    Returns a status dict: `created` (with url/branch), `no_drafts`, or
+    `failed` (with step/error) — a failed check-in must never fail silently,
+    because the draft is the next refill's dedupe/reconciliation baseline.
+    """
+    run = run_command or _default_run_command
+    rc, out, err = run(
+        ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "openspec/changes"],
+        cwd,
+    )
+    if rc != 0:
+        return {"status": "failed", "step": "git_status", "error": err.strip()[-500:]}
+
+    drafts = parse_refill_draft_paths(out)
+    if not drafts:
+        return {"status": "no_drafts"}
+
+    names = sorted({p.split("/")[2] for p in drafts})
+    date = time.strftime("%Y%m%d", time.gmtime(now_fn()))
+    branch = f"docs/refill-{date}" if len(names) > 1 else f"docs/{names[0]}"
+
+    orig_rc, orig_out, _ = run(["git", "symbolic-ref", "--short", "-q", "HEAD"], cwd)
+    original_branch = orig_out.strip() if orig_rc == 0 else ""
+    original_oid = ""
+    if not original_branch:
+        oid_rc, oid_out, _ = run(["git", "rev-parse", "HEAD"], cwd)
+        original_oid = oid_out.strip() if oid_rc == 0 else ""
+
+    def _restore() -> str:
+        """Return HEAD to the pre-run branch (or detached oid). Returns an error string, "" on success."""
+        target = original_branch or original_oid
+        if not target:
+            return ""
+        rc, _, err = run(["git", "checkout", target], cwd)
+        return err.strip()[-500:] if rc != 0 else ""
+
+    def _fail(step: str, error: str, *, committed: bool) -> dict[str, Any]:
+        # Once the draft is committed on the docs branch, checking the
+        # original branch back out would remove it from the working tree
+        # (surviving only on the local branch with no recovery path), so
+        # post-commit failures stay on the branch and name it for recovery.
+        result: dict[str, Any] = {
+            "status": "failed",
+            "step": step,
+            "branch": branch,
+            "drafts": names,
+            "error": error.strip()[-500:],
+        }
+        if not committed:
+            restore_err = _restore()
+            if restore_err:
+                result["restore_error"] = restore_err
+        return result
+
+    def _branch_taken(candidate: str) -> bool:
+        rc, _, _ = run(["git", "rev-parse", "--verify", f"refs/heads/{candidate}"], cwd)
+        if rc == 0:
+            return True
+        # A pruned local branch may still exist on the remote (push would be
+        # rejected non-fast-forward); probe origin authoritatively.
+        rc, out, _ = run(["git", "ls-remote", "--heads", "origin", candidate], cwd)
+        return rc == 0 and bool(out.strip())
+
+    chosen: str | None = None
+    for attempt in range(10):
+        candidate = branch if attempt == 0 else f"{branch}-{attempt + 1}"
+        if not _branch_taken(candidate):
+            chosen = candidate
+            break
+    if chosen is None:
+        return {
+            "status": "failed",
+            "step": "branch_unique",
+            "branch": branch,
+            "drafts": names,
+            "error": "no unique docs branch name available (local and origin probed)",
+        }
+    branch = chosen
+
+    footer = (CODEX_RUNNER_FOOTER if runner == "codex" else AGY_RUNNER_FOOTER).strip("`")
+    title = f"docs(openspec): backlog-refill draft {', '.join(names)}"
+    commit_body = (
+        "OpenSpec draft and audit analysis generated by an automated "
+        f"night-backlog-refill run (runner: {runner}). Docs-only: no production "
+        "source or rule files changed. Future refill runs reconcile these "
+        "drafts (including analysis.md) against main before filing new slices."
+    )
+
+    rc, _, err = run(["git", "checkout", "-b", branch], cwd)
+    if rc != 0:
+        return _fail("checkout_branch", err, committed=False)
+    rc, _, err = run(["git", "add", "--", *drafts], cwd)
+    if rc != 0:
+        return _fail("git_add", err, committed=False)
+    # `--only` commits exactly the draft paths from the index/worktree,
+    # never unrelated pre-staged files swept in by a bare `git commit`.
+    rc, _, err = run(
+        ["git", "commit", "--only", "-m", title, "-m", commit_body, "-m", footer, "--", *drafts],
+        cwd,
+    )
+    if rc != 0:
+        return _fail("git_commit", err, committed=False)
+    rc, _, err = run(["git", "push", "-u", "origin", branch], cwd)
+    if rc != 0:
+        return _fail("git_push", err, committed=True)
+
+    draft_list = "\n".join(f"- `{p}`" for p in drafts)
+    pr_body = (
+        "Automated OpenSpec backlog-refill draft generated by "
+        f"`scripts/night-backlog-refill.py` (runner: {runner}).\n\n"
+        "Docs-only: no production source or rule files changed.\n\n"
+        "Draft files:\n"
+        f"{draft_list}\n\n"
+        "`analysis.md` records the audit trail (per-epic findings, dedupe "
+        "verdicts, verified counts); the next refill run reconciles it "
+        "against `main` before filing new slices.\n\n"
+        f"{footer}\n"
+    )
+    rc, out, err = run(
+        [
+            "gh", "pr", "create", "--repo", repo, "--base", "main",
+            "--head", branch, "--title", title, "--body", pr_body,
+        ],
+        cwd,
+    )
+    if rc != 0:
+        return _fail("pr_create", err, committed=True)
+
+    urls = [line.strip() for line in out.splitlines() if line.strip().startswith("http")]
+    url = urls[-1] if urls else out.strip()
+    restore_err = _restore()
+    result: dict[str, Any] = {"status": "created", "branch": branch, "url": url, "drafts": names}
+    if restore_err:
+        result["restore_error"] = restore_err
+    return result
+
+
 def run_refill(
     *,
     repo: str,
@@ -368,6 +589,7 @@ def run_refill(
     fetch_open_issues: Callable[[str], list[dict[str, Any]]] | None = None,
     invoke_agy: Callable[[list[str], Path, int, Path], int] | None = None,
     invoke_codex: Callable[[list[str], Path, int, Path], int] | None = None,
+    run_command: RunCommand | None = None,
     now_fn: Callable[[], float] = time.time,
 ) -> tuple[int, dict[str, Any]]:
     """Evaluate low-water-mark, cooldown, and auth; run `agy` (with `codex` fallback) if needed."""
@@ -509,10 +731,16 @@ def run_refill(
             if reset_secs is not None:
                 write_agy_quota_marker(quota_marker, reset_secs, now_fn())
     if agy_rc == 0:
-        state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
-        return 0, {
+        spec_pr = commit_and_open_spec_pr(
+            cwd=cwd, repo=repo, runner="agy", now_fn=now_fn, run_command=run_command
+        )
+        payload = {
             "status": "refill_completed",
             "runner": "agy",
+            "spec_pr_status": spec_pr["status"],
+            "spec_pr_url": spec_pr.get("url", ""),
+            "spec_pr_branch": spec_pr.get("branch", ""),
+            "spec_pr_error": spec_pr.get("error", ""),
             "fallback_used": False,
             "exit_code": 0,
             "actionable_count": len(actionable),
@@ -523,6 +751,14 @@ def run_refill(
             "effort": effort,
             "log_file": str(log_file),
         }
+        if spec_pr["status"] == "failed":
+            # Issues were filed, but the spec/analysis check-in failed: do
+            # not stamp the cooldown (next run retries the check-in) and do
+            # not report a false green.
+            payload["status"] = "refill_completed_spec_pr_failed"
+            return 1, payload
+        state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
+        return 0, payload
 
     if enable_codex_fallback:
         codex_prompt = build_refill_prompt(repo, deficit, epics, len(actionable), runner="codex")
@@ -533,11 +769,18 @@ def run_refill(
             sandbox=codex_sandbox,
         )
         codex_rc = codex_runner(codex_cmd, cwd, timeout_secs, log_file)
+        spec_pr: dict[str, Any] = {"status": "skipped_refill_failed"}
         if codex_rc == 0:
-            state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
-        return (0 if codex_rc == 0 else codex_rc), {
+            spec_pr = commit_and_open_spec_pr(
+                cwd=cwd, repo=repo, runner="codex", now_fn=now_fn, run_command=run_command
+            )
+        payload = {
             "status": "refill_completed" if codex_rc == 0 else "refill_failed",
             "runner": "codex",
+            "spec_pr_status": spec_pr["status"],
+            "spec_pr_url": spec_pr.get("url", ""),
+            "spec_pr_branch": spec_pr.get("branch", ""),
+            "spec_pr_error": spec_pr.get("error", ""),
             "fallback_used": True,
             "agy_exit_code": agy_rc,
             "agy_skipped_quota": agy_quota_remaining > 0,
@@ -550,10 +793,17 @@ def run_refill(
             "effort": codex_effort,
             "log_file": str(log_file),
         }
+        if codex_rc == 0 and spec_pr["status"] == "failed":
+            payload["status"] = "refill_completed_spec_pr_failed"
+            return 1, payload
+        if codex_rc == 0:
+            state_file.write_text(f"{int(now_fn())}\n", encoding="utf-8")
+        return (0 if codex_rc == 0 else codex_rc), payload
 
     return agy_rc, {
         "status": "refill_failed",
         "runner": "agy",
+        "spec_pr_status": "skipped_refill_failed",
         "fallback_used": False,
         "exit_code": agy_rc,
         "actionable_count": len(actionable),
