@@ -1,0 +1,221 @@
+---
+id: admin-content-editor
+title: Content Editor
+description: React Content Editor — opening items, checkout and save, field validation, TipTap rich text, autosave drafts, workflow, and revisions
+version: "8.2"
+order: 42
+tags: [admin, content editor, ui, rich text, tiptap, workflow]
+---
+
+# Content Editor
+
+The **Content Editor** is the React editor host for a single page or asset.
+It renders the fields of the item's content type, checks the item out to
+you, and saves edits back through the itemmanagement services. It replaces
+the leftover classic editor pages (`?view=editor`, `editAsset.jsp`,
+`checkoutedit.xml`): bookmarks to those forms land on this host instead.
+
+For browsing, folders, and the full action catalog, see
+[Content Explorer](id:admin-content-explorer). For arranging content inside
+an assembled page, see [Active Assembly](id:admin-active-assembly).
+
+## Opening the editor
+
+From the product Explorer (`spa.jsp?entry=explorer`), select a **page or
+asset** row and use **Edit**, **Quick Edit**, **View content**, **Open**, or
+**New Item**. **Edit** and **Quick Edit** open the editor in edit mode and
+check the item out to you. **View content** opens the same host read-only.
+**Open** on a folder browses into the folder instead of opening the editor,
+and folders are never editable. **Home → Create** also creates the item and
+opens it here, as does **Open in Editor** on the
+[Action Page](id:admin-action-page).
+
+You can bookmark the host directly:
+
+```
+/cm/app/spa.jsp?entry=editor&contentId=<id>&mode=edit
+/cm/app/spa.jsp?entry=editor&contentId=<id>&mode=view
+```
+
+After the SPA boots, the query form rewrites to the pretty `/cm/app/editor`
+route and stays there on reload. `mode` accepts:
+
+| Mode | Behavior |
+|------|----------|
+| `edit` (default) | Checkout, edit, save, workflow, and revision controls are available |
+| `view` | Read-only fields; no save, check-in, or workflow buttons |
+| `promote` | A revision-promotion form only: pick a stored revision and promote it to current |
+
+With no `contentId`, the host shows the create form instead: choose a
+content type and destination folder, name the item, and (for pages) pick a
+template. **Edit Metadata** on a page opens this same host with the page
+metadata fields grouped under **Page Summary**, **SEO**, **Tags And
+Categories**, **Calendar**, and **Additional Code**, plus a **Site Impact**
+section listing pages and templates that reference the page.
+
+## Checkout, save, and close
+
+Opening an item in **edit** mode checks it out to you; the host shows
+**Checked out to** with the checkout owner. If another user holds the
+checkout, the form is locked and says so — you cannot save over their work.
+**View content** never checks the item out.
+
+The everyday loop is:
+
+1. Edit fields in the form. Field rows follow the content type's field
+   sequence; system fields the type declares hidden render no row but their
+   stored values still round-trip on save, and required/read-only field
+   rules from the content type apply to the draft live.
+2. **Save** writes the draft. Scalar, HTML, and repeatable child-table
+   values persist through `PUT /services/itemmanagement/item/fields/{id}`;
+   file and image picks upload through the item binary endpoint
+   (`PUT /services/itemmanagement/item/binary/{id}/{field}`), and
+   **Download** on a file/image control fetches the stored binary
+   (`GET /services/itemmanagement/item/binary/{id}/{field}/content`),
+   including in read-only **View content**.
+3. **Check In** ends your checkout, optionally with a **Revision comment**.
+   A comment containing a character that cannot be stored is refused
+   before the request is sent. **Force Check-in** is offered only where
+   your role allows it.
+4. **Close** with unsaved edits asks first: **Save & close** writes and
+   then closes, **Discard** closes without writing. **Revert changes**
+   restores the loaded values in place.
+
+A successful save reloads the form from the server, so what you see is
+what is stored. HTTP **400**, **403**, and **409** on save or check-out
+stay in the host as errors — they are never shown as a successful save.
+
+### Validation
+
+Validation runs before anything is sent, and again on the server:
+
+- A blank required field blocks the save. The error summary names each
+  problem field, focus moves to the first invalid field, and a group
+  holding an error (page metadata groups, child tables) expands on its
+  own. Invalid dates and numbers get their own field messages.
+- Edited fields also get a debounced advisory server check while you
+  type; a rejection shows inline on that field and clears once corrected.
+  The advisory check never saves — only **Save** writes.
+- Keyword fields offer only the catalog choices loaded for that field.
+  A value that is not a loaded choice blocks the save and names the
+  field; clearing the keyword to empty is still allowed. **Clear
+  keyword** empties the choice locally — **Save** then writes the empty
+  value, and **Close** without saving writes nothing.
+- HTML containing script tags, inline event handlers, or `javascript:`
+  URLs is blocked on the client, and an HTTP **400** from the fields PUT
+  is mapped back onto the HTML field rather than treated as success.
+- Values containing a NUL character cannot be saved in text, long-text,
+  HTML, link, keyword, numeric, date, yes/no, or child-table cells. A
+  child-table cell that cannot be saved names the table, row, and field,
+  and no fields PUT is sent.
+
+### Autosave drafts and Review changes
+
+While the edit form is dirty, your text edits are mirrored to a browser
+draft. If you reload or return later, the host offers **Restore draft** /
+**Discard draft**. Restoring only refills the local form — it never
+writes to the server, so it cannot clobber a newer save by someone else.
+A successful save (or returning to a clean form) clears the stored
+draft. Staged file picks are not part of the draft: pick the file again
+after restoring.
+
+**Review changes** lists everything that differs from the loaded item —
+scalar edits, child-row edits, additions, and deletions named by table,
+row, and changed cell — and each entry can be reverted on its own,
+client-side, without a server call.
+
+Repeatable child field sets render as one grid per set below the scalar
+fields. Rows keep their server row ids through **Add row**, **Move row
+up**, **Move row down**, and **Remove row**; **Save** persists the rows,
+in grid order on sequenced sets, through the same fields PUT. Taxonomy
+fields (`sys_CheckBoxTree`) render the category tree with one checkbox
+per selectable category and persist checked ids in the legacy
+semicolon-delimited format.
+
+## Rich text (TipTap)
+
+HTML fields render in the TipTap widget (ProseMirror) with the
+Percussion toolbar. Formatting saves as ordinary HTML through the same
+fields PUT as every other field, so rich text round-trips through the
+stored markup. Pasted Word/Office HTML is reduced to the allowed-element
+contract before it enters the document.
+
+The **Formatting toolbar** groups:
+
+| Group | Controls |
+|-------|----------|
+| History | Undo, Redo |
+| Text formatting | Bold, Italic, Underline, Strikethrough, text style (Paragraph, headings), Blockquote |
+| Style | Text alignment (left, center, right, justify) |
+| Lists | Bullet list, numbered list, indent, outdent |
+| Links | Link (address editor), Remove link; the Percussion bar adds inline link, image, and template pickers |
+| Color | Text color and highlight color pickers, **Clear text styling**, **Bookmark** dialog |
+| Code | Inline code, code block |
+| Tables | Insert table, add/remove column, merge and split cells, delete table, table caption, table properties |
+
+**Text color** and **Highlight color** apply a styled span to the
+selection and save with the field. **Clear text styling** removes that
+styling from the selection. **Bookmark** opens a small editor for an
+anchor name at the caret: applying creates or replaces the bookmark, and
+entering an empty name removes the bookmark under the caret. Unsafe link
+or bookmark values are refused with an explanation in the dialog.
+
+The Percussion bar beside the standard toolbar adds the CMS-native
+inserts: inline link and image pickers, template insertion, insert HTML,
+global variables, more-link, and source view. Managed-link fields keep
+manual entry and add the same Content Picker (**Browse** over Sites and
+Assets) with a resolved target preview.
+
+Keyboard contract: the toolbar is a single Tab stop with roving
+tabindex — **Left**/**Right**/**Home**/**End** move across controls,
+**Enter**/**Space** activate, and **Escape** in the link, bookmark, or
+table dialogs closes the dialog and returns focus to the invoking
+button. In **View content** the rich-text field renders as a static
+read-only view with no live editor surface.
+
+## Workflow in the editor
+
+In edit mode the host lists the transitions the item's current workflow
+state allows (`GET /services/itemmanagement/workflow/getTransitions/{id}`)
+and runs a chosen trigger with an optional comment
+(`GET …/workflow/transitionWithComments/{id}/{trigger}`). Triggers that
+are not in that allowlist do not run. Comment-required triggers are
+marked **(requires comment)** before you click; a missing comment moves
+focus to the comment box and sends nothing. When a transition needs
+ad-hoc assignees, the **Choose assignees** dialog confirms the run. The
+workflow dialogs follow the Explorer keyboard contract: focus is trapped
+inside, **Escape** or **Cancel** closes without sending, and a server
+failure stays in the dialog where the fix happens. HTTP **400**, **403**,
+and **409** stay in the workflow panel and do not change the state label.
+
+## Revisions
+
+The editor keeps the item's revisions one click away. You can:
+
+- **Compare revisions** side by side: pick two revisions, optionally
+  limit to **Show changed fields only**, and step through changed fields
+  with word-level differences highlighted. Each compared value can be
+  restored individually from the compare grid.
+- **Restore** a prior revision, which promotes it to the current
+  revision.
+- Open the host in `mode=promote` to run just the promotion form.
+
+HTTP **403** (not authorized) and **404** (item or revision not found)
+are shown as errors in the revisions panel — never as a successful
+restore.
+
+## Translations
+
+With an item open, the host lists its locale variants
+(`GET /rest/content-explorer/translations/{contentId}`). **Open locale
+copy** switches the editor to that variant; creating a target locale
+(`POST /rest/content-explorer/translations`) opens the new copy. HTTP
+**403** and **409** (locale already exists) stay in the translations
+panel and do not blank the editor.
+
+## Related
+
+- [Content Explorer](id:admin-content-explorer)
+- [Active Assembly](id:admin-active-assembly)
+- [Action Page](id:admin-action-page)
+- [Publishing](id:admin-publishing)

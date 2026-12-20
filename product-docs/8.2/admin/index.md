@@ -267,6 +267,8 @@ Non-administrators never see the Admin top-nav item or these configuration surfa
 
 - [Sites & content structure](id:admin-sites)
 - [Content Explorer](id:admin-content-explorer)
+- [Content Editor](id:admin-content-editor)
+- [Active Assembly](id:admin-active-assembly)
 - [Navigation & site structure](id:admin-architecture-navigation)
 - [Design templates](id:admin-design-templates)
 - [Template versioning](id:admin-template-versioning)

@@ -1,0 +1,184 @@
+---
+id: admin-active-assembly
+title: Active Assembly
+description: React Active Assembly — preview-first page assembly, in-canvas slot selection, drag-and-drop reordering, inline field editing, RichTextToolbar, preview-only mode, and Assembly Compare
+version: "8.2"
+order: 43
+tags: [admin, active assembly, assembling, slots, ui, preview]
+---
+
+# Active Assembly
+
+**Active Assembly** is the preview-first assembly window: it renders the
+selected page or snippet template in an iframe and layers slot and field
+editing over the assembled result. Changes save through the same
+itemmanagement and slot-relationship services as the
+[Content Editor](id:admin-content-editor) — there is no separate draft
+store and no Data Flow HTML involved.
+
+For browsing to an item, see [Content Explorer](id:admin-content-explorer).
+For the email/linkback entry point that offers both editors, see the
+[Action Page](id:admin-action-page).
+
+## Opening Active Assembly
+
+Open it from Explorer's **Active Assembly** server action, from
+**Active Assembly** on the Action Page, or directly:
+
+```
+/cm/app/spa.jsp?entry=assembly&contentId=<id>&templateId=<id>
+```
+
+`templateId` is optional. When omitted, the host loads the item's allowed
+page/snippet templates; the Action Page passes the default template (the
+template whose publish mode is **Default**, otherwise the first **Always**,
+then **Page**, then **Snippet** template by name). The window is
+chrome-less — no BrandBar or top navigation — and the SPA rewrites the
+query form to `/cm/app/assembly` after boot, which stays bookmarkable.
+
+If the item has no usable template, the host says **No page or snippet
+template is available for this item**; if you asked for a template that is
+not in the allowed list it says so instead of silently assembling with
+the wrong template. A failed assembly shows **Could not load the
+assembled preview** and renders no editable chrome.
+
+## Slots: select, add, arrange
+
+The assembled preview carries the template's slot markers, and the host
+chrome lists the same slots as chips (dependent title and template label
+where the server resolves them, numeric ids otherwise).
+
+- **Select a slot in the canvas.** Clicking a slot or snippet marker
+  inside the preview iframe selects that slot in the host; selecting in
+  the host highlights the same slot. **Edit outlines** toggles the
+  contenteditable outlines that make the slots obvious while editing.
+- **Preview only.** The **Preview only** toggle hides the edit outlines
+  and contenteditable chrome so the page reads as a visitor sees it.
+  Unsaved field-bar edits are kept — toggling preview only and back does
+  not lose them.
+- **Add** links an existing item into the selected slot through the
+  Content Browser. **Create** offers the slot's allowed content types and
+  snippet templates plus a destination folder; **Cancel** creates
+  nothing. Applying creates the item and adds it to the slot.
+- **Change template** re-templates the selected snippet (or retargets it
+  to another slot where the host offers that move).
+- **Remove** deletes the selected snippet from the slot.
+- **Preview snippet** opens the snippet's own assembled preview.
+  **Edit item** opens that snippet in the
+  [Content Editor](id:admin-content-editor).
+
+Working with no slot selected, or no item selected in the slot, names
+what is missing (**Select a slot first**, **Select an item in the slot
+first**) and sends nothing. A failed slot update shows **Could not update
+the slot** and leaves the previous arrangement in place.
+
+### Drag-and-drop reordering
+
+Snippet chips are draggable (**Drag to reorder**):
+
+- Drag a chip within its slot to reorder the slot's snippets — the same
+  move the **Move up** / **Move down** buttons make.
+- Drag a chip onto another slot's chip (**Drag to another slot to move**)
+  to move the snippet across slots. The preview-only toggle and the
+  on-canvas selection keep working while you arrange; drop targets are
+  the slot chips themselves, so the destination is never ambiguous.
+
+## Inline field editing
+
+Known scalar fields on the assembled item edit inline on the preview (or
+in the host field bar): single-line text, long text, HTML, link,
+whole-number and decimal-number, calendar date and datetime, keyword
+(catalog choice), and yes-no fields. **Save fields** persists the edits
+through `PUT /services/itemmanagement/item/fields/{id}` — the same write
+the Content Editor uses — and the preview reloads from the server values.
+**Cancel** restores the assembled values and sends nothing.
+
+Validation refuses the save before anything is written:
+
+- A required field left blank (including a whitespace-only HTML field)
+  cannot be saved; a blank *optional* date also cannot silently clear a
+  stored date.
+- A keyword with no catalog choice, or a value containing a character
+  that cannot be saved (NUL), is refused and the previous value stays.
+- Numbers must be whole or decimal as the field requires; dates must be
+  one calendar day (or one date-time); yes-no fields save **yes**/**no**.
+- HTTP **400**, **403**, and **409** keep the edit on screen as an error —
+  they never claim **Fields saved**.
+
+### RichTextToolbar
+
+When an inline HTML region has focus, a floating rich-text toolbar
+appears for that region:
+
+| Control | Effect |
+|---------|--------|
+| Bold, Italic, Underline | Toggle inline emphasis on the selection |
+| Bulleted list, Numbered list | Toggle list formatting |
+| Link | Applies the typed address; only `http`, `https`, `mailto`, or a site path is accepted — anything else shows **That link address cannot be used** |
+| Clear formatting | Removes inline formatting from the selection |
+
+The toolbar is one Tab stop with arrow-key travel; toggle buttons report
+their pressed state, **Escape** returns focus to the edited region, and
+applying a link with an empty address moves focus to the address field.
+Formatting edits the region markup in place, so the normal **Save
+fields** persists it and it is still there after reload. (The full
+TipTap toolbar with text/highlight color and bookmarks lives in the
+Content Editor — see [Content Editor](id:admin-content-editor).)
+
+## Page workflow and check-out
+
+The host chrome carries the page's workflow bar even while you assemble:
+the current **State**, the transitions that state allows, and the
+check-out controls. **Check Out** / **Check In** manage the checkout
+(**Checked out to** names the owner, **Not checked out** when free);
+checking out an item another user holds, or checking in an item that is
+not checked out to you, shows a conflict message instead of succeeding.
+Comment-required transitions are marked **requires comment** and a
+missing comment blocks the run with an explanation. A completed
+transition shows **Workflow transition completed** and refreshes the
+state; failures stay in the bar and change nothing.
+
+## Assembly Compare
+
+**Compare revisions** opens the assembly-aware side-by-side compare of
+two revisions of the assembled item:
+
+```
+/cm/app/spa.jsp?entry=assembly&mode=compare&contentId=<id>&rev1=<id>&rev2=<id>&templateId=<id>
+```
+
+The legacy `cm/app/compare.jsp` htmldiff window redirects here, and the
+Explorer **Compare** action opens it directly. The view has three tabs:
+
+| Tab | What it shows |
+|-----|---------------|
+| **Fields** | Editable field values of both revisions — **Changed** vs **Same**, with **Show changed fields only** to hide untouched fields |
+| **Slots** | Slot contents per revision: **Added**, **Removed**, **Moved**, **Template changed**, **Unchanged** snippet ids |
+| **Rendered** | The assembler render of each revision side by side |
+
+Revision pickers list revisions newest first, **Swap revisions**
+exchanges the sides, and the template picker chooses which template
+renders the pair. An item with fewer than two revisions says it has
+nothing to compare; a compare load failure shows **Could not compare
+these revisions**. This is distinct from the Explorer field compare: the
+data comes from `GET /services/assembly/revision-compare`, which returns
+the field diff, the per-revision slot contents, and each side's render
+URL (only same-origin assembler renders are framed). For field-level
+revision restore in the editor, see [Content Editor](id:admin-content-editor).
+
+## Legacy bookmarks
+
+The retired Active Assembly dialog panes
+(`ui/activeassembly/workflow/workflowactions.jsp`, `adhocsearch.jsp`,
+`adhocresults.jsp`) return HTTP 301 to the SPA editor shell — in-context
+workflow transitions live in the editor workflow panel and the workflow
+bar above. `ui/activeassembly/UserStatus.jsp` and
+`ui/activeassembly/help/aboutaahelp.jsp` redirect to the SPA Assembly
+shell. None of the legacy JSP files ship in 8.2.
+
+## Related
+
+- [Content Editor](id:admin-content-editor)
+- [Content Explorer](id:admin-content-explorer)
+- [Action Page](id:admin-action-page)
+- [Design templates](id:admin-design-templates)

@@ -13,6 +13,11 @@ The **Content Explorer** is the product web shell for browsing Sites, folders, p
 and assets without launching Desktop Content Explorer (DCE). Open it from the SPA at
 `/cm/app/spa.jsp?entry=explorer` (or the **Explorer** entry in the product navigation).
 
+Opening an item lands in the dedicated editors: the
+[Content Editor](id:admin-content-editor) for field editing, checkout,
+save, and revisions, and [Active Assembly](id:admin-active-assembly) for
+in-canvas slot arrangement and inline edits on the assembled page.
+
 ## What you see
 
 | Chrome | Purpose |
@@ -2142,6 +2147,8 @@ URL that embeds Explorer without the SPA shell.
 
 ## Related
 
+- [Content Editor](id:admin-content-editor)
+- [Active Assembly](id:admin-active-assembly)
 - [Sites & content structure](id:admin-sites)
 - [Users, roles & security](id:admin-users-roles)
 - [Publishing](id:admin-publishing)
