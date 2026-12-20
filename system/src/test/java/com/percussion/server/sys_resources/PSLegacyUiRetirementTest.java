@@ -186,5 +186,26 @@ class PSLegacyUiRetirementTest {
         "getAaPageActionBar",
         "getAaPageFooter",
         "ps.aa.controller");
+    // #8556: ContentUI snippet-template action emitted dead ps.aa.controller onclick handlers
+    // for the legacy AA picker retired in #8541; the decorated HTML must stay inert.
+    assertNotContains(
+        repoRootDir(),
+        "modules/ContentUI/src/main/java/com/percussion/content/ui/aa/actions/impl/"
+            + "PSGetAllowedSnippetTemplatesAction.java",
+        "ps.aa.controller");
+  }
+
+  /** Repo root: walk up from the system module dir until {@code modules/ContentUI} is found. */
+  private static Path repoRootDir() {
+    Path dir = systemDir();
+    while (dir != null) {
+      Path candidate = dir.resolve("modules").resolve("ContentUI");
+      if (Files.isDirectory(candidate)) {
+        return dir;
+      }
+      dir = dir.getParent();
+    }
+    throw new IllegalStateException(
+        "Could not locate repo root (modules/ContentUI) from system dir=" + systemDir());
   }
 }

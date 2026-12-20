@@ -43,6 +43,8 @@ public class PSAssemblyActionsTest
       JSONObject obj = new JSONObject(response.getResponseData());
       String content = obj.getString("templateHtml");
       TestCase.assertTrue(content.indexOf("aaSnippet") != -1);
+      // #8556: dead ps.aa.controller handlers (ps.* runtime retired in #8541) must not be emitted.
+      TestCase.assertTrue(content.indexOf("ps.aa.controller") == -1);
    }
 
    public void testGetSnippetContent() throws Exception

@@ -48,8 +48,8 @@ import org.json.JSONObject;
 /**
  * This takes the ObjectId (JSON string) for a snippet object and returns a json object with html
  * containing each template variation rendered for the passed in snippet and a template count. Each
- * redered template is surrounded by a div tag that has a onclick method to allow the template to be
- * selected.
+ * rendered template is surrounded by an inert div tag (no click handler): the legacy AA snippet
+ * picker that handled selection was retired with the {@code ps.*} runtime in #8541 (#8556).
  *
  * <pre>
  * The JSON object will contain the following parameters:
@@ -156,7 +156,9 @@ public class PSGetAllowedSnippetTemplatesAction extends PSAAActionBase {
 
   /**
    * Helper method to decorate each of the rendered snippets. Surrounding each with a div tag with a
-   * specific class and onclick method so that the template may be selected.
+   * specific class. The divs and the trailing Cancel button are inert (no click handlers): the
+   * legacy AA-controller selection handlers are dead since the {@code ps.*} runtime
+   * was retired in #8541 (#8556).
    *
    * @param slotObj assumed not <code>null</code>.
    * @param ais assumed not <code>null</code>.
@@ -174,14 +176,12 @@ public class PSGetAllowedSnippetTemplatesAction extends PSAAActionBase {
       String id = PSAAUtils.getSnippetObjectId((IPSAssemblyResult) item, slotObj.getName());
       sb.append("<div class=\"aaSnippet\" id=");
       sb.append(id);
-      sb.append(" onClick=" + "\"return ps.aa.controller._onSnippetTemplateSelected(this);\">");
+      sb.append(">");
       sb.append(replaceHrefs(PSActionUtil.getBodyContent(result)));
       sb.append("<br/>");
       sb.append("</div>");
     }
-    sb.append(
-        "<input type=\"button\" value=\"Cancel\" "
-            + "onClick=\"return ps.aa.controller._cancelSnippetTemplateSelectionDialog(this);\"/>");
+    sb.append("<input type=\"button\" value=\"Cancel\"/>");
 
     return sb.toString();
   }
