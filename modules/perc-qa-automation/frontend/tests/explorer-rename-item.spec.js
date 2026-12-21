@@ -45,6 +45,7 @@ const {
   adminBasicAuthHeaders,
 } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   RENAME_ITEM_TEST_IDS,
   explorerProductRenameItemUrl,
@@ -101,6 +102,7 @@ test.describe("Explorer Rename Item on product route (#4636 / #4530)", () => {
           jsErrors.push(msg.text());
         }
       });
+      const nativeDialogs = trackNativeDialogs(page);
 
       /** @type {Array<{ url: string, method: string }>} */
       const mutations = [];
@@ -214,10 +216,6 @@ test.describe("Explorer Rename Item on product route (#4636 / #4530)", () => {
           `Rename must be enabled for selected item ${sourceItem.name}`,
         ).toBeEnabled();
 
-        page.once("dialog", async (dialog) => {
-          await dialog.accept(newName);
-        });
-
         const renameRespPromise = page.waitForResponse(
           (res) =>
             isFoldersRenameItemUrl(res.url()) &&
@@ -226,6 +224,17 @@ test.describe("Explorer Rename Item on product route (#4636 / #4530)", () => {
         );
 
         await renameBtn.click();
+        const prompt = page.locator(
+          '[data-testid="explorer-rename-item-prompt"]',
+        );
+        await expect(prompt).toBeVisible({ timeout: 10_000 });
+        await page
+          .locator('[data-testid="explorer-rename-item-prompt-input"]')
+          .fill(newName);
+        await page
+          .locator('[data-testid="explorer-rename-item-prompt-ok"]')
+          .click();
+        await expect(prompt).toHaveCount(0);
         const renameResp = await renameRespPromise;
         expect(
           isRenameItemSuccessStatus(renameResp.status()),
@@ -266,6 +275,7 @@ test.describe("Explorer Rename Item on product route (#4636 / #4530)", () => {
           (t) => !isKnownExplorerSitesConsoleNoise(t),
         );
         expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
       } finally {
         if (liveFolder && liveFolder.path) {
           await recycleFolderWithItems(

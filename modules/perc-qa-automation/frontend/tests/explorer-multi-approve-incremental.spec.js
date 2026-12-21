@@ -29,6 +29,8 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
+const { stubMockedItemLookups } = require("./helpers/explorer-mock-lookups");
 
 const LISTING = {
   PagedItemList: {
@@ -142,6 +144,7 @@ async function openListing(page) {
 test.describe("Explorer multi-select approve/unapprove incremental", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
+    await stubMockedItemLookups(page);
     await loginAsAdmin(page);
   });
 
@@ -151,14 +154,18 @@ test.describe("Explorer multi-select approve/unapprove incremental", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const nativeDialogs = trackNativeDialogs(page);
       const { approved } = await installRoutes(page);
       await openListing(page);
       const approve = page.locator(
         '[data-testid="action-toolbar-item-approve_incremental"]',
       );
       await expect(approve).toBeVisible({ timeout: 15_000 });
-      page.once("dialog", (dialog) => dialog.accept());
       await approve.click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect
         .poll(() => approved.length, { timeout: 15_000 })
         .toBe(2);
@@ -170,6 +177,7 @@ test.describe("Explorer multi-select approve/unapprove incremental", () => {
         timeout: 15_000,
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -179,17 +187,22 @@ test.describe("Explorer multi-select approve/unapprove incremental", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const nativeDialogs = trackNativeDialogs(page);
       const { approved } = await installRoutes(page);
       await openListing(page);
       const approve = page.locator(
         '[data-testid="action-toolbar-item-approve_incremental"]',
       );
       await expect(approve).toBeVisible({ timeout: 15_000 });
-      page.once("dialog", (dialog) => dialog.dismiss());
       await approve.click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+      await expect(confirm).toHaveCount(0);
       await page.waitForTimeout(1_000);
       expect(approved).toEqual([]);
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -199,14 +212,18 @@ test.describe("Explorer multi-select approve/unapprove incremental", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const nativeDialogs = trackNativeDialogs(page);
       const { approved } = await installRoutes(page, { aboutApproveStatus: 403 });
       await openListing(page);
       const approve = page.locator(
         '[data-testid="action-toolbar-item-approve_incremental"]',
       );
       await expect(approve).toBeVisible({ timeout: 15_000 });
-      page.once("dialog", (dialog) => dialog.accept());
       await approve.click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect
         .poll(() => approved.length, { timeout: 15_000 })
         .toBe(2);
@@ -216,6 +233,7 @@ test.describe("Explorer multi-select approve/unapprove incremental", () => {
         timeout: 15_000,
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -225,14 +243,18 @@ test.describe("Explorer multi-select approve/unapprove incremental", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const nativeDialogs = trackNativeDialogs(page);
       const { unapproved } = await installRoutes(page);
       await openListing(page);
       const unapprove = page.locator(
         '[data-testid="action-toolbar-item-unapprove_incremental"]',
       );
       await expect(unapprove).toBeVisible({ timeout: 15_000 });
-      page.once("dialog", (dialog) => dialog.accept());
       await unapprove.click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect
         .poll(() => unapproved.length, { timeout: 15_000 })
         .toBe(2);
@@ -244,6 +266,7 @@ test.describe("Explorer multi-select approve/unapprove incremental", () => {
         timeout: 15_000,
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 });

@@ -28,6 +28,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL, adminBasicAuthHeaders } = require("./helpers/auth");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   probePathmanagementContext,
   createNamedFolder,
@@ -108,9 +109,7 @@ test.describe("explorer purge one recycled item", () => {
         consoleErrors.push(msg.text());
       }
     });
-    page.on("dialog", async (dialog) => {
-      await dialog.accept().catch(() => {});
-    });
+    const nativeDialogs = trackNativeDialogs(page);
 
     const headers = adminBasicAuthHeaders();
     const probe = await probePathmanagementContext(request, BASE_URL, headers);
@@ -204,6 +203,10 @@ test.describe("explorer purge one recycled item", () => {
     await expect(assetRow).toBeVisible({ timeout: 20_000 });
     await assetRow.click();
     await page.locator(SELECTORS.actionDelete).click();
+    const deleteConfirm = page.locator('[data-testid="explorer-delete-confirm"]');
+    await expect(deleteConfirm).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-testid="explorer-delete-confirm-ok"]').click();
+    await expect(deleteConfirm).toHaveCount(0);
     await expect(assetRow).toHaveCount(0, { timeout: 20_000 });
 
     const recycleToggle = page.locator(
@@ -220,6 +223,14 @@ test.describe("explorer purge one recycled item", () => {
     const purge = page.locator('[data-testid="action-purge"]');
     await expect(purge).toBeVisible({ timeout: 10_000 });
     await purge.click();
+    const purgeConfirm = page.locator(
+      '[data-testid="explorer-reduced-purge-confirm"]',
+    );
+    await expect(purgeConfirm).toBeVisible({ timeout: 10_000 });
+    await page
+      .locator('[data-testid="explorer-reduced-purge-confirm-ok"]')
+      .click();
+    await expect(purgeConfirm).toHaveCount(0);
     await expect.poll(() => purgeStatuses.length, { timeout: 20_000 }).toBeGreaterThan(0);
     const status = purgeStatuses[0];
     // 200 when the recycled relationship is visible. H2 QA folder recycle often
@@ -238,5 +249,6 @@ test.describe("explorer purge one recycled item", () => {
       (line) => !/favicon|Failed to load resource/i.test(line),
     );
     expect(unexpected, unexpected.join("\n")).toEqual([]);
+    expect(nativeDialogs).toEqual([]);
   });
 });

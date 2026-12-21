@@ -275,7 +275,11 @@ async function seedDisposableAsset(request, baseUrl, headers, opts) {
         baseUrl,
         `/Rhythmyx/services/itemmanagement/workflow/checkIn/${encodeURIComponent(guid)}`,
       );
-      await request.get(checkInUrl, { headers }).catch(() => undefined);
+      await request
+        .get(checkInUrl, {
+          headers: { ...headers, Accept: "application/json" },
+        })
+        .catch(() => undefined);
     }
     const listPath = String(parent || "Assets")
       .replace(/^\/+/, "")

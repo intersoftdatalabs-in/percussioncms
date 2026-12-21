@@ -25,6 +25,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 
 const TAGS = ["@explorer-remove-incremental", "@explorer"];
 
@@ -56,6 +57,7 @@ async function openExplorer(page) {
 test.describe("Explorer remove selected item from the incremental queue", () => {
   test("cancel, folders, and HTTP 400/403/409 do not claim removed", async ({ page }) => {
     const calls = [];
+    const nativeDialogs = trackNativeDialogs(page);
     await page.route("**/sitemanage/publish/incremental/explorer/**/approve", async (route) => {
       await route.fulfill({ status: 204, body: "" });
     });
@@ -103,12 +105,17 @@ test.describe("Explorer remove selected item from the incremental queue", () => 
     }
     await expect(itemRow).toBeVisible({ timeout: 20_000 });
     await itemRow.click({ force: true });
-    page.once("dialog", (dialog) => dialog.accept());
     await approve.click();
+    const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+    await expect(confirm).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+    await expect(confirm).toHaveCount(0);
     await expect(page.locator('[data-incremental-approved="true"]')).toHaveCount(1);
 
-    page.once("dialog", (dialog) => dialog.dismiss());
     await remove.click();
+    await expect(confirm).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+    await expect(confirm).toHaveCount(0);
     await expect(page.locator('[data-incremental-approved="true"]')).toHaveCount(1);
     await expect(page.locator('[data-testid="explorer-flush-cache-status"]')).toHaveCount(0);
     expect(calls).toEqual([]);
@@ -119,8 +126,10 @@ test.describe("Explorer remove selected item from the incremental queue", () => 
         calls.push(String(status));
         await route.fulfill({ status, contentType: "text/plain", body: "blocked" });
       });
-      page.once("dialog", (dialog) => dialog.accept());
       await remove.click();
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(page.locator('[data-testid="explorer-server-actions-error"]')).toContainText(
         String(status),
       );
@@ -133,14 +142,17 @@ test.describe("Explorer remove selected item from the incremental queue", () => 
       calls.push("204");
       await route.fulfill({ status: 204, body: "" });
     });
-    page.once("dialog", (dialog) => dialog.accept());
     await remove.click();
+    await expect(confirm).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+    await expect(confirm).toHaveCount(0);
     await expect(page.locator('[data-incremental-approved="true"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="explorer-flush-cache-status"]')).toContainText(
       /removed from the incremental queue/i,
     );
     expect(calls).toEqual(["204"]);
     expect(jsErrors).toEqual([]);
+    expect(nativeDialogs).toEqual([]);
   });
 });
 

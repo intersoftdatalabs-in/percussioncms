@@ -48,6 +48,7 @@ const {
   adminBasicAuthHeaders,
 } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   RX_TEST_IDS,
   explorerRxFolderMutationsUrl,
@@ -170,6 +171,7 @@ test.describe("Explorer RX folder mutations flag-on no-skip (#3654 / #3102)", ()
           jsErrors.push(msg.text());
         }
       });
+      const nativeDialogs = trackNativeDialogs(page);
 
       /** @type {Array<{ url: string, method: string }>} */
       const mutations = [];
@@ -189,21 +191,9 @@ test.describe("Explorer RX folder mutations flag-on no-skip (#3654 / #3102)", ()
 
       const createName = uniqueRxFolderName("qa3654c");
       const renameName = uniqueRxFolderName("qa3654n");
-      /** @type {"create" | "delete"} */
-      let dialogPhase = "create";
       /** @type {string | null} */
       let createdId = null;
       let deletedViaUi = false;
-
-      page.on("dialog", async (dialog) => {
-        if (dialogPhase === "create") {
-          await dialog.accept(createName);
-        } else if (dialogPhase === "delete") {
-          await dialog.accept();
-        } else {
-          await dialog.dismiss();
-        }
-      });
 
       try {
         const foldersProbe = await getJson(
@@ -273,7 +263,6 @@ test.describe("Explorer RX folder mutations flag-on no-skip (#3654 / #3102)", ()
           `Create Folder must be enabled under ${parentLabel} with rxFolderMutations=1`,
         ).toBeEnabled();
 
-        dialogPhase = "create";
         const createRespPromise = page.waitForResponse(
           (res) =>
             isRxFolderCreateUrl(res.url()) &&
@@ -281,6 +270,17 @@ test.describe("Explorer RX folder mutations flag-on no-skip (#3654 / #3102)", ()
           { timeout: 30_000 },
         );
         await createBtn.click();
+        const prompt = page.locator(
+          '[data-testid="explorer-create-folder-prompt"]',
+        );
+        await expect(prompt).toBeVisible({ timeout: 10_000 });
+        await page
+          .locator('[data-testid="explorer-create-folder-prompt-input"]')
+          .fill(createName);
+        await page
+          .locator('[data-testid="explorer-create-folder-prompt-ok"]')
+          .click();
+        await expect(prompt).toHaveCount(0);
         const createResp = await createRespPromise;
         expect(
           isRxFolderMutationSuccessStatus(createResp.status()),
@@ -358,7 +358,6 @@ test.describe("Explorer RX folder mutations flag-on no-skip (#3654 / #3102)", ()
           `Delete must be enabled for ${renameName}`,
         ).toBeEnabled();
 
-        dialogPhase = "delete";
         const deleteRespPromise = page.waitForResponse(
           (res) =>
             isRxFolderByIdUrl(res.url()) &&
@@ -366,6 +365,10 @@ test.describe("Explorer RX folder mutations flag-on no-skip (#3654 / #3102)", ()
           { timeout: 30_000 },
         );
         await deleteBtn.click();
+        const confirm = page.locator('[data-testid="explorer-delete-confirm"]');
+        await expect(confirm).toBeVisible({ timeout: 10_000 });
+        await page.locator('[data-testid="explorer-delete-confirm-ok"]').click();
+        await expect(confirm).toHaveCount(0);
         const deleteResp = await deleteRespPromise;
         expect(
           isRxFolderMutationSuccessStatus(deleteResp.status()),
@@ -393,6 +396,7 @@ test.describe("Explorer RX folder mutations flag-on no-skip (#3654 / #3102)", ()
           (t) => !isKnownExplorerSitesConsoleNoise(t),
         );
         expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
       } finally {
         if (!deletedViaUi && createdId) {
           await request

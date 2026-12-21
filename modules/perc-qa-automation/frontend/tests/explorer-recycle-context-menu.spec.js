@@ -48,6 +48,7 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL, adminBasicAuthHeaders } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 const { seedDisposableAsset } = require("./helpers/explorer-copy-item");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   listFolderChildren,
   findNamedPathItem,
@@ -76,7 +77,7 @@ async function seedRecycledAsset(request, baseUrl, headers) {
   expect(seeded.guid, "H2 must expose a GUID for the seeded asset").toBeTruthy();
   const del = await request.delete(
     `${baseUrl}/Rhythmyx/rest/folders/item/${encodeURIComponent("Assets")}/${encodeURIComponent(seeded.name)}`,
-    { headers },
+    { headers: { ...headers, Accept: "application/json" } },
   );
   expect(del.ok(), `recycle ${seeded.name} must be HTTP 200`).toBe(true);
   return seeded;
@@ -268,6 +269,7 @@ test.describe("Explorer recycled-row context menu Restore/Purge parity (#6254)",
     await mockRecyclingList(page, seeded, gone);
 
     const purgeCalls = [];
+    const nativeDialogs = trackNativeDialogs(page);
     page.on("request", (req) => {
       if (
         req.method() === "DELETE" &&
@@ -275,13 +277,6 @@ test.describe("Explorer recycled-row context menu Restore/Purge parity (#6254)",
       ) {
         purgeCalls.push(req.url());
         gone.current = true;
-      }
-    });
-    page.on("dialog", async (dialog) => {
-      try {
-        await dialog.accept();
-      } catch {
-        // Dialog already dismissed by the app; the purge poll below decides.
       }
     });
 
@@ -308,6 +303,10 @@ test.describe("Explorer recycled-row context menu Restore/Purge parity (#6254)",
     await page.locator(PURGE_ITEM_TESTID).evaluate((el) => {
       el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
+    const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+    await expect(confirm).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+    await expect(confirm).toHaveCount(0);
     const deadline = Date.now() + 30_000;
     while (purgeCalls.length === 0 && Date.now() < deadline) {
       await page.waitForTimeout(250);
@@ -332,6 +331,7 @@ test.describe("Explorer recycled-row context menu Restore/Purge parity (#6254)",
         return "waiting";
       }, { timeout: 30_000 })
       .not.toBe("waiting");
+    expect(nativeDialogs).toEqual([]);
 
     await emptyRecyclingViaApi(request, BASE_URL, headers).catch(() => undefined);
   });

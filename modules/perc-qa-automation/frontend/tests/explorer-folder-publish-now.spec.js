@@ -26,6 +26,7 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 
 const LISTING = {
   PagedItemList: {
@@ -147,15 +148,19 @@ test.describe("Explorer folder Publish now", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        expect(dialog.message()).toMatch(/pages and assets in this folder/i);
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const { published, listed } = await installFolderPublishRoutes(page);
       await openFolder(page);
       const publishNow = publishNowButton(page);
       await expect(publishNow.first()).toBeVisible({ timeout: 15_000 });
       await publishNow.first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-native-confirm-body"]'),
+      ).toContainText(/Publish the items in this folder now/i);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText(/Folders are not published: Nested/i, { timeout: 10_000 });
@@ -171,6 +176,7 @@ test.describe("Explorer folder Publish now", () => {
         scope: '[data-testid="content-explorer-shell"]',
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -180,12 +186,14 @@ test.describe("Explorer folder Publish now", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.dismiss();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const { published, listed } = await installFolderPublishRoutes(page);
       await openFolder(page);
       await publishNowButton(page).first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "0",
@@ -193,6 +201,7 @@ test.describe("Explorer folder Publish now", () => {
       expect(published).toEqual([]);
       expect(listed.some((url) => url.includes("News"))).toBe(false);
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -202,14 +211,16 @@ test.describe("Explorer folder Publish now", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const { published } = await installFolderPublishRoutes(page, {
         homeBody: JSON.stringify({ status: "FORBIDDEN" }),
       });
       await openFolder(page);
       await publishNowButton(page).first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       const error = page.locator('[data-testid="explorer-server-actions-error"]');
       await expect(error).toBeVisible({ timeout: 10_000 });
       await expect(error).toContainText(/FORBIDDEN/i);
@@ -220,6 +231,7 @@ test.describe("Explorer folder Publish now", () => {
       expect(published.some((url) => url.includes("/publish/page/42"))).toBe(true);
       expect(published.some((url) => url.includes("/publish/resource/99"))).toBe(true);
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 });

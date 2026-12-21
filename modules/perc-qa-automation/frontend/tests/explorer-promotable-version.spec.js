@@ -30,6 +30,7 @@ const {
   seedDisposableEmptyFolder,
 } = require("./helpers/explorer-copy-item");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   explorerPromotableUrl,
@@ -157,6 +158,7 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
     { tag: TAGS },
     async ({ page, request }) => {
       test.setTimeout(120_000);
+      const nativeDialogs = trackNativeDialogs(page);
       const stamp = Date.now().toString(36);
       const posts = [];
       await page.route("**/itemmanagement/item/promotableVersion/**", async (route) => {
@@ -173,16 +175,19 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
           }),
         });
       });
-      page.on("dialog", (dialog) => {
-        expect(dialog.message()).toMatch(/promotable version/i);
-        void dialog.accept();
-      });
       const jsErrors = await openExplorer(page);
       // Assets, not Sites: H2 rejects addNewFolder on the Sites root, and stock
       // H2 often has no selectable page (#5023). Pages use the same dispatcher.
       await selectSeededItem(page, request, "Assets", stamp);
       const before = await listEpoch(page);
       await clickPromotable(page);
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-native-confirm-body"]'),
+      ).toContainText(/promotable version/i);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect.poll(() => posts.length, { timeout: 15_000 }).toBe(1);
       expect(isItemPromotableUrl(posts[0])).toBe(true);
       const error = page.locator(`[data-testid="${TEST_IDS.serverError}"]`);
@@ -196,6 +201,7 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
         scope: `[data-testid="${TEST_IDS.shell}"]`,
       });
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -204,6 +210,7 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
     { tag: TAGS },
     async ({ page, request }) => {
       test.setTimeout(120_000);
+      const nativeDialogs = trackNativeDialogs(page);
       const stamp = Date.now().toString(36);
       const posts = [];
       await page.route("**/itemmanagement/item/promotableVersion/**", async (route) => {
@@ -214,18 +221,20 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
           body: "should not be called",
         });
       });
-      page.on("dialog", (dialog) => {
-        void dialog.dismiss();
-      });
       const jsErrors = await openExplorer(page);
       await selectSeededItem(page, request, "Assets", stamp);
       const before = await listEpoch(page);
       await clickPromotable(page);
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+      await expect(confirm).toHaveCount(0);
       await page.waitForTimeout(500);
       expect(posts).toEqual([]);
       expect(await listEpoch(page)).toBe(before);
       await expect(page.locator(`[data-testid="${TEST_IDS.serverError}"]`)).toHaveCount(0);
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -234,6 +243,7 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
     { tag: TAGS },
     async ({ page }) => {
       test.setTimeout(120_000);
+      const nativeDialogs = trackNativeDialogs(page);
       const posts = [];
       await page.route("**/itemmanagement/item/promotableVersion/**", async (route) => {
         posts.push(route.request().url());
@@ -252,9 +262,6 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
       await expect(folderRow.first()).toBeVisible({ timeout: 20_000 });
       await folderRow.first().click({ force: true });
       const before = await listEpoch(page);
-      page.once("dialog", (dialog) => {
-        void dialog.accept();
-      });
       await clickPromotable(page);
       const error = page.locator(`[data-testid="${TEST_IDS.serverError}"]`);
       await expect(error).toBeVisible({ timeout: 10_000 });
@@ -262,6 +269,7 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
       expect(posts).toEqual([]);
       expect(await listEpoch(page)).toBe(before);
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -270,6 +278,7 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
     { tag: TAGS },
     async ({ page }) => {
       test.setTimeout(120_000);
+      const nativeDialogs = trackNativeDialogs(page);
       const posts = [];
       await page.route("**/itemmanagement/item/promotableVersion/**", async (route) => {
         posts.push(route.request().url());
@@ -279,9 +288,6 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
       const shell = page.locator(`[data-testid="${TEST_IDS.shell}"]`);
       await expect(shell).toHaveAttribute("data-selected-item-id", "");
       const before = await listEpoch(page);
-      page.once("dialog", (dialog) => {
-        void dialog.accept();
-      });
       await clickPromotable(page);
       const error = page.locator(`[data-testid="${TEST_IDS.serverError}"]`);
       await expect(error).toContainText(/Select a content item first/i);
@@ -289,6 +295,7 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
       expect(await listEpoch(page)).toBe(before);
       expect(isPromotableSuccess(before, await listEpoch(page), "")).toBe(false);
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -298,6 +305,7 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
       { tag: TAGS },
       async ({ page, request }) => {
         test.setTimeout(120_000);
+        const nativeDialogs = trackNativeDialogs(page);
         const stamp = `${status}${Date.now().toString(36)}`;
         let posts = 0;
         await page.route("**/itemmanagement/item/promotableVersion/**", async (route) => {
@@ -308,13 +316,14 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
             body: JSON.stringify({ message: "no" }),
           });
         });
-        page.on("dialog", (dialog) => {
-          void dialog.accept();
-        });
         const jsErrors = await openExplorer(page);
         await selectSeededItem(page, request, "Assets", stamp);
         const before = await listEpoch(page);
         await clickPromotable(page);
+        const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+        await expect(confirm).toBeVisible({ timeout: 10_000 });
+        await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+        await expect(confirm).toHaveCount(0);
         await expect.poll(() => posts, { timeout: 15_000 }).toBe(1);
         const error = page.locator(`[data-testid="${TEST_IDS.serverError}"]`);
         await expect(error).toBeVisible({ timeout: 10_000 });
@@ -322,6 +331,7 @@ test.describe("Explorer promotable version of the selected item (#5007 / #4530)"
         expect(isPromotableHttpFailure(text, status)).toBe(true);
         expect(await listEpoch(page)).toBe(before);
         expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
       },
     );
   }

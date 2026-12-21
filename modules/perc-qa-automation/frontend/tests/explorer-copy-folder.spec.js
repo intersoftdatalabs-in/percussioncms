@@ -49,6 +49,7 @@ const {
   adminBasicAuthHeaders,
 } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const { recycleFolder } = require("./helpers/folder-recycle-smoke");
 const {
   COPY_TEST_IDS,
@@ -113,6 +114,7 @@ test.describe("Explorer Copy Folder on product route (#3647 / #3102)", () => {
           jsErrors.push(msg.text());
         }
       });
+      const nativeDialogs = trackNativeDialogs(page);
 
       /** @type {Array<{ url: string, method: string }>} */
       const mutations = [];
@@ -217,10 +219,6 @@ test.describe("Explorer Copy Folder on product route (#3647 / #3102)", () => {
         ).toBeEnabled();
 
         const destPath = String(destFolder.path || `/${parentPath}/${destName}`);
-        page.once("dialog", async (dialog) => {
-          await dialog.accept(destPath);
-        });
-
         const copyRespPromise = page.waitForResponse(
           (res) =>
             isFoldersCopyFolderUrl(res.url()) &&
@@ -229,6 +227,13 @@ test.describe("Explorer Copy Folder on product route (#3647 / #3102)", () => {
         );
 
         await copyBtn.click();
+        const picker = page.locator(
+          '[data-testid="explorer-copy-dest-picker"]',
+        );
+        await expect(picker).toBeVisible({ timeout: 10_000 });
+        await page.locator('[data-testid="explorer-copy-dest-input"]').fill(destPath);
+        await page.locator('[data-testid="explorer-copy-dest-ok"]').click();
+        await expect(picker).toHaveCount(0);
         const copyResp = await copyRespPromise;
         expect(
           isCopyFolderSuccessStatus(copyResp.status()),
@@ -280,6 +285,7 @@ test.describe("Explorer Copy Folder on product route (#3647 / #3102)", () => {
           (t) => !isKnownExplorerSitesConsoleNoise(t),
         );
         expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
       } finally {
         if (sourceFolder && sourceFolder.path) {
           await recycleFolder(request, BASE_URL, adminBasicAuthHeaders(), {

@@ -34,6 +34,7 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 
 const PRIOR_START = "09/18/2026 09:00 am";
 
@@ -201,10 +202,7 @@ test.describe("Explorer single-item Schedule publish dates", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        expect(dialog.message()).toMatch(/Save schedule publish dates/i);
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const posted = await installScheduleRoutes(page);
       await openListing(page);
       await openScheduleDialog(page);
@@ -214,6 +212,13 @@ test.describe("Explorer single-item Schedule publish dates", () => {
       await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-end"]').fill("2026-09-25T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-native-confirm-body"]'),
+      ).toContainText(/Save schedule publish dates/i);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect.poll(() => posted.length).toBe(1);
       expect(posted[0]?.ItemDates?.itemId).toBe("42");
       expect(posted[0]?.ItemDates?.startDate).toBe("09/20/2026 09:00 am");
@@ -232,6 +237,7 @@ test.describe("Explorer single-item Schedule publish dates", () => {
         scope: '[data-testid="content-explorer-shell"]',
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -372,14 +378,16 @@ test.describe("Explorer single-item Schedule publish dates", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const posted = await installScheduleRoutes(page, { homeStatus: 403 });
       await openListing(page);
       await openScheduleDialog(page);
       await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       const error = page.locator('[data-testid="explorer-server-actions-error"]');
       await expect(error).toBeVisible({ timeout: 10_000 });
       await expect(error).toContainText(/Home \(HTTP 403\)/i);
@@ -398,6 +406,7 @@ test.describe("Explorer single-item Schedule publish dates", () => {
       );
       await page.locator('[data-testid="explorer-schedule-cancel"]').click();
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -409,14 +418,16 @@ test.describe("Explorer single-item Schedule publish dates", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const posted = await installScheduleRoutes(page, { homeStatus: 400 });
       await openListing(page);
       await openScheduleDialog(page);
       await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       const error = page.locator('[data-testid="explorer-server-actions-error"]');
       await expect(error).toBeVisible({ timeout: 10_000 });
       await expect(error).toContainText(/Home \(HTTP 400\)/i);
@@ -435,6 +446,7 @@ test.describe("Explorer single-item Schedule publish dates", () => {
       );
       await page.locator('[data-testid="explorer-schedule-cancel"]').click();
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 

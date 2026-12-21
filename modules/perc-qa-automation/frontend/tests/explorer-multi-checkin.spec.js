@@ -27,6 +27,8 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
+const { stubMockedItemLookups } = require("./helpers/explorer-mock-lookups");
 
 const LISTING = {
   PagedItemList: {
@@ -117,6 +119,7 @@ async function openListing(page) {
 test.describe("Explorer multi-select Check In", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
+    await stubMockedItemLookups(page);
     await loginAsAdmin(page);
   });
 
@@ -126,15 +129,19 @@ test.describe("Explorer multi-select Check In", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        expect(dialog.message()).toMatch(/Check in 2 selected items/i);
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const checkedIn = await installCheckinRoutes(page);
       await openListing(page);
       const checkin = page.locator('[data-testid="action-toolbar-item-Check_In"]');
       await expect(checkin).toBeVisible({ timeout: 15_000 });
       await checkin.click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-native-confirm-body"]'),
+      ).toContainText(/Check in 2 selected items/i);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText(/Folders are not checked in: News/i, { timeout: 10_000 });
@@ -150,6 +157,7 @@ test.describe("Explorer multi-select Check In", () => {
         scope: '[data-testid="content-explorer-shell"]',
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -159,12 +167,14 @@ test.describe("Explorer multi-select Check In", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.dismiss();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const checkedIn = await installCheckinRoutes(page);
       await openListing(page);
       await page.locator('[data-testid="action-toolbar-item-Check_In"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "0",
@@ -174,6 +184,7 @@ test.describe("Explorer multi-select Check In", () => {
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toHaveCount(0);
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -183,18 +194,21 @@ test.describe("Explorer multi-select Check In", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const checkedIn = await installCheckinRoutes(page, { aboutStatus: 409 });
       await openListing(page);
       await page.locator('[data-testid="action-toolbar-item-Check_In"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       const error = page.locator('[data-testid="explorer-server-actions-error"]');
       await expect(error).toBeVisible({ timeout: 10_000 });
       await expect(error).toContainText(/About \(HTTP 409\)/i);
       await expect(error).toContainText(/Not every selected item was checked in/i);
       await expect.poll(() => checkedIn.length).toBe(2);
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 });

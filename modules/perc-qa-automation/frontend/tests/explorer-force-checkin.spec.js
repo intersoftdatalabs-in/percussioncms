@@ -24,10 +24,13 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
+const { stubMockedItemLookups } = require("./helpers/explorer-mock-lookups");
 
 test.describe("modern React Content Explorer — force check-in", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
+    await stubMockedItemLookups(page);
     await loginAsAdmin(page);
   });
 
@@ -39,9 +42,7 @@ test.describe("modern React Content Explorer — force check-in", () => {
       page.on("pageerror", (err) => {
         pageErrors.push(String(err));
       });
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       let forceCheckinHits = 0;
       await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
         await route.fulfill({
@@ -95,6 +96,10 @@ test.describe("modern React Content Explorer — force check-in", () => {
       const force = page.locator('[data-testid="action-toolbar-item-Force_Checkin"]');
       await expect(force).toBeVisible({ timeout: 15_000 });
       await force.click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect
         .poll(() => forceCheckinHits, { timeout: 10_000 })
         .toBeGreaterThan(0);
@@ -104,6 +109,7 @@ test.describe("modern React Content Explorer — force check-in", () => {
       expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual(
         [],
       );
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -115,9 +121,7 @@ test.describe("modern React Content Explorer — force check-in", () => {
       page.on("pageerror", (err) => {
         pageErrors.push(String(err));
       });
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
         await route.fulfill({
           status: 200,
@@ -159,6 +163,10 @@ test.describe("modern React Content Explorer — force check-in", () => {
       const force = page.locator('[data-testid="action-toolbar-item-Force_Checkin"]');
       await expect(force).toBeVisible({ timeout: 15_000 });
       await force.click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toBeVisible({ timeout: 10_000 });
@@ -166,6 +174,7 @@ test.describe("modern React Content Explorer — force check-in", () => {
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText(/not checked out/i);
       expect(pageErrors).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 });

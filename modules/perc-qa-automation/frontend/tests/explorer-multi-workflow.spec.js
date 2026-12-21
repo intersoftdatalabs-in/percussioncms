@@ -26,6 +26,8 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
+const { stubMockedItemLookups } = require("./helpers/explorer-mock-lookups");
 
 const LISTING = {
   PagedItemList: {
@@ -137,6 +139,7 @@ function submitButton(page) {
 test.describe("Explorer multi-select workflow transition", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
+    await stubMockedItemLookups(page);
     await loginAsAdmin(page);
   });
 
@@ -146,10 +149,7 @@ test.describe("Explorer multi-select workflow transition", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        expect(dialog.message()).toMatch(/Apply Submit to 2 selected items/i);
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const invoked = await installWorkflowRoutes(page);
       await openListing(page);
       await expect(submitButton(page)).toBeVisible({ timeout: 15_000 });
@@ -157,13 +157,37 @@ test.describe("Explorer multi-select workflow transition", () => {
         page.locator('[data-testid="action-toolbar-item-workflow-transition:Approve"]'),
       ).toHaveCount(0);
       await submitButton(page).click();
+      const dialog = page.locator('[data-testid="explorer-bulk-workflow-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(dialog).toHaveAttribute("data-trigger", "Submit");
       await expect(
-        page.locator('[data-testid="explorer-server-actions-error"]'),
-      ).toContainText(/Folders are not transitioned: News/i, { timeout: 10_000 });
+        page.locator('[data-testid="explorer-bulk-workflow-items"]'),
+      ).toContainText(/Home/);
+      await expect(
+        page.locator('[data-testid="explorer-bulk-workflow-items"]'),
+      ).toContainText(/About/);
+      await expect(
+        page.locator('[data-testid="explorer-bulk-workflow-skipped"]'),
+      ).toContainText(/News/);
+      await page.locator('[data-testid="explorer-bulk-workflow-confirm"]').click();
+      const summary = page.locator(
+        '[data-testid="explorer-bulk-workflow-summary"]',
+      );
+      await expect(summary).toBeVisible({ timeout: 15_000 });
+      await expect(summary).toContainText(/2 transitioned, 1 skipped, 0 failed/);
       await expect.poll(() => invoked.length).toBe(2);
       expect(invoked.some((url) => url.includes("/42/") && url.includes("Submit"))).toBe(true);
       expect(invoked.some((url) => url.includes("/43/") && url.includes("Submit"))).toBe(true);
       expect(invoked.some((url) => url.includes("/7/"))).toBe(false);
+      const rows = page.locator(
+        '[data-testid="explorer-bulk-workflow-report-row"]',
+      );
+      await expect(rows).toHaveCount(3);
+      await expect(
+        rows.filter({ hasText: /News/ }),
+      ).toHaveAttribute("data-outcome", "skipped-folder");
+      await page.locator('[data-testid="explorer-bulk-workflow-close"]').click();
+      await expect(dialog).toHaveCount(0);
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "1",
@@ -172,6 +196,7 @@ test.describe("Explorer multi-select workflow transition", () => {
         scope: '[data-testid="content-explorer-shell"]',
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -181,19 +206,28 @@ test.describe("Explorer multi-select workflow transition", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.dismiss();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const invoked = await installWorkflowRoutes(page);
       await openListing(page);
       await expect(submitButton(page)).toBeVisible({ timeout: 15_000 });
       await submitButton(page).click();
+      const dialog = page.locator('[data-testid="explorer-bulk-workflow-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-bulk-workflow-cancel"]').click();
+      await expect(dialog).toHaveCount(0);
+      const cancelled = page.locator(
+        '[data-testid="explorer-bulk-workflow-cancelled"]',
+      );
+      await expect(cancelled).toContainText(/nothing was transitioned/i, {
+        timeout: 10_000,
+      });
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "0",
       );
       expect(invoked).toEqual([]);
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -203,19 +237,33 @@ test.describe("Explorer multi-select workflow transition", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const invoked = await installWorkflowRoutes(page, { aboutStatus: 403 });
       await openListing(page);
       await expect(submitButton(page)).toBeVisible({ timeout: 15_000 });
       await submitButton(page).click();
-      const error = page.locator('[data-testid="explorer-server-actions-error"]');
-      await expect(error).toBeVisible({ timeout: 10_000 });
-      await expect(error).toContainText(/About \(HTTP 403\)/i);
-      await expect(error).toContainText(/Not every selected item was transitioned/i);
+      const dialog = page.locator('[data-testid="explorer-bulk-workflow-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-bulk-workflow-confirm"]').click();
+      const summary = page.locator(
+        '[data-testid="explorer-bulk-workflow-summary"]',
+      );
+      await expect(summary).toBeVisible({ timeout: 15_000 });
+      await expect(summary).toContainText(/1 transitioned, 1 skipped, 1 failed/);
       await expect.poll(() => invoked.length).toBe(2);
+      const failedRow = page
+        .locator('[data-testid="explorer-bulk-workflow-report-row"]')
+        .filter({ hasText: /About/ });
+      await expect(failedRow).toHaveAttribute("data-outcome", "failed");
+      await expect(failedRow).toContainText(/HTTP 403/i);
+      await page.locator('[data-testid="explorer-bulk-workflow-close"]').click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "1",
+      );
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 });

@@ -26,6 +26,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   explorerCopyFolderPathUrl,
@@ -63,18 +64,22 @@ test.describe("Explorer copy selected folder path (#4911 / #4530)", () => {
       test.setTimeout(120_000);
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       const jsErrors = await openExplorer(page);
+      const nativeDialogs = trackNativeDialogs(page);
       const sites = sitesTreeRootLocator(page);
       await expect(sites.first()).toBeVisible({ timeout: 30_000 });
       await sites.first().click();
       const shell = page.locator(`[data-testid="${TEST_IDS.shell}"]`);
       await expect(shell).toHaveAttribute("data-selected-folder-path", /Sites/);
       const before = await shell.getAttribute("data-selected-folder-path");
-      page.once("dialog", async (dialog) => {
-        expect(dialog.message()).toContain(before);
-        await dialog.accept();
-      });
       await openContentMenu(page);
       await page.locator(`[data-testid="${TEST_IDS.copyFolderPath}"]`).click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-native-confirm-body"]'),
+      ).toContainText(before);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       const status = page.locator(`[data-testid="${TEST_IDS.status}"]`);
       await expect(status).toHaveAttribute("data-kind", "success");
       const copied = await status.getAttribute("data-copied-path");
@@ -85,6 +90,7 @@ test.describe("Explorer copy selected folder path (#4911 / #4530)", () => {
       expect(clip).toBe(copied);
       await expectNoSeriousA11yViolations(page, `[data-testid="${TEST_IDS.shell}"]`);
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -95,20 +101,25 @@ test.describe("Explorer copy selected folder path (#4911 / #4530)", () => {
       test.setTimeout(120_000);
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       const jsErrors = await openExplorer(page);
+      const nativeDialogs = trackNativeDialogs(page);
       const sites = sitesTreeRootLocator(page);
       await expect(sites.first()).toBeVisible({ timeout: 30_000 });
       await sites.first().click();
       const shell = page.locator(`[data-testid="${TEST_IDS.shell}"]`);
       const before = await shell.getAttribute("data-selected-folder-path");
       await page.evaluate(() => navigator.clipboard.writeText("unchanged-sentinel"));
-      page.once("dialog", (dialog) => dialog.dismiss());
       await openContentMenu(page);
       await page.locator(`[data-testid="${TEST_IDS.copyFolderPath}"]`).click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(page.locator(`[data-testid="${TEST_IDS.status}"]`)).toHaveCount(0);
       await expect(shell).toHaveAttribute("data-selected-folder-path", before);
       const clip = await page.evaluate(() => navigator.clipboard.readText());
       expect(clip).toBe("unchanged-sentinel");
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -118,6 +129,7 @@ test.describe("Explorer copy selected folder path (#4911 / #4530)", () => {
     async ({ page }) => {
       test.setTimeout(120_000);
       const jsErrors = await openExplorer(page);
+      const nativeDialogs = trackNativeDialogs(page);
       await page.evaluate(() => {
         Object.defineProperty(navigator, "clipboard", {
           configurable: true,
@@ -131,14 +143,18 @@ test.describe("Explorer copy selected folder path (#4911 / #4530)", () => {
       await sites.first().click();
       const shell = page.locator(`[data-testid="${TEST_IDS.shell}"]`);
       const before = await shell.getAttribute("data-selected-folder-path");
-      page.once("dialog", (dialog) => dialog.accept());
       await openContentMenu(page);
       await page.locator(`[data-testid="${TEST_IDS.copyFolderPath}"]`).click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       const status = page.locator(`[data-testid="${TEST_IDS.status}"]`);
       await expect(status).toHaveAttribute("data-kind", "error");
       await expect(status).toHaveAttribute("data-copied-path", before);
       await expect(shell).toHaveAttribute("data-selected-folder-path", before);
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 });

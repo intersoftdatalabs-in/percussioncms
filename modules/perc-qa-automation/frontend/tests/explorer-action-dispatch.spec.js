@@ -29,10 +29,13 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
+const { stubMockedItemLookups } = require("./helpers/explorer-mock-lookups");
 
 test.describe("modern React Content Explorer — action dispatch", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(45_000);
+    await stubMockedItemLookups(page);
     await loginAsAdmin(page);
   });
 
@@ -90,9 +93,7 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       page.on("pageerror", (err) => {
         pageErrors.push(String(err));
       });
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       // H2 QA sites often have no page rows. Inject one leaf so Publish Now
       // can run and the 200 FORBIDDEN intercept can fire (#3451).
       await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
@@ -152,6 +153,10 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       );
       await expect(publishNow.first()).toBeVisible({ timeout: 15_000 });
       await publishNow.first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toBeVisible({ timeout: 10_000 });
@@ -164,6 +169,7 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual(
         [],
       );
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -1039,9 +1045,7 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       page.on("pageerror", (err) => {
         pageErrors.push(String(err));
       });
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
         await route.fulfill({
           status: 200,
@@ -1157,6 +1161,10 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       // the save posts and the application-level FORBIDDEN surfaces.
       await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toBeVisible({ timeout: 10_000 });
@@ -1169,6 +1177,7 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual(
         [],
       );
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -1181,12 +1190,8 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       page.on("pageerror", (err) => {
         pageErrors.push(String(err));
       });
+      const nativeDialogs = trackNativeDialogs(page);
       const posted = [];
-      let confirms = [];
-      page.on("dialog", (dialog) => {
-        confirms.push(dialog.message());
-        void dialog.accept();
-      });
       await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
         await route.fulfill({
           status: 200,
@@ -1325,16 +1330,21 @@ test.describe("modern React Content Explorer — action dispatch", () => {
       // the multi-select save posts and the partial failure surfaces.
       await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-native-confirm-body"]'),
+      ).toContainText(/every selected item/i);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText(/not saved for every|About|FORBIDDEN|licensing/i, {
         timeout: 10_000,
       });
       expect(posted.sort()).toEqual(["42", "43"]);
-      expect(confirms.some((text) => /every selected item/i.test(text))).toBe(
-        true,
-      );
       expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
