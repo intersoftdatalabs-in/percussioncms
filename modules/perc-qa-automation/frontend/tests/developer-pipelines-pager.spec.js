@@ -199,6 +199,8 @@ test.describe("Developer Pipelines results paging read (#7812)", () => {
         expect(text).toMatch(/Max rows per page|Max pages/);
         const sortTable = page.locator('[data-testid="developer-pipe-pager-sort"]');
         if (await sortTable.count()) {
+          await expect(sortTable).toHaveJSProperty("tagName", "TABLE");
+          await expect(sortTable.locator("thead th")).toHaveCount(2);
           const rows = page.locator('[data-testid^="developer-pipe-pager-sort-row-"]');
           expect(await rows.count()).toBeGreaterThan(0);
           const first = ((await rows.first().innerText()) || "").trim();

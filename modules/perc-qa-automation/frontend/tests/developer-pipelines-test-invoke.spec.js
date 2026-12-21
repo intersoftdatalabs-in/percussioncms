@@ -210,6 +210,8 @@ async function assertProblemsSoft(page) {
 
   if (await table.isVisible()) {
     await expect(page.locator('[data-testid="developer-pipe-problem-row-0"]')).toBeVisible();
+    await expect(table).toHaveJSProperty("tagName", "TABLE");
+    await expect(table.locator("thead th")).toHaveCount(5);
   }
 }
 
