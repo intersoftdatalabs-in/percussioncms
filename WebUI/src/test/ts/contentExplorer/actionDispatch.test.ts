@@ -965,6 +965,19 @@ describe("actionDispatch", () => {
     expect(result.messageKey).toBeUndefined();
   });
 
+  it("Flush Cache without a confirm handler fails closed (#8765)", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const flushCache = vi.fn();
+    const result = await dispatchAction(action({ name: "Flush_Cache" }), {
+      item: item(),
+      flushCache,
+    });
+    expect(flushCache).not.toHaveBeenCalled();
+    expect(result.outcome).toBeUndefined();
+    expect(result.messageKey).toBeUndefined();
+    expect(nativeConfirm).not.toHaveBeenCalled();
+  });
+
   it("Flush Cache ok false is not success", async () => {
     vi.spyOn(global, "fetch").mockResolvedValueOnce(
       new Response(JSON.stringify({ ok: false, message: "Assembler cache is locked" }), {
@@ -1319,6 +1332,26 @@ describe("actionDispatch", () => {
     expect(onItemCopied).not.toHaveBeenCalled();
     expect(result.refresh).toBeUndefined();
     expect(result.messageKey).toBeUndefined();
+  });
+
+  it("New Copy multi-select without a confirm handler copies nothing (#8765)", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const createCopy = vi.fn();
+    const onItemCopied = vi.fn();
+    const result = await dispatchAction(action({ name: "Workflow_NewVersion" }), {
+      item: item(),
+      selectedItems: [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+      ],
+      createCopy,
+      onItemCopied,
+    });
+    expect(createCopy).not.toHaveBeenCalled();
+    expect(onItemCopied).not.toHaveBeenCalled();
+    expect(result.refresh).toBeUndefined();
+    expect(result.messageKey).toBeUndefined();
+    expect(nativeConfirm).not.toHaveBeenCalled();
   });
 
   it("New Copy HTTP 409 on one checked item does not claim the whole selection", async () => {
@@ -2019,6 +2052,20 @@ describe("actionDispatch", () => {
     expect(result.refresh).toBeUndefined();
     expect(result.refreshCheckoutOwner).toBeUndefined();
     expect(result.messageKey).toBeUndefined();
+  });
+
+  it("Check In without a prompt handler cancels without a native prompt (#8765)", async () => {
+    const nativePrompt = vi.spyOn(window, "prompt").mockReturnValue("note");
+    const editorCheckin = vi
+      .spyOn(itemFieldsApi, "checkinEditorItem")
+      .mockResolvedValue(undefined);
+    const result = await dispatchAction(action({ name: "Check_In" }), {
+      item: item(),
+    });
+    expect(editorCheckin).not.toHaveBeenCalled();
+    expect(result.refresh).toBeUndefined();
+    expect(result.messageKey).toBeUndefined();
+    expect(nativePrompt).not.toHaveBeenCalled();
   });
 
   it("a folder selection does not prompt or check in (#5199)", async () => {
@@ -4819,6 +4866,35 @@ describe("actionDispatch", () => {
     expect(runWorkflow).toHaveBeenCalledWith("42", "Reject", "needs work");
   });
 
+  it("comment-required workflow without a prompt handler cancels (#8765)", async () => {
+    const nativePrompt = vi
+      .spyOn(window, "prompt")
+      .mockReturnValue("needs work");
+    const runWorkflow = vi.fn();
+    const result = await dispatchAction(
+      action({ name: "workflow-transition:Reject", commentRequired: true }),
+      { item: item(), runWorkflow },
+    );
+    expect(result.messageKey).toBe(EXPLORER_MSG.WORKFLOW_COMMENT_REQUIRED);
+    expect(result.refresh).toBeUndefined();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(nativePrompt).not.toHaveBeenCalled();
+  });
+
+  it("comment-required workflow accepts an async prompt handler (#8765)", async () => {
+    const runWorkflow = vi.fn().mockResolvedValue(undefined);
+    const result = await dispatchAction(
+      action({ name: "workflow-transition:Reject", commentRequired: true }),
+      {
+        item: item(),
+        runWorkflow,
+        promptWorkflowComment: async () => " async note ",
+      },
+    );
+    expect(result.refresh).toBe(true);
+    expect(runWorkflow).toHaveBeenCalledWith("42", "Reject", "async note");
+  });
+
   it("multi-select workflow transition confirms once and skips folders (#4833)", async () => {
     const runWorkflow = vi.fn().mockResolvedValue(undefined);
     const confirm = vi.fn().mockReturnValue(true);
@@ -5060,6 +5136,7 @@ describe("actionDispatch", () => {
       item: item(),
       slot: { ownerId: 42, slotId: 3, relationshipId: 88 },
       removeSlotRel,
+      confirm: () => true,
     });
     expect(ok.refresh).toBe(true);
     expect(removeSlotRel).toHaveBeenCalledWith(88);
@@ -5094,6 +5171,20 @@ describe("actionDispatch", () => {
     expect(result.kind).toBe("rest");
     expect(result.refresh).toBeUndefined();
     expect(removeSlotRel).not.toHaveBeenCalled();
+  });
+
+  it("arrange remove without a confirm handler fails closed (#8765)", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const removeSlotRel = vi.fn();
+    const result = await dispatchAction(action({ name: "Arrange_Remove" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3, relationshipId: 88 },
+      removeSlotRel,
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBeUndefined();
+    expect(removeSlotRel).not.toHaveBeenCalled();
+    expect(nativeConfirm).not.toHaveBeenCalled();
   });
 
   it("arrange move and change template-slot use relationship REST", async () => {

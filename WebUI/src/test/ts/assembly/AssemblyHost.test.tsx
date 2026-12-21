@@ -197,7 +197,7 @@ describe("AssemblyHost", () => {
     });
     const removeSlotRel = vi.fn().mockResolvedValue(undefined);
     const moveSlotRel = vi.fn().mockResolvedValue(undefined);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderHost("?contentId=42&templateId=7", {
       fetchPreview,
       loadTemplates,
@@ -231,9 +231,17 @@ describe("AssemblyHost", () => {
       expect(moveSlotRel).toHaveBeenCalledWith(88, "DOWN");
     });
     fireEvent.click(screen.getByTestId("assembly-slot-remove"));
+    // In-app slot confirm (#8765): nothing is removed until the operator
+    // confirms in the dialog, and the native confirm is never touched.
+    expect(
+      await screen.findByTestId("assembly-slot-confirm"),
+    ).toBeInTheDocument();
+    expect(removeSlotRel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("assembly-slot-confirm-ok"));
     await waitFor(() => {
       expect(removeSlotRel).toHaveBeenCalledWith(88);
     });
+    expect(nativeConfirm).not.toHaveBeenCalled();
   });
 
   it("runSlotDialogWork reports failures instead of swallowing them", async () => {

@@ -655,14 +655,24 @@ test.describe("modern React Content Explorer - workflow transitions (#3668 / #36
         return;
       }
 
-      let requireComment = true;
+      // Comment-required prompts are in-app now (#8765): record (and
+      // dismiss) any native dialog so the final assertion fails loudly.
+      const nativeDialogs = [];
       page.on("dialog", async (dialog) => {
-        if (requireComment) {
-          await dialog.dismiss();
-          return;
-        }
-        await dialog.accept("qa note");
+        nativeDialogs.push(dialog.type());
+        await dialog.dismiss();
       });
+      async function submitCommentPrompt() {
+        await expect(
+          page.locator('[data-testid="explorer-workflow-comment"]'),
+        ).toBeVisible({ timeout: 10_000 });
+        await page
+          .locator('[data-testid="explorer-workflow-comment-input"]')
+          .fill("qa note");
+        await page
+          .locator('[data-testid="explorer-workflow-comment-ok"]')
+          .click();
+      }
 
       await page.route("**/itemmanagement/workflow/getTransitions/**", async (route) => {
         const response = await route.fetch();
@@ -719,10 +729,14 @@ test.describe("modern React Content Explorer - workflow transitions (#3668 / #36
       await expect(transitionBtn).toBeVisible({ timeout: 15_000 });
       await transitionBtn.click({ force: true });
       await expect(
+        page.locator('[data-testid="explorer-workflow-comment"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="explorer-workflow-comment-cancel"]')
+        .click();
+      await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText("comment is required", { timeout: 10_000 });
-
-      requireComment = false;
       let transitionStatus = 403;
       const transitionUrls = [];
       await page.route("**/workflow/transitionWithComments/**", async (route) => {
@@ -739,6 +753,7 @@ test.describe("modern React Content Explorer - workflow transitions (#3668 / #36
       });
       const rowTestId = await pageRow.getAttribute("data-testid");
       await transitionBtn.click({ force: true });
+      await submitCommentPrompt();
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText("HTTP 403", { timeout: 10_000 });
@@ -749,6 +764,7 @@ test.describe("modern React Content Explorer - workflow transitions (#3668 / #36
 
       transitionStatus = 400;
       await transitionBtn.click({ force: true });
+      await submitCommentPrompt();
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText("HTTP 400", { timeout: 10_000 });
@@ -759,6 +775,7 @@ test.describe("modern React Content Explorer - workflow transitions (#3668 / #36
 
       transitionStatus = 200;
       await transitionBtn.click({ force: true });
+      await submitCommentPrompt();
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toHaveCount(0, { timeout: 10_000 });
@@ -766,6 +783,7 @@ test.describe("modern React Content Explorer - workflow transitions (#3668 / #36
         transitionUrls.some((url) => /comment=/i.test(url)),
         transitionUrls.join(" | "),
       ).toBe(true);
+      expect(nativeDialogs, "no native browser dialog may fire").toEqual([]);
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
     },
   );

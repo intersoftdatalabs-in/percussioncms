@@ -346,8 +346,9 @@ export interface ActionDispatchContext {
    * (#7526, parent #4530). The shell opens
    * {@code BulkWorkflowTransitionDialog} and resolves with the outcome;
    * null means the operator cancelled before anything ran. When absent,
-   * dispatch keeps the legacy {@code confirm} + {@code prompt} + banner
-   * flow. One trigger and one comment apply per eligible item; items
+   * dispatch keeps the generic {@code confirm} +
+   * {@code promptWorkflowComment} + banner flow. One trigger and one
+   * comment apply per eligible item; items
    * outside the trigger allowlist are named as skipped, never run.
    */
   confirmBulkWorkflowTransition?: (args: {
@@ -359,9 +360,9 @@ export interface ActionDispatchContext {
    * Accessible Take Down confirm dialog (#6996, parent #4530). The shell
    * opens {@code TakedownConfirmDialog} and resolves true only when the
    * operator confirms; cancel / Escape resolves false and nothing is
-   * taken down. When absent, dispatch keeps the legacy {@code confirm}
-   * ({@code window.confirm}) flow. Linked pages are pre-sliced to the
-   * ten-path confirm cap by the caller.
+   * taken down. When absent, dispatch keeps the generic {@code confirm}
+   * flow (fail-closed when that handler is also absent, #8765). Linked
+   * pages are pre-sliced to the ten-path confirm cap by the caller.
    */
   confirmTakedown?: (args: {
     items: readonly PSPathItem[];
@@ -404,8 +405,9 @@ export interface ActionDispatchContext {
   /**
    * Accessible multi-select clear-dates confirm (#7633, parent #4530).
    * Resolves true only on confirm; cancel / Escape resolves false and
-   * nothing is cleared. When absent, dispatch keeps the legacy
-   * {@code confirm} ({@code window.confirm}) flow.
+   * nothing is cleared. When absent, dispatch keeps the generic
+   * {@code confirm} flow (fail-closed when that handler is also absent,
+   * #8765).
    */
   confirmClearScheduleMulti?: (
     items: readonly PSPathItem[],
@@ -413,6 +415,12 @@ export interface ActionDispatchContext {
   /** Parent menu name when the user activated a child (AA vs Preview). */
   parentName?: string;
   writeClipboard?: (text: string) => Promise<void>;
+  /**
+   * Generic confirm gate (#8765, parent #4530). Hosts supply the in-app
+   * {@code ExplorerConfirmDialog} promise; dispatch never falls back to a
+   * native browser dialog. When absent, every confirm-gated action fails
+   * closed (cancelled) instead of running.
+   */
   confirm?: (body: string) => boolean | Promise<boolean>;
   openWindow?: (url: string, target?: string, features?: string) => Window | null;
   fetchPreview?: typeof fetchPreviewLocation;
@@ -428,14 +436,19 @@ export interface ActionDispatchContext {
     comment?: string,
   ) => Promise<void>;
   /**
-   * Comment collector for comment-required workflow triggers. Return null or
-   * blank to cancel. Defaults to {@code window.prompt}.
+   * Comment collector for comment-required workflow triggers (#8765).
+   * Return null or blank to cancel. May answer synchronously or via the
+   * host's in-app prompt dialog; when absent the transition is cancelled
+   * (no native prompt fallback).
    */
-  promptWorkflowComment?: (trigger: string) => string | null;
+  promptWorkflowComment?: (
+    trigger: string,
+  ) => string | null | Promise<string | null>;
   /**
    * Revision comment for one selected page or asset (#5199). Return null to
    * cancel (no check-in request). An empty string checks in with no comment.
-   * Multi-select does not call this.
+   * Multi-select does not call this. When absent, check-in is cancelled
+   * (no native prompt fallback, #8765).
    */
   promptCheckinComment?: () => Promise<string | null> | string | null;
   /**
@@ -1120,6 +1133,27 @@ function describeForceCheckinBatch(result: {
 }
 
 /**
+ * The one confirm gate for dispatch (#8765, parent #4530).
+ *
+ * <p>Only an explicit host handler ({@code ctx.confirm}) may confirm a
+ * destructive or batch action; there is no native browser-dialog fallback.
+ * When no handler is wired the gate fails closed (false = cancel), so a
+ * caller that forgets {@code confirm} can never silently run the action
+ * or pop a blocking native dialog. Live hosts supply the in-app
+ * {@code ExplorerConfirmDialog} promise ({@code ContentExplorerShell},
+ * {@code AssemblyHost}).</p>
+ */
+async function dispatchConfirm(
+  ctx: ActionDispatchContext,
+  body: string,
+): Promise<boolean> {
+  if (!ctx.confirm) {
+    return false;
+  }
+  return ctx.confirm(body);
+}
+
+/**
  * Admin force check-in of every selected item. One confirm.
  * Folders are skipped. HTTP failures are named; the rest still run.
  */
@@ -1143,7 +1177,7 @@ async function forceCheckinMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_FORCE_CHECKIN_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await dispatchConfirm(ctx, confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1209,7 +1243,7 @@ async function checkinMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_CHECKIN_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await dispatchConfirm(ctx, confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1275,7 +1309,7 @@ async function checkoutMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_CHECKOUT_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await dispatchConfirm(ctx, confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1326,7 +1360,7 @@ async function publishFolderSelection(
   if (!path) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_FOLDER };
   }
-  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_PUBLISH_FOLDER,
   );
   if (!ok) {
@@ -1384,7 +1418,7 @@ async function stageFolderSelection(
     }
     return { kind: "rest", refresh: outcome.refresh };
   }
-  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_STAGE_FOLDER,
   );
   if (!ok) {
@@ -1445,7 +1479,7 @@ async function removeFromStagingFolderSelection(
     }
     return { kind: "rest", refresh: outcome.refresh };
   }
-  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_UNSTAGE_FOLDER,
   );
   if (!ok) {
@@ -1497,7 +1531,7 @@ async function publishMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_PUBLISH_NOW_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await dispatchConfirm(ctx, confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1591,7 +1625,7 @@ async function takedownMultiSelection(
       return { kind: "rest" };
     }
   } else {
-    const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+    const ok = await dispatchConfirm(ctx, confirmBody);
     if (!ok) {
       return { kind: "rest" };
     }
@@ -1690,7 +1724,7 @@ async function stageMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_STAGE_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await dispatchConfirm(ctx, confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1789,7 +1823,7 @@ async function removeFromStagingMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_REMOVE_FROM_STAGING_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await dispatchConfirm(ctx, confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1955,38 +1989,35 @@ function describeWorkflowBatch(result: {
 }
 
 /**
- * Comment for one page or asset. Null cancels. Missing prompt does not
- * check in (a folder never reaches this).
+ * Comment for one page or asset. Null cancels. A missing host prompt does
+ * not check in (a folder never reaches this) — dispatch never falls back
+ * to a native browser prompt (#8765, parent #4530). The shell supplies the
+ * in-app {@code CheckinCommentDialog}.
  */
 async function promptSingleCheckinComment(
   ctx: ActionDispatchContext,
 ): Promise<string | null> {
-  if (ctx.promptCheckinComment) {
-    const entered = await ctx.promptCheckinComment();
-    return entered == null ? null : String(entered);
-  }
-  if (typeof window === "undefined" || typeof window.prompt !== "function") {
+  if (!ctx.promptCheckinComment) {
     return null;
   }
-  const entered = window.prompt(message(EXPLORER_MSG.CHECKIN_COMMENT_PROMPT));
-  return entered == null ? null : entered;
+  const entered = await ctx.promptCheckinComment();
+  return entered == null ? null : String(entered);
 }
 
-function promptWorkflowComment(
+/**
+ * Comment-required workflow gate (#8765, parent #4530). Only an explicit
+ * host handler may collect the comment — sync or via the shell's in-app
+ * prompt dialog — and a missing handler or blank entry cancels, so the
+ * transition never runs on an unintended or native-prompt comment.
+ */
+async function promptWorkflowComment(
   ctx: ActionDispatchContext,
   trigger: string,
-): string | null {
-  const prompt =
-    ctx.promptWorkflowComment ??
-    ((name: string) => {
-      if (typeof window === "undefined" || typeof window.prompt !== "function") {
-        return null;
-      }
-      return window.prompt(
-        `${message(EXPLORER_MSG.WORKFLOW_COMMENT_PROMPT)} (${name})`,
-      );
-    });
-  const entered = prompt(trigger);
+): Promise<string | null> {
+  if (!ctx.promptWorkflowComment) {
+    return null;
+  }
+  const entered = await ctx.promptWorkflowComment(trigger);
   if (entered == null || String(entered).trim().length === 0) {
     return null;
   }
@@ -2049,22 +2080,22 @@ async function confirmMultiWorkflowTransition(
     "{trigger}",
     trigger,
   );
-  return await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  return await dispatchConfirm(ctx, confirmBody);
 }
 
 /**
  * Legacy comment gate. Cancelled is true only when a required comment was
  * not supplied; otherwise comment carries the (possibly undefined) value.
  */
-function resolveMultiWorkflowComment(
+async function resolveMultiWorkflowComment(
   ctx: ActionDispatchContext,
   trigger: string,
   commentRequired: boolean,
-): { cancelled: boolean; comment?: string } {
+): Promise<{ cancelled: boolean; comment?: string }> {
   if (!commentRequired) {
     return { cancelled: false };
   }
-  const entered = promptWorkflowComment(ctx, trigger);
+  const entered = await promptWorkflowComment(ctx, trigger);
   if (entered == null) {
     return { cancelled: true };
   }
@@ -2118,7 +2149,7 @@ async function transitionMultiSelection(
   if (!(await confirmMultiWorkflowTransition(ctx, plan.eligible.length, trigger))) {
     return { kind: "workflow" };
   }
-  const commentGate = resolveMultiWorkflowComment(ctx, trigger, commentRequired);
+  const commentGate = await resolveMultiWorkflowComment(ctx, trigger, commentRequired);
   if (commentGate.cancelled) {
     return {
       kind: "workflow",
@@ -2281,7 +2312,7 @@ async function runSingleWorkflowTransition(
   }
   let comment: string | undefined;
   if (commentRequired) {
-    const entered = promptWorkflowComment(ctx, trigger);
+    const entered = await promptWorkflowComment(ctx, trigger);
     if (entered == null) {
       return { kind, messageKey: EXPLORER_MSG.WORKFLOW_COMMENT_REQUIRED };
     }
@@ -2465,7 +2496,7 @@ async function approveMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_APPROVE_INCREMENTAL_MULTI)
     .split("{count}")
     .join(String(eligibleCount));
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
+  const ok = await dispatchConfirm(ctx, confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -2508,7 +2539,7 @@ async function unapproveMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_UNAPPROVE_INCREMENTAL_MULTI)
     .split("{count}")
     .join(String(eligibleCount));
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
+  const ok = await dispatchConfirm(ctx, confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -2555,7 +2586,7 @@ async function handleApproveIncrementalAction(
   if (invalid) {
     return invalid;
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_APPROVE_INCREMENTAL,
   );
   if (!ok) {
@@ -2610,7 +2641,7 @@ async function handleUnapproveIncrementalAction(
   if (invalid) {
     return invalid;
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_UNAPPROVE_INCREMENTAL,
   );
   if (!ok) {
@@ -2668,7 +2699,7 @@ async function handleRemoveIncrementalAction(
   if (invalid) {
     return invalid;
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_REMOVE_INCREMENTAL,
   );
   if (!ok) {
@@ -2760,7 +2791,7 @@ async function handleUnlinkAction(
   if (!folderPath) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_FOLDER };
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.UNLINK_FROM_FOLDER_CONFIRM,
   );
   if (!ok) {
@@ -2810,7 +2841,7 @@ async function handleNewCopyAction(
   if (checked.length >= 2) {
     const batch = await runMultiNewCopy({
       items: checked,
-      confirm: ctx.confirm ?? ((body) => window.confirm(body)),
+      confirm: (body) => dispatchConfirm(ctx, body),
       copyOne: async (itemId) => {
         if (ctx.createCopy) {
           await ctx.createCopy(itemId);
@@ -2826,7 +2857,7 @@ async function handleNewCopyAction(
   if (!item || isFolder(item) || copyId.length === 0) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_NEW_COPY,
   );
   if (!ok) {
@@ -2869,7 +2900,7 @@ async function handlePromotableVersionAction(
   if (!item || isFolder(item) || versionId.length === 0) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_PROMOTABLE,
   );
   if (!ok) {
@@ -2955,7 +2986,7 @@ async function handlePurgeAction(
   if (!item || !purgeId || (!recycledPurgeRow && isFolder(item))) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     // TMX key string is the confirm body (message() applied by caller if needed)
     EXPLORER_MSG.CONFIRM_PURGE_BODY,
   );
@@ -3088,7 +3119,7 @@ async function runSingleTakedownItem(
       return { kind: "rest" };
     }
   } else {
-    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await dispatchConfirm(ctx,
       formatTakedownConfirmBody(linked),
     );
     if (!ok) {
@@ -3181,7 +3212,7 @@ async function runSingleStageItem(
     }
     return { kind: "rest", refresh: outcome.refresh };
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_STAGE,
   );
   if (!ok) {
@@ -3273,7 +3304,7 @@ async function runSingleUnstageItem(
     }
     return { kind: "rest", refresh: outcome.refresh };
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CONFIRM_REMOVE_FROM_STAGING,
   );
   if (!ok) {
@@ -3383,7 +3414,7 @@ async function confirmScheduleTargets(
     targetCount > 1
       ? EXPLORER_MSG.CONFIRM_SCHEDULE_MULTI
       : EXPLORER_MSG.CONFIRM_SCHEDULE;
-  return await (ctx.confirm ?? ((b) => window.confirm(b)))(confirmKey);
+  return await dispatchConfirm(ctx, confirmKey);
 }
 
 /** Single-row failure detail for the one-row-saves-nothing case (#5632). */
@@ -3542,7 +3573,7 @@ async function handleClearScheduleAction(
     }
     return { kind: "rest", refresh: true };
   }
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await dispatchConfirm(ctx,
     EXPLORER_MSG.CLEAR_SCHEDULE_BODY,
   );
   if (!ok) {
@@ -3585,7 +3616,7 @@ async function clearScheduleMultiSelection(
       return { kind: "rest" };
     }
   } else {
-    const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+    const ok = await dispatchConfirm(ctx, confirmBody);
     if (!ok) {
       return { kind: "rest" };
     }
@@ -3794,7 +3825,7 @@ async function handleFlushCacheAction(action: MenuAction, ctx: ActionDispatchCon
     if (checked.length >= 2) {
       return flushCacheMultiSelection(ctx, checked);
     }
-    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await dispatchConfirm(ctx,
       EXPLORER_MSG.CONFIRM_FLUSH_CACHE,
     );
     if (!ok) {
@@ -3845,7 +3876,7 @@ async function flushCacheMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_FLUSH_CACHE_MULTI)
     .split("{count}")
     .join(String(eligibleCount));
-  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
+  const ok = await dispatchConfirm(ctx, confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -3877,7 +3908,7 @@ async function handleNavResetAction(action: MenuAction, ctx: ActionDispatchConte
   if (!(name === "navreset")) {
     return undefined;
   }
-    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await dispatchConfirm(ctx,
       EXPLORER_MSG.CONFIRM_NAV_RESET,
     );
     if (!ok) {
@@ -3942,7 +3973,7 @@ async function handlePublishNowAction(action: MenuAction, ctx: ActionDispatchCon
     if (isFolder(item)) {
       return publishFolderSelection(ctx, item);
     }
-    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await dispatchConfirm(ctx,
       EXPLORER_MSG.CONFIRM_PUBLISH_NOW,
     );
     if (!ok) {
@@ -4042,7 +4073,7 @@ async function handleForceCheckinAction(action: MenuAction, ctx: ActionDispatchC
     if (!item || isFolder(item) || !item.id) {
       return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
     }
-    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await dispatchConfirm(ctx,
       EXPLORER_MSG.CONFIRM_FORCE_CHECKIN,
     );
     if (!ok) {
@@ -4340,7 +4371,7 @@ async function dispatchSlotAction(
     }
     const relationshipId = slot.relationshipId;
     if (name === "arrange_remove") {
-      if (ctx.confirm && !(await ctx.confirm(EXPLORER_MSG.CONFIRM_SLOT_REMOVE))) {
+      if (!(await dispatchConfirm(ctx, EXPLORER_MSG.CONFIRM_SLOT_REMOVE))) {
         return { kind: "rest" };
       }
       await remove(relationshipId);

@@ -969,8 +969,13 @@ test.describe("modern React Active Assembly — preview host", () => {
           consoleErrors.push(msg.text());
         }
       });
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
+      // Slot-remove confirm is in-app now (#8765); a native dialog here
+      // would mean the fallback returned — record and dismiss it so the
+      // poll below fails loudly instead of silently passing.
+      const nativeDialogs = [];
+      page.on("dialog", async (dialog) => {
+        nativeDialogs.push(dialog.type());
+        await dialog.dismiss();
       });
       page.on("request", (req) => {
         const u = req.url();
@@ -1143,7 +1148,13 @@ test.describe("modern React Active Assembly — preview host", () => {
       await page.locator('[data-testid="assembly-slot-change-apply"]').click();
       await expect.poll(() => changed.length).toBe(1);
       await page.locator('[data-testid="assembly-slot-remove"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-slot-confirm"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      expect(removed, "unconfirmed slot remove must not DELETE").toEqual([]);
+      await page.locator('[data-testid="assembly-slot-confirm-ok"]').click();
       await expect.poll(() => removed.length).toBe(1);
+      expect(nativeDialogs, "no native browser dialog may fire").toEqual([]);
 
       expect(blocked, `Data Flow AA HTML must not be requested: ${blocked.join(" ")}`).toEqual(
         [],
