@@ -116,6 +116,13 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
 
   public static final String IMAGE_THUMB_PREFIX = "thumb_";
 
+  /**
+   * Maximum accepted bulk-update CSV upload size: 16 MiB. The edited report is buffered in memory
+   * to parse it, so the read is bounded at this many bytes; larger uploads are rejected with HTTP
+   * 413 without buffering the whole stream.
+   */
+  static final int MAX_BULK_UPDATE_CSV_BYTES = 16 * 1024 * 1024;
+
   private enum WorkflowStates {
     APPROVE,
     ARCHIVE,
@@ -857,7 +864,9 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
    * editable metadata ({@code ALT TEXT}, {@code TITLE}, {@code LINK TITLE}) are applied; a blank
    * {@code BULK ACTION} or {@code UPDATE} row is processed, {@code SKIP}/{@code IGNORE}/{@code
    * NOOP} rows are ignored. Rows whose values already match the stored asset are not checked out or
-   * saved.
+   * saved. Uploads are capped at {@link #MAX_BULK_UPDATE_CSV_BYTES} bytes (HTTP 413 beyond that);
+   * when applying a row fails after this call forced a checkout, that checkout is released on a
+   * best-effort basis so the asset is not left locked to the bulk-update caller.
    */
   private Status bulkUpdateAssets(InputStream inputStream, String expectedAssetType) {
     requireAdminForBulkUpdate();
@@ -866,7 +875,7 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     }
     String content;
     try {
-      content = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+      content = new String(readBulkUpdateCsvBytes(inputStream), StandardCharsets.UTF_8);
     } catch (IOException e) {
       throw serverError("Unable to read the uploaded CSV report", e);
     }
@@ -886,6 +895,25 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
       }
     }
     return new Status(200, "Updated " + updated + " asset(s); skipped " + skipped + " row(s)");
+  }
+
+  /**
+   * Reads the uploaded CSV with a hard size cap instead of buffering the whole stream: reads at
+   * most {@code MAX_BULK_UPDATE_CSV_BYTES + 1} bytes and rejects anything larger with HTTP 413.
+   * The extra byte is how an exactly-at-cap upload is told apart from an over-cap one.
+   */
+  static byte[] readBulkUpdateCsvBytes(InputStream inputStream) throws IOException {
+    byte[] bytes = inputStream.readNBytes(MAX_BULK_UPDATE_CSV_BYTES + 1);
+    if (bytes.length > MAX_BULK_UPDATE_CSV_BYTES) {
+      throw new RestExceptionBase(
+          RestErrorCode.OTHER,
+          "CSV upload exceeds the maximum size of " + MAX_BULK_UPDATE_CSV_BYTES + " bytes",
+          null,
+          null,
+          Response.Status.REQUEST_ENTITY_TOO_LARGE,
+          null);
+    }
+    return bytes;
   }
 
   private void requireAdminForBulkUpdate() {
@@ -937,9 +965,11 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
       return false;
     }
     String id = StringUtils.defaultIfBlank(asset.getId(), row.guid());
+    boolean checkedOutByThisCall = false;
     try {
       if (!workflowHelper.isCheckedOutToCurrentUser(id)) {
         itemWorkflowService.forceCheckOut(id);
+        checkedOutByThisCall = true;
       }
       fields.putAll(updates);
       assetService.save(asset);
@@ -949,7 +979,31 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
       return true;
     } catch (PSDataServiceException
         | IPSItemWorkflowService.PSItemWorkflowServiceException e) {
+      // Only release a checkout this call forced: an asset that was already checked out to the
+      // current user before the row ran keeps that pre-existing lock (the caller may still be
+      // editing it). A cleanup failure must never mask the original update failure.
+      if (checkedOutByThisCall) {
+        bestEffortCheckInAfterFailure(id, e);
+      }
       throw serverError("Unable to update asset " + row.guid() + ": " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Best-effort release of a checkout forced by {@link #applyBulkUpdateRow} when the update
+   * failed. Failures are logged and suppressed onto {@code failure} so the original error is
+   * the one reported to the caller.
+   */
+  private void bestEffortCheckInAfterFailure(String id, Throwable failure) {
+    try {
+      itemWorkflowService.checkIn(id);
+    } catch (Exception cleanupFailure) {
+      log.warn(
+          "Failed to release forced checkout for asset " + id + " after bulk update failure",
+          cleanupFailure);
+      if (cleanupFailure != failure) {
+        failure.addSuppressed(cleanupFailure);
+      }
     }
   }
 
