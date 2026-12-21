@@ -33,8 +33,8 @@ export interface CatalogConfirmDialogProps {
   confirmLabel?: string;
   /**
    * Submit styling. Destructive (default) uses the error color; set false for
-   * non-destructive confirmations such as saving malformed XML or discarding
-   * unsaved edits so the primary accent keeps destructive semantics distinct.
+   * non-destructive confirmations such as saving malformed XML so the primary
+   * accent keeps destructive actions (deletes, discarding edits) distinct.
    */
   destructive?: boolean;
   onCancel: () => void;
