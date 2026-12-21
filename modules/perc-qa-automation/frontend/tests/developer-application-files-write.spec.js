@@ -218,7 +218,10 @@ async function saveFileContent(page, content) {
     );
   }
   expect(putStatus, `PUT status resp=${putText}`).toBe(200);
-  await expect(notice).toContainText(/Application file saved/i);
+  // #8008: a successful save persists and releases the lock, surfacing
+  // DEV_MSG.LOCK_SAVED_RELEASED ("Saved. Lock released.") — the old
+  // "Application file saved." copy (APPFILE_SAVED) is no longer emitted.
+  await expect(notice).toContainText(/Saved\. Lock released\./i);
 }
 
 test.describe("Developer application files write (#4289 / SY-05)", () => {
