@@ -39,12 +39,14 @@ public class DesignGap {
 
   @Schema(
       description = "Stable machine-readable gap code for SPA grouping / docs links",
-      example = "CT_FIELD_RULE_EXPR")
+      example = "CT_TEMPLATE_ASSOC_SAVE_ORDER")
   private String code;
 
   @Schema(
       description = "Human-readable English message (i18n via code may follow later)",
-      example = "Field rule expressions are not exposed")
+      example =
+          "Template association save is a separate design write after content-type save; if it"
+              + " fails, meta/field/workflow changes may already be committed")
   private String message;
 
   public DesignGap() {}
