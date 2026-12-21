@@ -45,23 +45,25 @@ export function DirtyFormProvider({
   children: React.ReactNode;
 }): React.ReactElement {
   const [dirty, setDirty] = useState(false);
-  const dialogs = usePublishingDialogs("publishing-dirty-confirm");
+  const { confirm, element } = usePublishingDialogs(
+    "publishing-dirty-confirm",
+  );
 
   const confirmIfDirty = useCallback(async () => {
     if (!dirty) {
       return true;
     }
-    const ok = await dialogs.confirm(message(MSG.PUBLISH_DISCARD_CHANGES));
+    const ok = await confirm(message(MSG.PUBLISH_DISCARD_CHANGES));
     if (ok) {
       setDirty(false);
     }
     return ok;
-  }, [dirty, dialogs]);
+  }, [dirty, confirm]);
 
   return (
     <DirtyFormContext.Provider value={{ dirty, setDirty, confirmIfDirty }}>
       {children}
-      {dialogs.element}
+      {element}
     </DirtyFormContext.Provider>
   );
 }
