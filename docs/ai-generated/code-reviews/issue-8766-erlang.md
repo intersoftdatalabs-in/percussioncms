@@ -32,3 +32,11 @@ approve
 - Status: open
 
 > Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+
+### LLM review (agy / gemini-helium-low)
+
+Reviewed `git diff origin/main...HEAD` (170 files: `publishingDialogs.tsx`, `dirtyFormContext.tsx`, Publishing panels/sections, unit tests, Playwright specs, and review doc).
+
+- `[NON-BLOCKING]` [dirtyFormContext.tsx](WebUI/src/main/ts/publishing/dirtyFormContext.tsx#L50-L59): `confirmIfDirty` depends on the full `dialogs` object returned by `usePublishingDialogs(...)`, which is a new object literal every render. Depending on `dialogs.confirm` (already `useCallback`-memoized) instead of `dialogs` avoids unnecessary recreation of `confirmIfDirty`.
+
+No `[BLOCK]` findings — **no actionable regressions**.
