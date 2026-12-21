@@ -97,11 +97,6 @@ test.describe("PublishingShell Design delete edition", () => {
     await page.getByRole("button", { name, exact: true }).click();
     await expect(page.getByTestId("edition-delete")).toBeVisible();
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      expect(dialog.message()).toMatch(/Delete this design object/i);
-      await dialog.accept();
-    });
     const deleteResponse = page.waitForResponse(
       (res) =>
         res.request().method() === "DELETE" &&
@@ -109,6 +104,8 @@ test.describe("PublishingShell Design delete edition", () => {
       { timeout: 30000 },
     );
     await page.getByTestId("edition-delete").click();
+    await expect(page.getByTestId("publish-edition-confirm-body")).toContainText(/Delete this design object/i);
+    await page.getByTestId("publish-edition-confirm-ok").click();
     const deleted = await deleteResponse;
     if (deleted.status() !== 200 && deleted.status() !== 204) {
       throw new Error(
@@ -133,11 +130,8 @@ test.describe("PublishingShell Design delete edition", () => {
       }
       return route.continue();
     });
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.dismiss();
-    });
     await page.getByTestId("edition-delete").click();
+    await page.getByTestId("publish-edition-confirm-cancel").click();
     await expect(page.getByTestId("edition-editor")).toBeVisible();
     expect(deletes).toBe(0);
     await page.getByRole("button", { name: /Back/i }).click();
@@ -164,8 +158,8 @@ test.describe("PublishingShell Design delete edition", () => {
           body: JSON.stringify({ message }),
         });
       });
-      page.once("dialog", (dialog) => dialog.accept());
       await page.getByTestId("edition-delete").click();
+      await page.getByTestId("publish-edition-confirm-ok").click();
       await expect(page.getByRole("alert")).toContainText(message);
       await expect(page.getByTestId("edition-editor")).toBeVisible();
     }

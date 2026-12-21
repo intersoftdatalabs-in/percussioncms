@@ -155,14 +155,9 @@ test.describe("PublishingShell Design remove content list from edition", () => {
       await route.continue();
     });
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      expect(dialog.message()).toMatch(
-        /Remove this content list from the edition/i,
-      );
-      await dialog.accept();
-    });
     await removeButton(page).click();
+    await expect(page.getByTestId("publish-edition-confirm-body")).toContainText(/Remove this content list from the edition/i);
+    await page.getByTestId("publish-edition-confirm-ok").click();
     await deleted;
     await expect(page.getByTestId("edition-assoc-list")).toContainText(listName);
     releaseDelete();
@@ -195,11 +190,8 @@ test.describe("PublishingShell Design remove content list from edition", () => {
     await createAndOpenEdition(page, editionName);
     await associateList(page, listName);
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.dismiss();
-    });
     await removeButton(page).click();
+    await page.getByTestId("publish-edition-confirm-cancel").click();
     await expect(page.getByTestId("edition-assoc-list")).toContainText(listName);
     expect(deletes).toBe(0);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);
@@ -235,8 +227,8 @@ test.describe("PublishingShell Design remove content list from edition", () => {
         }
         await route.continue();
       });
-      page.once("dialog", (dialog) => dialog.accept());
       await removeButton(page).click();
+      await page.getByTestId("publish-edition-confirm-ok").click();
       await expect(page.getByRole("alert")).toContainText(message);
       await expect(page.getByTestId("edition-assoc-list")).toContainText(listName);
     }

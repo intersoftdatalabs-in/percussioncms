@@ -265,11 +265,11 @@ describe("DesignSection content list focus return (#6748)", () => {
   });
 
   it("falls back to Add content list after a confirmed delete removes the row", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     deleteContentList.mockResolvedValue(undefined);
     listContentLists.mockResolvedValueOnce([modern]).mockResolvedValue([]);
     await openEditor();
     fireEvent.click(screen.getByTestId("contentlist-delete"));
+    fireEvent.click(await screen.findByTestId("publish-content-list-confirm-ok"));
     await waitFor(() => expect(deleteContentList).toHaveBeenCalledWith("5"));
     expect(await screen.findByTestId("design-add-content-list")).toBeTruthy();
     expect(screen.queryByTestId("design-content-list-5")).not.toBeInTheDocument();

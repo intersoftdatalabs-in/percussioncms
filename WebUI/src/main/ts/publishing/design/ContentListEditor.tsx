@@ -38,6 +38,7 @@ import {
   mapContentListSaveError,
 } from "../contentListSaveErrors";
 import { useDirtyForm } from "../dirtyFormContext";
+import { usePublishingDialogs } from "../publishingDialogs";
 import {
   buttonStyle,
   errorStyle,
@@ -168,6 +169,7 @@ export function ContentListEditor({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const { setDirty, confirmIfDirty } = useDirtyForm();
+  const dialogs = usePublishingDialogs("publish-content-list-confirm");
 
   useEffect(() => {
     setName(contentList?.name ?? "");
@@ -396,7 +398,7 @@ export function ContentListEditor({
     if (!contentList?.contentListId) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN)))) {
       return;
     }
     setSaving(true);
@@ -417,6 +419,7 @@ export function ContentListEditor({
 
   return (
     <div data-testid="contentlist-editor">
+      {dialogs.element}
       <h3>
         {contentList?.contentListId ? "Edit content list" : "Create content list"}
       </h3>

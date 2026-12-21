@@ -79,12 +79,11 @@ describe("DesignSection delete content list", () => {
     deleteContentList.mockImplementation(async () => {
       deleted = true;
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-
     render(<DesignSection />);
     fireEvent.click(screen.getByRole("tab", { name: /Content lists/i }));
     fireEvent.click(await screen.findByTestId("design-content-list-5"));
     fireEvent.click(screen.getByTestId("contentlist-delete"));
+    fireEvent.click(await screen.findByTestId("publish-content-list-confirm-ok"));
 
     expect(await screen.findByText("No content lists.")).toBeInTheDocument();
     await waitFor(() => expect(deleteContentList).toHaveBeenCalledWith("5"));
@@ -100,12 +99,11 @@ describe("DesignSection delete content list", () => {
       statusText: "Conflict",
       body: { message: "Content list is in use" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-
     render(<DesignSection />);
     fireEvent.click(screen.getByRole("tab", { name: /Content lists/i }));
     fireEvent.click(await screen.findByTestId("design-content-list-5"));
     fireEvent.click(screen.getByTestId("contentlist-delete"));
+    fireEvent.click(await screen.findByTestId("publish-content-list-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Content list is in use",
     );

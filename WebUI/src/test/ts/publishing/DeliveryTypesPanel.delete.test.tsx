@@ -75,11 +75,11 @@ describe("DeliveryTypesPanel delete", () => {
           resolveDelete = resolve;
         }),
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(screen.getAllByTestId("delivery-type-delete").length).toBe(2));
     const listCallsBefore = listDeliveryTypes.mock.calls.length;
     fireEvent.click(screen.getAllByTestId("delivery-type-delete")[0]);
+    fireEvent.click(await screen.findByTestId("publish-delivery-type-confirm-ok"));
     await waitFor(() => expect(deleteDeliveryType).toHaveBeenCalledWith("8"));
     expect(deleteDeliveryType).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "nightonly" })).toBeTruthy();
@@ -93,11 +93,13 @@ describe("DeliveryTypesPanel delete", () => {
   });
 
   it("cancel does not call the server", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const nativeConfirm = vi.spyOn(window, "confirm");
     renderPanel();
     await waitFor(() => expect(screen.getAllByTestId("delivery-type-delete").length).toBe(2));
     fireEvent.click(screen.getAllByTestId("delivery-type-delete")[0]);
+    fireEvent.click(await screen.findByTestId("publish-delivery-type-confirm-cancel"));
     expect(deleteDeliveryType).not.toHaveBeenCalled();
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "nightonly" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "filesystem" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -109,11 +111,11 @@ describe("DeliveryTypesPanel delete", () => {
     [409, "Conflict", DELIVERY_TYPE_IN_USE],
   ])("HTTP %s does not claim the delivery type was deleted", async (status, statusText, message) => {
     deleteDeliveryType.mockRejectedValue({ status, statusText, body: { message } });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(screen.getAllByTestId("delivery-type-delete").length).toBe(2));
     const listCallsBefore = listDeliveryTypes.mock.calls.length;
     fireEvent.click(screen.getAllByTestId("delivery-type-delete")[0]);
+    fireEvent.click(await screen.findByTestId("publish-delivery-type-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(screen.getByRole("button", { name: "nightonly" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "filesystem" })).toBeTruthy();
@@ -128,10 +130,10 @@ describe("DeliveryTypesPanel delete", () => {
     deleteDeliveryType.mockResolvedValue(undefined);
     listDeliveryTypes.mockResolvedValueOnce([numericUnused, numericKeep]);
     listDeliveryTypes.mockResolvedValueOnce([numericKeep]);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(screen.getAllByTestId("delivery-type-delete").length).toBe(2));
     fireEvent.click(screen.getAllByTestId("delivery-type-delete")[0]);
+    fireEvent.click(await screen.findByTestId("publish-delivery-type-confirm-ok"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "nightonly" })).toBeNull());
     expect(screen.getByRole("button", { name: "filesystem" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -149,10 +151,10 @@ describe("DeliveryTypesPanel delete", () => {
       }
       return [unused, keep];
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(screen.getAllByTestId("delivery-type-delete").length).toBe(2));
     fireEvent.click(screen.getAllByTestId("delivery-type-delete")[0]);
+    fireEvent.click(await screen.findByTestId("publish-delivery-type-confirm-ok"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "nightonly" })).toBeNull());
     expect(screen.getByRole("button", { name: "filesystem" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();

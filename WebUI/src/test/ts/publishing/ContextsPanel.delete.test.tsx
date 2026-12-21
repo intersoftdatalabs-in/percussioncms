@@ -90,11 +90,11 @@ describe("ContextsPanel location scheme delete", () => {
           resolveDelete = resolve;
         }),
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(deleteButton("Article")).toBeTruthy());
     const listCallsBefore = listSchemesForContext.mock.calls.length;
     fireEvent.click(deleteButton("Article"));
+    fireEvent.click(await screen.findByTestId("publish-contexts-confirm-ok"));
     await waitFor(() => expect(deleteScheme).toHaveBeenCalledWith("11"));
     expect(deleteScheme).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Article" })).toBeTruthy();
@@ -108,11 +108,13 @@ describe("ContextsPanel location scheme delete", () => {
   });
 
   it("cancel does not call the server", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const nativeConfirm = vi.spyOn(window, "confirm");
     renderPanel();
     await waitFor(() => expect(deleteButton("Article")).toBeTruthy());
     fireEvent.click(deleteButton("Article"));
+    fireEvent.click(await screen.findByTestId("publish-contexts-confirm-cancel"));
     expect(deleteScheme).not.toHaveBeenCalled();
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Article" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -123,11 +125,11 @@ describe("ContextsPanel location scheme delete", () => {
     [409, "Conflict", "Location scheme is in use"],
   ])("HTTP %s does not claim the scheme was deleted", async (status, statusText, message) => {
     deleteScheme.mockRejectedValue({ status, statusText, body: { message } });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(deleteButton("Article")).toBeTruthy());
     const listCallsBefore = listSchemesForContext.mock.calls.length;
     fireEvent.click(deleteButton("Article"));
+    fireEvent.click(await screen.findByTestId("publish-contexts-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(screen.getByRole("button", { name: "Article" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Keep" })).toBeTruthy();
@@ -146,10 +148,10 @@ describe("ContextsPanel location scheme delete", () => {
       }
       return [article, keep];
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(deleteButton("Article")).toBeTruthy());
     fireEvent.click(deleteButton("Article"));
+    fireEvent.click(await screen.findByTestId("publish-contexts-confirm-ok"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Article" })).toBeNull());
     expect(screen.getByRole("button", { name: "Keep" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();

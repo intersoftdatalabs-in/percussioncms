@@ -161,12 +161,9 @@ test.describe("PublishingShell Design reorder content list on edition", () => {
       await route.continue();
     });
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      expect(dialog.message()).toMatch(/Move this content list up in the edition/i);
-      await dialog.accept();
-    });
     await page.locator('[data-testid^="edition-move-up-"]').nth(1).click();
+    await expect(page.getByTestId("publish-edition-confirm-body")).toContainText(/Move this content list up in the edition/i);
+    await page.getByTestId("publish-edition-confirm-ok").click();
     await sent;
     await expect.poll(async () => assocNames(page)).toEqual([first, second]);
     releasePut();
@@ -207,11 +204,8 @@ test.describe("PublishingShell Design reorder content list on edition", () => {
     await associateList(page, first);
     await associateList(page, second);
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.dismiss();
-    });
     await page.locator('[data-testid^="edition-move-down-"]').first().click();
+    await page.getByTestId("publish-edition-confirm-cancel").click();
     await expect.poll(async () => assocNames(page)).toEqual([first, second]);
     expect(puts).toBe(0);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);
@@ -248,8 +242,8 @@ test.describe("PublishingShell Design reorder content list on edition", () => {
         }
         await route.continue();
       });
-      page.once("dialog", (dialog) => dialog.accept());
       await page.locator('[data-testid^="edition-move-up-"]').nth(1).click();
+      await page.getByTestId("publish-edition-confirm-ok").click();
       await expect(page.getByRole("alert")).toContainText(message);
       await expect.poll(async () => assocNames(page)).toEqual([first, second]);
     }

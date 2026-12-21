@@ -143,11 +143,6 @@ test.describe("PublishingShell Design delete publishing context", () => {
     await selectContext(page, name);
     await expect(page.getByTestId("context-delete")).toBeVisible();
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      expect(dialog.message()).toMatch(/Delete this design object/i);
-      await dialog.accept();
-    });
     const deleteResponse = page.waitForResponse(
       (res) =>
         res.request().method() === "DELETE" &&
@@ -155,6 +150,8 @@ test.describe("PublishingShell Design delete publishing context", () => {
       { timeout: 30000 },
     );
     await page.getByTestId("context-delete").click();
+    await expect(page.getByTestId("publish-contexts-confirm-body")).toContainText(/Delete this design object/i);
+    await page.getByTestId("publish-contexts-confirm-ok").click();
     const deleted = await deleteResponse;
     if (deleted.status() !== 200 && deleted.status() !== 204) {
       throw new Error(
@@ -182,11 +179,8 @@ test.describe("PublishingShell Design delete publishing context", () => {
         return route.continue();
       },
     );
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.dismiss();
-    });
     await page.getByTestId("context-delete").click();
+    await page.getByTestId("publish-contexts-confirm-cancel").click();
     await expect(page.getByRole("option", { name, exact: true })).toBeAttached();
     expect(deletes).toBe(0);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);
@@ -203,10 +197,6 @@ test.describe("PublishingShell Design delete publishing context", () => {
     await selectContext(page, name);
     await createSchemeOnSelected(page, `Sch${name}`);
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.accept();
-    });
     const deleteResponse = page.waitForResponse(
       (res) =>
         res.request().method() === "DELETE" &&
@@ -214,6 +204,7 @@ test.describe("PublishingShell Design delete publishing context", () => {
       { timeout: 30000 },
     );
     await page.getByTestId("context-delete").click();
+    await page.getByTestId("publish-contexts-confirm-ok").click();
     const denied = await deleteResponse;
     expect(denied.status()).toBe(409);
     await expect(page.getByRole("alert")).toContainText(/location schemes/i);
@@ -246,8 +237,8 @@ test.describe("PublishingShell Design delete publishing context", () => {
           });
         },
       );
-      page.once("dialog", (dialog) => dialog.accept());
       await page.getByTestId("context-delete").click();
+      await page.getByTestId("publish-contexts-confirm-ok").click();
       await expect(page.getByRole("alert")).toContainText(message);
       await expect(page.getByRole("option", { name, exact: true })).toBeAttached();
     }

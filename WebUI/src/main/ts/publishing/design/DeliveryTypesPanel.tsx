@@ -56,6 +56,7 @@ import {
 } from "../deliveryTypeDelete";
 import { mapDeliveryTypeSaveError } from "../deliveryTypeSaveErrors";
 import { useDirtyForm } from "../dirtyFormContext";
+import { usePublishingDialogs } from "../publishingDialogs";
 import {
   buttonStyle,
   emptyStyle,
@@ -68,6 +69,7 @@ import {
 } from "../publishing.styles";
 
 export function DeliveryTypesPanel(): React.ReactElement {
+  const dialogs = usePublishingDialogs("publish-delivery-type-confirm");
   const [items, setItems] = useState<DeliveryTypeSummary[]>([]);
   const [editing, setEditing] = useState<DeliveryTypeSummary | null>(null);
   const [creating, setCreating] = useState(false);
@@ -480,7 +482,7 @@ export function DeliveryTypesPanel(): React.ReactElement {
     if (saving || id === "" || id == null) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN)))) {
       return;
     }
     setError(null);
@@ -847,6 +849,7 @@ export function DeliveryTypesPanel(): React.ReactElement {
 
   return (
     <div data-testid="delivery-types-panel">
+      {dialogs.element}
       <div style={toolbarStyle}>
         <button
           type="button"

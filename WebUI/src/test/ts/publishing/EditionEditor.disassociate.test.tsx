@@ -16,7 +16,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EditionEditor } from "@/publishing/design/EditionEditor";
 
 const disassociateContentList = vi.fn();
@@ -59,8 +59,6 @@ function renderOpen() {
 }
 
 describe("EditionEditor remove content list", () => {
-  const realConfirm = window.confirm;
-
   beforeEach(() => {
     disassociateContentList.mockReset();
     listEditionContentLists.mockReset();
@@ -72,18 +70,22 @@ describe("EditionEditor remove content list", () => {
     ]);
     listContentLists.mockResolvedValue([]);
     listContexts.mockResolvedValue([]);
-    window.confirm = vi.fn().mockReturnValue(true);
-  });
-
-  afterEach(() => {
-    window.confirm = realConfirm;
+    vi.restoreAllMocks();
   });
 
   it("does not call the server when confirm is cancelled", async () => {
-    window.confirm = vi.fn().mockReturnValue(false);
+    const nativeConfirm = vi.spyOn(window, "confirm");
     renderOpen();
     fireEvent.click(await screen.findByTestId("edition-disassociate-5"));
-    expect(window.confirm).toHaveBeenCalledWith(CONFIRM);
+    expect(await screen.findByTestId("publish-edition-confirm")).toHaveAttribute(
+      "role",
+      "dialog",
+    );
+    expect(screen.getByTestId("publish-edition-confirm-body")).toHaveTextContent(
+      CONFIRM,
+    );
+    fireEvent.click(screen.getByTestId("publish-edition-confirm-cancel"));
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(disassociateContentList).not.toHaveBeenCalled();
     expect(screen.getByTestId("edition-assoc-list")).toHaveTextContent("Home Pages");
     expect(screen.getByTestId("edition-assoc-list")).toHaveTextContent("News");
@@ -98,6 +100,7 @@ describe("EditionEditor remove content list", () => {
     );
     renderOpen();
     fireEvent.click(await screen.findByTestId("edition-disassociate-5"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
     await waitFor(() =>
       expect(disassociateContentList).toHaveBeenCalledWith("7", "5"),
     );
@@ -131,6 +134,7 @@ describe("EditionEditor remove content list", () => {
     disassociateContentList.mockResolvedValue(undefined);
     renderOpen();
     fireEvent.click(await screen.findByTestId("edition-disassociate-5"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
     await waitFor(() =>
       expect(screen.getByTestId("edition-assoc-list")).not.toHaveTextContent(
         "Home Pages",
@@ -153,6 +157,7 @@ describe("EditionEditor remove content list", () => {
     });
     renderOpen();
     fireEvent.click(await screen.findByTestId("edition-disassociate-5"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(bodyMessage);
     expect(screen.getByTestId("edition-assoc-list")).toHaveTextContent("Home Pages");
     expect(screen.getByTestId("edition-assoc-list")).toHaveTextContent("News");

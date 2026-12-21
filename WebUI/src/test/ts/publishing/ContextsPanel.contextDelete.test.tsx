@@ -73,11 +73,11 @@ describe("ContextsPanel publishing context delete", () => {
           resolveDelete = resolve;
         }),
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(screen.getByTestId("context-delete")).toBeTruthy());
     const listCallsBefore = listContexts.mock.calls.length;
     fireEvent.click(screen.getByTestId("context-delete"));
+    fireEvent.click(await screen.findByTestId("publish-contexts-confirm-ok"));
     await waitFor(() => expect(deleteContext).toHaveBeenCalledWith("3"));
     expect(deleteContext).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("option", { name: "Publish" })).toBeTruthy();
@@ -91,11 +91,13 @@ describe("ContextsPanel publishing context delete", () => {
   });
 
   it("cancel does not call the server", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const nativeConfirm = vi.spyOn(window, "confirm");
     renderPanel();
     await waitFor(() => expect(screen.getByTestId("context-delete")).toBeTruthy());
     fireEvent.click(screen.getByTestId("context-delete"));
+    fireEvent.click(await screen.findByTestId("publish-contexts-confirm-cancel"));
     expect(deleteContext).not.toHaveBeenCalled();
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(screen.getByRole("option", { name: "Publish" })).toBeTruthy();
     expect(screen.getByRole("option", { name: "Keep" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -107,11 +109,11 @@ describe("ContextsPanel publishing context delete", () => {
     [409, "Conflict", CONTEXT_HAS_LOCATION_SCHEMES],
   ])("HTTP %s does not claim the context was deleted", async (status, statusText, message) => {
     deleteContext.mockRejectedValue({ status, statusText, body: { message } });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(screen.getByTestId("context-delete")).toBeTruthy());
     const listCallsBefore = listContexts.mock.calls.length;
     fireEvent.click(screen.getByTestId("context-delete"));
+    fireEvent.click(await screen.findByTestId("publish-contexts-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(screen.getByRole("option", { name: "Publish" })).toBeTruthy();
     expect(screen.getByRole("option", { name: "Keep" })).toBeTruthy();
@@ -130,10 +132,10 @@ describe("ContextsPanel publishing context delete", () => {
       }
       return [publish, keep];
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderPanel();
     await waitFor(() => expect(screen.getByTestId("context-delete")).toBeTruthy());
     fireEvent.click(screen.getByTestId("context-delete"));
+    fireEvent.click(await screen.findByTestId("publish-contexts-confirm-ok"));
     await waitFor(() => expect(screen.queryByRole("option", { name: "Publish" })).toBeNull());
     expect(screen.getByRole("option", { name: "Keep" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();

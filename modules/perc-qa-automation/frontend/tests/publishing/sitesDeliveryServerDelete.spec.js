@@ -130,9 +130,9 @@ test.describe("PublishingShell Sites delete delivery server", () => {
       }
     });
     await installServerRoutes(page, { fail: false });
-    page.once("dialog", (dialog) => dialog.accept());
     await openDropMeEditor(page);
     await page.getByTestId("publish-delete-server").click();
+    await page.getByTestId("publish-server-confirm-ok").click();
     await expect(page.getByTestId("publish-server-editor")).toBeHidden({
       timeout: 20000,
     });
@@ -149,9 +149,9 @@ test.describe("PublishingShell Sites delete delivery server", () => {
       }
     });
     await installServerRoutes(page, { fail: false });
-    page.once("dialog", (dialog) => dialog.dismiss());
     await openDropMeEditor(page);
     await page.getByTestId("publish-delete-server").click();
+    await page.getByTestId("publish-server-confirm-cancel").click();
     await expect(page.getByTestId("publish-server-editor")).toBeVisible();
     expect(deleted).toBe(false);
   });
@@ -160,9 +160,9 @@ test.describe("PublishingShell Sites delete delivery server", () => {
     page,
   }) => {
     await installServerRoutes(page, { fail: true });
-    page.once("dialog", (dialog) => dialog.accept());
     await openDropMeEditor(page);
     await page.getByTestId("publish-delete-server").click();
+    await page.getByTestId("publish-server-confirm-ok").click();
     await expect(page.getByRole("alert")).toContainText(/being used/i);
     await page.getByTestId("publish-server-editor").getByRole("button", {
       name: /Back/i,

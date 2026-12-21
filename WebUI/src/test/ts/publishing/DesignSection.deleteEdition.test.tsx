@@ -72,12 +72,11 @@ describe("DesignSection delete edition", () => {
     deleteEdition.mockImplementation(async () => {
       deleted = true;
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-
     render(<DesignSection />);
     fireEvent.click(screen.getByRole("tab", { name: /Editions/i }));
     fireEvent.click(await screen.findByTestId("design-edition-12"));
     fireEvent.click(screen.getByTestId("edition-delete"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
 
     expect(await screen.findByText("No editions for this site.")).toBeInTheDocument();
     await waitFor(() => expect(deleteEdition).toHaveBeenCalledWith("12"));
@@ -93,12 +92,11 @@ describe("DesignSection delete edition", () => {
       statusText: "Conflict",
       body: { message: "Edition is in use" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-
     render(<DesignSection />);
     fireEvent.click(screen.getByRole("tab", { name: /Editions/i }));
     fireEvent.click(await screen.findByTestId("design-edition-12"));
     fireEvent.click(screen.getByTestId("edition-delete"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Edition is in use");
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
     expect(await screen.findByTestId("design-edition-12")).toHaveTextContent("NightEd");

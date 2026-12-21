@@ -37,6 +37,7 @@ import {
   serverToModel,
   type ServerEditorModel,
 } from "../serverFormModel";
+import { usePublishingDialogs } from "../publishingDialogs";
 import { validateServerForm } from "../serverValidation";
 import type { PublishServer } from "../types";
 import { DatabaseDriverFields } from "./drivers/DatabaseDriverFields";
@@ -71,6 +72,7 @@ export function ServerEditor({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [baseline, setBaseline] = useState(() => JSON.stringify(initial));
+  const dialogs = usePublishingDialogs("publish-server-confirm");
 
   useEffect(() => {
     const next = server ? serverToModel(server) : emptyServerModel();
@@ -148,7 +150,7 @@ export function ServerEditor({
     if (!onDelete || !model.serverId) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_SERVER))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_SERVER)))) {
       return;
     }
     setSaving(true);
@@ -170,6 +172,7 @@ export function ServerEditor({
 
   return (
     <div data-testid="publish-server-editor">
+      {dialogs.element}
       <h3 style={{ fontSize: "1.05rem" }}>
         {model.serverId
           ? message(MSG.PUBLISH_EDIT_SERVER)

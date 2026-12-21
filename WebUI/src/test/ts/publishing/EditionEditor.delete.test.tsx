@@ -64,18 +64,23 @@ describe("EditionEditor delete", () => {
 
   it("deletes after confirm and reports saved", async () => {
     deleteEdition.mockResolvedValue(undefined);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const nativeConfirm = vi.spyOn(window, "confirm");
     const { onSaved } = renderEditor();
     fireEvent.click(screen.getByTestId("edition-delete"));
-    expect(confirm).toHaveBeenCalled();
+    const dialog = await screen.findByTestId("publish-edition-confirm");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    fireEvent.click(screen.getByTestId("publish-edition-confirm-ok"));
+    expect(nativeConfirm).not.toHaveBeenCalled();
     await waitFor(() => expect(deleteEdition).toHaveBeenCalledWith("7"));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
   });
 
-  it("does not delete when confirm is dismissed", () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+  it("does not delete when confirm is dismissed", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm");
     const { onSaved } = renderEditor();
     fireEvent.click(screen.getByTestId("edition-delete"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-cancel"));
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(deleteEdition).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
     expect(screen.getByTestId("edition-editor")).toBeInTheDocument();
@@ -87,9 +92,9 @@ describe("EditionEditor delete", () => {
       statusText: "Conflict",
       body: { message: "Edition is in use" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { onSaved } = renderEditor();
     fireEvent.click(screen.getByTestId("edition-delete"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Edition is in use");
     expect(onSaved).not.toHaveBeenCalled();
     expect(screen.getByTestId("edition-editor")).toBeInTheDocument();
@@ -101,9 +106,9 @@ describe("EditionEditor delete", () => {
       statusText: "Forbidden",
       body: { message: "Admin or Designer role required to save a publish edition" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { onSaved } = renderEditor();
     fireEvent.click(screen.getByTestId("edition-delete"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Admin or Designer|403|Forbidden/i);
     expect(onSaved).not.toHaveBeenCalled();
   });
