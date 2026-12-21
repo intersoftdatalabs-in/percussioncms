@@ -80,11 +80,13 @@ import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URLConnection;
 import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,8 +99,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
 
-// TODO Add invert map to go from external to internal
-// TODO Use name Maps to convert between internal and external names for creating/update assets
 @PSSiteManageBean
 @Lazy
 public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor {
@@ -347,8 +347,12 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     newAsset.setName(assetName);
     newAsset.getFields().put(titleFieldName, assetName);
     newAsset.setType(assetType);
-    // workflow initialization removed during API transition
-    // TODO re-add when IPSWorkflowService exposes suitable methods
+    var defaultWorkflowId = this.workflowService.getDefaultWorkflowId();
+    if (defaultWorkflowId != null) {
+      newAsset
+          .getFields()
+          .put(workflowIdFieldName, String.valueOf(defaultWorkflowId.getUUID()));
+    }
     if (assetBinaryTypes.contains(asset.getType())) {
       String assetName2 = asset.getName();
       boolean found =
@@ -797,26 +801,151 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
 
   @Override
   public Status bulkupdateNonADACompliantImages(URI baseUri, InputStream inputStream) {
-    // TODO Auto-generated method stub
-    return null;
+    return bulkUpdateAssets(inputStream, ASSET_TYPE_IMAGE);
   }
 
   @Override
   public Status bulkupdateNonADACompliantFiles(URI baseUri, InputStream inputStream) {
-    // TODO Auto-generated method stub
-    return null;
+    return bulkUpdateAssets(inputStream, ASSET_TYPE_FILE);
   }
 
   @Override
   public Status bulkupdateImageAssets(URI baseUri, InputStream inputStream) {
-    // TODO Auto-generated method stub
-    return null;
+    return bulkUpdateAssets(inputStream, ASSET_TYPE_IMAGE);
   }
 
   @Override
   public Status bulkupdateFileAssets(URI baseUri, InputStream inputStream) {
-    // TODO Auto-generated method stub
-    return null;
+    return bulkUpdateAssets(inputStream, ASSET_TYPE_FILE);
+  }
+
+  /**
+   * Applies the edited CSV report rows to existing assets. Only the report columns that map to
+   * editable metadata ({@code ALT TEXT}, {@code TITLE}, {@code LINK TITLE}) are applied; a blank
+   * {@code BULK ACTION} or {@code UPDATE} row is processed, {@code SKIP}/{@code IGNORE}/{@code
+   * NOOP} rows are ignored. Rows whose values already match the stored asset are not checked out or
+   * saved.
+   */
+  private Status bulkUpdateAssets(InputStream inputStream, String expectedAssetType) {
+    requireAdminForBulkUpdate();
+    if (inputStream == null) {
+      throw badRequest("A CSV file upload is required", null);
+    }
+    String content;
+    try {
+      content = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw serverError("Unable to read the uploaded CSV report", e);
+    }
+    List<AssetBulkUpdateCsv.Row> rows;
+    try {
+      rows = AssetBulkUpdateCsv.parse(content);
+    } catch (IllegalArgumentException e) {
+      throw badRequest(e.getMessage(), e);
+    }
+    int updated = 0;
+    int skipped = 0;
+    for (var row : rows) {
+      if (shouldSkipBulkRow(row.action()) || !applyBulkUpdateRow(row, expectedAssetType)) {
+        skipped++;
+      } else {
+        updated++;
+      }
+    }
+    return new Status(200, "Updated " + updated + " asset(s); skipped " + skipped + " row(s)");
+  }
+
+  private void requireAdminForBulkUpdate() {
+    try {
+      checkAPIPermission();
+    } catch (BackendException e) {
+      throw serverError("Unable to verify administrator permission", e);
+    }
+  }
+
+  private static boolean shouldSkipBulkRow(String action) {
+    return action != null
+        && !action.isBlank()
+        && !AssetBulkUpdateCsv.ACTION_UPDATE.equalsIgnoreCase(action);
+  }
+
+  private boolean applyBulkUpdateRow(AssetBulkUpdateCsv.Row row, String expectedAssetType) {
+    PSAsset asset;
+    try {
+      asset = assetService.load(row.guid());
+    } catch (PSDataServiceException e) {
+      throw serverError("Unable to load asset " + row.guid() + ": " + e.getMessage(), e);
+    }
+    if (asset == null) {
+      throw new AssetNotFoundException("Asset not found: " + row.guid());
+    }
+    if (!expectedAssetType.equals(asset.getType())) {
+      throw new RestExceptionBase(
+          RestErrorCode.INVALID_ASSET_TYPE,
+          "Row "
+              + row.recordNumber()
+              + ": asset "
+              + row.guid()
+              + " is "
+              + asset.getType()
+              + ", expected "
+              + expectedAssetType,
+          null,
+          null,
+          Response.Status.BAD_REQUEST,
+          null);
+    }
+    Map<String, Object> fields = asset.getFields();
+    Map<String, Object> updates = new LinkedHashMap<>();
+    addBulkUpdateIfChanged(updates, fields, "alttext", row.altText());
+    addBulkUpdateIfChanged(updates, fields, "displaytitle", row.title());
+    addBulkUpdateIfChanged(updates, fields, "resource_link_title", row.linkTitle());
+    if (updates.isEmpty()) {
+      return false;
+    }
+    String id = StringUtils.defaultIfBlank(asset.getId(), row.guid());
+    try {
+      if (!workflowHelper.isCheckedOutToCurrentUser(id)) {
+        itemWorkflowService.forceCheckOut(id);
+      }
+      fields.putAll(updates);
+      assetService.save(asset);
+      if (workflowHelper.isCheckedOutToCurrentUser(id)) {
+        itemWorkflowService.checkIn(id);
+      }
+      return true;
+    } catch (PSDataServiceException
+        | IPSItemWorkflowService.PSItemWorkflowServiceException e) {
+      throw serverError("Unable to update asset " + row.guid() + ": " + e.getMessage(), e);
+    }
+  }
+
+  private static void addBulkUpdateIfChanged(
+      Map<String, Object> updates, Map<String, Object> fields, String fieldName, String csvValue) {
+    if (csvValue == null) {
+      return;
+    }
+    Object current = fields.get(fieldName);
+    String currentValue = current == null ? "" : String.valueOf(current);
+    if (currentValue.equals(csvValue)) {
+      return;
+    }
+    updates.put(fieldName, csvValue.isEmpty() ? null : csvValue);
+  }
+
+  private static RestExceptionBase badRequest(String message, Throwable cause) {
+    return new RestExceptionBase(
+        RestErrorCode.OTHER, message, null, null, Response.Status.BAD_REQUEST, cause);
+  }
+
+  private static RestExceptionBase serverError(String message, Throwable cause) {
+    return new RestExceptionBase(
+        RestErrorCode.OTHER,
+        message,
+        null,
+        null,
+        Response.Status.INTERNAL_SERVER_ERROR,
+        cause);
   }
 
   private int recursivelyWorkflowAllAssets(WorkflowStates state, int counter, String path)
@@ -931,6 +1060,14 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     } */
   }
 
+  /**
+   * Legacy bulk import entry point retained only for {@link IAssetAdaptor} compatibility. No REST
+   * resource exposes this method and the CMS contract does not support importing assets from an
+   * arbitrary server OS folder, so this always fails explicitly instead of silently returning.
+   *
+   * @throws UnsupportedOperationException always; upload binaries through
+   *     {@code POST /rest/assets/binary} instead
+   */
   @Override
   public void assetImport(
       URI baseUri,
@@ -939,8 +1076,9 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
       boolean replace,
       boolean onlyIfDifferent,
       boolean autoApprove) {
-    // TODO Auto-generated method stub
-
+    throw new UnsupportedOperationException(
+        "assetImport is not supported: the CMS REST contract has no server-side OS-folder asset"
+            + " import; upload binaries with POST /rest/assets/binary");
   }
 
   @Override

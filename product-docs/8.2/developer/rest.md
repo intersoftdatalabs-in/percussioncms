@@ -4364,6 +4364,29 @@ segment (`GET …/translations/551`) can return **404 Item not found** while the
 
 See [Content Explorer](id:admin-content-explorer) → Translations.
 
+## Asset reports and bulk updates
+
+The asset report endpoints return CSV reports and accept the edited CSV back as the
+first `multipart/form-data` file part to apply bulk metadata updates. The image
+reports include **ALT TEXT**, **TITLE**, and **LINK TITLE** columns; the file
+reports include **ALT TEXT** and **TITLE**.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/rest/assets/reports/non-ada-compliant-images` | Bulk update image assets from the non-ADA image report |
+| `POST` | `/rest/assets/reports/non-ada-compliant-files` | Bulk update file assets from the non-ADA file report |
+| `POST` | `/rest/assets/reports/all-images` | Bulk update image assets from the All Images report |
+| `POST` | `/rest/assets/reports/all-files` | Bulk update file assets from the All Files report |
+
+CSV columns are matched by header label. Rows are identified by `GUID` (or numeric
+`CONTENTID`). `BULK ACTION` is optional: blank or `UPDATE` applies the row;
+`SKIP`, `IGNORE`, and `NOOP` leave the row untouched; any other value is rejected.
+Blank editable cells clear that field, unchanged rows are not checked out or saved,
+and rows whose asset type does not match the endpoint (image vs file) return
+**400**. Malformed CSV returns a structured **400**, a missing asset **404**, a
+non-admin caller **403**, and backend failures **500**. The response is a
+`Status` message reporting the updated and skipped row counts.
+
 ## Testing tips
 
 - Unit-test resources with Mockito and provide Spring test stubs for new adaptor interfaces on the
