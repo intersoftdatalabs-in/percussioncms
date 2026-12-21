@@ -58,7 +58,7 @@ const sampleDetail = {
   ],
   systemProperties: [{ name: "rs_useownerrevision", value: "yes" }],
   userProperties: [{ name: "slotid", value: "0" }],
-  designGaps: ["gap-a"],
+  designGaps: [{ code: "RT_GAP_A", message: "gap-a" }],
 };
 
 const sampleUserDetail = {
@@ -77,7 +77,7 @@ const sampleUserDetail = {
   systemProperties: [],
   userProperties: [],
   cloneOverrides: [],
-  designGaps: ["gap-user"],
+  designGaps: [{ code: "RT_GAP_USER", message: "gap-user" }],
 };
 
 describe("RelationshipTypeDetailPanel", () => {
@@ -108,7 +108,9 @@ describe("RelationshipTypeDetailPanel", () => {
     expect(screen.getByTestId("developer-rt-effects-table")).toBeTruthy();
     expect(screen.getByTestId("developer-rt-sysprops-table")).toBeTruthy();
     expect(screen.getByTestId("developer-rt-userprops-table")).toBeTruthy();
-    expect(screen.getByTestId("developer-rt-gaps").textContent).toContain("gap-a");
+    const rtGaps = screen.getByTestId("developer-rt-gaps");
+    expect(rtGaps.textContent).toContain("gap-a");
+    expect(rtGaps.querySelector('li[data-gap-code="RT_GAP_A"]')).toBeTruthy();
     expect(screen.getByTestId("developer-rt-effect-cond-empty-0")).toBeTruthy();
     expect(screen.queryByTestId("developer-rt-effect-cond-add-0")).toBeNull();
     expect(screen.getByTestId("developer-rt-clone-overrides")).toBeTruthy();

@@ -30,7 +30,6 @@ import {
   unwrapPipelineIrDocument,
   unwrapApplicationValidationResult,
   unwrapPipelineExecuteResult,
-  withoutStalePipelineLifecycleGap,
   wrapPipelineExecuteRequestForWire,
   wrapPipelineHttpBackendTankForWire,
   unwrapPipelineHttpBackendTank,
@@ -86,8 +85,6 @@ import {
   getLastTrace,
   deletePipelineApplication,
   setApplicationEnabled,
-  withoutStalePipelineEnabledGap,
-  withoutStalePipelineBundleGap,
   wrapPipelineEnabledStateForWire,
 } from "../../../../main/ts/api/developer/pipelinesApi";
 import { PATHS } from "../../../../main/ts/api/paths";
@@ -97,17 +94,17 @@ afterEach(() => {
 });
 
 describe("pipelinesApi Slice B lifecycle", () => {
-  it("withoutStalePipelineLifecycleGap drops start/stop unsupported strings", () => {
+  it("unwrapApplicationDetail promotes a singular structured designGap object", () => {
+    const gap = {
+      code: "PIPE_IR_GRAPH_WRITE_UNSUPPORTED",
+      message: "Pipe IR graph editor / classic XML write not supported",
+    };
     expect(
-      withoutStalePipelineLifecycleGap([
-        "Start / stop / enable application not supported via this API",
-        "Pipe IR / SQL mapper / resource tanks not exposed (Pipelines Slice A+)",
-        "Enable / disable application not supported via this API",
-      ]),
-    ).toEqual([
-      "Pipe IR / SQL mapper / resource tanks not exposed (Pipelines Slice A+)",
-      "Enable / disable application not supported via this API",
-    ]);
+      unwrapApplicationDetail({
+        name: "sys_cmpDocuments",
+        designGaps: gap,
+      }).designGaps,
+    ).toEqual([gap]);
   });
 
   it("jacksonSingularAsList promotes a single Jackson child object (#4384)", () => {
@@ -121,17 +118,21 @@ describe("pipelinesApi Slice B lifecycle", () => {
     ]);
   });
 
-  it("unwrapApplicationDetail flattens ApplicationDetail root and strips stale gaps", () => {
+  it("unwrapApplicationDetail flattens ApplicationDetail root and keeps structured gaps", () => {
+    const gap = {
+      code: "PIPE_IR_GRAPH_WRITE_UNSUPPORTED",
+      message: "Pipe IR graph editor / classic XML write not supported",
+    };
     const detail = unwrapApplicationDetail({
       ApplicationDetail: {
         name: "sys_cmpDocuments",
         active: true,
-        designGaps: ["Start / stop / enable application not supported via this API"],
+        designGaps: [gap],
       },
     });
     expect(detail.name).toBe("sys_cmpDocuments");
     expect(detail.active).toBe(true);
-    expect(detail.designGaps).toEqual([]);
+    expect(detail.designGaps).toEqual([gap]);
     expect(detail.dataSets).toEqual([]);
   });
 
@@ -158,16 +159,20 @@ describe("pipelinesApi Slice B lifecycle", () => {
   });
 
   it("getApplicationDetail GETs encoded path and unwraps", async () => {
+    const gap = {
+      code: "PIPE_IR_GRAPH_WRITE_UNSUPPORTED",
+      message: "Pipe IR graph editor / classic XML write not supported",
+    };
     const spy = vi.spyOn(client, "get").mockResolvedValue({
       name: "sys_cmpDocuments",
       active: false,
-      designGaps: ["Pipe IR not exposed"],
+      designGaps: [gap],
     });
     const detail = await getApplicationDetail("sys_cmpDocuments");
     expect(String(spy.mock.calls[0][0])).toContain("/pipelines/sys_cmpDocuments");
     expect(detail.name).toBe("sys_cmpDocuments");
     expect(detail.active).toBe(false);
-    expect(detail.designGaps).toEqual(["Pipe IR not exposed"]);
+    expect(detail.designGaps).toEqual([gap]);
   });
 
   it("startApplication POSTs /start and returns refreshed detail", async () => {
@@ -190,56 +195,6 @@ describe("pipelinesApi Slice B lifecycle", () => {
       `/pipelines/${encodeURIComponent("app with spaces")}/stop`,
     );
     expect(detail.active).toBe(false);
-  });
-
-  it("withoutStalePipelineEnabledGap drops enable/disable unsupported strings", () => {
-    expect(
-      withoutStalePipelineEnabledGap([
-        "Enable / disable application not supported via this API",
-        "Classic application auxiliary-file transfer not supported via this API",
-      ]),
-    ).toEqual(["Classic application auxiliary-file transfer not supported via this API"]);
-    expect(withoutStalePipelineEnabledGap([])).toEqual([]);
-    expect(withoutStalePipelineEnabledGap(null)).toEqual([]);
-  });
-
-  it("withoutStalePipelineBundleGap drops the shipped auxiliary-file string", () => {
-    expect(
-      withoutStalePipelineBundleGap([
-        "Classic application auxiliary-file transfer not supported via this API",
-        "Pipe IR graph editor / classic XML write not supported (native HTTP backend tank persist is PUT …/backendTank; webhook hooks are PUT …/webhookHooks; nested filter groups are PUT …/filterGroup; mapper mappings are PUT …/mapper)",
-      ]),
-    ).toEqual([
-      "Pipe IR graph editor / classic XML write not supported (native HTTP backend tank persist is PUT …/backendTank; webhook hooks are PUT …/webhookHooks; nested filter groups are PUT …/filterGroup; mapper mappings are PUT …/mapper)",
-    ]);
-    expect(withoutStalePipelineBundleGap([])).toEqual([]);
-    expect(withoutStalePipelineBundleGap(null)).toEqual([]);
-  });
-
-  it("stale gap strips coerce a JAXB-singular string gap (single-gap unwrap)", () => {
-    // One-element wire lists unwrap to a bare string; the strips must not crash.
-    expect(withoutStalePipelineBundleGap("Pipe IR not exposed")).toEqual([
-      "Pipe IR not exposed",
-    ]);
-    expect(
-      withoutStalePipelineBundleGap(
-        "Classic application auxiliary-file transfer not supported via this API",
-      ),
-    ).toEqual([]);
-    expect(withoutStalePipelineEnabledGap("Enable / disable Foo not supported")).toEqual([]);
-    expect(withoutStalePipelineLifecycleGap("Start / stop Foo not supported")).toEqual([]);
-  });
-
-  it("unwrapApplicationDetail strips the shipped enable/disable and bundle gaps", () => {
-    const detail = unwrapApplicationDetail({
-      name: "sys_cmpDocuments",
-      enabled: true,
-      designGaps: [
-        "Enable / disable application not supported via this API",
-        "Classic application auxiliary-file transfer not supported via this API",
-      ],
-    });
-    expect(detail.designGaps).toEqual([]);
   });
 
   it("setApplicationEnabled PUTs /enabled with the wrapped flag and returns refreshed detail", async () => {

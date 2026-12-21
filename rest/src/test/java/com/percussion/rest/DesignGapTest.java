@@ -21,12 +21,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.JacksonContextResolver;
+import com.percussion.rest.applicationfiles.ApplicationFileSummary;
 import com.percussion.rest.cecontrols.ControlDef;
 import com.percussion.rest.contenttypes.ContentTypeDetail;
 import com.percussion.rest.locales.LocaleDetail;
+import com.percussion.rest.pipelines.ApplicationDetail;
+import com.percussion.rest.relationshiptypes.RelationshipType;
+import com.percussion.rest.searches.SearchDef;
 import com.percussion.rest.serverconfigs.ServerConfigSummary;
 import com.percussion.rest.sharedfields.SharedFieldGroupDetail;
 import com.percussion.rest.systemdef.SystemDefDetail;
+import com.percussion.rest.views.ViewDef;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
@@ -111,6 +116,40 @@ public class DesignGapTest {
     config.setDesignGaps(
         List.of(DesignGap.of("CFG_CREATE_UNSUPPORTED", "Configuration create is unsupported")));
     assertStructuredGapWire(config, "CFG_CREATE_UNSUPPORTED");
+  }
+
+  @Test
+  public void migratedPipelineAppRelationshipSearchViewDtosSerializeStructuredDesignGaps() {
+    ApplicationDetail app = new ApplicationDetail();
+    app.setName("sys_cmpDocuments");
+    app.setDesignGaps(
+        List.of(
+            DesignGap.of("PIPE_IR_GRAPH_WRITE_UNSUPPORTED", "Pipe graph write is unsupported")));
+    assertStructuredGapWire(app, "PIPE_IR_GRAPH_WRITE_UNSUPPORTED");
+
+    ApplicationFileSummary file = new ApplicationFileSummary();
+    file.setPath("ApplicationFiles/a.css");
+    file.setDesignGaps(
+        List.of(DesignGap.of("APPFILE_DESIGN_GAP", "Application file design gap")));
+    assertStructuredGapWire(file, "APPFILE_DESIGN_GAP");
+
+    RelationshipType rel = new RelationshipType();
+    rel.setName("rs_folder");
+    rel.setDesignGaps(
+        List.of(DesignGap.of("RT_DESIGN_GAP", "Relationship type design gap")));
+    assertStructuredGapWire(rel, "RT_DESIGN_GAP");
+
+    SearchDef search = new SearchDef();
+    search.setName("All Content");
+    search.setDesignGaps(
+        List.of(DesignGap.of("SR_VIEWS_SEPARATE_CATALOG", "Views are separate")));
+    assertStructuredGapWire(search, "SR_VIEWS_SEPARATE_CATALOG");
+
+    ViewDef view = new ViewDef();
+    view.setName("Inbox");
+    view.setDesignGaps(
+        List.of(DesignGap.of("VW_PACKAGED_IMMUTABLE", "Packaged views are immutable")));
+    assertStructuredGapWire(view, "VW_PACKAGED_IMMUTABLE");
   }
 
   private static void assertStructuredGapWire(Object dto, String code) {

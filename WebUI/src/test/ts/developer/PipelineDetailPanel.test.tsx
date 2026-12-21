@@ -199,7 +199,12 @@ const sampleDetail = {
       description: "CE",
     },
   ],
-  designGaps: ["Pipe IR not exposed"],
+  designGaps: [
+    {
+      code: "PIPE_IR_GRAPH_WRITE_UNSUPPORTED",
+      message: "Pipe IR graph editor / classic XML write not supported",
+    },
+  ],
 };
 
 function renderDetail(isAdmin = true) {
@@ -492,9 +497,13 @@ describe("PipelineDetailPanel", () => {
     expect(datasetsTable.querySelectorAll("tbody tr")).toHaveLength(1);
     expect(screen.getByTestId("developer-pipe-ds-row-0").tagName).toBe("TR");
     expect(screen.getByText("contenteditor.html")).toBeTruthy();
-    expect(screen.getByTestId("developer-pipe-gaps").textContent).toContain(
-      "Pipe IR not exposed",
-    );
+    const pipeGaps = screen.getByTestId("developer-pipe-gaps");
+    expect(pipeGaps.textContent).toContain("Pipe IR graph editor / classic XML write not supported");
+    expect(
+      pipeGaps.querySelector(
+        'li[data-gap-code="PIPE_IR_GRAPH_WRITE_UNSUPPORTED"]',
+      ),
+    ).toBeTruthy();
     expect(screen.getByTestId("developer-pipe-meta-running").textContent).toBe(
       DEV_MSG.NO,
     );
@@ -508,7 +517,7 @@ describe("PipelineDetailPanel", () => {
     startApplication.mockResolvedValue({
       ...sampleDetail,
       active: true,
-      designGaps: ["Pipe IR not exposed"],
+      designGaps: sampleDetail.designGaps,
     });
     renderDetail(true);
     await waitFor(() => {

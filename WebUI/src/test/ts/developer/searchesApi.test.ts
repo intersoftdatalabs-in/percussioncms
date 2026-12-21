@@ -35,7 +35,6 @@ import {
   unwrapSearchDef,
   unwrapSearchDefList,
   unwrapSearchExecuteResult,
-  withoutStaleSearchWriteGap,
   wrapSearchDefForWire,
   wrapSearchExecuteRequest,
 } from "../../../main/ts/api/developer/searchesApi";
@@ -401,25 +400,18 @@ describe("search wire wrap", () => {
     expect(unwrapSearchDef(null)).toEqual({});
   });
 
-  it("drops the create/update/delete and field-criterion gaps from SEARCH_DESIGN_GAPS", () => {
-    expect(SEARCH_DESIGN_GAPS.some((g) => /create/i.test(g))).toBe(false);
-    expect(SEARCH_DESIGN_GAPS.some((g) => /field criterion/i.test(g))).toBe(false);
-  });
-
-  it("filters stale REST write and field-criterion gaps on GET detail", () => {
-    expect(
-      withoutStaleSearchWriteGap([
-        "Search create / update / delete not supported via this API",
-        "Search field criterion editing not supported via this API",
-        "Views are a separate catalog (Developer Views / UI-07)",
-      ]),
-    ).toEqual(["Views are a separate catalog (Developer Views / UI-07)"]);
-  });
-
-  it("normalizes a scalar designGaps string (JAXB one-element collapse)", () => {
-    expect(
-      withoutStaleSearchWriteGap("Views are a separate catalog (Developer Views / UI-07)"),
-    ).toEqual(["Views are a separate catalog (Developer Views / UI-07)"]);
+  it("exposes structured SEARCH_DESIGN_GAPS without retired create/field-criterion strings", () => {
+    const text = SEARCH_DESIGN_GAPS.map((g) =>
+      typeof g === "string" ? g : `${g.code ?? ""} ${g.message ?? ""}`,
+    ).join(" ");
+    expect(text).not.toMatch(/create/i);
+    expect(text).not.toMatch(/field criterion/i);
+    expect(SEARCH_DESIGN_GAPS).toEqual([
+      {
+        code: "SR_VIEWS_SEPARATE_CATALOG",
+        message: "Views are a separate catalog (Developer Views / UI-07)",
+      },
+    ]);
   });
 });
 
@@ -521,12 +513,37 @@ describe("searchesApi write paths", () => {
   });
 
   it("unwraps GET /services/searches/{idOrName} Jackson root", async () => {
+    const gap = {
+      code: "SR_VIEWS_SEPARATE_CATALOG",
+      message: "Views are a separate catalog (Developer Views / UI-07)",
+    };
     fetchMock.mockResolvedValueOnce(
-      jsonResponse({ SearchDef: { name: "MySearch", label: "My Search", fields: [] } }),
+      jsonResponse({
+        SearchDef: { name: "MySearch", label: "My Search", fields: [], designGaps: [gap] },
+      }),
     );
     const detail = await getSearchDetail("MySearch");
     expect(detail.name).toBe("MySearch");
     expect(detail.label).toBe("My Search");
+    expect(detail.designGaps).toEqual([gap]);
+  });
+
+  it("fills structured SEARCH_DESIGN_GAPS when GET detail omits gaps and promotes a singular gap", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ SearchDef: { name: "MySearch", fields: [] } }),
+    );
+    const missing = await getSearchDetail("MySearch");
+    expect(missing.designGaps).toEqual(SEARCH_DESIGN_GAPS);
+
+    const gap = {
+      code: "SR_VIEWS_SEPARATE_CATALOG",
+      message: "Views are a separate catalog (Developer Views / UI-07)",
+    };
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ name: "MySearch", designGaps: gap }),
+    );
+    const singular = await getSearchDetail("MySearch");
+    expect(singular.designGaps).toEqual([gap]);
   });
 
   it("surfaces 400 invalid name", async () => {

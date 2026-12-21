@@ -38,6 +38,7 @@ import com.percussion.design.objectstore.server.PSXmlObjectStoreLockerId;
 import com.percussion.error.PSNonUniqueException;
 import com.percussion.error.PSNotFoundException;
 import com.percussion.error.PSNotLockedException;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.databaseexplorer.DatabaseExplorerColumn;
 import com.percussion.rest.databaseexplorer.DatabaseExplorerTable;
 import com.percussion.rest.pipelines.ApplicationDataSetSummary;
@@ -9127,15 +9128,17 @@ public class PipelinesAdaptor implements IPipelinesAdaptor {
    * validation/problems, classic XML export/import, and classic auxiliary-file bundle
    * export/import ship. Pipe IR graph editing remains a later slice.
    */
-  static List<String> defaultDesignGaps() {
-    List<String> gaps = new ArrayList<>();
+  static List<DesignGap> defaultDesignGaps() {
     // Validation/problems read ships via GET …/validation — do not claim it unsupported.
     // Classic XML export/import ships via GET …/export + POST /import — same rule.
     // Classic bundle export/import ships via GET …/exportBundle + POST /importBundle — same rule.
     // Admin enable/disable ships via PUT …/enabled — same rule.
-    gaps.add(
-        "Pipe IR graph editor / classic XML write not supported (native HTTP backend tank persist is PUT …/backendTank; webhook hooks are PUT …/webhookHooks; nested filter groups are PUT …/filterGroup; mapper mappings are PUT …/mapper)");
-    return gaps;
+    return List.of(
+        DesignGap.of(
+            "PIPE_IR_GRAPH_WRITE_UNSUPPORTED",
+            "Pipe IR graph editor / classic XML write not supported (native HTTP backend tank"
+                + " persist is PUT …/backendTank; webhook hooks are PUT …/webhookHooks; nested"
+                + " filter groups are PUT …/filterGroup; mapper mappings are PUT …/mapper)"));
   }
 
   /** Pure mapping path used by production and unit tests (no object-store singleton). */

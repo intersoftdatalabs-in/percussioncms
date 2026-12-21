@@ -5,6 +5,7 @@
 package com.percussion.rest.views;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.Guid;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
@@ -88,7 +89,7 @@ public class ViewDef {
   private Boolean includeSubFolders;
   /** Null on PUT means leave existing criteria unchanged; empty list clears. */
   private List<ViewFieldSummary> fields;
-  private List<String> designGaps = new ArrayList<>();
+  private List<DesignGap> designGaps = new ArrayList<>();
 
   public Guid getGuid() {
     return guid;
@@ -299,11 +300,11 @@ public class ViewDef {
       description =
           "Honest design gaps for this surface. Present on detail GET; typically omitted on"
               + " list rows to avoid repeating the same catalog-level array")
-  public List<String> getDesignGaps() {
+  public List<DesignGap> getDesignGaps() {
     return designGaps;
   }
 
-  public void setDesignGaps(List<String> designGaps) {
+  public void setDesignGaps(List<DesignGap> designGaps) {
     this.designGaps = designGaps;
   }
 }

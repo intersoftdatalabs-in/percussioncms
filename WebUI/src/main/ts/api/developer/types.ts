@@ -520,7 +520,8 @@ export interface ApplicationDataSetSummary {
 /** Read-only application detail with data set catalog. */
 export interface ApplicationDetail extends ApplicationSummary {
   dataSets?: ApplicationDataSetSummary[];
-  designGaps?: string[];
+  /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
+  designGaps?: DesignGapWire[];
 }
 
 /** Backend table row inside a pipeline IR backend tank. */
@@ -1621,7 +1622,8 @@ export interface SearchDef {
   /** PSSearch PROP_FOLDER_PATH_RECURSE. */
   includeSubFolders?: boolean;
   fields?: SearchFieldSummary[];
-  designGaps?: string[];
+  /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
+  designGaps?: DesignGapWire[];
 }
 
 /**
@@ -1711,7 +1713,8 @@ export interface ViewDef {
   /** PSSearch PROP_FOLDER_PATH_RECURSE. */
   includeSubFolders?: boolean;
   fields?: ViewFieldSummary[];
-  designGaps?: string[];
+  /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
+  designGaps?: DesignGapWire[];
 }
 
 /**
@@ -1850,7 +1853,8 @@ export interface RelationshipTypeDef {
   cloneOverrides?: RelationshipTypeCloneOverride[];
   /** When true, clears overrides (companion to cloneOverrides: [] when providers drop empty arrays). */
   clearCloneOverrides?: boolean;
-  designGaps?: string[];
+  /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
+  designGaps?: DesignGapWire[];
 }
 
 /** Workflow step from workflowmanagement PSUiWorkflow. */
@@ -2034,7 +2038,8 @@ export interface ApplicationFileSummary {
   contentLength?: number;
   /** True when the server reports the body as not valid UTF-8 text (binary round-trip). */
   binary?: boolean;
-  designGaps?: string[];
+  /** Structured {code,message} on detail (REST-GAPS-01); wire may still be legacy string. */
+  designGaps?: DesignGapWire[];
   lock?: { session?: string; locker?: string; remainingTime?: number };
 }
 

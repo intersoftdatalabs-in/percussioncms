@@ -38,7 +38,6 @@ import {
   unwrapViewDef,
   unwrapViewDefList,
   unwrapViewExecuteResult,
-  withoutStaleViewWriteGap,
   wrapViewDefForWire,
   wrapViewExecuteRequest,
 } from "../../../../main/ts/api/developer/viewsApi";
@@ -229,48 +228,19 @@ describe("view wire wrap", () => {
     });
   });
 
-  it("drops the create/update/delete and field-criterion gaps from VIEW_DESIGN_GAPS", () => {
-    expect(VIEW_DESIGN_GAPS.some((g) => /create/i.test(g))).toBe(false);
-    expect(VIEW_DESIGN_GAPS.some((g) => /field criterion/i.test(g))).toBe(false);
-    expect(VIEW_DESIGN_GAPS.some((g) => /Inbox-family/i.test(g))).toBe(true);
-    expect(VIEW_DESIGN_GAPS.some((g) => /packaged sys_cxViews/i.test(g))).toBe(true);
-    expect(VIEW_DESIGN_GAPS.some((g) => /cannot be executed/i.test(g))).toBe(false);
-  });
-
-  it("filters a stale REST write, field-criterion, and pre-UI-07 custom URL gap on GET detail", () => {
-    expect(
-      withoutStaleViewWriteGap([
-        "View create / update / delete not supported via this API",
-        "View field criterion editing not supported via this API",
-        "Inbox-family and custom URL views cannot be updated or deleted via this API",
-        "Custom URL views outside the sys_cxViews Inbox family cannot be executed via this API",
-        "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
-      ]),
-    ).toEqual([
-      "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
+  it("exposes structured VIEW_DESIGN_GAPS without retired create/field-criterion strings", () => {
+    const text = VIEW_DESIGN_GAPS.map((g) =>
+      typeof g === "string" ? g : `${g.code ?? ""} ${g.message ?? ""}`,
+    ).join(" ");
+    expect(text).not.toMatch(/create/i);
+    expect(text).not.toMatch(/field criterion/i);
+    expect(text).not.toMatch(/cannot be executed/i);
+    expect(VIEW_DESIGN_GAPS.map((g) => (typeof g === "string" ? undefined : g.code))).toEqual([
+      "VW_PACKAGED_IMMUTABLE",
+      "VW_SEARCHES_SEPARATE_CATALOG",
     ]);
-  });
-
-  it("normalizes a scalar designGaps string (JAXB one-element collapse)", () => {
-    expect(
-      withoutStaleViewWriteGap(
-        "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
-      ),
-    ).toEqual([
-      "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
-    ]);
-  });
-
-  it("does not drop a similar substring that is not the exact stale gap", () => {
-    expect(
-      withoutStaleViewWriteGap([
-        "View create / update / delete must run in sequence",
-        "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
-      ]),
-    ).toEqual([
-      "View create / update / delete must run in sequence",
-      "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
-    ]);
+    expect(text).toMatch(/Inbox-family/);
+    expect(text).toMatch(/packaged sys_cxViews/);
   });
 
   it("wraps custom URL create body with url and customView", () => {
@@ -432,12 +402,29 @@ describe("viewsApi write paths", () => {
   });
 
   it("unwraps GET /services/views/{idOrName} Jackson root", async () => {
+    const gap = { code: "VW_PACKAGED_IMMUTABLE", message: "Packaged views are immutable" };
     fetchMock.mockResolvedValueOnce(
-      jsonResponse({ ViewDef: { name: "MyView", label: "My View", fields: [] } }),
+      jsonResponse({ ViewDef: { name: "MyView", label: "My View", fields: [], designGaps: [gap] } }),
     );
     const detail = await getViewDetail("MyView");
     expect(detail.name).toBe("MyView");
     expect(detail.label).toBe("My View");
+    expect(detail.designGaps).toEqual([gap]);
+  });
+
+  it("fills structured VIEW_DESIGN_GAPS when GET detail omits gaps and promotes a singular gap", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ ViewDef: { name: "MyView", fields: [] } }),
+    );
+    const missing = await getViewDetail("MyView");
+    expect(missing.designGaps).toEqual(VIEW_DESIGN_GAPS);
+
+    const gap = { code: "VW_SEARCHES_SEPARATE_CATALOG", message: "Searches are separate" };
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ name: "MyView", designGaps: gap }),
+    );
+    const singular = await getViewDetail("MyView");
+    expect(singular.designGaps).toEqual([gap]);
   });
 
   it("surfaces 400 invalid name", async () => {

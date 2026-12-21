@@ -48,10 +48,13 @@ class DesignGapsPayloadDedupTest {
     row.setDesignGaps(null);
     assertFalse(mapper.writeValueAsString(row).contains("designGaps"));
 
-    row.setDesignGaps(List.of("gap-a", "gap-b"));
+    row.setDesignGaps(
+        List.of(
+            DesignGap.of("SR_VIEWS_SEPARATE_CATALOG", "gap-a"),
+            DesignGap.of("SR_VIEWS_SEPARATE_CATALOG", "gap-b")));
     String json = mapper.writeValueAsString(row);
     assertTrue(json.contains("designGaps"));
-    assertTrue(json.contains("gap-a"));
+    assertTrue(json.contains("\"code\":\"SR_VIEWS_SEPARATE_CATALOG\""), json);
   }
 
   @Test
@@ -61,8 +64,10 @@ class DesignGapsPayloadDedupTest {
     row.setDesignGaps(null);
     assertFalse(mapper.writeValueAsString(row).contains("designGaps"));
 
-    row.setDesignGaps(List.of("gap-a"));
-    assertTrue(mapper.writeValueAsString(row).contains("designGaps"));
+    row.setDesignGaps(List.of(DesignGap.of("VW_PACKAGED_IMMUTABLE", "gap-a")));
+    String json = mapper.writeValueAsString(row);
+    assertTrue(json.contains("designGaps"));
+    assertTrue(json.contains("\"code\":\"VW_PACKAGED_IMMUTABLE\""), json);
   }
 
   @Test
@@ -98,8 +103,10 @@ class DesignGapsPayloadDedupTest {
     row.setDesignGaps(null);
     assertFalse(mapper.writeValueAsString(row).contains("designGaps"));
 
-    row.setDesignGaps(List.of("gap-a"));
-    assertTrue(mapper.writeValueAsString(row).contains("designGaps"));
+    row.setDesignGaps(List.of(DesignGap.of("RT_DESIGN_GAP", "gap-a")));
+    String json = mapper.writeValueAsString(row);
+    assertTrue(json.contains("designGaps"));
+    assertTrue(json.contains("\"code\":\"RT_DESIGN_GAP\""), json);
   }
 
   @Test
@@ -109,7 +116,9 @@ class DesignGapsPayloadDedupTest {
     row.setDesignGaps(null);
     assertFalse(mapper.writeValueAsString(row).contains("designGaps"));
 
-    row.setDesignGaps(List.of("gap-a"));
-    assertTrue(mapper.writeValueAsString(row).contains("designGaps"));
+    row.setDesignGaps(List.of(DesignGap.of("APPFILE_DESIGN_GAP", "gap-a")));
+    String json = mapper.writeValueAsString(row);
+    assertTrue(json.contains("designGaps"));
+    assertTrue(json.contains("\"code\":\"APPFILE_DESIGN_GAP\""), json);
   }
 }

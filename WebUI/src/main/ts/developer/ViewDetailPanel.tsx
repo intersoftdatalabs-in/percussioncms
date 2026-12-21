@@ -19,8 +19,10 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import { resolveViewObjectGuid } from "../api/displayFormatGuid";
 import {
+  VIEW_DESIGN_GAPS,
   VIEW_NAME_MAX,
   VIEW_TYPE_CUSTOM,
   VIEW_TYPE_STANDARD,
@@ -971,7 +973,7 @@ export function ViewDetailPanel({
   const gapList =
     detail != null && detail.designGaps && detail.designGaps.length > 0
       ? detail.designGaps
-      : [DEV_MSG.VW_GAP_PROTECTED, DEV_MSG.VW_GAP_SEARCHES];
+      : VIEW_DESIGN_GAPS;
 
   if (isNew) {
     return (
@@ -1348,8 +1350,10 @@ export function ViewDetailPanel({
               <section style={{ marginTop: "16px" }} data-testid="developer-vw-gaps">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.VW_GAPS}</h3>
                 <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                  {gapList.map((g) => (
-                    <li key={g}>{g}</li>
+                  {gapList.map((g, i) => (
+                    <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                      {formatDesignGap(g)}
+                    </li>
                   ))}
                 </ul>
               </section>

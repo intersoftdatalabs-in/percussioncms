@@ -17,6 +17,7 @@
 
 import { get, getBinary, post, postText, put, del } from "../client";
 import { PATHS } from "../paths";
+import { normalizeContentTypeDesignGaps } from "./contentTypeLists";
 import type {
   ApplicationDetail,
   ApplicationSummary,
@@ -71,15 +72,6 @@ export interface ListApplicationsOptions {
   offset?: number;
 }
 
-/** Drop pre-lifecycle catalog strings once Admin start/stop ships (Slice B). */
-const STALE_LIFECYCLE_GAP = /start\s*\/\s*stop|start\/stop.*not\s+supported/i;
-
-/** Drop pre-enable/disable catalog strings once Admin enable/disable ships (#6046). */
-const STALE_ENABLED_GAP = /enable\s*\/\s*disable.*not\s+supported/i;
-
-/** Drop pre-bundle catalog strings once bundle export/import ships (#8192). */
-const STALE_BUNDLE_GAP = /auxiliary-file transfer not supported/i;
-
 function asArray<T>(payload: unknown): T[] {
   if (payload == null) return [];
   if (Array.isArray(payload)) return payload as T[];
@@ -128,31 +120,8 @@ export function unwrapApplicationDetail(payload: unknown): ApplicationDetail {
   return {
     ...detail,
     dataSets: jacksonSingularAsList(detail.dataSets),
-    designGaps: withoutStalePipelineBundleGap(
-      withoutStalePipelineEnabledGap(withoutStalePipelineLifecycleGap(detail.designGaps)),
-    ),
+    designGaps: normalizeContentTypeDesignGaps(detail.designGaps),
   };
-}
-
-/** Drop pre-enable/disable catalog strings now that Admin enable/disable ships. */
-export function withoutStalePipelineEnabledGap(
-  gaps: string[] | string | undefined | null,
-): string[] {
-  return jacksonSingularAsStringList(gaps).filter((g) => !STALE_ENABLED_GAP.test(g));
-}
-
-/** Drop stale REST start/stop gap strings now that Slice B lifecycle ships. */
-export function withoutStalePipelineLifecycleGap(
-  gaps: string[] | string | undefined | null,
-): string[] {
-  return jacksonSingularAsStringList(gaps).filter((g) => !STALE_LIFECYCLE_GAP.test(g));
-}
-
-/** Drop stale auxiliary-file gap strings now that bundle export/import ships (#8192). */
-export function withoutStalePipelineBundleGap(
-  gaps: string[] | string | undefined | null,
-): string[] {
-  return jacksonSingularAsStringList(gaps).filter((g) => !STALE_BUNDLE_GAP.test(g));
 }
 
 /** GET /services/pipelines?name=&limit=&offset= */

@@ -17,18 +17,21 @@
 
 import { del, get, getBinary, post, put, putBytes } from "../client";
 import { PATHS } from "../paths";
+import { normalizeContentTypeDesignGaps } from "./contentTypeLists";
 import { unwrapObjectLockSummary, type ContentTypeLockSummary } from "./contentTypesApi";
+import type { DesignGap } from "./designGaps";
 import type { ApplicationFileSummary } from "./types";
 
 /**
- * Catalog-level design gaps (REST-GAPS-02). Server omits these on list rows and may
+ * Catalog-level design gaps (REST-GAPS-01/02). Server omits these on list rows and may
  * still attach them on detail; SPA falls back when the wire array is missing/empty.
+ * Structured `{ code, message }` matches {@code ApplicationFileAdaptor.DESIGN_GAPS}.
  *
  * <p>REST-GAPS-binary shipped in SY-02 slice D — binary files now round-trip
  * (GET/PUT {@code application/octet-stream}); the old "may not round-trip as
  * UTF-8 text" entry was removed here and from the server's wire list.</p>
  */
-export const APPLICATION_FILE_DESIGN_GAPS: string[] = [];
+export const APPLICATION_FILE_DESIGN_GAPS: DesignGap[] = [];
 
 export type ApplicationFileWriteBody = {
   /** File text to persist; empty string is allowed by the REST contract. */
@@ -89,12 +92,10 @@ export function unwrapApplicationFile(payload: unknown): ApplicationFileSummary 
 }
 
 function withGaps(f: ApplicationFileSummary): ApplicationFileSummary {
+  const fromServer = normalizeContentTypeDesignGaps(f.designGaps);
   return {
     ...f,
-    designGaps:
-      f.designGaps && f.designGaps.length > 0
-        ? f.designGaps
-        : [...APPLICATION_FILE_DESIGN_GAPS],
+    designGaps: fromServer.length > 0 ? fromServer : [...APPLICATION_FILE_DESIGN_GAPS],
   };
 }
 

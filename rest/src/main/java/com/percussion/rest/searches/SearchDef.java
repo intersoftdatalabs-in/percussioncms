@@ -5,6 +5,7 @@
 package com.percussion.rest.searches;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.Guid;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
@@ -99,7 +100,7 @@ public class SearchDef {
               + " existing criteria unchanged. Empty array clears criteria. Unknown field is 400.")
   private List<SearchFieldSummary> fields;
 
-  private List<String> designGaps = new ArrayList<>();
+  private List<DesignGap> designGaps = new ArrayList<>();
 
   public Guid getGuid() {
     return guid;
@@ -310,11 +311,11 @@ public class SearchDef {
       description =
           "Honest design gaps for this surface. Present on detail GET; typically omitted on"
               + " list rows to avoid repeating the same catalog-level array")
-  public List<String> getDesignGaps() {
+  public List<DesignGap> getDesignGaps() {
     return designGaps;
   }
 
-  public void setDesignGaps(List<String> designGaps) {
+  public void setDesignGaps(List<DesignGap> designGaps) {
     this.designGaps = designGaps;
   }
 }

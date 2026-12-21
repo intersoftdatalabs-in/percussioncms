@@ -206,4 +206,44 @@ class DesignGapsStructuredTest {
         "Configuration create is not supported");
     assertGapsWellFormed(ServerConfigAdaptor.DESIGN_GAPS);
   }
+
+  @Test
+  void pipelinesDesignGaps_useGraphWriteUnsupportedCode() {
+    List<DesignGap> gaps = PipelinesAdaptor.defaultDesignGaps();
+    assertEquals(1, gaps.size());
+    assertEquals("PIPE_IR_GRAPH_WRITE_UNSUPPORTED", gaps.get(0).getCode());
+    assertGapMessageContains(
+        gaps, "PIPE_IR_GRAPH_WRITE_UNSUPPORTED", "graph editor", "classic XML write");
+    assertGapsWellFormed(gaps);
+  }
+
+  @Test
+  void applicationFileAndRelationshipTypeDesignGaps_areEmptyCatalogs() {
+    assertTrue(ApplicationFileAdaptor.DESIGN_GAPS.isEmpty());
+    assertTrue(RelationshipTypeAdaptor.DESIGN_GAPS.isEmpty());
+  }
+
+  @Test
+  void searchDesignGaps_useViewsSeparateCatalogCode() {
+    assertEquals(1, SearchAdaptor.DESIGN_GAPS.size());
+    assertEquals("SR_VIEWS_SEPARATE_CATALOG", SearchAdaptor.DESIGN_GAPS.get(0).getCode());
+    assertGapMessageContains(
+        SearchAdaptor.DESIGN_GAPS, "SR_VIEWS_SEPARATE_CATALOG", "Views are a separate catalog");
+    assertGapsWellFormed(SearchAdaptor.DESIGN_GAPS);
+  }
+
+  @Test
+  void viewDesignGaps_usePackagedImmutableAndSeparateCatalogCodes() {
+    assertEquals(2, ViewAdaptor.DESIGN_GAPS.size());
+    assertEquals(
+        Set.of("VW_PACKAGED_IMMUTABLE", "VW_SEARCHES_SEPARATE_CATALOG"),
+        gapCodes(ViewAdaptor.DESIGN_GAPS));
+    assertGapMessageContains(
+        ViewAdaptor.DESIGN_GAPS, "VW_PACKAGED_IMMUTABLE", "Inbox-family", "sys_cxViews");
+    assertGapMessageContains(
+        ViewAdaptor.DESIGN_GAPS,
+        "VW_SEARCHES_SEPARATE_CATALOG",
+        "Searches are a separate catalog");
+    assertGapsWellFormed(ViewAdaptor.DESIGN_GAPS);
+  }
 }

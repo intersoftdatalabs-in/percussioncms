@@ -132,6 +132,23 @@ describe("ApplicationFileDetailPanel", () => {
     );
   });
 
+  it("renders structured designGaps entries with machine code", async () => {
+    getApplicationFileDetail.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{}",
+      designGaps: [{ code: "APPFILE_GAP", message: "Application file design gap" }],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-gaps")).toBeTruthy();
+    });
+    const gaps = screen.getByTestId("developer-appfile-gaps");
+    expect(gaps.textContent).toContain("Application file design gap");
+    expect(gaps.querySelector('li[data-gap-code="APPFILE_GAP"]')).toBeTruthy();
+  });
+
   it("shows detail load 500", async () => {
     getApplicationFileDetail.mockRejectedValue({
       status: 500,

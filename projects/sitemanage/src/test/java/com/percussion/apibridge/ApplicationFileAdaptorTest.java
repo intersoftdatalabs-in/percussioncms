@@ -750,7 +750,7 @@ class ApplicationFileAdaptorTest {
     assertNull(out.getCharacterEncoding());
     assertEquals((long) raw.length, out.getContentLength());
     assertNotNull(out.getDesignGaps());
-    assertTrue(out.getDesignGaps().stream().noneMatch(g -> g.contains("Binary")));
+    assertTrue(out.getDesignGaps().stream().noneMatch(g -> g.getMessage().contains("Binary")));
   }
 
   @Test
@@ -908,12 +908,12 @@ class ApplicationFileAdaptorTest {
     ApplicationFileSummary text = adaptor.getFile("sys_resources", "ApplicationFiles/a.css");
     assertNotNull(text.getDesignGaps());
     assertTrue(text.getDesignGaps().isEmpty());
-    assertTrue(text.getDesignGaps().stream().noneMatch(g -> g.contains("Binary")));
-    assertTrue(text.getDesignGaps().stream().noneMatch(g -> g.contains("create a new file")));
+    assertTrue(text.getDesignGaps().stream().noneMatch(g -> g.getMessage().contains("Binary")));
+    assertTrue(text.getDesignGaps().stream().noneMatch(g -> g.getMessage().contains("create a new file")));
     when(fileStore.read(eq("sys_resources"), any(File.class), eq(token)))
         .thenReturn(new ByteArrayInputStream(new byte[] {(byte) 0xff, 0x00}));
     ApplicationFileSummary binary = adaptor.getFile("sys_resources", "raw.bin");
     assertNotNull(binary.getDesignGaps());
-    assertTrue(binary.getDesignGaps().stream().noneMatch(g -> g.contains("Binary")));
+    assertTrue(binary.getDesignGaps().stream().noneMatch(g -> g.getMessage().contains("Binary")));
   }
 }

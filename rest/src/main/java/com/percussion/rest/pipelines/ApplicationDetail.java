@@ -18,6 +18,7 @@
 package com.percussion.rest.pipelines;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.percussion.rest.DesignGap;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.ArrayList;
@@ -65,8 +66,11 @@ public class ApplicationDetail {
   /** Data sets defined by the application. */
   private List<ApplicationDataSetSummary> dataSets = new ArrayList<>();
 
-  /** Notes about design-time fields not yet exposed by the API. */
-  private List<String> designGaps = new ArrayList<>();
+  /**
+   * Structured design gaps ({@code code} + {@code message}). Pipe IR graph editor / classic XML
+   * write remain later slices.
+   */
+  private List<DesignGap> designGaps = new ArrayList<>();
 
   /** No-op constructor. */
   public ApplicationDetail() {}
@@ -256,7 +260,7 @@ public class ApplicationDetail {
    *
    * @return the design gaps
    */
-  public List<String> getDesignGaps() {
+  public List<DesignGap> getDesignGaps() {
     return designGaps;
   }
 
@@ -265,7 +269,7 @@ public class ApplicationDetail {
    *
    * @param designGaps the new design gaps
    */
-  public void setDesignGaps(List<String> designGaps) {
+  public void setDesignGaps(List<DesignGap> designGaps) {
     this.designGaps = designGaps != null ? designGaps : new ArrayList<>();
   }
 }
