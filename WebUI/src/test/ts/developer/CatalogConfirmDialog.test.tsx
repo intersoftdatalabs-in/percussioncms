@@ -45,6 +45,40 @@ describe("CatalogConfirmDialog (#4122)", () => {
     );
   });
 
+  it("supports non-destructive labels while preserving delete defaults (#8734)", () => {
+    const onCancel = vi.fn();
+    const onConfirm = vi.fn();
+    render(
+      <CatalogConfirmDialog
+        open
+        busy={false}
+        destructive={false}
+        title={DEV_MSG.APPFILE_XML_CONFIRM_TITLE}
+        hint={DEV_MSG.APPFILE_XML_CONFIRM_HINT}
+        message={DEV_MSG.APPFILE_XML_CONFIRM}
+        confirmLabel={DEV_MSG.APPFILE_XML_CONFIRM_SUBMIT}
+        onCancel={onCancel}
+        onConfirm={onConfirm}
+      />,
+    );
+    expect(document.getElementById("developer-catalog-confirm-title")?.textContent).toBe(
+      DEV_MSG.APPFILE_XML_CONFIRM_TITLE,
+    );
+    expect(document.getElementById("developer-catalog-confirm-hint")?.textContent).toBe(
+      DEV_MSG.APPFILE_XML_CONFIRM_HINT,
+    );
+    expect(screen.getByTestId("developer-catalog-confirm-body").textContent).toBe(
+      DEV_MSG.APPFILE_XML_CONFIRM,
+    );
+    expect(screen.getByTestId("developer-catalog-confirm-submit").textContent).toBe(
+      DEV_MSG.APPFILE_XML_CONFIRM_SUBMIT,
+    );
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-cancel"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
   it("does not render when closed", () => {
     render(
       <CatalogConfirmDialog

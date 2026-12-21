@@ -25,6 +25,18 @@ export interface CatalogConfirmDialogProps {
   busy: boolean;
   /** Destructive confirm sentence (catalog-specific). */
   message: string;
+  /** Optional dialog heading; defaults to the destructive-delete title. */
+  title?: string;
+  /** Optional supporting hint; defaults to the destructive-delete hint. */
+  hint?: string;
+  /** Optional confirm-button label; defaults to "Delete". */
+  confirmLabel?: string;
+  /**
+   * Submit styling. Destructive (default) uses the error color; set false for
+   * non-destructive confirmations such as saving malformed XML or discarding
+   * unsaved edits so the primary accent keeps destructive semantics distinct.
+   */
+  destructive?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -64,6 +76,10 @@ export function CatalogConfirmDialog({
   open,
   busy,
   message,
+  title,
+  hint,
+  confirmLabel,
+  destructive = true,
   onCancel,
   onConfirm,
 }: CatalogConfirmDialogProps): React.ReactElement | null {
@@ -88,13 +104,13 @@ export function CatalogConfirmDialog({
     >
       <div style={panelStyle}>
         <h2 id="developer-catalog-confirm-title" style={{ marginTop: 0 }}>
-          {DEV_MSG.CATALOG_CONFIRM_TITLE}
+          {title ?? DEV_MSG.CATALOG_CONFIRM_TITLE}
         </h2>
         <p
           id="developer-catalog-confirm-hint"
           style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
         >
-          {DEV_MSG.CATALOG_CONFIRM_HINT}
+          {hint ?? DEV_MSG.CATALOG_CONFIRM_HINT}
         </p>
         <p id="developer-catalog-confirm-body" data-testid="developer-catalog-confirm-body">
           {message}
@@ -115,7 +131,7 @@ export function CatalogConfirmDialog({
             disabled={busy}
             onClick={onConfirm}
             style={{
-              background: catalogColors.error,
+              background: destructive ? catalogColors.error : catalogColors.accent,
               color: "#fff",
               border: "none",
               borderRadius: 4,
@@ -124,7 +140,7 @@ export function CatalogConfirmDialog({
               font: "inherit",
             }}
           >
-            {DEV_MSG.CATALOG_CONFIRM_SUBMIT}
+            {confirmLabel ?? DEV_MSG.CATALOG_CONFIRM_SUBMIT}
           </button>
         </div>
       </div>

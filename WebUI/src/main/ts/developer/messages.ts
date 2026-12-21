@@ -3821,8 +3821,17 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@File is too large to edit in the browser (2 MB limit).",
   APPFILE_UNSAVED_CONFIRM:
     "perc.ui.developer@Discard unsaved application file changes?",
+  APPFILE_UNSAVED_CONFIRM_TITLE:
+    "perc.ui.developer@Discard unsaved changes?",
+  APPFILE_UNSAVED_CONFIRM_HINT:
+    "perc.ui.developer@Your edits have not been saved and will be lost.",
+  APPFILE_UNSAVED_CONFIRM_SUBMIT: "perc.ui.developer@Discard changes",
   APPFILE_XML_CONFIRM:
     "perc.ui.developer@Content may not be well-formed XML. Save anyway?",
+  APPFILE_XML_CONFIRM_TITLE: "perc.ui.developer@Confirm save",
+  APPFILE_XML_CONFIRM_HINT:
+    "perc.ui.developer@Saving malformed XML may break the application.",
+  APPFILE_XML_CONFIRM_SUBMIT: "perc.ui.developer@Save anyway",
   APPFILE_XML_BLOCKED:
     "perc.ui.developer@Content may not be well-formed XML. Fix the markup before saving.",
   APPFILE_SAVE_ADMIN_ONLY:

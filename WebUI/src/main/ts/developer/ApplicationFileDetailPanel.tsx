@@ -3,6 +3,7 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
+import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { isApiError } from "../api/client";
 import {
@@ -16,6 +17,7 @@ import {
 } from "../api/developer/applicationFilesApi";
 import type { ApplicationFileSummary } from "../api/developer/types";
 import { catalogColors, errorAlert, metaGrid, monoCell } from "./catalogStyles";
+import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
   DeveloperLockToolbar,
   fillLockTemplate,
@@ -73,20 +75,36 @@ export function mapAppFileWriteError(err: unknown, defaultFallback: string): str
 }
 
 /**
- * Guard saving malformed XML-like files behind an operator confirmation prompt
- * (or block when {@code window.confirm} is unavailable).
+ * True when saving this body needs an operator confirmation because the path
+ * looks like XML (or XSL/XSLT) and the content is not well-formed.
+ */
+export function needsMalformedXmlConfirmation(
+  path: string,
+  content: string,
+): boolean {
+  return looksLikeXmlPath(path) && hasXmlParseError(content);
+}
+
+/**
+ * Guard saving malformed XML-like files behind an explicit operator answer.
+ *
+ * <p>The detail panel supplies the answer from its in-app
+ * {@link CatalogConfirmDialog} ({@code true} = Save anyway, {@code false} =
+ * Cancel). In headless / embedded hosts with no confirmation callback, the
+ * guard defaults to blocking with {@link DEV_MSG.APPFILE_XML_BLOCKED} rather
+ * than silently bypassing the well-formedness check.</p>
  */
 export function confirmMalformedXmlSave(
   path: string,
   content: string,
+  confirm?: (message: string) => boolean,
 ): { proceed: boolean; blockedError?: string } {
-  if (!looksLikeXmlPath(path) || !hasXmlParseError(content)) {
+  if (!needsMalformedXmlConfirmation(path, content)) {
     return { proceed: true };
   }
-  if (typeof window !== "undefined" && typeof window.confirm === "function") {
-    return { proceed: window.confirm(DEV_MSG.APPFILE_XML_CONFIRM) };
+  if (typeof confirm === "function") {
+    return { proceed: confirm(DEV_MSG.APPFILE_XML_CONFIRM) };
   }
-  // No confirm available (tests / embedded hosts): block rather than silent bypass.
   return { proceed: false, blockedError: DEV_MSG.APPFILE_XML_BLOCKED };
 }
 
@@ -247,6 +265,7 @@ export function ApplicationFileDetailPanel({
   const [heldLock, setHeldLock] = useState(false);
   const [lockInfo, setLockInfo] = useState<DeveloperLockInfo | null>(null);
   const [lockConflict, setLockConflict] = useState<DeveloperLockConflict | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<"xml" | "discard" | null>(null);
   const inflight = useRef(false);
   const heldLockRef = useRef(false);
 
@@ -314,20 +333,7 @@ export function ApplicationFileDetailPanel({
     detail != null &&
     dirty;
 
-  function confirmLeaveIfDirty(): boolean {
-    if (!dirty) {
-      return true;
-    }
-    if (typeof window !== "undefined" && typeof window.confirm === "function") {
-      return window.confirm(DEV_MSG.APPFILE_UNSAVED_CONFIRM);
-    }
-    return true;
-  }
-
-  async function handleBack(): Promise<void> {
-    if (!confirmLeaveIfDirty()) {
-      return;
-    }
+  async function leaveDetail(): Promise<void> {
     if (heldLockRef.current) {
       try {
         await unlockApplicationFile(applicationName, path);
@@ -342,6 +348,23 @@ export function ApplicationFileDetailPanel({
       setLockConflict(null);
     }
     onBack();
+  }
+
+  function handleBack(): void {
+    if (confirmDialog != null) {
+      return;
+    }
+    if (!dirty) {
+      void leaveDetail();
+      return;
+    }
+    captureDialogOpener(document.activeElement);
+    setConfirmDialog("discard");
+  }
+
+  async function handleConfirmDiscard(): Promise<void> {
+    setConfirmDialog(null);
+    await leaveDetail();
   }
 
   function touchLastSave(): void {
@@ -459,13 +482,8 @@ export function ApplicationFileDetailPanel({
     }
   }
 
-  async function handleSave(): Promise<void> {
-    if (!heldLock) {
-      setError(DEV_MSG.APPFILE_LOCK_REQUIRED);
-      return;
-    }
-    if (!canSave || inflight.current) return;
-    const xmlCheck = confirmMalformedXmlSave(path, content);
+  async function performSave(xmlConfirmed: boolean): Promise<void> {
+    const xmlCheck = confirmMalformedXmlSave(path, content, () => xmlConfirmed);
     if (!xmlCheck.proceed) {
       if (xmlCheck.blockedError) {
         setError(xmlCheck.blockedError);
@@ -513,6 +531,25 @@ export function ApplicationFileDetailPanel({
       inflight.current = false;
       setBusy(false);
     }
+  }
+
+  async function handleSave(): Promise<void> {
+    if (!heldLock) {
+      setError(DEV_MSG.APPFILE_LOCK_REQUIRED);
+      return;
+    }
+    if (!canSave || inflight.current) return;
+    if (needsMalformedXmlConfirmation(path, content)) {
+      captureDialogOpener(document.activeElement);
+      setConfirmDialog("xml");
+      return;
+    }
+    await performSave(true);
+  }
+
+  async function handleConfirmXmlSave(): Promise<void> {
+    setConfirmDialog(null);
+    await performSave(true);
   }
 
   const gaps =
@@ -736,46 +773,70 @@ export function ApplicationFileDetailPanel({
       : [];
 
   return (
-    <DeveloperObjectEditor
-      testId="developer-appfile-detail"
-      testIdPrefix="developer-appfile"
-      title={!loading && detail ? detail.name || detail.path || path : undefined}
-      titleTestId="developer-appfile-detail-title"
-      backLabel={DEV_MSG.APPFILE_BACK_FILES}
-      backAriaLabel={DEV_MSG.APPFILE_BACK_FILES}
-      backTestId="developer-appfile-back"
-      onBack={() => void handleBack()}
-      toolbar={lockToolbar}
-      banners={
-        <>
-          {error ? (
-            <div role="alert" data-testid="developer-appfile-detail-error" style={errorAlert}>
-              {error}
-            </div>
-          ) : null}
+    <>
+      <DeveloperObjectEditor
+        testId="developer-appfile-detail"
+        testIdPrefix="developer-appfile"
+        title={!loading && detail ? detail.name || detail.path || path : undefined}
+        titleTestId="developer-appfile-detail-title"
+        backLabel={DEV_MSG.APPFILE_BACK_FILES}
+        backAriaLabel={DEV_MSG.APPFILE_BACK_FILES}
+        backTestId="developer-appfile-back"
+        onBack={handleBack}
+        toolbar={lockToolbar}
+        banners={
+          <>
+            {error ? (
+              <div role="alert" data-testid="developer-appfile-detail-error" style={errorAlert}>
+                {error}
+              </div>
+            ) : null}
 
-          {notice ? (
-            <div
-              role="status"
-              data-testid="developer-appfile-editor-notice"
-              style={{ color: "#276749" }}
-            >
-              {notice}
+            {notice ? (
+              <div
+                role="status"
+                data-testid="developer-appfile-editor-notice"
+                style={{ color: "#276749" }}
+              >
+                {notice}
+              </div>
+            ) : null}
+          </>
+        }
+        loading={
+          loading ? (
+            <div data-testid="developer-appfile-detail-loading">
+              {DEV_MSG.APPFILE_DETAIL_LOADING}
             </div>
-          ) : null}
-        </>
-      }
-      loading={
-        loading ? (
-          <div data-testid="developer-appfile-detail-loading">
-            {DEV_MSG.APPFILE_DETAIL_LOADING}
-          </div>
-        ) : undefined
-      }
-      tabListLabel={DEV_MSG.APPFILE_TABS_LABEL}
-      tabs={tabs}
-      activeTab={activeTab}
-      onTabChange={setActiveTab}
-    />
+          ) : undefined
+        }
+        tabListLabel={DEV_MSG.APPFILE_TABS_LABEL}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
+      <CatalogConfirmDialog
+        open={confirmDialog === "xml"}
+        busy={busy}
+        destructive={false}
+        title={DEV_MSG.APPFILE_XML_CONFIRM_TITLE}
+        hint={DEV_MSG.APPFILE_XML_CONFIRM_HINT}
+        message={DEV_MSG.APPFILE_XML_CONFIRM}
+        confirmLabel={DEV_MSG.APPFILE_XML_CONFIRM_SUBMIT}
+        onCancel={() => setConfirmDialog(null)}
+        onConfirm={() => void handleConfirmXmlSave()}
+      />
+      <CatalogConfirmDialog
+        open={confirmDialog === "discard"}
+        busy={busy}
+        destructive
+        title={DEV_MSG.APPFILE_UNSAVED_CONFIRM_TITLE}
+        hint={DEV_MSG.APPFILE_UNSAVED_CONFIRM_HINT}
+        message={DEV_MSG.APPFILE_UNSAVED_CONFIRM}
+        confirmLabel={DEV_MSG.APPFILE_UNSAVED_CONFIRM_SUBMIT}
+        onCancel={() => setConfirmDialog(null)}
+        onConfirm={() => void handleConfirmDiscard()}
+      />
+    </>
   );
 }

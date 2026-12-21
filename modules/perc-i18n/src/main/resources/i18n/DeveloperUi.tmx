@@ -6848,6 +6848,9 @@
     <tu tuid="perc.ui.developer@Confirm delete">
       <tuv xml:lang="en-us"><seg>Confirm delete</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@Confirm save">
+      <tuv xml:lang="en-us"><seg>Confirm save</seg></tuv>
+    </tu>
     <tu tuid="perc.ui.developer@Connection test failed.">
       <tuv xml:lang="en-us"><seg>Connection test failed.</seg></tuv>
     </tu>
@@ -8199,8 +8202,14 @@
     <tu tuid="perc.ui.developer@Disabling…">
       <tuv xml:lang="en-us"><seg>Disabling…</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@Discard changes">
+      <tuv xml:lang="en-us"><seg>Discard changes</seg></tuv>
+    </tu>
     <tu tuid="perc.ui.developer@Discard unsaved application file changes?">
       <tuv xml:lang="en-us"><seg>Discard unsaved application file changes?</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Discard unsaved changes?">
+      <tuv xml:lang="en-us"><seg>Discard unsaved changes?</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Display format changed by another session. Reload the format and try again.">
       <tuv xml:lang="en-us"><seg>Display format changed by another session. Reload the format and try again.</seg></tuv>
@@ -10945,6 +10954,9 @@
     <tu tuid="perc.ui.developer@Save action">
       <tuv xml:lang="en-us"><seg>Save action</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@Save anyway">
+      <tuv xml:lang="en-us"><seg>Save anyway</seg></tuv>
+    </tu>
     <tu tuid="perc.ui.developer@Save application flow">
       <tuv xml:lang="en-us"><seg>Save application flow</seg></tuv>
     </tu>
@@ -11187,6 +11199,9 @@
     </tu>
     <tu tuid="perc.ui.developer@Saving fields…">
       <tuv xml:lang="en-us"><seg>Saving fields…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Saving malformed XML may break the application.">
+      <tuv xml:lang="en-us"><seg>Saving malformed XML may break the application.</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Saving site...">
       <tuv xml:lang="en-us"><seg>Saving site...</seg></tuv>
@@ -12994,6 +13009,9 @@
     </tu>
     <tu tuid="perc.ui.developer@You need the Admin role to view users on this role.">
       <tuv xml:lang="en-us"><seg>You need the Admin role to view users on this role.</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Your edits have not been saved and will be lost.">
+      <tuv xml:lang="en-us"><seg>Your edits have not been saved and will be lost.</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@active">
       <tuv xml:lang="en-us"><seg>active</seg></tuv>
