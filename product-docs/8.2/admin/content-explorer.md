@@ -1581,15 +1581,12 @@ The picker's action bar uses the selected folder's real access level instead of
 assuming write access, so read-only folders disable create/rename/move/delete
 actions.
 
-When `multiSelect` is enabled, every detail-list row renders a checkbox (with a
-select-all checkbox in the header) and the footer counts the checked items;
-Confirm returns the full checked set. When `enablePreview` is true (the default)
+The picker is single-select: the footer counts the picked item (never more
+than one), and Confirm returns that one item. When `enablePreview` is true (the default)
 an inline preview pane appears under the tree and list. Selecting a page or
 asset shows its product preview in that pane; a host that supplies
 `previewTemplate` gets that template's preview instead of the item's first
-allowed template, and the host is notified through `onPreviewChange` with the
-preview URL, template id, and selection item (or `null` when nothing is being
-previewed). The Assembly slot picker keeps preview enabled; the Architecture
+allowed template. The Assembly slot picker keeps preview enabled; the Architecture
 pickers turn it off.
 
 ## Display format

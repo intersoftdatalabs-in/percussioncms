@@ -181,7 +181,6 @@ export function ReplaceLandingPageDialog({
           <div data-testid="architecture-landing-browser">
             <ContentBrowser
               mode="select"
-              multiSelect={false}
               allowFolderSelect={false}
               allowItemSelect
               allowedTypes={[...LANDING_PAGE_ALLOWED_TYPES]}

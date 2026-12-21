@@ -36,7 +36,7 @@
  * client-side (defense in depth; the server is authoritative on AuthZ).</p>
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ExplorerTree,
   normalizeExplorerTreePathKey,
@@ -60,7 +60,6 @@ import type {
 } from "../api/contentExplorer/types";
 import type { ContentBrowserProps } from "./types";
 import {
-  appendUniqueById,
   selectionItemFromSearchResult,
   toSelectionItem,
 } from "./selectionHelpers";
@@ -166,7 +165,6 @@ const BROWSER_MSG = {
 export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
   const {
     mode = "select",
-    multiSelect = false,
     allowFolderSelect = true,
     allowItemSelect = true,
     allowedTypes = null,
@@ -182,7 +180,6 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
     title = null,
     onConfirm,
     onCancel,
-    onPreviewChange,
     onError,
   } = props;
 
@@ -267,15 +264,7 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
     });
   }, []);
 
-  // Select mode helpers — single vs multi. Multi is a controlled list.
-  const isSelected = useCallback(
-    (id: string | undefined) => {
-      if (!id) return false;
-      return selected.some((s) => s.id === id);
-    },
-    [selected],
-  );
-
+  // Single-select toggle: the latest picked item replaces the selection.
   const toggleSelect = useCallback(
     (item: PSPathItem) => {
       if (mode !== "select") return;
@@ -290,46 +279,7 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       if (!folder && !allowItemSelect) return;
       const sel = toSelectionItem(item);
       rememberPathItem(item);
-      setSelected((prev) => {
-        if (multiSelect) {
-          return isSelected(sel.id)
-            ? prev.filter((s) => s.id !== sel.id)
-            : [...prev, sel];
-        }
-        return [sel];
-      });
-    },
-    [
-      mode,
-      allowedTypes,
-      allowedCategories,
-      allowFolderSelect,
-      allowItemSelect,
-      multiSelect,
-      isSelected,
-      rememberPathItem,
-      isSelectableItem,
-    ],
-  );
-
-  const handleToggleSelectItem = useCallback(
-    (item: PSPathItem, next: boolean) => {
-      if (mode !== "select") return;
-      const sel = toSelectionItem(item);
-      if (!next) {
-        setSelected((prev) => prev.filter((s) => s.id !== sel.id));
-        return;
-      }
-      if (!passesFilters(item, allowedTypes, allowedCategories)) {
-        setError(message(BROWSER_MSG.TYPE_MISMATCH));
-        return;
-      }
-      const folder = isFolder(item);
-      if (folder && !allowFolderSelect) return;
-      if (!folder && !allowItemSelect) return;
-      if (!isSelectableItem(item)) return;
-      rememberPathItem(item);
-      setSelected((prev) => appendUniqueById(prev, sel));
+      setSelected([sel]);
     },
     [
       mode,
@@ -348,7 +298,7 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
     // `selected.length === 0`), so this guard is a defense-in-depth that
     // also applies to programmatic triggers (e.g. Enter key on a focused
     // confirm button) — never invoke onConfirm with an empty items
-    // array, regardless of multiSelect.
+    // array.
     if (selected.length === 0) return;
     setBusy(true);
     try {
@@ -405,7 +355,6 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       if (
         mode === "select" &&
         allowFolderSelect &&
-        !multiSelect &&
         isSelectableItem(item) &&
         passesFilters(item, allowedTypes, allowedCategories)
       ) {
@@ -418,7 +367,6 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       allowFolderSelect,
       allowedTypes,
       allowedCategories,
-      multiSelect,
       rememberPathItem,
       isBrowsablePath,
       isSelectableItem,
@@ -433,7 +381,7 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       }
       setFocusedItem(item);
       if (isFolder(item)) {
-        if (mode === "select" && allowFolderSelect && !multiSelect) {
+        if (mode === "select" && allowFolderSelect) {
           toggleSelect(item);
         }
         // Clicking a folder lists its children (browse / item-only picker too).
@@ -446,7 +394,7 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
         toggleSelect(item);
       }
     },
-    [mode, allowFolderSelect, multiSelect, toggleSelect, isBrowsableItem],
+    [mode, allowFolderSelect, toggleSelect, isBrowsableItem],
   );
 
   const handleListActivate = useCallback(
@@ -470,21 +418,14 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       }
       const sel = toSelectionItem(item);
       rememberPathItem(item);
-      if (multiSelect) {
-        // Add to selection but skip if already present (no duplicates from
-        // repeated double-click / Enter on the same item).
-        setSelected((prev) => appendUniqueById(prev, sel));
-      } else {
-        // Single-select: replace selection. Activate does NOT auto-confirm;
-        // the host calls onConfirm explicitly via the Confirm button (or
-        // its own double-click handler). Activate in single-select mode is
-        // equivalent to a high-visibility selection change.
-        setSelected([sel]);
-      }
+      // Single-select: replace the selection. Activate does NOT
+      // auto-confirm; the host calls onConfirm explicitly via the
+      // Confirm button. Repeated activation of the same row therefore
+      // stays at one selected item (#8802: no multi-select append path).
+      setSelected([sel]);
     },
     [
       mode,
-      multiSelect,
       allowItemSelect,
       allowedTypes,
       allowedCategories,
@@ -524,12 +465,6 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
       cancelled = true;
     };
   }, [enablePreview, focusedItem, previewTemplate]);
-
-  const onPreviewChangeRef = useRef(onPreviewChange);
-  onPreviewChangeRef.current = onPreviewChange;
-  useEffect(() => {
-    onPreviewChangeRef.current?.(enablePreview ? preview : null);
-  }, [enablePreview, preview]);
 
   // Selection error feedback (auto-clear after a tick so the message is visible briefly).
   useEffect(() => {
@@ -578,17 +513,11 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
         return;
       }
       setFocusedItem(probe);
-      setSelected((prev) => {
-        if (multiSelect) {
-          return appendUniqueById(prev, sel);
-        }
-        return [sel];
-      });
+      setSelected([sel]);
       setError(null);
     },
     [
       mode,
-      multiSelect,
       allowedTypes,
       allowedCategories,
       allowFolderSelect,
@@ -610,12 +539,7 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
     }
   }, [isBrowsablePath]);
 
-  // Render the row-level checkbox column when multi-select + select mode.
   const isSelectMode = mode === "select";
-  const selectedIdSet = useMemo(
-    () => new Set(selected.map((s) => s.id)),
-    [selected],
-  );
   const actionItem = useMemo<PSPathItem | null>(() => {
     if (selected.length !== 1) {
       return null;
@@ -714,12 +638,6 @@ export const ContentBrowser: React.FC<ContentBrowserProps> = (props) => {
         selectedItemId={selected[0]?.id ?? null}
         onSelectItem={handleListSelect}
         onActivateItem={handleListActivate}
-        selectedItemIds={
-          isSelectMode && multiSelect ? selectedIdSet : undefined
-        }
-        onToggleSelectItem={
-          isSelectMode && multiSelect ? handleToggleSelectItem : undefined
-        }
         rowFilter={rootPaths.length > 0 ? rowFilter : undefined}
       />
 

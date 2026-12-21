@@ -15,19 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import {
-  appendUniqueById,
-  selectionItemFromSearchResult,
-} from "../../../main/ts/contentBrowser/selectionHelpers";
-
-describe("appendUniqueById", () => {
-  it("appends a new id and ignores repeats", () => {
-    const a = { id: "p-1" };
-    const once = appendUniqueById([], a);
-    expect(once).toEqual([a]);
-    expect(appendUniqueById(once, a)).toEqual([a]);
-  });
-});
+import { selectionItemFromSearchResult } from "../../../main/ts/contentBrowser/selectionHelpers";
 
 describe("selectionItemFromSearchResult (edge cases)", () => {
   it("joins folder + name and collapses trailing slashes on folder", () => {

@@ -219,7 +219,6 @@ export function CreateSectionFromFolderDialog({
           <div data-testid="architecture-from-folder-browser">
             <ContentBrowser
               mode="select"
-              multiSelect={false}
               allowFolderSelect={browserMode === "folder"}
               allowItemSelect={browserMode === "page"}
               roots="sites"
