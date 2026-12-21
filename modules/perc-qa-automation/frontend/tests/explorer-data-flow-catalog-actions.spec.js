@@ -289,9 +289,16 @@ test.describe("modern React Content Explorer — Data Flow catalog actions", () 
       await stubExplorer(page);
       await openExplorer(page);
       await page.locator('[data-testid="detail-row-42"][data-row-kind="item"]').click();
-      const open = page.locator('[data-testid="action-toolbar-item-Open"]');
-      await expect(open).toBeVisible({ timeout: 15_000 });
-      await open.click();
+      // The catalog Open entry renders inside the Server actions
+      // overflow (hidden until opened); the always-visible built-in
+      // Open button in the Content Explorer toolbar is the wired
+      // client handler (#8728). Error-context snapshots from the live
+      // H2 run show it as button "Open" in toolbar "Content Explorer".
+      const open = page
+        .getByRole("toolbar", { name: "Content Explorer" })
+        .getByRole("button", { name: "Open", exact: true });
+      await expect(open.first()).toBeVisible({ timeout: 15_000 });
+      await open.first().click();
       // Wired client dispatch: neither the generic unavailable stub nor
       // the retired-classic message may appear.
       const shell = page.locator('[data-testid="content-explorer-shell"]');
