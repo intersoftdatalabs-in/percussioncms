@@ -158,6 +158,9 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
       filename = StringUtils.substringAfter(filename, IMAGE_THUMB_PREFIX);
     }
     try {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same as
+      // #8582/#5978/#6145) — CMS logical repository path, not an OS filesystem path; folder and
+      // filename were split from a CMS path on '/', and IPSPathService.find expects that form.
       var item = pathService.find(folder + "/" + filename);
       return this.psAssetToAsset(baseURI, this.assetDao.find(item.getId()));
     } catch (IPSPathService.PSPathServiceException | PSDataServiceException e) {
@@ -315,6 +318,9 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
         if (!assetFolder.equalsIgnoreCase(currentPath)) {
           this.pathService.addFolder(assetFolder + "/");
           var request = new PSMoveFolderItem();
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same as
+          // #8582/#5978/#6145) — CMS logical repository path, not an OS filesystem path;
+          // PSMoveFolderItem.itemPath is consumed by IPSPathService.moveItem in finder form.
           request.setItemPath(currentPath + "/" + oldPSAsset.getName());
           request.setTargetFolderPath(assetFolder + "/");
           this.pathService.moveItem(request);
@@ -481,6 +487,9 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     }
     PSPathItem item;
     try {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same as
+      // #8582/#5978/#6145) — CMS logical repository path, not an OS filesystem path; folder and
+      // filename were split from a CMS path on '/', and IPSPathService.find expects that form.
       item = pathService.find(folder + "/" + filename);
     } catch (IPSPathService.PSPathServiceException | PSDataServiceException e) {
       throw new AssetNotFoundException();
@@ -961,6 +970,9 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
 
       for (PSPathItem child : children) {
         if (child.isFolder()) {
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same
+          // as #8582/#5978/#6145) — CMS logical repository path, not an OS filesystem path;
+          // the joined path is fed back to IPSPathService.find/findChildren in finder form.
           ctr += recursivelyWorkflowAllAssets(state, ctr, path + "/" + child.getName());
         } else if (workflowHelper.isAsset(child.getId())
             && !workflowHelper.isArchived(child.getId())) {
@@ -1049,6 +1061,9 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
 
     if (folder == null) folder = "";
 
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same as
+    // #8582/#5978/#6145) — CMS logical repository folder path, not an OS filesystem path; the
+    // trailing slash is trimmed before the IPSPathService lookup (no filesystem join).
     if (folder.endsWith("/")) {
       folder = StringUtils.substringBeforeLast(folder, "/");
     }
@@ -1072,6 +1087,10 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
 
     if (folder == null) folder = "";
 
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same as
+    // #8582/#5978/#6145) — CMS logical repository folder path, not an OS filesystem path; the
+    // trailing slash is trimmed before the IPSPathService lookup (no filesystem join).
+    // Twin of archiveAllAsets above; same adjudication.
     if (folder.endsWith("/")) {
       folder = StringUtils.substringBeforeLast(folder, "/");
     }
