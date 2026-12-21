@@ -122,6 +122,9 @@ test.describe("Developer structured DesignGaps slice C (#8822)", () => {
     await expect(wfGap).toBeVisible();
     expect(((await wfGap.innerText()) || "").trim().length).toBeGreaterThan(0);
     await expect(wfGaps).not.toContainText("[object Object]");
+    await proofScreenshot(page, "issue-8822-design-gaps-structured-c.png", {
+      fullPage: true,
+    });
 
     // Action Menus (ActionMenu) — empty structured fallback renders no rows.
     await page.goto(developerSectionUrl("action-menus"), { waitUntil: "networkidle" });
@@ -136,7 +139,7 @@ test.describe("Developer structured DesignGaps slice C (#8822)", () => {
     await expect(page.locator('[data-testid="developer-am-detail"]')).toBeVisible({
       timeout: 20_000,
     });
-    await page.locator('[data-testid="developer-am-tab-security"]').click();
+    await page.locator('[data-testid="developer-am-editor-tab-security"]').click();
     const amGaps = page.locator('[data-testid="developer-am-gaps"]');
     await expect(amGaps).toBeVisible({ timeout: 20_000 });
     await expect(amGaps.locator("li")).toHaveCount(0);
@@ -160,7 +163,6 @@ test.describe("Developer structured DesignGaps slice C (#8822)", () => {
       "[object Object]",
     );
 
-    await proofScreenshot(page, "issue-8822-design-gaps-structured-c.png");
     assertConsoleClean(pageErrors, consoleErrors);
   });
 });
