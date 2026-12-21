@@ -5,6 +5,7 @@
 import { del, get, post, put } from "../client";
 import { objectGuidString } from "../displayFormatGuid";
 import { PATHS } from "../paths";
+import type { DesignGap } from "./designGaps";
 import type {
   NamedObjectRef,
   RestGuid,
@@ -16,9 +17,12 @@ import type {
   VirtualSitePublishResult,
 } from "./types";
 
-/** Honest design gaps for Developer SY-04 site browse (not full site design). */
-export const SITE_DESIGN_GAPS: string[] = [
-  "Full site publish stays outside the Developer catalog",
+/** Honest structured design gaps for Developer SY-04 site browse (not full site design). */
+export const SITE_DESIGN_GAPS: DesignGap[] = [
+  {
+    code: "SITE_PUBLISH_OUTSIDE_CATALOG",
+    message: "Full site publish stays outside the Developer catalog",
+  },
 ];
 
 const SITE_NAME_RE = /^[A-Za-z][A-Za-z0-9_ -]{0,49}$/;

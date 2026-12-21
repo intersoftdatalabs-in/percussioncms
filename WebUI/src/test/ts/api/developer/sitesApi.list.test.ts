@@ -18,6 +18,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  SITE_DESIGN_GAPS,
   coerceDisplayString,
   listSites,
   parseSiteList,
@@ -178,8 +179,18 @@ describe("listSites", () => {
     });
     const out = await listSites();
     expect(out[0].name).toBe("Help");
-    expect(out[0].designGaps?.length).toBeGreaterThan(0);
+    expect(out[0].designGaps).toEqual(SITE_DESIGN_GAPS);
+    expect(out[0].designGaps?.[0]?.code).toBe("SITE_PUBLISH_OUTSIDE_CATALOG");
     expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves server-provided structured designGaps on list rows", async () => {
+    const gaps = [{ code: "SITE_SERVER_GAP", message: "Server gap note" }];
+    get.mockResolvedValue({
+      SiteList: [{ name: "Help", designGaps: gaps }],
+    });
+    const out = await listSites();
+    expect(out[0].designGaps).toEqual(gaps);
   });
 
   it("falls back to sitemanage SiteSummary when SiteList is empty (#3368)", async () => {
@@ -191,7 +202,7 @@ describe("listSites", () => {
     });
     const out = await listSites();
     expect(out[0].name).toBe("Corp");
-    expect(out[0].designGaps?.length).toBeGreaterThan(0);
+    expect(out[0].designGaps).toEqual(SITE_DESIGN_GAPS);
   });
 
   it("falls back when SiteList serializes as empty-false bean (#3368)", async () => {

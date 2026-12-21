@@ -38,6 +38,7 @@ import {
   saveExtension,
   type ExtensionWriteBody,
 } from "../api/developer/extensionsApi";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import {
   emptyMethod,
   emptyMethodParam,
@@ -1001,8 +1002,10 @@ export function ExtensionDetailPanel({
       <section style={{ marginTop: "16px" }} data-testid="developer-ex-gaps">
         <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.EX_GAPS}</h3>
         <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-          {gapList.map((g) => (
-            <li key={g}>{g}</li>
+          {gapList.map((g, i) => (
+            <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+              {formatDesignGap(g)}
+            </li>
           ))}
         </ul>
       </section>

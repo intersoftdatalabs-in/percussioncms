@@ -164,7 +164,10 @@ const sampleDetail: WorkflowDef = {
   workflowDescription: "QA description",
   defaultWorkflow: false,
   stagingRoleNames: "Editor",
-  designGaps: ["gap-a", "gap-b"],
+  designGaps: [
+    { code: "WF_GAP_A", message: "gap-a" },
+    { code: "WF_GAP_B", message: "gap-b" },
+  ],
 };
 
 type SectionProps = React.ComponentProps<typeof WorkflowGeneralTabSection>;
@@ -267,7 +270,9 @@ describe("WorkflowGeneralTabSection", () => {
     const gapItems = gaps.querySelectorAll("li");
     expect(gapItems).toHaveLength(2);
     expect(gapItems[0].textContent).toBe("gap-a");
+    expect(gapItems[0].getAttribute("data-gap-code")).toBe("WF_GAP_A");
     expect(gapItems[1].textContent).toBe("gap-b");
+    expect(gapItems[1].getAttribute("data-gap-code")).toBe("WF_GAP_B");
   });
 
   it("falls back to name and the default design gap when detail fields are missing", () => {
@@ -288,6 +293,7 @@ describe("WorkflowGeneralTabSection", () => {
     let gapItems = screen.getByTestId("developer-wf-gaps").querySelectorAll("li");
     expect(gapItems).toHaveLength(1);
     expect(gapItems[0].textContent).toBe(DEV_MSG.WF_GAP_GRAPH);
+    expect(gapItems[0].getAttribute("data-gap-code")).toBe("WF_GRAPH_ONLY");
 
     rerender(
       <WorkflowGeneralTabSection
@@ -302,7 +308,10 @@ describe("WorkflowGeneralTabSection", () => {
     rerender(
       <WorkflowGeneralTabSection
         {...props}
-        detail={{ workflowName: "Server Name", designGaps: ["custom gap"] }}
+        detail={{
+          workflowName: "Server Name",
+          designGaps: [{ code: "WF_CUSTOM", message: "custom gap" }],
+        }}
       />,
     );
     expect(screen.getByTestId("stub-description").getAttribute("data-detail-name")).toBe(
@@ -314,6 +323,7 @@ describe("WorkflowGeneralTabSection", () => {
     gapItems = screen.getByTestId("developer-wf-gaps").querySelectorAll("li");
     expect(gapItems).toHaveLength(1);
     expect(gapItems[0].textContent).toBe("custom gap");
+    expect(gapItems[0].getAttribute("data-gap-code")).toBe("WF_CUSTOM");
   });
 
   it("shows delete errors, disables delete while busy, and forwards lock wiring", () => {

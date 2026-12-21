@@ -64,7 +64,10 @@ vi.mock("../../../main/ts/api/developer/workflowsApi", () => ({
     return /^(0|[1-9]\d*)$/.test(trimmed) ? Number(trimmed) : null;
   },
   WORKFLOW_DESIGN_GAPS: [
-    "Full workflow graph design is not exposed in the Developer catalog",
+    {
+      code: "WF_GRAPH_ONLY",
+      message: "Full workflow graph design is not exposed in the Developer catalog",
+    },
   ],
 }));
 
@@ -225,7 +228,7 @@ describe("WorkflowsPanel", () => {
           stepRoles: [{ roleName: "Admin" }],
         },
       ],
-      designGaps: ["gap-a"],
+      designGaps: [{ code: "WF_GAP_A", message: "gap-a" }],
     });
 
     render(<WorkflowsPanel />);
@@ -461,5 +464,29 @@ describe("WorkflowsPanel", () => {
       screen.getByTestId("developer-object-target-notice").textContent,
     ).toContain("Ghost Flow");
     expect(screen.queryByTestId("developer-wf-detail")).toBeNull();
+  });
+
+  it("renders structured workflow designGaps from detail", async () => {
+    listWorkflows.mockResolvedValue([
+      { workflowName: "Simple Workflow", defaultWorkflow: true, workflowSteps: [] },
+    ]);
+    getWorkflowDetail.mockResolvedValue({
+      workflowName: "Simple Workflow",
+      defaultWorkflow: true,
+      workflowSteps: [],
+      designGaps: [{ code: "WF_SERVER_GAP", message: "Server workflow gap" }],
+    });
+    render(<WorkflowsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-table")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-wf-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-wf-detail")).toBeTruthy();
+    });
+    const gap = screen
+      .getByTestId("developer-wf-gaps")
+      .querySelector('li[data-gap-code="WF_SERVER_GAP"]');
+    expect(gap?.textContent).toBe("Server workflow gap");
   });
 });

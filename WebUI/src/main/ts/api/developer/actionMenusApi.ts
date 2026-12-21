@@ -20,6 +20,7 @@ import {
   resolveActionMenuObjectGuid,
 } from "../displayFormatGuid";
 import { PATHS } from "../paths";
+import type { DesignGap } from "./designGaps";
 import type {
   ActionMenu,
   ActionMenuModeUIContext,
@@ -151,10 +152,10 @@ export function visibilityContextName(
 }
 
 /**
- * Catalog-level design gaps. Create/save/delete, UI-03 usage/command/visibility,
+ * Catalog-level structured design gaps. Create/save/delete, UI-03 usage/command/visibility,
  * and UI-04 cascading children write from this chrome.
  */
-export const ACTION_MENU_DESIGN_GAPS: string[] = [];
+export const ACTION_MENU_DESIGN_GAPS: DesignGap[] = [];
 
 function asArray<T>(payload: unknown): T[] {
   if (payload == null) return [];

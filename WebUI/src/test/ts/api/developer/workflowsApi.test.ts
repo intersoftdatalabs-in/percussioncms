@@ -29,6 +29,9 @@ import {
   workflowStepDeletePath,
   workflowTransitionDeletePath,
   getWorkflowAllowedContentTypes,
+  getWorkflowDetail,
+  listWorkflows,
+  WORKFLOW_DESIGN_GAPS,
   isNonNegativeApprovalCount,
   isPositiveMinuteInterval,
   updateTransitionAction,
@@ -310,6 +313,47 @@ describe("parseWorkflowDetail (#3562)", () => {
     expect(() => parseWorkflowDetail(null)).toThrow(/not found or empty/);
     expect(() => parseWorkflowDetail([])).toThrow(/not found or empty/);
     expect(() => parseWorkflowDetail("nope")).toThrow(/not found or empty/);
+  });
+});
+
+describe("workflow designGaps (structured contract #8822)", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function jsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  it("fills the structured fallback when list and detail omit designGaps", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse([{ workflowName: "Simple Workflow", defaultWorkflow: true }]),
+    );
+    const list = await listWorkflows();
+    expect(list[0].designGaps).toEqual(WORKFLOW_DESIGN_GAPS);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ workflowName: "Simple Workflow" }));
+    const detail = await getWorkflowDetail("Simple Workflow");
+    expect(detail.designGaps).toEqual(WORKFLOW_DESIGN_GAPS);
+  });
+
+  it("preserves server-provided structured designGaps on detail", async () => {
+    const gaps = [{ code: "WF_SERVER_GAP", message: "Server gap note" }];
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ workflowName: "Simple Workflow", designGaps: gaps }),
+    );
+    const detail = await getWorkflowDetail("Simple Workflow");
+    expect(detail.designGaps).toEqual(gaps);
   });
 });
 

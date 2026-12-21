@@ -7,11 +7,13 @@ import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { isApiError } from "../api/client";
 import { objectGuidString } from "../api/displayFormatGuid";
 import {
+  SITE_DESIGN_GAPS,
   coerceDisplayString,
   deleteSite,
   getSite,
   updateSite,
 } from "../api/developer/sitesApi";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import type { NamedObjectRef, SiteDef } from "../api/developer/types";
 import { listWorkflows } from "../api/developer/workflowsApi";
 import {
@@ -73,9 +75,7 @@ export function SiteDetailPanel({
   const siteKey = coerceDisplayString(site.name);
   const objectGuid = objectGuidString(site.guid);
   const gaps =
-    site.designGaps && site.designGaps.length
-      ? site.designGaps
-      : [DEV_MSG.SITE_GAP_PUBLISH];
+    site.designGaps && site.designGaps.length ? site.designGaps : SITE_DESIGN_GAPS;
 
   const bootstrap = useSpaBootstrap();
   const [description, setDescription] = useState(site.description || "");
@@ -532,7 +532,9 @@ export function SiteDetailPanel({
             <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SITE_GAPS}</h3>
             <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
               {gaps.map((g, i) => (
-                <li key={`${g}-${i}`}>{g}</li>
+                <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                  {formatDesignGap(g)}
+                </li>
               ))}
             </ul>
           </section>

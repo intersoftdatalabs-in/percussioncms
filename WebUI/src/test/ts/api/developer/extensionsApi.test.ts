@@ -264,9 +264,13 @@ describe("extension wire wrap", () => {
   });
 
   it("keeps EXTENSION_DESIGN_GAPS empty now that writes ship", () => {
-    expect(EXTENSION_DESIGN_GAPS.some((g) => /install/i.test(g))).toBe(false);
-    expect(EXTENSION_DESIGN_GAPS.some((g) => /method map/i.test(g))).toBe(false);
-    expect(EXTENSION_DESIGN_GAPS.some((g) => /parameter dialog/i.test(g))).toBe(false);
+    expect(EXTENSION_DESIGN_GAPS.some((g) => /install/i.test(g.message ?? ""))).toBe(false);
+    expect(EXTENSION_DESIGN_GAPS.some((g) => /method map/i.test(g.message ?? ""))).toBe(
+      false,
+    );
+    expect(
+      EXTENSION_DESIGN_GAPS.some((g) => /parameter dialog/i.test(g.message ?? "")),
+    ).toBe(false);
     expect(EXTENSION_DESIGN_GAPS).toEqual([]);
   });
 
@@ -390,16 +394,17 @@ describe("extensionsApi write paths", () => {
   });
 
   it("preserves server-provided designGaps on GET detail without client filtering", async () => {
+    const gaps = [{ code: "EX_SERVER_GAP", message: "Server gap note" }];
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
         Extension: {
           extensionName: "sys_add",
-          designGaps: ["Server gap note"],
+          designGaps: gaps,
         },
       }),
     );
     const detail = await getExtensionDetail("sys_add");
-    expect(detail.designGaps).toEqual(["Server gap note"]);
+    expect(detail.designGaps).toEqual(gaps);
   });
 
   it("POSTs create body to /services/extensions", async () => {
