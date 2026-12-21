@@ -25,6 +25,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.apibridge.mkd.MkdGcmBackendException;
 import com.percussion.apibridge.mkd.MkdGcmCorrectionService;
 import com.percussion.apibridge.mkd.MkdLanguageConfig;
 import com.percussion.rest.i18n.I18nCorrectionResult;
@@ -110,6 +111,42 @@ public class I18nCorrectionsAdaptorImplTest {
     setProp(MkdLanguageConfig.PROP_ROLES, "Translations_Team, Admin");
     assertTrue(MkdLanguageConfig.userInAllowedRoles(List.of("Admin")));
     assertTrue(!MkdLanguageConfig.userInAllowedRoles(List.of("Editor")));
+  }
+
+  @Test
+  public void unavailableGcmTransportFailsExplicitlyWhenEnabled() throws Exception {
+    setProp(MkdLanguageConfig.PROP_ENABLED, "true");
+    setProp(MkdLanguageConfig.PROP_ROLES, "*");
+    I18nCorrectionsAdaptorImpl adaptor =
+        new I18nCorrectionsAdaptorImpl(new MkdGcmCorrectionService(), () -> List.of("Admin"));
+
+    IllegalStateException ex =
+        assertThrows(IllegalStateException.class, () -> adaptor.submit(sampleBody()));
+    assertTrue(ex.getMessage().toLowerCase().contains("not available"));
+  }
+
+  @Test
+  public void rejectsNullGcmMessageIdInsteadOfReportingOk() throws Exception {
+    MkdGcmCorrectionService gcm = mock(MkdGcmCorrectionService.class);
+    when(gcm.postCorrection(any())).thenReturn(null);
+    setProp(MkdLanguageConfig.PROP_ENABLED, "true");
+    setProp(MkdLanguageConfig.PROP_ROLES, "*");
+    I18nCorrectionsAdaptorImpl adaptor =
+        new I18nCorrectionsAdaptorImpl(gcm, () -> List.of("Admin"));
+
+    assertThrows(MkdGcmBackendException.class, () -> adaptor.submit(sampleBody()));
+  }
+
+  @Test
+  public void rejectsBlankGcmMessageIdInsteadOfReportingOk() throws Exception {
+    MkdGcmCorrectionService gcm = mock(MkdGcmCorrectionService.class);
+    when(gcm.postCorrection(any())).thenReturn("   ");
+    setProp(MkdLanguageConfig.PROP_ENABLED, "true");
+    setProp(MkdLanguageConfig.PROP_ROLES, "*");
+    I18nCorrectionsAdaptorImpl adaptor =
+        new I18nCorrectionsAdaptorImpl(gcm, () -> List.of("Admin"));
+
+    assertThrows(MkdGcmBackendException.class, () -> adaptor.submit(sampleBody()));
   }
 
   @Test

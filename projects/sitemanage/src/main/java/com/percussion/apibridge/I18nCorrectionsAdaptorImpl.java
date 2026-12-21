@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static com.percussion.webservices.PSWebserviceUtils.getUserRoles;
 
+import com.percussion.apibridge.mkd.MkdGcmBackendException;
 import com.percussion.apibridge.mkd.MkdGcmCorrectionService;
 import com.percussion.apibridge.mkd.MkdLanguageConfig;
 import com.percussion.rest.i18n.I18nCorrectionResult;
@@ -98,6 +99,10 @@ public class I18nCorrectionsAdaptorImpl implements I18nCorrectionsAdaptor {
     }
 
     String mid = gcmService.postCorrection(submission);
+    if (StringUtils.isBlank(mid)) {
+      // Explicit failure: never report "ok" with no GCM message id when the transport is dead.
+      throw new MkdGcmBackendException("GCM transport returned no message id for the correction");
+    }
     return I18nCorrectionResult.ok(mid);
   }
 }
