@@ -32,6 +32,7 @@ import {
   type ItemRevisionsSummary,
 } from "../api/contentExplorer/itemRevisionsApi";
 import { message } from "../i18n/message";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { EXPLORER_MSG } from "./messages";
 import {
   RevisionRestoreConfirmDialog,
@@ -432,62 +433,57 @@ export function RevisionsPanel(props: RevisionsPanelProps): React.JSX.Element {
           </p>
         ) : (
           <>
-          <table data-testid="revisions-table" style={{ width: "100%" }}>
-            <thead>
-              <tr>
-                <th>{message(EXPLORER_MSG.REVISIONS_COL_REV)}</th>
-                <th>{message(EXPLORER_MSG.REVISIONS_COL_DATE)}</th>
-                <th>{message(EXPLORER_MSG.REVISIONS_COL_USER)}</th>
-                <th>{message(EXPLORER_MSG.REVISIONS_COL_STATUS)}</th>
-                <th>{message(EXPLORER_MSG.REVISIONS_COL_ACTIONS)}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.revisions.map((rev) => {
-                const isCurrent = headRev > 0 && rev.revId === headRev;
-                const canRestore = data.restorable && !isCurrent;
-                return (
-                  <tr
-                    key={rev.revId}
-                    data-testid={`revisions-row-${rev.revId}`}
-                    data-current={isCurrent ? "true" : "false"}
-                  >
-                    <td>
-                      {rev.revId}
-                      {isCurrent ? (
-                        <span
-                          data-testid="revisions-current"
-                          data-current-rev={String(rev.revId)}
-                        >
-                          {" "}
-                          {message(EXPLORER_MSG.REVISIONS_CURRENT)}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td>{rev.lastModifiedDate}</td>
-                    <td>{rev.lastModifier}</td>
-                    <td>{rev.status}</td>
-                    <td>
-                      {canRestore ? (
-                        <button
-                          type="button"
-                          data-testid={`revisions-restore-${rev.revId}`}
-                          disabled={restoringRev != null}
-                          onClick={() => {
-                            void handleRestore(rev.revId);
-                          }}
-                        >
-                          {message(EXPLORER_MSG.REVISIONS_RESTORE)}
-                        </button>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <SimpleCatalogTable
+            tableTestId="revisions-table"
+            rowTestId="revisions-row"
+            columns={[
+              message(EXPLORER_MSG.REVISIONS_COL_REV),
+              message(EXPLORER_MSG.REVISIONS_COL_DATE),
+              message(EXPLORER_MSG.REVISIONS_COL_USER),
+              message(EXPLORER_MSG.REVISIONS_COL_STATUS),
+              message(EXPLORER_MSG.REVISIONS_COL_ACTIONS),
+            ]}
+            rows={data.revisions.map((rev) => {
+              const isCurrent = headRev > 0 && rev.revId === headRev;
+              const canRestore = data.restorable && !isCurrent;
+              return {
+                key: String(rev.revId),
+                testId: `revisions-row-${rev.revId}`,
+                dataAttrs: { "data-current": isCurrent ? "true" : "false" },
+                cells: [
+                  <>
+                    {rev.revId}
+                    {isCurrent ? (
+                      <span
+                        data-testid="revisions-current"
+                        data-current-rev={String(rev.revId)}
+                      >
+                        {" "}
+                        {message(EXPLORER_MSG.REVISIONS_CURRENT)}
+                      </span>
+                    ) : null}
+                  </>,
+                  rev.lastModifiedDate,
+                  rev.lastModifier,
+                  rev.status,
+                  canRestore ? (
+                    <button
+                      type="button"
+                      data-testid={`revisions-restore-${rev.revId}`}
+                      disabled={restoringRev != null}
+                      onClick={() => {
+                        void handleRestore(rev.revId);
+                      }}
+                    >
+                      {message(EXPLORER_MSG.REVISIONS_RESTORE)}
+                    </button>
+                  ) : (
+                    "—"
+                  ),
+                ],
+              };
+            })}
+          />
           <div
             data-testid="revisions-compare"
             style={{ marginTop: 12 }}
@@ -568,37 +564,32 @@ export function RevisionsPanel(props: RevisionsPanelProps): React.JSX.Element {
               </p>
             ) : null}
             {compareResult && compareResult.fields.length > 0 ? (
-              <table
-                data-testid="revisions-compare-table"
-                style={{ width: "100%", marginTop: 8 }}
-              >
-                <thead>
-                  <tr>
-                    <th>{message(EXPLORER_MSG.REVISIONS_COMPARE_COL_FIELD)}</th>
-                    <th>{message(EXPLORER_MSG.REVISIONS_COMPARE_COL_LEFT)}</th>
-                    <th>{message(EXPLORER_MSG.REVISIONS_COMPARE_COL_RIGHT)}</th>
-                    <th>{message(EXPLORER_MSG.REVISIONS_COL_STATUS)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {compareResult.fields.map((field) => (
-                    <tr
-                      key={field.name}
-                      data-testid={`revisions-compare-row-${field.name}`}
-                      data-testid-changed={field.changed ? "true" : "false"}
-                    >
-                      <td>{field.name}</td>
-                      <td>{field.leftValue}</td>
-                      <td>{field.rightValue}</td>
-                      <td>
-                        {field.changed
-                          ? message(EXPLORER_MSG.REVISIONS_COMPARE_CHANGED)
-                          : message(EXPLORER_MSG.REVISIONS_COMPARE_SAME)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <SimpleCatalogTable
+                tableTestId="revisions-compare-table"
+                tableStyle={{ marginTop: 8 }}
+                rowTestId="revisions-compare-row"
+                columns={[
+                  message(EXPLORER_MSG.REVISIONS_COMPARE_COL_FIELD),
+                  message(EXPLORER_MSG.REVISIONS_COMPARE_COL_LEFT),
+                  message(EXPLORER_MSG.REVISIONS_COMPARE_COL_RIGHT),
+                  message(EXPLORER_MSG.REVISIONS_COL_STATUS),
+                ]}
+                rows={compareResult.fields.map((field) => ({
+                  key: field.name,
+                  testId: `revisions-compare-row-${field.name}`,
+                  dataAttrs: {
+                    "data-testid-changed": field.changed ? "true" : "false",
+                  },
+                  cells: [
+                    field.name,
+                    field.leftValue,
+                    field.rightValue,
+                    field.changed
+                      ? message(EXPLORER_MSG.REVISIONS_COMPARE_CHANGED)
+                      : message(EXPLORER_MSG.REVISIONS_COMPARE_SAME),
+                  ],
+                }))}
+              />
             ) : null}
           </div>
           </>
@@ -608,26 +599,26 @@ export function RevisionsPanel(props: RevisionsPanelProps): React.JSX.Element {
           {message(EXPLORER_MSG.REVISIONS_AUDIT_EMPTY)}
         </p>
       ) : (
-        <table data-testid="revisions-audit-table" style={{ width: "100%" }}>
-          <thead>
-            <tr>
-              <th>{message(EXPLORER_MSG.REVISIONS_COL_DATE)}</th>
-              <th>{message(EXPLORER_MSG.REVISIONS_COL_USER)}</th>
-              <th>{message(EXPLORER_MSG.REVISIONS_COL_TYPE)}</th>
-              <th>{message(EXPLORER_MSG.REVISIONS_COL_COMMENT)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {auditComments.map((c, i) => (
-              <tr key={`${c.commentDate}-${i}`} data-testid={`audit-row-${i}`}>
-                <td data-testid={`audit-date-${i}`}>{c.commentDate}</td>
-                <td data-testid={`audit-user-${i}`}>{c.commenter}</td>
-                <td data-testid={`audit-type-${i}`}>{c.commentType}</td>
-                <td data-testid={`audit-comment-${i}`}>{c.comment}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SimpleCatalogTable
+          tableTestId="revisions-audit-table"
+          rowTestId="audit-row"
+          columns={[
+            message(EXPLORER_MSG.REVISIONS_COL_DATE),
+            message(EXPLORER_MSG.REVISIONS_COL_USER),
+            message(EXPLORER_MSG.REVISIONS_COL_TYPE),
+            message(EXPLORER_MSG.REVISIONS_COL_COMMENT),
+          ]}
+          rows={auditComments.map((c, i) => ({
+            key: `${c.commentDate}-${i}`,
+            testId: `audit-row-${i}`,
+            cells: [
+              { content: c.commentDate, testId: `audit-date-${i}` },
+              { content: c.commenter, testId: `audit-user-${i}` },
+              { content: c.commentType, testId: `audit-type-${i}` },
+              { content: c.comment, testId: `audit-comment-${i}` },
+            ],
+          }))}
+        />
       )}
       {pendingRev != null ? (
         <RevisionRestoreConfirmDialog

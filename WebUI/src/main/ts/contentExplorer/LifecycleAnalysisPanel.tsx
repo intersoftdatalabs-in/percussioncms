@@ -34,6 +34,7 @@ import {
 import { fetchItemPublishingHistory } from "../api/publishing/itemHistoryApi";
 import type { ItemPublishingHistory } from "../publishing/itemHistory";
 import { message } from "../i18n/message";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { EXPLORER_MSG } from "./messages";
 
 export interface LifecycleAnalysisPanelProps {
@@ -129,8 +130,6 @@ export function LifecycleAnalysisPanel(
     padding: 12,
     background: "#fff",
   };
-  const tableStyle: React.CSSProperties = { width: "100%" };
-
   const revisionsDone = revisions.kind !== "loading";
   const publishingDone = publishing.kind !== "loading";
   if (!revisionsDone || !publishingDone) {
@@ -207,36 +206,36 @@ export function LifecycleAnalysisPanel(
           {message(EXPLORER_MSG.LIFECYCLE_EMPTY_REVISIONS)}
         </p>
       ) : (
-        <table data-testid="lifecycle-revisions-table" style={tableStyle}>
-          <thead>
-            <tr>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_REV)}</th>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_DATE)}</th>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_USER)}</th>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_STATUS)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summary.revisions.map((rev) => (
-              <tr key={rev.revId} data-testid={`lifecycle-revision-row-${rev.revId}`}>
-                <td>
-                  {rev.revId}
-                  {headRev === rev.revId ? (
-                    <span
-                      style={{ marginLeft: 8, color: "#555" }}
-                      data-testid="lifecycle-revisions-current"
-                    >
-                      {message(EXPLORER_MSG.REVISIONS_CURRENT)}
-                    </span>
-                  ) : null}
-                </td>
-                <td>{rev.lastModifiedDate}</td>
-                <td>{rev.lastModifier}</td>
-                <td>{rev.status}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SimpleCatalogTable
+          tableTestId="lifecycle-revisions-table"
+          rowTestId="lifecycle-revision-row"
+          columns={[
+            { label: message(EXPLORER_MSG.REVISIONS_COL_REV), scope: "col" },
+            { label: message(EXPLORER_MSG.REVISIONS_COL_DATE), scope: "col" },
+            { label: message(EXPLORER_MSG.REVISIONS_COL_USER), scope: "col" },
+            { label: message(EXPLORER_MSG.REVISIONS_COL_STATUS), scope: "col" },
+          ]}
+          rows={summary.revisions.map((rev) => ({
+            key: String(rev.revId),
+            testId: `lifecycle-revision-row-${rev.revId}`,
+            cells: [
+              <>
+                {rev.revId}
+                {headRev === rev.revId ? (
+                  <span
+                    style={{ marginLeft: 8, color: "#555" }}
+                    data-testid="lifecycle-revisions-current"
+                  >
+                    {message(EXPLORER_MSG.REVISIONS_CURRENT)}
+                  </span>
+                ) : null}
+              </>,
+              rev.lastModifiedDate,
+              rev.lastModifier,
+              rev.status,
+            ],
+          }))}
+        />
       )}
 
       <h3 data-testid="lifecycle-workflow-heading">
@@ -251,26 +250,26 @@ export function LifecycleAnalysisPanel(
           {message(EXPLORER_MSG.LIFECYCLE_EMPTY_WORKFLOW)}
         </p>
       ) : (
-        <table data-testid="lifecycle-audit-table" style={tableStyle}>
-          <thead>
-            <tr>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_DATE)}</th>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_USER)}</th>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_TYPE)}</th>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_COMMENT)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {auditComments.map((c, i) => (
-              <tr key={`${c.commentDate}-${i}`} data-testid={`lifecycle-audit-row-${i}`}>
-                <td data-testid={`lifecycle-audit-date-${i}`}>{c.commentDate}</td>
-                <td data-testid={`lifecycle-audit-user-${i}`}>{c.commenter}</td>
-                <td data-testid={`lifecycle-audit-type-${i}`}>{c.commentType}</td>
-                <td data-testid={`lifecycle-audit-comment-${i}`}>{c.comment}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SimpleCatalogTable
+          tableTestId="lifecycle-audit-table"
+          rowTestId="lifecycle-audit-row"
+          columns={[
+            { label: message(EXPLORER_MSG.REVISIONS_COL_DATE), scope: "col" },
+            { label: message(EXPLORER_MSG.REVISIONS_COL_USER), scope: "col" },
+            { label: message(EXPLORER_MSG.REVISIONS_COL_TYPE), scope: "col" },
+            { label: message(EXPLORER_MSG.REVISIONS_COL_COMMENT), scope: "col" },
+          ]}
+          rows={auditComments.map((c, i) => ({
+            key: `${c.commentDate}-${i}`,
+            testId: `lifecycle-audit-row-${i}`,
+            cells: [
+              { content: c.commentDate, testId: `lifecycle-audit-date-${i}` },
+              { content: c.commenter, testId: `lifecycle-audit-user-${i}` },
+              { content: c.commentType, testId: `lifecycle-audit-type-${i}` },
+              { content: c.comment, testId: `lifecycle-audit-comment-${i}` },
+            ],
+          }))}
+        />
       )}
 
       <h3 data-testid="lifecycle-publishing-heading">
@@ -285,34 +284,32 @@ export function LifecycleAnalysisPanel(
           {message(EXPLORER_MSG.LIFECYCLE_EMPTY_PUBLISHING)}
         </p>
       ) : (
-        <table data-testid="lifecycle-pubhistory-table" style={tableStyle}>
-          <thead>
-            <tr>
-              <th scope="col">{message(EXPLORER_MSG.LIFECYCLE_COL_SERVER)}</th>
-              <th scope="col">{message(EXPLORER_MSG.LIFECYCLE_COL_LOCATION)}</th>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_REV)}</th>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_DATE)}</th>
-              <th scope="col">{message(EXPLORER_MSG.LIFECYCLE_COL_OPERATION)}</th>
-              <th scope="col">{message(EXPLORER_MSG.REVISIONS_COL_STATUS)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {pubRows.map((row, i) => (
-              <tr key={`${row.server ?? ""}-${row.location ?? ""}-${i}`} data-testid={`lifecycle-pubhistory-row-${i}`}>
-                <td>{row.server ?? ""}</td>
-                <td>{row.location ?? ""}</td>
-                <td>
-                  {row.revisionId == null || row.revisionId === ""
-                    ? ""
-                    : String(row.revisionId)}
-                </td>
-                <td>{formatCellDate(row.publishedDate)}</td>
-                <td>{row.operation ?? ""}</td>
-                <td>{row.status ?? ""}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SimpleCatalogTable
+          tableTestId="lifecycle-pubhistory-table"
+          rowTestId="lifecycle-pubhistory-row"
+          columns={[
+            { label: message(EXPLORER_MSG.LIFECYCLE_COL_SERVER), scope: "col" },
+            { label: message(EXPLORER_MSG.LIFECYCLE_COL_LOCATION), scope: "col" },
+            { label: message(EXPLORER_MSG.REVISIONS_COL_REV), scope: "col" },
+            { label: message(EXPLORER_MSG.REVISIONS_COL_DATE), scope: "col" },
+            { label: message(EXPLORER_MSG.LIFECYCLE_COL_OPERATION), scope: "col" },
+            { label: message(EXPLORER_MSG.REVISIONS_COL_STATUS), scope: "col" },
+          ]}
+          rows={pubRows.map((row, i) => ({
+            key: `${row.server ?? ""}-${row.location ?? ""}-${i}`,
+            testId: `lifecycle-pubhistory-row-${i}`,
+            cells: [
+              row.server ?? "",
+              row.location ?? "",
+              row.revisionId == null || row.revisionId === ""
+                ? ""
+                : String(row.revisionId),
+              formatCellDate(row.publishedDate),
+              row.operation ?? "",
+              row.status ?? "",
+            ],
+          }))}
+        />
       )}
     </section>
   );

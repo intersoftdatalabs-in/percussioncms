@@ -10,8 +10,13 @@ import {
   CatalogStatus,
   SimpleCatalogTable,
 } from "../../../main/ts/developer/CatalogTable";
+import { SimpleCatalogTable as PromotedSimpleCatalogTable } from "../../../main/ts/components/CatalogTable";
 
 describe("CatalogTable helpers", () => {
+  it("developer path re-exports the promoted components implementation (#8730)", () => {
+    expect(PromotedSimpleCatalogTable).toBe(SimpleCatalogTable);
+  });
+
   it("CatalogHint renders children", () => {
     render(<CatalogHint>browse hint</CatalogHint>);
     expect(screen.getByText("browse hint")).toBeTruthy();
@@ -253,5 +258,119 @@ describe("CatalogTable helpers", () => {
     expect(idHeader.textContent).toBe("Id");
     expect(idHeader.getAttribute("title")).toBe("identifier");
     expect(idHeader.getAttribute("data-col")).toBe("id");
+  });
+
+  it("promoted extensions: cell specs, column aria, custom row keyboard/drag, no-wrap (#8730)", () => {
+    const onKey = vi.fn();
+    const onDragStart = vi.fn();
+    const tbodyRef = React.createRef<HTMLTableSectionElement>();
+    render(
+      <SimpleCatalogTable
+        tableTestId="ext-table"
+        tableStyle={{ fontSize: "0.8rem" }}
+        ariaRowCount={42}
+        ariaBusy
+        theadStyle={{ position: "sticky" }}
+        tbodyRef={tbodyRef}
+        tbodyDataAttrs={{ "data-mkd-lang-ignore": "1" }}
+        wrapInScrollContainer={false}
+        rowTestId="ext-row"
+        columns={[
+          {
+            label: "Date",
+            testId: "ext-col-date",
+            scope: "col",
+            ariaSort: "ascending",
+            ariaLabel: "Date sorted",
+          },
+          { label: "", testId: "ext-col-icon", ariaLabel: "Icon" },
+        ]}
+        rows={[
+          {
+            key: "r1",
+            testId: "ext-row-custom",
+            role: "row",
+            tabIndex: -1,
+            ariaRowIndex: 3,
+            ariaDisabled: true,
+            draggable: true,
+            onDragStart,
+            onKeyDown: (e) => {
+              if (e.key === "ArrowDown") onKey(e.key);
+            },
+            cells: [
+              {
+                content: "2026-01-01",
+                testId: "ext-cell-date",
+                title: "modified",
+                style: { padding: "2px 10px" },
+              },
+              "icon-cell",
+            ],
+          },
+        ]}
+      />,
+    );
+    const table = screen.getByTestId("ext-table");
+    // No scroll wrapper: the table's parent is the render container itself,
+    // not an overflow-x:auto wrapper div.
+    expect((table.parentElement as HTMLElement | null)?.style.overflowX).not.toBe(
+      "auto",
+    );
+    expect(table.getAttribute("aria-rowcount")).toBe("42");
+    expect(table.getAttribute("aria-busy")).toBe("true");
+    expect(table.tagName).toBe("TABLE");
+    expect(tbodyRef.current?.getAttribute("data-mkd-lang-ignore")).toBe("1");
+    const dateHeader = screen.getByTestId("ext-col-date");
+    expect(dateHeader.getAttribute("scope")).toBe("col");
+    expect(dateHeader.getAttribute("aria-sort")).toBe("ascending");
+    expect(dateHeader.getAttribute("aria-label")).toBe("Date sorted");
+    expect(screen.getByTestId("ext-col-icon").getAttribute("aria-label")).toBe(
+      "Icon",
+    );
+    const cell = screen.getByTestId("ext-cell-date");
+    expect(cell.textContent).toBe("2026-01-01");
+    expect(cell.getAttribute("title")).toBe("modified");
+    expect(cell.style.padding).toBe("2px 10px");
+    const row = screen.getByTestId("ext-row-custom");
+    expect(row.getAttribute("role")).toBe("row");
+    expect(row.tabIndex).toBe(-1);
+    expect(row.getAttribute("aria-rowindex")).toBe("3");
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    expect(row.getAttribute("draggable")).toBe("true");
+    fireEvent.keyDown(row, { key: "ArrowDown" });
+    expect(onKey).toHaveBeenCalledWith("ArrowDown");
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(onKey).toHaveBeenCalledTimes(1);
+    fireEvent.dragStart(row);
+    expect(onDragStart).toHaveBeenCalledTimes(1);
+  });
+
+  it("custom onKeyDown replaces the default Enter/Space activation (#8730)", () => {
+    const onRow = vi.fn();
+    const onKey = vi.fn();
+    render(
+      <SimpleCatalogTable
+        tableTestId="key-table"
+        rowTestId="key-row"
+        columns={["Name"]}
+        rows={[
+          {
+            key: "r1",
+            onClick: onRow,
+            onKeyDown: () => onKey(),
+            cells: ["Row"],
+          },
+        ]}
+      />,
+    );
+    const row = screen.getByTestId("key-row-0");
+    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.keyDown(row, { key: " " });
+    expect(onKey).toHaveBeenCalledTimes(2);
+    expect(onRow).not.toHaveBeenCalled();
+    expect(screen.getByTestId("key-table").parentElement?.tagName).toBe(
+      "DIV",
+    );
   });
 });
