@@ -18,6 +18,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { extractRestErrorMessage, isApiError } from "../api/client";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import {
   jacksonSingularAsList,
   jacksonSingularAsStringList,
@@ -6401,8 +6402,10 @@ export function PipelineDetailPanel({
                 <section data-testid="developer-pipe-gaps">
                   <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.PIPE_GAPS}</h3>
                   <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                    {detail.designGaps.map((g) => (
-                      <li key={g}>{g}</li>
+                    {detail.designGaps.map((g, i) => (
+                      <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                        {formatDesignGap(g)}
+                      </li>
                     ))}
                   </ul>
                 </section>

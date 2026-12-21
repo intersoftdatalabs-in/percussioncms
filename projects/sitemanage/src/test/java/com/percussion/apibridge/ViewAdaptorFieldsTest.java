@@ -305,7 +305,7 @@ class ViewAdaptorFieldsTest {
   void designGaps_omitFieldCriterionClaim() {
     assertFalse(
         ViewAdaptor.DESIGN_GAPS.stream()
-            .anyMatch(g -> g.toLowerCase().contains("field criterion")));
+            .anyMatch(g -> g.getMessage().toLowerCase().contains("field criterion")));
   }
 
   private static ViewFieldSummary criterion(String name, String op, String value, int position) {

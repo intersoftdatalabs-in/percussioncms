@@ -27,6 +27,7 @@ import { DeveloperObjectEditor, type DeveloperObjectTab } from "./DeveloperObjec
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import {
   RELATIONSHIP_TYPE_CATEGORIES,
   RELATIONSHIP_TYPE_EXECUTION_CONTEXTS,
@@ -1483,8 +1484,10 @@ export function RelationshipTypeDetailPanel({
         <section style={{ marginTop: "16px" }} data-testid="developer-rt-gaps">
           <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.RT_GAPS}</h3>
           <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-            {gaps.map((g) => (
-              <li key={g}>{g}</li>
+            {gaps.map((g, i) => (
+              <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                {formatDesignGap(g)}
+              </li>
             ))}
           </ul>
         </section>

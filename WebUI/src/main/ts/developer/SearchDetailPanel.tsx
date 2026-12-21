@@ -18,7 +18,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
 import { isApiError } from "../api/client";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import {
+  SEARCH_DESIGN_GAPS,
   SEARCH_NAME_MAX,
   SEARCH_TYPE_CUSTOM,
   SEARCH_TYPE_STANDARD,
@@ -875,7 +877,7 @@ export function SearchDetailPanel({
   const gapList =
     detail != null && detail.designGaps && detail.designGaps.length > 0
       ? detail.designGaps
-      : [DEV_MSG.SR_GAP_VIEWS];
+      : SEARCH_DESIGN_GAPS;
 
   if (isNew) {
     return (
@@ -1186,8 +1188,10 @@ export function SearchDetailPanel({
               <section style={{ marginTop: "16px" }} data-testid="developer-sr-gaps">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.SR_GAPS}</h3>
                 <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                  {gapList.map((g) => (
-                    <li key={g}>{g}</li>
+                  {gapList.map((g, i) => (
+                    <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                      {formatDesignGap(g)}
+                    </li>
                   ))}
                 </ul>
               </section>

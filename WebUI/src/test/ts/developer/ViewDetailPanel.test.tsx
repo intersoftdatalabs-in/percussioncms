@@ -57,7 +57,7 @@ const sampleDetail = {
   caseSensitive: true,
   guid: { stringValue: "0-27-3" },
   fields: [{ fieldName: "sys_contentid", operator: "=", fieldValue: "1", fieldType: "number" }],
-  designGaps: ["gap-a"],
+  designGaps: [{ code: "VW_PACKAGED_IMMUTABLE", message: "gap-a" }],
 };
 
 describe("ViewDetailPanel", () => {
@@ -88,7 +88,9 @@ describe("ViewDetailPanel", () => {
     expect(
       screen.getByTestId("developer-vw-field-row-0").getAttribute("data-vw-field-name"),
     ).toBe("sys_contentid");
-    expect(screen.getByTestId("developer-vw-gaps").textContent).toContain("gap-a");
+    const vwGaps = screen.getByTestId("developer-vw-gaps");
+    expect(vwGaps.textContent).toContain("gap-a");
+    expect(vwGaps.querySelector('li[data-gap-code="VW_PACKAGED_IMMUTABLE"]')).toBeTruthy();
     expect(getViewDetail).toHaveBeenCalledWith("My View");
     const acl = screen.getByTestId("developer-vw-acl-stub");
     expect(acl.getAttribute("data-object-kind")).toBe("view");

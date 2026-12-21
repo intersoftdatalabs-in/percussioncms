@@ -352,7 +352,7 @@ class RelationshipTypeAdaptorWriteTest {
     assertEquals(1, fetched.getCloneOverrides().size());
     assertEquals("sys_title", fetched.getCloneOverrides().get(0).getFieldName());
     assertFalse(
-        fetched.getDesignGaps().stream().anyMatch(g -> g.toLowerCase().contains("cloning field")));
+        fetched.getDesignGaps().stream().anyMatch(g -> g.getMessage().toLowerCase().contains("cloning field")));
 
     RelationshipType leave = new RelationshipType();
     leave.setLabel("still there");

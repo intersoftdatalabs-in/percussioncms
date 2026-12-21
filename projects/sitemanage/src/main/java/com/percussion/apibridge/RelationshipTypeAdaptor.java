@@ -32,6 +32,7 @@ import com.percussion.design.objectstore.PSRule;
 import com.percussion.design.objectstore.PSTextLiteral;
 import com.percussion.util.PSCollection;
 import com.percussion.extension.PSExtensionRef;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.Guid;
 import com.percussion.rest.relationshiptypes.IRelationshipTypeAdaptor;
 import com.percussion.rest.relationshiptypes.RelationshipType;
@@ -89,7 +90,7 @@ public class RelationshipTypeAdaptor implements IRelationshipTypeAdaptor {
    * Catalog-level capability notes. Attached on detail only (REST-GAPS-02 list dedup). Empty after
    * effect condition / execution-context write shipped.
    */
-  static final List<String> DESIGN_GAPS = List.of();
+  static final List<DesignGap> DESIGN_GAPS = List.of();
 
   private final IPSSystemDesignWs designWs;
   private final BooleanSupplier adminChecker;

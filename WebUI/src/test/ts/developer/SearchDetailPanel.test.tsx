@@ -57,7 +57,7 @@ const sampleDetail = {
   caseSensitive: false,
   guid: { stringValue: "0-26-7" },
   fields: [{ fieldName: "sys_title", operator: "=", fieldValue: "*", fieldType: "text" }],
-  designGaps: ["gap-a"],
+  designGaps: [{ code: "SR_VIEWS_SEPARATE_CATALOG", message: "gap-a" }],
 };
 
 describe("SearchDetailPanel", () => {
@@ -89,7 +89,11 @@ describe("SearchDetailPanel", () => {
         .getByTestId("developer-sr-field-row-0")
         .getAttribute("data-sr-field-name"),
     ).toBe("sys_title");
-    expect(screen.getByTestId("developer-sr-gaps").textContent).toContain("gap-a");
+    const srGaps = screen.getByTestId("developer-sr-gaps");
+    expect(srGaps.textContent).toContain("gap-a");
+    expect(
+      srGaps.querySelector('li[data-gap-code="SR_VIEWS_SEPARATE_CATALOG"]'),
+    ).toBeTruthy();
     expect(getSearchDetail).toHaveBeenCalledWith("All Content");
     const acl = screen.getByTestId("developer-sr-acl-stub");
     expect(acl.getAttribute("data-object-kind")).toBe("search");

@@ -24,6 +24,7 @@ import com.percussion.design.objectstore.server.PSServerXmlObjectStore;
 import com.percussion.design.objectstore.server.PSXmlObjectStoreLockerId;
 import com.percussion.error.PSNotLockedException;
 import com.percussion.error.PSNotFoundException;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.ObjectLockSummary;
 import com.percussion.rest.applicationfiles.ApplicationFileSummary;
 import com.percussion.rest.applicationfiles.IApplicationFileAdaptor;
@@ -98,7 +99,7 @@ public class ApplicationFileAdaptor implements IApplicationFileAdaptor {
   static final String SESSION_REQUIRED = "session and user are required for design lock";
 
   /** Remaining design notes on detail payloads (empty when the SY-05 write surface is complete). */
-  private static final List<String> DESIGN_GAPS = List.of();
+  static final List<DesignGap> DESIGN_GAPS = List.of();
 
   private final Function<PSSecurityToken, PSApplicationSummary[]> summaryLoader;
   private final ApplicationFileStore fileStore;

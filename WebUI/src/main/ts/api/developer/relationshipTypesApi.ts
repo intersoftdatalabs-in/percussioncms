@@ -17,7 +17,9 @@
 
 import { del, get, post, put } from "../client";
 import { PATHS } from "../paths";
+import { normalizeContentTypeDesignGaps } from "./contentTypeLists";
 import { asJacksonArray } from "./slotLists";
+import type { DesignGap } from "./designGaps";
 import type {
   RelationshipTypeCloneOverride,
   RelationshipTypeDef,
@@ -26,11 +28,12 @@ import type {
 } from "./types";
 
 /**
- * Catalog-level design gaps remaining after Admin write (REST-GAPS-02).
+ * Catalog-level design gaps remaining after Admin write (REST-GAPS-01/02).
  * Server omits these on list rows; detail re-attaches or SPA falls back here.
- * Create/update/delete of user types is supported — not listed.
+ * Create/update/delete of user types is supported — not listed. Structured
+ * `{ code, message }` matches {@code RelationshipTypeAdaptor.DESIGN_GAPS}.
  */
-export const RELATIONSHIP_TYPE_DESIGN_GAPS: string[] = [];
+export const RELATIONSHIP_TYPE_DESIGN_GAPS: DesignGap[] = [];
 
 /** Execution context names aligned with PSConditionalEffect RS_* XML types. */
 export const RELATIONSHIP_TYPE_EXECUTION_CONTEXTS: readonly string[] = [
@@ -229,7 +232,7 @@ export function coerceEffects(value: unknown): RelationshipTypeEffectSummary[] {
 }
 
 function normalizeWireRow(t: RelationshipTypeDef, fillGaps: boolean): RelationshipTypeDef {
-  const designGaps = coerceStringList(t.designGaps);
+  const designGaps = normalizeContentTypeDesignGaps(t.designGaps);
   return {
     ...t,
     effects: coerceEffects(t.effects),

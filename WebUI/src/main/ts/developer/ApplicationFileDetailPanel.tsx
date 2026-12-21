@@ -15,6 +15,7 @@ import {
   unlockApplicationFile,
   updateApplicationFile,
 } from "../api/developer/applicationFilesApi";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import type { ApplicationFileSummary } from "../api/developer/types";
 import { catalogColors, errorAlert, metaGrid, monoCell } from "./catalogStyles";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
@@ -762,7 +763,9 @@ export function ApplicationFileDetailPanel({
                   <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.APPFILE_GAPS}</h3>
                   <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                     {gaps.map((g, i) => (
-                      <li key={`${g}-${i}`}>{g}</li>
+                      <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                        {formatDesignGap(g)}
+                      </li>
                     ))}
                   </ul>
                 </section>

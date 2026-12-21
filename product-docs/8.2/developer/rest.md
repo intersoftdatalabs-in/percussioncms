@@ -2534,7 +2534,11 @@ save. There is no separate lock/unlock REST pair on this catalog. Field criterio
 editing is not supported on write. Execute (`POST …/execute`) runs standard views and
 path-safe custom URL views as described above.
 
-JSON objects use the `ViewDef` wire type. POST/PUT JSON is wrapped under a `ViewDef`
+JSON objects use the `ViewDef` wire type. Detail `designGaps` is a structured
+`{ code, message }` array; codes `VW_PACKAGED_IMMUTABLE` (Inbox-family / packaged
+`sys_cxViews` mutate is REST-protected) and `VW_SEARCHES_SEPARATE_CATALOG` (searches are a
+separate catalog) describe remaining limitations (list rows omit the catalog-level array).
+POST/PUT JSON is wrapped under a `ViewDef`
 root (JAXB/Jackson UNWRAP_ROOT_VALUE). Prefer the generated OpenAPI schema as the
 integration source of truth.
 
@@ -2660,7 +2664,9 @@ copied onto the trace.
 
 JSON list rows use `Application` / `ApplicationSummary`; detail uses `ApplicationDetail`
 (fields include `id`, `name`, `description`, `enabled`, `hidden`, `active`, `appRoot`,
-`appType`, `version`, `dataSets[]`, and `designGaps[]`). IR responses use the system
+`appType`, `version`, `dataSets[]`, and structured `designGaps[]` `{ code, message }` — code
+`PIPE_IR_GRAPH_WRITE_UNSUPPORTED` reports that the Pipe IR graph editor / classic XML write
+remain later slices). IR responses use the system
 `PipelineIrDocument` shape (`irVersion`, `source`, `app`, `resources[]` with stage presence,
 backend tank tables, mapper mappings, selector / updater summaries, and imported
 `resultPages[]` / HTML `resultPage` when present). Prefer the generated
@@ -3007,8 +3013,8 @@ unsupported (`designGaps` on detail). The Developer Pipelines detail **Problems*
 feature-detects this endpoint: a **404** yields a soft empty state so Test invoke, Pipe
 IR, HTTP tank save, and lifecycle chrome still work.
 
-Remaining gaps on detail (`designGaps`) include graph editor / classic XML write,
-enable/disable, and classic ZIP import/export.
+Remaining gaps on detail (`designGaps`) include the structured
+`PIPE_IR_GRAPH_WRITE_UNSUPPORTED` entry for graph editor / classic XML write.
 
 | Status | Typical meaning |
 |--------|-----------------|
@@ -3170,15 +3176,15 @@ content types** against this API. Content-type side chrome remains
 Some Developer detail payloads include a **`designGaps`** array so clients know what the REST
 surface does **not** yet match full Workbench / design-WS capability.
 
-### Structured shape (Content Type, Template, Slot, Shared Fields, System Definition, Controls, Locales, Server Configs)
+### Structured shape (all Developer detail DTOs)
 
 **Breaking change (REST-GAPS-01):** on **content type**, **template**, **slot**, **shared field
-group**, **system definition**, **CE control**, **locale**, and **server configuration** detail
-responses, `designGaps` is no longer a free-text string array. Each entry is a structured object
-(`{ "code", "message" }`). Integrators that treated entries as bare strings must update.
-Remaining Developer catalog peers (pipelines/applications, relationship types, searches, views)
-may still return string arrays until a later slice migrates them.
-There is no dual-shape / dual-version wire for the migrated paths in this release.
+group**, **system definition**, **CE control**, **locale**, **server configuration**,
+**pipeline application**, **application file**, **relationship type**, **search**, and **view**
+detail responses, `designGaps` is no longer a free-text string array. Each entry is a structured
+object (`{ "code", "message" }`). Integrators that treated entries as bare strings must update.
+All Developer detail DTOs that expose `designGaps` now use the structured shape;
+there is no dual-shape / dual-version wire for these paths in this release.
 
 On those migrated detail responses, each gap is a structured object:
 
@@ -3198,13 +3204,16 @@ On those migrated detail responses, each gap is a structured object:
 | **`code`** | Stable machine-readable id for SPA grouping, docs links, and future i18n keys |
 | **`message`** | English human-readable text for operators (this release) |
 
-Do **not** treat these entries as free-text strings on the migrated detail paths. Remaining
-Developer catalog detail resources may still return string arrays until migrated.
+Do **not** treat these entries as free-text strings on the migrated detail paths.
 
-Migrated detail gap codes in this slice: `SF_SYSTEM_DEF_SEPARATE` (shared field group),
-`SYS_SHARED_FIELDS_SEPARATE` (system definition), `CTL_SYSTEM_READONLY` (CE control detail),
-`LOC_FORMAT_CHAIN_RUNTIME_ONLY` (locale detail), and `CFG_CREATE_UNSUPPORTED` (server
-configuration detail).
+Migrated detail gap codes (core/content & system): `SF_SYSTEM_DEF_SEPARATE` (shared field
+group), `SYS_SHARED_FIELDS_SEPARATE` (system definition), `CTL_SYSTEM_READONLY` (CE control
+detail), `LOC_FORMAT_CHAIN_RUNTIME_ONLY` (locale detail), and `CFG_CREATE_UNSUPPORTED` (server
+configuration detail). Migrated detail gap codes (pipelines, application files, relationship
+types, searches, views): `PIPE_IR_GRAPH_WRITE_UNSUPPORTED` (pipeline application detail),
+`SR_VIEWS_SEPARATE_CATALOG` (search detail), `VW_PACKAGED_IMMUTABLE` and
+`VW_SEARCHES_SEPARATE_CATALOG` (view detail); application file and relationship type detail
+carry an empty structured array once their write surfaces are complete.
 
 **Content-type shipped-feature gaps retired (#8735):** `GET /services/contenttypes/{idOrName}`
 no longer emits the stale shipped-feature gap codes `CT_FIELD_RULE_EXPR`, `CT_ITEM_EXITS`,
@@ -3233,7 +3242,7 @@ constants), not as `no gaps'."
 
 Content-type detail may still include **extra** per-item gaps (for example control-resolution
 failures); those remain on the detail payload only. Structured `{ code, message }` entries apply
-on the migrated detail paths described above.
+on all migrated detail paths described above.
 
 ## Content editor controls (catalog)
 
@@ -3347,7 +3356,9 @@ read-only in the SPA) — see [Developer Relationship Types](id:admin-developer-
 | `PUT` | `/services/relationshiptypes/{idOrName}` | **Admin.** Update mutable fields of a user type |
 | `DELETE` | `/services/relationshiptypes/{idOrName}` | **Admin.** Delete a user relationship type |
 
-JSON objects use the `RelationshipType` wire type. Prefer the generated OpenAPI schema as the
+JSON objects use the `RelationshipType` wire type. Detail `designGaps` is a structured
+`{ code, message }` array (empty after admin write; list rows omit the catalog-level array).
+Prefer the generated OpenAPI schema as the
 integration source of truth. Detail and write keys use a **path** parameter (`idOrName`) —
 names must not contain `/` or whitespace.
 
@@ -3591,7 +3602,8 @@ the endpoints directly.
 
 JSON objects use the `ApplicationFile` / `ApplicationFileSummary` wire type (`applicationName`,
 `path`, `name`, optional `directory`, optional `content` / `mimeType` / `characterEncoding` /
-`contentLength`, `binary` when the body is not valid UTF-8, and detail-only `designGaps`). Prefer
+`contentLength`, `binary` when the body is not valid UTF-8, and detail-only structured
+`designGaps` `{ code, message }`). Prefer
 the generated OpenAPI schema as the integration source of truth. File paths use a **query**
 parameter (`path`) because relative paths contain `/`.
 
@@ -4021,7 +4033,9 @@ Delete (`DELETE /services/searches/{idOrName}`) returns **204** when removed; a 
 Create/update load or create the search with a **held design lock** and release it on
 save. There is no separate lock/unlock REST pair on this catalog.
 
-JSON objects use the `SearchDef` wire type. POST/PUT JSON is wrapped under a `SearchDef`
+JSON objects use the `SearchDef` wire type. Detail `designGaps` is a structured
+`{ code, message }` array; code `SR_VIEWS_SEPARATE_CATALOG` reports that views are a separate
+catalog (list rows omit the catalog-level array). POST/PUT JSON is wrapped under a `SearchDef`
 root (JAXB/Jackson UNWRAP_ROOT_VALUE). Prefer the generated OpenAPI schema as the
 integration source of truth.
 

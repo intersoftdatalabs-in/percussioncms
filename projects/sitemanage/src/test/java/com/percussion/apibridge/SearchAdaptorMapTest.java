@@ -76,12 +76,12 @@ class SearchAdaptorMapTest {
     assertFalse(d.getDesignGaps().isEmpty());
     assertTrue(
         d.getDesignGaps().stream()
-            .noneMatch(g -> g.toLowerCase().contains("create / update / delete not supported")));
+            .noneMatch(g -> g.getMessage().toLowerCase().contains("create / update / delete not supported")));
     assertTrue(
-        d.getDesignGaps().stream().noneMatch(g -> g.toLowerCase().contains("field criterion")));
+        d.getDesignGaps().stream().noneMatch(g -> g.getMessage().toLowerCase().contains("field criterion")));
     assertTrue(
         d.getDesignGaps().stream()
-            .noneMatch(g -> g.toLowerCase().contains("rename")),
+            .noneMatch(g -> g.getMessage().toLowerCase().contains("rename")),
         "rename is supported since #8125; stale DESIGN_GAPS must be gone");
   }
 

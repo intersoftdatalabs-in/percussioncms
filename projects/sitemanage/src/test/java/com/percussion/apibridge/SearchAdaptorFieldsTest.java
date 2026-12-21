@@ -291,7 +291,7 @@ class SearchAdaptorFieldsTest {
   void designGaps_noLongerClaimFieldCriterionGap() {
     assertTrue(
         SearchAdaptor.DESIGN_GAPS.stream()
-            .noneMatch(g -> g.toLowerCase().contains("field criterion")));
+            .noneMatch(g -> g.getMessage().toLowerCase().contains("field criterion")));
   }
 
   private static PSSearch persistedSearch(String name) throws Exception {

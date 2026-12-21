@@ -8,6 +8,7 @@ import com.percussion.cms.PSDisplayChoices;
 import com.percussion.cms.objectstore.PSSFields;
 import com.percussion.cms.objectstore.PSSearch;
 import com.percussion.cms.objectstore.PSSearchField;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.Guid;
 import com.percussion.rest.searches.ISearchAdaptor;
 import com.percussion.rest.searches.SearchDef;
@@ -84,8 +85,11 @@ public class SearchAdaptor implements ISearchAdaptor {
   static final int DEFAULT_PAGE_SIZE = 25;
 
   /** Catalog-level capability notes. Attached on detail only (REST-GAPS-02 list dedup). */
-  static final List<String> DESIGN_GAPS =
-      List.of("Views are a separate catalog (Developer Views / UI-07)");
+  static final List<DesignGap> DESIGN_GAPS =
+      List.of(
+          DesignGap.of(
+              "SR_VIEWS_SEPARATE_CATALOG",
+              "Views are a separate catalog (Developer Views / UI-07)"));
 
   /**
    * Installer / perc.System search names — field criteria are not mutated from this catalog (409).

@@ -96,6 +96,30 @@ describe("applicationFilesApi", () => {
     expect(get.mock.calls[0][0]).toBe(expectedGet);
   });
 
+  it("getApplicationFileDetail keeps structured designGaps and promotes a singular gap", async () => {
+    const gap = { code: "APPFILE_GAP", message: "Application file design gap" };
+    get.mockResolvedValueOnce({
+      ApplicationFile: {
+        applicationName: "sys_resources",
+        path: "ApplicationFiles/a.txt",
+        content: "hello",
+        designGaps: [gap],
+      },
+    });
+    const multi = await getApplicationFileDetail("sys_resources", "ApplicationFiles/a.txt");
+    expect(multi.designGaps).toEqual([gap]);
+
+    get.mockResolvedValueOnce({
+      ApplicationFile: {
+        applicationName: "sys_resources",
+        path: "ApplicationFiles/a.txt",
+        designGaps: gap,
+      },
+    });
+    const singular = await getApplicationFileDetail("sys_resources", "ApplicationFiles/a.txt");
+    expect(singular.designGaps).toEqual([gap]);
+  });
+
   it("updateApplicationFile PUTs wrapped content and unwraps response", async () => {
     put.mockResolvedValue({
       ApplicationFile: {

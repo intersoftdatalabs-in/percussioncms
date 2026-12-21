@@ -10,6 +10,7 @@ import com.percussion.cms.PSCmsException;
 import com.percussion.cms.objectstore.PSSFields;
 import com.percussion.cms.objectstore.PSSearch;
 import com.percussion.cms.objectstore.PSSearchField;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.Guid;
 import com.percussion.rest.views.IViewAdaptor;
 import com.percussion.rest.views.ViewDef;
@@ -130,10 +131,15 @@ public class ViewAdaptor implements IViewAdaptor {
           "duplicatefolderpaths");
 
   /** Catalog-level capability notes. Attached on detail only (REST-GAPS-02 list dedup). */
-  static final List<String> DESIGN_GAPS =
+  static final List<DesignGap> DESIGN_GAPS =
       List.of(
-          "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
-          "Searches are a separate catalog (Developer Searches / UI-06)");
+          DesignGap.of(
+              "VW_PACKAGED_IMMUTABLE",
+              "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this"
+                  + " API"),
+          DesignGap.of(
+              "VW_SEARCHES_SEPARATE_CATALOG",
+              "Searches are a separate catalog (Developer Searches / UI-06)"));
 
   /**
    * CX system fields offered by the Developer Views picker (same catalog as display-format

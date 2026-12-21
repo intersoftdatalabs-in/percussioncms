@@ -18,7 +18,8 @@
 /**
  * Structured design capability gap (REST-GAPS-01).
  * Wire shape on migrated Developer detail DTOs (Content Type, Template, Slot,
- * Shared Field group, System Definition, CE Control, Locale, Server Config):
+ * Shared Field group, System Definition, CE Control, Locale, Server Config,
+ * Pipeline Application, Application File, Relationship Type, Search, View):
  * `{ code, message }`.
  */
 export interface DesignGap {

@@ -18,6 +18,8 @@
 import { del, get, post, put } from "../client";
 import { normalizeDesignObjectGuid, resolveViewObjectGuid } from "../displayFormatGuid";
 import { PATHS } from "../paths";
+import { normalizeContentTypeDesignGaps } from "./contentTypeLists";
+import type { DesignGap } from "./designGaps";
 import type {
   ViewDef,
   ViewExecuteRequest,
@@ -84,16 +86,24 @@ export const PACKAGED_CX_VIEW_NAMES = new Set([
 ]);
 
 /**
- * Catalog-level design gaps (REST-GAPS-02). Server omits these on list rows;
- * detail re-attaches or SPA falls back via this constant.
+ * Catalog-level design gaps (REST-GAPS-01/02). Server omits these on list rows;
+ * detail re-attaches or SPA falls back via this constant. Structured
+ * `{ code, message }` matches {@code ViewAdaptor.DESIGN_GAPS}.
  *
  * <p>Create / save / delete, field-criterion write, user custom URL write, and
  * user custom URL execute are supported (UI-07). Inbox-family / packaged
  * {@code sys_cxViews} mutate remains REST-protected.</p>
  */
-export const VIEW_DESIGN_GAPS: string[] = [
-  "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
-  "Searches are a separate catalog (Developer Searches / UI-06)",
+export const VIEW_DESIGN_GAPS: DesignGap[] = [
+  {
+    code: "VW_PACKAGED_IMMUTABLE",
+    message:
+      "Inbox-family and packaged sys_cxViews views cannot be updated or deleted via this API",
+  },
+  {
+    code: "VW_SEARCHES_SEPARATE_CATALOG",
+    message: "Searches are a separate catalog (Developer Searches / UI-06)",
+  },
 ];
 
 /** Jackson / JAXB root for {@link ViewExecuteRequest}. */
@@ -403,28 +413,11 @@ export function unwrapViewDefList(payload: unknown): ViewDef[] {
   return asArray<ViewDef>(payload).map((item) => unwrapViewDef(item));
 }
 
-const STALE_WRITE_GAPS = new Set([
-  "View create / update / delete not supported via this API",
-  "View field criterion editing not supported via this API",
-  "Inbox-family and custom URL views cannot be updated or deleted via this API",
-  "Custom URL views outside the sys_cxViews Inbox family cannot be executed via this API",
-]);
-
-/** Drop the pre-UI-07 write gap when REST still attaches it on GET detail. */
-export function withoutStaleViewWriteGap(
-  gaps: string[] | string | undefined | null,
-): string[] {
-  // JAXB collapses a one-element list to a bare value (#7582); normalize first.
-  const list = typeof gaps === "string" ? [gaps] : Array.isArray(gaps) ? gaps : [];
-  const incoming = list.length > 0 ? list : [...VIEW_DESIGN_GAPS];
-  const filtered = incoming.filter((g) => !STALE_WRITE_GAPS.has(g));
-  return filtered.length > 0 ? filtered : [...VIEW_DESIGN_GAPS];
-}
-
 function withGaps(v: ViewDef): ViewDef {
+  const fromServer = normalizeContentTypeDesignGaps(v.designGaps);
   return {
     ...v,
-    designGaps: withoutStaleViewWriteGap(v.designGaps),
+    designGaps: fromServer.length > 0 ? fromServer : [...VIEW_DESIGN_GAPS],
   };
 }
 

@@ -82,9 +82,9 @@ class ViewAdaptorMapTest {
     assertFalse(d.getDesignGaps().isEmpty());
     assertTrue(
         d.getDesignGaps().stream()
-            .noneMatch(g -> g.toLowerCase().contains("create / update / delete not supported")));
+            .noneMatch(g -> g.getMessage().toLowerCase().contains("create / update / delete not supported")));
     assertTrue(
-        d.getDesignGaps().stream().noneMatch(g -> g.toLowerCase().contains("rename")),
+        d.getDesignGaps().stream().noneMatch(g -> g.getMessage().toLowerCase().contains("rename")),
         "rename is supported since #8125; stale DESIGN_GAPS must be gone");
   }
 

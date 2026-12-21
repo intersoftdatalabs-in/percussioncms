@@ -45,6 +45,7 @@ import com.percussion.design.objectstore.PSResultPager;
 import com.percussion.design.objectstore.PSSortedColumn;
 import com.percussion.design.objectstore.PSUserContext;
 import com.percussion.design.objectstore.server.PSApplicationSummary;
+import com.percussion.rest.DesignGap;
 import com.percussion.rest.pipelines.ApplicationBundleExport;
 import com.percussion.rest.pipelines.ApplicationDetail;
 import com.percussion.rest.pipelines.ApplicationSummary;
@@ -295,7 +296,7 @@ class PipelinesAdaptorTest {
     assertNotNull(detail.getDesignGaps());
     assertFalse(detail.getDesignGaps().isEmpty());
     assertTrue(
-        detail.getDesignGaps().stream().noneMatch(g -> g.toLowerCase().contains("start")),
+        detail.getDesignGaps().stream().noneMatch(g -> g.getMessage().toLowerCase().contains("start")),
         "start/stop shipped — designGaps must not claim start/stop unsupported");
   }
 
@@ -1370,18 +1371,18 @@ class PipelinesAdaptorTest {
 
   @Test
   void defaultDesignGaps_doesNotClaimValidationReadUnsupported() {
-    List<String> gaps = PipelinesAdaptor.defaultDesignGaps();
+    List<DesignGap> gaps = PipelinesAdaptor.defaultDesignGaps();
     assertTrue(
-        gaps.stream().noneMatch(g -> g.toLowerCase().contains("validation")),
+        gaps.stream().noneMatch(g -> g.getMessage().toLowerCase().contains("validation")),
         "validation/problems read shipped — designGaps must not claim it unsupported");
     assertTrue(
-        gaps.stream().noneMatch(g -> g.toLowerCase().contains("enable / disable")),
+        gaps.stream().noneMatch(g -> g.getMessage().toLowerCase().contains("enable / disable")),
         "Admin enable/disable shipped — designGaps must not claim it unsupported");
     assertTrue(
-        gaps.stream().anyMatch(g -> g.toLowerCase().contains("graph edit")),
+        gaps.stream().anyMatch(g -> g.getMessage().toLowerCase().contains("graph edit")),
         "graph edit / IR write should remain listed as a gap");
     assertTrue(
-        gaps.stream().anyMatch(g -> g.toLowerCase().contains("backendtank")),
+        gaps.stream().anyMatch(g -> g.getMessage().toLowerCase().contains("backendtank")),
         "HTTP backend tank persist should be called out as the native write that shipped");
   }
 

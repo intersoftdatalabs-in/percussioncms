@@ -17,6 +17,8 @@
 import { del, get, post, put } from "../client";
 import { PATHS } from "../paths";
 import { toRepositorySearchFolderPath } from "../../contentExplorer/folderPath";
+import { normalizeContentTypeDesignGaps } from "./contentTypeLists";
+import type { DesignGap } from "./designGaps";
 import type {
   SearchDef,
   SearchExecuteRequest,
@@ -110,14 +112,18 @@ export function wrapSearchExecuteRequest(
 }
 
 /**
- * Catalog-level design gaps (REST-GAPS-02). Server omits these on list rows;
- * detail re-attaches or SPA falls back via this constant.
+ * Catalog-level design gaps (REST-GAPS-01/02). Server omits these on list rows;
+ * detail re-attaches or SPA falls back via this constant. Structured
+ * `{ code, message }` matches {@code SearchAdaptor.DESIGN_GAPS}.
  *
  * <p>Create / save / delete and field-criterion write are supported (UI-06 /
  * UI-08 SPA). Views remain a separate catalog.</p>
  */
-export const SEARCH_DESIGN_GAPS: string[] = [
-  "Views are a separate catalog (Developer Views / UI-07)",
+export const SEARCH_DESIGN_GAPS: DesignGap[] = [
+  {
+    code: "SR_VIEWS_SEPARATE_CATALOG",
+    message: "Views are a separate catalog (Developer Views / UI-07)",
+  },
 ];
 
 const SEARCH_DEF_WRAP_KEYS = [
@@ -334,24 +340,11 @@ export function unwrapSearchDef(payload: unknown): SearchDef {
   return obj as SearchDef;
 }
 
-const STALE_WRITE_GAP = /create\s*\/\s*update\s*\/\s*delete/i;
-const STALE_FIELD_GAP = /field criterion editing not supported/i;
-
-/** Drop pre-UI-06 write and pre-UI-08 field-criterion gaps on GET detail. */
-export function withoutStaleSearchWriteGap(
-  gaps: string[] | string | undefined | null,
-): string[] {
-  // JAXB collapses a one-element list to a bare value (#7582); normalize first.
-  const list = typeof gaps === "string" ? [gaps] : Array.isArray(gaps) ? gaps : [];
-  const incoming = list.length > 0 ? list : [...SEARCH_DESIGN_GAPS];
-  const filtered = incoming.filter((g) => !STALE_WRITE_GAP.test(g) && !STALE_FIELD_GAP.test(g));
-  return filtered.length > 0 ? filtered : [...SEARCH_DESIGN_GAPS];
-}
-
 function withGaps(s: SearchDef): SearchDef {
+  const fromServer = normalizeContentTypeDesignGaps(s.designGaps);
   return {
     ...s,
-    designGaps: withoutStaleSearchWriteGap(s.designGaps),
+    designGaps: fromServer.length > 0 ? fromServer : [...SEARCH_DESIGN_GAPS],
   };
 }
 

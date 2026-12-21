@@ -513,7 +513,7 @@ class ViewAdaptorExecuteTest {
   void designGaps_omitCustomUrlExecuteClaim() {
     assertFalse(
         ViewAdaptor.DESIGN_GAPS.stream()
-            .anyMatch(g -> g.toLowerCase().contains("cannot be executed")));
+            .anyMatch(g -> g.getMessage().toLowerCase().contains("cannot be executed")));
   }
 
   @Test

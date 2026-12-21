@@ -87,9 +87,12 @@ describe("relationshipTypesApi helpers", () => {
   });
 
   it("omits create/update/delete, cloning-override, and effect-condition from remaining design gaps", () => {
-    expect(RELATIONSHIP_TYPE_DESIGN_GAPS.join(" ")).not.toMatch(/create|update|delete/i);
-    expect(RELATIONSHIP_TYPE_DESIGN_GAPS.join(" ")).not.toMatch(/cloning field override/i);
-    expect(RELATIONSHIP_TYPE_DESIGN_GAPS.join(" ")).not.toMatch(/effect condition/i);
+    const text = RELATIONSHIP_TYPE_DESIGN_GAPS.map((g) =>
+      typeof g === "string" ? g : `${g.code ?? ""} ${g.message ?? ""}`,
+    ).join(" ");
+    expect(text).not.toMatch(/create|update|delete/i);
+    expect(text).not.toMatch(/cloning field override/i);
+    expect(text).not.toMatch(/effect condition/i);
     expect(RELATIONSHIP_TYPE_DESIGN_GAPS).toEqual([]);
   });
 });
@@ -150,6 +153,16 @@ describe("relationshipTypesApi REST", () => {
     spy.mockRestore();
   });
 
+  it("keeps structured designGaps and promotes a singular gap object", async () => {
+    const gap = { code: "RT_DESIGN_GAP", message: "Structured gap" };
+    const spy = vi.spyOn(client, "get").mockResolvedValue({
+      RelationshipType: { name: "ActiveAssembly", designGaps: gap },
+    });
+    const detail = await getRelationshipTypeDetail("ActiveAssembly");
+    expect(detail.designGaps).toEqual([gap]);
+    spy.mockRestore();
+  });
+
   it("does not invent a phantom cloneOverrides row from JAXB empty collections (#4527)", async () => {
     expect(coerceCloneOverrides({})).toEqual([]);
     expect(coerceCloneOverrides({ empty: true })).toEqual([]);
@@ -196,10 +209,11 @@ describe("relationshipTypesApi REST", () => {
   });
 
   it("updateRelationshipType puts wrapped body", async () => {
+    const serverGaps = [{ code: "RT_SERVER_GAP", message: "server-gap" }];
     const spy = vi.spyOn(client, "put").mockResolvedValue({
       name: "MyUserRel",
       label: "Updated",
-      designGaps: ["server-gap"],
+      designGaps: serverGaps,
     });
     const updated = await updateRelationshipType("MyUserRel", {
       label: "Updated",
@@ -207,7 +221,7 @@ describe("relationshipTypesApi REST", () => {
     });
     expect(spy.mock.calls[0][0]).toContain("MyUserRel");
     expect(updated.label).toBe("Updated");
-    expect(updated.designGaps).toEqual(["server-gap"]);
+    expect(updated.designGaps).toEqual(serverGaps);
     spy.mockRestore();
   });
 
