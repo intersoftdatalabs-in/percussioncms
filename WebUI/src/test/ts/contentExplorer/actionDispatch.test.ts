@@ -33,6 +33,22 @@ vi.mock("../../../main/ts/util/safeNavigate", async (importOriginal) => {
   return { ...actual, safeNavigate: safeNavigateMock };
 });
 
+const fetchSlotAllowedTemplatesMock = vi.hoisted(() => vi.fn());
+
+vi.mock(
+  "../../../main/ts/api/contentExplorer/slotRelationshipApi",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../main/ts/api/contentExplorer/slotRelationshipApi")
+      >();
+    return {
+      ...actual,
+      fetchSlotAllowedTemplates: fetchSlotAllowedTemplatesMock,
+    };
+  },
+);
+
 import * as itemWorkflowApi from "../../../main/ts/api/contentExplorer/itemWorkflowApi";
 import * as itemFieldsApi from "../../../main/ts/editor/itemFieldsApi";
 import {
@@ -88,6 +104,7 @@ function noLock() {
 describe("actionDispatch", () => {
   afterEach(() => {
     findChildren.mockReset();
+    fetchSlotAllowedTemplatesMock.mockReset();
     vi.restoreAllMocks();
   });
 
@@ -5307,6 +5324,270 @@ describe("actionDispatch", () => {
     expect(String(openWindow.mock.calls[0]?.[0] ?? "")).not.toMatch(
       /editAsset\.jsp|itemassembly\.html/i,
     );
+  });
+
+  // Characterization for the dispatchSlotAction decomposition (#8811):
+  // the extracted slot-add / slot-create / relationship handlers must keep
+  // every mapping below unchanged (paste precedence, picker fallbacks,
+  // and each validation result).
+
+  it("paste as link uses the selected item and first allowed template (#8811)", async () => {
+    fetchSlotAllowedTemplatesMock.mockResolvedValue([
+      { id: 11, name: "tpl", label: "Tpl" },
+    ]);
+    const pickSlotDependent = vi.fn().mockResolvedValue({
+      contentId: 999,
+      templateId: 999,
+    });
+    const addToSlot = vi.fn().mockResolvedValue({
+      relationshipId: 9,
+      ownerId: 42,
+      dependentId: 42,
+      slotId: 3,
+      templateId: 11,
+      sortRank: 0,
+    });
+    const result = await dispatchAction(
+      action({ name: "Paste_As_Link_To_Slot" }),
+      {
+        item: item(),
+        slot: { ownerId: 42, slotId: 3 },
+        addToSlot,
+        pickSlotDependent,
+      },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(fetchSlotAllowedTemplatesMock).toHaveBeenCalledWith(3);
+    expect(pickSlotDependent).not.toHaveBeenCalled();
+    expect(addToSlot).toHaveBeenCalledWith({
+      ownerId: 42,
+      dependentId: 42,
+      slotId: 3,
+      templateId: 11,
+      folderId: undefined,
+    });
+  });
+
+  it("paste as link falls back to the action template id (#8811)", async () => {
+    fetchSlotAllowedTemplatesMock.mockResolvedValue([]);
+    const addToSlot = vi.fn().mockResolvedValue({
+      relationshipId: 9,
+      ownerId: 42,
+      dependentId: 42,
+      slotId: 3,
+      templateId: 13,
+      sortRank: 0,
+    });
+    const result = await dispatchAction(
+      action({
+        name: "Paste_As_Link_To_Slot",
+        url: "../sys_cxItemAssembly/itemassembly.html?sys_template=13",
+      }),
+      {
+        item: item(),
+        slot: { ownerId: 42, slotId: 3 },
+        addToSlot,
+      },
+    );
+    expect(result.refresh).toBe(true);
+    expect(addToSlot).toHaveBeenCalledWith({
+      ownerId: 42,
+      dependentId: 42,
+      slotId: 3,
+      templateId: 13,
+      folderId: undefined,
+    });
+  });
+
+  it("paste as link on a folder falls back to the dependent picker (#8811)", async () => {
+    const addToSlot = vi.fn().mockResolvedValue({
+      relationshipId: 9,
+      ownerId: 42,
+      dependentId: 7,
+      slotId: 3,
+      templateId: 4,
+      sortRank: 0,
+    });
+    const result = await dispatchAction(
+      action({ name: "Paste_As_Link_To_Slot" }),
+      {
+        item: item({ id: "5", type: "folder", category: "folder" }),
+        slot: { ownerId: 42, slotId: 3 },
+        addToSlot,
+        pickSlotDependent: async () => ({
+          contentId: 7,
+          templateId: 4,
+          folderId: 12,
+        }),
+      },
+    );
+    expect(result.refresh).toBe(true);
+    expect(fetchSlotAllowedTemplatesMock).not.toHaveBeenCalled();
+    expect(addToSlot).toHaveBeenCalledWith({
+      ownerId: 42,
+      dependentId: 7,
+      slotId: 3,
+      templateId: 4,
+      folderId: 12,
+    });
+  });
+
+  it("slot add without a picker stays needs-template (#8811)", async () => {
+    const addToSlot = vi.fn();
+    const result = await dispatchAction(action({ name: "Slot_Add" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3 },
+      addToSlot,
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_TEMPLATE);
+    expect(addToSlot).not.toHaveBeenCalled();
+  });
+
+  it("slot create without a picker stays needs-slot (#8811)", async () => {
+    const addToSlot = vi.fn();
+    const createItem = vi.fn();
+    const result = await dispatchAction(action({ name: "Slot_Create" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3 },
+      addToSlot,
+      createItem,
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_SLOT);
+    expect(createItem).not.toHaveBeenCalled();
+    expect(addToSlot).not.toHaveBeenCalled();
+  });
+
+  it("slot create with a blank type or folder stays needs-type (#8811)", async () => {
+    const addToSlot = vi.fn();
+    const createItem = vi.fn();
+    const blankType = await dispatchAction(action({ name: "Slot_Create" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3 },
+      addToSlot,
+      createItem,
+      pickSlotCreate: async () => ({
+        contentType: "  ",
+        folderPath: "/Sites/A",
+        snippetTemplateId: 4,
+      }),
+    });
+    expect(blankType.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_TYPE);
+    const blankFolder = await dispatchAction(action({ name: "Slot_Create" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3 },
+      addToSlot,
+      createItem,
+      pickSlotCreate: async () => ({
+        contentType: "rffEvent",
+        folderPath: "",
+        snippetTemplateId: 4,
+      }),
+    });
+    expect(blankFolder.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_TYPE);
+    expect(createItem).not.toHaveBeenCalled();
+    expect(addToSlot).not.toHaveBeenCalled();
+  });
+
+  it("slot create with a non-positive snippet template stays needs-template (#8811)", async () => {
+    const addToSlot = vi.fn();
+    const createItem = vi.fn();
+    const result = await dispatchAction(action({ name: "Slot_Create" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3 },
+      addToSlot,
+      createItem,
+      pickSlotCreate: async () => ({
+        contentType: "rffEvent",
+        folderPath: "/Sites/A",
+        snippetTemplateId: 0,
+      }),
+    });
+    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_NEEDS_TEMPLATE);
+    expect(createItem).not.toHaveBeenCalled();
+    expect(addToSlot).not.toHaveBeenCalled();
+  });
+
+  it("slot create with an unparseable created id stays editor-unavailable (#8811)", async () => {
+    const addToSlot = vi.fn();
+    const openWindow = vi.fn();
+    const createItem = vi.fn().mockResolvedValue({
+      itemId: "abc",
+      folderPath: "/Sites/A",
+      name: "n",
+      contentType: "rffEvent",
+    });
+    const result = await dispatchAction(action({ name: "Slot_Create" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3 },
+      addToSlot,
+      createItem,
+      openWindow,
+      pickSlotCreate: async () => ({
+        contentType: "rffEvent",
+        folderPath: "/Sites/A",
+        snippetTemplateId: 4,
+      }),
+    });
+    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_EDITOR_UNAVAILABLE);
+    expect(addToSlot).not.toHaveBeenCalled();
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  it("change template picker cancel does not POST (#8811)", async () => {
+    const changeSlotTemplate = vi.fn();
+    const result = await dispatchAction(action({ name: "Change_Template" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3, relationshipId: 88 },
+      changeSlotTemplate,
+      pickSlotTemplateSlot: async () => null,
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBeUndefined();
+    expect(result.messageKey).toBeUndefined();
+    expect(changeSlotTemplate).not.toHaveBeenCalled();
+  });
+
+  it("change template without a pick uses the action then slot template (#8811)", async () => {
+    const changeSlotTemplate = vi.fn().mockResolvedValue({
+      relationshipId: 88,
+      ownerId: 42,
+      dependentId: 7,
+      slotId: 3,
+      templateId: 9,
+      sortRank: 0,
+    });
+    await dispatchAction(
+      action({
+        name: "Change_Template",
+        url: "../sys_cxItemAssembly/itemassembly.html?sys_template=9",
+      }),
+      {
+        item: item(),
+        slot: { ownerId: 42, slotId: 3, relationshipId: 88, snippetTemplateId: 6 },
+        changeSlotTemplate,
+      },
+    );
+    expect(changeSlotTemplate).toHaveBeenCalledWith(88, 3, 9);
+    await dispatchAction(action({ name: "Change_Template" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3, relationshipId: 88, snippetTemplateId: 6 },
+      changeSlotTemplate,
+    });
+    expect(changeSlotTemplate).toHaveBeenCalledWith(88, 3, 6);
+    expect(changeSlotTemplate).toHaveBeenCalledTimes(2);
+  });
+
+  it("bare arrange with a slot stays a plain rest result (#8811)", async () => {
+    const result = await dispatchAction(action({ name: "Arrange" }), {
+      item: item(),
+      slot: { ownerId: 42, slotId: 3, relationshipId: 88 },
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBeUndefined();
+    expect(result.messageKey).toBeUndefined();
   });
 
   it("walks nested template menus for the first positive template id", () => {

@@ -4271,137 +4271,228 @@ export async function dispatchAction(
   return { kind: "client" };
 }
 
+/** Names that add an existing item to the selected slot. */
+const SLOT_ADD_NAMES = new Set(["slot_add", "paste_as_link_to_slot"]);
+
+/** Arrange names that move the selected relationship. */
+const SLOT_MOVE_DIRECTIONS = new Map<string, "UP" | "DOWN">([
+  ["arrange_moveupleft", "UP"],
+  ["arrange_movedownright", "DOWN"],
+]);
+
+/** Arrange names that retarget the selected relationship's slot/template. */
+const SLOT_CHANGE_TEMPLATE_NAMES = new Set([
+  "arrange_changetemplateslot",
+  "change_template",
+  "move_to_slot",
+]);
+
+function isSlotRelationshipActionName(name: string): boolean {
+  return (
+    name === "arrange_remove" ||
+    SLOT_MOVE_DIRECTIONS.has(name) ||
+    SLOT_CHANGE_TEMPLATE_NAMES.has(name)
+  );
+}
+
+interface SlotAddSelection {
+  dependentId: number | null;
+  snippetTemplateId: number | null;
+  folderId?: number;
+}
+
+/**
+ * Resolve the dependent/template for a slot-add action. Returns null when
+ * the picker was cancelled; a selection with null ids when no picker is
+ * wired, which the caller maps to the needs-template result.
+ */
+async function resolveSlotAddSelection(
+  name: string,
+  action: MenuAction,
+  ctx: ActionDispatchContext,
+  slot: AssemblySlotContext,
+): Promise<SlotAddSelection | null> {
+  if (name === "paste_as_link_to_slot" && ctx.item && !isFolder(ctx.item)) {
+    const templates = await fetchSlotAllowedTemplates(slot.slotId);
+    return {
+      dependentId: parseExplorerContentId(ctx.item.id),
+      snippetTemplateId: templates[0]?.id ?? parseTemplateIdFromAction(action),
+    };
+  }
+  if (!ctx.pickSlotDependent) {
+    return { dependentId: null, snippetTemplateId: null };
+  }
+  const picked = await ctx.pickSlotDependent(slot);
+  if (!picked) {
+    return null;
+  }
+  return {
+    dependentId: picked.contentId,
+    snippetTemplateId: picked.templateId,
+    folderId: picked.folderId,
+  };
+}
+
+async function handleSlotAddAction(
+  name: string,
+  action: MenuAction,
+  ctx: ActionDispatchContext,
+  slot: AssemblySlotContext,
+): Promise<ActionDispatchResult> {
+  const selection = await resolveSlotAddSelection(name, action, ctx, slot);
+  if (selection == null) {
+    return { kind: "rest" };
+  }
+  const { dependentId, snippetTemplateId, folderId } = selection;
+  if (
+    dependentId == null ||
+    dependentId <= 0 ||
+    snippetTemplateId == null ||
+    snippetTemplateId <= 0
+  ) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_TEMPLATE };
+  }
+  const add = ctx.addToSlot ?? addSlotRelationship;
+  await add({
+    ownerId: slot.ownerId,
+    dependentId,
+    slotId: slot.slotId,
+    templateId: snippetTemplateId,
+    folderId,
+  });
+  return { kind: "rest", refresh: true };
+}
+
+async function handleSlotCreateAction(
+  ctx: ActionDispatchContext,
+  slot: AssemblySlotContext,
+): Promise<ActionDispatchResult> {
+  if (!ctx.pickSlotCreate) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_SLOT };
+  }
+  const picked = await ctx.pickSlotCreate(slot);
+  if (!picked) {
+    return { kind: "rest" };
+  }
+  if (!picked.contentType.trim() || !picked.folderPath.trim()) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_TYPE };
+  }
+  if (picked.snippetTemplateId <= 0) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_TEMPLATE };
+  }
+  const create = ctx.createItem ?? createEditorItem;
+  const created = await create({
+    contentType: picked.contentType,
+    folderPath: picked.folderPath,
+    templateId: picked.templateId,
+  });
+  const contentId = parseExplorerContentId(created.itemId);
+  if (contentId == null) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_EDITOR_UNAVAILABLE };
+  }
+  const add = ctx.addToSlot ?? addSlotRelationship;
+  await add({
+    ownerId: slot.ownerId,
+    dependentId: contentId,
+    slotId: slot.slotId,
+    templateId: picked.snippetTemplateId,
+  });
+  const open = ctx.openWindow ?? defaultOpenWindow;
+  open(
+    buildEditorHostUrl(contentId, "edit"),
+    editorWindowName(contentId),
+    EDITOR_WINDOW_FEATURES,
+  );
+  return { kind: "rest", refresh: true };
+}
+
+interface SlotChangeTemplateTarget {
+  slotId: number;
+  templateId: number;
+}
+
+/**
+ * Resolve the target slot/template for a change-template arrange action.
+ * Returns null when the picker was cancelled.
+ */
+async function resolveSlotChangeTemplateTarget(
+  action: MenuAction,
+  ctx: ActionDispatchContext,
+  slot: AssemblySlotContext,
+): Promise<SlotChangeTemplateTarget | null> {
+  const fallback: SlotChangeTemplateTarget = {
+    slotId: slot.slotId,
+    templateId:
+      parseTemplateIdFromAction(action) ?? slot.snippetTemplateId ?? 0,
+  };
+  if (!ctx.pickSlotTemplateSlot) {
+    return fallback;
+  }
+  const picked = await ctx.pickSlotTemplateSlot(slot);
+  if (!picked) {
+    return null;
+  }
+  return { slotId: picked.slotId, templateId: picked.templateId };
+}
+
+async function handleSlotRelationshipAction(
+  name: string,
+  action: MenuAction,
+  ctx: ActionDispatchContext,
+  slot: AssemblySlotContext & { relationshipId: number },
+): Promise<ActionDispatchResult> {
+  if (name === "arrange_remove") {
+    if (!(await dispatchConfirm(ctx, EXPLORER_MSG.CONFIRM_SLOT_REMOVE))) {
+      return { kind: "rest" };
+    }
+    const remove = ctx.removeSlotRel ?? removeSlotRelationship;
+    await remove(slot.relationshipId);
+    return { kind: "rest", refresh: true };
+  }
+  const direction = SLOT_MOVE_DIRECTIONS.get(name);
+  if (direction) {
+    const move = ctx.moveSlotRel ?? moveSlotRelationship;
+    await move(slot.relationshipId, direction);
+    return { kind: "rest", refresh: true };
+  }
+  const target = await resolveSlotChangeTemplateTarget(action, ctx, slot);
+  if (target == null) {
+    return { kind: "rest" };
+  }
+  if (target.slotId <= 0 || target.templateId <= 0) {
+    return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_TEMPLATE };
+  }
+  const change = ctx.changeSlotTemplate ?? changeSlotTemplateSlot;
+  await change(slot.relationshipId, target.slotId, target.templateId);
+  return { kind: "rest", refresh: true };
+}
+
 async function dispatchSlotAction(
   action: MenuAction,
   ctx: ActionDispatchContext,
 ): Promise<ActionDispatchResult> {
   const name = normalizeActionName(action.name);
-  const slot = ctx.slot;
   if (name === "arrange") {
     return { kind: "rest" };
   }
+  const slot = ctx.slot;
   if (!slotContextHasSlot(slot)) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_SLOT };
   }
-
-  const add = ctx.addToSlot ?? addSlotRelationship;
-  const remove = ctx.removeSlotRel ?? removeSlotRelationship;
-  const move = ctx.moveSlotRel ?? moveSlotRelationship;
-  const change = ctx.changeSlotTemplate ?? changeSlotTemplateSlot;
-
-  if (name === "slot_add" || name === "paste_as_link_to_slot") {
-    let dependentId: number | null = null;
-    let snippetTemplateId: number | null = null;
-    let folderId: number | undefined;
-    if (name === "paste_as_link_to_slot" && ctx.item && !isFolder(ctx.item)) {
-      dependentId = parseExplorerContentId(ctx.item.id);
-      const templates = await fetchSlotAllowedTemplates(slot.slotId);
-      snippetTemplateId = templates[0]?.id ?? parseTemplateIdFromAction(action);
-    } else if (ctx.pickSlotDependent) {
-      const picked = await ctx.pickSlotDependent(slot);
-      if (!picked) {
-        return { kind: "rest" };
-      }
-      dependentId = picked.contentId;
-      snippetTemplateId = picked.templateId;
-      folderId = picked.folderId;
-    }
-    if (dependentId == null || dependentId <= 0 || snippetTemplateId == null || snippetTemplateId <= 0) {
-      return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_TEMPLATE };
-    }
-    await add({
-      ownerId: slot.ownerId,
-      dependentId,
-      slotId: slot.slotId,
-      templateId: snippetTemplateId,
-      folderId,
-    });
-    return { kind: "rest", refresh: true };
+  if (SLOT_ADD_NAMES.has(name)) {
+    return handleSlotAddAction(name, action, ctx, slot);
   }
-
   if (name === "slot_create") {
-    if (!ctx.pickSlotCreate) {
-      return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_SLOT };
-    }
-    const picked = await ctx.pickSlotCreate(slot);
-    if (!picked) {
-      return { kind: "rest" };
-    }
-    if (!picked.contentType.trim() || !picked.folderPath.trim()) {
-      return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_TYPE };
-    }
-    if (picked.snippetTemplateId <= 0) {
-      return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_TEMPLATE };
-    }
-    const create = ctx.createItem ?? createEditorItem;
-    const created = await create({
-      contentType: picked.contentType,
-      folderPath: picked.folderPath,
-      templateId: picked.templateId,
-    });
-    const contentId = parseExplorerContentId(created.itemId);
-    if (contentId == null) {
-      return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_EDITOR_UNAVAILABLE };
-    }
-    await add({
-      ownerId: slot.ownerId,
-      dependentId: contentId,
-      slotId: slot.slotId,
-      templateId: picked.snippetTemplateId,
-    });
-    const open = ctx.openWindow ?? defaultOpenWindow;
-    open(
-      buildEditorHostUrl(contentId, "edit"),
-      editorWindowName(contentId),
-      EDITOR_WINDOW_FEATURES,
-    );
-    return { kind: "rest", refresh: true };
+    return handleSlotCreateAction(ctx, slot);
   }
-
-  if (
-    name === "arrange_moveupleft" ||
-    name === "arrange_movedownright" ||
-    name === "arrange_remove" ||
-    name === "arrange_changetemplateslot" ||
-    name === "change_template" ||
-    name === "move_to_slot"
-  ) {
+  if (isSlotRelationshipActionName(name)) {
     if (!slotContextHasRelationship(slot)) {
-      return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_RELATIONSHIP };
+      return {
+        kind: "rest",
+        messageKey: EXPLORER_MSG.ACTION_NEEDS_RELATIONSHIP,
+      };
     }
-    const relationshipId = slot.relationshipId;
-    if (name === "arrange_remove") {
-      if (!(await dispatchConfirm(ctx, EXPLORER_MSG.CONFIRM_SLOT_REMOVE))) {
-        return { kind: "rest" };
-      }
-      await remove(relationshipId);
-      return { kind: "rest", refresh: true };
-    }
-    if (name === "arrange_moveupleft") {
-      await move(relationshipId, "UP");
-      return { kind: "rest", refresh: true };
-    }
-    if (name === "arrange_movedownright") {
-      await move(relationshipId, "DOWN");
-      return { kind: "rest", refresh: true };
-    }
-    let nextSlot = slot.slotId;
-    let nextTemplate =
-      parseTemplateIdFromAction(action) ?? slot.snippetTemplateId ?? 0;
-    if (ctx.pickSlotTemplateSlot) {
-      const picked = await ctx.pickSlotTemplateSlot(slot);
-      if (!picked) {
-        return { kind: "rest" };
-      }
-      nextSlot = picked.slotId;
-      nextTemplate = picked.templateId;
-    }
-    if (nextSlot <= 0 || nextTemplate <= 0) {
-      return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_TEMPLATE };
-    }
-    await change(relationshipId, nextSlot, nextTemplate);
-    return { kind: "rest", refresh: true };
+    return handleSlotRelationshipAction(name, action, ctx, slot);
   }
-
   return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_UNAVAILABLE };
 }
