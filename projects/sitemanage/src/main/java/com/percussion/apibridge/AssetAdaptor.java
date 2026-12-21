@@ -338,13 +338,16 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     if (StringUtils.isBlank(assetFolder)) {
       return;
     }
-    if (assetFolder.endsWith("/")) {
+    if (assetFolder.endsWith("/") && assetFolder.length() > 1) {
       assetFolder = assetFolder.substring(0, assetFolder.length() - 1);
       asset.setFolderPath(assetFolder);
     }
     var currentPath = PSPathUtils.getFinderPath(oldPSAsset.getFolderPaths().get(0));
-    if (currentPath.endsWith("/")) {
-      currentPath = currentPath.substring(1, currentPath.length() - 1);
+    // Strip only the trailing slash (#8807): the previous substring(1, len-1) also
+    // dropped the leading character and threw StringIndexOutOfBoundsException for a
+    // length-1 (root) finder path such as "/".
+    if (currentPath.endsWith("/") && currentPath.length() > 1) {
+      currentPath = currentPath.substring(0, currentPath.length() - 1);
     }
     if (currentPath.startsWith("//")) {
       currentPath = currentPath.substring(1);
@@ -354,7 +357,12 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
       asset.setFolderPath(assetFolder);
     }
     if (!assetFolder.startsWith("/")) {
-      asset.setFolderPath("/" + assetFolder);
+      // Normalize once, in the local used for the equality/move checks below as
+      // well as in the DTO (#8807) — previously only the DTO was updated, so a
+      // folder equal to the current one still moved and the move target lacked
+      // the leading slash.
+      assetFolder = "/" + assetFolder;
+      asset.setFolderPath(assetFolder);
     }
     if (!currentPath.startsWith("/")) {
       currentPath = "/" + currentPath;

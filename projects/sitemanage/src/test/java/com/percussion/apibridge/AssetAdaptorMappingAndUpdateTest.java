@@ -80,9 +80,9 @@ import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 
 /**
- * Characterization tests pinning the current behavior of {@link AssetAdaptor#psAssetToAsset} and
- * {@link AssetAdaptor#updateSharedAsset} while their cognitive complexity is decomposed in a
- * behavior-preserving refactor (issue #8796).
+ * Characterization tests pinning the behavior of {@link AssetAdaptor#psAssetToAsset} and {@link
+ * AssetAdaptor#updateSharedAsset} from their complexity decomposition (issue #8796), including
+ * the corrected {@code moveAssetToRequestedFolder} normalization (issue #8807).
  */
 @Tag("UnitTest")
 class AssetAdaptorMappingAndUpdateTest {
@@ -572,7 +572,7 @@ class AssetAdaptorMappingAndUpdateTest {
   }
 
   @Test
-  void updateSharedAsset_folderWithoutLeadingSlash_preservesExistingSplitNormalization()
+  void updateSharedAsset_folderWithoutLeadingSlash_normalizesLocalAndDtoForMove()
       throws Exception {
     when(assetService.load(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "//Assets/old"));
     when(assetDao.find(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "Assets/new"));
@@ -586,14 +586,33 @@ class AssetAdaptorMappingAndUpdateTest {
     adaptor.updateSharedAsset(BASE, ASSET_ID, body);
 
     assertEquals("/Assets/new", body.getFolderPath());
-    verify(pathService).addFolder("Assets/new/");
+    verify(pathService).addFolder("/Assets/new/");
     ArgumentCaptor<PSMoveFolderItem> move = ArgumentCaptor.forClass(PSMoveFolderItem.class);
     verify(pathService).moveItem(move.capture());
     assertEquals("/Assets/old/report.txt", move.getValue().getItemPath());
-    assertEquals("Assets/new/", move.getValue().getTargetFolderPath());
+    assertEquals("/Assets/new/", move.getValue().getTargetFolderPath());
     ArgumentCaptor<PSAsset> saved = ArgumentCaptor.forClass(PSAsset.class);
     verify(assetDao).save(saved.capture());
-    assertEquals(List.of("//Assets/new"), saved.getValue().getFolderPaths());
+    assertEquals(List.of("////Folders/$System$/Assets/new"), saved.getValue().getFolderPaths());
+  }
+
+  @Test
+  void updateSharedAsset_folderWithoutLeadingSlashMatchingCurrent_doesNotMove()
+      throws Exception {
+    when(assetService.load(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "//Assets/old"));
+    when(assetDao.find(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "//Assets/old"));
+    when(workflowHelper.isCheckedOutToCurrentUser(ASSET_ID)).thenReturn(true);
+    when(itemWorkflowService.isCheckedOutToCurrentUser(ASSET_ID)).thenReturn(true);
+
+    Asset body = new Asset();
+    body.setName("report.txt");
+    body.setFolderPath("Assets/old");
+
+    adaptor.updateSharedAsset(BASE, ASSET_ID, body);
+
+    assertEquals("/Assets/old", body.getFolderPath());
+    verify(pathService, never()).addFolder(anyString());
+    verify(pathService, never()).moveItem(any());
   }
 
   @Test
@@ -635,7 +654,8 @@ class AssetAdaptorMappingAndUpdateTest {
   }
 
   @Test
-  void updateSharedAsset_trailingSlashOnStoredFolder_preservesSubstringQuirk() throws Exception {
+  void updateSharedAsset_trailingSlashOnStoredFolder_stripsTrailingSlashOnly()
+      throws Exception {
     when(assetService.load(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "//x/"));
     when(assetDao.find(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "//x/"));
     when(workflowHelper.isCheckedOutToCurrentUser(ASSET_ID)).thenReturn(true);
@@ -647,8 +667,53 @@ class AssetAdaptorMappingAndUpdateTest {
 
     adaptor.updateSharedAsset(BASE, ASSET_ID, body);
 
+    assertEquals("/x", body.getFolderPath());
     verify(pathService, never()).addFolder(anyString());
     verify(pathService, never()).moveItem(any());
+  }
+
+  @Test
+  void updateSharedAsset_rootStoredFolder_sameRootFolder_doesNotThrowOrMove()
+      throws Exception {
+    // Stored "/" yields the length-1 finder path "/" — the previous
+    // substring(1, length-1) threw StringIndexOutOfBoundsException (#8807).
+    when(assetService.load(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "/"));
+    when(assetDao.find(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "/"));
+    when(workflowHelper.isCheckedOutToCurrentUser(ASSET_ID)).thenReturn(true);
+    when(itemWorkflowService.isCheckedOutToCurrentUser(ASSET_ID)).thenReturn(true);
+
+    Asset body = new Asset();
+    body.setName("report.txt");
+    body.setFolderPath("/");
+
+    adaptor.updateSharedAsset(BASE, ASSET_ID, body);
+
+    assertEquals("/", body.getFolderPath());
+    verify(pathService, never()).addFolder(anyString());
+    verify(pathService, never()).moveItem(any());
+  }
+
+  @Test
+  void updateSharedAsset_rootStoredFolder_differentFolder_movesFromRoot() throws Exception {
+    when(assetService.load(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "/"));
+    when(assetDao.find(ASSET_ID)).thenReturn(fileAsset(ASSET_ID, "report.txt", "//Assets/new"));
+    when(workflowHelper.isCheckedOutToCurrentUser(ASSET_ID)).thenReturn(true);
+    when(itemWorkflowService.isCheckedOutToCurrentUser(ASSET_ID)).thenReturn(true);
+
+    Asset body = new Asset();
+    body.setName("report.txt");
+    body.setFolderPath("/Assets/new");
+
+    adaptor.updateSharedAsset(BASE, ASSET_ID, body);
+
+    verify(pathService).addFolder("/Assets/new/");
+    ArgumentCaptor<PSMoveFolderItem> move = ArgumentCaptor.forClass(PSMoveFolderItem.class);
+    verify(pathService).moveItem(move.capture());
+    assertEquals("//report.txt", move.getValue().getItemPath());
+    assertEquals("/Assets/new/", move.getValue().getTargetFolderPath());
+    ArgumentCaptor<PSAsset> saved = ArgumentCaptor.forClass(PSAsset.class);
+    verify(assetDao).save(saved.capture());
+    assertEquals(List.of("////Folders/$System$/Assets/new"), saved.getValue().getFolderPaths());
   }
 
   @Test
