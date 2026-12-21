@@ -799,4 +799,50 @@ test.describe("Developer relationship type editor (#4253 / SY-03 H2)", () => {
     await expect(rtOpen(page, name)).toHaveCount(0);
     assertConsoleClean(pageErrors, consoleErrors);
   });
+
+  test("catalog load failure surfaces developer-rt-error and reload recovers", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+
+    let failList = true;
+    const listPattern = /\/services\/relationshiptypes(?:\?.*)?$/;
+    await page.route(listPattern, async (route) => {
+      if (route.request().method() === "GET" && failList) {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ message: "relationship catalog offline" }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(developerRelationshipTypesUrl(), {
+      waitUntil: "domcontentloaded",
+    });
+    await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    const listError = page.locator('[data-testid="developer-rt-error"]');
+    await expect(listError).toBeVisible({ timeout: 30_000 });
+    expect((await listError.innerText()).trim().length).toBeGreaterThan(0);
+
+    failList = false;
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator('[data-testid="developer-rt-panel"]')).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.locator('[data-testid="developer-rt-new"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-rt-error"]')).toHaveCount(0);
+    await page.screenshot({
+      path: "test-results/live-proof-8737-relationship-types-recovered.png",
+    });
+    await page.unroute(listPattern);
+
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
 });

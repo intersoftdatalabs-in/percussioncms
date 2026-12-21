@@ -235,4 +235,197 @@ test.describe("Developer Object Sorter (#8124 / #1690)", () => {
       ).toEqual([]);
     },
   );
+
+  test(
+    "custom sort order persists across a fresh reload after moving a row",
+    { tag: ["@developer", "@object-sorter", "@preferences"] },
+    async ({ page }) => {
+      test.setTimeout(180_000);
+      const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+
+      await loginAsAdmin(page);
+      await page.goto(developerObjectSorterUrl(BASE_URL), {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const panel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
+      await expect(panel).toBeVisible({ timeout: 30_000 });
+      await expect(panel).toHaveAttribute("data-os-pref-loaded", "contentTypes", {
+        timeout: 30_000,
+      });
+      const table = page.locator(`[data-testid="${TEST_IDS.table}"]`);
+      await expect(table).toBeVisible({ timeout: 30_000 });
+      const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
+      await expect(rows.first()).toBeVisible({ timeout: 15_000 });
+      expect(await rows.count(), "need at least two rows for custom sort").toBeGreaterThan(1);
+
+      const modeSelect = page.locator(`[data-testid="${TEST_IDS.mode}"]`);
+      await waitForPreferenceSave(
+        page,
+        () => modeSelect.selectOption("custom"),
+        "custom",
+      );
+      await expect(panel).toHaveAttribute("data-os-mode", "custom");
+      const idsBefore = await rows.evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-os-id") || ""),
+      );
+      const namesBefore = await rows.evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-os-name") || ""),
+      );
+      await expect(page.locator('[data-testid="developer-os-move-down"]').first()).toBeEnabled();
+      await waitForPreferenceSave(
+        page,
+        () => page.locator('[data-testid="developer-os-move-down"]').first().click(),
+        "custom",
+      );
+      const idsAfter = await rows.evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-os-id") || ""),
+      );
+      const namesAfter = await rows.evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-os-name") || ""),
+      );
+      expect(idsAfter[1]).toBe(idsBefore[0]);
+      expect(namesAfter[0]).toBe(namesBefore[1]);
+
+      await page.evaluate(() => window.sessionStorage.clear());
+      await page.goto(developerObjectSorterUrl(BASE_URL), {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloadedPanel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
+      await expect(reloadedPanel).toHaveAttribute("data-os-catalog", "contentTypes", {
+        timeout: 30_000,
+      });
+      await expect(reloadedPanel).toHaveAttribute("data-os-pref-loaded", "contentTypes", {
+        timeout: 30_000,
+      });
+      await expect(reloadedPanel).toHaveAttribute("data-os-mode", "custom", {
+        timeout: 30_000,
+      });
+      const reloadedRows = page.locator(catalogRowsSelector(TEST_IDS.row));
+      await expect(reloadedRows.first()).toBeVisible({ timeout: 15_000 });
+      const reloadedIds = await reloadedRows.evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-os-id") || ""),
+      );
+      expect(reloadedIds.slice(0, 2)).toEqual(idsAfter.slice(0, 2));
+      await page.screenshot({
+        path: "test-results/live-proof-8737-object-sorter-custom.png",
+      });
+
+      expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(
+        unexpectedConsoleErrors(consoleErrors),
+        `console error: ${unexpectedConsoleErrors(consoleErrors).join(" | ")}`,
+      ).toEqual([]);
+    },
+  );
+
+  test(
+    "preference save failures surface inline and catalog load failures recover on catalog switch",
+    { tag: ["@developer", "@object-sorter", "@preferences"] },
+    async ({ page }) => {
+      test.setTimeout(150_000);
+      const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+
+      await loginAsAdmin(page);
+      const prefPattern = "**/services/preferences**";
+      let failSave = true;
+      await page.route(prefPattern, async (route) => {
+        if (route.request().method() === "PUT" && failSave) {
+          await route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({ message: "preference save offline" }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.goto(developerObjectSorterUrl(BASE_URL), {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const panel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
+      await expect(panel).toBeVisible({ timeout: 30_000 });
+      await expect(panel).toHaveAttribute("data-os-pref-loaded", "contentTypes", {
+        timeout: 30_000,
+      });
+      const table = page.locator(`[data-testid="${TEST_IDS.table}"]`);
+      const empty = page.locator(`[data-testid="${TEST_IDS.empty}"]`);
+      await expect(table.or(empty).first()).toBeVisible({ timeout: 30_000 });
+
+      const modeSelect = page.locator(`[data-testid="${TEST_IDS.mode}"]`);
+      const currentMode = await modeSelect.inputValue();
+      const failingTarget = currentMode === "label-desc" ? "name-asc" : "label-desc";
+      await modeSelect.selectOption(failingTarget);
+      const saveError = page.locator(`[data-testid="${TEST_IDS.saveError}"]`);
+      await expect(saveError).toBeVisible({ timeout: 30_000 });
+      expect((await saveError.innerText()).trim().length).toBeGreaterThan(0);
+
+      failSave = false;
+      const recoveryTarget = failingTarget === "label-desc" ? "name-asc" : "label-desc";
+      const recoveredSave = page.waitForResponse(
+        (resp) =>
+          resp.url().includes("/services/preferences") &&
+          resp.request().method() === "PUT",
+        { timeout: 30_000 },
+      );
+      await modeSelect.selectOption(recoveryTarget);
+      const recovered = await recoveredSave;
+      expect(recovered.ok(), `preference recovery PUT failed: ${recovered.status()}`).toBeTruthy();
+      await expect(saveError).toHaveCount(0);
+      await expect(page.locator(`[data-testid="${TEST_IDS.saveState}"]`)).toHaveAttribute(
+        "data-os-saved",
+        "true",
+        { timeout: 30_000 },
+      );
+      await page.unroute(prefPattern);
+
+      let failCatalog = true;
+      const ctPattern = /\/services\/contenttypes(?:\?.*)?$/;
+      await page.route(ctPattern, async (route) => {
+        if (route.request().method() === "GET" && failCatalog) {
+          await route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({ message: "content catalog offline" }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+      const catalogSelect = page.locator(`[data-testid="${TEST_IDS.catalog}"]`);
+      await catalogSelect.selectOption("templates");
+      await expect(panel).toHaveAttribute("data-os-pref-loaded", "templates", {
+        timeout: 30_000,
+      });
+      await catalogSelect.selectOption("contentTypes");
+      const catalogError = page.locator(`[data-testid="${TEST_IDS.error}"]`);
+      await expect(catalogError).toBeVisible({ timeout: 30_000 });
+      expect((await catalogError.innerText()).trim().length).toBeGreaterThan(0);
+
+      failCatalog = false;
+      await catalogSelect.selectOption("templates");
+      await expect(panel).toHaveAttribute("data-os-pref-loaded", "templates", {
+        timeout: 30_000,
+      });
+      await catalogSelect.selectOption("contentTypes");
+      await expect(catalogError).toHaveCount(0);
+      await expect(table.or(empty).first()).toBeVisible({ timeout: 30_000 });
+      await page.unroute(ctPattern);
+
+      expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(
+        unexpectedConsoleErrors(consoleErrors),
+        `console error: ${unexpectedConsoleErrors(consoleErrors).join(" | ")}`,
+      ).toEqual([]);
+    },
+  );
 });

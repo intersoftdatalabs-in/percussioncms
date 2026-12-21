@@ -200,15 +200,17 @@ test.describe("Developer CE control write H2 (#4215 / UI-01)", () => {
     await expect(page.locator('[data-testid="developer-ctl-detail"]')).toBeVisible({
       timeout: 20_000,
     });
-    await expect(page.locator('[data-testid="developer-ctl-save"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-ctl-lock-edit"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-ctl-delete"]')).toBeVisible();
 
+    await page.locator('[data-testid="developer-ctl-lock-edit"]').click();
+    await expect(page.locator('[data-testid="developer-ctl-edit-display"]')).toBeEnabled();
     const putWait = page.waitForResponse(
       (r) => isCeControlsResponse(r, "PUT", controlName),
       { timeout: 30_000 },
     );
     await page.locator('[data-testid="developer-ctl-edit-display"]').fill(updatedLabel);
-    await page.locator('[data-testid="developer-ctl-save"]').click();
+    await page.locator('[data-testid="developer-ctl-lock-save"]').click();
     const putRes = await putWait;
     expect(putRes.status(), "PUT /services/cecontrols/{name}").toBeGreaterThanOrEqual(
       200,
@@ -290,7 +292,8 @@ test.describe("Developer CE control write H2 (#4215 / UI-01)", () => {
       "sys_EditBox",
     );
     await expect(page.locator('[data-testid="developer-ctl-system-readonly"]')).toBeVisible();
-    await expect(page.locator('[data-testid="developer-ctl-save"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="developer-ctl-lock-edit"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="developer-ctl-lock-save"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-ctl-delete"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-ctl-edit-display"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-catalog-confirm-dialog"]')).toHaveCount(
@@ -305,6 +308,111 @@ test.describe("Developer CE control write H2 (#4215 / UI-01)", () => {
     expect(putStatus, "PUT system control").toBe(409);
     const deleteStatus = await inPageControlStatus(page, "sys_EditBox", "DELETE");
     expect(deleteStatus, "DELETE system control").toBe(409);
+
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
+
+  test("create wizard validation gates Continue and duplicate name 409 surfaces inline", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await openControlsCatalog(page);
+
+    const postPattern = /\/services\/cecontrols(?:\?.*)?$/;
+    let postAttempts = 0;
+    await page.route(postPattern, async (route) => {
+      if (route.request().method() === "POST") {
+        postAttempts += 1;
+        await route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({ message: "already exists" }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.locator('[data-testid="developer-ctl-new"]').click();
+    await expect(page.locator('[data-testid="developer-ctl-create"]')).toBeVisible();
+    const nextBtn = page.locator('[data-testid="developer-ctl-create-wizard-next"]');
+    await expect(nextBtn).toBeDisabled();
+
+    const nameInput = page.locator('[data-testid="developer-ctl-create-name"]');
+    await nameInput.fill("bad name");
+    await expect(nextBtn).toBeDisabled();
+    await nameInput.fill("bad*name");
+    await expect(nextBtn).toBeDisabled();
+    await expect(page.locator('[data-testid="developer-ctl-create-save"]')).toHaveCount(0);
+
+    const name = uniqueControlName("qaVal");
+    await nameInput.fill(name);
+    await expect(nextBtn).toBeEnabled();
+    await nextBtn.click();
+    await expect(
+      page.locator('[data-testid="developer-ctl-create-wizard-step-1"]'),
+    ).toHaveAttribute("aria-current", "step");
+    const saveBtn = page.locator('[data-testid="developer-ctl-create-save"]');
+    await expect(saveBtn).toBeEnabled();
+    await page.locator('[data-testid="developer-ctl-create-display"]').fill(`${name} dup`);
+    await saveBtn.click();
+
+    const createError = page.locator('[data-testid="developer-ctl-create-error"]');
+    await expect(createError).toBeVisible({ timeout: 20_000 });
+    await expect(createError).toContainText(/already exists|duplicate|exists/i);
+    await page.screenshot({
+      path: "test-results/live-proof-8737-ce-controls-validation.png",
+    });
+    expect(postAttempts).toBe(1);
+    await expect(page.locator('[data-testid="developer-ctl-create"]')).toBeVisible();
+
+    await page.locator('[data-testid="developer-ctl-create-cancel"]').click();
+    await expect(page.locator('[data-testid="developer-ctl-panel"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.unroute(postPattern);
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
+
+  test("catalog load failure surfaces developer-ctl-error and reload recovers", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+
+    let failList = true;
+    const listPattern = /\/services\/cecontrols(?:\?.*)?$/;
+    await page.route(listPattern, async (route) => {
+      if (route.request().method() === "GET" && failList) {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ message: "controls catalog offline" }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(developerControlsUrl(), { waitUntil: "domcontentloaded" });
+    await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    const listError = page.locator('[data-testid="developer-ctl-error"]');
+    await expect(listError).toBeVisible({ timeout: 30_000 });
+    expect((await listError.innerText()).trim().length).toBeGreaterThan(0);
+
+    failList = false;
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator('[data-testid="developer-ctl-panel"]')).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.locator('[data-testid="developer-ctl-new"]')).toBeVisible();
+    await expect(page.locator('[data-testid="developer-ctl-error"]')).toHaveCount(0);
+    await page.unroute(listPattern);
 
     assertConsoleClean(pageErrors, consoleErrors);
   });
