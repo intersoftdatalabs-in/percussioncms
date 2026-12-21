@@ -27,6 +27,10 @@ public class MkdGcmBackendException extends RuntimeException {
 
   private static final long serialVersionUID = 1L;
 
+  public MkdGcmBackendException(String message) {
+    super(message);
+  }
+
   public MkdGcmBackendException(String message, Throwable cause) {
     super(message, cause);
   }

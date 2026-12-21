@@ -18,101 +18,39 @@
 package com.percussion.apibridge.mkd;
 
 import com.percussion.rest.i18n.I18nCorrectionSubmission;
-// import dev.monkeyking.gcm.CorrectionSubmission;
-// import dev.monkeyking.gcm.GcmClient;
-// import dev.monkeyking.gcm.GcmException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 /**
- * Posts language corrections via the thin mkd-gcm Java SDK. Isolates JNA/native load so unit tests
- * can mock this type.
+ * Language-correction GCM transport seam.
+ *
+ * <p>The thin mkd-gcm SDK ({@code dev.monkeyking:mkd-gcm-sdk}) is not bundled in this build: its
+ * dependency is intentionally disabled in {@code projects/sitemanage/pom.xml} until the artifact is
+ * published to Maven Central, and the matching native staging is disabled in {@code
+ * perc-distribution-tree}. This service therefore fails fast with an explicit
+ * {@link IllegalStateException} instead of silently returning {@code null} and pretending the
+ * correction was accepted.
+ *
+ * <p>When the SDK becomes available, restore the real GCM client implementation here and re-enable
+ * the dependency and native staging in lockstep. Isolates JNA/native load so unit tests can mock
+ * this type.
  */
 public class MkdGcmCorrectionService {
 
   private static final Logger log = LogManager.getLogger(MkdGcmCorrectionService.class);
 
   /**
+   * Rejects the correction because the GCM transport is unavailable in this build.
+   *
    * @param submission validated REST body
-   * @return GCM Message-ID when available
+   * @return never returns while mkd-gcm-sdk is unbundled
+   * @throws IllegalStateException always; the REST boundary maps this to HTTP 503 (integration not
+   *     configured)
    */
   public String postCorrection(I18nCorrectionSubmission submission) {
-    /*    String group = MkdLanguageConfig.gcmGroup();
-    String token = MkdLanguageConfig.gcmTokenPlain();
-    if (StringUtils.isBlank(group) || StringUtils.isBlank(token)) {
-      throw new IllegalStateException(
-          "GCM not configured (set perc.mkd.gcm.group and perc.mkd.gcm.token in"
-              + " server.properties)");
-    }
-
-    CorrectionSubmission sdk = toSdk(submission);
-    try (GcmClient client = openClient()) {
-      client.setBearerToken(token);
-      String from = MkdLanguageConfig.gcmFrom();
-      if (StringUtils.isNotBlank(from)) {
-        client.setDefaultFrom(from);
-      }
-      String mid = client.postCorrection(group, sdk);
-      log.info(
-          "Submitted i18n correction messageId={} locale={} gcmMid={}",
-          submission.getMessageId(),
-          submission.getLocale(),
-          mid);
-      return mid;
-    } catch (UnsatisfiedLinkError e) {
-      // Product ships Win64/Linux64 natives only (mkd-gcm-natives 0.2.0 has no Darwin
-      // artifacts). Opt-in GCM corrections need a loadable mkd_gcm_ffi for the host OS.
-      throw new IllegalStateException(
-          "mkd_gcm_ffi native library not found for this host (product ships Windows"
-              + " x86_64 / Linux x86_64 under <installdir>/bin; macOS natives are not"
-              + " bundled until upstream mkd-gcm-natives publishes them). Place the"
-              + " library under <installdir>/bin and set LD_LIBRARY_PATH / PATH /"
-              + " -Djna.library.path if you have a platform build.",
-          e);
-    } catch (GcmException e) {
-      // Do not concatenate SDK message text (may echo tokens/PII) into the wrapper message.
-      throw new MkdGcmBackendException("GCM rejected correction", e);
-    } */
-    return null; // TODO: remove this when mkd-gcm is available
+    log.warn("i18n correction rejected: mkd-gcm transport is not available in this build");
+    throw new IllegalStateException(
+        "i18n corrections GCM transport is not available in this build (mkd-gcm-sdk is not"
+            + " bundled yet); the correction was not submitted");
   }
-
-  /* protected GcmClient openClient() {
-    String url = MkdLanguageConfig.gcmUrl();
-    if (StringUtils.isNotBlank(url)) {
-      return GcmClient.connectUrl(url);
-    }
-    String host = MkdLanguageConfig.gcmHost();
-    if (StringUtils.isBlank(host)) {
-      throw new IllegalStateException(
-          "GCM host not configured (perc.mkd.gcm.host or perc.mkd.gcm.url)");
-    }
-    return GcmClient.connect(host, MkdLanguageConfig.gcmPort());
-    return null; // TODO: remove this when mkd-gcm is available
-  }
-
-  static CorrectionSubmission toSdk(I18nCorrectionSubmission in) {
-     CorrectionSubmission out = new CorrectionSubmission();
-    out.currentText = in.getCurrentText();
-    out.proposedText = in.getProposedText();
-    out.currentAriaLabel = in.getCurrentAriaLabel();
-    out.proposedAriaLabel = in.getProposedAriaLabel();
-    out.ariaLabelledby = in.getAriaLabelledby();
-    out.currentTitle = in.getCurrentTitle();
-    out.messageId = in.getMessageId();
-    out.notes = in.getNotes() == null ? "" : in.getNotes();
-    out.email = in.getEmail();
-    out.locale = in.getLocale();
-    out.submittedAt = in.getSubmittedAt();
-    I18nCorrectionSource src = in.getSource();
-    if (src != null) {
-      CorrectionSubmission.Source s = new CorrectionSubmission.Source();
-      s.tagName = src.getTagName();
-      s.matchReason = src.getMatchReason();
-      s.elementId = src.getElementId();
-      s.pageUrl = src.getPageUrl();
-      out.source = s;
-    }
-    return out;
-
-  } */
 }
