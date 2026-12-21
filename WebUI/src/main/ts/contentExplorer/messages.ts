@@ -2047,6 +2047,16 @@ export const EXPLORER_MSG = {
    */
   ACTION_AA_TABLE_RETIRED:
     "perc.ui.explorer@Active Assembly Table Editor was retired. Open the item in Active Assembly instead.",
+  /**
+   * Classic Data Flow catalog action retirement (#8728, parent #4530):
+   * leaf catalog actions whose URL is a legacy Data Flow app
+   * ({@code sys_uisupport}, {@code sys_cmp*}, {@code sys_cx/}, …) with no
+   * wired SPA handler are filtered out of the Explorer catalog at load;
+   * any stale reference that still reaches dispatch shows this explicit
+   * message instead of the generic unavailable stub.
+   */
+  ACTION_DATA_FLOW_RETIRED:
+    "perc.ui.explorer@This classic action was retired from Content Explorer. Use the Explorer panels and actions instead.",
   CONFIRM_RESTORE_REVISION:
     "perc.ui.explorer@Restore this prior revision as the current revision?",
   CONFIRM_FLUSH_CACHE:

@@ -681,11 +681,14 @@ export function classifyAction(action: MenuAction): ActionKind {
   if (isWhereUsedAction(action)) {
     return "client";
   }
-  if (isDataFlowActionUrl(action.url)) {
-    return "unavailable";
-  }
+  // Simple client names win over the Data Flow guard (#8728): the seed
+  // Open action URL is ../sys_cx/mainpage.html, which previously fell
+  // into "unavailable" even though dispatch handles Open in place.
   if (isSimpleClientActionName(name)) {
     return "client";
+  }
+  if (isDataFlowActionUrl(action.url)) {
+    return "unavailable";
   }
   if (isLegacyFileActionUrl(action.url)) {
     return "legacy-file";
@@ -2391,7 +2394,12 @@ async function handleSlotAction(
   return dispatchSlotAction(action, ctx);
 }
 
-/** Actions the catalog marks unavailable. */
+/**
+ * Actions the catalog marks unavailable. Unwired Data Flow URLs are
+ * retired at catalog load (#8728, see menuCatalogLoad); a stale
+ * reference that still reaches dispatch gets the explicit retired
+ * message instead of the generic unavailable stub.
+ */
 async function handleUnavailableAction(
   action: MenuAction,
   ctx: ActionDispatchContext,
@@ -2400,6 +2408,9 @@ async function handleUnavailableAction(
   const { kind } = seen;
   if (kind !== "unavailable") {
     return undefined;
+  }
+  if (isDataFlowActionUrl(action.url)) {
+    return { kind, messageKey: EXPLORER_MSG.ACTION_DATA_FLOW_RETIRED };
   }
   return { kind, messageKey: EXPLORER_MSG.ACTION_UNAVAILABLE };
 }

@@ -17,7 +17,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
 import {
+  DATA_FLOW_CATALOG_URL_MARKERS,
   isRetiredCatalogActionName,
+  isRetiredDataFlowCatalogAction,
   loadExplorerMenuCatalog,
   mergeAaTemplateMenusIntoCatalog,
   mergeContentTypeMenusIntoCatalog,
@@ -383,5 +385,84 @@ describe("removeRetiredCatalogActions", () => {
     expect(isRetiredCatalogActionName("aa-table-editor")).toBe(true);
     expect(isRetiredCatalogActionName("Lifecycle_Analysis")).toBe(false);
     expect(isRetiredCatalogActionName(undefined)).toBe(false);
+  });
+
+  // #8728: every DATA_FLOW_PATH_MARKERS hit that is not wired to a
+  // React/REST handler is retired from the catalog at load.
+  const markerUrls: Array<[string, string]> = [
+    ["sys_cxsupport", "../sys_cxSupport/customreport.html"],
+    ["sys_action", "../sys_ActionPage/panel.html"],
+    ["sys_cesupport", "../sys_ceSupport/customreport.html"],
+    ["sys_rcsupport", "../sys_rcSupport/customreport.html"],
+    ["sys_cx/", "../sys_cx/customreport.html"],
+    ["sys_cx?", "../sys_cx?sys_custom=1"],
+    ["sys_cxitemassembly", "../sys_cxItemAssembly/customreport.html"],
+    // sys_cxdependencytree is excluded: it is the where-used panel URL.
+    ["sys_uisupport", "../sys_uisupport/uisupport.html"],
+    ["sys_actiontranslate", "../sys_actionTranslate/custom.html"],
+    ["rxs_navsupport", "../rxs_navsupport/custom.html"],
+    ["sys_cmp", "../sys_cmpMenuViews/menuitem.html"],
+  ];
+
+  it("retires an unwired leaf for every Data Flow marker (#8728)", () => {
+    expect(DATA_FLOW_CATALOG_URL_MARKERS).toHaveLength(12);
+    for (const [marker, url] of markerUrls) {
+      const leaf = action({ name: "Custom_Report", url });
+      expect(isRetiredDataFlowCatalogAction(leaf), marker).toBe(true);
+      const pruned = removeRetiredCatalogActions([
+        action({ name: "Edit" }),
+        leaf,
+      ]);
+      expect(pruned.map((a) => a.name), marker).toEqual(["Edit"]);
+    }
+  });
+
+  it("keeps wired Data Flow exceptions in the catalog (#8728)", () => {
+    const kept: MenuAction[] = [
+      // where-used / compare URL exceptions
+      action({ name: "Item_ViewDependents", url: "../sys_cxDependencyTree/dependencytree.html" }),
+      action({ name: "Compare", url: "../sys_Compare/compare.html" }),
+      // content-editor checkout / contenteditorurls URLs
+      action({ name: "Edit_Content", url: "../sys_action/checkoutedit.xml?sys_view=sys_All" }),
+      action({ name: "Quick_Edit", url: "../sys_action/transitcheckoutedit.xml" }),
+      action({ name: "View_Content", url: "../sys_cxSupport/contenteditorurls.html?sys_view=sys_All" }),
+      action({ name: "Revision_ViewProperties", url: "../sys_ceSupport/contenteditorurls.xml" }),
+      // AA parent + slot names with marker URLs (seed audit, #8728)
+      action({ name: "Item_ActiveAssembly", url: "../sys_cxSupport/variantlistwithslots.html" }),
+      action({ name: "Arrange_Remove", url: "../sys_rcSupport/updaterelateditems.html" }),
+      action({ name: "Slot_Add", url: "../sys_cxItemAssembly/itemassembly.html" }),
+      action({ name: "Change_Template", url: "../sys_cxSupport/slottypevariants.html" }),
+      // simple client Open with the seed sys_cx URL
+      action({ name: "Open", url: "../sys_cx/mainpage.html" }),
+      // workflow-transition client names
+      action({ name: "workflow-transition:Submit", url: "../sys_cxSupport/wfactionset.html" }),
+      // non-marker legacy URL stays a legacy-file leaf
+      action({ name: "Some_Report", url: "/Rhythmyx/help/report.html" }),
+    ];
+    for (const leaf of kept) {
+      expect(isRetiredDataFlowCatalogAction(leaf), leaf.name).toBe(false);
+    }
+    const pruned = removeRetiredCatalogActions(kept);
+    expect(pruned.map((a) => a.name)).toEqual(kept.map((a) => a.name));
+  });
+
+  it("prunes retired Data Flow leaves nested under kept parents (#8728)", () => {
+    const tree = [
+      action({
+        name: "Tools",
+        menuType: "MENU",
+        url: "../sys_cmpMenuViews/menuitem.html",
+        children: [
+          action({ name: "UI_Support", url: "../sys_uisupport/uisupport.html" }),
+          action({ name: "Open", url: "../sys_cx/mainpage.html" }),
+        ],
+      }),
+    ];
+    const pruned = removeRetiredCatalogActions(tree);
+    // Parent kept (never retired by URL alone); dead child dropped.
+    expect(pruned.map((a) => a.name)).toEqual(["Tools"]);
+    expect(pruned[0]?.children?.map((c) => c.name)).toEqual(["Open"]);
+    // Input untouched.
+    expect(tree[0]?.children?.map((c) => c.name)).toEqual(["UI_Support", "Open"]);
   });
 });
