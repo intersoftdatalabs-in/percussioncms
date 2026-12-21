@@ -295,4 +295,36 @@ describe("EditionEditor edition type, publish server, and tasks (#8399)", () => 
       await screen.findByTestId("edition-assoc-assembly-5"),
     ).toHaveTextContent("AssemblyCtx");
   });
+
+  it("does not delete a task when the in-app confirm is cancelled (#8767)", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm");
+    renderOpen();
+    fireEvent.click(await screen.findByTestId("edition-task-remove-501"));
+    const dialog = await screen.findByTestId("publish-edition-confirm");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    fireEvent.click(screen.getByTestId("publish-edition-confirm-cancel"));
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    expect(deleteEditionTask).not.toHaveBeenCalled();
+    expect(screen.getByTestId("edition-task-row-501")).toBeInTheDocument();
+  });
+
+  it("deletes a task only after the in-app confirm is accepted (#8767)", async () => {
+    let deleted = false;
+    deleteEditionTask.mockImplementation(async () => {
+      deleted = true;
+    });
+    listEditionTasks.mockImplementation(async () =>
+      deleted ? [postTask] : [preTask, postTask],
+    );
+    renderOpen();
+    fireEvent.click(await screen.findByTestId("edition-task-remove-501"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
+    await waitFor(() =>
+      expect(deleteEditionTask).toHaveBeenCalledWith("7", "501"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("edition-task-row-501")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("edition-task-row-502")).toBeInTheDocument();
+  });
 });

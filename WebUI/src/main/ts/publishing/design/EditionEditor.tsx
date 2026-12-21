@@ -65,6 +65,7 @@ import {
   primaryButtonStyle,
   toolbarStyle,
 } from "../publishing.styles";
+import { usePublishingDialogs } from "../publishingDialogs";
 
 /** Matches the stored default when an edition row carries no type ({@code PSEdition}). */
 export const EDITION_TYPE_FORM_DEFAULT = "AUTOMATIC";
@@ -138,6 +139,7 @@ export function EditionEditor({
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const dialogs = usePublishingDialogs("publish-edition-confirm");
   const [copySiteId, setCopySiteId] = useState(siteId);
   const [copyName, setCopyName] = useState("");
   /** Bumps when an associate succeeds so an in-flight list reload cannot wipe the new row. */
@@ -321,7 +323,7 @@ export function EditionEditor({
     if (!edition?.editionId) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN)))) {
       return;
     }
     setSaving(true);
@@ -434,7 +436,9 @@ export function EditionEditor({
       return;
     }
     if (
-      !window.confirm(message(MSG.PUBLISH.DESIGN.EDITIONS.CONFIRM_REMOVE_LIST))
+      !(await dialogs.confirm(
+        message(MSG.PUBLISH.DESIGN.EDITIONS.CONFIRM_REMOVE_LIST),
+      ))
     ) {
       return;
     }
@@ -472,7 +476,7 @@ export function EditionEditor({
         ? MSG.PUBLISH.DESIGN.EDITIONS.CONFIRM_MOVE_UP
         : MSG.PUBLISH.DESIGN.EDITIONS.CONFIRM_MOVE_DOWN,
     );
-    if (!window.confirm(confirmText)) {
+    if (!(await dialogs.confirm(confirmText))) {
       return;
     }
     setSaving(true);
@@ -580,7 +584,9 @@ export function EditionEditor({
       return;
     }
     if (
-      !window.confirm(message(MSG.PUBLISH.DESIGN.EDITIONS.CONFIRM_REMOVE_TASK))
+      !(await dialogs.confirm(
+        message(MSG.PUBLISH.DESIGN.EDITIONS.CONFIRM_REMOVE_TASK),
+      ))
     ) {
       return;
     }
@@ -762,6 +768,7 @@ export function EditionEditor({
 
   return (
     <div data-testid="edition-editor">
+      {dialogs.element}
       <h3>{edition?.editionId ? "Edit edition" : "Create edition"}</h3>
       <div style={formRowStyle}>
         <label htmlFor="ed-name">* Name</label>

@@ -42,7 +42,9 @@ export interface PublishingDialogs {
  *
  * <p>Mirrors the #8765 AssemblyHost gate: the former unconditional
  * {@code window.confirm} / {@code window.prompt} calls in SiteWorkspace,
- * Runtime, Status, and Design resolve through the accessible
+ * Runtime, Status, and Design (#8766), plus the design/server editor
+ * delete confirms in ServerEditor, ContentListEditor, ContextsPanel,
+ * DeliveryTypesPanel, and EditionEditor (#8767), resolve through the accessible
  * {@code ExplorerConfirmDialog} / {@code ExplorerPromptDialog} modals
  * (focus trap, Escape cancels, initial focus on Cancel). A second
  * request resolves the displaced promise fail-closed, and unmount

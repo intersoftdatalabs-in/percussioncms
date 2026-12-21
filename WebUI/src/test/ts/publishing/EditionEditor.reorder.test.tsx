@@ -16,7 +16,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EditionEditor } from "@/publishing/design/EditionEditor";
 
 const reorderEditionContentList = vi.fn();
@@ -73,8 +73,6 @@ function orderOf(name: string): number {
 }
 
 describe("EditionEditor reorder content list", () => {
-  const realConfirm = window.confirm;
-
   beforeEach(() => {
     reorderEditionContentList.mockReset();
     listEditionContentLists.mockReset();
@@ -82,11 +80,7 @@ describe("EditionEditor reorder content list", () => {
     listContexts.mockReset();
     listContentLists.mockResolvedValue([]);
     listContexts.mockResolvedValue([]);
-    window.confirm = vi.fn().mockReturnValue(true);
-  });
-
-  afterEach(() => {
-    window.confirm = realConfirm;
+    vi.restoreAllMocks();
   });
 
   it("disables move up on the first row and move down on the last", async () => {
@@ -105,10 +99,14 @@ describe("EditionEditor reorder content list", () => {
   });
 
   it("does not call the server when confirm is cancelled", async () => {
-    window.confirm = vi.fn().mockReturnValue(false);
+    const nativeConfirm = vi.spyOn(window, "confirm");
     renderOpen();
     fireEvent.click(await screen.findByTestId("edition-move-up-6"));
-    expect(window.confirm).toHaveBeenCalledWith(CONFIRM_UP);
+    expect(
+      await screen.findByTestId("publish-edition-confirm-body"),
+    ).toHaveTextContent(CONFIRM_UP);
+    fireEvent.click(screen.getByTestId("publish-edition-confirm-cancel"));
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(reorderEditionContentList).not.toHaveBeenCalled();
     expect(orderOf("Home Pages")).toBeLessThan(orderOf("News"));
   });
@@ -122,10 +120,13 @@ describe("EditionEditor reorder content list", () => {
     );
     renderOpen();
     fireEvent.click(await screen.findByTestId("edition-move-up-6"));
+    expect(
+      await screen.findByTestId("publish-edition-confirm-body"),
+    ).toHaveTextContent(CONFIRM_UP);
+    fireEvent.click(screen.getByTestId("publish-edition-confirm-ok"));
     await waitFor(() =>
       expect(reorderEditionContentList).toHaveBeenCalledWith("7", "6", 0),
     );
-    expect(window.confirm).toHaveBeenCalledWith(CONFIRM_UP);
     expect(orderOf("Home Pages")).toBeLessThan(orderOf("News"));
     resolveMove();
     await waitFor(() => expect(orderOf("News")).toBeLessThan(orderOf("Home Pages")));
@@ -136,7 +137,10 @@ describe("EditionEditor reorder content list", () => {
     reorderEditionContentList.mockResolvedValue(undefined);
     renderOpen();
     fireEvent.click(await screen.findByTestId("edition-move-down-5"));
-    expect(window.confirm).toHaveBeenCalledWith(CONFIRM_DOWN);
+    expect(
+      await screen.findByTestId("publish-edition-confirm-body"),
+    ).toHaveTextContent(CONFIRM_DOWN);
+    fireEvent.click(screen.getByTestId("publish-edition-confirm-ok"));
     await waitFor(() =>
       expect(reorderEditionContentList).toHaveBeenCalledWith("7", "5", 1),
     );
@@ -164,6 +168,7 @@ describe("EditionEditor reorder content list", () => {
       />,
     );
     fireEvent.click(await screen.findByTestId("edition-move-up-6"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
     await waitFor(() => expect(orderOf("News")).toBeLessThan(orderOf("Home Pages")));
     await waitFor(() => expect(calls).toBeGreaterThanOrEqual(1));
     expect(orderOf("News")).toBeLessThan(orderOf("Home Pages"));
@@ -182,6 +187,7 @@ describe("EditionEditor reorder content list", () => {
     });
     renderOpen();
     fireEvent.click(await screen.findByTestId("edition-move-up-6"));
+    fireEvent.click(await screen.findByTestId("publish-edition-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(bodyMessage);
     expect(orderOf("Home Pages")).toBeLessThan(orderOf("News"));
     expect(screen.getByTestId("edition-move-up-6")).toBeEnabled();

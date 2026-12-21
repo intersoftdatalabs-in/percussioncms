@@ -167,16 +167,13 @@ test.describe("PublishingShell Design delete a delivery type", () => {
         return route.continue();
       },
     );
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      expect(dialog.message()).toMatch(/Delete this design object/i);
-      await dialog.accept();
-    });
     const deleteResponse = page.waitForResponse(
       (res) => isDeliveryTypeDelete(res.url(), res.request().method()),
       { timeout: 30000 },
     );
     await row.getByTestId("delivery-type-delete").click();
+    await expect(page.getByTestId("publish-delivery-type-confirm-body")).toContainText(/Delete this design object/i);
+    await page.getByTestId("publish-delivery-type-confirm-ok").click();
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
     releaseDelete();
     const deleted = await deleteResponse;
@@ -208,11 +205,8 @@ test.describe("PublishingShell Design delete a delivery type", () => {
         return route.continue();
       },
     );
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.dismiss();
-    });
     await sourceRow(page, name).getByTestId("delivery-type-delete").click();
+    await page.getByTestId("publish-delivery-type-confirm-cancel").click();
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
     expect(deletes).toBe(0);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);
@@ -228,15 +222,12 @@ test.describe("PublishingShell Design delete a delivery type", () => {
     await createDeliveryType(page, name);
     await seedContentListUsingType(request, `Cl${name}`, name);
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.accept();
-    });
     const deleteResponse = page.waitForResponse(
       (res) => isDeliveryTypeDelete(res.url(), res.request().method()),
       { timeout: 30000 },
     );
     await sourceRow(page, name).getByTestId("delivery-type-delete").click();
+    await page.getByTestId("publish-delivery-type-confirm-ok").click();
     const denied = await deleteResponse;
     expect(denied.status()).toBe(409);
     await expect(page.getByRole("alert")).toContainText(/in use/i);
@@ -267,8 +258,8 @@ test.describe("PublishingShell Design delete a delivery type", () => {
           });
         },
       );
-      page.once("dialog", (dialog) => dialog.accept());
       await sourceRow(page, name).getByTestId("delivery-type-delete").click();
+      await page.getByTestId("publish-delivery-type-confirm-ok").click();
       await expect(page.getByRole("alert")).toContainText(message);
       await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
     }

@@ -110,13 +110,15 @@ describe("SiteWorkspace delete delivery server", () => {
   });
 
   it("confirm removes the server from the list", async () => {
-    vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
+    const nativeConfirm = vi.spyOn(window, "confirm");
     vi.mocked(serversApi.deleteServer).mockImplementation(async () => {
       vi.mocked(serversApi.listServers).mockResolvedValue([]);
       return [];
     });
     await openEditor();
     fireEvent.click(screen.getByTestId("publish-delete-server"));
+    fireEvent.click(await screen.findByTestId("publish-server-confirm-ok"));
+    expect(nativeConfirm).not.toHaveBeenCalled();
     await waitFor(() => expect(serversApi.deleteServer).toHaveBeenCalledWith(42, "7"));
     await waitFor(() => {
       expect(screen.queryByTestId("publish-server-editor")).toBeNull();
@@ -125,15 +127,16 @@ describe("SiteWorkspace delete delivery server", () => {
   });
 
   it("cancel does not delete", async () => {
-    vi.stubGlobal("confirm", vi.fn().mockReturnValue(false));
+    const nativeConfirm = vi.spyOn(window, "confirm");
     await openEditor();
     fireEvent.click(screen.getByTestId("publish-delete-server"));
+    fireEvent.click(await screen.findByTestId("publish-server-confirm-cancel"));
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(serversApi.deleteServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("publish-server-editor")).toBeTruthy();
   });
 
   it("failure text stays and the list is unchanged", async () => {
-    vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
     vi.mocked(serversApi.deleteServer).mockRejectedValue({
       status: 409,
       statusText: "Conflict",
@@ -145,6 +148,7 @@ describe("SiteWorkspace delete delivery server", () => {
     await openEditor();
     const listsBefore = vi.mocked(serversApi.listServers).mock.calls.length;
     fireEvent.click(screen.getByTestId("publish-delete-server"));
+    fireEvent.click(await screen.findByTestId("publish-server-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/being used/i);
     expect(vi.mocked(serversApi.listServers).mock.calls.length).toBe(listsBefore);
     expect(screen.getByTestId("publish-server-editor")).toBeTruthy();

@@ -114,11 +114,6 @@ test.describe("PublishingShell Design delete location scheme", () => {
     const row = schemeRow(page, name);
     await expect(row.getByTestId("location-scheme-delete")).toBeVisible();
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      expect(dialog.message()).toMatch(/Delete this design object/i);
-      await dialog.accept();
-    });
     const deleteResponse = page.waitForResponse(
       (res) =>
         res.request().method() === "DELETE" &&
@@ -126,6 +121,8 @@ test.describe("PublishingShell Design delete location scheme", () => {
       { timeout: 30000 },
     );
     await row.getByTestId("location-scheme-delete").click();
+    await expect(page.getByTestId("publish-contexts-confirm-body")).toContainText(/Delete this design object/i);
+    await page.getByTestId("publish-contexts-confirm-ok").click();
     const deleted = await deleteResponse;
     if (deleted.status() !== 200 && deleted.status() !== 204) {
       throw new Error(
@@ -149,11 +146,8 @@ test.describe("PublishingShell Design delete location scheme", () => {
       }
       return route.continue();
     });
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.dismiss();
-    });
     await schemeRow(page, name).getByTestId("location-scheme-delete").click();
+    await page.getByTestId("publish-contexts-confirm-cancel").click();
     await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
     expect(deletes).toBe(0);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);
@@ -177,8 +171,8 @@ test.describe("PublishingShell Design delete location scheme", () => {
           body: JSON.stringify({ message }),
         });
       });
-      page.once("dialog", (dialog) => dialog.accept());
       await schemeRow(page, name).getByTestId("location-scheme-delete").click();
+      await page.getByTestId("publish-contexts-confirm-ok").click();
       await expect(page.getByRole("alert")).toContainText(message);
       await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
     }

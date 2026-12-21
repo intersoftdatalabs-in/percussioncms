@@ -64,18 +64,25 @@ describe("ContentListEditor delete", () => {
 
   it("deletes after confirm and reports saved", async () => {
     deleteContentList.mockResolvedValue(undefined);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const nativeConfirm = vi.spyOn(window, "confirm");
     const { onSaved } = renderEditor();
     fireEvent.click(screen.getByTestId("contentlist-delete"));
-    expect(confirm).toHaveBeenCalled();
+    const dialog = await screen.findByTestId("publish-content-list-confirm");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    fireEvent.click(screen.getByTestId("publish-content-list-confirm-ok"));
+    expect(nativeConfirm).not.toHaveBeenCalled();
     await waitFor(() => expect(deleteContentList).toHaveBeenCalledWith("5"));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
   });
 
-  it("does not delete when confirm is dismissed", () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+  it("does not delete when confirm is dismissed", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm");
     const { onSaved } = renderEditor();
     fireEvent.click(screen.getByTestId("contentlist-delete"));
+    fireEvent.click(
+      await screen.findByTestId("publish-content-list-confirm-cancel"),
+    );
+    expect(nativeConfirm).not.toHaveBeenCalled();
     expect(deleteContentList).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
     expect(screen.getByTestId("contentlist-editor")).toBeInTheDocument();
@@ -87,9 +94,9 @@ describe("ContentListEditor delete", () => {
       statusText: "Conflict",
       body: { message: "Content list is in use" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { onSaved } = renderEditor();
     fireEvent.click(screen.getByTestId("contentlist-delete"));
+    fireEvent.click(await screen.findByTestId("publish-content-list-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Content list is in use",
     );
@@ -105,9 +112,9 @@ describe("ContentListEditor delete", () => {
         message: "Admin or Designer role required to save a publish edition",
       },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { onSaved } = renderEditor();
     fireEvent.click(screen.getByTestId("contentlist-delete"));
+    fireEvent.click(await screen.findByTestId("publish-content-list-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /Admin or Designer|403|Forbidden/i,
     );
@@ -120,9 +127,9 @@ describe("ContentListEditor delete", () => {
       statusText: "Bad Request",
       body: { message: "contentListId is required" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { onSaved } = renderEditor();
     fireEvent.click(screen.getByTestId("contentlist-delete"));
+    fireEvent.click(await screen.findByTestId("publish-content-list-confirm-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "contentListId is required",
     );

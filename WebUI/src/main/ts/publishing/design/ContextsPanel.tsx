@@ -130,6 +130,7 @@ import {
   validateLocationSchemeParameterName,
 } from "../locationSchemeParameterName";
 import { useDirtyForm } from "../dirtyFormContext";
+import { usePublishingDialogs } from "../publishingDialogs";
 import { normalizeSchemeType } from "./designLegacyTypes";
 import { SiteRootBrowser } from "./SiteRootBrowser";
 
@@ -186,6 +187,7 @@ type Mode =
  * Contexts CRUD + location schemes with parameters and path browser.
  */
 export function ContextsPanel(): React.ReactElement {
+  const dialogs = usePublishingDialogs("publish-contexts-confirm");
   const [contexts, setContexts] = useState<ContextSummary[]>([]);
   const [selected, setSelected] = useState("");
   const [schemes, setSchemes] = useState<LocationSchemeSummary[]>([]);
@@ -1367,7 +1369,7 @@ export function ContextsPanel(): React.ReactElement {
     if (saving || !id) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN)))) {
       return;
     }
     setError(null);
@@ -1454,7 +1456,7 @@ export function ContextsPanel(): React.ReactElement {
     if (saving) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_DELETE_DESIGN)))) {
       return;
     }
     setError(null);
@@ -2827,6 +2829,7 @@ export function ContextsPanel(): React.ReactElement {
 
   return (
     <div data-testid="contexts-panel">
+      {dialogs.element}
       {loading && <p>{message(MSG.PUBLISH_LOADING)}</p>}
       {error && (
         <p style={errorStyle} role="alert">
