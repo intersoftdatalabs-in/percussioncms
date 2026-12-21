@@ -211,6 +211,9 @@ test.describe("Developer Pipelines classic result-page import inspect (#4429 / S
       });
       const table = page.locator('[data-testid^="developer-pipe-ir-result-pages-"]');
       await expect(table.first()).toBeVisible({ timeout: 20_000 });
+      const resultTable = page.locator('[data-testid^="developer-pipe-ir-resultpages-table-"]').first();
+      await expect(resultTable).toHaveJSProperty("tagName", "TABLE");
+      await expect(resultTable.locator("thead th")).toHaveCount(3);
       const xsl = page.locator('[data-testid^="developer-pipe-ir-result-page-xsl-"]');
       await expect(xsl.first()).toBeVisible();
       const xslTexts = await xsl.allInnerTexts();

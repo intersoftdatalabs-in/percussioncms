@@ -208,10 +208,22 @@ test.describe("Developer Pipelines pipe IR read-only (#4316 / Slice B wave 2)", 
         const mapper = page.locator('[data-testid="developer-pipe-ir-mapper-0"]');
         if (await tanks.count()) {
           await expect(tanks).toBeVisible();
+          const tanksTable = page.locator('[data-testid="developer-pipe-ir-tanks-table-0"]');
+          await expect(tanksTable).toHaveJSProperty("tagName", "TABLE");
+          await expect(tanksTable.locator("thead th")).toHaveCount(3);
         }
         if (await mapper.count()) {
           await expect(mapper).toBeVisible();
+          const mappingsTable = page.locator(
+            '[data-testid="developer-pipe-ir-mappings-table-0"]',
+          );
+          await expect(mappingsTable).toHaveJSProperty("tagName", "TABLE");
+          await expect(mappingsTable.locator("thead th")).toHaveCount(3);
         }
+        await page.screenshot({
+          path: "test-results/live-proof-8653-developer-pipelines-ir-tables.png",
+          fullPage: true,
+        });
       } else {
         // Empty IR is still a successful read-only summary for apps without resources.
         await expect(page.locator('[data-testid="developer-pipe-ir-empty"]')).toBeVisible();

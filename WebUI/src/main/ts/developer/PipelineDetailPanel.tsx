@@ -164,14 +164,8 @@ import {
   type PipelineHookDraft,
   type PipelineHooksDraft,
 } from "./pipelineHooks";
-import {
-  catalogColors,
-  errorAlert,
-  metaGrid,
-  monoCell,
-  tableHeaderRow,
-  tableRow,
-} from "./catalogStyles";
+import { catalogColors, errorAlert, metaGrid, monoCell } from "./catalogStyles";
+import { SimpleCatalogTable } from "./CatalogTable";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
@@ -1812,38 +1806,24 @@ function IrResourceCard({
           data-testid={`developer-pipe-ir-tanks-${index}`}
         >
           <h5 style={{ margin: "0 0 6px", fontSize: "0.95rem" }}>{DEV_MSG.PIPE_IR_TANKS}</h5>
-          <div style={{ overflowX: "auto" }}>
-            <table
-              style={{
-                width: "100%",
-                borderCollapse: "collapse",
-                fontSize: "0.85rem",
-              }}
-            >
-              <thead>
-                <tr style={tableHeaderRow}>
-                  <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_IR_COL_ALIAS}</th>
-                  <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_IR_COL_TABLE}</th>
-                  <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_IR_COL_DS}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tables.map((t, ti) => (
-                  <tr key={`${t.alias || t.table || "t"}-${ti}`} style={tableRow}>
-                    <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                      {t.alias || "—"}
-                    </td>
-                    <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                      {t.table || "—"}
-                    </td>
-                    <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                      {t.datasource || "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <SimpleCatalogTable
+            tableTestId={`developer-pipe-ir-tanks-table-${index}`}
+            tableStyle={{ fontSize: "0.85rem" }}
+            rowTestId="developer-pipe-ir-tank-row"
+            columns={[
+              DEV_MSG.PIPE_IR_COL_ALIAS,
+              DEV_MSG.PIPE_IR_COL_TABLE,
+              DEV_MSG.PIPE_IR_COL_DS,
+            ]}
+            rows={tables.map((t, ti) => ({
+              key: `${t.alias || t.table || "t"}-${ti}`,
+              cells: [
+                { content: t.alias || "—", style: { fontFamily: "monospace" } },
+                { content: t.table || "—", style: { fontFamily: "monospace" } },
+                { content: t.datasource || "—", style: { fontFamily: "monospace" } },
+              ],
+            }))}
+          />
         </section>
       ) : null}
 
@@ -1855,45 +1835,35 @@ function IrResourceCard({
           <h5 style={{ margin: "0 0 6px", fontSize: "0.95rem" }}>
             {DEV_MSG.PIPE_IR_RESULT_PAGES} ({resultPages.length})
           </h5>
-          <div style={{ overflowX: "auto" }}>
-            <table
-              style={{
-                width: "100%",
-                borderCollapse: "collapse",
-                fontSize: "0.85rem",
-              }}
-            >
-              <thead>
-                <tr style={tableHeaderRow}>
-                  <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_IR_RESULT_PAGE_EXT}</th>
-                  <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_IR_RESULT_PAGE_MIME}</th>
-                  <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_IR_RESULT_PAGE_XSL}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {resultPages.map((p, pi) => (
-                  <tr
-                    key={`${p.stylesheetUri || "rp"}-${pi}`}
-                    style={tableRow}
-                    data-testid={`developer-pipe-ir-result-page-${index}-${pi}`}
-                  >
-                    <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                      {p.requestExtension?.trim() || DEV_MSG.PIPE_IR_RESULT_PAGE_ANY}
-                    </td>
-                    <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                      {p.mimeType?.trim() || "—"}
-                    </td>
-                    <td
-                      style={{ padding: "6px 8px", fontFamily: "monospace" }}
-                      data-testid={`developer-pipe-ir-result-page-xsl-${index}-${pi}`}
-                    >
-                      {p.stylesheetUri || "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <SimpleCatalogTable
+            tableTestId={`developer-pipe-ir-resultpages-table-${index}`}
+            tableStyle={{ fontSize: "0.85rem" }}
+            rowTestId="developer-pipe-ir-result-page"
+            columns={[
+              DEV_MSG.PIPE_IR_RESULT_PAGE_EXT,
+              DEV_MSG.PIPE_IR_RESULT_PAGE_MIME,
+              DEV_MSG.PIPE_IR_RESULT_PAGE_XSL,
+            ]}
+            rows={resultPages.map((p, pi) => ({
+              key: `${p.stylesheetUri || "rp"}-${pi}`,
+              testId: `developer-pipe-ir-result-page-${index}-${pi}`,
+              cells: [
+                {
+                  content: p.requestExtension?.trim() || DEV_MSG.PIPE_IR_RESULT_PAGE_ANY,
+                  style: { fontFamily: "monospace" },
+                },
+                {
+                  content: p.mimeType?.trim() || "—",
+                  style: { fontFamily: "monospace" },
+                },
+                {
+                  content: p.stylesheetUri || "—",
+                  testId: `developer-pipe-ir-result-page-xsl-${index}-${pi}`,
+                  style: { fontFamily: "monospace" },
+                },
+              ],
+            }))}
+          />
         </section>
       ) : null}
 
@@ -1902,36 +1872,24 @@ function IrResourceCard({
           <h5 style={{ margin: "0 0 6px", fontSize: "0.95rem" }}>
             {DEV_MSG.PIPE_IR_MAPPER} ({mappings.length})
           </h5>
-          <div style={{ overflowX: "auto" }}>
-            <table
-              style={{
-                width: "100%",
-                borderCollapse: "collapse",
-                fontSize: "0.85rem",
-              }}
-            >
-              <thead>
-                <tr style={tableHeaderRow}>
-                  <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_IR_COL_DOC}</th>
-                  <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_IR_COL_BACKEND}</th>
-                  <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_IR_COL_BACKEND_KIND}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {mappings.map((m, mi) => (
-                  <tr key={`${m.documentField || "m"}-${mi}`} style={tableRow}>
-                    <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                      {m.documentField || "—"}
-                    </td>
-                    <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                      {m.backend || "—"}
-                    </td>
-                    <td style={{ padding: "6px 8px" }}>{m.backendKind || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <SimpleCatalogTable
+            tableTestId={`developer-pipe-ir-mappings-table-${index}`}
+            tableStyle={{ fontSize: "0.85rem" }}
+            rowTestId="developer-pipe-ir-map-row"
+            columns={[
+              DEV_MSG.PIPE_IR_COL_DOC,
+              DEV_MSG.PIPE_IR_COL_BACKEND,
+              DEV_MSG.PIPE_IR_COL_BACKEND_KIND,
+            ]}
+            rows={mappings.map((m, mi) => ({
+              key: `${m.documentField || "m"}-${mi}`,
+              cells: [
+                { content: m.documentField || "—", style: { fontFamily: "monospace" } },
+                { content: m.backend || "—", style: { fontFamily: "monospace" } },
+                { content: m.backendKind || "—" },
+              ],
+            }))}
+          />
           <h6
             style={{ margin: "10px 0 4px", fontSize: "0.9rem" }}
             data-testid={`developer-pipe-doc-tree-title-${index}`}
@@ -6037,45 +5995,26 @@ export function PipelineDetailPanel({
                 {DEV_MSG.PIPE_NONE}
               </p>
             ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="developer-pipe-datasets-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.9rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.PIPE_COL_DS_NAME}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.PIPE_COL_DS_KIND}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.PIPE_COL_DS_REQUEST}</th>
-                      <th style={{ padding: "8px" }}>{DEV_MSG.PIPE_COL_DESCRIPTION}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(detail.dataSets || []).map((ds, i) => (
-                      <tr
-                        key={ds.name || `ds-${i}`}
-                        data-testid={`developer-pipe-ds-row-${i}`}
-                        style={tableRow}
-                      >
-                        <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                          {ds.name || "—"}
-                        </td>
-                        <td style={{ padding: "8px" }}>{ds.kind || "—"}</td>
-                        <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                          {ds.requestPage || "—"}
-                        </td>
-                        <td style={{ padding: "8px", color: catalogColors.muted }}>
-                          {ds.description || ""}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <SimpleCatalogTable
+                tableTestId="developer-pipe-datasets-table"
+                tableStyle={{ fontSize: "0.9rem" }}
+                rowTestId="developer-pipe-ds-row"
+                columns={[
+                  DEV_MSG.PIPE_COL_DS_NAME,
+                  DEV_MSG.PIPE_COL_DS_KIND,
+                  DEV_MSG.PIPE_COL_DS_REQUEST,
+                  DEV_MSG.PIPE_COL_DESCRIPTION,
+                ]}
+                rows={(detail.dataSets || []).map((ds, i) => ({
+                  key: ds.name || `ds-${i}`,
+                  cells: [
+                    { content: ds.name || "—", style: { fontFamily: "monospace" } },
+                    { content: ds.kind || "—" },
+                    { content: ds.requestPage || "—", style: { fontFamily: "monospace" } },
+                    { content: ds.description || "", style: { color: catalogColors.muted } },
+                  ],
+                }))}
+              />
             )}
           </section>
 
@@ -8096,42 +8035,27 @@ export function PipelineDetailPanel({
                   <h4 style={{ fontSize: "0.95rem", margin: "12px 0 8px" }}>
                     {DEV_MSG.PIPE_PAGER_SORT}
                   </h4>
-                  <div style={{ overflowX: "auto" }}>
-                    <table
-                      data-testid="developer-pipe-pager-sort"
-                      style={{
-                        width: "100%",
-                        maxWidth: "720px",
-                        borderCollapse: "collapse",
-                        fontSize: "0.85rem",
-                      }}
-                    >
-                      <thead>
-                        <tr style={tableHeaderRow}>
-                          <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_PAGER_COL_COLUMN}</th>
-                          <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_PAGER_COL_DIRECTION}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(pager.sort || []).map((entry, i) => (
-                          <tr
-                            key={`${entry.column || "sort"}-${i}`}
-                            style={tableRow}
-                            data-testid={`developer-pipe-pager-sort-row-${i}`}
-                          >
-                            <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                              {entry.column || "—"}
-                            </td>
-                            <td style={{ padding: "6px 8px" }}>
-                              {entry.ascending === true
-                                ? DEV_MSG.PIPE_PAGER_ASC
-                                : DEV_MSG.PIPE_PAGER_DESC}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <SimpleCatalogTable
+                    tableTestId="developer-pipe-pager-sort"
+                    tableStyle={{ maxWidth: "720px", fontSize: "0.85rem" }}
+                    rowTestId="developer-pipe-pager-sort-row"
+                    columns={[DEV_MSG.PIPE_PAGER_COL_COLUMN, DEV_MSG.PIPE_PAGER_COL_DIRECTION]}
+                    rows={(pager.sort || []).map((entry, i) => ({
+                      key: `${entry.column || "sort"}-${i}`,
+                      cells: [
+                        {
+                          content: entry.column || "—",
+                          style: { fontFamily: "monospace" },
+                        },
+                        {
+                          content:
+                            entry.ascending === true
+                              ? DEV_MSG.PIPE_PAGER_ASC
+                              : DEV_MSG.PIPE_PAGER_DESC,
+                        },
+                      ],
+                    }))}
+                  />
                 </>
               ) : null}
               {!pagerLoading && !pagerError && pager && pager.present === true && (pager.sort || []).length === 0 ? (
@@ -8428,43 +8352,31 @@ export function PipelineDetailPanel({
                 {lastTrace ? (
                   <>
                     {(lastTrace.stages || []).length > 0 ? (
-                      <div style={{ overflowX: "auto", marginBottom: "12px" }}>
-                        <table
-                          data-testid="developer-pipe-last-trace-stages"
-                          style={{
-                            width: "100%",
-                            maxWidth: "720px",
-                            borderCollapse: "collapse",
-                            fontSize: "0.85rem",
-                          }}
-                        >
-                          <thead>
-                            <tr style={tableHeaderRow}>
-                              <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_TRACING_STAGE}</th>
-                              <th style={{ padding: "6px 8px" }}>
-                                {DEV_MSG.PIPE_TRACING_DURATION}
-                              </th>
-                              <th style={{ padding: "6px 8px" }}>{DEV_MSG.PIPE_TRACING_STATUS}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(lastTrace.stages || []).map((stage, i) => (
-                              <tr
-                                key={`${stage.name || "stage"}-${i}`}
-                                style={tableRow}
-                                data-testid={`developer-pipe-last-trace-stage-${i}`}
-                              >
-                                <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                                  {stage.name || "—"}
-                                </td>
-                                <td style={{ padding: "6px 8px", fontFamily: "monospace" }}>
-                                  {stage.durationMs ?? "—"}
-                                </td>
-                                <td style={{ padding: "6px 8px" }}>{stage.status || "—"}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                      <div style={{ marginBottom: "12px" }}>
+                        <SimpleCatalogTable
+                          tableTestId="developer-pipe-last-trace-stages"
+                          tableStyle={{ maxWidth: "720px", fontSize: "0.85rem" }}
+                          rowTestId="developer-pipe-last-trace-stage"
+                          columns={[
+                            DEV_MSG.PIPE_TRACING_STAGE,
+                            DEV_MSG.PIPE_TRACING_DURATION,
+                            DEV_MSG.PIPE_TRACING_STATUS,
+                          ]}
+                          rows={(lastTrace.stages || []).map((stage, i) => ({
+                            key: `${stage.name || "stage"}-${i}`,
+                            cells: [
+                              {
+                                content: stage.name || "—",
+                                style: { fontFamily: "monospace" },
+                              },
+                              {
+                                content: stage.durationMs ?? "—",
+                                style: { fontFamily: "monospace" },
+                              },
+                              { content: stage.status || "—" },
+                            ],
+                          }))}
+                        />
                       </div>
                     ) : null}
                     <pre
@@ -9207,52 +9119,37 @@ export function PipelineDetailPanel({
                 </p>
               ) : null}
               {problems.status === "ready" && problemRows.length > 0 ? (
-                <div style={{ overflowX: "auto" }}>
-                  <table
-                    data-testid="developer-pipe-problems-table"
-                    style={{
-                      width: "100%",
-                      borderCollapse: "collapse",
-                      fontSize: "0.9rem",
-                    }}
-                  >
-                    <thead>
-                      <tr style={tableHeaderRow}>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.PIPE_COL_PROB_SEVERITY}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.PIPE_COL_PROB_CODE}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.PIPE_COL_PROB_MESSAGE}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.PIPE_COL_PROB_RESOURCE}</th>
-                        <th style={{ padding: "8px" }}>{DEV_MSG.PIPE_COL_PROB_PATH}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {problemRows.map((p, i) => (
-                        <tr
-                          key={`${p.code || "p"}-${i}`}
-                          data-testid={`developer-pipe-problem-row-${i}`}
-                          data-native-ir={
-                            p.code != null && String(p.code).startsWith("NATIVE_IR_")
-                              ? "true"
-                              : undefined
-                          }
-                          style={tableRow}
-                        >
-                          <td style={{ padding: "8px" }}>{p.severity || "—"}</td>
-                          <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                            {p.code || "—"}
-                          </td>
-                          <td style={{ padding: "8px" }}>{p.message || "—"}</td>
-                          <td style={{ padding: "8px", fontFamily: "monospace" }}>
-                            {p.resource || "—"}
-                          </td>
-                          <td style={{ padding: "8px", fontFamily: "monospace", color: catalogColors.muted }}>
-                            {p.path || "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <SimpleCatalogTable
+                  tableTestId="developer-pipe-problems-table"
+                  tableStyle={{ fontSize: "0.9rem" }}
+                  rowTestId="developer-pipe-problem-row"
+                  columns={[
+                    DEV_MSG.PIPE_COL_PROB_SEVERITY,
+                    DEV_MSG.PIPE_COL_PROB_CODE,
+                    DEV_MSG.PIPE_COL_PROB_MESSAGE,
+                    DEV_MSG.PIPE_COL_PROB_RESOURCE,
+                    DEV_MSG.PIPE_COL_PROB_PATH,
+                  ]}
+                  rows={problemRows.map((p, i) => ({
+                    key: `${p.code || "p"}-${i}`,
+                    dataAttrs: {
+                      "data-native-ir":
+                        p.code != null && String(p.code).startsWith("NATIVE_IR_")
+                          ? "true"
+                          : undefined,
+                    },
+                    cells: [
+                      { content: p.severity || "—" },
+                      { content: p.code || "—", style: { fontFamily: "monospace" } },
+                      { content: p.message || "—" },
+                      { content: p.resource || "—", style: { fontFamily: "monospace" } },
+                      {
+                        content: p.path || "—",
+                        style: { fontFamily: "monospace", color: catalogColors.muted },
+                      },
+                    ],
+                  }))}
+                />
               ) : null}
                 </section>
               ) : null}

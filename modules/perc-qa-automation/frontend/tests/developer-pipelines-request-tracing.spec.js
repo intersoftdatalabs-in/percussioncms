@@ -247,6 +247,8 @@ test.describe("Developer Pipelines request tracing (#4396 / Slice D)", () => {
 
       const stages = page.locator('[data-testid="developer-pipe-last-trace-stages"]');
       await expect(stages).toBeVisible({ timeout: 20_000 });
+      await expect(stages).toHaveJSProperty("tagName", "TABLE");
+      await expect(stages.locator("thead th")).toHaveCount(3);
       const stagesText = (await stages.innerText()).trim();
       expect(stagesText).toMatch(/adapter|preHooks|preWebhook/i);
       expect(stagesText).toMatch(/\d+/);

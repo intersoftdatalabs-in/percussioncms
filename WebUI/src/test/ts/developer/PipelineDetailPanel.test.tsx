@@ -486,7 +486,11 @@ describe("PipelineDetailPanel", () => {
     expect(screen.getByTestId("developer-pipe-detail-title").textContent).toBe(
       "sys_cmpDocuments",
     );
-    expect(screen.getByTestId("developer-pipe-datasets-table")).toBeTruthy();
+    const datasetsTable = screen.getByTestId("developer-pipe-datasets-table");
+    expect(datasetsTable.tagName).toBe("TABLE");
+    expect(datasetsTable.querySelectorAll("thead th")).toHaveLength(4);
+    expect(datasetsTable.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(screen.getByTestId("developer-pipe-ds-row-0").tagName).toBe("TR");
     expect(screen.getByText("contenteditor.html")).toBeTruthy();
     expect(screen.getByTestId("developer-pipe-gaps").textContent).toContain(
       "Pipe IR not exposed",
@@ -3852,6 +3856,67 @@ describe("PipelineDetailPanel", () => {
     expect(screen.getByTestId("developer-pipe-ir-result-page-xsl-0-1").textContent).toBe(
       "pages/result.xml.xsl",
     );
+    const resultPagesTable = screen.getByTestId("developer-pipe-ir-resultpages-table-0");
+    expect(resultPagesTable.tagName).toBe("TABLE");
+    expect(resultPagesTable.querySelectorAll("thead th")).toHaveLength(3);
+    expect(resultPagesTable.querySelectorAll("tbody tr")).toHaveLength(2);
+    expect(screen.getByTestId("developer-pipe-ir-result-page-0-0").tagName).toBe("TR");
+    expect(screen.getByTestId("developer-pipe-ir-result-page-xsl-0-0").tagName).toBe("TD");
+  });
+
+  it("renders IR resource tank and mapper tables with shared catalog chrome", async () => {
+    getApplicationDetail.mockResolvedValue(sampleDetail);
+    getPipelineIr.mockResolvedValue({
+      irVersion: "1.0",
+      source: "CLASSIC_IMPORT",
+      resources: [
+        {
+          name: "DatasetTank",
+          kind: "QUERY",
+          stages: {
+            backendTank: {
+              present: true,
+              adapterType: "SQL",
+              tables: [
+                {
+                  alias: "L",
+                  table: "ORDERS",
+                  datasource: "jdbc/RhythmyxData",
+                },
+              ],
+            },
+            mapper: {
+              present: true,
+              mappings: [
+                {
+                  documentField: "itemSku",
+                  backend: "ORDERS.SKU",
+                  backendKind: "COLUMN",
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-pipe-ir-tanks-table-0")).toBeTruthy();
+    });
+    const tanksTable = screen.getByTestId("developer-pipe-ir-tanks-table-0");
+    expect(tanksTable.tagName).toBe("TABLE");
+    expect(tanksTable.querySelectorAll("thead th")).toHaveLength(3);
+    expect(tanksTable.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(screen.getByTestId("developer-pipe-ir-tank-row-0").textContent).toContain(
+      "ORDERS",
+    );
+    const mappingsTable = screen.getByTestId("developer-pipe-ir-mappings-table-0");
+    expect(mappingsTable.tagName).toBe("TABLE");
+    expect(mappingsTable.querySelectorAll("thead th")).toHaveLength(3);
+    expect(mappingsTable.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(screen.getByTestId("developer-pipe-ir-map-row-0").textContent).toContain(
+      "itemSku",
+    );
   });
 
   it("result page save fail-closes on blank URI and cloud 400", async () => {
@@ -4420,9 +4485,12 @@ describe("PipelineDetailPanel", () => {
     expect(screen.getByTestId("developer-pipe-last-trace-json").textContent).not.toMatch(
       /s3cret/,
     );
-    expect(screen.getByTestId("developer-pipe-last-trace-stages").textContent).toContain(
-      "adapter",
-    );
+    const stagesTable = screen.getByTestId("developer-pipe-last-trace-stages");
+    expect(stagesTable.textContent).toContain("adapter");
+    expect(stagesTable.tagName).toBe("TABLE");
+    expect(stagesTable.querySelectorAll("thead th")).toHaveLength(3);
+    expect(stagesTable.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(screen.getByTestId("developer-pipe-last-trace-stage-0").tagName).toBe("TR");
   });
 
   it("Admin saves nested filter groups for the selected resource", async () => {
@@ -4959,6 +5027,10 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-problems-table")).toBeTruthy();
     });
+    const problemsTable = screen.getByTestId("developer-pipe-problems-table");
+    expect(problemsTable.tagName).toBe("TABLE");
+    expect(problemsTable.querySelectorAll("thead th")).toHaveLength(5);
+    expect(problemsTable.querySelectorAll("tbody tr")).toHaveLength(2);
     expect(screen.getByTestId("developer-pipe-problem-row-0").textContent).toContain(
       "Missing mapper",
     );
@@ -5267,6 +5339,10 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-pager-sort")).toBeTruthy();
     });
+    const sortTable = screen.getByTestId("developer-pipe-pager-sort");
+    expect(sortTable.tagName).toBe("TABLE");
+    expect(sortTable.querySelectorAll("thead th")).toHaveLength(2);
+    expect(sortTable.querySelectorAll("tbody tr")).toHaveLength(1);
     expect(screen.getByTestId("developer-pipe-pager-sort-row-0").textContent).toContain(
       "ORDERS.ORDER_DATE",
     );
