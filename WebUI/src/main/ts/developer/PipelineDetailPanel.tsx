@@ -126,7 +126,6 @@ import {
   FILTER_VALUE_TYPES,
   addNestedFilterPredicate,
   addRootFilterPredicate,
-  clientFilterGroupError,
   defaultNestedFilterGroup,
   FILTER_FUNCTION_ARG_PREFIXES,
   FILTER_LEFT_KINDS,
@@ -159,7 +158,6 @@ import {
 } from "./pipelineCatalog";
 import {
   cloneHooksDraft,
-  clientHooksError,
   hooksDraftFromWire,
   hooksWireFromDraft,
   type PipelineHookDraft,
@@ -169,6 +167,30 @@ import { catalogColors, errorAlert, metaGrid, monoCell } from "./catalogStyles";
 import { SimpleCatalogTable } from "./CatalogTable";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
+import { clientMapperRowError } from "./pipelineMapperValidation";
+import {
+  applyDatasourceTestOutcome,
+  applyIfPresent,
+  canStartSectionSave,
+  datasourceSavedId,
+  guessMapperPayload,
+  hooksSnapshotPatch,
+  mapperGuessDoneNotice,
+  mergeDraftSnapshot,
+  orUndefined,
+  prepareDatasourceSave,
+  prepareFilterGroupSave,
+  prepareHooksSave,
+  prepareMapperGuess,
+  prepareMapperSave,
+  prepareResourceSave,
+  prepareSecuritySaveBody,
+  prepareWebhookHooksSave,
+  runHttpTargetCheck,
+  runSectionAction,
+  runSectionSave,
+  savedConnectionNotice,
+} from "./pipelineSectionSave";
 import { CatalogConfirmDialog } from "./CatalogConfirmDialog";
 import {
   DeveloperLockToolbar,
@@ -182,6 +204,8 @@ import {
 } from "./DeveloperObjectEditor";
 import { useDeveloperDetailActive } from "./DeveloperShellContext";
 import { captureDialogOpener } from "../architecture/useDialogEscape";
+
+export { clientMapperRowError };
 
 const DEFAULT_INVOKE_BODY = '{\n  "params": {}\n}\n';
 
@@ -1088,55 +1112,6 @@ function testInvokeErrMsg(err: unknown): string {
 /** Blank editable mapper row (kind defaults to OTHER server-side). */
 export function emptyMapperRow(): PipelineMapperEntry {
   return { documentField: "", backend: "", backendKind: "OTHER" };
-}
-
-/**
- * Client-side mapper row check: every row needs a document field and a backend
- * field. An empty row list is an explicit stage clear, not an error.
- */
-export function clientMapperRowError(rows: PipelineMapperEntry[]): string | null {
-  for (const row of rows || []) {
-    const field = (row?.documentField || "").trim();
-    const backend = (row?.backend || "").trim();
-    if (!field || !backend) {
-      return DEV_MSG.PIPE_MAPPER_ROW_REQUIRED;
-    }
-    // MAP-04 argument shapes mirror the server fail-closed checks so the editor
-    // surfaces the same 400 client-side instead of a round-trip error.
-    const transform = (row?.transform || "").trim().toLowerCase();
-    const args = Array.isArray(row?.transformArgs) ? row.transformArgs : [];
-    if (
-      transform === "" ||
-      transform === "identity" ||
-      ["upper", "lower", "trim", "title", "slug", "length"].includes(transform)
-    ) {
-      if (args.length > 0) {
-        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
-      }
-    } else if (transform === "default" || transform === "prefix" || transform === "suffix") {
-      if (args.length !== 1) {
-        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
-      }
-    } else if (transform === "replace") {
-      if (args.length !== 2 || !(args[0] || "").trim()) {
-        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
-      }
-    } else if (transform === "coalesce" || transform === "concat") {
-      if (args.length < 1 || args.length > 8) {
-        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
-      }
-    } else if (transform === "multiply" || transform === "add") {
-      if (args.length < 2 || args.length > 8) {
-        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
-      }
-    } else if (transform === "subtract" || transform === "divide") {
-      if (args.length !== 2) {
-        return DEV_MSG.PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED;
-      }
-    }
-    // Registered custom UDF names are validated against the server registry at save time.
-  }
-  return null;
 }
 
 /**
@@ -3982,212 +3957,173 @@ export function PipelineDetailPanel({
     }
   }
 
+  /** Best-effort IR refresh that only applies when the captured selection is current. */
+  async function refreshIrIfCurrent(gen: number): Promise<void> {
+    try {
+      const nextIr = await getPipelineIr(idOrName);
+      if (isCurrentSelection(gen)) setIr(nextIr);
+    } catch {
+      // persist succeeded; IR refresh is best-effort
+    }
+  }
+
   async function onSaveHttpTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     const gen = selectionGenRef.current;
-    if (!detail || httpInflight.current) return false;
+    if (!canStartSectionSave(detail, httpInflight)) return false;
     const inputs = resolveHttpTankSaveInputs(resourceName, httpUrl, httpAdapter);
     if (!inputs.ok) {
       setHttpError(inputs.error);
       setHttpNotice(null);
       return false;
     }
-    httpInflight.current = true;
-    setHttpBusy(true);
-    setHttpError(null);
-    setHttpNotice(null);
     const parsed = parseHttpTankEditorLines(httpHeadersText, httpParamsText);
     if (!parsed.ok) {
       setHttpError(parsed.error);
-      if (isCurrentSelection(gen)) httpInflight.current = false;
-      setHttpBusy(false);
+      setHttpNotice(null);
       return false;
     }
-    try {
-      const saved = await putHttpBackendTank(idOrName, inputs.resource, {
-        adapterType: inputs.adapterType,
-        url: inputs.url,
-        httpMethod,
-        httpHeaders: parsed.httpHeaders,
-        httpParams: parsed.httpParams,
-        responsePath: responsePath.trim(),
-      });
-      if (!isCurrentSelection(gen)) return false;
-      const next = resolveSavedHttpTankState(saved, { httpUrl, httpAdapter, httpMethod });
-      setHttpUrl(next.httpUrl);
-      setHttpAdapter(next.httpAdapter);
-      setHttpMethod(next.httpMethod);
-      setHttpHeadersText(next.httpHeadersText);
-      setHttpParamsText(next.httpParamsText);
-      setResponsePath(next.responsePath);
-      setHttpNotice(DEV_MSG.PIPE_HTTP_SAVED);
-      if (draftSnapshotRef.current) {
-        draftSnapshotRef.current = {
-          ...draftSnapshotRef.current,
-          ...next,
-        };
-      }
-      if (!options?.skipIrRefresh) {
-        try {
-          const nextIr = await getPipelineIr(idOrName);
-          if (isCurrentSelection(gen)) setIr(nextIr);
-        } catch {
-          // persist succeeded; IR refresh is best-effort
-        }
-      }
-      return true;
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return false;
-      handleStageLockConflict(err);
-      setHttpError(lifecycleErrMsg(err, DEV_MSG.PIPE_HTTP_SAVE_ERROR));
-      return false;
-    } finally {
-      if (isCurrentSelection(gen)) httpInflight.current = false;
-      if (isCurrentSelection(gen)) setHttpBusy(false);
-    }
+    return runSectionSave({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: httpInflight,
+      setBusy: setHttpBusy,
+      setError: setHttpError,
+      setNotice: setHttpNotice,
+      skipIrRefresh: options?.skipIrRefresh,
+      refreshIr: () => refreshIrIfCurrent(gen),
+      persist: () =>
+        putHttpBackendTank(idOrName, inputs.resource, {
+          adapterType: inputs.adapterType,
+          url: inputs.url,
+          httpMethod,
+          httpHeaders: parsed.httpHeaders,
+          httpParams: parsed.httpParams,
+          responsePath: responsePath.trim(),
+        }),
+      onSaved: (saved) => {
+        const next = resolveSavedHttpTankState(saved, { httpUrl, httpAdapter, httpMethod });
+        setHttpUrl(next.httpUrl);
+        setHttpAdapter(next.httpAdapter);
+        setHttpMethod(next.httpMethod);
+        setHttpHeadersText(next.httpHeadersText);
+        setHttpParamsText(next.httpParamsText);
+        setResponsePath(next.responsePath);
+        setHttpNotice(DEV_MSG.PIPE_HTTP_SAVED);
+        mergeDraftSnapshot(draftSnapshotRef, next);
+      },
+      conflict: handleStageLockConflict,
+      errorMessage: (err) => lifecycleErrMsg(err, DEV_MSG.PIPE_HTTP_SAVE_ERROR),
+    });
   }
 
   async function onSaveDatasourceBackend(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     const gen = selectionGenRef.current;
-    if (!detail || dsInflight.current) return false;
-    const resource = resourceName.trim();
-    if (!resource) {
-      setDsError(DEV_MSG.PIPE_DATASOURCE_RESOURCE_REQUIRED);
-      setDsNotice(null);
-      return false;
-    }
-    const id = dsId.trim();
-    if (!id) {
-      setDsError(DEV_MSG.PIPE_DATASOURCE_ID_REQUIRED);
-      setDsNotice(null);
-      return false;
-    }
-    dsInflight.current = true;
-    setDsBusy(true);
-    setDsError(null);
-    setDsNotice(null);
-    try {
-      const saved = await putDatasourceBackend(idOrName, resource, {
-        adapterType: "JDBC",
-        datasourceId: id,
-      });
-      if (!isCurrentSelection(gen)) return false;
-      if (saved.datasourceId) setDsId(saved.datasourceId);
-      setDsNotice(
-        saved.connectionMessage && saved.connectionMessage.trim()
-          ? saved.connectionMessage
-          : DEV_MSG.PIPE_DATASOURCE_SAVED,
-      );
-      if (draftSnapshotRef.current) {
-        draftSnapshotRef.current = {
-          ...draftSnapshotRef.current,
-          dsId: saved.datasourceId || dsId,
-        };
-      }
-      if (!options?.skipIrRefresh) {
-        try {
-          const nextIr = await getPipelineIr(idOrName);
-          if (isCurrentSelection(gen)) setIr(nextIr);
-        } catch {
-          // persist succeeded; IR refresh is best-effort
-        }
-      }
-      return true;
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return false;
-      handleStageLockConflict(err);
-      setDsError(lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_SAVE_ERROR));
-      return false;
-    } finally {
-      if (isCurrentSelection(gen)) dsInflight.current = false;
-      if (isCurrentSelection(gen)) setDsBusy(false);
-    }
+    const inputs = prepareDatasourceSave({
+      detail,
+      inflight: dsInflight,
+      resourceInput: resourceName,
+      dsIdInput: dsId,
+      requiredMessage: DEV_MSG.PIPE_DATASOURCE_RESOURCE_REQUIRED,
+      idMessage: DEV_MSG.PIPE_DATASOURCE_ID_REQUIRED,
+      setError: setDsError,
+      setNotice: setDsNotice,
+    });
+    if (inputs === null) return false;
+    return runSectionSave({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: dsInflight,
+      setBusy: setDsBusy,
+      setError: setDsError,
+      setNotice: setDsNotice,
+      skipIrRefresh: options?.skipIrRefresh,
+      refreshIr: () => refreshIrIfCurrent(gen),
+      persist: () =>
+        putDatasourceBackend(idOrName, inputs.resource, {
+          adapterType: "JDBC",
+          datasourceId: inputs.id,
+        }),
+      onSaved: (saved) => {
+        applyIfPresent(saved.datasourceId, setDsId);
+        setDsNotice(
+          savedConnectionNotice(saved.connectionMessage, DEV_MSG.PIPE_DATASOURCE_SAVED),
+        );
+        mergeDraftSnapshot(draftSnapshotRef, {
+          dsId: datasourceSavedId(saved.datasourceId, dsId),
+        });
+      },
+      conflict: handleStageLockConflict,
+      errorMessage: (err) => lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_SAVE_ERROR),
+    });
   }
 
   async function onTestDatasourceBackend(): Promise<void> {
     const gen = selectionGenRef.current;
-    if (!detail || dsInflight.current) return;
-    const resource = resourceName.trim();
-    if (!resource) {
-      setDsError(DEV_MSG.PIPE_DATASOURCE_RESOURCE_REQUIRED);
-      setDsNotice(null);
-      return;
-    }
-    const id = dsId.trim();
-    if (!id) {
-      setDsError(DEV_MSG.PIPE_DATASOURCE_ID_REQUIRED);
-      setDsNotice(null);
-      return;
-    }
-    dsInflight.current = true;
-    setDsBusy(true);
-    setDsError(null);
-    setDsNotice(null);
-    try {
-      const outcome = await testDatasourceBackendConnection(idOrName, resource, {
-        adapterType: "JDBC",
-        datasourceId: id,
-      });
-      if (!isCurrentSelection(gen)) return;
-      const message =
-        outcome.connectionMessage && outcome.connectionMessage.trim()
-          ? outcome.connectionMessage
-          : outcome.connectionOk
-            ? DEV_MSG.PIPE_DATASOURCE_TEST_OK
-            : DEV_MSG.PIPE_DATASOURCE_TEST_FAILED;
-      if (outcome.connectionOk) {
-        setDsNotice(message);
-      } else {
-        setDsError(message);
-      }
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return;
-      setDsError(lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_TEST_FAILED));
-    } finally {
-      if (isCurrentSelection(gen)) dsInflight.current = false;
-      if (isCurrentSelection(gen)) setDsBusy(false);
-    }
+    const inputs = prepareDatasourceSave({
+      detail,
+      inflight: dsInflight,
+      resourceInput: resourceName,
+      dsIdInput: dsId,
+      requiredMessage: DEV_MSG.PIPE_DATASOURCE_RESOURCE_REQUIRED,
+      idMessage: DEV_MSG.PIPE_DATASOURCE_ID_REQUIRED,
+      setError: setDsError,
+      setNotice: setDsNotice,
+    });
+    if (inputs === null) return;
+    await runSectionAction({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: dsInflight,
+      setBusy: setDsBusy,
+      setError: setDsError,
+      setNotice: setDsNotice,
+      perform: () =>
+        testDatasourceBackendConnection(idOrName, inputs.resource, {
+          adapterType: "JDBC",
+          datasourceId: inputs.id,
+        }),
+      onSuccess: (outcome) =>
+        applyDatasourceTestOutcome(outcome, setDsNotice, setDsError, {
+          ok: DEV_MSG.PIPE_DATASOURCE_TEST_OK,
+          failed: DEV_MSG.PIPE_DATASOURCE_TEST_FAILED,
+        }),
+      errorMessage: (err) => lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_TEST_FAILED),
+    });
   }
 
   async function onDeleteDatasourceBackend(): Promise<void> {
     const gen = selectionGenRef.current;
-    if (!detail || dsInflight.current) return;
-    const resource = resourceName.trim();
-    if (!resource) {
-      setDsError(DEV_MSG.PIPE_DATASOURCE_RESOURCE_REQUIRED);
-      setDsNotice(null);
-      return;
-    }
-    dsInflight.current = true;
-    setDsBusy(true);
-    setDsError(null);
-    setDsNotice(null);
-    try {
-      const removed = await deleteDatasourceBackend(idOrName, resource);
-      if (!isCurrentSelection(gen)) return;
-      setDsId("");
-      setDsNotice(
-        removed.connectionMessage && removed.connectionMessage.trim()
-          ? removed.connectionMessage
-          : DEV_MSG.PIPE_DATASOURCE_DELETED,
-      );
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (isCurrentSelection(gen)) setIr(nextIr);
-      } catch {
-        // delete succeeded; IR refresh is best-effort
-      }
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return;
-      setDsError(lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_DELETE_ERROR));
-    } finally {
-      if (isCurrentSelection(gen)) dsInflight.current = false;
-      if (isCurrentSelection(gen)) setDsBusy(false);
-    }
+    const resource = prepareResourceSave({
+      detail,
+      inflight: dsInflight,
+      resourceInput: resourceName,
+      requiredMessage: DEV_MSG.PIPE_DATASOURCE_RESOURCE_REQUIRED,
+      setError: setDsError,
+      setNotice: setDsNotice,
+    });
+    if (resource === null) return;
+    await runSectionAction({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: dsInflight,
+      setBusy: setDsBusy,
+      setError: setDsError,
+      setNotice: setDsNotice,
+      perform: () => deleteDatasourceBackend(idOrName, resource),
+      onSuccess: (removed) => {
+        setDsId("");
+        setDsNotice(
+          savedConnectionNotice(removed.connectionMessage, DEV_MSG.PIPE_DATASOURCE_DELETED),
+        );
+      },
+      refreshIr: () => refreshIrIfCurrent(gen),
+      errorMessage: (err) => lifecycleErrMsg(err, DEV_MSG.PIPE_DATASOURCE_DELETE_ERROR),
+    });
   }
 
   async function onSaveSqlBackendTank(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     const gen = selectionGenRef.current;
-    if (!detail || sqlInflight.current) return false;
+    if (!canStartSectionSave(detail, sqlInflight)) return false;
     const resource = resourceName.trim();
     if (!resource) {
       setSqlError(DEV_MSG.PIPE_SQL_TANK_RESOURCE_REQUIRED);
@@ -4201,54 +4137,35 @@ export function PipelineDetailPanel({
       return false;
     }
     const { tables, joins } = payload;
-    sqlInflight.current = true;
-    setSqlBusy(true);
-    setSqlError(null);
-    setSqlNotice(null);
-    try {
-      // datasourceId and adapterType are owned by the JDBC datasource backend
-      // section; omitting both here preserves the stored binding (fresh tanks
-      // default to SQL server-side) instead of clobbering JDBC back to SQL.
-      const saved = await putSqlBackendTank(idOrName, resource, {
-        tables,
-        joins,
-      });
-      if (!isCurrentSelection(gen)) return false;
-      const nextTables = savedSqlTableRows(saved);
-      const nextJoins = savedSqlJoinRows(saved);
-      setSqlTables(nextTables.map((r) => ({ ...r })));
-      setSqlJoins(nextJoins.map((r) => ({ ...r })));
-      setSqlNotice(DEV_MSG.PIPE_SQL_TANK_SAVED);
-      if (draftSnapshotRef.current) {
-        draftSnapshotRef.current = {
-          ...draftSnapshotRef.current,
+    return runSectionSave({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: sqlInflight,
+      setBusy: setSqlBusy,
+      setError: setSqlError,
+      setNotice: setSqlNotice,
+      skipIrRefresh: options?.skipIrRefresh,
+      refreshIr: () => refreshIrIfCurrent(gen),
+      persist: () =>
+        // datasourceId and adapterType are owned by the JDBC datasource backend
+        // section; omitting both here preserves the stored binding (fresh tanks
+        // default to SQL server-side) instead of clobbering JDBC back to SQL.
+        putSqlBackendTank(idOrName, resource, { tables, joins }),
+      onSaved: (saved) => {
+        const nextTables = savedSqlTableRows(saved);
+        const nextJoins = savedSqlJoinRows(saved);
+        setSqlTables(nextTables.map((r) => ({ ...r })));
+        setSqlJoins(nextJoins.map((r) => ({ ...r })));
+        setSqlNotice(DEV_MSG.PIPE_SQL_TANK_SAVED);
+        mergeDraftSnapshot(draftSnapshotRef, {
           sqlTables: nextTables.map((r) => ({ ...r })),
           sqlJoins: nextJoins.map((r) => ({ ...r })),
-        };
-      }
-      if (!options?.skipIrRefresh) {
-        try {
-          const nextIr = await getPipelineIr(idOrName);
-          if (isCurrentSelection(gen)) setIr(nextIr);
-        } catch {
-          // persist succeeded; IR refresh is best-effort
-        }
-      }
-      return true;
-    } catch (err: unknown) {
-      // A 409 naming the HTTP backend tank is save validation, not a lost edit
-      // lock: keep holding the lock so the user can fix and retry. Only real
-      // lock conflicts (locker-attributed 409s) release it.
-      if (!isCurrentSelection(gen)) return false;
-      if (!isSqlHttpTankConflict(err)) {
-        handleStageLockConflict(err);
-      }
-      setSqlError(lifecycleErrMsg(err, DEV_MSG.PIPE_SQL_TANK_SAVE_ERROR));
-      return false;
-    } finally {
-      if (isCurrentSelection(gen)) sqlInflight.current = false;
-      if (isCurrentSelection(gen)) setSqlBusy(false);
-    }
+        });
+      },
+      conflict: handleStageLockConflict,
+      skipConflictWhen: isSqlHttpTankConflict,
+      errorMessage: (err) => lifecycleErrMsg(err, DEV_MSG.PIPE_SQL_TANK_SAVE_ERROR),
+    });
   }
 
   async function onSaveSelector(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
@@ -4381,178 +4298,119 @@ export function PipelineDetailPanel({
 
   async function onSaveWebhookHooks(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     const gen = selectionGenRef.current;
-    if (!detail || webhookInflight.current) return false;
-    const resource = resourceName.trim();
-    if (!resource) {
-      setWebhookError(DEV_MSG.PIPE_WEBHOOK_RESOURCE_REQUIRED);
-      setWebhookNotice(null);
-      return false;
-    }
-    const preUrl = webhookPreUrl.trim();
-    const postUrl = webhookPostUrl.trim();
-    if (!preUrl && !postUrl) {
-      setWebhookError(DEV_MSG.PIPE_WEBHOOK_URL_REQUIRED);
-      setWebhookNotice(null);
-      return false;
-    }
-    webhookInflight.current = true;
-    setWebhookBusy(true);
-    setWebhookError(null);
-    setWebhookNotice(null);
-    try {
-      const saved = await putWebhookHooks(idOrName, resource, {
-        preUrl: preUrl || undefined,
-        postUrl: postUrl || undefined,
-        httpMethod: "POST",
-      });
-      if (!isCurrentSelection(gen)) return false;
-      setWebhookPreUrl(saved.preUrl ?? "");
-      setWebhookPostUrl(saved.postUrl ?? "");
-      setWebhookNotice(DEV_MSG.PIPE_WEBHOOK_SAVED);
-      if (draftSnapshotRef.current) {
-        draftSnapshotRef.current = {
-          ...draftSnapshotRef.current,
+    const inputs = prepareWebhookHooksSave({
+      detail,
+      inflight: webhookInflight,
+      resourceInput: resourceName,
+      preUrlInput: webhookPreUrl,
+      postUrlInput: webhookPostUrl,
+      requiredMessage: DEV_MSG.PIPE_WEBHOOK_RESOURCE_REQUIRED,
+      urlMessage: DEV_MSG.PIPE_WEBHOOK_URL_REQUIRED,
+      setError: setWebhookError,
+      setNotice: setWebhookNotice,
+    });
+    if (inputs === null) return false;
+    return runSectionSave({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: webhookInflight,
+      setBusy: setWebhookBusy,
+      setError: setWebhookError,
+      setNotice: setWebhookNotice,
+      skipIrRefresh: options?.skipIrRefresh,
+      refreshIr: () => refreshIrIfCurrent(gen),
+      persist: () =>
+        putWebhookHooks(idOrName, inputs.resource, {
+          preUrl: orUndefined(inputs.preUrl),
+          postUrl: orUndefined(inputs.postUrl),
+          httpMethod: "POST",
+        }),
+      onSaved: (saved) => {
+        setWebhookPreUrl(saved.preUrl ?? "");
+        setWebhookPostUrl(saved.postUrl ?? "");
+        setWebhookNotice(DEV_MSG.PIPE_WEBHOOK_SAVED);
+        mergeDraftSnapshot(draftSnapshotRef, {
           webhookPreUrl: saved.preUrl ?? "",
           webhookPostUrl: saved.postUrl ?? "",
-        };
-      }
-      if (!options?.skipIrRefresh) {
-        try {
-          const nextIr = await getPipelineIr(idOrName);
-          if (isCurrentSelection(gen)) setIr(nextIr);
-        } catch {
-          // persist succeeded; IR refresh is best-effort
-        }
-      }
-      return true;
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return false;
-      handleStageLockConflict(err);
-      setWebhookError(lifecycleErrMsg(err, DEV_MSG.PIPE_WEBHOOK_SAVE_ERROR));
-      return false;
-    } finally {
-      if (isCurrentSelection(gen)) webhookInflight.current = false;
-      if (isCurrentSelection(gen)) setWebhookBusy(false);
-    }
+        });
+      },
+      conflict: handleStageLockConflict,
+      errorMessage: (err) => lifecycleErrMsg(err, DEV_MSG.PIPE_WEBHOOK_SAVE_ERROR),
+    });
   }
 
   async function onSaveHooks(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     const gen = selectionGenRef.current;
-    if (!detail || hooksInflight.current) return false;
-    const resource = resourceName.trim();
-    if (!resource) {
-      setHooksError(DEV_MSG.PIPE_HOOKS_RESOURCE_REQUIRED);
-      setHooksNotice(null);
-      return false;
-    }
     const draft: PipelineHooksDraft = { pre: hooksPre, post: hooksPost };
-    const invalid = clientHooksError(draft);
-    if (invalid) {
-      setHooksError(invalid);
-      setHooksNotice(null);
-      return false;
-    }
-    hooksInflight.current = true;
-    setHooksBusy(true);
-    setHooksError(null);
-    setHooksNotice(null);
-    try {
-      const saved = await putHooks(idOrName, resource, hooksWireFromDraft(draft));
-      if (!isCurrentSelection(gen)) return false;
-      const savedDraft = hooksDraftFromWire(saved);
-      setHooksPre(savedDraft.pre);
-      setHooksPost(savedDraft.post);
-      setHooksNotice(DEV_MSG.PIPE_HOOKS_SAVED);
-      if (draftSnapshotRef.current) {
-        const snapshotDraft = cloneHooksDraft(savedDraft);
-        draftSnapshotRef.current = {
-          ...draftSnapshotRef.current,
-          hooksPre: snapshotDraft.pre,
-          hooksPost: snapshotDraft.post,
-        };
-      }
-      if (!options?.skipIrRefresh) {
-        try {
-          const nextIr = await getPipelineIr(idOrName);
-          if (isCurrentSelection(gen)) setIr(nextIr);
-        } catch {
-          // persist succeeded; IR refresh is best-effort
-        }
-      }
-      return true;
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return false;
-      handleStageLockConflict(err);
-      setHooksError(lifecycleErrMsg(err, DEV_MSG.PIPE_HOOKS_SAVE_ERROR));
-      return false;
-    } finally {
-      if (isCurrentSelection(gen)) hooksInflight.current = false;
-      if (isCurrentSelection(gen)) setHooksBusy(false);
-    }
+    const resource = prepareHooksSave({
+      detail,
+      inflight: hooksInflight,
+      resourceInput: resourceName,
+      draft,
+      requiredMessage: DEV_MSG.PIPE_HOOKS_RESOURCE_REQUIRED,
+      setError: setHooksError,
+      setNotice: setHooksNotice,
+    });
+    if (resource === null) return false;
+    return runSectionSave({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: hooksInflight,
+      setBusy: setHooksBusy,
+      setError: setHooksError,
+      setNotice: setHooksNotice,
+      skipIrRefresh: options?.skipIrRefresh,
+      refreshIr: () => refreshIrIfCurrent(gen),
+      persist: () => putHooks(idOrName, resource, hooksWireFromDraft(draft)),
+      onSaved: (saved) => {
+        const savedDraft = hooksDraftFromWire(saved);
+        setHooksPre(savedDraft.pre);
+        setHooksPost(savedDraft.post);
+        setHooksNotice(DEV_MSG.PIPE_HOOKS_SAVED);
+        mergeDraftSnapshot(draftSnapshotRef, () => hooksSnapshotPatch(savedDraft));
+      },
+      conflict: handleStageLockConflict,
+      errorMessage: (err) => lifecycleErrMsg(err, DEV_MSG.PIPE_HOOKS_SAVE_ERROR),
+    });
   }
 
   async function onSaveFilterGroup(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     const gen = selectionGenRef.current;
-    if (!detail || filterInflight.current) return false;
-    const resource = resourceName.trim();
-    if (!resource) {
-      setFilterError(DEV_MSG.PIPE_FILTER_RESOURCE_REQUIRED);
-      setFilterNotice(null);
-      return false;
-    }
-    let invalid: string | null;
-    try {
-      invalid = clientFilterGroupError(filterGroup);
-    } catch {
-      // Malformed editor state must surface as an error, never a silent no-op (#8424).
-      setFilterError(DEV_MSG.PIPE_FILTER_SAVE_ERROR);
-      setFilterNotice(null);
-      return false;
-    }
-    if (invalid) {
-      setFilterError(invalid);
-      setFilterNotice(null);
-      return false;
-    }
-    filterInflight.current = true;
-    setFilterBusy(true);
-    setFilterError(null);
-    setFilterNotice(null);
-    let savedOk = false;
-    try {
-      const saved = await putFilterGroup(idOrName, resource, filterGroup);
-      if (!isCurrentSelection(gen)) return false;
-      setFilterGroup(saved);
-      setFilterNotice(DEV_MSG.PIPE_FILTER_SAVED);
-      if (draftSnapshotRef.current) {
-        draftSnapshotRef.current = {
-          ...draftSnapshotRef.current,
-          filterGroup: JSON.parse(JSON.stringify(saved)) as PipelineFilterGroup,
-        };
-      }
-      savedOk = true;
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return false;
-      handleStageLockConflict(err);
-      setFilterError(lifecycleErrMsg(err, DEV_MSG.PIPE_FILTER_SAVE_ERROR));
-      return false;
-    } finally {
+    const resource = prepareFilterGroupSave({
+      detail,
+      inflight: filterInflight,
+      resourceInput: resourceName,
+      requiredMessage: DEV_MSG.PIPE_FILTER_RESOURCE_REQUIRED,
+      saveErrorMessage: DEV_MSG.PIPE_FILTER_SAVE_ERROR,
+      group: filterGroup,
+      setError: setFilterError,
+      setNotice: setFilterNotice,
+    });
+    if (resource === null) return false;
+    return runSectionSave({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: filterInflight,
+      setBusy: setFilterBusy,
+      setError: setFilterError,
+      setNotice: setFilterNotice,
+      skipIrRefresh: options?.skipIrRefresh,
       // Release the inflight guard as soon as the persist settles (#8424): the
       // best-effort IR refresh below must never block a subsequent save in the
       // same editor session if the refresh is slow or never settles.
-      if (isCurrentSelection(gen)) filterInflight.current = false;
-      if (isCurrentSelection(gen)) setFilterBusy(false);
-    }
-    if (savedOk && !options?.skipIrRefresh) {
-      const seq = ++irRefreshSeqRef.current;
-      try {
-        const nextIr = await getPipelineIr(idOrName);
-        if (isCurrentSelection(gen) && seq === irRefreshSeqRef.current) setIr(nextIr);
-      } catch {
-        // persist succeeded; IR refresh is best-effort
-      }
-    }
-    return savedOk;
+      refreshAfterSettle: true,
+      refreshIr: () => refreshIrSilently(undefined, gen),
+      persist: () => putFilterGroup(idOrName, resource, filterGroup),
+      onSaved: (saved) => {
+        setFilterGroup(saved);
+        setFilterNotice(DEV_MSG.PIPE_FILTER_SAVED);
+        mergeDraftSnapshot(draftSnapshotRef, () => ({
+          filterGroup: JSON.parse(JSON.stringify(saved)) as PipelineFilterGroup,
+        }));
+      },
+      conflict: handleStageLockConflict,
+      errorMessage: (err) => lifecycleErrMsg(err, DEV_MSG.PIPE_FILTER_SAVE_ERROR),
+    });
   }
 
   function updateMapperRow(
@@ -4582,90 +4440,72 @@ export function PipelineDetailPanel({
 
   async function onSaveMapper(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     const gen = selectionGenRef.current;
-    if (!detail || mapperInflight.current) return false;
-    const resource = resourceName.trim();
-    if (!resource) {
-      setMapperError(DEV_MSG.PIPE_MAPPER_RESOURCE_REQUIRED);
-      setMapperNotice(null);
-      return false;
-    }
-    const invalid = clientMapperRowError(mapperRows);
-    if (invalid) {
-      setMapperError(invalid);
-      setMapperNotice(null);
-      return false;
-    }
-    mapperInflight.current = true;
-    setMapperBusy(true);
-    setMapperError(null);
-    setMapperNotice(null);
-    let savedOk = false;
-    try {
-      const saved = await putMapper(
-        idOrName,
-        resource,
-        buildMapperSaveBody(mapperRows, mapperAllowEmpty),
-      );
-      if (!isCurrentSelection(gen)) return false;
-      const savedRows = savedMapperRows(saved);
-      setMapperRows(savedRows);
-      setMapperAllowEmpty(saved.allowEmptyDocReturn === true);
-      setMapperNotice(DEV_MSG.PIPE_MAPPER_SAVED);
-      if (draftSnapshotRef.current) {
-        draftSnapshotRef.current = {
-          ...draftSnapshotRef.current,
-          mapperRows: savedRows.map((r) => ({ ...r })),
-          mapperAllowEmpty: saved.allowEmptyDocReturn === true,
-        };
-      }
-      savedOk = true;
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return false;
-      handleStageLockConflict(err);
-      setMapperError(lifecycleErrMsg(err, DEV_MSG.PIPE_MAPPER_SAVE_ERROR));
-      return false;
-    } finally {
+    const resource = prepareMapperSave({
+      detail,
+      inflight: mapperInflight,
+      resourceInput: resourceName,
+      requiredMessage: DEV_MSG.PIPE_MAPPER_RESOURCE_REQUIRED,
+      rows: mapperRows,
+      setError: setMapperError,
+      setNotice: setMapperNotice,
+    });
+    if (resource === null) return false;
+    return runSectionSave({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: mapperInflight,
+      setBusy: setMapperBusy,
+      setError: setMapperError,
+      setNotice: setMapperNotice,
+      skipIrRefresh: options?.skipIrRefresh,
       // Release the inflight guard as soon as the persist settles (#8424 pattern):
       // the best-effort IR refresh below must not block a subsequent save.
-      if (isCurrentSelection(gen)) mapperInflight.current = false;
-      if (isCurrentSelection(gen)) setMapperBusy(false);
-    }
-    if (savedOk && !options?.skipIrRefresh) {
-      await refreshIrSilently(undefined, gen);
-    }
-    return savedOk;
+      refreshAfterSettle: true,
+      refreshIr: () => refreshIrSilently(undefined, gen),
+      persist: () => putMapper(idOrName, resource, buildMapperSaveBody(mapperRows, mapperAllowEmpty)),
+      onSaved: (saved) => {
+        const savedRows = savedMapperRows(saved);
+        setMapperRows(savedRows);
+        setMapperAllowEmpty(saved.allowEmptyDocReturn === true);
+        setMapperNotice(DEV_MSG.PIPE_MAPPER_SAVED);
+        mergeDraftSnapshot(draftSnapshotRef, () => ({
+          mapperRows: savedRows.map((r) => ({ ...r })),
+          mapperAllowEmpty: saved.allowEmptyDocReturn === true,
+        }));
+      },
+      conflict: handleStageLockConflict,
+      errorMessage: (err) => lifecycleErrMsg(err, DEV_MSG.PIPE_MAPPER_SAVE_ERROR),
+    });
   }
 
   /** MAP-06 "Guess": preview name-similarity mappings into the editor (not persisted). */
   async function onGuessMapper(): Promise<void> {
     const gen = selectionGenRef.current;
-    if (!detail || mapperGuessInflight.current) return;
-    const resource = resourceName.trim();
-    if (!resource) {
-      setMapperError(DEV_MSG.PIPE_MAPPER_RESOURCE_REQUIRED);
-      setMapperNotice(null);
-      return;
-    }
-    const documentFields = parseGuessDocumentFields(guessDocFields);
-    mapperGuessInflight.current = true;
-    setMapperGuessBusy(true);
-    setMapperError(null);
-    setMapperNotice(null);
-    try {
-      const guessed = await guessPipelineMapper(detail.name || idOrName, resource, {
-        ...(documentFields.length > 0 ? { documentFields } : {}),
-      });
-      if (!isCurrentSelection(gen)) return;
-      setMapperRows(savedMapperRows(guessed));
-      const count = (guessed.mappings || []).length;
-      setMapperNotice(`${DEV_MSG.PIPE_MAPPER_GUESS_DONE} (${count})`);
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return;
-      setMapperError(panelErrMsg(err, DEV_MSG.PIPE_MAPPER_GUESS_ERROR));
-    } finally {
-      if (isCurrentSelection(gen)) mapperGuessInflight.current = false;
-      if (isCurrentSelection(gen)) setMapperGuessBusy(false);
-    }
+    const inputs = prepareMapperGuess({
+      detail,
+      inflight: mapperGuessInflight,
+      resourceInput: resourceName,
+      appNameFallback: idOrName,
+      requiredMessage: DEV_MSG.PIPE_MAPPER_RESOURCE_REQUIRED,
+      setError: setMapperError,
+      setNotice: setMapperNotice,
+    });
+    if (inputs === null) return;
+    const payload = guessMapperPayload(parseGuessDocumentFields(guessDocFields));
+    await runSectionAction({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: mapperGuessInflight,
+      setBusy: setMapperGuessBusy,
+      setError: setMapperError,
+      setNotice: setMapperNotice,
+      perform: () => guessPipelineMapper(inputs.appName, inputs.resource, payload),
+      onSuccess: (guessed) => {
+        setMapperRows(savedMapperRows(guessed));
+        setMapperNotice(mapperGuessDoneNotice(guessed));
+      },
+      errorMessage: (err) => panelErrMsg(err, DEV_MSG.PIPE_MAPPER_GUESS_ERROR),
+    });
   }
 
   async function onSaveUpdater(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
@@ -5199,19 +5039,8 @@ export function PipelineDetailPanel({
     setSecurityRecipients((rows) => rows.filter((_, i) => i !== index));
   }
 
-  async function refreshIrAfterSecuritySave(selectionGen?: number): Promise<void> {
-    const gen = selectionGen ?? selectionGenRef.current;
-    try {
-      const nextIr = await getPipelineIr(idOrName);
-      if (isCurrentSelection(gen)) setIr(nextIr);
-    } catch {
-      // persist succeeded; IR refresh is best-effort
-    }
-  }
-
   async function onSaveSecurity(options?: { skipIrRefresh?: boolean }): Promise<boolean> {
     const gen = selectionGenRef.current;
-    if (!detail || securityInflight.current) return false;
     const built = buildSecuritySaveBody({
       acl: securityAcl,
       recipients: securityRecipients,
@@ -5221,56 +5050,46 @@ export function PipelineDetailPanel({
       notifierServer: securityNotifierServer,
       notifierFrom: securityNotifierFrom,
     });
-    if ("error" in built) {
-      setSecuritySaveError(built.error);
-      setSecurityNotice(null);
-      return false;
-    }
-    securityInflight.current = true;
-    setSecurityBusy(true);
-    setSecuritySaveError(null);
-    setSecurityNotice(null);
-    try {
-      const saved = await putSecurity(idOrName, built.body);
-      if (!isCurrentSelection(gen)) return false;
-      applySecuritySettingsToState(saved);
-      setSecurityNotice(DEV_MSG.PIPE_SECURITY_SAVED);
-      if (!options?.skipIrRefresh) {
-        await refreshIrAfterSecuritySave(gen);
-      }
-      return true;
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen)) return false;
-      setSecuritySaveError(securityErrMsg(err, DEV_MSG.PIPE_SECURITY_SAVE_ERROR));
-      return false;
-    } finally {
-      if (isCurrentSelection(gen)) securityInflight.current = false;
-      if (isCurrentSelection(gen)) setSecurityBusy(false);
-    }
+    const body = prepareSecuritySaveBody(
+      detail,
+      securityInflight,
+      built,
+      setSecuritySaveError,
+      setSecurityNotice,
+    );
+    if (body === null) return false;
+    return runSectionSave({
+      gen,
+      isCurrent: isCurrentSelection,
+      inflight: securityInflight,
+      setBusy: setSecurityBusy,
+      setError: setSecuritySaveError,
+      setNotice: setSecurityNotice,
+      skipIrRefresh: options?.skipIrRefresh,
+      refreshIr: () => refreshIrIfCurrent(gen),
+      persist: () => putSecurity(idOrName, body),
+      onSaved: (saved) => {
+        applySecuritySettingsToState(saved);
+        setSecurityNotice(DEV_MSG.PIPE_SECURITY_SAVED);
+      },
+      errorMessage: (err) => securityErrMsg(err, DEV_MSG.PIPE_SECURITY_SAVE_ERROR),
+    });
   }
 
   async function onCheckHttpTarget(): Promise<void> {
     const gen = selectionGenRef.current;
-    if (httpDiagBusy) return;
-    const target = httpTarget.trim();
-    if (!target) return;
-    const seq = ++httpDiagCheckSeqRef.current;
-    setHttpDiagBusy(true);
-    setHttpDiagError(null);
-    try {
-      const diag = await getHttpDiagnostics(target);
-      // Discard stale responses: the panel stays mounted across app switches, so a late
-      // verdict for the previous application's target must never render under the new one (#8550).
-      if (!isCurrentSelection(gen) || seq !== httpDiagCheckSeqRef.current) return;
-      setHttpDiagnostics(diag);
-    } catch (err: unknown) {
-      if (!isCurrentSelection(gen) || seq !== httpDiagCheckSeqRef.current) return;
-      setHttpDiagError(securityErrMsg(err, DEV_MSG.PIPE_HTTP_ALLOWLIST_ERROR));
-    } finally {
-      if (isCurrentSelection(gen) && seq === httpDiagCheckSeqRef.current) {
-        setHttpDiagBusy(false);
-      }
-    }
+    await runHttpTargetCheck({
+      gen,
+      isCurrent: isCurrentSelection,
+      busy: httpDiagBusy,
+      target: httpTarget,
+      seqRef: httpDiagCheckSeqRef,
+      setBusy: setHttpDiagBusy,
+      setError: setHttpDiagError,
+      setDiagnostics: setHttpDiagnostics,
+      fetchDiagnostics: getHttpDiagnostics,
+      errorMessage: (err) => securityErrMsg(err, DEV_MSG.PIPE_HTTP_ALLOWLIST_ERROR),
+    });
   }
 
   async function onTestNotifier(): Promise<void> {
