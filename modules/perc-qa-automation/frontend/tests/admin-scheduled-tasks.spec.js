@@ -142,9 +142,8 @@ test.describe("Admin Scheduled Tasks & Notifications (#8679) @admin-scheduled-ta
     const pageErrors = [];
     const consoleErrors = [];
     watchPageErrors(page, pageErrors, consoleErrors);
-    // TasksSection.handleDelete still uses window.confirm; accept it.
-    // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8679) — a dialog already dismissed needs no accept; the delete assertion below is the real check.
-    page.on("dialog", (dialog) => dialog.accept().catch(() => {}));
+    // #8768: TasksSection.handleDelete now confirms via the in-app dialog
+    // (data-testid tasks-confirm-ok), not a native browser dialog.
 
     await loginAsAdmin(page);
     await openAdminTab(page, "tasks");
@@ -176,6 +175,7 @@ test.describe("Admin Scheduled Tasks & Notifications (#8679) @admin-scheduled-ta
       expect(taskId, "created task card id").toBeTruthy();
 
       await card.getByTestId(`delete-task-${taskId}`).click();
+      await page.getByTestId("tasks-confirm-ok").click();
       await expect(card).toHaveCount(0, { timeout: 20_000 });
       taskId = null;
     } finally {

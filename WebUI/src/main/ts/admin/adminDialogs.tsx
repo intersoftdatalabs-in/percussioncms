@@ -1,0 +1,94 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ExplorerConfirmDialog } from "../contentExplorer/ExplorerConfirmDialog";
+import { EXPLORER_MSG } from "../contentExplorer/messages";
+import { message } from "../i18n/message";
+
+export interface AdminDialogs {
+  /**
+   * Ask via the in-app confirm dialog instead of the blocking native
+   * confirm. Resolves true only on an explicit OK; Cancel / Escape,
+   * a displaced second request, and unmount resolve false (fail-closed).
+   */
+  confirm: (body: string) => Promise<boolean>;
+  /** Dialog element to render inside the owning component's return. */
+  element: React.ReactElement;
+}
+
+/**
+ * Promise-based in-app confirm for Admin and Workflow Admin (#8768, parent #4530).
+ *
+ * <p>Mirrors the Publishing hook (#8766/#8767): the former blocking native
+ * confirm calls in Tasks, Task Logs, Categories, Roles, Users, and Workflow
+ * resolve through the accessible {@code ExplorerConfirmDialog} modal
+ * (focus trap, Escape cancels, initial focus on Cancel). A second request
+ * resolves the displaced promise fail-closed, and unmount resolves any
+ * pending promise fail-closed, so no action can run on a missing answer.</p>
+ */
+export function useAdminDialogs(testIdPrefix: string): AdminDialogs {
+  const [confirmBody, setConfirmBody] = useState<string | null>(null);
+  const confirmResolveRef = useRef<((confirmed: boolean) => void) | null>(
+    null,
+  );
+
+  const confirm = useCallback((body: string) => {
+    return new Promise<boolean>((resolve) => {
+      const previous = confirmResolveRef.current;
+      confirmResolveRef.current = resolve;
+      setConfirmBody(body);
+      if (previous) {
+        previous(false);
+      }
+    });
+  }, []);
+
+  const finishConfirm = useCallback((confirmed: boolean) => {
+    const resolve = confirmResolveRef.current;
+    confirmResolveRef.current = null;
+    setConfirmBody(null);
+    if (resolve) {
+      resolve(confirmed);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      const confirmResolve = confirmResolveRef.current;
+      confirmResolveRef.current = null;
+      if (confirmResolve) {
+        confirmResolve(false);
+      }
+    };
+  }, []);
+
+  const element = (
+    <>
+      {confirmBody != null ? (
+        <ExplorerConfirmDialog
+          title={message(EXPLORER_MSG.CONFIRM_DIALOG_TITLE)}
+          body={confirmBody}
+          testIdPrefix={testIdPrefix}
+          onConfirm={() => finishConfirm(true)}
+          onCancel={() => finishConfirm(false)}
+        />
+      ) : null}
+    </>
+  );
+
+  return { confirm, element };
+}

@@ -462,9 +462,7 @@ describe("WorkflowSection", () => {
       body: { message: "Workflow has items still in-flight" },
     });
 
-    const alertSpy = vi.fn();
-    window.alert = alertSpy;
-    window.confirm = vi.fn().mockReturnValue(true);
+    const alertSpy = vi.spyOn(window, "alert");
 
     render(<WorkflowSection />);
     await waitFor(() => {
@@ -472,10 +470,15 @@ describe("WorkflowSection", () => {
     });
 
     fireEvent.click(screen.getByTestId("delete-wf-Blog Workflow"));
+    // In-app confirm (#8768), then the 409 surfaces as an inline alert banner.
+    fireEvent.click(await screen.findByTestId("workflow-confirm-ok"));
 
     await waitFor(() => {
-      expect(alertSpy).toHaveBeenCalledWith("Workflow has items still in-flight");
+      expect(screen.getByTestId("workflow-error")).toHaveTextContent(
+        "Workflow has items still in-flight",
+      );
     });
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it("persists edited step #8401 fields through save via per-step endpoint (#8544)", async () => {
@@ -677,8 +680,6 @@ describe("WorkflowSection", () => {
     vi.mocked(workflowsApi.updateWorkflowStep).mockResolvedValue({});
     vi.mocked(client.put).mockResolvedValue({});
     vi.mocked(client.post).mockResolvedValue({});
-    const alertSpy = vi.fn();
-    window.alert = alertSpy;
 
     render(<WorkflowSection />);
     await waitFor(() => {
@@ -694,7 +695,9 @@ describe("WorkflowSection", () => {
     // Attempt 1: Step A persists, Step B rejects -> save fails, editor stays open.
     fireEvent.click(screen.getByTestId("save-workflow-button"));
     await waitFor(() => {
-      expect(alertSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("workflow-error")).toHaveTextContent(
+        "Failed to save workflow.",
+      );
     });
     expect(create.mock.calls.map((c) => (c[1] as { name: string }).name)).toEqual([
       "Step A",
@@ -733,8 +736,6 @@ describe("WorkflowSection", () => {
     vi.mocked(workflowsApi.deleteWorkflowStep).mockResolvedValue({});
     vi.mocked(client.put).mockResolvedValue({});
     vi.mocked(client.post).mockResolvedValue({});
-    const alertSpy = vi.fn();
-    window.alert = alertSpy;
 
     render(<WorkflowSection />);
     await waitFor(() => {
@@ -756,7 +757,9 @@ describe("WorkflowSection", () => {
     // Attempt 1: rename persists, create rejects -> save fails, editor stays open.
     fireEvent.click(screen.getByTestId("save-workflow-button"));
     await waitFor(() => {
-      expect(alertSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("workflow-error")).toHaveTextContent(
+        "Failed to save workflow.",
+      );
     });
     expect(update.mock.calls).toHaveLength(1);
     expect(update.mock.calls[0][1]).toBe("Draft");
@@ -812,8 +815,6 @@ describe("WorkflowSection", () => {
     vi.mocked(client.post).mockResolvedValue({});
     vi.mocked(client.put).mockReset();
     vi.mocked(client.put).mockResolvedValue({});
-    const alertSpy = vi.fn();
-    window.alert = alertSpy;
 
     render(<WorkflowSection />);
     await waitFor(() => {
@@ -829,7 +830,9 @@ describe("WorkflowSection", () => {
     // Attempt 1: workflow POST persists, first step create rejects.
     fireEvent.click(screen.getByTestId("save-workflow-button"));
     await waitFor(() => {
-      expect(alertSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("workflow-error")).toHaveTextContent(
+        "Failed to save workflow.",
+      );
     });
     expect(vi.mocked(client.post)).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("save-workflow-button")).toBeTruthy();

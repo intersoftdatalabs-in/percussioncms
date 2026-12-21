@@ -18,6 +18,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { get, post } from "../../api/client";
 import { asJsonRecord } from "../../api/jsonList";
 import { PATHS } from "../../api/paths";
+import { useAdminDialogs } from "../../admin/adminDialogs";
 import { message } from "../../i18n/message";
 import { WF_ADMIN_MSG } from "../messages";
 
@@ -111,6 +112,7 @@ export const CategoriesSection: React.FC = () => {
   const [addChildParentId, setAddChildParentId] = useState<string | null>(null);
   const [newCategoryTitle, setNewCategoryTitle] = useState<string>("");
   const [newCategorySelectable, setNewCategorySelectable] = useState<boolean>(true);
+  const dialogs = useAdminDialogs("categories-confirm");
 
   const isMountedRef = useRef<boolean>(true);
 
@@ -247,8 +249,8 @@ export const CategoriesSection: React.FC = () => {
     setNewCategorySelectable(true);
   };
 
-  const handleDeleteCategory = (id: string, title: string) => {
-    if (!window.confirm(message(WF_ADMIN_MSG.CONFIRM_DELETE_CATEGORY).replace("{0}", title))) {
+  const handleDeleteCategory = async (id: string, title: string) => {
+    if (!(await dialogs.confirm(message(WF_ADMIN_MSG.CONFIRM_DELETE_CATEGORY, [title])))) {
       return;
     }
 
@@ -418,7 +420,7 @@ export const CategoriesSection: React.FC = () => {
       </div>
 
       {error && (
-        <div style={{ color: "#d9534f", marginBottom: "16px" }} data-testid="categories-error">
+        <div role="alert" style={{ color: "#d9534f", marginBottom: "16px" }} data-testid="categories-error">
           {error}
         </div>
       )}
@@ -500,6 +502,7 @@ export const CategoriesSection: React.FC = () => {
           </div>
         </div>
       )}
+      {dialogs.element}
     </div>
   );
 };

@@ -18,6 +18,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { get, del } from "../api/client";
 import { PATHS } from "../api/paths";
 import { message } from "../i18n/message";
+import { useAdminDialogs } from "./adminDialogs";
 import { ADMIN_MSG } from "./messages";
 import {
   SimpleCatalogTable,
@@ -58,6 +59,7 @@ export const TaskLogsSection: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const dialogs = useAdminDialogs("task-logs-confirm");
 
   const isMountedRef = useRef<boolean>(true);
 
@@ -89,7 +91,7 @@ export const TaskLogsSection: React.FC = () => {
   }, []);
 
   const handlePurgeLogs = async () => {
-    if (!window.confirm(message(ADMIN_MSG.CONFIRM_PURGE_LOGS))) {
+    if (!(await dialogs.confirm(message(ADMIN_MSG.CONFIRM_PURGE_LOGS)))) {
       return;
     }
     setError(null);
@@ -127,7 +129,7 @@ export const TaskLogsSection: React.FC = () => {
       </div>
 
       {error && (
-        <div style={{ color: "#ef4444", marginBottom: "16px" }} data-testid="logs-error">
+        <div role="alert" style={{ color: "#ef4444", marginBottom: "16px" }} data-testid="logs-error">
           {error}
         </div>
       )}
@@ -288,6 +290,7 @@ export const TaskLogsSection: React.FC = () => {
           }
         />
       </div>
+      {dialogs.element}
     </div>
   );
 };
