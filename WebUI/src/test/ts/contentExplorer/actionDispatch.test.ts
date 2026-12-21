@@ -46,6 +46,7 @@ import {
   isWhereUsedAction,
   parseTemplateIdFromAction,
 } from "../../../main/ts/contentExplorer/actionDispatch";
+import { isRetiredDataFlowCatalogAction } from "../../../main/ts/contentExplorer/menuCatalogLoad";
 import { EXPLORER_MSG } from "../../../main/ts/contentExplorer/messages";
 import { message } from "../../../main/ts/i18n/message";
 
@@ -167,8 +168,12 @@ describe("actionDispatch", () => {
         input: { name: "Custom_Action", url: "../sys_action/customreport.xml" },
         expected: "unavailable",
       },
-      // simple client actions
+      // simple client actions (Open seed URL is a sys_cx Data Flow URL, #8728)
       { input: { name: "Open" }, expected: "client" },
+      {
+        input: { name: "Open", url: "../sys_cx/mainpage.html" },
+        expected: "client",
+      },
       { input: { name: "Refresh" }, expected: "client" },
       { input: { name: "Delete" }, expected: "client" },
       // legacy file fallback
@@ -5699,7 +5704,63 @@ describe("actionDispatch dispatcher fallthrough and thin branches (#6649)", () =
       { item: item() },
     );
     expect(result.kind).toBe("unavailable");
-    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_UNAVAILABLE);
+    // #8728: stale Data Flow references get the explicit retired
+    // message (catalog load filters these out; dispatch is defense).
+    expect(result.messageKey).toBe(EXPLORER_MSG.ACTION_DATA_FLOW_RETIRED);
+  });
+
+  it("Open with the seed sys_cx URL is wired client, never unavailable (#8728)", async () => {
+    const seedOpen = action({ name: "Open", url: "../sys_cx/mainpage.html" });
+    expect(classifyAction(seedOpen)).toBe("client");
+    expect(isRetiredDataFlowCatalogAction(seedOpen)).toBe(false);
+    const onOpen = vi.fn();
+    const result = await dispatchAction(seedOpen, {
+      item: item(),
+      onOpen,
+    });
+    expect(result.kind).toBe("client");
+    expect(result.messageKey).not.toBe(EXPLORER_MSG.ACTION_UNAVAILABLE);
+    expect(result.messageKey).not.toBe(EXPLORER_MSG.ACTION_DATA_FLOW_RETIRED);
+  });
+
+  it("every unwired Data Flow marker retires at catalog load, wired hits classify non-unavailable (#8728)", () => {
+    // Contract between classifyAction (actionDispatch) and the
+    // catalog-load retirement predicate (menuCatalogLoad): a marker hit
+    // must never reach the operator as a generic unavailable popup —
+    // it is either wired (classify != unavailable) or retired at load.
+    const unwiredUrls = [
+      "../sys_cxSupport/customreport.html",
+      "../sys_ActionPage/panel.html",
+      "../sys_ceSupport/customreport.html",
+      "../sys_rcSupport/customreport.html",
+      "../sys_cx/customreport.html",
+      "../sys_cx?sys_custom=1",
+      "../sys_cxItemAssembly/customreport.html",
+      "../sys_uisupport/uisupport.html",
+      "../sys_actionTranslate/custom.html",
+      "../rxs_navsupport/custom.html",
+      "../sys_cmpMenuViews/menuitem.html",
+    ];
+    for (const url of unwiredUrls) {
+      const leaf = action({ name: "Custom_Report", url });
+      expect(classifyAction(leaf), url).toBe("unavailable");
+      expect(isRetiredDataFlowCatalogAction(leaf), url).toBe(true);
+    }
+    const wired: Array<Partial<MenuAction>> = [
+      { name: "Item_ViewDependents", url: "../sys_cxDependencyTree/dependencytree.html" },
+      { name: "Compare", url: "../sys_Compare/compare.html" },
+      { name: "Edit_Content", url: "../sys_action/checkoutedit.xml" },
+      { name: "View_Content", url: "../sys_cxSupport/contenteditorurls.html" },
+      { name: "Item_ActiveAssembly", url: "../sys_cxSupport/variantlistwithslots.html" },
+      { name: "Arrange_Remove", url: "../sys_rcSupport/updaterelateditems.html" },
+      { name: "Slot_Add", url: "../sys_cxItemAssembly/itemassembly.html" },
+      { name: "Open", url: "../sys_cx/mainpage.html" },
+    ];
+    for (const partial of wired) {
+      const leaf = action(partial);
+      expect(classifyAction(leaf), leaf.name).not.toBe("unavailable");
+      expect(isRetiredDataFlowCatalogAction(leaf), leaf.name).toBe(false);
+    }
   });
 
   it("Lifecycle Analysis opens the native panel, never legacy-file (#8116)", async () => {

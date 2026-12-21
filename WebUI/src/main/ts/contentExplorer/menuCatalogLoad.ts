@@ -37,6 +37,8 @@ import {
 import type { MenuAction, PSPathItem } from "../api/contentExplorer/types";
 import { SPA_SHELL_UI_MODE_NAME } from "./menuVisibility";
 import { isWorkflowEligibleItem } from "./workflowEligibility";
+import { isSlotActionName } from "../assembly/slotContext";
+import { parseWorkflowTransitionTrigger } from "./workflowMenuActions";
 
 export { parseExplorerContentId };
 
@@ -260,12 +262,168 @@ export function mergeAaTemplateMenusIntoCatalog(
 }
 
 /**
+ * Data Flow URL markers for catalog retirement (#8728, parent #4530).
+ * Mirrors {@code DATA_FLOW_PATH_MARKERS} in actionDispatch (kept in sync by
+ * the contract tests in {@code actionDispatch.test.ts}): a leaf catalog
+ * action whose URL matches one of these classic Data Flow apps and that is
+ * not wired to a React/REST handler (see
+ * {@link isWiredDataFlowCatalogAction}) is dropped from the Explorer
+ * catalog instead of surfacing the generic "not available" popup. Wired
+ * exceptions keep working: where-used ({@code sys_cxDependencyTree}),
+ * Assembly Compare ({@code sys_Compare}), content-editor checkout URLs,
+ * slot/arrange actions, AA/preview parents, publishing-lifecycle names,
+ * and the simple client names (Open/Refresh/Delete) that classify before
+ * the Data Flow guard in actionDispatch.
+ */
+export const DATA_FLOW_CATALOG_URL_MARKERS: readonly string[] = [
+  "sys_cxsupport",
+  "sys_action",
+  "sys_cesupport",
+  "sys_rcsupport",
+  "sys_cx/",
+  "sys_cx?",
+  "sys_cxitemassembly",
+  "sys_cxdependencytree",
+  "sys_uisupport",
+  "sys_actiontranslate",
+  "rxs_navsupport",
+  "sys_cmp",
+];
+
+/** URL substrings already wired before the Data Flow guard (#8728). */
+const WIRED_DATA_FLOW_URL_MARKERS: readonly string[] = [
+  "sys_cxdependencytree",
+  "dependencytree.html",
+  "sys_compare",
+  "compare.html",
+  "contenteditorurls",
+  "checkoutedit",
+  "transitcheckoutedit",
+  "checkoutaapage",
+  "checkoutaadoc",
+  "assembler/render",
+  "previewslotvariant",
+];
+
+/**
+ * Normalized names classified before the Data Flow guard in actionDispatch
+ * (#8728). Kept in sync with actionDispatch's P1/editor/preview sets by
+ * the contract tests; slot and workflow-transition names delegate to
+ * their leaf helpers instead of duplicating those sets here.
+ */
+const WIRED_DATA_FLOW_ACTION_NAMES = new Set([
+  // P1 panels / REST
+  "translate",
+  "item_viewdependents",
+  "workflow_revisions",
+  "workflow_audittrail",
+  "publishing_history",
+  "item_publishing_history",
+  "pubhistory",
+  "publish_history",
+  "edit_properties",
+  "view_properties",
+  "flush_cache",
+  "navreset",
+  "workflow_newversion",
+  "edit_promotableversion",
+  "approve_incremental",
+  "unapprove_incremental",
+  "remove_incremental",
+  // Content editor by name
+  "edit",
+  "edit_content",
+  "quick_edit",
+  "view_content",
+  "revision_viewcontent",
+  "revision_viewproperties",
+  "revision_promote",
+  // AA / preview parents
+  "item_activeassembly",
+  "enterpriseitem_activeassembly",
+  "corporateitem_activeassembly",
+  "item_assembly",
+  "item_preview",
+  "enterprise_preview",
+  "corporate_preview",
+  "slot_item_preview",
+  "slot_item_enterprise_preview",
+  "slot_item_corporate_preview",
+  // Lifecycle panel + where-used names
+  "lifecycle_analysis",
+  "item_whereused",
+  "item_where_used",
+  "where_used",
+  "view_where_used",
+  // Simple client actions (Open seed URL is sys_cx/mainpage.html, #8728)
+  "open",
+  "refresh",
+  "delete",
+  // Publishing lifecycle literals
+  "purge",
+  "restore",
+  "publish_now",
+  "create_new_item",
+]);
+
+function normalizedCatalogUrl(url: string | undefined | null): string {
+  return (url ?? "").trim().toLowerCase().replace(/\\/g, "/");
+}
+
+function normalizedActionKey(name: string | undefined | null): string {
+  return (name ?? "").replace(/[\s-]/g, "_").toLowerCase();
+}
+
+/**
+ * True when a catalog action with a Data Flow URL is already wired to a
+ * React/REST/client handler ahead of the Data Flow guard (#8728).
+ */
+export function isWiredDataFlowCatalogAction(action: MenuAction): boolean {
+  const url = normalizedCatalogUrl(action.url);
+  if (WIRED_DATA_FLOW_URL_MARKERS.some((m) => url.includes(m))) {
+    return true;
+  }
+  const name = normalizedActionKey(action.name);
+  if (WIRED_DATA_FLOW_ACTION_NAMES.has(name)) {
+    return true;
+  }
+  if (parseWorkflowTransitionTrigger(action.name) != null) {
+    return true;
+  }
+  if (isSlotActionName(name)) {
+    return true;
+  }
+  if (isNewItemHostName(action.name) || isNewItemHostName(action.parentName)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * True when a leaf catalog action must be retired because its URL is a
+ * classic Data Flow app with no wired SPA handler (#8728). Parents with
+ * children are never retired by URL alone — their children are pruned.
+ */
+export function isRetiredDataFlowCatalogAction(action: MenuAction): boolean {
+  if (!action || (action.children?.length ?? 0) > 0) {
+    return false;
+  }
+  const url = normalizedCatalogUrl(action.url);
+  if (!url || !DATA_FLOW_CATALOG_URL_MARKERS.some((m) => url.includes(m))) {
+    return false;
+  }
+  return !isWiredDataFlowCatalogAction(action);
+}
+
+/**
  * Catalog actions retired from the modern Explorer (#8116, parent #4530).
  * {@code aa_table_editor} is an Active Assembly main-area (IAMAIN-only)
  * entry with no SPA host; it is dropped from the catalog so the toolbar
  * and context menu never offer a dead stub. Dispatch keeps an explicit
  * retired message for stale references (see the dispatch guard in
  * actionDispatch, which imports {@link RETIRED_CATALOG_ACTION_NAMES}).
+ * Since #8728 the same prune also drops leaf actions whose Data Flow URL
+ * has no wired handler ({@link isRetiredDataFlowCatalogAction}).
  */
 export const RETIRED_CATALOG_ACTION_NAMES: readonly string[] = [
   "aa_table_editor",
@@ -296,7 +454,10 @@ export function removeRetiredCatalogActions(
   const prune = (actions: MenuAction[]): MenuAction[] => {
     const out: MenuAction[] = [];
     for (const action of actions) {
-      if (isRetiredCatalogActionName(action?.name)) {
+      if (
+        isRetiredCatalogActionName(action?.name) ||
+        isRetiredDataFlowCatalogAction(action)
+      ) {
         continue;
       }
       const children = action.children?.length
@@ -365,12 +526,15 @@ export async function loadExplorerMenuCatalog(
     const aaMenus = mapActionMenusToMenuActions(
       await findAllowedTemplateMenus(contentId, true),
     );
-    return mergeAaTemplateMenusIntoCatalog(merged, aaMenus);
+    // Merged type/template menus can reintroduce retired leaves (#8728).
+    return removeRetiredCatalogActions(
+      mergeAaTemplateMenusIntoCatalog(merged, aaMenus),
+    );
   } catch (err: unknown) {
     console.warn(
       "[ContentExplorerShell] AA template menus load failed; keeping catalog",
       err instanceof Error ? err.message : String(err),
     );
-    return merged;
+    return removeRetiredCatalogActions(merged);
   }
 }
