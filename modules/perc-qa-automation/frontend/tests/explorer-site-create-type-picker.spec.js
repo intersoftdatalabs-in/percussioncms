@@ -65,8 +65,15 @@ async function openExplorerCreateSiteOrSkip(page) {
   ).toBeVisible({ timeout: 20_000 });
   await openContentMenu(page);
   const menuItem = page.locator(`[data-testid="${TEST_IDS.createSiteMenu}"]`);
+  // Let the dropdown finish rendering before deciding the affordance is
+  // absent; an immediate count() races the menu mount (#8679).
+  await menuItem
+    .first()
+    .waitFor({ state: "visible", timeout: 10_000 })
+    // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8679) — rejection means the item never rendered; the count() check below drives the conditional skip.
+    .catch(() => {});
   if ((await menuItem.count()) === 0) {
-    test.skip(createSiteMissingSkipReason());
+    test.skip(true, createSiteMissingSkipReason());
     return false;
   }
   await menuItem.click();
@@ -218,10 +225,11 @@ test.describe("Create Site type picker (#3522 / #3512)", () => {
         timeout: 20_000,
       });
       const newSite = page.getByTestId("architecture-action-new-site");
-      if ((await newSite.count()) === 0) {
-        test.skip("BUG: Navigation New Site affordance not present in image.");
-        return;
-      }
+      // Hard assertion (#8679): the Architecture route defaults
+      // allowNewSite=true for Admin, so the New Site affordance must
+      // render. A missing/disabled button is a product regression to
+      // fail on, not a condition to skip over.
+      await expect(newSite).toBeVisible({ timeout: 30_000 });
       await expect(newSite).toBeEnabled();
       await newSite.click();
       await expect(page.getByTestId("architecture-new-site-panel")).toBeVisible();

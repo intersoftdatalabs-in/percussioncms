@@ -104,4 +104,43 @@ describe("TasksSection", () => {
 
     expect(screen.getByTestId("task-dialog")).toBeDefined();
   });
+
+  it("posts the server-enum notifyWhen FAILURE on create (#8679)", async () => {
+    vi.mocked(client.get).mockImplementation(async (url: string) => {
+      if (url.includes("templates")) {
+        return [];
+      }
+      return [];
+    });
+    vi.mocked(client.post).mockResolvedValue({
+      id: "t1",
+      name: "qa-task",
+      cronSpecification: "0 0 12 * * ?",
+      extensionName:
+        "com.percussion.services.schedule.impl.PSPurgeScheduledTaskLog",
+    } as never);
+
+    render(<TasksSection />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("create-task-btn")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("create-task-btn"));
+    fireEvent.change(screen.getByTestId("task-name-input"), {
+      target: { value: "qa-task" },
+    });
+    fireEvent.click(screen.getByTestId("save-task-btn"));
+
+    await waitFor(() => {
+      expect(client.post).toHaveBeenCalled();
+    });
+    const payload = vi.mocked(client.post).mock.calls.at(-1)?.[1] as {
+      notifyWhen?: string;
+    };
+    // PSTaskManagementService.applyNotifyWhen accepts only the
+    // PSNotifyWhen enum names (ALWAYS/FAILURE/NEVER); the former
+    // ON_FAILURE default 400'd every UI create.
+    expect(payload.notifyWhen).toBe("FAILURE");
+  });
 });
