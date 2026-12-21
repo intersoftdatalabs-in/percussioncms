@@ -14,6 +14,7 @@ import {
   formatBytes,
   hasXmlParseError,
   mapAppFileWriteError,
+  needsMalformedXmlConfirmation,
   stripXmlCommentsCdataAndPi,
 } from "../../../main/ts/developer/ApplicationFileDetailPanel";
 import { DEV_MSG } from "../../../main/ts/developer/messages";
@@ -41,13 +42,17 @@ const replaceApplicationFileBytes = appFilesApi.replaceApplicationFileBytes as R
   typeof vi.fn
 >;
 
-function renderDetail(isAdmin: boolean, path = "ApplicationFiles/a.css") {
+function renderDetail(
+  isAdmin: boolean,
+  path = "ApplicationFiles/a.css",
+  onBack: () => void = () => undefined,
+) {
   return render(
     <BootstrapProvider value={{ ...DEFAULT_SPA_BOOTSTRAP, isAdmin }}>
       <ApplicationFileDetailPanel
         applicationName="sys_resources"
         path={path}
-        onBack={() => undefined}
+        onBack={onBack}
       />
     </BootstrapProvider>,
   );
@@ -248,8 +253,86 @@ describe("ApplicationFileDetailPanel", () => {
     expect(screen.queryByTestId("developer-appfile-content-editor")).toBeNull();
   });
 
-  it("blocks malformed XML save when window.confirm is unavailable", async () => {
-    const confirmDesc = Object.getOwnPropertyDescriptor(window, "confirm");
+  it("confirms malformed XML save through in-app dialog without window.confirm", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    getApplicationFileDetail.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.xml",
+      name: "a.xml",
+      content: "<root/>",
+      designGaps: ["gap-lock"],
+    });
+    updateApplicationFile.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.xml",
+      name: "a.xml",
+      content: "<root><unclosed>",
+      designGaps: ["gap-lock"],
+    });
+    renderDetail(true, "ApplicationFiles/a.xml");
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
+      target: { value: "<root><unclosed>" },
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
+
+    const dialog = screen.getByTestId("developer-catalog-confirm-dialog");
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(screen.getByTestId("developer-catalog-confirm-body").textContent).toBe(
+      DEV_MSG.APPFILE_XML_CONFIRM,
+    );
+    expect(screen.getByTestId("developer-catalog-confirm-submit").textContent).toBe(
+      DEV_MSG.APPFILE_XML_CONFIRM_SUBMIT,
+    );
+    expect(document.getElementById("developer-catalog-confirm-title")?.textContent).toBe(
+      DEV_MSG.APPFILE_XML_CONFIRM_TITLE,
+    );
+    expect(document.activeElement).toBe(
+      screen.getByTestId("developer-catalog-confirm-cancel"),
+    );
+    expect(updateApplicationFile).not.toHaveBeenCalled();
+
+    // Cancel closes without saving.
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-cancel"));
+    expect(screen.queryByTestId("developer-catalog-confirm-dialog")).toBeNull();
+    expect(updateApplicationFile).not.toHaveBeenCalled();
+
+    // Escape closes without saving.
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
+    expect(screen.getByTestId("developer-catalog-confirm-dialog")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("developer-catalog-confirm-dialog")).toBeNull();
+    expect(updateApplicationFile).not.toHaveBeenCalled();
+
+    // Confirm proceeds with the save.
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    await waitFor(() => {
+      expect(updateApplicationFile).toHaveBeenCalledWith(
+        "sys_resources",
+        "ApplicationFiles/a.xml",
+        { content: "<root><unclosed>" },
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-editor-notice").textContent).toBe(
+        DEV_MSG.LOCK_SAVED_RELEASED,
+      );
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps malformed XML save guarded when window.confirm is unavailable", async () => {
+    const desc = Object.getOwnPropertyDescriptor(window, "confirm");
     Object.defineProperty(window, "confirm", {
       configurable: true,
       value: undefined,
@@ -276,17 +359,90 @@ describe("ApplicationFileDetailPanel", () => {
         target: { value: "<root><unclosed>" },
       });
       fireEvent.click(screen.getByTestId("developer-appfile-lock-save"));
-      await waitFor(() => {
-        expect(screen.getByTestId("developer-appfile-detail-error").textContent).toBe(
-          DEV_MSG.APPFILE_XML_BLOCKED,
-        );
-      });
+      expect(screen.getByTestId("developer-catalog-confirm-dialog")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("developer-catalog-confirm-cancel"));
       expect(updateApplicationFile).not.toHaveBeenCalled();
+      // Direct headless use of the guard still blocks without an answer.
+      expect(confirmMalformedXmlSave("a.xml", "<broken")).toEqual({
+        proceed: false,
+        blockedError: DEV_MSG.APPFILE_XML_BLOCKED,
+      });
     } finally {
-      if (confirmDesc) {
-        Object.defineProperty(window, "confirm", confirmDesc);
+      if (desc) {
+        Object.defineProperty(window, "confirm", desc);
+      } else {
+        delete (window as unknown as { confirm?: unknown }).confirm;
       }
     }
+  });
+
+  it("confirms dirty discard through in-app dialog on Back without window.confirm", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const onBack = vi.fn();
+    getApplicationFileDetail.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{}",
+      designGaps: ["gap-binary"],
+    });
+    renderDetail(true, "ApplicationFiles/a.css", onBack);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-content-editor")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-appfile-lock-edit"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-appfile-lock-icon").getAttribute("title"),
+      ).toMatch(/Locked by/i);
+    });
+    fireEvent.change(screen.getByTestId("developer-appfile-content-editor"), {
+      target: { value: "body{color:blue}" },
+    });
+
+    fireEvent.click(screen.getByTestId("developer-appfile-back"));
+    const dialog = screen.getByTestId("developer-catalog-confirm-dialog");
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(screen.getByTestId("developer-catalog-confirm-body").textContent).toBe(
+      DEV_MSG.APPFILE_UNSAVED_CONFIRM,
+    );
+    expect(screen.getByTestId("developer-catalog-confirm-submit").textContent).toBe(
+      DEV_MSG.APPFILE_UNSAVED_CONFIRM_SUBMIT,
+    );
+    expect(document.getElementById("developer-catalog-confirm-title")?.textContent).toBe(
+      DEV_MSG.APPFILE_UNSAVED_CONFIRM_TITLE,
+    );
+    expect(document.activeElement).toBe(
+      screen.getByTestId("developer-catalog-confirm-cancel"),
+    );
+
+    // Cancel keeps the editor and the lock.
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-cancel"));
+    expect(screen.queryByTestId("developer-catalog-confirm-dialog")).toBeNull();
+    expect(onBack).not.toHaveBeenCalled();
+    expect(unlockApplicationFile).not.toHaveBeenCalled();
+    expect(screen.getByTestId("developer-appfile-detail")).toBeTruthy();
+
+    // Escape also cancels.
+    fireEvent.click(screen.getByTestId("developer-appfile-back"));
+    expect(screen.getByTestId("developer-catalog-confirm-dialog")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("developer-catalog-confirm-dialog")).toBeNull();
+    expect(onBack).not.toHaveBeenCalled();
+
+    // Confirm releases the lock and leaves without saving.
+    fireEvent.click(screen.getByTestId("developer-appfile-back"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    await waitFor(() => {
+      expect(onBack).toHaveBeenCalled();
+    });
+    expect(unlockApplicationFile).toHaveBeenCalledWith(
+      "sys_resources",
+      "ApplicationFiles/a.css",
+    );
+    expect(updateApplicationFile).not.toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 
   it("disables save until lock is held then unlocks", async () => {
@@ -645,36 +801,23 @@ describe("ApplicationFileDetailPanel", () => {
     );
   });
 
-  it("confirmMalformedXmlSave blocks when confirm is unavailable and prompts when available", () => {
+  it("confirmMalformedXmlSave uses the supplied answer and blocks when unavailable", () => {
     expect(confirmMalformedXmlSave("a.css", "not xml")).toEqual({ proceed: true });
     expect(confirmMalformedXmlSave("a.xml", "<root/>")).toEqual({ proceed: true });
+    expect(needsMalformedXmlConfirmation("a.css", "not xml")).toBe(false);
+    expect(needsMalformedXmlConfirmation("a.xml", "<broken")).toBe(true);
 
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
-    expect(confirmMalformedXmlSave("a.xml", "<broken")).toEqual({ proceed: false });
-    expect(confirmSpy).toHaveBeenCalledWith(DEV_MSG.APPFILE_XML_CONFIRM);
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    expect(confirmMalformedXmlSave("a.xml", "<broken", confirm)).toEqual({ proceed: false });
+    expect(confirmMalformedXmlSave("a.xml", "<broken", confirm)).toEqual({ proceed: true });
+    expect(confirm).toHaveBeenNthCalledWith(1, DEV_MSG.APPFILE_XML_CONFIRM);
 
-    confirmSpy.mockReturnValue(true);
-    expect(confirmMalformedXmlSave("a.xsl", "<broken")).toEqual({ proceed: true });
-
-    const hadOwn = Object.prototype.hasOwnProperty.call(window, "confirm");
-    const desc = Object.getOwnPropertyDescriptor(window, "confirm");
-    Object.defineProperty(window, "confirm", {
-      value: undefined,
-      configurable: true,
-      writable: true,
+    const confirmSpy = vi.spyOn(window, "confirm");
+    expect(confirmMalformedXmlSave("a.xsl", "<broken")).toEqual({
+      proceed: false,
+      blockedError: DEV_MSG.APPFILE_XML_BLOCKED,
     });
-    try {
-      expect(confirmMalformedXmlSave("a.xml", "<broken")).toEqual({
-        proceed: false,
-        blockedError: DEV_MSG.APPFILE_XML_BLOCKED,
-      });
-    } finally {
-      if (hadOwn && desc) {
-        Object.defineProperty(window, "confirm", desc);
-      } else {
-        delete (window as unknown as { confirm?: unknown }).confirm;
-      }
-    }
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 
   it("shows 409 locker name with retry and recovers on retry (#8008)", async () => {
