@@ -33914,6 +33914,9 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Active Assembly Table Editor was retired. Open the item in Active Assembly instead.">
       <tuv xml:lang="en-us"><seg>Active Assembly Table Editor was retired. Open the item in Active Assembly instead.</seg></tuv>
     <tuv xml:lang="lou"><seg>Aktif Assembly Table Editor was retired. Open la item nan Aktif Assembly instead.</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@This classic action was retired from Content Explorer. Use the Explorer panels and actions instead.">
+      <tuv xml:lang="en-us"><seg>This classic action was retired from Content Explorer. Use the Explorer panels and actions instead.</seg></tuv>
+    <tuv xml:lang="lou"><seg>Sa-a classic action té retired dépi Kontni Explorer. Use la Explorer panels épi aksyon instead.</seg></tuv></tu>
     <tu tuid="perc.ui.contentBrowser@Preview">
       <tuv xml:lang="en-us"><seg>Preview</seg></tuv>
     <tuv xml:lang="lou"><seg>Prévi</seg></tuv><tuv xml:lang="de"><seg>Vorschau</seg></tuv></tu>
