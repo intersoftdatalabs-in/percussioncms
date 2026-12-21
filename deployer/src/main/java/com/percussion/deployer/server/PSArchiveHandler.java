@@ -85,110 +85,23 @@ public class PSArchiveHandler {
    */
   public void addFiles(PSDependency dep, Iterator<PSDependencyFile> files)
       throws PSDeployException {
-    if (dep == null || files == null || !files.hasNext()) {
-      throw new IllegalArgumentException("dep and files may not be null or empty");
-    }
+    validateAddFilesArgs(dep, files);
     if (!m_archive.isWriting()) {
       throw new IllegalStateException("archive is not opened for writing");
     }
 
-    var name = dep.getDisplayName();
-    var key = dep.getKey();
-    var parsedKey = PSDependency.parseKey(key);
-    var type = parsedKey[0];
-
-    var tmpName =
-        type.equals(PSAclDefDependencyHandler.DEPENDENCY_TYPE)
-            ? dep.getParentDependency().getDisplayName()
-            : name;
-    tmpName = tmpName.replace(" ", "");
-
-    var tmpExt =
-        switch (type) {
-          case PSSupportFileDependencyHandler.DEPENDENCY_TYPE -> "";
-          case PSAclDefDependencyHandler.DEPENDENCY_TYPE -> {
-            var parentType = dep.getParentDependency().getObjectType();
-            yield "."
-                + parentType.substring(0, 1).toLowerCase()
-                + parentType.substring(1)
-                + "."
-                + type.substring(0, 1).toLowerCase()
-                + type.substring(1);
-          }
-          default -> "." + type.substring(0, 1).toLowerCase() + type.substring(1);
-        };
+    var type = PSDependency.parseKey(dep.getKey())[0];
+    var tmpName = resolveTempBaseName(dep, type);
+    var tmpExt = resolveTempExtension(dep, type);
 
     var dupFiles = new ArrayList<PSDependencyFile>();
     var tmpFiles = new ArrayList<File>();
 
-    // ensure lambda uses effectively-final copies
-    final String finalTmpName = tmpName;
-    final String finalTmpExt = tmpExt;
-    final String finalType = type;
-
     try {
       // Adds to the archive first
-      files.forEachRemaining(
-          depFile -> {
-            var fileName = depFile.getFile().getName();
-
-            log.debug("Dependency File Name: {}", fileName);
-
-            // Generate meaningful, unique names for files with names created using temporary files
-            // (design objects).
-            if (depFile.getFile().exists()
-                && fileName.startsWith("dpl_")
-                && (fileName.endsWith(".xml") || fileName.endsWith(".tmp"))) {
-              if (ms_tmpDir == null) {
-                try {
-                  var tmpFile = File.createTempFile("tmp", ".tmp");
-                  tmpFile.deleteOnExit();
-                  ms_tmpDir = tmpFile.getParentFile();
-                } catch (IOException e) {
-                  throw new RuntimeException(e);
-                }
-              }
-
-              var tmpFileName = finalTmpName + finalTmpExt;
-              if (finalType.equals(PSContentTypeDependencyHandler.DEPENDENCY_TYPE)) {
-                tmpFileName =
-                    finalTmpName + '.' + ms_depFileTypeMap.get(depFile.getType()) + finalTmpExt;
-              }
-              var tmp = new File(ms_tmpDir, tmpFileName);
-              log.debug("Created temp file: {} in {}", tmpFileName, ms_tmpDir.getAbsolutePath());
-
-              int i = 1;
-              while (tmp.exists()) {
-                log.debug("Creating temp file: {} count: {}", finalTmpName, i);
-                tmp = new File(ms_tmpDir, finalTmpName + '(' + i++ + ')' + finalTmpExt);
-              }
-              log.debug("Adding file: {}", tmp.getAbsolutePath());
-              tmpFiles.add(tmp);
-
-              try {
-                log.debug(
-                    "Copying file {} to temp file: {}",
-                    depFile.getFile().getAbsolutePath(),
-                    tmp.getAbsolutePath());
-                Files.copy(
-                    depFile.getFile().toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
-              } catch (IOException e) {
-                throw new RuntimeException(e);
-              }
-
-              depFile = new PSDependencyFile(depFile.getType(), tmp, depFile.getOriginalFile());
-            }
-
-            if (depFile.getFile().exists()) {
-              setArchiveLocation(depFile, dep, dupFiles);
-              try {
-                m_archive.storeFile(depFile.getFile(), getNormalizedArchivePath(depFile));
-              } catch (PSDeployException e) {
-                throw new RuntimeException(e);
-              }
-              dupFiles.add(depFile);
-            }
-          });
+      while (files.hasNext()) {
+        storeDependencyFile(files.next(), dep, dupFiles, tmpFiles, tmpName, tmpExt, type);
+      }
 
       // then update the manifest with the files actually stored for this dependency
       if (!dupFiles.isEmpty()) m_archiveMan.addFiles(dep, dupFiles.iterator());
@@ -199,6 +112,130 @@ public class PSArchiveHandler {
     } finally {
       tmpFiles.forEach(File::delete);
     }
+  }
+
+  /** Validates the arguments supplied to {@link #addFiles(PSDependency, Iterator)}. */
+  private static void validateAddFilesArgs(PSDependency dep, Iterator<PSDependencyFile> files) {
+    if (dep == null || files == null || !files.hasNext()) {
+      throw new IllegalArgumentException("dep and files may not be null or empty");
+    }
+  }
+
+  /** Resolves the base name used when relocating generated dependency files. */
+  private static String resolveTempBaseName(PSDependency dep, String type) {
+    var tmpName =
+        type.equals(PSAclDefDependencyHandler.DEPENDENCY_TYPE)
+            ? dep.getParentDependency().getDisplayName()
+            : dep.getDisplayName();
+    return tmpName.replace(" ", "");
+  }
+
+  /** Resolves the extension used when relocating generated dependency files. */
+  private static String resolveTempExtension(PSDependency dep, String type) {
+    return switch (type) {
+      case PSSupportFileDependencyHandler.DEPENDENCY_TYPE -> "";
+      case PSAclDefDependencyHandler.DEPENDENCY_TYPE -> {
+        var parentType = dep.getParentDependency().getObjectType();
+        yield "." + lowerFirst(parentType) + "." + lowerFirst(type);
+      }
+      default -> "." + lowerFirst(type);
+    };
+  }
+
+  private static String lowerFirst(String value) {
+    return value.substring(0, 1).toLowerCase() + value.substring(1);
+  }
+
+  /**
+   * Stores a single dependency file into the archive, relocating generated temporary files before
+   * recording them in the manifest list.
+   */
+  private void storeDependencyFile(
+      PSDependencyFile depFile,
+      PSDependency dep,
+      List<PSDependencyFile> dupFiles,
+      List<File> tmpFiles,
+      String tmpName,
+      String tmpExt,
+      String type) {
+    var fileName = depFile.getFile().getName();
+    log.debug("Dependency File Name: {}", fileName);
+
+    // Generate meaningful, unique names for files with names created using temporary files
+    // (design objects).
+    if (isGeneratedDependencyFile(depFile.getFile(), fileName)) {
+      depFile = relocateGeneratedDependencyFile(depFile, tmpFiles, tmpName, tmpExt, type);
+    }
+
+    if (!depFile.getFile().exists()) return;
+
+    setArchiveLocation(depFile, dep, dupFiles);
+    try {
+      m_archive.storeFile(depFile.getFile(), getNormalizedArchivePath(depFile));
+    } catch (PSDeployException e) {
+      throw new RuntimeException(e);
+    }
+    dupFiles.add(depFile);
+  }
+
+  private static boolean isGeneratedDependencyFile(File file, String fileName) {
+    return file.exists()
+        && fileName.startsWith("dpl_")
+        && (fileName.endsWith(".xml") || fileName.endsWith(".tmp"));
+  }
+
+  private static PSDependencyFile relocateGeneratedDependencyFile(
+      PSDependencyFile depFile,
+      List<File> tmpFiles,
+      String tmpName,
+      String tmpExt,
+      String type) {
+    try {
+      File tmpDir = getOrCreateTempDir();
+      var tmpFileName = resolveGeneratedFileName(tmpName, tmpExt, type, depFile.getType());
+      var tmp = nextAvailableTempFile(tmpDir, tmpFileName, tmpName, tmpExt);
+      log.debug("Adding file: {}", tmp.getAbsolutePath());
+      tmpFiles.add(tmp);
+
+      log.debug(
+          "Copying file {} to temp file: {}",
+          depFile.getFile().getAbsolutePath(),
+          tmp.getAbsolutePath());
+      Files.copy(depFile.getFile().toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+      return new PSDependencyFile(depFile.getType(), tmp, depFile.getOriginalFile());
+    } catch (IOException e) {
+      throw new RuntimeException(e);
+    }
+  }
+
+  private static File getOrCreateTempDir() throws IOException {
+    if (ms_tmpDir == null) {
+      var tmpFile = File.createTempFile("tmp", ".tmp");
+      tmpFile.deleteOnExit();
+      ms_tmpDir = tmpFile.getParentFile();
+    }
+    return ms_tmpDir;
+  }
+
+  private static String resolveGeneratedFileName(
+      String tmpName, String tmpExt, String type, int depFileType) {
+    if (type.equals(PSContentTypeDependencyHandler.DEPENDENCY_TYPE)) {
+      return tmpName + '.' + ms_depFileTypeMap.get(depFileType) + tmpExt;
+    }
+    return tmpName + tmpExt;
+  }
+
+  private static File nextAvailableTempFile(
+      File tmpDir, String tmpFileName, String tmpName, String tmpExt) {
+    var tmp = new File(tmpDir, tmpFileName);
+    log.debug("Created temp file: {} in {}", tmpFileName, tmpDir.getAbsolutePath());
+
+    int i = 1;
+    while (tmp.exists()) {
+      log.debug("Creating temp file: {} count: {}", tmpName, i);
+      tmp = new File(tmpDir, tmpName + '(' + i++ + ')' + tmpExt);
+    }
+    return tmp;
   }
 
   /**
