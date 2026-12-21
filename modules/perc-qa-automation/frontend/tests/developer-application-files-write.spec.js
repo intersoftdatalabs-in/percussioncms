@@ -36,6 +36,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 const APP_NAME = process.env.APPLICATION_FILE_APP || "sys_resources";
 const FILE_PATH = process.env.APPLICATION_FILE_PATH || "";
@@ -243,6 +244,7 @@ test.describe("Developer application files write (#4289 / SY-05)", () => {
 
     await saveFileContent(page, withMarker);
     await expect(editor).toHaveValue(new RegExp(marker.escaped));
+    await proofScreenshot(page, "issue-8749-appfile-save-notice.png");
 
     await page.locator('[data-testid="developer-appfile-back"]').click();
     await expect(page.locator('[data-testid="developer-appfile-table"]')).toBeVisible({
