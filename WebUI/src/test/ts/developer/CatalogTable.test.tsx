@@ -412,6 +412,48 @@ describe("CatalogTable helpers", () => {
     expect(rows[1].getAttribute("data-testid")).toBe("nullid-row-1");
   });
 
+  it("SimpleCatalogTable renders header cell specs as th scope=row (#8732)", () => {
+    render(
+      <SimpleCatalogTable
+        tableTestId="compare-table"
+        wrapInScrollContainer={false}
+        rowTestId="compare-row"
+        columns={[
+          { label: "Field", scope: "col" },
+          { label: "Rev 1", scope: "col" },
+        ]}
+        rows={[
+          {
+            key: "sys_title",
+            testId: "compare-field-sys_title",
+            dataAttrs: { "data-changed": "true" },
+            cells: [
+              {
+                content: "Title",
+                header: true,
+                scope: "row",
+                title: "sys_title",
+                testId: "compare-head-cell",
+              },
+              { content: "Old", title: "Rev 1 1" },
+            ],
+          },
+        ]}
+      />,
+    );
+    const head = screen.getByTestId("compare-head-cell");
+    expect(head.tagName).toBe("TH");
+    expect(head.getAttribute("scope")).toBe("row");
+    expect(head.getAttribute("title")).toBe("sys_title");
+    expect(head.textContent).toBe("Title");
+    const row = screen.getByTestId("compare-field-sys_title");
+    expect(row.getAttribute("data-changed")).toBe("true");
+    expect(screen.getByRole("columnheader", { name: "Field" }).getAttribute("scope")).toBe(
+      "col",
+    );
+    expect(screen.getByRole("rowheader", { name: "Title" })).toBeTruthy();
+  });
+
   it("custom onKeyDown replaces the default Enter/Space activation (#8730)", () => {
     const onRow = vi.fn();
     const onKey = vi.fn();

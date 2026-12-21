@@ -152,6 +152,12 @@ describe("AssemblyCompareHost", () => {
     expect(
       screen.getByTestId("assembly-compare-field-body").getAttribute("data-changed"),
     ).toBe("false");
+    // #8732: migrated to SimpleCatalogTable — field name stays a row header.
+    const fieldHead = screen
+      .getByTestId("assembly-compare-field-sys_title")
+      .querySelector("th");
+    expect(fieldHead?.getAttribute("scope")).toBe("row");
+    expect(fieldHead?.getAttribute("title")).toBe("sys_title");
   });
 
   it("honors requested rev1 and rev2 from the deep link", async () => {

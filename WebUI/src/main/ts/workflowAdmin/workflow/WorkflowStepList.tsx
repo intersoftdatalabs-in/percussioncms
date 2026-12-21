@@ -19,6 +19,10 @@ import {
   parseWorkflowStepSortOrder,
   WORKFLOW_STEP_CONTENT_VALID_VALUES,
 } from "../../api/developer/workflowsApi";
+import {
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "../../components/CatalogTable";
 import { message } from "../../i18n/message";
 import { WF_ADMIN_MSG } from "../messages";
 
@@ -194,81 +198,102 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
         </button>
       </div>
 
-      <table className="perc-table" style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr style={{ borderBottom: "2px solid #ccc", textAlign: "left" }}>
-            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.TABLE_HASH)}</th>
-            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.STEP_NAME)}</th>
-            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.COL_STEP_DESCRIPTION)}</th>
-            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.COL_STEP_ELIGIBILITY)}</th>
-            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.COL_STEP_SORT)}</th>
-            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.STEP_ROLES)}</th>
-            <th style={{ padding: "8px", textAlign: "right" }}>{message(WF_ADMIN_MSG.TABLE_ACTIONS)}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {steps.length === 0 ? (
-            <tr>
-              <td colSpan={7} style={{ padding: "16px", textAlign: "center", color: "#666" }}>
-                {message(WF_ADMIN_MSG.NO_STEPS_DEFINED)}
-              </td>
-            </tr>
-          ) : (
-            steps.map((step, idx) => (
-              <tr key={step.name || `step-${idx}`} style={{ borderBottom: "1px solid #eee" }} data-testid={`step-row-${idx}`}>
-                <td style={{ padding: "8px" }}>{idx + 1}</td>
-                <td style={{ padding: "8px", fontWeight: 600 }}>{step.name}</td>
-                <td style={{ padding: "8px" }} data-testid={`step-desc-${idx}`}>
-                  {step.description || "—"}
-                </td>
-                <td style={{ padding: "8px" }} data-testid={`step-cv-${idx}`}>
-                  {formatAdminStepEligibility(step) || "—"}
-                </td>
-                <td style={{ padding: "8px" }} data-testid={`step-sort-${idx}`}>
-                  {step.sortOrder != null ? String(step.sortOrder) : "—"}
-                </td>
-                <td style={{ padding: "8px" }}>
-                  {step.roleNames.length > 0 ? step.roleNames.join(", ") : <em>{message(WF_ADMIN_MSG.NONE)}</em>}
-                </td>
-                <td style={{ padding: "8px", textAlign: "right" }}>
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => handleMove(idx, "up")}
-                    style={{ marginRight: "4px" }}
-                    aria-label="Move Up"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === steps.length - 1}
-                    onClick={() => handleMove(idx, "down")}
-                    style={{ marginRight: "8px" }}
-                    aria-label="Move Down"
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenEdit(idx)}
-                    style={{ marginRight: "4px" }}
-                  >
-                    {message(WF_ADMIN_MSG.EDIT)}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteStep(idx)}
-                    style={{ color: "#d9534f" }}
-                  >
-                    {message(WF_ADMIN_MSG.DELETE)}
-                  </button>
-                </td>
-              </tr>
-            ))
-          )}
-        </tbody>
-      </table>
+      <SimpleCatalogTable
+        tableTestId="perc-workflow-step-table"
+        tableClassName="perc-table"
+        rowTestId="step-row"
+        columns={[
+          message(WF_ADMIN_MSG.TABLE_HASH),
+          message(WF_ADMIN_MSG.STEP_NAME),
+          message(WF_ADMIN_MSG.COL_STEP_DESCRIPTION),
+          message(WF_ADMIN_MSG.COL_STEP_ELIGIBILITY),
+          message(WF_ADMIN_MSG.COL_STEP_SORT),
+          message(WF_ADMIN_MSG.STEP_ROLES),
+          { label: message(WF_ADMIN_MSG.TABLE_ACTIONS), style: { textAlign: "right" } },
+        ]}
+        rows={
+          steps.length === 0
+            ? [
+                {
+                  key: "empty",
+                  testId: null,
+                  cells: [
+                    {
+                      content: message(WF_ADMIN_MSG.NO_STEPS_DEFINED),
+                      colSpan: 7,
+                      style: { padding: "16px", textAlign: "center", color: "#666" },
+                    },
+                  ],
+                } satisfies SimpleCatalogRow,
+              ]
+            : steps.map(
+                (step, idx): SimpleCatalogRow => ({
+                  key: step.name || `step-${idx}`,
+                  testId: `step-row-${idx}`,
+                  cells: [
+                    idx + 1,
+                    { content: step.name, style: { fontWeight: 600 } },
+                    {
+                      content: step.description || "—",
+                      testId: `step-desc-${idx}`,
+                    },
+                    {
+                      content: formatAdminStepEligibility(step) || "—",
+                      testId: `step-cv-${idx}`,
+                    },
+                    {
+                      content: step.sortOrder != null ? String(step.sortOrder) : "—",
+                      testId: `step-sort-${idx}`,
+                    },
+                    step.roleNames.length > 0 ? (
+                      step.roleNames.join(", ")
+                    ) : (
+                      <em>{message(WF_ADMIN_MSG.NONE)}</em>
+                    ),
+                    {
+                      content: (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMove(idx, "up")}
+                            style={{ marginRight: "4px" }}
+                            aria-label="Move Up"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === steps.length - 1}
+                            onClick={() => handleMove(idx, "down")}
+                            style={{ marginRight: "8px" }}
+                            aria-label="Move Down"
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(idx)}
+                            style={{ marginRight: "4px" }}
+                          >
+                            {message(WF_ADMIN_MSG.EDIT)}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStep(idx)}
+                            style={{ color: "#d9534f" }}
+                          >
+                            {message(WF_ADMIN_MSG.DELETE)}
+                          </button>
+                        </>
+                      ),
+                      style: { textAlign: "right" },
+                    },
+                  ],
+                }),
+              )
+        }
+      />
 
       {editingIndex !== null && (
         <div

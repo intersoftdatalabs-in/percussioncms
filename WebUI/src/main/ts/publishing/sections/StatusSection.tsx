@@ -33,12 +33,13 @@ import {
 import { isJobStoppable, mapJobStopError } from "../jobStop";
 import { formatProgressLabel } from "../progressUtils";
 import {
+  SimpleCatalogTable,
+  type SimpleCatalogColumn,
+} from "../../components/CatalogTable";
+import {
   buttonStyle,
   emptyStyle,
   errorStyle,
-  tableStyle,
-  tdStyle,
-  thStyle,
   toolbarStyle,
 } from "../publishing.styles";
 import { filterJobsByEdition } from "../statusEditionFilter";
@@ -213,12 +214,12 @@ export function StatusSection({
     }
   }
 
-  function sortTh(
+  function sortColumn(
     key: StatusSortKey,
     label: string,
-  ): React.ReactElement {
-    return (
-      <th style={thStyle}>
+  ): SimpleCatalogColumn {
+    return {
+      label: (
         <button
           type="button"
           style={{
@@ -236,8 +237,8 @@ export function StatusSection({
           {label}
           {sortIndicator(sort, key)}
         </button>
-      </th>
-    );
+      ),
+    };
   }
 
   return (
@@ -295,47 +296,46 @@ export function StatusSection({
         </p>
       )}
       {visibleJobs.length > 0 && (
-        <table style={tableStyle}>
-          <thead>
-            <tr>
-              {sortTh("siteName", message(MSG.PUBLISH_SECTION_SITES))}
-              {sortTh("status", message(MSG.PUBLISH_SECTION_STATUS))}
-              {sortTh("completedItems", message(MSG.PUBLISH_FULL))}
-              <th style={thStyle}>{message(MSG.PUBLISH_RETRY)}</th>
-              <th style={thStyle}>{message(MSG.PUBLISH_STOP)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleJobs.map((job) => {
-              const id = job.jobId ?? "";
-              const idText = String(id);
-              const stoppable = isJobStoppable(job);
-              const retryable = isJobRetryable(job);
-              return (
-                <tr key={idText || String(job.siteName ?? "")}>
-                  <td style={tdStyle}>
-                    <button
-                      type="button"
-                      style={{
-                        ...buttonStyle,
-                        border: "none",
-                        background: "transparent",
-                        padding: 0,
-                        textAlign: "left",
-                      }}
-                      data-testid={`publish-status-job-${idText}`}
-                      onClick={() => setSelectedJobId(idText)}
-                    >
-                      {job.siteName && job.siteName.trim() !== ""
-                        ? job.siteName
-                        : idText || "Job"}
-                    </button>
-                  </td>
-                  <td style={tdStyle}>
-                    <div>{job.status ?? ""}</div>
-                    {isFailedJobStatus(job.status) &&
-                      job.errorMessage &&
-                      job.errorMessage.trim() !== "" && (
+        <SimpleCatalogTable
+          tableTestId="publish-status-table"
+          rowTestId="publish-status-row"
+          columns={[
+            sortColumn("siteName", message(MSG.PUBLISH_SECTION_SITES)),
+            sortColumn("status", message(MSG.PUBLISH_SECTION_STATUS)),
+            sortColumn("completedItems", message(MSG.PUBLISH_FULL)),
+            message(MSG.PUBLISH_RETRY),
+            message(MSG.PUBLISH_STOP),
+          ]}
+          rows={visibleJobs.map((job) => {
+            const id = job.jobId ?? "";
+            const idText = String(id);
+            const stoppable = isJobStoppable(job);
+            const retryable = isJobRetryable(job);
+            return {
+              key: idText || String(job.siteName ?? ""),
+              testId: null,
+              cells: [
+                <button
+                  type="button"
+                  style={{
+                    ...buttonStyle,
+                    border: "none",
+                    background: "transparent",
+                    padding: 0,
+                    textAlign: "left",
+                  }}
+                  data-testid={`publish-status-job-${idText}`}
+                  onClick={() => setSelectedJobId(idText)}
+                >
+                  {job.siteName && job.siteName.trim() !== ""
+                    ? job.siteName
+                    : idText || "Job"}
+                </button>,
+                <>
+                  <div>{job.status ?? ""}</div>
+                  {isFailedJobStatus(job.status) &&
+                    job.errorMessage &&
+                    job.errorMessage.trim() !== "" && (
                       <div
                         data-testid={`publish-status-error-${idText}`}
                         style={{ fontSize: "0.85rem", color: "#a00" }}
@@ -343,49 +343,42 @@ export function StatusSection({
                         {job.errorMessage}
                       </div>
                     )}
-                  </td>
-                  <td style={tdStyle}>
-                    {formatProgressLabel(job.completedItems, job.totalItems)}
-                  </td>
-                  <td style={tdStyle}>
-                    {retryable ? (
-                      <button
-                        type="button"
-                        style={buttonStyle}
-                        data-testid={`publish-retry-job-${idText}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void onRetry(job);
-                        }}
-                      >
-                        {message(MSG.PUBLISH_RETRY)}
-                      </button>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td style={tdStyle}>
-                    {stoppable ? (
-                      <button
-                        type="button"
-                        style={buttonStyle}
-                        data-testid={`publish-stop-job-${idText}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void onStop(job);
-                        }}
-                      >
-                        {message(MSG.PUBLISH_STOP)}
-                      </button>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                </>,
+                formatProgressLabel(job.completedItems, job.totalItems),
+                retryable ? (
+                  <button
+                    type="button"
+                    style={buttonStyle}
+                    data-testid={`publish-retry-job-${idText}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void onRetry(job);
+                    }}
+                  >
+                    {message(MSG.PUBLISH_RETRY)}
+                  </button>
+                ) : (
+                  "—"
+                ),
+                stoppable ? (
+                  <button
+                    type="button"
+                    style={buttonStyle}
+                    data-testid={`publish-stop-job-${idText}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void onStop(job);
+                    }}
+                  >
+                    {message(MSG.PUBLISH_STOP)}
+                  </button>
+                ) : (
+                  "—"
+                ),
+              ],
+            };
+          })}
+        />
       )}
       {selectedJob && (
         <StatusJobDetailPanel

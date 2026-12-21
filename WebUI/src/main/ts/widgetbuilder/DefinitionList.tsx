@@ -16,6 +16,7 @@
  */
 
 import React from "react";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { message } from "../i18n/message";
 import type { WidgetSummary } from "./types";
 
@@ -62,51 +63,54 @@ export function DefinitionList({
       {summaries.length === 0 ? (
         <p>{message(K.EMPTY)}</p>
       ) : (
-        <table style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead>
-            <tr>
-              <th align="left">{message(K.LABEL)}</th>
-              <th align="left">{message(K.PREFIX)}</th>
-              <th align="left">{message(K.VERSION)}</th>
-              <th align="left">{message(K.DEPLOYED_STATUS)}</th>
-              <th align="left">{message(K.ACTIONS)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summaries.map((s) => {
-              const id = s.widgetId ?? "";
-              return (
-                <tr key={String(id)} style={{ borderTop: "1px solid #eee" }}>
-                  <td style={{ padding: 8 }}>{s.label ?? id}</td>
-                  <td style={{ padding: 8 }}>{s.prefix}</td>
-                  <td style={{ padding: 8 }}>{s.version}</td>
-                  <td style={{ padding: 8 }}>
-                    {s.deployed === true ? (
-                      <span data-testid="wb-deployed-badge">{message(K.DEPLOYED)}</span>
-                    ) : s.deployed === false ? (
-                      <span data-testid="wb-not-deployed-badge">
-                        {message(K.NOT_DEPLOYED)}
-                      </span>
-                    ) : (
-                      <span data-testid="wb-deployed-unknown">{message(K.UNKNOWN)}</span>
-                    )}
-                  </td>
-                  <td style={{ padding: 8, display: "flex", gap: 8 }}>
-                    <button type="button" onClick={() => onEdit(id)}>
-                      {message(K.EDIT)}
-                    </button>
-                    <button type="button" onClick={() => onDeploy(id)}>
-                      {message(K.DEPLOY)}
-                    </button>
-                    <button type="button" onClick={() => onDelete(id)}>
-                      {message(K.DELETE)}
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <SimpleCatalogTable
+          tableTestId="wb-definition-table"
+          rowTestId="wb-definition-row"
+          columns={[
+            message(K.LABEL),
+            message(K.PREFIX),
+            message(K.VERSION),
+            message(K.DEPLOYED_STATUS),
+            message(K.ACTIONS),
+          ]}
+          rows={summaries.map((s) => {
+            const id = s.widgetId ?? "";
+            return {
+              key: String(id),
+              testId: null,
+              cells: [
+                s.label ?? id,
+                s.prefix,
+                s.version,
+                s.deployed === true ? (
+                  <span data-testid="wb-deployed-badge">{message(K.DEPLOYED)}</span>
+                ) : s.deployed === false ? (
+                  <span data-testid="wb-not-deployed-badge">
+                    {message(K.NOT_DEPLOYED)}
+                  </span>
+                ) : (
+                  <span data-testid="wb-deployed-unknown">{message(K.UNKNOWN)}</span>
+                ),
+                {
+                  content: (
+                    <>
+                      <button type="button" onClick={() => onEdit(id)}>
+                        {message(K.EDIT)}
+                      </button>
+                      <button type="button" onClick={() => onDeploy(id)}>
+                        {message(K.DEPLOY)}
+                      </button>
+                      <button type="button" onClick={() => onDelete(id)}>
+                        {message(K.DELETE)}
+                      </button>
+                    </>
+                  ),
+                  style: { display: "flex", gap: 8 },
+                },
+              ],
+            };
+          })}
+        />
       )}
     </div>
   );
