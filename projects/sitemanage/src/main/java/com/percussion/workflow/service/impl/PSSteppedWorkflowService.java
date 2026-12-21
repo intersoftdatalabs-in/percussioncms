@@ -487,7 +487,10 @@ public class PSSteppedWorkflowService
       // As is a modify step, have previous workflow name
       validateWorkflowName(workflowEditedName, previousWorkflowName);
     } catch (PSWorkflowEditorServiceException e) {
-      log.error(PSExceptionUtils.getMessageForLog(e));
+      // Validation rejections (duplicate/restricted/invalid names) are expected
+      // client conflicts, not server failures; log at WARN so a 409/400 does not
+      // emit a server.log ERROR.
+      log.warn(PSExceptionUtils.getMessageForLog(e));
       throw e;
     }
 
