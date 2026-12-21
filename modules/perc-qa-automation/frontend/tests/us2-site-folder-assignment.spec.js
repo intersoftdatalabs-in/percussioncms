@@ -114,8 +114,9 @@ test.describe("Workflow Administration - Site/Folder Assignment (993 US2)", () =
     await expect(
       page.locator(`[data-testid='workflow-row-${name}']`),
     ).toBeVisible({ timeout: 30_000 });
-    page.once("dialog", (dialog) => dialog.accept());
     await page.locator(`[data-testid='delete-wf-${name}']`).click();
+    // In-app confirm (#8768) replaces the former native dialog accept.
+    await page.locator("[data-testid='workflow-confirm-ok']").click();
     await expect(
       page.locator(`[data-testid='workflow-row-${name}']`),
     ).toHaveCount(0, { timeout: 30_000 });

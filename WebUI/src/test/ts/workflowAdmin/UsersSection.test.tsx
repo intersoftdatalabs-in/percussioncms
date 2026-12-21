@@ -139,4 +139,45 @@ describe("UsersSection", () => {
       expect(screen.getByTestId("ldap-select-john.doe")).toBeTruthy();
     });
   });
+
+  it("deletes a user only after in-app confirm OK; cancel keeps it (#8768)", async () => {
+    vi.mocked(client.get).mockImplementation(async (url: string) => {
+      if (url.includes("user/users")) {
+        return { UserList: { users: ["editor"] } };
+      }
+      if (url.includes("user/find/editor")) {
+        return {
+          name: "editor",
+          email: "editor@percussion.com",
+          providerType: "INTERNAL",
+          roles: ["Contributor"],
+        };
+      }
+      return {};
+    });
+    vi.mocked(client.del).mockResolvedValue({});
+    const confirmSpy = vi.spyOn(window, "confirm");
+
+    render(<UsersSection />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("delete-user-editor")).toBeTruthy();
+    });
+
+    // Cancel: no delete call.
+    fireEvent.click(screen.getByTestId("delete-user-editor"));
+    fireEvent.click(await screen.findByTestId("users-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("users-confirm")).toBeNull();
+    });
+    expect(client.del).not.toHaveBeenCalled();
+
+    // OK: delete runs through the API.
+    fireEvent.click(screen.getByTestId("delete-user-editor"));
+    fireEvent.click(await screen.findByTestId("users-confirm-ok"));
+    await waitFor(() => {
+      expect(client.del).toHaveBeenCalled();
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
 });

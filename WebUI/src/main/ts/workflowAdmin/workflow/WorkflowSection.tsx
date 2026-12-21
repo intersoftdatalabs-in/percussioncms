@@ -30,6 +30,7 @@ import {
   SimpleCatalogTable,
   type SimpleCatalogRow,
 } from "../../components/CatalogTable";
+import { useAdminDialogs } from "../../admin/adminDialogs";
 import { message } from "../../i18n/message";
 import { WF_ADMIN_MSG } from "../messages";
 import { WorkflowDefinition, WorkflowEditor } from "./WorkflowEditor";
@@ -310,6 +311,7 @@ export const WorkflowSection: React.FC = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const dialogs = useAdminDialogs("workflow-confirm");
 
   const loadData = async () => {
     setIsLoading(true);
@@ -386,18 +388,19 @@ export const WorkflowSection: React.FC = () => {
 
   const handleDelete = async (wf: WorkflowDefinition) => {
     if (wf.isDefault) {
-      alert(message(WF_ADMIN_MSG.CANNOT_DELETE_DEFAULT));
+      setError(message(WF_ADMIN_MSG.CANNOT_DELETE_DEFAULT));
       return;
     }
-    if (!confirm(message(WF_ADMIN_MSG.CONFIRM_DELETE_WORKFLOW, [wf.name]))) return;
+    if (!(await dialogs.confirm(message(WF_ADMIN_MSG.CONFIRM_DELETE_WORKFLOW, [wf.name])))) return;
 
+    setError(null);
     try {
       await del(`${PATHS.WORKFLOWS}${encodeURIComponent(wf.name)}`);
       await loadData();
     } catch (err: unknown) {
       // US1-AC6/FR-019: surface the server's in-flight/system-workflow 409
       // explanation instead of a generic failure (ApiError is a plain object).
-      alert(formatApiError(err, message(WF_ADMIN_MSG.DELETE_FAILED)));
+      setError(formatApiError(err, message(WF_ADMIN_MSG.DELETE_FAILED)));
     }
   };
 
@@ -414,6 +417,7 @@ export const WorkflowSection: React.FC = () => {
     // #8544 re-review BLOCK). Only this snapshot moves: the editor keeps
     // its own form state, so unsaved edits survive a baseline advance.
     let baseline = selectedWorkflowRef.current;
+    setError(null);
     try {
       // PSUiWorkflow wire shape ({Workflow:{...}} root wrapper) — the legacy
       // editor shape ({name,isDefault,...}) bound to nothing, so saves never
@@ -451,7 +455,7 @@ export const WorkflowSection: React.FC = () => {
       setIsEditing(false);
       await loadData();
     } catch {
-      alert(message(WF_ADMIN_MSG.SAVE_FAILED));
+      setError(message(WF_ADMIN_MSG.SAVE_FAILED));
     }
   };
 
@@ -461,12 +465,27 @@ export const WorkflowSection: React.FC = () => {
 
   if (isEditing) {
     return (
-      <WorkflowEditor
-        workflow={selectedWorkflow}
-        availableRoles={availableRoles}
-        onSave={handleSave}
-        onCancel={() => setIsEditing(false)}
-      />
+      <>
+        {error && (
+          <div
+            role="alert"
+            data-testid="workflow-error"
+            style={{ color: "#d9534f", marginBottom: "16px", padding: "12px", background: "#fdf7f7" }}
+          >
+            {error}
+          </div>
+        )}
+        <WorkflowEditor
+          workflow={selectedWorkflow}
+          availableRoles={availableRoles}
+          onSave={handleSave}
+          onCancel={() => {
+            setError(null);
+            setIsEditing(false);
+          }}
+        />
+        {dialogs.element}
+      </>
     );
   }
 
@@ -485,7 +504,7 @@ export const WorkflowSection: React.FC = () => {
       </div>
 
       {error && (
-        <div style={{ color: "#d9534f", marginBottom: "16px", padding: "12px", background: "#fdf7f7" }}>
+        <div role="alert" data-testid="workflow-error" style={{ color: "#d9534f", marginBottom: "16px", padding: "12px", background: "#fdf7f7" }}>
           {error}
         </div>
       )}
@@ -558,6 +577,7 @@ export const WorkflowSection: React.FC = () => {
               )
         }
       />
+      {dialogs.element}
     </div>
   );
 };

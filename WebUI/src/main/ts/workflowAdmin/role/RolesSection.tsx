@@ -18,6 +18,7 @@ import React, { useEffect, useState } from "react";
 import { formatApiError, get, post } from "../../api/client";
 import { asStringArray, parseRoleNameList } from "../../api/jsonList";
 import { PATHS } from "../../api/paths";
+import { useAdminDialogs } from "../../admin/adminDialogs";
 import { message } from "../../i18n/message";
 import { WF_ADMIN_MSG } from "../messages";
 import { RoleEditor } from "./RoleEditor";
@@ -36,6 +37,7 @@ export const RolesSection: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [isCreating, setIsCreating] = useState<boolean>(false);
+  const dialogs = useAdminDialogs("roles-confirm");
 
   const loadRoles = async () => {
     setIsLoading(true);
@@ -75,7 +77,7 @@ export const RolesSection: React.FC = () => {
   }, []);
 
   const handleDelete = async (roleName: string) => {
-    if (!window.confirm(message(WF_ADMIN_MSG.CONFIRM_DELETE_ROLE).replace("{0}", roleName))) {
+    if (!(await dialogs.confirm(message(WF_ADMIN_MSG.CONFIRM_DELETE_ROLE, [roleName])))) {
       return;
     }
     setError(null);
@@ -127,7 +129,7 @@ export const RolesSection: React.FC = () => {
       {isLoading ? (
         <div>{message(WF_ADMIN_MSG.LOADING)}</div>
       ) : error ? (
-        <div style={{ color: "#d9534f" }}>{error}</div>
+        <div role="alert" style={{ color: "#d9534f" }}>{error}</div>
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: "16px" }}>
           {roles.map((role) => (
@@ -176,6 +178,7 @@ export const RolesSection: React.FC = () => {
           ))}
         </div>
       )}
+      {dialogs.element}
     </div>
   );
 };

@@ -212,4 +212,52 @@ describe("CategoriesSection", () => {
       ],
     });
   });
+
+  it("deletes a category only after in-app confirm OK; cancel keeps it (#8768)", async () => {
+    vi.mocked(client.get).mockImplementation(async (url: string) => {
+      if (url.includes("category/all")) {
+        return {
+          title: "Root Tree",
+          topLevelNodes: [
+            {
+              id: "1",
+              title: "Colors",
+              selectable: true,
+              childNodes: [],
+              createdBy: "admin",
+            },
+          ],
+        };
+      }
+      if (url.includes("lockinfo")) {
+        return { userName: "", sessionId: "", sitename: "" };
+      }
+      return {};
+    });
+    vi.mocked(client.post).mockResolvedValue({});
+    const confirmSpy = vi.spyOn(window, "confirm");
+
+    render(<CategoriesSection />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("delete-node-1")).toBeTruthy();
+    });
+
+    // Cancel: no save call.
+    fireEvent.click(screen.getByTestId("delete-node-1"));
+    fireEvent.click(await screen.findByTestId("categories-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("categories-confirm")).toBeNull();
+    });
+    expect(client.post).not.toHaveBeenCalled();
+
+    // OK: tree is saved without the deleted node.
+    fireEvent.click(screen.getByTestId("delete-node-1"));
+    fireEvent.click(await screen.findByTestId("categories-confirm-ok"));
+    await waitFor(() => {
+      expect(client.post).toHaveBeenCalled();
+    });
+    expect(screen.queryByText("Colors")).toBeNull();
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
 });

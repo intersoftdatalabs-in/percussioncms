@@ -19,6 +19,7 @@ import { get, post, put, del } from "../api/client";
 import { asObjectArray } from "../api/jsonList";
 import { PATHS } from "../api/paths";
 import { message } from "../i18n/message";
+import { useAdminDialogs } from "./adminDialogs";
 import { ADMIN_MSG } from "./messages";
 
 export interface ScheduledTask {
@@ -43,7 +44,9 @@ export const TasksSection: React.FC = () => {
   const [templates, setTemplates] = useState<NotificationTemplate[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<Partial<ScheduledTask> | null>(null);
+  const dialogs = useAdminDialogs("tasks-confirm");
 
   const isMountedRef = useRef<boolean>(true);
 
@@ -78,16 +81,19 @@ export const TasksSection: React.FC = () => {
 
   const handleRunNow = async (id: string) => {
     setError(null);
+    setNotice(null);
     try {
       await post(`${PATHS.SCHEDULED_TASKS}/${id}/run`, {});
-      alert("Task execution triggered successfully.");
+      if (isMountedRef.current) {
+        setNotice(message(ADMIN_MSG.TASK_TRIGGERED));
+      }
     } catch (err: any) {
       setError(err?.message || "Failed to trigger task execution.");
     }
   };
 
   const handleDelete = async (task: ScheduledTask) => {
-    if (!window.confirm(message(ADMIN_MSG.CONFIRM_DELETE_TASK, [task.name]))) {
+    if (!(await dialogs.confirm(message(ADMIN_MSG.CONFIRM_DELETE_TASK, [task.name])))) {
       return;
     }
     setError(null);
@@ -169,8 +175,14 @@ export const TasksSection: React.FC = () => {
       </div>
 
       {error && (
-        <div style={{ color: "#ef4444", marginBottom: "16px" }} data-testid="tasks-error">
+        <div role="alert" style={{ color: "#ef4444", marginBottom: "16px" }} data-testid="tasks-error">
           {error}
+        </div>
+      )}
+
+      {notice && (
+        <div role="status" style={{ color: "#15803d", marginBottom: "16px" }} data-testid="tasks-notice">
+          {notice}
         </div>
       )}
 
@@ -373,6 +385,7 @@ export const TasksSection: React.FC = () => {
           </div>
         </div>
       )}
+      {dialogs.element}
     </div>
   );
 };

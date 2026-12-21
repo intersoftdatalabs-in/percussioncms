@@ -69,8 +69,6 @@ describe("TaskLogsSection", () => {
       },
     ]);
 
-    window.confirm = vi.fn().mockReturnValue(true);
-
     render(<TaskLogsSection />);
 
     await waitFor(() => {
@@ -82,9 +80,40 @@ describe("TaskLogsSection", () => {
     const purgeBtn = screen.getByTestId("purge-logs-btn");
     fireEvent.click(purgeBtn);
 
+    // In-app confirm (#8768): OK purges, the native dialog is never used.
+    fireEvent.click(await screen.findByTestId("task-logs-confirm-ok"));
+
     await waitFor(() => {
       expect(client.del).toHaveBeenCalled();
     });
+  });
+
+  it("does not purge logs when the in-app confirm is cancelled (#8768)", async () => {
+    vi.mocked(client.get).mockResolvedValue([
+      {
+        id: "log-1",
+        taskId: "task-1",
+        startTime: new Date().getTime(),
+        endTime: new Date().getTime(),
+        success: true,
+        serverName: "localhost",
+      },
+    ]);
+    vi.mocked(client.del).mockResolvedValue({});
+
+    render(<TaskLogsSection />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("purge-logs-btn")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("purge-logs-btn"));
+    fireEvent.click(await screen.findByTestId("task-logs-confirm-cancel"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("task-logs-confirm")).toBeNull();
+    });
+    expect(client.del).not.toHaveBeenCalled();
   });
 
   it("expands a log row to show the TaskDetailLog-equivalent detail (#6160)", async () => {

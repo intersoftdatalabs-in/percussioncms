@@ -40,6 +40,8 @@ export const ADMIN_MSG = {
   SERVER: "perc.ui.admin@Server",
   
   RUN_NOW: "perc.ui.admin@Run Now",
+  /** Inline success notice after Run Now (#8768: was a hardcoded native alert). */
+  TASK_TRIGGERED: "perc.ui.admin@Task execution triggered successfully.",
   PURGE_LOGS: "perc.ui.admin@Purge Logs",
   CONFIRM_PURGE_LOGS: "perc.ui.admin@Are you sure you want to purge all execution logs?",
   

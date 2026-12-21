@@ -36390,6 +36390,8 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="en-us"><seg>Task Name</seg></tuv></tu>
     <tu tuid="perc.ui.admin@Task Type">
       <tuv xml:lang="en-us"><seg>Task Type</seg></tuv></tu>
+    <tu tuid="perc.ui.admin@Task execution triggered successfully.">
+      <tuv xml:lang="en-us"><seg>Task execution triggered successfully.</seg></tuv></tu>
     <tu tuid="perc.ui.admin@Task name is required.">
       <tuv xml:lang="en-us"><seg>Task name is required.</seg></tuv></tu>
     <tu tuid="perc.ui.admin@Task type is required.">

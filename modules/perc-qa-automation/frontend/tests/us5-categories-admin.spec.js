@@ -189,15 +189,15 @@ test.describe("Workflow Administration - Categories Admin (993 US6)", () => {
       ).toContainText(title, { timeout: 30_000 });
 
       // Cleanup: remove the category created by this run. The delete flow
-      // confirms via window.confirm.
+      // confirms via the in-app dialog (#8768).
       const node = page
         .locator("[data-testid^='category-node-']")
         .filter({ hasText: title })
         .first();
       const nodeTestId = await node.getAttribute("data-testid");
       const nodeId = String(nodeTestId).replace(/^category-node-/, "");
-      page.once("dialog", (dialog) => dialog.accept());
       await page.locator(`[data-testid='delete-node-${nodeId}']`).click();
+      await page.locator("[data-testid='categories-confirm-ok']").click();
       await expect(
         page.locator("[data-testid='perc-categories-section']"),
       ).not.toContainText(title, { timeout: 30_000 });

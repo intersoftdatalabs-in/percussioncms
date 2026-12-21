@@ -112,8 +112,6 @@ describe("RolesSection", () => {
       return {};
     });
 
-    window.confirm = vi.fn().mockReturnValue(true);
-
     render(<RolesSection />);
 
     await waitFor(() => {
@@ -121,6 +119,8 @@ describe("RolesSection", () => {
     });
 
     fireEvent.click(screen.getByTestId("delete-role-Admin"));
+    // In-app confirm (#8768) instead of the former native window.confirm.
+    fireEvent.click(await screen.findByTestId("roles-confirm-ok"));
 
     await waitFor(() => {
       expect(posted.some((u) => u.includes("validateForDelete"))).toBe(true);
@@ -148,8 +148,6 @@ describe("RolesSection", () => {
       return {};
     });
 
-    window.confirm = vi.fn().mockReturnValue(true);
-
     render(<RolesSection />);
 
     await waitFor(() => {
@@ -157,6 +155,7 @@ describe("RolesSection", () => {
     });
 
     fireEvent.click(screen.getByTestId("delete-role-Admin"));
+    fireEvent.click(await screen.findByTestId("roles-confirm-ok"));
 
     await waitFor(() => {
       expect(

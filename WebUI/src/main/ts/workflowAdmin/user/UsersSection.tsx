@@ -18,6 +18,7 @@ import React, { useEffect, useState } from "react";
 import { get, del } from "../../api/client";
 import { asStringArray, parseUserNameList } from "../../api/jsonList";
 import { PATHS } from "../../api/paths";
+import { useAdminDialogs } from "../../admin/adminDialogs";
 import { message } from "../../i18n/message";
 import { WF_ADMIN_MSG } from "../messages";
 import { UserEditor } from "./UserEditor";
@@ -37,6 +38,7 @@ export const UsersSection: React.FC = () => {
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [isCreating, setIsCreating] = useState<boolean>(false);
   const [isLdapOpen, setIsLdapOpen] = useState<boolean>(false);
+  const dialogs = useAdminDialogs("users-confirm");
 
   const loadUsers = async () => {
     setIsLoading(true);
@@ -75,7 +77,7 @@ export const UsersSection: React.FC = () => {
   }, []);
 
   const handleDelete = async (userName: string) => {
-    if (!window.confirm(message(WF_ADMIN_MSG.CONFIRM_DELETE_USER).replace("{0}", userName))) {
+    if (!(await dialogs.confirm(message(WF_ADMIN_MSG.CONFIRM_DELETE_USER, [userName])))) {
       return;
     }
     setError(null);
@@ -129,7 +131,7 @@ export const UsersSection: React.FC = () => {
       </div>
 
       {error && (
-        <div style={{ color: "#d9534f", marginBottom: "16px" }}>{error}</div>
+        <div role="alert" style={{ color: "#d9534f", marginBottom: "16px" }}>{error}</div>
       )}
 
       {isLoading ? (
@@ -205,6 +207,7 @@ export const UsersSection: React.FC = () => {
           }}
         />
       )}
+      {dialogs.element}
     </div>
   );
 };

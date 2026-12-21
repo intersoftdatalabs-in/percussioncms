@@ -143,4 +143,79 @@ describe("TasksSection", () => {
     // ON_FAILURE default 400'd every UI create.
     expect(payload.notifyWhen).toBe("FAILURE");
   });
+
+  it("shows an inline status notice (not a native alert) after Run Now (#8768)", async () => {
+    vi.mocked(client.get).mockImplementation(async (url: string) => {
+      if (url.includes("templates")) {
+        return [];
+      }
+      return [
+        {
+          id: "task-1",
+          name: "Logs Purge Task",
+          cronSpecification: "0 0 12 * * ?",
+          extensionName: "com.percussion.services.schedule.impl.PSPurgeScheduledTaskLog",
+        },
+      ];
+    });
+    vi.mocked(client.post).mockResolvedValue({});
+    const alertSpy = vi.spyOn(window, "alert");
+
+    render(<TasksSection />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("run-task-task-1")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("run-task-task-1"));
+
+    const notice = await screen.findByTestId("tasks-notice");
+    expect(notice).toHaveAttribute("role", "status");
+    expect(notice).toHaveTextContent("Task execution triggered successfully.");
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("deletes a task only after in-app confirm OK; cancel keeps it (#8768)", async () => {
+    vi.mocked(client.get).mockImplementation(async (url: string) => {
+      if (url.includes("templates")) {
+        return [];
+      }
+      return [
+        {
+          id: "task-1",
+          name: "Logs Purge Task",
+          cronSpecification: "0 0 12 * * ?",
+          extensionName: "com.percussion.services.schedule.impl.PSPurgeScheduledTaskLog",
+        },
+      ];
+    });
+    vi.mocked(client.del).mockResolvedValue({});
+    const confirmSpy = vi.spyOn(window, "confirm");
+
+    render(<TasksSection />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("delete-task-task-1")).toBeTruthy();
+    });
+
+    // Cancel: no delete call, card stays.
+    fireEvent.click(screen.getByTestId("delete-task-task-1"));
+    fireEvent.click(await screen.findByTestId("tasks-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("tasks-confirm")).toBeNull();
+    });
+    expect(client.del).not.toHaveBeenCalled();
+    expect(screen.getByTestId("task-card-task-1")).toBeTruthy();
+
+    // OK: delete runs through the API and the card is removed.
+    fireEvent.click(screen.getByTestId("delete-task-task-1"));
+    fireEvent.click(await screen.findByTestId("tasks-confirm-ok"));
+    await waitFor(() => {
+      expect(client.del).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("task-card-task-1")).toBeNull();
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
 });
