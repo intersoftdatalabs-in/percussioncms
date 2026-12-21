@@ -31,6 +31,7 @@ import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
 import { InlineStepUpPrompt } from "../../profile/InlineStepUpPrompt";
 import { ADMIN_MSG } from "../messages";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 
 const ISSUE_FILTER_OPTIONS = [
   "ALL",
@@ -290,33 +291,28 @@ export const AuthReadinessPanel: React.FC = () => {
             <h3 style={{ margin: "0 0 8px", fontSize: 16 }}>
               {message(ADMIN_MSG.AUTH_READINESS_INFRA_TITLE)}
             </h3>
-            <table
-              data-testid="auth-readiness-infra-table"
-              style={tableStyle}
-            >
-              <thead>
-                <tr>
-                  <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_CHECK)}</th>
-                  <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_STATUS)}</th>
-                  <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_SUMMARY)}</th>
-                  <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_REMEDIATION)}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {report.infraChecks.map((check) => (
-                  <tr key={check.code} data-testid={`auth-infra-row-${check.code}`}>
-                    <td style={tdStyle}>
-                      <strong>{check.label}</strong>
-                    </td>
-                    <td style={tdStyle}>
-                      <StatusBadge status={check.status} />
-                    </td>
-                    <td style={tdStyle}>{check.summary || "—"}</td>
-                    <td style={tdStyle}>{check.remediation || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <SimpleCatalogTable
+              tableTestId="auth-readiness-infra-table"
+              tableStyle={tableStyle}
+              wrapInScrollContainer={false}
+              rowTestId="auth-infra-row"
+              columns={[
+                { label: message(ADMIN_MSG.AUTH_READINESS_COL_CHECK), style: thStyle },
+                { label: message(ADMIN_MSG.AUTH_READINESS_COL_STATUS), style: thStyle },
+                { label: message(ADMIN_MSG.AUTH_READINESS_COL_SUMMARY), style: thStyle },
+                { label: message(ADMIN_MSG.AUTH_READINESS_COL_REMEDIATION), style: thStyle },
+              ]}
+              rows={report.infraChecks.map((check) => ({
+                key: check.code,
+                testId: `auth-infra-row-${check.code}`,
+                cells: [
+                  { content: <strong>{check.label}</strong>, style: tdStyle },
+                  { content: <StatusBadge status={check.status} />, style: tdStyle },
+                  { content: check.summary || "—", style: tdStyle },
+                  { content: check.remediation || "—", style: tdStyle },
+                ],
+              }))}
+            />
           </section>
 
           <section
@@ -426,33 +422,35 @@ export const AuthReadinessPanel: React.FC = () => {
                 {message(ADMIN_MSG.AUTH_READINESS_NO_ISSUES)}
               </p>
             ) : (
-              <table data-testid="auth-readiness-accounts-table" style={tableStyle}>
-                <thead>
-                  <tr>
-                    <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_USER)}</th>
-                    <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_PROVIDER)}</th>
-                    <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_EMAIL)}</th>
-                    <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_VERIFIED)}</th>
-                    <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_FACTORS)}</th>
-                    <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_ISSUES)}</th>
-                    <th style={thStyle}>{message(ADMIN_MSG.AUTH_READINESS_COL_ACTIONS)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredIssues.map((item) => (
-                    <tr
-                      key={item.userName}
-                      data-testid={`auth-account-row-${item.userName}`}
-                    >
-                      <td style={tdStyle}>{item.userName}</td>
-                      <td style={tdStyle}>{item.providerType}</td>
-                      <td style={tdStyle}>{item.email || "—"}</td>
-                      <td style={tdStyle}>{item.emailVerified ? "Yes" : "No"}</td>
-                      <td style={tdStyle}>
-                        TOTP: {item.totpCount} / Passkey: {item.passkeyCount}
-                      </td>
-                      <td style={tdStyle}>{item.issues.join(", ")}</td>
-                      <td style={tdStyle}>
+              <SimpleCatalogTable
+                tableTestId="auth-readiness-accounts-table"
+                tableStyle={tableStyle}
+                wrapInScrollContainer={false}
+                rowTestId="auth-account-row"
+                columns={[
+                  { label: message(ADMIN_MSG.AUTH_READINESS_COL_USER), style: thStyle },
+                  { label: message(ADMIN_MSG.AUTH_READINESS_COL_PROVIDER), style: thStyle },
+                  { label: message(ADMIN_MSG.AUTH_READINESS_COL_EMAIL), style: thStyle },
+                  { label: message(ADMIN_MSG.AUTH_READINESS_COL_VERIFIED), style: thStyle },
+                  { label: message(ADMIN_MSG.AUTH_READINESS_COL_FACTORS), style: thStyle },
+                  { label: message(ADMIN_MSG.AUTH_READINESS_COL_ISSUES), style: thStyle },
+                  { label: message(ADMIN_MSG.AUTH_READINESS_COL_ACTIONS), style: thStyle },
+                ]}
+                rows={filteredIssues.map((item) => ({
+                  key: item.userName,
+                  testId: `auth-account-row-${item.userName}`,
+                  cells: [
+                    { content: item.userName, style: tdStyle },
+                    { content: item.providerType, style: tdStyle },
+                    { content: item.email || "—", style: tdStyle },
+                    { content: item.emailVerified ? "Yes" : "No", style: tdStyle },
+                    {
+                      content: `TOTP: ${item.totpCount} / Passkey: ${item.passkeyCount}`,
+                      style: tdStyle,
+                    },
+                    { content: item.issues.join(", "), style: tdStyle },
+                    {
+                      content: (
                         <button
                           type="button"
                           onClick={() => {
@@ -465,11 +463,12 @@ export const AuthReadinessPanel: React.FC = () => {
                         >
                           {message(ADMIN_MSG.AUTH_READINESS_RECOVER_BTN)}
                         </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      ),
+                      style: tdStyle,
+                    },
+                  ],
+                }))}
+              />
             )}
           </section>
 

@@ -19,6 +19,10 @@ import { get, del } from "../api/client";
 import { PATHS } from "../api/paths";
 import { message } from "../i18n/message";
 import { ADMIN_MSG } from "./messages";
+import {
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "../components/CatalogTable";
 
 export interface TaskLog {
   id: string;
@@ -101,6 +105,8 @@ export const TaskLogsSection: React.FC = () => {
     }
   };
 
+  const cellStyle: React.CSSProperties = { padding: "12px 16px" };
+
   if (isLoading) {
     return <div style={{ padding: "20px" }}>{message(ADMIN_MSG.LOADING)}</div>;
   }
@@ -127,82 +133,121 @@ export const TaskLogsSection: React.FC = () => {
       )}
 
       <div style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "600px" }}>
-          <thead>
-            <tr style={{ borderBottom: "2px solid #e2e8f0", textAlign: "left", color: "#475569" }}>
-              <th style={{ padding: "12px 16px", width: "48px" }}>
-                <span className="sr-only">{message(ADMIN_MSG.LOG_SHOW_DETAILS)}</span>
-              </th>
-              <th style={{ padding: "12px 16px" }}>{message(ADMIN_MSG.LOG_TIME)}</th>
-              <th style={{ padding: "12px 16px" }}>{message(ADMIN_MSG.STATUS)}</th>
-              <th style={{ padding: "12px 16px" }}>{message(ADMIN_MSG.SERVER_NAME)}</th>
-              <th style={{ padding: "12px 16px" }}>{message(ADMIN_MSG.MESSAGE)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {logs.length === 0 ? (
-              <tr>
-                <td colSpan={5} style={{ padding: "20px", textAlign: "center", color: "#94a3b8" }}>
-                  No execution logs available.
-                </td>
-              </tr>
-            ) : (
-              logs.map((log) => {
-                const expanded = expandedId === log.id;
-                return (
-                  <React.Fragment key={log.id}>
-                    <tr style={{ borderBottom: expanded ? "none" : "1px solid #e2e8f0" }} data-testid={`log-row-${log.id}`}>
-                      <td style={{ padding: "12px 16px" }}>
-                        <button
-                          type="button"
-                          onClick={() => setExpandedId(expanded ? null : log.id)}
-                          aria-expanded={expanded}
-                          aria-label={
-                            expanded
-                              ? message(ADMIN_MSG.LOG_HIDE_DETAILS)
-                              : message(ADMIN_MSG.LOG_SHOW_DETAILS)
-                          }
-                          data-testid={`log-expand-${log.id}`}
-                          style={{
-                            background: "none",
-                            border: "1px solid #cbd5e1",
-                            borderRadius: "4px",
-                            cursor: "pointer",
-                            color: "#475569",
-                            width: "28px",
-                            height: "28px",
-                            lineHeight: "1",
-                          }}
-                        >
-                          {expanded ? "−" : "+"}
-                        </button>
-                      </td>
-                      <td style={{ padding: "12px 16px" }}>
-                        {log.startTime ? new Date(log.startTime).toLocaleString() : "N/A"}
-                      </td>
-                      <td style={{ padding: "12px 16px" }}>
-                        <span
-                          style={{
-                            padding: "2px 8px",
-                            borderRadius: "12px",
-                            fontSize: "12px",
-                            fontWeight: 600,
-                            backgroundColor: log.success ? "#dcfce7" : "#fee2e2",
-                            color: log.success ? "#15803d" : "#b91c1c",
-                          }}
-                        >
-                          {log.success ? "Success" : "Failed"}
-                        </span>
-                      </td>
-                      <td style={{ padding: "12px 16px" }}>{log.serverName || "N/A"}</td>
-                      <td style={{ padding: "12px 16px", color: log.success ? "#475569" : "#ef4444" }}>
-                        {log.problemDescription || "Completed successfully."}
-                      </td>
-                    </tr>
-                    {expanded && (
-                      <tr style={{ borderBottom: "1px solid #e2e8f0" }} data-testid={`log-detail-${log.id}`}>
-                        <td />
-                        <td colSpan={4} style={{ padding: "12px 16px 20px 16px", backgroundColor: "#f8fafc" }}>
+        <SimpleCatalogTable
+          tableTestId="task-logs-table"
+          tableStyle={{ minWidth: "600px" }}
+          wrapInScrollContainer={false}
+          rowTestId="log-row"
+          columns={[
+            {
+              label: <span className="sr-only">{message(ADMIN_MSG.LOG_SHOW_DETAILS)}</span>,
+              style: { padding: "12px 16px", width: "48px" },
+            },
+            { label: message(ADMIN_MSG.LOG_TIME), style: cellStyle },
+            { label: message(ADMIN_MSG.STATUS), style: cellStyle },
+            { label: message(ADMIN_MSG.SERVER_NAME), style: cellStyle },
+            { label: message(ADMIN_MSG.MESSAGE), style: cellStyle },
+          ]}
+          rows={
+            logs.length === 0
+              ? [
+                  {
+                    key: "empty",
+                    testId: null,
+                    cells: [
+                      {
+                        content: "No execution logs available.",
+                        colSpan: 5,
+                        style: {
+                          padding: "20px",
+                          textAlign: "center",
+                          color: "#94a3b8",
+                        },
+                      },
+                    ],
+                  },
+                ]
+              : logs.flatMap((log): SimpleCatalogRow[] => {
+                  const expanded = expandedId === log.id;
+                  const mainRow: SimpleCatalogRow = {
+                    key: log.id,
+                    testId: `log-row-${log.id}`,
+                    style: {
+                      borderBottom: expanded ? "none" : "1px solid #e2e8f0",
+                    },
+                    cells: [
+                      {
+                        content: (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedId(expanded ? null : log.id)}
+                            aria-expanded={expanded}
+                            aria-label={
+                              expanded
+                                ? message(ADMIN_MSG.LOG_HIDE_DETAILS)
+                                : message(ADMIN_MSG.LOG_SHOW_DETAILS)
+                            }
+                            data-testid={`log-expand-${log.id}`}
+                            style={{
+                              background: "none",
+                              border: "1px solid #cbd5e1",
+                              borderRadius: "4px",
+                              cursor: "pointer",
+                              color: "#475569",
+                              width: "28px",
+                              height: "28px",
+                              lineHeight: "1",
+                            }}
+                          >
+                            {expanded ? "−" : "+"}
+                          </button>
+                        ),
+                        style: cellStyle,
+                      },
+                      {
+                        content: log.startTime
+                          ? new Date(log.startTime).toLocaleString()
+                          : "N/A",
+                        style: cellStyle,
+                      },
+                      {
+                        content: (
+                          <span
+                            style={{
+                              padding: "2px 8px",
+                              borderRadius: "12px",
+                              fontSize: "12px",
+                              fontWeight: 600,
+                              backgroundColor: log.success ? "#dcfce7" : "#fee2e2",
+                              color: log.success ? "#15803d" : "#b91c1c",
+                            }}
+                          >
+                            {log.success ? "Success" : "Failed"}
+                          </span>
+                        ),
+                        style: cellStyle,
+                      },
+                      { content: log.serverName || "N/A", style: cellStyle },
+                      {
+                        content: log.problemDescription || "Completed successfully.",
+                        style: {
+                          ...cellStyle,
+                          color: log.success ? "#475569" : "#ef4444",
+                        },
+                      },
+                    ],
+                  };
+                  if (!expanded) {
+                    return [mainRow];
+                  }
+                  const detailRow: SimpleCatalogRow = {
+                    key: `${log.id}-detail`,
+                    testId: `log-detail-${log.id}`,
+                    style: { borderBottom: "1px solid #e2e8f0" },
+                    cells: [
+                      "",
+                      {
+                        content: (
                           <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "160px 1fr", rowGap: "8px" }}>
                             <dt style={{ fontWeight: 600, color: "#475569" }}>{message(ADMIN_MSG.TASK_NAME)}</dt>
                             <dd style={{ margin: 0 }} data-testid={`log-detail-taskname-${log.id}`}>
@@ -229,15 +274,19 @@ export const TaskLogsSection: React.FC = () => {
                               {log.problemDescription || "Completed successfully."}
                             </dd>
                           </dl>
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                        ),
+                        colSpan: 4,
+                        style: {
+                          padding: "12px 16px 20px 16px",
+                          backgroundColor: "#f8fafc",
+                        },
+                      },
+                    ],
+                  };
+                  return [mainRow, detailRow];
+                })
+          }
+        />
       </div>
     </div>
   );

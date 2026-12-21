@@ -25,6 +25,7 @@ import {
   VariantMigrationForbiddenError,
 } from "../../api/admintools";
 import type { VariantSelection, VariantSummary } from "../../api/admintools";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 
 function errorLabel(err: unknown): string {
   if (err instanceof VariantMigrationForbiddenError) {
@@ -188,38 +189,44 @@ export const VariantMigrationPanel: React.FC = () => {
               </p>
             )
           ) : (
-            <table
-              style={{ borderCollapse: "collapse", width: "100%", marginBottom: "16px" }}
-              data-testid="variant-migration-list"
-            >
-              <thead>
-                <tr>
-                  <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>
-                    {message(ADMIN_MSG.VARIANT_COL_SELECTED)}
-                  </th>
-                  <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>
-                    {message(ADMIN_MSG.VARIANT_COL_NAME)}
-                  </th>
-                  <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>
-                    {message(ADMIN_MSG.VARIANT_COL_TEMPLATE)}
-                  </th>
-                  <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>
-                    {message(ADMIN_MSG.VARIANT_COL_RESOURCE)}
-                  </th>
-                  <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>
-                    {message(ADMIN_MSG.VARIANT_COL_CONTENT_TYPES)}
-                  </th>
-                  <th style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" }}>
-                    {message(ADMIN_MSG.VARIANT_COL_STATUS)}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {variants.map((variant, index) => {
-                  const isSelected = selected.has(variant.name);
-                  return (
-                    <tr key={variant.name} data-testid={`variant-migration-row-${index}`}>
-                      <td style={{ padding: "6px 8px" }}>
+            <SimpleCatalogTable
+              tableTestId="variant-migration-list"
+              tableStyle={{ marginBottom: "16px" }}
+              wrapInScrollContainer={false}
+              rowTestId="variant-migration-row"
+              columns={[
+                {
+                  label: message(ADMIN_MSG.VARIANT_COL_SELECTED),
+                  style: { textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" },
+                },
+                {
+                  label: message(ADMIN_MSG.VARIANT_COL_NAME),
+                  style: { textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" },
+                },
+                {
+                  label: message(ADMIN_MSG.VARIANT_COL_TEMPLATE),
+                  style: { textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" },
+                },
+                {
+                  label: message(ADMIN_MSG.VARIANT_COL_RESOURCE),
+                  style: { textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" },
+                },
+                {
+                  label: message(ADMIN_MSG.VARIANT_COL_CONTENT_TYPES),
+                  style: { textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" },
+                },
+                {
+                  label: message(ADMIN_MSG.VARIANT_COL_STATUS),
+                  style: { textAlign: "left", padding: "6px 8px", borderBottom: "1px solid #e2e8f0" },
+                },
+              ]}
+              rows={variants.map((variant, index) => {
+                const isSelected = selected.has(variant.name);
+                return {
+                  key: variant.name,
+                  cells: [
+                    {
+                      content: (
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -229,9 +236,15 @@ export const VariantMigrationPanel: React.FC = () => {
                           ])}
                           data-testid={`variant-migration-checkbox-${index}`}
                         />
-                      </td>
-                      <td style={{ padding: "6px 8px", fontSize: "13px" }}>{variant.name}</td>
-                      <td style={{ padding: "6px 8px" }}>
+                      ),
+                      style: { padding: "6px 8px" },
+                    },
+                    {
+                      content: variant.name,
+                      style: { padding: "6px 8px", fontSize: "13px" },
+                    },
+                    {
+                      content: (
                         <input
                           type="text"
                           value={isSelected ? selected.get(variant.name) ?? "" : variant.newTemplateName}
@@ -241,19 +254,25 @@ export const VariantMigrationPanel: React.FC = () => {
                           data-testid={`variant-migration-template-${index}`}
                           style={{ padding: "4px 6px", fontSize: "12px", minWidth: "160px" }}
                         />
-                      </td>
-                      <td style={{ padding: "6px 8px", fontSize: "12px" }}>{variant.resource}</td>
-                      <td style={{ padding: "6px 8px", fontSize: "12px" }}>
-                        {variant.contentTypes.join(", ")}
-                      </td>
-                      <td style={{ padding: "6px 8px", fontSize: "12px" }}>
-                        {variant.processed ? message(ADMIN_MSG.VARIANT_PROCESSED) : ""}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      ),
+                      style: { padding: "6px 8px" },
+                    },
+                    {
+                      content: variant.resource,
+                      style: { padding: "6px 8px", fontSize: "12px" },
+                    },
+                    {
+                      content: variant.contentTypes.join(", "),
+                      style: { padding: "6px 8px", fontSize: "12px" },
+                    },
+                    {
+                      content: variant.processed ? message(ADMIN_MSG.VARIANT_PROCESSED) : "",
+                      style: { padding: "6px 8px", fontSize: "12px" },
+                    },
+                  ],
+                };
+              })}
+            />
           )}
 
           <button

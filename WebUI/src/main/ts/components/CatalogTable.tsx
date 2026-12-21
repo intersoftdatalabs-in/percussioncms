@@ -91,6 +91,12 @@ export type SimpleCatalogCellSpec = {
   title?: string;
   /** Optional `aria-label` on the `<td>`. */
   ariaLabel?: string;
+  /** Optional `colSpan` on the `<td>` (empty-state / expanded-detail rows, #8731). */
+  colSpan?: number;
+  /** Optional `rowSpan` on the `<td>`. */
+  rowSpan?: number;
+  /** Optional `className` on the `<td>` (e.g. CSS-module empty-state styling). */
+  className?: string;
   /** Extra cell style merged after the default cell padding. */
   style?: React.CSSProperties;
   /** Optional `data-*` attributes on the `<td>` (`data-testid` uses `testId`). */
@@ -118,9 +124,11 @@ export type SimpleCatalogRow = {
    * Explicit row `data-testid`. When omitted the row uses the indexed
    * contract `${rowTestId}-${index}`. Use this to preserve legacy identity
    * testids (e.g. `developer-prefs-acl-row-${clientKey}` or a shared
-   * `developer-ct-field-row`).
+   * `developer-ct-field-row`). Pass `null` to render no `data-testid`
+   * attribute at all (legacy rows that never had one, e.g. empty-state
+   * rows — #8731; indexed ids would pollute prefix-count selectors).
    */
-  testId?: string;
+  testId?: string | null;
   /** When set, row is clickable (pointer cursor + keyboard + onClick). */
   onClick?: () => void;
   /** Optional double-click handler (e.g. insert-on-double-click dialogs). */
@@ -226,9 +234,14 @@ function rowDataProps(
  * Row testids are unique per index: `${rowTestId}-${index}` (legacy indexed contract).
  * Clickable rows get role="button", tabIndex=0, and Enter/Space activation
  * (unless the row supplies its own `role` / `tabIndex` / `onKeyDown`).
+ *
+ * Admin &amp; Tools migration (#8731) added back-compatible hooks: cell
+ * `colSpan`/`rowSpan`/`className` (empty-state and expanded-detail rows) and
+ * `tableClassName` (CSS-module table styling).
  */
 export function SimpleCatalogTable({
   tableTestId,
+  tableClassName,
   tableDataAttrs,
   tableStyle,
   ariaRowCount,
@@ -243,6 +256,8 @@ export function SimpleCatalogTable({
   rows,
 }: {
   tableTestId: string;
+  /** Optional `className` on the `<table>` (e.g. CSS-module table styling, #8731). */
+  tableClassName?: string;
   /**
    * Optional `data-*` attributes on the `<table>` (e.g. `data-acl-layered`).
    * Keys that do not start with `data-` are ignored; `data-testid` uses
@@ -280,6 +295,7 @@ export function SimpleCatalogTable({
   const table = (
     <table
       {...rowDataProps(tableDataAttrs)}
+      className={tableClassName}
       data-testid={tableTestId}
       aria-rowcount={ariaRowCount}
       aria-busy={ariaBusy ? true : undefined}
@@ -309,7 +325,11 @@ export function SimpleCatalogTable({
             <tr
               key={r.key}
               {...rowDataProps(r.dataAttrs)}
-              data-testid={r.testId ?? `${rowTestId}-${index}`}
+              data-testid={
+                r.testId === null
+                  ? undefined
+                  : (r.testId ?? `${rowTestId}-${index}`)
+              }
               className={r.className}
               aria-selected={r.ariaSelected}
               aria-rowindex={r.ariaRowIndex}
@@ -349,6 +369,9 @@ export function SimpleCatalogTable({
                       data-testid={cell.testId}
                       title={cell.title}
                       aria-label={cell.ariaLabel}
+                      colSpan={cell.colSpan}
+                      rowSpan={cell.rowSpan}
+                      className={cell.className}
                       {...rowDataProps(cell.dataAttrs)}
                       style={{
                         padding: "var(--perc-catalog-cell-padding, 8px)",

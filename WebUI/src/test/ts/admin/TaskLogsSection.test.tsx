@@ -163,6 +163,20 @@ describe("TaskLogsSection", () => {
     );
   });
 
+  it("renders a colSpan empty-state row when no logs exist (#8731)", async () => {
+    vi.mocked(client.get).mockResolvedValue([]);
+
+    render(<TaskLogsSection />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("task-logs-table")).toBeDefined();
+    });
+    const emptyCell = screen.getByText(
+      "No execution logs available.",
+    ) as HTMLTableCellElement;
+    expect(emptyCell.colSpan).toBe(5);
+  });
+
   it("formats elapsed wall-clock as HH:mm:ss", () => {
     expect(formatLogElapsed(1_000, 61_000 + 1_000)).toBe("00:01:01");
     expect(formatLogElapsed(0, 3_661_000)).toBe("01:01:01");

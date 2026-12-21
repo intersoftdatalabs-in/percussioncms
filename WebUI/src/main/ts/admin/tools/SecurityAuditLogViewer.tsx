@@ -30,6 +30,10 @@ import {
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
+import {
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "../../components/CatalogTable";
 
 export type AuditLogFilterDraft = {
   fromLocal: string;
@@ -681,95 +685,79 @@ export const SecurityAuditLogViewer: React.FC = () => {
           </div>
 
           <div style={{ overflowX: "auto" }}>
-            <table
-              style={{
-                width: "100%",
-                borderCollapse: "collapse",
-                minWidth: 720,
-              }}
-              data-testid="audit-log-table"
-            >
-              <thead>
-                <tr>
-                  <th style={thStyle}>{message(ADMIN_MSG.AUDIT_COL_TIME)}</th>
-                  <th style={thStyle}>{message(ADMIN_MSG.AUDIT_COL_MODULE)}</th>
-                  <th style={thStyle}>
-                    {message(ADMIN_MSG.AUDIT_COL_EVENT_TYPE)}
-                  </th>
-                  <th style={thStyle}>{message(ADMIN_MSG.AUDIT_COL_OUTCOME)}</th>
-                  <th style={thStyle}>{message(ADMIN_MSG.AUDIT_COL_ACTOR)}</th>
-                  <th style={thStyle}>{message(ADMIN_MSG.AUDIT_COL_TARGET)}</th>
-                  <th style={thStyle}>
-                    {message(ADMIN_MSG.AUDIT_COL_USER_MESSAGE)}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {!loading && entries.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      style={{
-                        ...tdStyle,
-                        textAlign: "center",
-                        color: "#94a3b8",
-                      }}
-                      data-testid="audit-log-empty"
-                    >
-                      {message(ADMIN_MSG.AUDIT_EMPTY)}
-                    </td>
-                  </tr>
-                ) : (
-                  (Array.isArray(entries) ? entries : []).map((row) => {
-                    const id = row.auditId ?? "";
-                    const selected = id !== "" && id === selectedId;
-                    return (
-                      <tr
-                        key={id || `${row.eventTime}-${row.actor}`}
-                        data-testid={
-                          id ? `audit-log-row-${id}` : "audit-log-row"
-                        }
-                        data-audit-id={id || undefined}
-                        onClick={() => id && setSelectedId(id)}
-                        onKeyDown={(e) => {
-                          if ((e.key === "Enter" || e.key === " ") && id) {
-                            e.preventDefault();
-                            setSelectedId(id);
-                          }
-                        }}
-                        tabIndex={id ? 0 : undefined}
-                        role="button"
-                        aria-selected={selected}
-                        style={{
-                          cursor: id ? "pointer" : "default",
-                          background: selected ? "#e0f2fe" : undefined,
-                        }}
-                      >
-                        <td style={tdStyle}>
-                          {formatEventTime(row.eventTime)}
-                        </td>
-                        <td style={tdStyle}>
-                          {auditCellText(row.moduleCode) || "—"}
-                        </td>
-                        <td style={tdStyle}>
-                          {auditCellText(row.eventType) || "—"}
-                        </td>
-                        <td style={tdStyle}>
-                          {auditCellText(row.outcome) || "—"}
-                        </td>
-                        <td style={tdStyle}>
-                          {auditCellText(row.actor) || "—"}
-                        </td>
-                        <td style={tdStyle}>{truncate(row.target, 40)}</td>
-                        <td style={tdStyle}>
-                          {truncate(row.userMessage, 60)}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+            <SimpleCatalogTable
+              tableTestId="audit-log-table"
+              tableStyle={{ minWidth: 720 }}
+              wrapInScrollContainer={false}
+              rowTestId="audit-log-row"
+              columns={[
+                { label: message(ADMIN_MSG.AUDIT_COL_TIME), style: thStyle },
+                { label: message(ADMIN_MSG.AUDIT_COL_MODULE), style: thStyle },
+                { label: message(ADMIN_MSG.AUDIT_COL_EVENT_TYPE), style: thStyle },
+                { label: message(ADMIN_MSG.AUDIT_COL_OUTCOME), style: thStyle },
+                { label: message(ADMIN_MSG.AUDIT_COL_ACTOR), style: thStyle },
+                { label: message(ADMIN_MSG.AUDIT_COL_TARGET), style: thStyle },
+                { label: message(ADMIN_MSG.AUDIT_COL_USER_MESSAGE), style: thStyle },
+              ]}
+              rows={
+                !loading && entries.length === 0
+                  ? [
+                      {
+                        key: "empty",
+                        testId: null,
+                        cells: [
+                          {
+                            content: message(ADMIN_MSG.AUDIT_EMPTY),
+                            testId: "audit-log-empty",
+                            colSpan: 7,
+                            style: {
+                              ...tdStyle,
+                              textAlign: "center",
+                              color: "#94a3b8",
+                            },
+                          },
+                        ],
+                      },
+                    ]
+                  : (Array.isArray(entries) ? entries : []).map(
+                      (row): SimpleCatalogRow => {
+                        const id = row.auditId ?? "";
+                        const selected = id !== "" && id === selectedId;
+                        return {
+                          key: id || `${row.eventTime}-${row.actor}`,
+                          testId: id ? `audit-log-row-${id}` : "audit-log-row",
+                          dataAttrs: { "data-audit-id": id || undefined },
+                          onClick: id ? () => setSelectedId(id) : undefined,
+                          tabIndex: id ? 0 : undefined,
+                          role: "button",
+                          ariaSelected: selected,
+                          style: {
+                            cursor: id ? "pointer" : "default",
+                            background: selected ? "#e0f2fe" : undefined,
+                          },
+                          cells: [
+                            { content: formatEventTime(row.eventTime), style: tdStyle },
+                            {
+                              content: auditCellText(row.moduleCode) || "—",
+                              style: tdStyle,
+                            },
+                            {
+                              content: auditCellText(row.eventType) || "—",
+                              style: tdStyle,
+                            },
+                            {
+                              content: auditCellText(row.outcome) || "—",
+                              style: tdStyle,
+                            },
+                            { content: auditCellText(row.actor) || "—", style: tdStyle },
+                            { content: truncate(row.target, 40), style: tdStyle },
+                            { content: truncate(row.userMessage, 60), style: tdStyle },
+                          ],
+                        };
+                      },
+                    )
+              }
+            />
           </div>
         </div>
 

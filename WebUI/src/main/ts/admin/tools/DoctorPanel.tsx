@@ -32,6 +32,7 @@ import type {
   DoctorCommandSummary,
   DoctorFixReport,
 } from "../../api/admintools";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 
 type FixPhase = "select" | "results";
 
@@ -384,31 +385,30 @@ export const DoctorPanel: React.FC = () => {
               {commandSummary(commandReport)}
             </div>
             {commandReport.entries.length > 0 && (
-              <table
-                style={{ borderCollapse: "collapse", width: "100%" }}
-                data-testid="doctor-report-entries"
-              >
-                <thead>
-                  <tr>
-                    <th style={headStyle}>{message(ADMIN_MSG.DOCTOR_COL_STATUS)}</th>
-                    <th style={headStyle}>{message(ADMIN_MSG.DOCTOR_COL_ITEM)}</th>
-                    <th style={headStyle}>{message(ADMIN_MSG.DOCTOR_COL_MESSAGE)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {commandReport.entries.map((entry, index) => (
-                    <tr key={index} data-testid={`doctor-report-row-${index}`}>
-                      <td style={cellStyle}>{entry.status}</td>
-                      <td style={cellStyle}>
-                        {[entry.id, entry.path].filter(Boolean).join(" ")}
-                      </td>
-                      <td style={cellStyle}>
-                        {[entry.message, entry.detail].filter(Boolean).join(" ")}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <SimpleCatalogTable
+                tableTestId="doctor-report-entries"
+                wrapInScrollContainer={false}
+                rowTestId="doctor-report-row"
+                columns={[
+                  { label: message(ADMIN_MSG.DOCTOR_COL_STATUS), style: headStyle },
+                  { label: message(ADMIN_MSG.DOCTOR_COL_ITEM), style: headStyle },
+                  { label: message(ADMIN_MSG.DOCTOR_COL_MESSAGE), style: headStyle },
+                ]}
+                rows={commandReport.entries.map((entry, index) => ({
+                  key: String(index),
+                  cells: [
+                    { content: entry.status, style: cellStyle },
+                    {
+                      content: [entry.id, entry.path].filter(Boolean).join(" "),
+                      style: cellStyle,
+                    },
+                    {
+                      content: [entry.message, entry.detail].filter(Boolean).join(" "),
+                      style: cellStyle,
+                    },
+                  ],
+                }))}
+              />
             )}
           </div>
         )}
@@ -434,27 +434,26 @@ export const DoctorPanel: React.FC = () => {
           )
         ) : fixPhase === "select" ? (
           <div>
-            <table
-              style={{ borderCollapse: "collapse", marginBottom: "16px" }}
-              data-testid="doctor-fix-list"
-            >
-              <thead>
-                <tr>
-                  <th
-                    style={{
-                      textAlign: "left",
-                      padding: "6px 8px",
-                      borderBottom: "1px solid #e2e8f0",
-                    }}
-                  >
-                    {message(ADMIN_MSG.DOCTOR_COL_FIX)}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {fixes.map((fixName, index) => (
-                  <tr key={fixName} data-testid={`doctor-fix-row-${index}`}>
-                    <td style={{ padding: "6px 8px" }}>
+            <SimpleCatalogTable
+              tableTestId="doctor-fix-list"
+              tableStyle={{ marginBottom: "16px", width: "auto" }}
+              wrapInScrollContainer={false}
+              rowTestId="doctor-fix-row"
+              columns={[
+                {
+                  label: message(ADMIN_MSG.DOCTOR_COL_FIX),
+                  style: {
+                    textAlign: "left",
+                    padding: "6px 8px",
+                    borderBottom: "1px solid #e2e8f0",
+                  },
+                },
+              ]}
+              rows={fixes.map((fixName, index) => ({
+                key: fixName,
+                cells: [
+                  {
+                    content: (
                       <label
                         style={{
                           display: "flex",
@@ -471,11 +470,12 @@ export const DoctorPanel: React.FC = () => {
                         />
                         <span style={{ fontSize: "13px" }}>{fixName}</span>
                       </label>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    ),
+                    style: { padding: "6px 8px" },
+                  },
+                ],
+              }))}
+            />
             <button
               type="button"
               onClick={() => void runFixes(true)}
@@ -513,24 +513,24 @@ export const DoctorPanel: React.FC = () => {
                       {message(ADMIN_MSG.DOCTOR_NO_CHANGES)}
                     </p>
                   ) : (
-                    <table style={{ borderCollapse: "collapse", width: "100%" }}>
-                      <thead>
-                        <tr>
-                          <th style={headStyle}>{message(ADMIN_MSG.DOCTOR_COL_STATUS)}</th>
-                          <th style={headStyle}>{message(ADMIN_MSG.DOCTOR_COL_ITEM)}</th>
-                          <th style={headStyle}>{message(ADMIN_MSG.DOCTOR_COL_MESSAGE)}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {report.results.map((result, rIndex) => (
-                          <tr key={rIndex}>
-                            <td style={cellStyle}>{result.status}</td>
-                            <td style={cellStyle}>{result.itemId}</td>
-                            <td style={cellStyle}>{result.message}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    <SimpleCatalogTable
+                      tableTestId={`doctor-fix-report-table-${index}`}
+                      wrapInScrollContainer={false}
+                      rowTestId={`doctor-fix-report-row-${index}`}
+                      columns={[
+                        { label: message(ADMIN_MSG.DOCTOR_COL_STATUS), style: headStyle },
+                        { label: message(ADMIN_MSG.DOCTOR_COL_ITEM), style: headStyle },
+                        { label: message(ADMIN_MSG.DOCTOR_COL_MESSAGE), style: headStyle },
+                      ]}
+                      rows={report.results.map((result, rIndex) => ({
+                        key: String(rIndex),
+                        cells: [
+                          { content: result.status, style: cellStyle },
+                          { content: result.itemId, style: cellStyle },
+                          { content: result.message, style: cellStyle },
+                        ],
+                      }))}
+                    />
                   )}
                 </div>
               ))
