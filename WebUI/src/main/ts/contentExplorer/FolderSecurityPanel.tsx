@@ -317,7 +317,14 @@ function useFolderSecurityState(args: FolderSecurityState): {
       );
     }
     return new Promise<boolean>((resolve) => {
-      setLockoutResolver(() => resolve);
+      // A re-triggered save while the dialog is open resolves the displaced
+      // request false so the first attemptSave never hangs (#8764 review).
+      setLockoutResolver(
+        (current: ((confirmed: boolean) => void) | null) => {
+          current?.(false);
+          return resolve;
+        },
+      );
     });
   }
   /**

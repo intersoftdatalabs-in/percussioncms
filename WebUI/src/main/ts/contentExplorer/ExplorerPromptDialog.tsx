@@ -99,11 +99,13 @@ export function ExplorerPromptDialog({
           htmlFor={inputId}
           style={{ display: "block", fontSize: 13, marginBottom: 12 }}
         >
-          {label}
+          {/* Heading above already carries the prompt text (#8764 review);
+              the input gets the same string as its accessible name. */}
           <input
             id={inputId}
             data-testid={inputId}
             type="text"
+            aria-label={label}
             value={value}
             style={{ display: "block", width: "100%", marginTop: 4, boxSizing: "border-box" }}
             onChange={(event) => setValue(event.target.value)}

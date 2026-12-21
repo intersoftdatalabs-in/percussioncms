@@ -1492,7 +1492,12 @@ function ContentExplorerShellInner({
   const confirmViaDialog = useCallback((body: string): Promise<boolean> => {
     captureDialogOpener(document.activeElement);
     return new Promise<boolean>((resolve) => {
-      setNativeConfirmRequest({ body: message(body), resolve });
+      // A second confirm while one is open resolves the displaced request
+      // false so its dispatcher never hangs awaiting an unmounted dialog.
+      setNativeConfirmRequest((current) => {
+        current?.resolve(false);
+        return { body: message(body), resolve };
+      });
     });
   }, []);
   const finishNativeConfirm = useCallback(
