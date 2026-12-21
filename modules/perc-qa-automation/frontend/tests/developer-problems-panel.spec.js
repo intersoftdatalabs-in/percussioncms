@@ -253,6 +253,159 @@ test.describe("Developer Problems panel (#8119 / #1690)", () => {
       ).toEqual([]);
     },
   );
+
+  test(
+    "filters narrow via server query, rows sort ERROR-first, and scan errors recover",
+    { tag: ["@developer", "@problems", "@validation"] },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+      await loginAsAdmin(page);
+
+      const samples = [
+        {
+          id: "warn-slot-a",
+          severity: "WARNING",
+          code: "WARN_A",
+          message: "Warning row A",
+          objectType: "slots",
+          objectName: "slotA",
+          location: "slots",
+        },
+        {
+          id: "err-tmpl-b",
+          severity: "ERROR",
+          code: "ERR_B",
+          message: "Error row B",
+          objectType: "templates",
+          objectName: "templateB",
+          location: "templates",
+        },
+      ];
+      let mode = "list";
+      const requestedQueries = [];
+      const problemsPattern = /\/services\/problems(?:\?.*)?$/;
+      await page.route(problemsPattern, async (route) => {
+        if (route.request().method() !== "GET") {
+          await route.continue();
+          return;
+        }
+        const url = new URL(route.request().url());
+        requestedQueries.push(url.searchParams.toString());
+        if (mode === "error") {
+          await route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({ message: "problems scan offline" }),
+          });
+          return;
+        }
+        if (mode === "empty") {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify([]),
+          });
+          return;
+        }
+        const severity = url.searchParams.get("severity");
+        const domain = url.searchParams.get("domain");
+        let rows = samples;
+        if (severity) rows = rows.filter((r) => r.severity === severity);
+        if (domain) rows = rows.filter((r) => r.objectType === domain);
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(rows),
+        });
+      });
+
+      await page.goto(developerProblemsUrl(BASE_URL), {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator(`[data-testid="${TEST_IDS.panel}"]`)).toBeVisible({
+        timeout: 30_000,
+      });
+      const rows = page.locator(catalogRowsSelector(TEST_IDS.row));
+      await expect(rows).toHaveCount(2, { timeout: 30_000 });
+      // Response arrives WARNING first; the panel sorts ERROR first client-side.
+      await expect(rows.nth(0)).toHaveAttribute("data-prob-id", "err-tmpl-b");
+      await expect(rows.nth(0)).toHaveAttribute("data-prob-severity", "ERROR");
+      await expect(rows.nth(1)).toHaveAttribute("data-prob-id", "warn-slot-a");
+      await expect(rows.nth(1)).toHaveAttribute("data-prob-severity", "WARNING");
+
+      const waitProblems = (predicate) =>
+        page.waitForResponse(
+          (res) =>
+            res.url().includes("/services/problems") &&
+            predicate(new URL(res.url())),
+          { timeout: 30_000 },
+        );
+
+      await page
+        .locator(`[data-testid="${TEST_IDS.severityFilter}"]`)
+        .selectOption("ERROR");
+      const severityWait = waitProblems(
+        (u) => u.searchParams.get("severity") === "ERROR",
+      );
+      await page.locator(`[data-testid="${TEST_IDS.refresh}"]`).click();
+      await severityWait;
+      await expect(rows).toHaveCount(1, { timeout: 30_000 });
+      await expect(rows.first()).toHaveAttribute("data-prob-id", "err-tmpl-b");
+      await expect(rows.first()).toHaveAttribute("data-prob-severity", "ERROR");
+
+      await page
+        .locator(`[data-testid="${TEST_IDS.domainFilter}"]`)
+        .selectOption("templates");
+      const domainWait = waitProblems(
+        (u) =>
+          u.searchParams.get("severity") === "ERROR" &&
+          u.searchParams.get("domain") === "templates",
+      );
+      await page.locator(`[data-testid="${TEST_IDS.refresh}"]`).click();
+      await domainWait;
+      await expect(rows).toHaveCount(1, { timeout: 30_000 });
+      await expect(rows.first()).toHaveAttribute("data-prob-domain", "templates");
+      expect(
+        requestedQueries.some(
+          (q) => q.includes("severity=ERROR") && q.includes("domain=templates"),
+        ),
+      ).toBeTruthy();
+      await page.screenshot({
+        path: "test-results/live-proof-8737-problems-filtered.png",
+      });
+
+      mode = "error";
+      const errorWait = waitProblems(() => true);
+      await page.locator(`[data-testid="${TEST_IDS.refresh}"]`).click();
+      await errorWait;
+      const error = page.locator(`[data-testid="${TEST_IDS.error}"]`);
+      await expect(error).toBeVisible({ timeout: 30_000 });
+      expect((await error.innerText()).trim().length).toBeGreaterThan(0);
+      // Filters and Re-scan stay mounted for in-panel recovery.
+      await expect(page.locator(`[data-testid="${TEST_IDS.filters}"]`)).toBeVisible();
+      await expect(page.locator(`[data-testid="${TEST_IDS.severityFilter}"]`)).toBeVisible();
+
+      mode = "empty";
+      const emptyWait = waitProblems(() => true);
+      await page.locator(`[data-testid="${TEST_IDS.refresh}"]`).click();
+      await emptyWait;
+      await expect(page.locator(`[data-testid="${TEST_IDS.empty}"]`)).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(error).toHaveCount(0);
+      await page.unroute(problemsPattern);
+
+      expect(pageErrors, `pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(
+        unexpectedConsoleErrors(consoleErrors),
+        `console error: ${unexpectedConsoleErrors(consoleErrors).join(" | ")}`,
+      ).toEqual([]);
+    },
+  );
 });
 
 async function unwrapDesignProblemsFromPage(page) {
