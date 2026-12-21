@@ -3306,18 +3306,6 @@
       <tuv xml:lang="te"><seg>ఈ API ద్వారా నిలువు వరుస మరియు క్రమబద్ధీకరణ వ్రాత మద్దతు లేదు</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>不支援通過此 API 寫入列和排序配置</seg></tuv>
     <tuv xml:lang="ru"><seg>Запись конфигурации столбца и сортировки не поддерживается через этот API.</seg></tuv><tuv xml:lang="he"><seg>כתיבה בתצורת עמודות ומיון אינה נתמכת באמצעות ממשק API זה</seg></tuv><tuv xml:lang="uk"><seg>Запис конфігурації стовпця та сортування не підтримується цим API</seg></tuv><tuv xml:lang="lou"><seg>Column épi sort configuration write pa supported via sa-a API</seg></tuv><tuv xml:lang="pl"><seg>Zapisywanie konfiguracji kolumn i sortowania nie jest obsługiwane przez ten interfejs API</seg></tuv><tuv xml:lang="tr"><seg>Sütun ve sıralama yapılandırması yazma işlemi bu API aracılığıyla desteklenmiyor</seg></tuv><tuv xml:lang="de"><seg>Das Schreiben von Spalten- und Sortierkonfigurationen wird über diese API nicht unterstützt</seg></tuv><tuv xml:lang="zh-cn"><seg>不支持通过此 API 写入列和排序配置</seg></tuv><tuv xml:lang="ja-jp"><seg>列とソート構成の書き込みは、この API ではサポートされていません</seg></tuv><tuv xml:lang="nb"><seg>Kolonne- og sorteringskonfigurasjonsskriving støttes ikke via denne API-en</seg></tuv><tuv xml:lang="pt"><seg>Gravação de configuração de coluna e classificação não suportada por esta API</seg></tuv><tuv xml:lang="sv"><seg>Kolumn- och sorteringskonfigurationsskrivning stöds inte via detta API</seg></tuv></tu>
-    <tu tuid="perc.ui.developer@Allowed-community editing not supported via this API">
-      <tuv xml:lang="en-us"><seg>Allowed-community editing not supported via this API</seg></tuv>
-      <tuv xml:lang="ar"><seg>تحرير المجتمع المسموح به غير مدعوم عبر واجهة برمجة التطبيقات هذه</seg></tuv>
-      <tuv xml:lang="bn"><seg>এই API-এর মাধ্যমে অনুমোদিত-সম্প্রদায় সম্পাদনা সমর্থিত নয়</seg></tuv>
-      <tuv xml:lang="es"><seg>La edición comunitaria permitida no se admite a través de esta API</seg></tuv>
-      <tuv xml:lang="fr"><seg>Modification de communauté autorisée non prise en charge via cette API</seg></tuv>
-      <tuv xml:lang="hi"><seg>इस एपीआई के माध्यम से स्वीकृत-सामुदायिक संपादन समर्थित नहीं है</seg></tuv>
-      <tuv xml:lang="it"><seg>La modifica consentita dalla community non è supportata tramite questa API</seg></tuv>
-      <tuv xml:lang="nl"><seg>Toegestane communitybewerking wordt niet ondersteund via deze API</seg></tuv>
-      <tuv xml:lang="te"><seg>ఈ API ద్వారా అనుమతించబడిన కమ్యూనిటీ సవరణకు మద్దతు లేదు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>此 API 不支援允許的社群編輯</seg></tuv>
-    <tuv xml:lang="ru"><seg>Редактирование, разрешенное сообществом, не поддерживается через этот API.</seg></tuv><tuv xml:lang="he"><seg>עריכה מותרת בקהילה אינה נתמכת באמצעות ממשק API זה</seg></tuv><tuv xml:lang="uk"><seg>Дозволене редагування спільноти не підтримується через цей API</seg></tuv><tuv xml:lang="lou"><seg>Allowed-community editing pa supported via sa-a API</seg></tuv><tuv xml:lang="pl"><seg>Edycja dozwolona przez społeczność nie jest obsługiwana za pośrednictwem tego interfejsu API</seg></tuv><tuv xml:lang="tr"><seg>İzin verilen topluluk düzenlemesi bu API aracılığıyla desteklenmiyor</seg></tuv><tuv xml:lang="de"><seg>Zugelassene Community-Bearbeitung wird über diese API nicht unterstützt</seg></tuv><tuv xml:lang="zh-cn"><seg>此 API 不支持允许的社区编辑</seg></tuv><tuv xml:lang="ja-jp"><seg>許可されたコミュニティ編集は、この API ではサポートされていません</seg></tuv><tuv xml:lang="nb"><seg>Tillatt fellesskapsredigering støttes ikke via denne API-en</seg></tuv><tuv xml:lang="pt"><seg>A edição permitida pela comunidade não é compatível com esta API</seg></tuv><tuv xml:lang="sv"><seg>Tillåten gemenskapsredigering stöds inte via detta API</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Action Menus">
       <tuv xml:lang="en-us"><seg>Action Menus</seg></tuv>
       <tuv xml:lang="ar"><seg>قوائم الإجراءات</seg></tuv>
@@ -3510,30 +3498,6 @@
       <tuv xml:lang="te"><seg>ఈ API ద్వారా యాక్షన్ మెను సృష్టించడానికి / నవీకరించడానికి / తొలగించడానికి మద్దతు లేదు</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>此 API 不支援操作選單建立/更新/刪除</seg></tuv>
     <tuv xml:lang="ru"><seg>Меню действий «Создание/обновление/удаление» не поддерживается через этот API.</seg></tuv><tuv xml:lang="he"><seg>תפריט פעולה יצירה / עדכון / מחיקה אינו נתמך באמצעות API זה</seg></tuv><tuv xml:lang="uk"><seg>Меню дій створити/оновити/видалити не підтримується цим API</seg></tuv><tuv xml:lang="lou"><seg>Action menu kréyé / mizajou / efase pa supported via sa-a API</seg></tuv><tuv xml:lang="pl"><seg>Tworzenie/aktualizacja/usuwanie menu akcji nie jest obsługiwane przez ten interfejs API</seg></tuv><tuv xml:lang="tr"><seg>Eylem menüsü oluşturma / güncelleme / silme bu API aracılığıyla desteklenmiyor</seg></tuv><tuv xml:lang="de"><seg>Aktionsmenü erstellen/aktualisieren/löschen wird über diese API nicht unterstützt</seg></tuv><tuv xml:lang="zh-cn"><seg>此 API 不支持操作菜单创建/更新/删除</seg></tuv><tuv xml:lang="ja-jp"><seg>アクション メニューの作成/更新/削除は、この API ではサポートされていません</seg></tuv><tuv xml:lang="nb"><seg>Handlingsmeny opprette / oppdatere / slette støttes ikke via denne API</seg></tuv><tuv xml:lang="pt"><seg>Menu de ação criar/atualizar/excluir não suportado por esta API</seg></tuv><tuv xml:lang="sv"><seg>Åtgärdsmeny skapa / uppdatera / ta bort stöds inte via detta API</seg></tuv></tu>
-    <tu tuid="perc.ui.developer@Cascading child menu composition not supported via this API">
-      <tuv xml:lang="en-us"><seg>Cascading child menu composition not supported via this API</seg></tuv>
-      <tuv xml:lang="ar"><seg>تكوين القائمة الفرعية المتتالية غير مدعوم عبر واجهة برمجة التطبيقات هذه</seg></tuv>
-      <tuv xml:lang="bn"><seg>এই API এর মাধ্যমে ক্যাসকেডিং চাইল্ড মেনু কম্পোজিশন সমর্থিত নয়</seg></tuv>
-      <tuv xml:lang="es"><seg>La composición del menú secundario en cascada no es compatible con esta API</seg></tuv>
-      <tuv xml:lang="fr"><seg>La composition du menu enfant en cascade n'est pas prise en charge via cette API</seg></tuv>
-      <tuv xml:lang="hi"><seg>इस एपीआई के माध्यम से कैस्केडिंग चाइल्ड मेनू संरचना समर्थित नहीं है</seg></tuv>
-      <tuv xml:lang="it"><seg>Composizione del menu figlio a cascata non supportata tramite questa API</seg></tuv>
-      <tuv xml:lang="nl"><seg>Trapsgewijze samenstelling van onderliggende menu's wordt niet ondersteund via deze API</seg></tuv>
-      <tuv xml:lang="te"><seg>ఈ API ద్వారా క్యాస్కేడింగ్ చైల్డ్ మెను కూర్పుకు మద్దతు లేదు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>此 API 不支援級聯子選單組合</seg></tuv>
-    <tuv xml:lang="ru"><seg>Каскадная композиция дочернего меню не поддерживается через этот API.</seg></tuv><tuv xml:lang="he"><seg>הרכב תפריט ילד מדורג אינו נתמך באמצעות ממשק API זה</seg></tuv><tuv xml:lang="uk"><seg>Складання каскадного дочірнього меню не підтримується цим API</seg></tuv><tuv xml:lang="lou"><seg>Cascading child menu composition pa supported via sa-a API</seg></tuv><tuv xml:lang="pl"><seg>Kaskadowa kompozycja menu podrzędnego nie jest obsługiwana przez ten interfejs API</seg></tuv><tuv xml:lang="tr"><seg>Basamaklı alt menü kompozisyonu bu API aracılığıyla desteklenmiyor</seg></tuv><tuv xml:lang="de"><seg>Kaskadierende untergeordnete Menüzusammensetzung wird über diese API nicht unterstützt</seg></tuv><tuv xml:lang="zh-cn"><seg>此 API 不支持级联子菜单组合</seg></tuv><tuv xml:lang="ja-jp"><seg>この API ではカスケード子メニューの構成はサポートされていません</seg></tuv><tuv xml:lang="nb"><seg>Sammensetning av underordnet meny støttes ikke via denne API-en</seg></tuv><tuv xml:lang="pt"><seg>A composição do menu filho em cascata não é compatível com esta API</seg></tuv><tuv xml:lang="sv"><seg>Sammansättning av underordnad meny stöds inte via detta API</seg></tuv></tu>
-    <tu tuid="perc.ui.developer@Visibility context editing not supported via this API">
-      <tuv xml:lang="en-us"><seg>Visibility context editing not supported via this API</seg></tuv>
-      <tuv xml:lang="ar"><seg>تحرير سياق الرؤية غير مدعوم عبر واجهة برمجة التطبيقات هذه</seg></tuv>
-      <tuv xml:lang="bn"><seg>এই API এর মাধ্যমে দৃশ্যমানতা প্রসঙ্গ সম্পাদনা সমর্থিত নয়</seg></tuv>
-      <tuv xml:lang="es"><seg>La edición del contexto de visibilidad no se admite a través de esta API</seg></tuv>
-      <tuv xml:lang="fr"><seg>Modification du contexte de visibilité non prise en charge via cette API</seg></tuv>
-      <tuv xml:lang="hi"><seg>इस एपीआई के माध्यम से दृश्यता संदर्भ संपादन समर्थित नहीं है</seg></tuv>
-      <tuv xml:lang="it"><seg>La modifica del contesto di visibilità non è supportata tramite questa API</seg></tuv>
-      <tuv xml:lang="nl"><seg>Bewerking van zichtbaarheidscontext wordt niet ondersteund via deze API</seg></tuv>
-      <tuv xml:lang="te"><seg>ఈ API ద్వారా దృశ్యమానత సందర్భ సవరణకు మద్దతు లేదు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>不支援通過此 API 進行可見性上下文編輯</seg></tuv>
-    <tuv xml:lang="ru"><seg>Редактирование контекста видимости не поддерживается через этот API.</seg></tuv><tuv xml:lang="he"><seg>עריכת הקשר נראות אינה נתמכת באמצעות ממשק API זה</seg></tuv><tuv xml:lang="uk"><seg>Редагування контексту видимості не підтримується через цей API</seg></tuv><tuv xml:lang="lou"><seg>Visibility context editing pa supported via sa-a API</seg></tuv><tuv xml:lang="pl"><seg>Edycja kontekstu widoczności nie jest obsługiwana przez ten interfejs API</seg></tuv><tuv xml:lang="tr"><seg>Görünürlük bağlamı düzenleme bu API aracılığıyla desteklenmiyor</seg></tuv><tuv xml:lang="de"><seg>Die Bearbeitung des Sichtbarkeitskontexts wird über diese API nicht unterstützt</seg></tuv><tuv xml:lang="zh-cn"><seg>不支持通过此 API 进行可见性上下文编辑</seg></tuv><tuv xml:lang="ja-jp"><seg>この API では可視性コンテキストの編集はサポートされていません</seg></tuv><tuv xml:lang="nb"><seg>Synlighetskontekstredigering støttes ikke via denne API</seg></tuv><tuv xml:lang="pt"><seg>A edição do contexto de visibilidade não é compatível com esta API</seg></tuv><tuv xml:lang="sv"><seg>Synlighetskontextredigering stöds inte via detta API</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Searches">
       <tuv xml:lang="en-us"><seg>Searches</seg></tuv>
       <tuv xml:lang="ar"><seg>عمليات البحث</seg></tuv>
@@ -3869,18 +3833,6 @@
       <tuv xml:lang="te"><seg>ఈ API ద్వారా సృష్టించడానికి / నవీకరించడానికి / తొలగించడానికి మద్దతు లేదు</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>不支援通過此 API 建立/更新/刪除檢視</seg></tuv>
     <tuv xml:lang="ru"><seg>Просмотр создания/обновления/удаления не поддерживается через этот API.</seg></tuv><tuv xml:lang="he"><seg>הצג יצירה/עדכון/מחיקה לא נתמך באמצעות ממשק API זה</seg></tuv><tuv xml:lang="uk"><seg>Перегляд створення/оновлення/видалення не підтримується через цей API</seg></tuv><tuv xml:lang="lou"><seg>Vwè kréyé / mizajou / efase pa supported via sa-a API</seg></tuv><tuv xml:lang="pl"><seg>Wyświetlanie tworzenia/aktualizowania/usuwania nie jest obsługiwane przez ten interfejs API</seg></tuv><tuv xml:lang="tr"><seg>Oluşturma/güncelleme/silme görüntüleme bu API aracılığıyla desteklenmiyor</seg></tuv><tuv xml:lang="de"><seg>Das Erstellen/Aktualisieren/Löschen von Ansichten wird über diese API nicht unterstützt</seg></tuv><tuv xml:lang="zh-cn"><seg>不支持通过此 API 创建/更新/删除视图</seg></tuv><tuv xml:lang="ja-jp"><seg>この API ではビューの作成/更新/削除はサポートされていません</seg></tuv><tuv xml:lang="nb"><seg>Vis opprette / oppdatere / slette støttes ikke via denne API</seg></tuv><tuv xml:lang="pt"><seg>Ver criação/atualização/exclusão não suportada por esta API</seg></tuv><tuv xml:lang="sv"><seg>Visa skapa / uppdatera / ta bort stöds inte via detta API</seg></tuv></tu>
-    <tu tuid="perc.ui.developer@View field criterion editing not supported via this API">
-      <tuv xml:lang="en-us"><seg>View field criterion editing not supported via this API</seg></tuv>
-      <tuv xml:lang="ar"><seg>عرض تعديل معيار الحقل غير مدعوم عبر واجهة برمجة التطبيقات هذه</seg></tuv>
-      <tuv xml:lang="bn"><seg>এই API এর মাধ্যমে ক্ষেত্র মানদণ্ড সম্পাদনা সমর্থিত নয় দেখুন</seg></tuv>
-      <tuv xml:lang="es"><seg>La edición de criterios de campo de visualización no se admite a través de esta API</seg></tuv>
-      <tuv xml:lang="fr"><seg>Modification des critères de champ d'affichage non prise en charge via cette API</seg></tuv>
-      <tuv xml:lang="hi"><seg>फ़ील्ड मानदंड संपादन देखें इस एपीआई के माध्यम से समर्थित नहीं है</seg></tuv>
-      <tuv xml:lang="it"><seg>Visualizza la modifica del criterio del campo non supportata tramite questa API</seg></tuv>
-      <tuv xml:lang="nl"><seg>Bewerken van veldcriteria bekijken wordt niet ondersteund via deze API</seg></tuv>
-      <tuv xml:lang="te"><seg>ఈ API ద్వారా ఫీల్డ్ ప్రమాణాల సవరణకు మద్దతు లేదు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>通過此 API 不支援檢視欄位條件編輯</seg></tuv>
-    <tuv xml:lang="ru"><seg>Редактирование критериев поля просмотра не поддерживается через этот API.</seg></tuv><tuv xml:lang="he"><seg>עריכת קריטריוני שדה לא נתמכת באמצעות ממשק API זה</seg></tuv><tuv xml:lang="uk"><seg>Редагування критерію поля перегляду не підтримується цим API</seg></tuv><tuv xml:lang="lou"><seg>Vwè field criterion editing pa supported via sa-a API</seg></tuv><tuv xml:lang="pl"><seg>Edycja kryteriów pola widoku nie jest obsługiwana przez ten interfejs API</seg></tuv><tuv xml:lang="tr"><seg>Görüntüleme alanı ölçütü düzenlemesi bu API aracılığıyla desteklenmiyor</seg></tuv><tuv xml:lang="de"><seg>Die Bearbeitung von Ansichtsfeldkriterien wird über diese API nicht unterstützt</seg></tuv><tuv xml:lang="zh-cn"><seg>通过此 API 不支持查看字段条件编辑</seg></tuv><tuv xml:lang="ja-jp"><seg>この API ではビュー フィールド基準の編集はサポートされていません</seg></tuv><tuv xml:lang="nb"><seg>Redigering av visningsfeltkriterier støttes ikke via denne API</seg></tuv><tuv xml:lang="pt"><seg>A edição de critérios de campo de visualização não é compatível com esta API</seg></tuv><tuv xml:lang="sv"><seg>Redigering av vyfältskriterium stöds inte via detta API</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Searches are a separate catalog (Developer Searches / UI-06)">
       <tuv xml:lang="en-us"><seg>Searches are a separate catalog (Developer Searches / UI-06)</seg></tuv>
       <tuv xml:lang="ar"><seg>عمليات البحث عبارة عن كتالوج منفصل (عمليات بحث المطورين / UI-06)</seg></tuv>
@@ -4481,30 +4433,6 @@
       <tuv xml:lang="nl"><seg>De werkstroomassociatie van het inhoudstype wordt bewerkt in het detailpaneel van het inhoudstype</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>內容型別工作流關聯在內容型別詳細資訊面板上編輯</seg></tuv>
     <tuv xml:lang="ru"><seg>Связь с рабочим процессом типа контента редактируется на панели сведений о типе контента.</seg></tuv><tuv xml:lang="he"><seg>שיוך זרימת העבודה של סוג תוכן נערך בחלונית הפרטים של סוג התוכן</seg></tuv><tuv xml:lang="uk"><seg>Зв’язок робочого циклу типу вмісту редагується на панелі деталей типу вмісту</seg></tuv><tuv xml:lang="lou"><seg>Kontni tip workflow association sé edited asou la kontni tip detail panel</seg></tuv><tuv xml:lang="pl"><seg>Powiązanie przepływu pracy z typem zawartości można edytować w panelu szczegółów typu zawartości</seg></tuv><tuv xml:lang="tr"><seg>İçerik türü iş akışı ilişkisi, içerik türü ayrıntı panelinde düzenlenir</seg></tuv><tuv xml:lang="te"><seg>కంటెంట్ రకం వర్క్‌ఫ్లో అసోసియేషన్ కంటెంట్ రకం వివరాల ప్యానెల్‌లో సవరించబడింది</seg></tuv><tuv xml:lang="de"><seg>Die Zuordnung des Inhaltstyp-Workflows wird im Detailbereich des Inhaltstyps bearbeitet</seg></tuv><tuv xml:lang="zh-cn"><seg>内容类型工作流关联在内容类型详细信息面板上编辑</seg></tuv><tuv xml:lang="ja-jp"><seg>コンテンツ タイプのワークフローの関連付けは、コンテンツ タイプの詳細パネルで編集されます</seg></tuv><tuv xml:lang="nb"><seg>Arbeidsflyttilknytning for innholdstype redigeres i detaljpanelet for innholdstype</seg></tuv><tuv xml:lang="pt"><seg>A associação do fluxo de trabalho do tipo de conteúdo é editada no painel de detalhes do tipo de conteúdo</seg></tuv><tuv xml:lang="sv"><seg>Arbetsflödesassociation för innehållstyp redigeras på detaljpanelen för innehållstyp</seg></tuv></tu>
-    <tu tuid="perc.ui.developer@Not implemented yet">
-      <tuv xml:lang="en-us"><seg>Not implemented yet</seg></tuv>
-      <tuv xml:lang="ar"><seg>لم يتم تنفيذها بعد</seg></tuv>
-      <tuv xml:lang="bn"><seg>এখনো বাস্তবায়ন হয়নি</seg></tuv>
-      <tuv xml:lang="es"><seg>Aún no implementado</seg></tuv>
-      <tuv xml:lang="fr"><seg>Pas encore mis en œuvre</seg></tuv>
-      <tuv xml:lang="hi"><seg>अभी तक लागू नहीं हुआ</seg></tuv>
-      <tuv xml:lang="it"><seg>Non ancora implementato</seg></tuv>
-      <tuv xml:lang="nl"><seg>Nog niet geïmplementeerd</seg></tuv>
-      <tuv xml:lang="te"><seg>ఇంకా అమలు కాలేదు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>尚未實施</seg></tuv>
-    <tuv xml:lang="ru"><seg>Еще не реализовано</seg></tuv><tuv xml:lang="he"><seg>עדיין לא מיושם</seg></tuv><tuv xml:lang="uk"><seg>Ще не реалізовано</seg></tuv><tuv xml:lang="lou"><seg>Pa implemented yet</seg></tuv><tuv xml:lang="pl"><seg>Jeszcze nie wdrożone</seg></tuv><tuv xml:lang="tr"><seg>Henüz uygulanmadı</seg></tuv><tuv xml:lang="de"><seg>Noch nicht implementiert</seg></tuv><tuv xml:lang="zh-cn"><seg>尚未实施</seg></tuv><tuv xml:lang="ja-jp"><seg>まだ実装されていません</seg></tuv><tuv xml:lang="nb"><seg>Ikke implementert ennå</seg></tuv><tuv xml:lang="pt"><seg>Ainda não implementado</seg></tuv><tuv xml:lang="sv"><seg>Inte implementerat ännu</seg></tuv></tu>
-    <tu tuid="perc.ui.developer@This section is planned for Developer P0. See docs/ai-generated/tasks/developer-module-p0 and docs/developer-module.">
-      <tuv xml:lang="en-us"><seg>This section is planned for Developer P0. See docs/ai-generated/tasks/developer-module-p0 and docs/developer-module.</seg></tuv>
-      <tuv xml:lang="ar"><seg>تم التخطيط لهذا القسم للمطور P0. راجع docs/ai-generated/tasks/developer-module-p0 وdocs/developer-module.</seg></tuv>
-      <tuv xml:lang="bn"><seg>এই বিভাগটি বিকাশকারী P0 এর জন্য পরিকল্পনা করা হয়েছে৷ ডক্স/এআই-জেনারেটেড/টাস্ক/ডেভেলপার-মডিউল-পি0 এবং ডক্স/ডেভেলপার-মডিউল দেখুন।</seg></tuv>
-      <tuv xml:lang="es"><seg>Esta sección está prevista para el desarrollador P0. Consulte docs/ai-generated/tasks/developer-module-p0 y docs/developer-module.</seg></tuv>
-      <tuv xml:lang="fr"><seg>Cette section est prévue pour le développeur P0. Voir docs/ai-generated/tasks/developer-module-p0 et docs/developer-module.</seg></tuv>
-      <tuv xml:lang="hi"><seg>यह अनुभाग डेवलपर P0 के लिए नियोजित है। डॉक्स/एआई-जेनरेटेड/टास्क/डेवलपर-मॉड्यूल-पी0 और डॉक्स/डेवलपर-मॉड्यूल देखें।</seg></tuv>
-      <tuv xml:lang="it"><seg>Questa sezione è prevista per lo sviluppatore P0. Vedi docs/ai-generated/tasks/developer-module-p0 e docs/developer-module.</seg></tuv>
-      <tuv xml:lang="nl"><seg>Deze sectie is gepland voor Developer P0. Zie docs/ai-generated/tasks/developer-module-p0 en docs/developer-module.</seg></tuv>
-      <tuv xml:lang="te"><seg>ఈ విభాగం డెవలపర్ P0 కోసం ప్లాన్ చేయబడింది. docs/ai-generated/tasks/developer-module-p0 మరియు docs/developer-module చూడండి.</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>此部分計劃用於 Developer P0。請參閱 docs/ai- generated/tasks/developer-module-p0 和 docs/developer-module。</seg></tuv>
-    <tuv xml:lang="ru"><seg>Этот раздел запланирован для разработчика P0. См. документы/ai-generated/tasks/developer-module-p0 и docs/developer-module.</seg></tuv><tuv xml:lang="he"><seg>חלק זה מתוכנן עבור מפתח P0. ראה docs/ai-generated/tasks/developer-module-p0 ו-docs/developer-module.</seg></tuv><tuv xml:lang="uk"><seg>Цей розділ планується для розробника P0. Перегляньте docs/ai-generated/tasks/developer-module-p0 і docs/developer-module.</seg></tuv><tuv xml:lang="lou"><seg>Sa-a section sé planned pou Developer P0. See docs/ai-generated/tasks/developer-module-p0 épi docs/developer-module.</seg></tuv><tuv xml:lang="pl"><seg>Ta sekcja jest przewidziana dla programisty P0. Zobacz docs/ai-generated/tasks/developer-module-p0 i docs/developer-module.</seg></tuv><tuv xml:lang="tr"><seg>Bu bölüm Geliştirici P0 için planlanmıştır. Bkz. docs/ai-generous/tasks/developer-module-p0 ve docs/developer-module.</seg></tuv><tuv xml:lang="de"><seg>Dieser Abschnitt ist für Entwickler P0 geplant. Siehe docs/ai-generated/tasks/developer-module-p0 und docs/developer-module.</seg></tuv><tuv xml:lang="zh-cn"><seg>此部分计划用于 Developer P0。请参阅 docs/ai- generated/tasks/developer-module-p0 和 docs/developer-module。</seg></tuv><tuv xml:lang="ja-jp"><seg>このセクションは開発者 P0 向けに計画されています。 docs/ai-generated/tasks/developer-module-p0 および docs/developer-module を参照してください。</seg></tuv><tuv xml:lang="nb"><seg>Denne delen er planlagt for utvikler P0. Se docs/ai-generated/tasks/developer-module-p0 og docs/developer-module.</seg></tuv><tuv xml:lang="pt"><seg>Esta seção está planejada para o Desenvolvedor P0. Consulte docs/ai-generated/tasks/developer-module-p0 e docs/developer-module.</seg></tuv><tuv xml:lang="sv"><seg>Det här avsnittet är planerat för utvecklare P0. Se docs/ai-generated/tasks/developer-module-p0 och docs/developer-module.</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Sites">
       <tuv xml:lang="en-us"><seg>Sites</seg></tuv>
       <tuv xml:lang="bn"><seg>সাইট</seg></tuv>
@@ -4650,10 +4578,6 @@
       <tuv xml:lang="en-us"><seg>User control create / edit / delete not supported via this API</seg></tuv>
       <tuv xml:lang="bn"><seg>ব্যবহারকারী নিয়ন্ত্রণ এই API এর মাধ্যমে তৈরি/সম্পাদনা/মুছে ফেলা সমর্থিত নয়</seg></tuv>
     <tuv xml:lang="fr-ca"><seg>Contrôle utilisateur créer/modifier/supprimer non pris en charge via cette API</seg></tuv><tuv xml:lang="ru"><seg>Пользовательский контроль создания/редактирования/удаления не поддерживается через этот API.</seg></tuv><tuv xml:lang="he"><seg>בקרת משתמש יצירה/עריכה/מחיקה אינה נתמכת באמצעות ממשק API זה</seg></tuv><tuv xml:lang="uk"><seg>Керування користувачами створення/редагування/видалення не підтримується через цей API</seg></tuv><tuv xml:lang="lou"><seg>Itilizatè control kréyé / édité / efase pa supported via sa-a API</seg></tuv><tuv xml:lang="pl"><seg>Kontrola użytkownika dotycząca tworzenia/edycji/usuwania nie jest obsługiwana przez ten interfejs API</seg></tuv><tuv xml:lang="tr"><seg>Kullanıcı kontrolü oluşturma / düzenleme / silme bu API aracılığıyla desteklenmiyor</seg></tuv><tuv xml:lang="hi"><seg>उपयोगकर्ता नियंत्रण बनाएं/संपादित करें/हटाएं इस एपीआई के माध्यम से समर्थित नहीं है</seg></tuv><tuv xml:lang="te"><seg>ఈ API ద్వారా వినియోగదారు నియంత్రణ సృష్టించడానికి / సవరించడానికి / తొలగించడానికి మద్దతు లేదు</seg></tuv><tuv xml:lang="es"><seg>El control de usuario para crear/editar/eliminar no se admite a través de esta API</seg></tuv><tuv xml:lang="fr"><seg>Contrôle utilisateur créer/modifier/supprimer non pris en charge via cette API</seg></tuv><tuv xml:lang="de"><seg>Das Erstellen/Bearbeiten/Löschen der Benutzersteuerung wird über diese API nicht unterstützt</seg></tuv><tuv xml:lang="zh-cn"><seg>不支持通过此 API 创建/编辑/删除用户控件</seg></tuv><tuv xml:lang="ar"><seg>تحكم المستخدم في الإنشاء/التحرير/الحذف غير مدعوم عبر واجهة برمجة التطبيقات هذه</seg></tuv><tuv xml:lang="it"><seg>La creazione/modifica/eliminazione del controllo utente non è supportata tramite questa API</seg></tuv><tuv xml:lang="ja-jp"><seg>この API ではユーザー コントロールの作成/編集/削除はサポートされていません</seg></tuv><tuv xml:lang="nb"><seg>Brukerkontroll opprette / redigere / slette støttes ikke via denne API</seg></tuv><tuv xml:lang="nl"><seg>Gebruikersbeheer maken/bewerken/verwijderen wordt niet ondersteund via deze API</seg></tuv><tuv xml:lang="pt"><seg>Criação/edição/exclusão de controle de usuário não suportada por esta API</seg></tuv><tuv xml:lang="sv"><seg>Användarkontroll skapa / redigera / ta bort stöds inte via detta API</seg></tuv><tuv xml:lang="zh-tw"><seg>不支援通過此 API 建立/編輯/刪除使用者控制元件</seg></tuv></tu>
-    <tu tuid="perc.ui.developer@Control XSL source editing not supported via this API">
-      <tuv xml:lang="en-us"><seg>Control XSL source editing not supported via this API</seg></tuv>
-      <tuv xml:lang="bn"><seg>নিয়ন্ত্রণ XSL উৎস সম্পাদনা এই API এর মাধ্যমে সমর্থিত নয়</seg></tuv>
-    <tuv xml:lang="fr-ca"><seg>Contrôler l'édition des sources XSL non pris en charge via cette API</seg></tuv><tuv xml:lang="ru"><seg>Редактирование исходного кода Control XSL не поддерживается через этот API.</seg></tuv><tuv xml:lang="he"><seg>שליטה בעריכת מקור XSL אינה נתמכת באמצעות ממשק API זה</seg></tuv><tuv xml:lang="uk"><seg>Керування вихідним кодом XSL не підтримується через цей API</seg></tuv><tuv xml:lang="lou"><seg>Control XSL source editing pa supported via sa-a API</seg></tuv><tuv xml:lang="pl"><seg>Kontrola edycji źródła XSL nie jest obsługiwana przez ten interfejs API</seg></tuv><tuv xml:lang="tr"><seg>Kontrol XSL kaynak düzenlemesi bu API aracılığıyla desteklenmiyor</seg></tuv><tuv xml:lang="hi"><seg>नियंत्रण XSL स्रोत संपादन इस API के माध्यम से समर्थित नहीं है</seg></tuv><tuv xml:lang="te"><seg>ఈ API ద్వారా కంట్రోల్ XSL సోర్స్ సవరణకు మద్దతు లేదు</seg></tuv><tuv xml:lang="es"><seg>Controlar la edición de código fuente XSL no admitida a través de esta API</seg></tuv><tuv xml:lang="fr"><seg>Contrôler l'édition des sources XSL non pris en charge via cette API</seg></tuv><tuv xml:lang="de"><seg>Die Bearbeitung von Steuer-XSL-Quellen wird über diese API nicht unterstützt</seg></tuv><tuv xml:lang="zh-cn"><seg>不支持通过此 API 控制 XSL 源代码编辑</seg></tuv><tuv xml:lang="ar"><seg>التحكم في تحرير مصدر XSL غير مدعوم عبر واجهة برمجة التطبيقات هذه</seg></tuv><tuv xml:lang="it"><seg>Controlla la modifica dell'origine XSL non supportata tramite questa API</seg></tuv><tuv xml:lang="ja-jp"><seg>この API ではコントロール XSL ソース編集はサポートされていません</seg></tuv><tuv xml:lang="nb"><seg>Kontroll XSL-kilderedigering støttes ikke via denne API</seg></tuv><tuv xml:lang="nl"><seg>Beheer XSL-bronbewerking wordt niet ondersteund via deze API</seg></tuv><tuv xml:lang="pt"><seg>Controlar a edição de origem XSL não suportada por esta API</seg></tuv><tuv xml:lang="sv"><seg>Styr XSL-källredigering stöds inte via detta API</seg></tuv><tuv xml:lang="zh-tw"><seg>不支援通過此 API 控制 XSL 原始碼編輯</seg></tuv></tu>
     <tu tuid="perc.ui.developer@New-search defaults">
       <tuv xml:lang="en-us"><seg>New-search defaults</seg></tuv>
     <tuv xml:lang="de"><seg>Standardeinstellungen für die neue Suche</seg></tuv><tuv xml:lang="lou"><seg>New-search defaults</seg></tuv><tuv xml:lang="ar"><seg>إعدادات البحث الجديدة الافتراضية</seg></tuv><tuv xml:lang="bn"><seg>নতুন সার্চ ডিফল্ট</seg></tuv><tuv xml:lang="es"><seg>Valores predeterminados de nueva búsqueda</seg></tuv><tuv xml:lang="fr"><seg>Valeurs par défaut des nouvelles recherches</seg></tuv><tuv xml:lang="he"><seg>ברירת מחדל של חיפוש חדש</seg></tuv><tuv xml:lang="hi"><seg>नई खोज डिफ़ॉल्ट</seg></tuv><tuv xml:lang="it"><seg>Impostazioni predefinite della nuova ricerca</seg></tuv><tuv xml:lang="nl"><seg>Standaardwaarden voor nieuwe zoekopdrachten</seg></tuv><tuv xml:lang="pl"><seg>Ustawienia domyślne nowego wyszukiwania</seg></tuv><tuv xml:lang="pt"><seg>Padrões de nova pesquisa</seg></tuv><tuv xml:lang="ru"><seg>Настройки по умолчанию для нового поиска</seg></tuv><tuv xml:lang="sv"><seg>Standardinställningar för ny sökning</seg></tuv><tuv xml:lang="te"><seg>కొత్త-శోధన డిఫాల్ట్‌లు</seg></tuv><tuv xml:lang="tr"><seg>Yeni arama varsayılanları</seg></tuv><tuv xml:lang="uk"><seg>Новий пошук за умовчанням</seg></tuv><tuv xml:lang="zh-cn"><seg>新搜索默认值</seg></tuv><tuv xml:lang="zh-tw"><seg>新搜尋預設值</seg></tuv><tuv xml:lang="ja-jp"><seg>新規検索のデフォルト</seg></tuv></tu>
@@ -6173,9 +6097,6 @@
     <tu tuid="perc.ui.developer@Allowed types &amp; templates">
       <tuv xml:lang="en-us"><seg>Allowed types &amp; templates</seg></tuv>
     </tu>
-    <tu tuid="perc.ui.developer@Allowed-community editing is not in this chrome.">
-      <tuv xml:lang="en-us"><seg>Allowed-community editing is not in this chrome.</seg></tuv>
-    </tu>
     <tu tuid="perc.ui.developer@Already associated — pick another workflow.">
       <tuv xml:lang="en-us"><seg>Already associated — pick another workflow.</seg></tuv>
     </tu>
@@ -6814,9 +6735,6 @@
     </tu>
     <tu tuid="perc.ui.developer@Config file must be a simple file name (no path separators or '..').">
       <tuv xml:lang="en-us"><seg>Config file must be a simple file name (no path separators or '..').</seg></tuv>
-    </tu>
-    <tu tuid="perc.ui.developer@Configuration create / update / save not supported via this API">
-      <tuv xml:lang="en-us"><seg>Configuration create / update / save not supported via this API</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Configuration is locked by another user.">
       <tuv xml:lang="en-us"><seg>Configuration is locked by another user.</seg></tuv>
@@ -7977,9 +7895,6 @@
     <tu tuid="perc.ui.developer@Default sort">
       <tuv xml:lang="en-us"><seg>Default sort</seg></tuv>
     </tu>
-    <tu tuid="perc.ui.developer@Default sort column and direction can be set on user formats.">
-      <tuv xml:lang="en-us"><seg>Default sort column and direction can be set on user formats.</seg></tuv>
-    </tu>
     <tu tuid="perc.ui.developer@Default text">
       <tuv xml:lang="en-us"><seg>Default text</seg></tuv>
     </tu>
@@ -8570,9 +8485,6 @@
     </tu>
     <tu tuid="perc.ui.developer@Extension init parameters">
       <tuv xml:lang="en-us"><seg>Extension init parameters</seg></tuv>
-    </tu>
-    <tu tuid="perc.ui.developer@Extension method map editing not supported via this chrome">
-      <tuv xml:lang="en-us"><seg>Extension method map editing not supported via this chrome</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Extension name is invalid. Use a Java identifier (letters, digits, _, $).">
       <tuv xml:lang="en-us"><seg>Extension name is invalid. Use a Java identifier (letters, digits, _, $).</seg></tuv>
@@ -9591,9 +9503,6 @@
     </tu>
     <tu tuid="perc.ui.developer@Locked. Activate for lock details.">
       <tuv xml:lang="en-us"><seg>Locked. Activate for lock details.</seg></tuv>
-    </tu>
-    <tu tuid="perc.ui.developer@Locking and concurrent edit are not exposed on this Developer surface">
-      <tuv xml:lang="en-us"><seg>Locking and concurrent edit are not exposed on this Developer surface</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Lookup">
       <tuv xml:lang="en-us"><seg>Lookup</seg></tuv>
@@ -10872,9 +10781,6 @@
     </tu>
     <tu tuid="perc.ui.developer@Rows">
       <tuv xml:lang="en-us"><seg>Rows</seg></tuv>
-    </tu>
-    <tu tuid="perc.ui.developer@Rule and parameter editing not supported via this chrome">
-      <tuv xml:lang="en-us"><seg>Rule and parameter editing not supported via this chrome</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Rules and create">
       <tuv xml:lang="en-us"><seg>Rules and create</seg></tuv>
@@ -12632,9 +12538,6 @@
     <tu tuid="perc.ui.developer@Uploading icon...">
       <tuv xml:lang="en-us"><seg>Uploading icon...</seg></tuv>
     </tu>
-    <tu tuid="perc.ui.developer@Usage / command / visibility tab completeness is a later slice.">
-      <tuv xml:lang="en-us"><seg>Usage / command / visibility tab completeness is a later slice.</seg></tuv>
-    </tu>
     <tu tuid="perc.ui.developer@Use a letter-start handler name and a ../sys_* or ../rx_* path ending in .html, .xml, or .jsp (or leave href empty).">
       <tuv xml:lang="en-us"><seg>Use a letter-start handler name and a ../sys_* or ../rx_* path ending in .html, .xml, or .jsp (or leave href empty).</seg></tuv>
     </tu>
@@ -12841,9 +12744,6 @@
     </tu>
     <tu tuid="perc.ui.developer@Workflow step saved.">
       <tuv xml:lang="en-us"><seg>Workflow step saved.</seg></tuv>
-    </tu>
-    <tu tuid="perc.ui.developer@Workflow update / delete is not supported from this Developer surface">
-      <tuv xml:lang="en-us"><seg>Workflow update / delete is not supported from this Developer surface</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Writable">
       <tuv xml:lang="en-us"><seg>Writable</seg></tuv>
