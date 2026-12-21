@@ -546,89 +546,131 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
     updateJobStatus(dependency, jobHandle);
 
     // if included multiple times in package, just skip
-    if (!ctx.isDependencyInstalled(dependency, root)) {
-      // if already installed at all, add skip to log
-      if (ctx.isDependencyInstalled(dependency)) {
-        depHandler.addTransactionLogEntry(
-            dependency,
-            ctx,
-            PSTransactionSummary.TYPE_SKIPPED,
-            PSTransactionSummary.TYPE_SKIPPED,
-            PSTransactionSummary.ACTION_SKIPPED_ALREADY_INSTALLED);
-      } else {
-        // Dependency not yet installed, hold it.
-        ctx.setCurrentDependency(dependency);
-        try {
-          PSApplicationIDTypes idTypes = null;
-          if (dependency.supportsIdTypes()) {
-            // get id types from archive, set on context
-            idTypes = archiveHandler.getIdTypes(dependency);
-            if (idTypes == null) {
-              Object[] args = {dependency.getObjectTypeName(), dependency.getDependencyId()};
-              throw new PSDeployException(DeploymentErrorCodes.MISSING_ID_TYPES, args);
-            }
-            ctx.setIdTypes(idTypes);
-          }
-          depHandler.installDependencyFiles(tok, archiveHandler, dependency, ctx);
-          // Check for null pkgGuid
-          if (ctx.getPkgGuid() == null) {
-            throw new PSDeployException(DeploymentErrorCodes.MISSING_PKG_GUID);
-          }
+    if (ctx.isDependencyInstalled(dependency, root)) return;
 
-          // Transform dependency id if necessary
-          String depId = dependency.getDependencyId();
-          PSIdMap idMap = ctx.getCurrentIdMap();
-          boolean supportsIdMapping = dependency.supportsIDMapping();
+    // if already installed at all, add skip to log
+    if (ctx.isDependencyInstalled(dependency)) {
+      depHandler.addTransactionLogEntry(
+          dependency,
+          ctx,
+          PSTransactionSummary.TYPE_SKIPPED,
+          PSTransactionSummary.TYPE_SKIPPED,
+          PSTransactionSummary.ACTION_SKIPPED_ALREADY_INSTALLED);
+    } else {
+      // Dependency not yet installed, hold it.
+      ctx.setCurrentDependency(dependency);
+      installNewDependency(tok, dependency, depHandler, archiveHandler, ctx);
+    }
 
-          if (idMap != null && supportsIdMapping) {
-            PSIdMapping depMapping = getIdMapping(dependency, ctx.getCurrentIdMap());
-            if (depMapping != null) depId = depMapping.getTargetId();
-          }
+    // mark as installed for this package
+    ctx.addInstalledDependency(dependency, root);
+  }
 
-          if (!dependency.supportsParentId()
-              && !dependency.getObjectType().equals(PSAclDefDependencyHandler.DEPENDENCY_TYPE)) {
-            // Save package element data to database unless the object is already recorded
-            // (for example re-importing a package containing an existing shared design object)
-            IPSPkgInfoService pkgService = PSPkgInfoServiceLocator.getPkgInfoService();
-            IPSGuid pkgElemGuid =
-                PSIdNameHelper.getGuid(depId, getGuidType(dependency.getObjectType()));
-            if (shouldCreatePkgElement(pkgService, pkgElemGuid)) {
-              PSPkgElement pkgElem = pkgService.createPkgElement(ctx.getPkgGuid());
-              pkgElem.setObjectGuid(pkgElemGuid);
-              pkgService.savePkgElement(pkgElem);
-            }
-          }
-
-          // now save id types if we have them - they should be transformed
-          if (idTypes != null) {
-            // Attempt to reset dependencyId to the mapped target id
-            if (idMap != null && supportsIdMapping) {
-              String targetId = getIdMapping(dependency, idMap).getTargetId();
-              if (targetId != null) {
-                PSDependency clonedDependency = (PSDependency) idTypes.getDependency().clone();
-                clonedDependency.setDependencyId(targetId);
-                idTypes.setDependency(clonedDependency);
-              }
-            }
-            PSIdTypeManager.saveIdTypes(idTypes);
-          }
-
-          // save user dependency if not child of custom element
-          if (dependency instanceof PSUserDependency) {
-            PSUserDependency userDep = (PSUserDependency) dependency;
-            if (!userDep.getParentType().equals(IPSDeployConstants.DEP_OBJECT_TYPE_CUSTOM)) {
-              saveUserDependency(userDep);
-            }
-          }
-        } catch (PSDeployException | PSAssemblyException | PSRuntimeException e) {
-          // log the specific dependency that failed, to aid debugging
-          log.error("failure while processing: {}", dependency);
-          throw e;
-        }
+  /** Installs a dependency that has not yet been recorded as installed. */
+  private void installNewDependency(
+      PSSecurityToken tok,
+      PSDependency dependency,
+      PSDependencyHandler depHandler,
+      PSArchiveHandler archiveHandler,
+      PSImportCtx ctx)
+      throws PSDeployException, PSAssemblyException, PSNotFoundException {
+    try {
+      PSApplicationIDTypes idTypes = loadDependencyIdTypes(dependency, archiveHandler, ctx);
+      depHandler.installDependencyFiles(tok, archiveHandler, dependency, ctx);
+      // Check for null pkgGuid
+      if (ctx.getPkgGuid() == null) {
+        throw new PSDeployException(DeploymentErrorCodes.MISSING_PKG_GUID);
       }
 
-      // mark as installed for this package
-      ctx.addInstalledDependency(dependency, root);
+      // Transform dependency id if necessary
+      PSIdMap idMap = ctx.getCurrentIdMap();
+      boolean supportsIdMapping = dependency.supportsIDMapping();
+      String depId = resolveDependencyId(dependency, idMap, supportsIdMapping);
+
+      savePkgElementIfNeeded(dependency, ctx, depId);
+      saveIdTypesIfPresent(idTypes, dependency, idMap, supportsIdMapping);
+      saveUserDependencyIfNeeded(dependency);
+    } catch (PSDeployException | PSAssemblyException | PSRuntimeException e) {
+      // log the specific dependency that failed, to aid debugging
+      log.error("failure while processing: {}", dependency);
+      throw e;
+    }
+  }
+
+  /** Loads and records id types from the archive when the dependency supports them. */
+  private static PSApplicationIDTypes loadDependencyIdTypes(
+      PSDependency dependency, PSArchiveHandler archiveHandler, PSImportCtx ctx)
+      throws PSDeployException {
+    if (!dependency.supportsIdTypes()) return null;
+
+    // get id types from archive, set on context
+    PSApplicationIDTypes idTypes = archiveHandler.getIdTypes(dependency);
+    if (idTypes == null) {
+      Object[] args = {dependency.getObjectTypeName(), dependency.getDependencyId()};
+      throw new PSDeployException(DeploymentErrorCodes.MISSING_ID_TYPES, args);
+    }
+    ctx.setIdTypes(idTypes);
+    return idTypes;
+  }
+
+  /** Resolves the dependency id mapped through the current id map when applicable. */
+  private String resolveDependencyId(
+      PSDependency dependency, PSIdMap idMap, boolean supportsIdMapping) throws PSDeployException {
+    String depId = dependency.getDependencyId();
+    if (idMap != null && supportsIdMapping) {
+      PSIdMapping depMapping = getIdMapping(dependency, idMap);
+      if (depMapping != null) depId = depMapping.getTargetId();
+    }
+    return depId;
+  }
+
+  /** Saves a package element row for the dependency when it requires one (#8549). */
+  private void savePkgElementIfNeeded(PSDependency dependency, PSImportCtx ctx, String depId)
+      throws PSDeployException {
+    if (dependency.supportsParentId()
+        || dependency.getObjectType().equals(PSAclDefDependencyHandler.DEPENDENCY_TYPE)) {
+      return;
+    }
+
+    // Save package element data to database unless the object is already recorded
+    // (for example re-importing a package containing an existing shared design object)
+    IPSPkgInfoService pkgService = PSPkgInfoServiceLocator.getPkgInfoService();
+    IPSGuid pkgElemGuid = PSIdNameHelper.getGuid(depId, getGuidType(dependency.getObjectType()));
+    if (shouldCreatePkgElement(pkgService, pkgElemGuid)) {
+      PSPkgElement pkgElem = pkgService.createPkgElement(ctx.getPkgGuid());
+      pkgElem.setObjectGuid(pkgElemGuid);
+      pkgService.savePkgElement(pkgElem);
+    }
+  }
+
+  /** Saves id types, first resetting the dependency id to a mapped target id if one exists. */
+  private void saveIdTypesIfPresent(
+      PSApplicationIDTypes idTypes,
+      PSDependency dependency,
+      PSIdMap idMap,
+      boolean supportsIdMapping)
+      throws PSDeployException {
+    if (idTypes == null) return;
+
+    // Attempt to reset dependencyId to the mapped target id
+    if (idMap != null && supportsIdMapping) {
+      String targetId = getIdMapping(dependency, idMap).getTargetId();
+      if (targetId != null) {
+        PSDependency clonedDependency = (PSDependency) idTypes.getDependency().clone();
+        clonedDependency.setDependencyId(targetId);
+        idTypes.setDependency(clonedDependency);
+      }
+    }
+    PSIdTypeManager.saveIdTypes(idTypes);
+  }
+
+  /** Saves a user dependency unless it is a child of a custom element. */
+  private void saveUserDependencyIfNeeded(PSDependency dependency) throws PSDeployException {
+    if (!(dependency instanceof PSUserDependency)) return;
+
+    PSUserDependency userDep = (PSUserDependency) dependency;
+    if (!userDep.getParentType().equals(IPSDeployConstants.DEP_OBJECT_TYPE_CUSTOM)) {
+      saveUserDependency(userDep);
     }
   }
 
@@ -1372,14 +1414,7 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
     // get its local dependencies to be used on transforming ids on import
     // when a dependency contains its child ids.
     boolean isParentType = getParentTypes().containsValue(dep.getObjectType());
-
-    PSDependencyContext depCtx = treeCtx.getDependencyCtx(dep);
-    if (depCtx == null) {
-      // a bug
-      throw new IllegalArgumentException("treeCtx must contain the supplied dependency");
-    }
-
-    Iterator<PSDependency> deps = dep.getDependencies();
+    PSDependencyContext depCtx = requireDependencyContext(treeCtx, dep);
 
     /*
      * see if we have a local dep of an element and checkElements is false
@@ -1388,75 +1423,142 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
      */
     boolean recurseLocal = (dep.getDependencyType() == PSDependency.TYPE_LOCAL && !checkElements);
 
-    if (!dep.isDependenciesSet()
+    if (shouldLoadChildDependencies(
+        dep, depCtx, isParentType, checkElements, recurseLocal, jobHandle)) {
+      checkElements =
+          loadChildDependencies(
+              tok, dep, depCtx, loaded, depId, treeCtx, isParentType, recurseLocal, checkElements);
+    }
+
+    Iterator<PSDependency> deps = dep.getDependencies();
+    if (deps != null && !jobHandle.isCancelled()) {
+      deps = filterUnrequiredChildDependencies(dep, deps, treeCtx, jobHandle);
+      recurseChildDependencies(tok, deps, checkElements, loaded, treeCtx, jobHandle);
+    }
+  }
+
+  /** Requires that the tree context contains the supplied dependency and returns its context. */
+  private static PSDependencyContext requireDependencyContext(
+      PSDependencyTreeContext treeCtx, PSDependency dep) {
+    PSDependencyContext depCtx = treeCtx.getDependencyCtx(dep);
+    if (depCtx == null) {
+      // a bug
+      throw new IllegalArgumentException("treeCtx must contain the supplied dependency");
+    }
+    return depCtx;
+  }
+
+  /** Determines whether missing child dependencies should be loaded for the dependency. */
+  private static boolean shouldLoadChildDependencies(
+      PSDependency dep,
+      PSDependencyContext depCtx,
+      boolean isParentType,
+      boolean checkElements,
+      boolean recurseLocal,
+      IPSJobHandle jobHandle) {
+    return !dep.isDependenciesSet()
         && (depCtx.isIncluded()
             || isParentType
             || (dep instanceof PSDeployableElement && checkElements)
             || recurseLocal)
-        && !jobHandle.isCancelled()) {
-      // IMPORTANT: must call setIsAutoDependency(true) for any dependency
-      // added.
-      List<PSDependency> depList = new ArrayList<>();
-      deps = getDependencies(tok, dep);
-      while (deps.hasNext()) {
-        PSDependency child = deps.next();
+        && !jobHandle.isCancelled();
+  }
 
-        // only include the child if it passes the suppression filter
-        if (!treeCtx.shouldSuppressDependency(child)) {
-          child.setIsAutoDependency(true);
-          depList.add(child);
-        }
+  /** Loads missing child dependencies and returns the updated checkElements flag. */
+  private boolean loadChildDependencies(
+      PSSecurityToken tok,
+      PSDependency dep,
+      PSDependencyContext depCtx,
+      Set<PSDependencyIdentifier> loaded,
+      PSDependencyIdentifier depId,
+      PSDependencyTreeContext treeCtx,
+      boolean isParentType,
+      boolean recurseLocal,
+      boolean checkElements)
+      throws PSDeployException, PSNotFoundException {
+    // IMPORTANT: must call setIsAutoDependency(true) for any dependency
+    // added.
+    List<PSDependency> depList = new ArrayList<>();
+    Iterator<PSDependency> deps = getDependencies(tok, dep);
+    while (deps.hasNext()) {
+      PSDependency child = deps.next();
+
+      // only include the child if it passes the suppression filter
+      if (!treeCtx.shouldSuppressDependency(child)) {
+        child.setIsAutoDependency(true);
+        depList.add(child);
       }
-      loaded.add(depId);
+    }
+    loaded.add(depId);
 
-      // add to the dep and to the ctx
-      dep.setDependencies(depList.iterator());
+    // add to the dep and to the ctx
+    dep.setDependencies(depList.iterator());
 
-      // if parent type and not included, or if recursing local, only add
-      // local child deps
-      if ((!dep.isIncluded() && isParentType) || recurseLocal) {
-        dep.setDependencies(dep.getDependencies(PSDependency.TYPE_LOCAL));
-      }
-
-      deps = dep.getDependencies();
-      depCtx.addChildDependencies(dep);
-
-      // once we recurse into a deployable element, don't do it again on
-      // that branch of the tree - only the first one we hit is needed.
-      if (dep instanceof PSDeployableElement) checkElements = false;
+    // if parent type and not included, or if recursing local, only add
+    // local child deps
+    if ((!dep.isIncluded() && isParentType) || recurseLocal) {
+      dep.setDependencies(dep.getDependencies(PSDependency.TYPE_LOCAL));
     }
 
-    if (deps != null && !jobHandle.isCancelled()) {
-      // see if this type has any "unrequired" child types and if so,
-      // remove unincluded children of this type if there are no included
-      // sub-dependencies of that child.
-      PSDependencyDef def = getDependencyDef(dep.getObjectType());
-      PSDependencyHandler handler = m_depMap.getDependencyHandler(def);
-      List<PSDependency> all = PSDeployComponentUtils.cloneList(deps);
-      List<PSDependency> included = new ArrayList<>();
-      deps = all.iterator();
-      while (deps.hasNext() && !jobHandle.isCancelled()) {
-        PSDependency child = deps.next();
-        if (child.isIncluded()
-            || handler.isRequiredChild(child.getObjectType())
-            || child.containsIncludedDependency()) {
-          included.add(child);
-        } else {
-          // will be removed, so remove it from the tree context
-          treeCtx.removeDependency(child, false);
-        }
-      }
+    depCtx.addChildDependencies(dep);
 
-      if (all.size() != included.size()) {
-        dep.setDependencies(included.iterator());
-        deps = dep.getDependencies();
-      } else deps = all.iterator();
+    // once we recurse into a deployable element, don't do it again on
+    // that branch of the tree - only the first one we hit is needed.
+    if (dep instanceof PSDeployableElement) return false;
+    return checkElements;
+  }
 
-      // now recurse children
-      while (deps.hasNext() && !jobHandle.isCancelled()) {
-        PSDependency child = deps.next();
-        addMissingDependencies(tok, child, checkElements, loaded, treeCtx, jobHandle);
+  /** Removes unincluded children that are not required, returning children to recurse into. */
+  private Iterator<PSDependency> filterUnrequiredChildDependencies(
+      PSDependency dep,
+      Iterator<PSDependency> deps,
+      PSDependencyTreeContext treeCtx,
+      IPSJobHandle jobHandle)
+      throws PSDeployException {
+    // see if this type has any "unrequired" child types and if so,
+    // remove unincluded children of this type if there are no included
+    // sub-dependencies of that child.
+    PSDependencyDef def = getDependencyDef(dep.getObjectType());
+    PSDependencyHandler handler = m_depMap.getDependencyHandler(def);
+    List<PSDependency> all = PSDeployComponentUtils.cloneList(deps);
+    List<PSDependency> included = new ArrayList<>();
+    Iterator<PSDependency> iter = all.iterator();
+    while (iter.hasNext() && !jobHandle.isCancelled()) {
+      PSDependency child = iter.next();
+      if (isRequiredOrIncludedChild(child, handler)) {
+        included.add(child);
+      } else {
+        // will be removed, so remove it from the tree context
+        treeCtx.removeDependency(child, false);
       }
+    }
+
+    if (all.size() != included.size()) {
+      dep.setDependencies(included.iterator());
+      return dep.getDependencies();
+    }
+    return all.iterator();
+  }
+
+  private static boolean isRequiredOrIncludedChild(
+      PSDependency child, PSDependencyHandler handler) {
+    return child.isIncluded()
+        || handler.isRequiredChild(child.getObjectType())
+        || child.containsIncludedDependency();
+  }
+
+  /** Recurses into child dependencies. */
+  private void recurseChildDependencies(
+      PSSecurityToken tok,
+      Iterator<PSDependency> deps,
+      boolean checkElements,
+      Set<PSDependencyIdentifier> loaded,
+      PSDependencyTreeContext treeCtx,
+      IPSJobHandle jobHandle)
+      throws PSDeployException, PSNotFoundException {
+    while (deps.hasNext() && !jobHandle.isCancelled()) {
+      PSDependency child = deps.next();
+      addMissingDependencies(tok, child, checkElements, loaded, treeCtx, jobHandle);
     }
   }
 
