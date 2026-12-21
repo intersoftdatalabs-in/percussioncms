@@ -3008,30 +3008,64 @@ public final class PSPipelineSqlPlanner {
         return nested;
       }
     }
+    ResolvedRowValue exact = findValueByExactKey(row, m);
+    if (exact.found()) {
+      return exact.value();
+    }
+    ResolvedRowValue ignoreCase = findValueIgnoreCase(row, m);
+    return ignoreCase.found() ? ignoreCase.value() : null;
+  }
+
+  /**
+   * Exact-key phase of {@link #findValue} (legacy precedence: qualified {@code alias.column}
+   * exact-or-ignore-case, then backend column, JSON (leaf) alias, then flat document spellings).
+   * A present-{@code null} hit is a find, not a miss, so it stops the precedence chain.
+   */
+  private static ResolvedRowValue findValueByExactKey(Map<String, Object> row, ColumnMapping m) {
     String qualified = qualifiedMappingKey(m);
     if (qualified != null && containsKeyExactOrIgnoreCase(row, qualified)) {
-      return valueForKeyExactOrIgnoreCase(row, qualified);
+      return ResolvedRowValue.found(valueForKeyExactOrIgnoreCase(row, qualified));
     }
     if (row.containsKey(m.column)) {
-      return row.get(m.column);
+      return ResolvedRowValue.found(row.get(m.column));
     }
     if (row.containsKey(m.jsonField)) {
-      return row.get(m.jsonField);
+      return ResolvedRowValue.found(row.get(m.jsonField));
     }
     for (String flatKey : flatRowKeys(m)) {
       if (row.containsKey(flatKey)) {
-        return row.get(flatKey);
+        return ResolvedRowValue.found(row.get(flatKey));
       }
     }
+    return ResolvedRowValue.notFound();
+  }
+
+  /** Case-insensitive scan phase of {@link #findValue}: backend column, JSON alias, flat keys. */
+  private static ResolvedRowValue findValueIgnoreCase(
+      Map<String, Object> row, ColumnMapping m) {
     for (Map.Entry<String, Object> e : row.entrySet()) {
       if (e.getKey() != null
           && (e.getKey().equalsIgnoreCase(m.column)
               || e.getKey().equalsIgnoreCase(m.jsonField)
               || matchesFlatKeyIgnoreCase(e.getKey(), m))) {
-        return e.getValue();
+        return ResolvedRowValue.found(e.getValue());
       }
     }
-    return null;
+    return ResolvedRowValue.notFound();
+  }
+
+  /**
+   * Outcome of one {@link #findValue} lookup phase: {@code found} distinguishes a present-{@code
+   * null} row value (which stops the legacy precedence chain) from a miss.
+   */
+  private record ResolvedRowValue(Object value, boolean found) {
+    static ResolvedRowValue found(Object value) {
+      return new ResolvedRowValue(value, true);
+    }
+
+    static ResolvedRowValue notFound() {
+      return new ResolvedRowValue(null, false);
+    }
   }
 
   /** Flat spellings of a mapping on an input row: document field as written, then dot-joined. */
@@ -3413,35 +3447,58 @@ public final class PSPipelineSqlPlanner {
       if (row == null) {
         continue;
       }
-      Map<String, Object> dest = new LinkedHashMap<>(row);
-      // Phase 1 (ownership): resolve every mapping against the ORIGINAL row and drop only the
-      // mapping's own JSON-alias key. Backend-column keys on native rows stay passthrough
-      // (mirroring applyConditionedMapping), and no removal can steal a nested node an earlier
-      // mapping just created (b/c then a/b) or a column two mappings share.
-      Map<ColumnMapping, Object> values = new LinkedHashMap<>();
-      for (ColumnMapping m : nested) {
-        // Conditioned/transformed mappings were already materialized (or suppressed) by
-        // applyMapperPostProjection under their JSON alias; a backend-column passthrough key
-        // must never resurrect a condition-suppressed nested field here.
-        String actualKey =
-            hasConditionOrTransform(m.entry)
-                ? (row.containsKey(m.jsonField) ? m.jsonField : findCaseInsensitiveKey(row, m.jsonField))
-                : findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
-        if (actualKey == null) {
-          continue;
-        }
-        values.put(m, row.get(actualKey));
-        if (actualKey.equalsIgnoreCase(m.jsonField)) {
-          dest.remove(actualKey);
-        }
-      }
-      // Phase 2 (projection): nest the snapshotted values.
-      for (Map.Entry<ColumnMapping, Object> e : values.entrySet()) {
-        PSPipelineNestedJson.putNested(dest, e.getKey().documentPath, e.getValue());
-      }
-      out.add(dest);
+      out.add(projectNestedRow(row, nested));
     }
     return out;
+  }
+
+  /** Project one row: snapshot every nested mapping's value, drop its alias key, then nest. */
+  private static Map<String, Object> projectNestedRow(
+      Map<String, Object> row, List<ColumnMapping> nested) {
+    Map<String, Object> dest = new LinkedHashMap<>(row);
+    Map<ColumnMapping, Object> values = snapshotNestedProjectionValues(row, nested, dest);
+    // Phase 2 (projection): nest the snapshotted values.
+    for (Map.Entry<ColumnMapping, Object> e : values.entrySet()) {
+      PSPipelineNestedJson.putNested(dest, e.getKey().documentPath, e.getValue());
+    }
+    return dest;
+  }
+
+  /**
+   * Phase 1 (ownership) of nested projection: resolve every mapping against the ORIGINAL row
+   * and drop only the mapping's own JSON-alias key from {@code dest}. Backend-column keys on
+   * native rows stay passthrough (mirroring applyConditionedMapping), and no removal can steal
+   * a nested node an earlier mapping just created (b/c then a/b) or a column two mappings
+   * share.
+   */
+  private static Map<ColumnMapping, Object> snapshotNestedProjectionValues(
+      Map<String, Object> row, List<ColumnMapping> nested, Map<String, Object> dest) {
+    Map<ColumnMapping, Object> values = new LinkedHashMap<>();
+    for (ColumnMapping m : nested) {
+      String actualKey = nestedProjectionActualKey(row, m);
+      if (actualKey == null) {
+        continue;
+      }
+      values.put(m, row.get(actualKey));
+      if (actualKey.equalsIgnoreCase(m.jsonField)) {
+        dest.remove(actualKey);
+      }
+    }
+    return values;
+  }
+
+  /**
+   * Row key holding a nested mapping's flat leaf value, or {@code null} when absent.
+   * Conditioned/transformed mappings were already materialized (or suppressed) by
+   * applyMapperPostProjection under their JSON alias; a backend-column passthrough key must
+   * never resurrect a condition-suppressed nested field here.
+   */
+  private static String nestedProjectionActualKey(Map<String, Object> row, ColumnMapping m) {
+    return hasConditionOrTransform(m.entry)
+        ? (row.containsKey(m.jsonField)
+            ? m.jsonField
+            : findCaseInsensitiveKey(row, m.jsonField))
+        : findRowKey(row, m.jsonField, m.column, m.entry.getBackend());
   }
 
   /** True when a mapping carries a condition or a non-identity transform. */

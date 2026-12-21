@@ -18,6 +18,7 @@
 package com.percussion.services.pipeline;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -124,8 +125,7 @@ class PSPipelineNestedDocumentTest {
     assertEquals(Map.of("city", "Dallas"), out.get(0).get("work"));
   }
 
-  @Test
-  void nestedUpdateExtraction_readsLeafThroughNestedBodyAndKeepsFlatFallback() throws Exception {
+  private static PipelineResourceIr nestedUpdateResource() {
     PipelineResourceIr res =
         resource(
             List.of(mapping("sku", "ITEMS.SKU"), mapping("address/city", "ITEMS.CITY")));
@@ -135,29 +135,201 @@ class PSPipelineNestedDocumentTest {
     updater.setAllowUpdate(true);
     updater.setKeyColumns(List.of("SKU"));
     res.getStages().setUpdater(updater);
+    return res;
+  }
+
+  private static PSPipelineSqlPlan updatePlan(
+      PipelineResourceIr res, Map<String, Object> row) throws Exception {
+    PipelineExecuteRequest req = new PipelineExecuteRequest();
+    req.setOperation(PipelineExecuteRequest.OP_UPDATE);
+    req.setRows(List.of(row));
+    List<PSPipelineSqlPlan> plans = PSPipelineSqlPlanner.planUpdates(res, req);
+    assertEquals(1, plans.size());
+    return plans.get(0);
+  }
+
+  @Test
+  void nestedUpdateExtraction_readsLeafThroughNestedBodyAndKeepsFlatFallback() throws Exception {
+    PipelineResourceIr res = nestedUpdateResource();
 
     Map<String, Object> nestedRow = new LinkedHashMap<>();
     nestedRow.put("sku", "BK-1");
     nestedRow.put("address", Map.of("city", "Austin"));
-    PipelineExecuteRequest nestedReq = new PipelineExecuteRequest();
-    nestedReq.setOperation(PipelineExecuteRequest.OP_UPDATE);
-    nestedReq.setRows(List.of(nestedRow));
-
-    List<PSPipelineSqlPlan> plans = PSPipelineSqlPlanner.planUpdates(res, nestedReq);
-    assertEquals(1, plans.size());
-    assertTrue(plans.get(0).getSql().contains("\"CITY\""), plans.get(0).getSql());
-    assertTrue(plans.get(0).getParameters().contains("Austin"), String.valueOf(plans.get(0).getParameters()));
-    assertTrue(plans.get(0).getParameters().contains("BK-1"), String.valueOf(plans.get(0).getParameters()));
+    PSPipelineSqlPlan plan = updatePlan(res, nestedRow);
+    assertTrue(plan.getSql().contains("\"CITY\""), plan.getSql());
+    assertTrue(plan.getParameters().contains("Austin"), String.valueOf(plan.getParameters()));
+    assertTrue(plan.getParameters().contains("BK-1"), String.valueOf(plan.getParameters()));
 
     // Backward compatibility: the legacy flat leaf key still resolves.
     Map<String, Object> flatRow = new LinkedHashMap<>();
     flatRow.put("sku", "BK-2");
     flatRow.put("city", "Dallas");
-    PipelineExecuteRequest flatReq = new PipelineExecuteRequest();
-    flatReq.setOperation(PipelineExecuteRequest.OP_UPDATE);
-    flatReq.setRows(List.of(flatRow));
-    List<PSPipelineSqlPlan> flatPlans = PSPipelineSqlPlanner.planUpdates(res, flatReq);
-    assertTrue(flatPlans.get(0).getParameters().contains("Dallas"));
+    assertTrue(updatePlan(res, flatRow).getParameters().contains("Dallas"));
+  }
+
+  /** Update resource with a non-key LABEL column so a null-omitted CITY still plans. */
+  private static PipelineResourceIr threeColumnUpdateResource() {
+    PipelineResourceIr res =
+        resource(
+            List.of(
+                mapping("sku", "ITEMS.SKU"),
+                mapping("address/city", "ITEMS.CITY"),
+                mapping("label", "ITEMS.LABEL")));
+    res.setKind(PipelineResourceIr.KIND_UPDATE);
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowUpdate(true);
+    updater.setKeyColumns(List.of("SKU"));
+    res.getStages().setUpdater(updater);
+    return res;
+  }
+
+  @Test
+  void findValue_presentNullNestedLeafStopsFallthroughToFlatKey() throws Exception {
+    // Characterization (#8788 extraction): a present-null nested leaf resolves (column
+    // omitted), it does not fall through to the flat leaf key.
+    Map<String, Object> address = new LinkedHashMap<>();
+    address.put("city", null);
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("sku", "BK-1");
+    row.put("label", "L1");
+    row.put("address", address);
+    row.put("city", "Dallas");
+
+    PSPipelineSqlPlan plan = updatePlan(threeColumnUpdateResource(), row);
+    assertTrue(plan.getParameters().contains("L1"), String.valueOf(plan.getParameters()));
+    assertFalse(plan.getParameters().contains("Dallas"), String.valueOf(plan.getParameters()));
+    assertFalse(plan.getSql().contains("\"CITY\""), plan.getSql());
+  }
+
+  @Test
+  void findValue_presentNullExactKeyStopsFallthroughToJsonAndFlatKeys() throws Exception {
+    // Characterization (#8788 extraction): present-null qualified and backend-column exact
+    // hits stop the chain just like the nested present-null leaf does.
+    Map<String, Object> qualifiedNull = new LinkedHashMap<>();
+    qualifiedNull.put("sku", "BK-1");
+    qualifiedNull.put("label", "L1");
+    qualifiedNull.put("ITEMS.CITY", null);
+    qualifiedNull.put("CITY", "Column");
+    qualifiedNull.put("city", "Json");
+    PSPipelineSqlPlan qualifiedPlan = updatePlan(threeColumnUpdateResource(), qualifiedNull);
+    assertFalse(qualifiedPlan.getParameters().contains("Column"), String.valueOf(qualifiedPlan.getParameters()));
+    assertFalse(qualifiedPlan.getParameters().contains("Json"), String.valueOf(qualifiedPlan.getParameters()));
+    assertFalse(qualifiedPlan.getSql().contains("\"CITY\""), qualifiedPlan.getSql());
+
+    Map<String, Object> columnNull = new LinkedHashMap<>();
+    columnNull.put("sku", "BK-1");
+    columnNull.put("label", "L1");
+    columnNull.put("CITY", null);
+    columnNull.put("city", "Dallas");
+    PSPipelineSqlPlan columnPlan = updatePlan(threeColumnUpdateResource(), columnNull);
+    assertFalse(columnPlan.getParameters().contains("Dallas"), String.valueOf(columnPlan.getParameters()));
+    assertFalse(columnPlan.getSql().contains("\"CITY\""), columnPlan.getSql());
+  }
+
+  @Test
+  void findValue_exactPrecedenceQualifiedColumnJsonThenFlatSpellings() throws Exception {
+    // Characterization (#8788 extraction): legacy exact-key precedence order.
+    Map<String, Object> qualified = new LinkedHashMap<>();
+    qualified.put("sku", "BK-1");
+    qualified.put("ITEMS.CITY", "Qualified");
+    qualified.put("CITY", "Column");
+    qualified.put("city", "Json");
+    qualified.put("address/city", "Flat");
+    assertTrue(updatePlan(nestedUpdateResource(), qualified).getParameters().contains("Qualified"));
+
+    Map<String, Object> column = new LinkedHashMap<>();
+    column.put("sku", "BK-1");
+    column.put("CITY", "Column");
+    column.put("city", "Json");
+    column.put("address/city", "Flat");
+    assertTrue(updatePlan(nestedUpdateResource(), column).getParameters().contains("Column"));
+
+    Map<String, Object> json = new LinkedHashMap<>();
+    json.put("sku", "BK-1");
+    json.put("city", "Json");
+    json.put("address/city", "SlashWritten");
+    json.put("address.city", "DotJoined");
+    assertTrue(updatePlan(nestedUpdateResource(), json).getParameters().contains("Json"));
+
+    // No JSON leaf: the document field as written ("address/city") wins over dot-joined.
+    Map<String, Object> flat = new LinkedHashMap<>();
+    flat.put("sku", "BK-1");
+    flat.put("address/city", "SlashWritten");
+    flat.put("address.city", "DotJoined");
+    assertTrue(updatePlan(nestedUpdateResource(), flat).getParameters().contains("SlashWritten"));
+
+    // Dot-written document field: the slash-joined spelling is still a flat fallback.
+    PipelineResourceIr dotResource =
+        resource(
+            List.of(mapping("sku", "ITEMS.SKU"), mapping("address.city", "ITEMS.CITY")));
+    dotResource.setKind(PipelineResourceIr.KIND_UPDATE);
+    UpdaterStageIr updater = new UpdaterStageIr();
+    updater.setPresent(true);
+    updater.setAllowUpdate(true);
+    updater.setKeyColumns(List.of("SKU"));
+    dotResource.getStages().setUpdater(updater);
+    Map<String, Object> slashOnly = new LinkedHashMap<>();
+    slashOnly.put("sku", "BK-1");
+    slashOnly.put("address/city", "SlashJoined");
+    assertTrue(updatePlan(dotResource, slashOnly).getParameters().contains("SlashJoined"));
+  }
+
+  @Test
+  void findValue_caseInsensitiveFallbacksQualifiedJsonAndFlat() throws Exception {
+    Map<String, Object> qualifiedCi = new LinkedHashMap<>();
+    qualifiedCi.put("sku", "BK-1");
+    qualifiedCi.put("items.city", "QualifiedCi");
+    qualifiedCi.put("city", "Json");
+    assertTrue(updatePlan(nestedUpdateResource(), qualifiedCi).getParameters().contains("QualifiedCi"));
+
+    Map<String, Object> jsonCi = new LinkedHashMap<>();
+    jsonCi.put("sku", "BK-1");
+    jsonCi.put("CiTy", "JsonCi");
+    assertTrue(updatePlan(nestedUpdateResource(), jsonCi).getParameters().contains("JsonCi"));
+
+    Map<String, Object> flatCi = new LinkedHashMap<>();
+    flatCi.put("sku", "BK-1");
+    flatCi.put("ADDRESS.CITY", "FlatCi");
+    assertTrue(updatePlan(nestedUpdateResource(), flatCi).getParameters().contains("FlatCi"));
+  }
+
+  @Test
+  void nestedProjection_caseInsensitiveColumnKeyIsDroppedAfterNesting() throws Exception {
+    // Characterization (#8788 extraction): backend-column key resolved case-insensitively
+    // matches the JSON alias ignore-case, so it is dropped from the projected row.
+    PipelineResourceIr res =
+        resource(
+            List.of(mapping("sku", "ITEMS.SKU"), mapping("address/city", "ITEMS.CITY")));
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("sku", "BK-1");
+    row.put("CITY", "Austin");
+    row.put("other", "keep");
+
+    List<Map<String, Object>> out =
+        PSPipelineSqlPlanner.applyNestedDocumentProjection(res, List.of(row));
+
+    assertEquals(Map.of("city", "Austin"), out.get(0).get("address"));
+    assertFalse(out.get(0).containsKey("CITY"), String.valueOf(out.get(0)));
+    assertEquals("keep", out.get(0).get("other"));
+  }
+
+  @Test
+  void nestedProjection_nullRowsAreSkipped() throws Exception {
+    PipelineResourceIr res =
+        resource(
+            List.of(mapping("sku", "ITEMS.SKU"), mapping("address/city", "ITEMS.CITY")));
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("sku", "BK-1");
+    row.put("city", "Austin");
+    List<Map<String, Object>> rows = new java.util.ArrayList<>();
+    rows.add(null);
+    rows.add(row);
+
+    List<Map<String, Object>> out = PSPipelineSqlPlanner.applyNestedDocumentProjection(res, rows);
+
+    assertEquals(1, out.size());
+    assertEquals(Map.of("city", "Austin"), out.get(0).get("address"));
   }
 
   @Test
