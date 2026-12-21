@@ -62,6 +62,31 @@ public class PSDeveloperMessagesTmxParityTest {
 
   private static final String PREFIX = "perc.ui.developer@";
 
+  /**
+   * Dead {@code *_GAP_*} / {@code PLACEHOLDER_*} message keys pruned from {@code
+   * WebUI/src/main/ts/developer/messages.ts} by #8685 (parent #1690). Their orphaned catalog
+   * entries were removed from {@code DeveloperUi.tmx} by #8746 and must not be re-added.
+   */
+  private static final List<String> RETIRED_GAP_TUIDS =
+      List.of(
+          PREFIX + "Rule and parameter editing not supported via this chrome",
+          PREFIX + "Allowed-community editing is not in this chrome.",
+          PREFIX + "Default sort column and direction can be set on user formats.",
+          PREFIX + "Allowed-community editing not supported via this API",
+          PREFIX + "Cascading child menu composition not supported via this API",
+          PREFIX + "Usage / command / visibility tab completeness is a later slice.",
+          PREFIX + "Visibility context editing not supported via this API",
+          PREFIX + "View field criterion editing not supported via this API",
+          PREFIX + "Extension method map editing not supported via this chrome",
+          PREFIX + "Workflow update / delete is not supported from this Developer surface",
+          PREFIX + "Configuration create / update / save not supported via this API",
+          PREFIX + "Locking and concurrent edit are not exposed on this Developer surface",
+          PREFIX + "Control XSL source editing not supported via this API",
+          PREFIX + "Not implemented yet",
+          PREFIX
+              + "This section is planned for Developer P0. See"
+              + " docs/ai-generated/tasks/developer-module-p0 and docs/developer-module.");
+
   private static final Pattern DOUBLE_QUOTED_LITERAL =
       Pattern.compile("\"(?:[^\"\\\\\\r\\n]|\\\\.)*\"");
   private static final Pattern SINGLE_QUOTED_LITERAL =
@@ -127,6 +152,23 @@ public class PSDeveloperMessagesTmxParityTest {
         });
     assertFalse(counts.isEmpty(), "Expected perc.ui.developer@ entries in DeveloperUi.tmx");
     assertTrue(duplicates.isEmpty(), "DeveloperUi.tmx has duplicate developer tuids: " + duplicates);
+  }
+
+  /**
+   * #8746: the 15 orphaned {@code *_GAP_*} / {@code PLACEHOLDER_*} catalog entries whose
+   * message keys #8685 pruned from {@code messages.ts} are gone from {@code DeveloperUi.tmx}.
+   */
+  @Test
+  public void retiredGapKeys_areAbsentFromDeveloperUiTmx() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+
+    Map<String, List<String>> enSegsByTuid = loadDeveloperEnSegments(parse(developerTmx));
+    List<String> present =
+        RETIRED_GAP_TUIDS.stream().filter(enSegsByTuid::containsKey).sorted().toList();
+    assertTrue(
+        present.isEmpty(),
+        "DeveloperUi.tmx still carries retired #8685 gap/placeholder keys: " + present);
   }
 
   private static Map<String, List<String>> loadDeveloperEnSegments(Document doc) {
