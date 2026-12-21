@@ -1126,7 +1126,9 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
       // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same
       // as #8582/#5978/#6145) — CMS logical repository path, not an OS filesystem path;
       // the joined path is fed back to IPSPathService.find/findChildren in finder form.
-      return ctr + recursivelyWorkflowAllAssets(state, ctr, path + "/" + child.getName());
+      // The recursive call starts from ctr and returns the running total, so re-adding ctr
+      // here double-counted every asset visited before this folder (issue #8803).
+      return recursivelyWorkflowAllAssets(state, ctr, path + "/" + child.getName());
     }
     if (workflowHelper.isAsset(child.getId()) && !workflowHelper.isArchived(child.getId())) {
       this.itemWorkflowService.checkIn(child.getId());

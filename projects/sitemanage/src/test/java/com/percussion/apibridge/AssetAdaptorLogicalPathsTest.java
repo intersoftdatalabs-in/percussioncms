@@ -299,6 +299,68 @@ class AssetAdaptorLogicalPathsTest {
   }
 
   @Test
+  void archiveAllAsets_assetBeforeSubfolder_countsEachAssetOnce() throws Exception {
+    String assetAfterId = "1-101-205";
+    PSPathItem assetBefore = pathItem(CHILD_A, "a.txt", "percFileAsset");
+    PSPathItem subFolder = pathItem("folder-sub", "sub", "Folder");
+    PSPathItem nestedAsset = pathItem(CHILD_B, "b.txt", "percFileAsset");
+    PSPathItem assetAfter = pathItem(assetAfterId, "c.txt", "percFileAsset");
+
+    when(pathService.find("/Assets/folder"))
+        .thenReturn(pathItem("folder-root", "folder", "Folder"));
+    when(pathService.find("/Assets/folder/sub")).thenReturn(subFolder);
+    when(pathService.findChildren("/Assets/folder"))
+        .thenReturn(List.of(assetBefore, subFolder, assetAfter));
+    when(pathService.findChildren("/Assets/folder/sub")).thenReturn(List.of(nestedAsset));
+    when(workflowHelper.isAsset(CHILD_A)).thenReturn(true);
+    when(workflowHelper.isAsset(CHILD_B)).thenReturn(true);
+    when(workflowHelper.isAsset(assetAfterId)).thenReturn(true);
+    when(workflowHelper.isArchived(CHILD_A)).thenReturn(false);
+    when(workflowHelper.isArchived(CHILD_B)).thenReturn(false);
+    when(workflowHelper.isArchived(assetAfterId)).thenReturn(false);
+
+    int count = adaptor.archiveAllAsets(BASE, "/Assets/folder/");
+
+    assertEquals(3, count);
+    verify(itemWorkflowService).checkIn(CHILD_A);
+    verify(itemWorkflowService).checkIn(CHILD_B);
+    verify(itemWorkflowService).checkIn(assetAfterId);
+  }
+
+  @Test
+  void approveAllAssets_nestedFoldersInAnyOrder_countsEachAssetOnce() throws Exception {
+    String deepAssetId = "1-101-206";
+    PSPathItem assetBefore = pathItem(CHILD_A, "a.txt", "percFileAsset");
+    PSPathItem subFolder = pathItem("folder-sub", "sub", "Folder");
+    PSPathItem deepFolder = pathItem("folder-deep", "deep", "Folder");
+    PSPathItem nestedAsset = pathItem(CHILD_B, "b.txt", "percFileAsset");
+    PSPathItem deepAsset = pathItem(deepAssetId, "d.txt", "percFileAsset");
+
+    when(pathService.find("/Assets/folder"))
+        .thenReturn(pathItem("folder-root", "folder", "Folder"));
+    when(pathService.find("/Assets/folder/sub")).thenReturn(subFolder);
+    when(pathService.find("/Assets/folder/sub/deep")).thenReturn(deepFolder);
+    when(pathService.findChildren("/Assets/folder")).thenReturn(List.of(assetBefore, subFolder));
+    when(pathService.findChildren("/Assets/folder/sub"))
+        .thenReturn(List.of(nestedAsset, deepFolder));
+    when(pathService.findChildren("/Assets/folder/sub/deep")).thenReturn(List.of(deepAsset));
+    when(workflowHelper.isAsset(CHILD_A)).thenReturn(true);
+    when(workflowHelper.isAsset(CHILD_B)).thenReturn(true);
+    when(workflowHelper.isAsset(deepAssetId)).thenReturn(true);
+    when(workflowHelper.isArchived(CHILD_A)).thenReturn(false);
+    when(workflowHelper.isArchived(CHILD_B)).thenReturn(false);
+    when(workflowHelper.isArchived(deepAssetId)).thenReturn(false);
+
+    int count = adaptor.approveAllAssets(BASE, "/Assets/folder/asset.txt");
+
+    assertEquals(3, count);
+    verify(itemWorkflowService).checkIn(CHILD_A);
+    verify(itemWorkflowService).checkIn(CHILD_B);
+    verify(itemWorkflowService).checkIn(deepAssetId);
+    verify(workflowHelper, times(3)).transitionToPending(any());
+  }
+
+  @Test
   void submitForReviewAllAsets_trimsTrailingSlashBeforeLogicalLookup() throws Exception {
     PSPathItem assetChildA = pathItem(CHILD_A, "a.txt", "percFileAsset");
 
