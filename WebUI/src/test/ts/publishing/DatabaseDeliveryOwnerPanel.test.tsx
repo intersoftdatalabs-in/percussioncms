@@ -144,8 +144,6 @@ describe("DatabaseDeliveryOwnerPanel", () => {
 
   it("does not write a blank owner or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(mssqlServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("db-owner-open"));
     await screen.findByTestId("db-owner-input");
@@ -162,7 +160,12 @@ describe("DatabaseDeliveryOwnerPanel", () => {
       target: { value: "sa" },
     });
     fireEvent.click(screen.getByTestId("db-owner-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("db-owner-current")).toHaveTextContent("dbo");
     expect(screen.queryByTestId("db-owner-form")).toBeNull();

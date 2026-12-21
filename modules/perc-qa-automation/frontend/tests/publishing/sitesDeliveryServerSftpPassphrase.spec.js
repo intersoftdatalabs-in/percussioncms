@@ -208,8 +208,8 @@ test.describe("PublishingShell Sites SFTP delivery-server passphrase", () => {
 
     await page.getByTestId("sftp-passphrase-input").fill(NEW_PASSPHRASE);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("sftp-passphrase-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("sftp-passphrase-form")).toHaveCount(0);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(
       NEW_PASSPHRASE,
@@ -350,8 +350,8 @@ test.describe("PublishingShell Sites SFTP delivery-server passphrase", () => {
       await expect(page.getByTestId("sftp-passphrase-user")).toHaveText(USER);
       await expect(page.getByTestId("sftp-passphrase-folder")).toHaveText(FOLDER);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("sftp-passphrase-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("sftp-passphrase-host")).toHaveText(HOST);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(
       PRIVATE_KEY,

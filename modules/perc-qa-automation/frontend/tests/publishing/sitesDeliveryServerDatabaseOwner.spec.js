@@ -196,8 +196,8 @@ test.describe("PublishingShell Sites MSSQL delivery-server owner", () => {
 
     await page.getByTestId("db-owner-input").fill(UPDATED_OWNER);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-owner-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-owner-form")).toHaveCount(0);
     await expect(page.getByTestId("db-owner-current")).toHaveText(ORIGINAL_OWNER);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -334,8 +334,8 @@ test.describe("PublishingShell Sites MSSQL delivery-server owner", () => {
       await expect(page.getByTestId("db-owner-user")).toHaveText(USER);
       await expect(page.getByTestId("db-owner-database")).toHaveText(DATABASE);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-owner-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-owner-current")).toHaveText(ORIGINAL_OWNER);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(PASSWORD);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

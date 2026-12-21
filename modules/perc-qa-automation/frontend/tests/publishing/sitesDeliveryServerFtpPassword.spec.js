@@ -165,8 +165,8 @@ test.describe("PublishingShell Sites FTP delivery-server password", () => {
 
     await page.getByTestId("ftp-password-input").fill(UPDATED_PASSWORD);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("ftp-password-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("ftp-password-form")).toHaveCount(0);
     await expect(page.getByTestId("ftp-password-status")).toContainText(/never shown/i);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -285,8 +285,8 @@ test.describe("PublishingShell Sites FTP delivery-server password", () => {
         `pw-will-not-save-${status}`,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("ftp-password-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("ftp-password-status")).toContainText(/never shown/i);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(PASSWORD);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

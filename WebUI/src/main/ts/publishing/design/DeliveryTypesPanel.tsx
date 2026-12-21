@@ -132,11 +132,11 @@ export function DeliveryTypesPanel(): React.ReactElement {
     setDirty(false);
   }
 
-  function closeCopy(): void {
+  async function closeCopy(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -160,11 +160,11 @@ export function DeliveryTypesPanel(): React.ReactElement {
     setDirty(false);
   }
 
-  function closeRename(): void {
+  async function closeRename(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -188,11 +188,11 @@ export function DeliveryTypesPanel(): React.ReactElement {
     setDirty(false);
   }
 
-  function closeDescribe(): void {
+  async function closeDescribe(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -216,11 +216,11 @@ export function DeliveryTypesPanel(): React.ReactElement {
     setDirty(false);
   }
 
-  function closeSetBean(): void {
+  async function closeSetBean(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -244,11 +244,11 @@ export function DeliveryTypesPanel(): React.ReactElement {
     setDirty(false);
   }
 
-  function closeSetAssembly(): void {
+  async function closeSetAssembly(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -271,8 +271,8 @@ export function DeliveryTypesPanel(): React.ReactElement {
     setDirty(false);
   }
 
-  function closeEditor(): void {
-    if (!confirmIfDirty()) {
+  async function closeEditor(): Promise<void> {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);

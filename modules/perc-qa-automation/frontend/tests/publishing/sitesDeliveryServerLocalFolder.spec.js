@@ -198,8 +198,8 @@ test.describe("PublishingShell Sites local delivery-server folder", () => {
 
     await page.getByTestId("local-folder-input").fill(UPDATED_FOLDER);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("local-folder-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("local-folder-form")).toHaveCount(0);
     await expect(page.getByTestId("local-folder-current")).toHaveText(FOLDER);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -330,8 +330,8 @@ test.describe("PublishingShell Sites local delivery-server folder", () => {
       await expect(page.getByTestId("local-folder-form")).toBeVisible();
       await expect(page.getByTestId("local-folder-current")).toHaveText(FOLDER);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("local-folder-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("local-folder-current")).toHaveText(FOLDER);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(PASSWORD);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

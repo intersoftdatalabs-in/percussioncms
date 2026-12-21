@@ -32,6 +32,7 @@ import {
   type RuntimeJobResponse,
 } from "../../api/publishing/runtimeApi";
 import { message, MSG } from "../../i18n/message";
+import { usePublishingDialogs } from "../publishingDialogs";
 import {
   buttonStyle,
   emptyStyle,
@@ -118,6 +119,7 @@ export function RuntimeSection({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const editionLoadGen = useRef(0);
+  const dialogs = usePublishingDialogs("publish-runtime-confirm");
 
   useEffect(() => {
     fetchSites()
@@ -254,9 +256,7 @@ export function RuntimeSection({
     if (!siteId) {
       return;
     }
-    if (
-      !window.confirm(message(RT.CONFIRM_CLEAR))
-    ) {
+    if (!(await dialogs.confirm(message(RT.CONFIRM_CLEAR)))) {
       return;
     }
     setBusy(true);
@@ -276,7 +276,7 @@ export function RuntimeSection({
       setError(message(RT.NEED_JOB_ID));
       return;
     }
-    if (!window.confirm(runtimeMessage(RT.CONFIRM_PURGE, purgeJobId))) {
+    if (!(await dialogs.confirm(runtimeMessage(RT.CONFIRM_PURGE, purgeJobId)))) {
       return;
     }
     setBusy(true);
@@ -293,6 +293,7 @@ export function RuntimeSection({
 
   return (
     <div data-testid="publish-section-runtime">
+      {dialogs.element}
       <div style={toolbarStyle}>
         <label>
           {message(RT.SITE)}{" "}

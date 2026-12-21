@@ -154,12 +154,13 @@ describe("StatusSection job detail (#4789)", () => {
   });
 
   it("stop stays a row action and does not require the detail panel", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+    
     render(<StatusSection />);
     await waitFor(() => {
       expect(screen.getByTestId("publish-stop-job-12")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-stop-job-12"));
+    fireEvent.click(await screen.findByTestId("publish-status-confirm-cancel"));
     expect(screen.queryByTestId("publish-status-job-detail")).toBeNull();
     expect(serversApi.stopPublishing).not.toHaveBeenCalled();
   });

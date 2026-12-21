@@ -165,8 +165,13 @@ describe("ContextsPanel publishing context copy", () => {
     fireEvent.change(screen.getByLabelText(/New name/i), {
       target: { value: "other" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("context-copy-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("context-copy-form")).toBeNull());
     expect(createContext).not.toHaveBeenCalled();
     expect(screen.queryByRole("option", { name: "other" })).toBeNull();

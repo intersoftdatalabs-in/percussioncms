@@ -135,8 +135,6 @@ describe("S3DeliverySecretKeyPanel", () => {
 
   it("does not write a blank secret key or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(s3Server());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("s3-secret-key-open"));
     await screen.findByTestId("s3-secret-key-input");
@@ -154,7 +152,12 @@ describe("S3DeliverySecretKeyPanel", () => {
       target: { value: NEW_SECRET_KEY },
     });
     fireEvent.click(screen.getByTestId("s3-secret-key-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.queryByTestId("s3-secret-key-form")).toBeNull();
     expect(document.body.textContent).not.toContain(NEW_SECRET_KEY);

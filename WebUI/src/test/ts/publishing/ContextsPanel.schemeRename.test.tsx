@@ -181,8 +181,13 @@ describe("ContextsPanel location scheme rename", () => {
     expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
     expect(getScheme).toHaveBeenCalledTimes(reads);
     expect(screen.getByTestId("scheme-rename-generator")).toHaveTextContent(GENERATOR);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-rename-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-rename")).toBeNull());
     expect(screen.getByRole("button", { name: "Article" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Brief" })).toBeTruthy();
@@ -191,8 +196,13 @@ describe("ContextsPanel location scheme rename", () => {
   it("cancel keeps the old name and does not update", async () => {
     await openRename();
     fireEvent.change(screen.getByLabelText("* Name"), { target: { value: "Nope" } });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-rename-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-rename")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Article" })).toBeTruthy();
@@ -223,8 +233,13 @@ describe("ContextsPanel location scheme rename", () => {
       expect(screen.getByTestId("scheme-rename-description")).toHaveTextContent("Pages");
       expect(screen.getByTestId("scheme-rename-parameter")).toHaveTextContent("$sys.site.path");
       expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("location-scheme-rename-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() => expect(screen.queryByTestId("scheme-rename")).toBeNull());
       expect(screen.getByRole("button", { name: "Article" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Taken" })).toBeNull();

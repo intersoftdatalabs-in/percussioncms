@@ -168,13 +168,12 @@ test.describe("PublishingShell Design reorder publish editions", () => {
       await route.continue();
     });
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      expect(dialog.message()).toMatch(/Move this edition up/i);
-      await dialog.accept();
-    });
     const putsBefore = putBodies.length;
     await editionRow(page, lower).getByRole("button", { name: "Move edition up" }).click();
+    await expect(page.getByTestId("publish-design-confirm-body")).toContainText(
+      /Move this edition up/i,
+    );
+    await page.getByTestId("publish-design-confirm-ok").click();
     await sent;
     // Gated write: the previous order stays until the server answers.
     await expectRelativeOrder(page, upper, lower);
@@ -232,11 +231,8 @@ test.describe("PublishingShell Design reorder publish editions", () => {
     await createEdition(page, lower, `low-${stamp}`, 2);
     await createEdition(page, upper, `high-${stamp}`, 3);
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.dismiss();
-    });
     await editionRow(page, lower).getByRole("button", { name: "Move edition up" }).click();
+    await page.getByTestId("publish-design-confirm-cancel").click();
     await expectRelativeOrder(page, upper, lower);
     expect(puts).toBe(0);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);
@@ -269,8 +265,8 @@ test.describe("PublishingShell Design reorder publish editions", () => {
         }
         await route.continue();
       });
-      page.once("dialog", (dialog) => dialog.accept());
       await editionRow(page, upper).getByRole("button", { name: "Move edition down" }).click();
+      await page.getByTestId("publish-design-confirm-ok").click();
       await expect(page.getByRole("alert")).toContainText(message);
       await expectRelativeOrder(page, upper, lower);
     }

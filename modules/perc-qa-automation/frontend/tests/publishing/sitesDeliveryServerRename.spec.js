@@ -145,8 +145,8 @@ test.describe("PublishingShell Sites delivery-server rename", () => {
 
     await page.getByTestId("delivery-server-rename-input").fill("will-not-save");
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-server-rename-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("delivery-server-rename-form")).toHaveCount(0);
     await expect(page.getByTestId("delivery-server-rename-current")).toHaveText(
       originalName,
@@ -262,8 +262,8 @@ test.describe("PublishingShell Sites delivery-server rename", () => {
         originalName,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-server-rename-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("delivery-server-rename-current")).toHaveText(
       originalName,
     );

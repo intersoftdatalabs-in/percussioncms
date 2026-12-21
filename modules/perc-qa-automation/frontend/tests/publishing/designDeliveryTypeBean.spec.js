@@ -144,8 +144,8 @@ test.describe("PublishingShell Design delivery type bean name", () => {
 
     await page.locator("#delivery-type-bean-name").fill(UPDATED_BEAN);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-type-bean-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("delivery-type-bean-form")).toBeHidden();
     await expect(sourceRow(page, name).locator("[data-testid^='delivery-type-bean-']")).toHaveText(
       ORIGINAL_BEAN,
@@ -252,8 +252,8 @@ test.describe("PublishingShell Design delivery type bean name", () => {
         description,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-type-bean-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(sourceRow(page, name).locator("[data-testid^='delivery-type-bean-']")).toHaveText(
       ORIGINAL_BEAN,
     );

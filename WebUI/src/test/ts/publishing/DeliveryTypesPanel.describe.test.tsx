@@ -181,8 +181,13 @@ describe("DeliveryTypesPanel description", () => {
     );
     expect(updateDeliveryType).not.toHaveBeenCalled();
     expect(listDeliveryTypes).toHaveBeenCalledTimes(loads);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("delivery-type-describe-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() =>
       expect(screen.queryByTestId("delivery-type-describe-form")).toBeNull(),
     );
@@ -200,8 +205,13 @@ describe("DeliveryTypesPanel description", () => {
     fireEvent.change(screen.getByLabelText("Description"), {
       target: { value: "Will not save" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("delivery-type-describe-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() =>
       expect(screen.queryByTestId("delivery-type-describe-form")).toBeNull(),
     );
@@ -237,8 +247,13 @@ describe("DeliveryTypesPanel description", () => {
       expect(screen.getByTestId("delivery-type-describe-form")).toBeTruthy();
       expect(screen.queryByTestId("delivery-type-description-1")).toBeNull();
       expect(listDeliveryTypes).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("delivery-type-describe-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() =>
         expect(screen.queryByTestId("delivery-type-describe-form")).toBeNull(),
       );

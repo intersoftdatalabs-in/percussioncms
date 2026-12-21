@@ -141,8 +141,8 @@ test.describe("PublishingShell Sites delivery-server default", () => {
       .getByTestId("delivery-server-default-folder")
       .innerText();
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-server-default-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("delivery-server-default-form")).toHaveCount(0);
     await expect(page.getByTestId("delivery-server-default-flag")).toHaveText(
       "No",
@@ -263,8 +263,8 @@ test.describe("PublishingShell Sites delivery-server default", () => {
         "No",
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-server-default-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("delivery-server-default-flag")).toHaveText(
       "No",
     );

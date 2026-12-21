@@ -195,8 +195,13 @@ describe("ContextsPanel location scheme content type", () => {
     expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
     expect(getScheme).toHaveBeenCalledTimes(reads);
     expect(screen.getByTestId("scheme-content-type-name")).toHaveTextContent("Article");
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-content-type-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-content-type")).toBeNull());
     expect(screen.getByTestId("scheme-list-content-type-11")).toHaveTextContent("4");
     expect(screen.getByRole("button", { name: "Article" })).toBeTruthy();
@@ -206,8 +211,13 @@ describe("ContextsPanel location scheme content type", () => {
   it("cancel keeps the old content type and does not update", async () => {
     await openContentType();
     fireEvent.change(screen.getByLabelText("* Content type id"), { target: { value: "99" } });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-content-type-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-content-type")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(screen.getByTestId("scheme-list-content-type-11")).toHaveTextContent("4");
@@ -244,8 +254,13 @@ describe("ContextsPanel location scheme content type", () => {
         "$sys.site.path",
       );
       expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("location-scheme-content-type-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() => expect(screen.queryByTestId("scheme-content-type")).toBeNull());
       expect(screen.getByTestId("scheme-list-content-type-11")).toHaveTextContent("4");
       expect(screen.queryByText("99")).toBeNull();

@@ -107,7 +107,7 @@ describe("SiteWorkspace copy delivery server", () => {
   });
 
   it("creates a same-site copy and shows the new name", async () => {
-    vi.stubGlobal("prompt", vi.fn().mockReturnValue("FTP-Copy"));
+    
     vi.mocked(serversApi.getServer).mockResolvedValue(ftpDetail);
     vi.mocked(serversApi.createServer).mockImplementation(async () => {
       vi.mocked(serversApi.listServers).mockResolvedValue([
@@ -118,6 +118,11 @@ describe("SiteWorkspace copy delivery server", () => {
     });
     renderWorkspace();
     fireEvent.click(await screen.findByTestId("publish-copy-server"));
+    fireEvent.change(
+      await screen.findByTestId("publish-site-confirm-prompt-input"),
+      { target: { value: "FTP-Copy" } },
+    );
+    fireEvent.click(screen.getByTestId("publish-site-confirm-prompt-ok"));
     await waitFor(() => expect(serversApi.createServer).toHaveBeenCalled());
     const body = vi.mocked(serversApi.createServer).mock.calls[0][2] as {
       serverInfo: { properties: { key: string; value: string }[] };
@@ -132,16 +137,21 @@ describe("SiteWorkspace copy delivery server", () => {
   });
 
   it("blank name is not a successful copy", async () => {
-    vi.stubGlobal("prompt", vi.fn().mockReturnValue("  "));
+    
     renderWorkspace();
     fireEvent.click(await screen.findByTestId("publish-copy-server"));
+    fireEvent.change(
+      await screen.findByTestId("publish-site-confirm-prompt-input"),
+      { target: { value: "  " } },
+    );
+    fireEvent.click(screen.getByTestId("publish-site-confirm-prompt-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/required/i);
     expect(serversApi.getServer).not.toHaveBeenCalled();
     expect(serversApi.createServer).not.toHaveBeenCalled();
   });
 
   it("HTTP 409 stays an error and does not add the name", async () => {
-    vi.stubGlobal("prompt", vi.fn().mockReturnValue("FTP-Prod"));
+    
     vi.mocked(serversApi.getServer).mockResolvedValue(ftpDetail);
     vi.mocked(serversApi.createServer).mockRejectedValue({
       status: 409,
@@ -150,6 +160,11 @@ describe("SiteWorkspace copy delivery server", () => {
     });
     renderWorkspace();
     fireEvent.click(await screen.findByTestId("publish-copy-server"));
+    fireEvent.change(
+      await screen.findByTestId("publish-site-confirm-prompt-input"),
+      { target: { value: "FTP-Prod" } },
+    );
+    fireEvent.click(screen.getByTestId("publish-site-confirm-prompt-ok"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/already exists/i);
     expect(screen.queryByRole("button", { name: /^FTP-Copy/ })).toBeNull();
   });

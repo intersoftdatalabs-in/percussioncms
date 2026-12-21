@@ -259,8 +259,8 @@ test.describe("PublishingShell Design rename one location scheme parameter", () 
 
     const putsBeforeCancel = putBodies.length;
     await page.locator("#scheme-parameter-name-input").fill(nextName);
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-parameter-name-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-parameter-name")).toBeHidden();
     await expect(listedParameters(page, name)).toContainText(`${paramName} (BackendColumn)`);
     await expect(listedParameters(page, name)).toContainText("path (String)");
@@ -419,8 +419,8 @@ test.describe("PublishingShell Design rename one location scheme parameter", () 
       await expect(page.getByTestId("scheme-parameter-name-sequence")).toHaveText("0");
       await expect(listedParameters(page, source)).toHaveCount(0);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-parameter-name-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(listedParameters(page, source)).toContainText("path (String)");
     await expect(listedParameters(page, source)).toContainText("$sys.site.path");
     await expect(listedParameters(page, source)).not.toContainText("folder (String)");

@@ -277,8 +277,8 @@ test.describe("PublishingShell Design set location scheme template", () => {
 
     await page.locator("#scheme-template-input").fill(nextTemplate);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-template-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-template")).toBeHidden();
     await expect(schemeRow(page, name).getByTestId(/scheme-list-template-/)).toHaveText(
       previousTemplate,
@@ -420,8 +420,8 @@ test.describe("PublishingShell Design set location scheme template", () => {
         0,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-template-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(schemeRow(page, source).getByTestId(/scheme-list-template-/)).toHaveText(
       meta.templateId,
     );

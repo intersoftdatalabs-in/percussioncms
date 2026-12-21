@@ -155,8 +155,8 @@ test.describe("PublishingShell Sites SFTP delivery-server folder", () => {
 
     await page.getByTestId("sftp-folder-input").fill(UPDATED_FOLDER);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("sftp-folder-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("sftp-folder-form")).toHaveCount(0);
     await expect(page.getByTestId("sftp-folder-current")).toHaveText(FOLDER);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -284,8 +284,8 @@ test.describe("PublishingShell Sites SFTP delivery-server folder", () => {
       await expect(page.getByTestId("sftp-folder-port")).toHaveText(PORT);
       await expect(page.getByTestId("sftp-folder-user")).toHaveText(USER);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("sftp-folder-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("sftp-folder-current")).toHaveText(FOLDER);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);
   });

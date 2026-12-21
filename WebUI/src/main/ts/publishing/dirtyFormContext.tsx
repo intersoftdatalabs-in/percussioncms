@@ -17,18 +17,26 @@
 
 import React, { createContext, useCallback, useContext, useState } from "react";
 import { message, MSG } from "../i18n/message";
+import { usePublishingDialogs } from "./publishingDialogs";
 
 interface DirtyFormContextValue {
   dirty: boolean;
   setDirty: (dirty: boolean) => void;
-  /** Returns false if navigation should be blocked (user cancelled). */
-  confirmIfDirty: () => boolean;
+  /**
+   * Ask before abandoning unsaved edits (#8766, parent #4530). Resolves
+   * true immediately when nothing is dirty; otherwise resolves from the
+   * provider-rendered in-app confirm dialog (OK discards, Cancel /
+   * Escape keeps the edits and resolves false). Callers must await it
+   * before navigating or resetting their forms. Without a provider the
+   * form can never be dirty, so this resolves true.
+   */
+  confirmIfDirty: () => Promise<boolean>;
 }
 
 const DirtyFormContext = createContext<DirtyFormContextValue>({
   dirty: false,
   setDirty: () => undefined,
-  confirmIfDirty: () => true,
+  confirmIfDirty: () => Promise.resolve(true),
 });
 
 export function DirtyFormProvider({
@@ -37,21 +45,23 @@ export function DirtyFormProvider({
   children: React.ReactNode;
 }): React.ReactElement {
   const [dirty, setDirty] = useState(false);
+  const dialogs = usePublishingDialogs("publishing-dirty-confirm");
 
-  const confirmIfDirty = useCallback(() => {
+  const confirmIfDirty = useCallback(async () => {
     if (!dirty) {
       return true;
     }
-    const ok = window.confirm(message(MSG.PUBLISH_DISCARD_CHANGES));
+    const ok = await dialogs.confirm(message(MSG.PUBLISH_DISCARD_CHANGES));
     if (ok) {
       setDirty(false);
     }
     return ok;
-  }, [dirty]);
+  }, [dirty, dialogs]);
 
   return (
     <DirtyFormContext.Provider value={{ dirty, setDirty, confirmIfDirty }}>
       {children}
+      {dialogs.element}
     </DirtyFormContext.Provider>
   );
 }

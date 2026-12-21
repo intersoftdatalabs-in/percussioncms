@@ -111,8 +111,6 @@ describe("LocalDeliveryFolderPanel", () => {
       .mockResolvedValueOnce(localServer())
       .mockResolvedValueOnce(localServer(""));
     vi.mocked(serversApi.updateServer).mockResolvedValue({});
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("local-folder-open"));
     await screen.findByTestId("local-folder-input");
@@ -129,7 +127,12 @@ describe("LocalDeliveryFolderPanel", () => {
       target: { value: "/night-local" },
     });
     fireEvent.click(screen.getByTestId("local-folder-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("local-folder-current")).toHaveTextContent("/kept/local");
     expect(screen.queryByTestId("local-folder-form")).toBeNull();

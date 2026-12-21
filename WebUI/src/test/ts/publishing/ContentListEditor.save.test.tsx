@@ -180,7 +180,7 @@ describe("ContentListEditor save", () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
-  it("does not PUT when rename is cancelled", () => {
+  it("does not PUT when rename is cancelled", async () => {
     const onCancel = vi.fn();
     render(
       <ContentListEditor
@@ -194,7 +194,7 @@ describe("ContentListEditor save", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
     expect(updateContentList).not.toHaveBeenCalled();
-    expect(onCancel).toHaveBeenCalled();
+    await waitFor(() => expect(onCancel).toHaveBeenCalled());
   });
 
   it("does not treat a duplicate rename as saved", async () => {

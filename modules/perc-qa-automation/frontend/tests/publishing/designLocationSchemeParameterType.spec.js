@@ -243,8 +243,8 @@ test.describe("PublishingShell Design change one location scheme parameter type"
 
     const putsBeforeCancel = putBodies.length;
     await page.locator("#scheme-parameter-type-input").selectOption("String");
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-parameter-type-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-parameter-type")).toBeHidden();
     const listedBefore = schemeRow(page, name).getByTestId(/scheme-list-parameters-/);
     await expect(listedBefore).toContainText("BackendColumn");
@@ -383,8 +383,8 @@ test.describe("PublishingShell Design change one location scheme parameter type"
       await expect(page.getByTestId("scheme-parameter-type-value")).toHaveText("$sys.site.path");
       await expect(schemeRow(page, source).getByTestId(/scheme-list-parameters-/)).toHaveCount(0);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-parameter-type-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(schemeRow(page, source).getByTestId(/scheme-list-parameters-/)).toContainText(
       "path (String)",
     );

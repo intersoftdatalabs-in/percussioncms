@@ -125,7 +125,6 @@ describe("ContextsPanel location scheme parameter name", () => {
     createScheme.mockReset();
     listSchemesForContext.mockResolvedValue([source, other]);
     getScheme.mockResolvedValue(source);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
   it("shows the new name only after the save reload and keeps type, value, sequence, and the other parameter", async () => {
@@ -212,6 +211,12 @@ describe("ContextsPanel location scheme parameter name", () => {
     await openName();
     fireEvent.change(screen.getByLabelText("* Name"), { target: { value: "fileSuffix" } });
     fireEvent.click(screen.getByTestId("location-scheme-parameter-name-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-parameter-name")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(listedParameter("suffix")).toHaveTextContent("suffix (BackendColumn)");
@@ -279,6 +284,9 @@ describe("ContextsPanel location scheme parameter name", () => {
     expect(screen.getByTestId("scheme-parameter-name-other")).toHaveTextContent("#0");
     expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
     fireEvent.click(screen.getByTestId("location-scheme-parameter-name-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-parameter-name")).toBeNull());
     expect(listedParameter("suffix")).toHaveTextContent("suffix (BackendColumn)");
     expect(listedParameter("path")).toHaveTextContent("path (String)");

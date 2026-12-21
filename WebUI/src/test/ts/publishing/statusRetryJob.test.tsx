@@ -81,7 +81,6 @@ describe("StatusSection retry failed job (#4887)", () => {
   afterEach(() => {
     vi.mocked(publishApi.publishSite).mockClear();
     vi.mocked(publishApi.incrementalPublishSite).mockClear();
-    vi.mocked(window.confirm)?.mockRestore?.();
   });
 
   it("shows Retry only when the failed job names a site and server", async () => {
@@ -95,24 +94,24 @@ describe("StatusSection retry failed job (#4887)", () => {
   });
 
   it("does not publish when confirm is cancelled", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<StatusSection />);
     await waitFor(() => {
       expect(screen.getByTestId("publish-retry-job-38")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-retry-job-38"));
+    fireEvent.click(await screen.findByTestId("publish-status-confirm-cancel"));
     expect(publishApi.incrementalPublishSite).not.toHaveBeenCalled();
     expect(publishApi.publishSite).not.toHaveBeenCalled();
   });
 
   it("starts incremental publish for an incremental failure and refreshes status", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<StatusSection />);
     await waitFor(() => {
       expect(screen.getByTestId("publish-retry-job-38")).toBeTruthy();
     });
     const before = vi.mocked(statusApi.fetchCurrentJobs).mock.calls.length;
     fireEvent.click(screen.getByTestId("publish-retry-job-38"));
+    fireEvent.click(await screen.findByTestId("publish-status-confirm-ok"));
     await waitFor(() => {
       expect(publishApi.incrementalPublishSite).toHaveBeenCalledWith(
         "FastForward",
@@ -128,12 +127,12 @@ describe("StatusSection retry failed job (#4887)", () => {
   });
 
   it("starts full publish for a full completed-with-failures job", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<StatusSection />);
     await waitFor(() => {
       expect(screen.getByTestId("publish-retry-job-39")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-retry-job-39"));
+    fireEvent.click(await screen.findByTestId("publish-status-confirm-ok"));
     await waitFor(() => {
       expect(publishApi.publishSite).toHaveBeenCalledWith("FastForward", "Production");
     });
@@ -141,7 +140,6 @@ describe("StatusSection retry failed job (#4887)", () => {
   });
 
   it("shows BADCONFIG as an error and does not treat it as a started job", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.publishSite).mockResolvedValueOnce({
       status: "BADCONFIG",
       warningMessage: "missing host",
@@ -152,6 +150,7 @@ describe("StatusSection retry failed job (#4887)", () => {
     });
     const before = vi.mocked(statusApi.fetchCurrentJobs).mock.calls.length;
     fireEvent.click(screen.getByTestId("publish-retry-job-39"));
+    fireEvent.click(await screen.findByTestId("publish-status-confirm-ok"));
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toMatch(/missing host/i);
     });

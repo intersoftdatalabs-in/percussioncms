@@ -216,8 +216,13 @@ describe("ContextsPanel location scheme description", () => {
     expect(getScheme).toHaveBeenCalledTimes(reads);
     expect(screen.getByTestId("scheme-description-name")).toHaveTextContent("Article");
     expect(screen.getByTestId("scheme-description-generator")).toHaveTextContent(GENERATOR);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-description-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-description")).toBeNull());
     expect(screen.getByTestId("scheme-list-description-11")).toHaveTextContent("Pages");
     expect(screen.getByTestId("scheme-list-generator-11")).toHaveTextContent(GENERATOR);
@@ -227,8 +232,13 @@ describe("ContextsPanel location scheme description", () => {
   it("cancel keeps the old description and does not update", async () => {
     await openDescription();
     fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Nope" } });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-description-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-description")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(screen.getByTestId("scheme-list-description-11")).toHaveTextContent("Pages");
@@ -261,8 +271,13 @@ describe("ContextsPanel location scheme description", () => {
         "$sys.site.path",
       );
       expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("location-scheme-description-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() => expect(screen.queryByTestId("scheme-description")).toBeNull());
       expect(screen.getByTestId("scheme-list-description-11")).toHaveTextContent("Pages");
       expect(screen.queryByText("Taken")).toBeNull();

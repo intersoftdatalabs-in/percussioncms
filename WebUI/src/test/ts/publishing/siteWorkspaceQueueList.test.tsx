@@ -162,7 +162,6 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
   });
 
   it("confirm removes that content id from the queue", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [
         { id: "301", name: "Home" },
@@ -179,6 +178,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
     });
     const removes = screen.getAllByTestId("publish-incremental-queue-remove");
     fireEvent.click(removes[0]);
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(publishApi.removeIncrementalQueueItem).toHaveBeenCalledWith(
         "MySite",
@@ -195,7 +195,6 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
   });
 
   it("cancel leaves the queue unchanged", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [{ id: "301", name: "Home" }],
     });
@@ -208,12 +207,12 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getByTestId("publish-incremental-queue-remove")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-queue-remove"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-cancel"));
     expect(publishApi.removeIncrementalQueueItem).not.toHaveBeenCalled();
     expect(screen.getAllByTestId("publish-incremental-queue-row")).toHaveLength(1);
   });
 
   it("shows 403 and 404 without removing the row", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [{ id: "301", name: "Home" }],
     });
@@ -231,6 +230,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getByTestId("publish-incremental-queue-remove")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-queue-remove"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(
         screen.getByTestId("publish-incremental-queue-remove-error").textContent,
@@ -244,6 +244,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       body: "missing",
     });
     fireEvent.click(screen.getByTestId("publish-incremental-queue-remove"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(
         screen.getByTestId("publish-incremental-queue-remove-error").textContent,
@@ -253,7 +254,6 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
   });
 
   it("confirm approves one queued item and reloads it as approved", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [
         { id: "301", name: "Home" },
@@ -269,6 +269,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getAllByTestId("publish-incremental-queue-row")).toHaveLength(2);
     });
     fireEvent.click(screen.getAllByTestId("publish-incremental-queue-approve")[0]);
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(publishApi.approveIncrementalQueueItem).toHaveBeenCalledWith(
         "MySite",
@@ -288,7 +289,6 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
   });
 
   it("cancel approve does not write", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [{ id: "301", name: "Home" }],
     });
@@ -301,12 +301,12 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getByTestId("publish-incremental-queue-approve")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-queue-approve"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-cancel"));
     expect(publishApi.approveIncrementalQueueItem).not.toHaveBeenCalled();
     expect(screen.queryByTestId("publish-incremental-queue-approved")).toBeNull();
   });
 
   it("confirm unapproves one queued item and reloads it without the badge", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.getIncrementalItems)
       .mockResolvedValueOnce({
         items: [
@@ -329,6 +329,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getAllByTestId("publish-incremental-queue-unapprove")).toHaveLength(2);
     });
     fireEvent.click(screen.getAllByTestId("publish-incremental-queue-unapprove")[0]);
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(publishApi.unapproveIncrementalQueueItem).toHaveBeenCalledWith(
         "MySite",
@@ -352,7 +353,6 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
   });
 
   it("cancel unapprove does not write", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [{ id: "301", name: "Home", status: "Approved" }],
     });
@@ -365,12 +365,12 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getByTestId("publish-incremental-queue-unapprove")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-queue-unapprove"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-cancel"));
     expect(publishApi.unapproveIncrementalQueueItem).not.toHaveBeenCalled();
     expect(screen.getByTestId("publish-incremental-queue-approved")).toBeTruthy();
   });
 
   it("shows 400, 403, and 404 without clearing approval", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [{ id: "301", name: "Home", status: "Approved" }],
     });
@@ -394,6 +394,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
         body: "no",
       });
       fireEvent.click(screen.getByTestId("publish-incremental-queue-unapprove"));
+      fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
       await waitFor(() => {
         expect(
           screen.getByTestId("publish-incremental-queue-unapprove-error").textContent,
@@ -405,7 +406,6 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
   });
 
   it("shows 400, 403, and 404 without claiming the item is approved", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [{ id: "301", name: "Home" }],
     });
@@ -429,6 +429,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
         body: "no",
       });
       fireEvent.click(screen.getByTestId("publish-incremental-queue-approve"));
+      fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
       await waitFor(() => {
         expect(
           screen.getByTestId("publish-incremental-queue-approve-error").textContent,
@@ -440,7 +441,6 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
   });
 
   it("confirm clears the queue and reloads an empty list", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.getIncrementalItems)
       .mockResolvedValueOnce({
         items: [
@@ -458,6 +458,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getByTestId("publish-incremental-queue-clear")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-queue-clear"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(publishApi.clearIncrementalQueue).toHaveBeenCalledWith(
         "MySite",
@@ -474,7 +475,6 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
   });
 
   it("cancel does not clear the queue", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [{ id: "301", name: "Home" }],
     });
@@ -487,12 +487,12 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getByTestId("publish-incremental-queue-clear")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-queue-clear"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-cancel"));
     expect(publishApi.clearIncrementalQueue).not.toHaveBeenCalled();
     expect(screen.getAllByTestId("publish-incremental-queue-row")).toHaveLength(1);
   });
 
   it("keeps remaining rows and a message when the server still has items", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.getIncrementalItems)
       .mockResolvedValueOnce({ items: [{ id: "301", name: "Home" }] })
       .mockResolvedValueOnce({ items: [{ id: "301", name: "Home" }] });
@@ -505,6 +505,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getByTestId("publish-incremental-queue-clear")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-queue-clear"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(screen.getByTestId("publish-action-message").textContent).toMatch(
         /still on the incremental queue/i,
@@ -514,7 +515,6 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
   });
 
   it("shows clear-queue 403 without treating it as success", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.getIncrementalItems).mockResolvedValue({
       items: [{ id: "301", name: "Home" }],
     });
@@ -532,6 +532,7 @@ describe("SiteWorkspace incremental queue list (#4787)", () => {
       expect(screen.getByTestId("publish-incremental-queue-clear")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-queue-clear"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(
         screen.getByTestId("publish-incremental-queue-remove-error").textContent,

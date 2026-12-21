@@ -194,8 +194,13 @@ describe("ContextsPanel location scheme generator", () => {
     expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
     expect(getScheme).toHaveBeenCalledTimes(reads);
     expect(screen.getByTestId("scheme-generator-name")).toHaveTextContent("Article");
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-generator-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-generator")).toBeNull());
     expect(screen.getByTestId("scheme-list-generator-11")).toHaveTextContent(GENERATOR);
     expect(screen.getByRole("button", { name: "Article" })).toBeTruthy();
@@ -205,8 +210,13 @@ describe("ContextsPanel location scheme generator", () => {
   it("cancel keeps the old generator and does not update", async () => {
     await openGenerator();
     fireEvent.change(screen.getByLabelText("* Generator"), { target: { value: "Nope" } });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-generator-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-generator")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(screen.getByTestId("scheme-list-generator-11")).toHaveTextContent(GENERATOR);
@@ -239,8 +249,13 @@ describe("ContextsPanel location scheme generator", () => {
         "$sys.site.path",
       );
       expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("location-scheme-generator-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() => expect(screen.queryByTestId("scheme-generator")).toBeNull());
       expect(screen.getByTestId("scheme-list-generator-11")).toHaveTextContent(GENERATOR);
       expect(screen.queryByText("Taken")).toBeNull();

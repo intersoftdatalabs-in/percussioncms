@@ -196,8 +196,8 @@ test.describe("PublishingShell Sites Oracle delivery-server schema", () => {
 
     await page.getByTestId("db-schema-input").fill(UPDATED_SCHEMA);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-schema-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-schema-form")).toHaveCount(0);
     await expect(page.getByTestId("db-schema-current")).toHaveText(ORIGINAL_SCHEMA);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -333,8 +333,8 @@ test.describe("PublishingShell Sites Oracle delivery-server schema", () => {
       await expect(page.getByTestId("db-schema-user")).toHaveText(USER);
       await expect(page.getByTestId("db-schema-sid")).toHaveText(SID);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-schema-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-schema-current")).toHaveText(ORIGINAL_SCHEMA);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(PASSWORD);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

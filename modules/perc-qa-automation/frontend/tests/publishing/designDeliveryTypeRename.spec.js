@@ -141,8 +141,8 @@ test.describe("PublishingShell Design rename delivery type", () => {
 
     await page.locator("#delivery-type-rename-name").fill(renamed);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-type-rename-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("delivery-type-rename-form")).toBeHidden();
     await expect(page.getByRole("button", { name: original, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: renamed, exact: true })).toHaveCount(0);
@@ -258,8 +258,8 @@ test.describe("PublishingShell Design rename delivery type", () => {
         0,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-type-rename-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByRole("button", { name: source, exact: true })).toBeVisible();
     await expect(sourceRow(page, source).locator("[data-testid^='delivery-type-bean-']")).toHaveText(
       BEAN,

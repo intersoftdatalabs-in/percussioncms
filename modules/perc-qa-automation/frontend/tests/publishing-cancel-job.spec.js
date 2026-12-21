@@ -121,12 +121,12 @@ test.describe("PublishingShell cancel/stop publish job (#4615)", () => {
     });
     await expect(page.getByTestId("publish-stop-job-99")).toHaveCount(0);
 
-    page.once("dialog", (dialog) => dialog.dismiss());
     await page.getByTestId("publish-stop-job-4615").click();
+    await page.getByTestId("publish-status-confirm-cancel").click();
     expect(stopPosts.length).toBe(0);
 
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("publish-stop-job-4615").click();
+    await page.getByTestId("publish-status-confirm-ok").click();
     await expect.poll(() => stopPosts.length).toBe(1);
     expect(stopPosts[0].method).toMatch(/POST/i);
     expect(consoleErrors).toEqual([]);
@@ -180,8 +180,8 @@ test.describe("PublishingShell cancel/stop publish job (#4615)", () => {
     await expect(page.getByTestId("publish-stop-job-4615")).toBeVisible({
       timeout: 30000,
     });
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("publish-stop-job-4615").click();
+    await page.getByTestId("publish-status-confirm-ok").click();
     await expect(page.getByRole("alert")).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole("alert")).toContainText(/Forbidden|403/i);
     expect(consoleErrors).toEqual([]);

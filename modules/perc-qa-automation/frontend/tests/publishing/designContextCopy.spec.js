@@ -240,8 +240,8 @@ test.describe("PublishingShell Design copy publishing context", () => {
     await page.getByTestId("context-copy-submit").click();
     await expect(page.getByRole("alert")).toContainText(/50 characters or fewer/i);
 
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("context-copy-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("context-copy-form")).toBeHidden();
     await expect(page.getByRole("option", { name: source, exact: true })).toBeAttached();
     expect(posts, "blank, overlong, and cancel must not POST").toEqual([]);
@@ -290,8 +290,8 @@ test.describe("PublishingShell Design copy publishing context", () => {
       await expect(page.getByRole("alert")).toContainText(pattern);
       await expect(page.getByTestId("context-copy-form")).toBeVisible();
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("context-copy-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByRole("option", { name: source, exact: true })).toHaveCount(1);
     await expect(page.getByRole("option", { name: /WillNotCopy/ })).toHaveCount(0);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

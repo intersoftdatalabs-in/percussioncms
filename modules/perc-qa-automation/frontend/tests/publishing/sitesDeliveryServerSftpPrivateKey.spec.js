@@ -206,8 +206,8 @@ test.describe("PublishingShell Sites SFTP delivery-server private key", () => {
 
     await page.getByTestId("sftp-private-key-input").fill(NEW_PRIVATE_KEY);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("sftp-private-key-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("sftp-private-key-form")).toHaveCount(0);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(
       NEW_PRIVATE_KEY,
@@ -343,8 +343,8 @@ test.describe("PublishingShell Sites SFTP delivery-server private key", () => {
       await expect(page.getByTestId("sftp-private-key-host")).toHaveText(HOST);
       await expect(page.getByTestId("sftp-private-key-port")).toHaveText(PORT);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("sftp-private-key-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("sftp-private-key-host")).toHaveText(HOST);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(
       PRIVATE_KEY,

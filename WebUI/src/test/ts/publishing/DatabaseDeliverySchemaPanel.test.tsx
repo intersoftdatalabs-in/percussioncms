@@ -152,8 +152,6 @@ describe("DatabaseDeliverySchemaPanel", () => {
 
   it("does not write a blank schema or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(oracleServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("db-schema-open"));
     await screen.findByTestId("db-schema-input");
@@ -172,7 +170,12 @@ describe("DatabaseDeliverySchemaPanel", () => {
       target: { value: "APP" },
     });
     fireEvent.click(screen.getByTestId("db-schema-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("db-schema-current")).toHaveTextContent("SYSTEM");
     expect(screen.queryByTestId("db-schema-form")).toBeNull();

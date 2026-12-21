@@ -147,9 +147,10 @@ test.describe("PublishingShell Sites copy delivery server", () => {
     });
     const holder = { post: "" };
     await installServerRoutes(page, { conflict: false }, holder);
-    page.once("dialog", (dialog) => dialog.accept("CopiedSrv"));
     await openSites(page);
     await page.getByTestId("publish-copy-server").click();
+    await page.getByTestId("publish-site-confirm-prompt-input").fill("CopiedSrv");
+    await page.getByTestId("publish-site-confirm-prompt-ok").click();
     await expect(page.getByRole("button", { name: /CopiedSrv/ })).toBeVisible({
       timeout: 20000,
     });
@@ -166,9 +167,10 @@ test.describe("PublishingShell Sites copy delivery server", () => {
       }
     });
     await installServerRoutes(page, { conflict: false });
-    page.once("dialog", (dialog) => dialog.accept("   "));
     await openSites(page);
     await page.getByTestId("publish-copy-server").click();
+    await page.getByTestId("publish-site-confirm-prompt-input").fill("   ");
+    await page.getByTestId("publish-site-confirm-prompt-ok").click();
     await expect(page.getByRole("alert")).toContainText(/required/i);
     expect(posted).toBe(false);
     await expect(page.getByRole("button", { name: /CopiedSrv/ })).toHaveCount(0);
@@ -176,9 +178,10 @@ test.describe("PublishingShell Sites copy delivery server", () => {
 
   test("duplicate name stays an error", async ({ page }) => {
     await installServerRoutes(page, { conflict: true });
-    page.once("dialog", (dialog) => dialog.accept("KeepMe"));
     await openSites(page);
     await page.getByTestId("publish-copy-server").click();
+    await page.getByTestId("publish-site-confirm-prompt-input").fill("KeepMe");
+    await page.getByTestId("publish-site-confirm-prompt-ok").click();
     await expect(page.getByRole("alert")).toContainText(/already exists/i);
     await expect(page.getByRole("button", { name: /^KeepMe/ })).toHaveCount(1);
   });
@@ -193,9 +196,9 @@ test.describe("PublishingShell Sites copy delivery server", () => {
       }
     });
     await installServerRoutes(page, { conflict: false });
-    page.once("dialog", (dialog) => dialog.dismiss());
     await openSites(page);
     await page.getByTestId("publish-copy-server").click();
+    await page.getByTestId("publish-site-confirm-prompt-cancel").click();
     await expect(page.getByRole("button", { name: /^KeepMe/ })).toHaveCount(1);
     expect(posted).toBe(false);
     await expect(
@@ -210,9 +213,10 @@ test.describe("PublishingShell Sites copy delivery server", () => {
       postStatus: 400,
       postBody: { message: "Server name is required" },
     });
-    page.once("dialog", (dialog) => dialog.accept("Bad Name"));
     await openSites(page);
     await page.getByTestId("publish-copy-server").click();
+    await page.getByTestId("publish-site-confirm-prompt-input").fill("Bad Name");
+    await page.getByTestId("publish-site-confirm-prompt-ok").click();
     await expect(page.getByRole("alert")).toContainText(/required/i);
     await expect(
       page.getByRole("button", { name: /^Bad Name/ }),
@@ -227,9 +231,10 @@ test.describe("PublishingShell Sites copy delivery server", () => {
       postStatus: 403,
       postBody: { message: "Publish Forbidden" },
     });
-    page.once("dialog", (dialog) => dialog.accept("NopeSrv"));
     await openSites(page);
     await page.getByTestId("publish-copy-server").click();
+    await page.getByTestId("publish-site-confirm-prompt-input").fill("NopeSrv");
+    await page.getByTestId("publish-site-confirm-prompt-ok").click();
     await expect(page.getByRole("alert")).toContainText(/forbidden/i);
     await expect(
       page.getByRole("button", { name: /^NopeSrv/ }),

@@ -99,6 +99,7 @@ import { DeliveryServerConnectionTestPanel } from "../components/DeliveryServerC
 import { ServerEditor } from "../components/ServerEditor";
 import { ServerList } from "../components/ServerList";
 import { useDirtyForm } from "../dirtyFormContext";
+import { usePublishingDialogs } from "../publishingDialogs";
 import {
   buildApprovalPayload,
   collectRelatedItemIds,
@@ -220,6 +221,7 @@ export function SiteWorkspace({
   const siteName = site.name;
   const siteId = site.siteId ?? site.id ?? site.name;
   const { setDirty, confirmIfDirty } = useDirtyForm();
+  const dialogs = usePublishingDialogs("publish-site-confirm");
 
   const [servers, setServers] = useState<PublishServer[]>([]);
   const [selectedServer, setSelectedServer] = useState(initialServerId);
@@ -360,7 +362,7 @@ export function SiteWorkspace({
   })();
 
   async function openEdit(): Promise<void> {
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     if (!selectedServer) {
@@ -376,16 +378,16 @@ export function SiteWorkspace({
     }
   }
 
-  function openCreate(): void {
-    if (!confirmIfDirty()) {
+  async function openCreate(): Promise<void> {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setEditServer(null);
     setEditorMode("create");
   }
 
-  function closeEditor(): void {
-    if (!confirmIfDirty()) {
+  async function closeEditor(): Promise<void> {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setEditorMode("closed");
@@ -417,10 +419,12 @@ export function SiteWorkspace({
     if (!selectedServer) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
-    const requested = window.prompt(message(MSG.PUBLISH_COPY_SERVER_PROMPT));
+    const requested = await dialogs.prompt(
+      message(MSG.PUBLISH_COPY_SERVER_PROMPT),
+    );
     if (requested == null) {
       return;
     }
@@ -570,7 +574,7 @@ export function SiteWorkspace({
     if (!selectedServerName || contentId === "") {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_APPROVE_QUEUE_ITEM))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_APPROVE_QUEUE_ITEM)))) {
       return;
     }
     setQueueApproveError(null);
@@ -605,7 +609,7 @@ export function SiteWorkspace({
     if (!selectedServerName || contentId === "") {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_UNAPPROVE_QUEUE_ITEM))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_UNAPPROVE_QUEUE_ITEM)))) {
       return;
     }
     setQueueUnapproveError(null);
@@ -640,7 +644,7 @@ export function SiteWorkspace({
     if (!selectedServerName || contentId === "") {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_REMOVE_QUEUE_ITEM))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_REMOVE_QUEUE_ITEM)))) {
       return;
     }
     setQueueRemoveError(null);
@@ -671,7 +675,7 @@ export function SiteWorkspace({
     if (!selectedServerName || isQueueEmpty({ items: queuePreview })) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_CLEAR_QUEUE))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_CLEAR_QUEUE)))) {
       return;
     }
     setQueueRemoveError(null);
@@ -722,7 +726,7 @@ export function SiteWorkspace({
       setActionState("error");
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_INCREMENTAL))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_INCREMENTAL)))) {
       return;
     }
     setActionState(startPublishState());
@@ -770,7 +774,7 @@ export function SiteWorkspace({
     if (!isJobStoppable(job)) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_STOP))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_STOP)))) {
       return;
     }
     try {
@@ -791,6 +795,7 @@ export function SiteWorkspace({
   if (editorMode !== "closed") {
     return (
       <div data-testid="publish-site-workspace">
+        {dialogs.element}
         <div style={toolbarStyle}>
           <button type="button" style={buttonStyle} onClick={closeEditor}>
             {message(MSG.PUBLISH_BACK)}
@@ -815,14 +820,17 @@ export function SiteWorkspace({
 
   return (
     <div data-testid="publish-site-workspace">
+      {dialogs.element}
       <div style={toolbarStyle}>
         <button
           type="button"
           style={buttonStyle}
           onClick={() => {
-            if (confirmIfDirty()) {
-              onBack();
-            }
+            void confirmIfDirty().then((ok) => {
+              if (ok) {
+                onBack();
+              }
+            });
           }}
         >
           {message(MSG.PUBLISH_BACK)}

@@ -156,11 +156,11 @@ function PublishingShellInner({
     return [...OPS_SECTIONS, ...advanced];
   }, [showDesign]);
 
-  function navigate(next: PublishSection): boolean {
+  async function navigate(next: PublishSection): Promise<boolean> {
     if (next === active) {
       return true;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return false;
     }
     setLogsJobFocus(null);
@@ -186,29 +186,31 @@ function PublishingShellInner({
     if (!next) {
       return;
     }
-    if (navigate(next.id)) {
-      navRefs.current.get(next.id)?.focus();
-    }
+    void navigate(next.id).then((moved) => {
+      if (moved) {
+        navRefs.current.get(next.id)?.focus();
+      }
+    });
   }
 
-  function openRunningJob(jobId: string): void {
+  async function openRunningJob(jobId: string): Promise<void> {
     const id = jobId.trim();
     if (id === "") {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setStatusJobFocus({ id, token: Date.now() });
     setActive("status");
   }
 
-  function openJobLogs(jobId: string): void {
+  async function openJobLogs(jobId: string): Promise<void> {
     const id = jobId.trim();
     if (id === "") {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setLogsJobFocus(id);
@@ -249,7 +251,7 @@ function PublishingShellInner({
             aria-label={message(s.key)}
             data-testid={`publish-nav-${s.id}`}
             tabIndex={active === s.id ? 0 : -1}
-            onClick={() => navigate(s.id)}
+            onClick={() => void navigate(s.id)}
             onKeyDown={(e) => handleNavKeyDown(e, s.id)}
           >
             {message(s.key)}

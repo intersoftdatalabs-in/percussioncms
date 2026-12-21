@@ -75,21 +75,19 @@ describe("SiteWorkspace incremental site publish (#4614)", () => {
   afterEach(() => {
     vi.mocked(publishApi.incrementalPublishSite).mockReset();
     vi.mocked(publishApi.publishIncrementalWithApproval).mockReset();
-    vi.mocked(window.confirm)?.mockRestore?.();
   });
 
   it("does not start incremental publish when confirm is cancelled", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     renderWorkspace();
     await waitFor(() => {
       expect(screen.getByText("FTP-Prod")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-confirm"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-cancel"));
     expect(publishApi.incrementalPublishSite).not.toHaveBeenCalled();
   });
 
   it("starts incremental publish after confirm and shows job id plus status list", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.incrementalPublishSite).mockResolvedValue({
       SitePublishResponse: {
         status: "Queuing content",
@@ -103,6 +101,7 @@ describe("SiteWorkspace incremental site publish (#4614)", () => {
       expect(screen.getByText("FTP-Prod")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-confirm"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(publishApi.incrementalPublishSite).toHaveBeenCalledWith(
         "MySite",
@@ -118,7 +117,6 @@ describe("SiteWorkspace incremental site publish (#4614)", () => {
   });
 
   it("surfaces incremental publish errors after confirm", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(publishApi.incrementalPublishSite).mockRejectedValue({
       status: 500,
       statusText: "Server Error",
@@ -129,6 +127,7 @@ describe("SiteWorkspace incremental site publish (#4614)", () => {
       expect(screen.getByText("FTP-Prod")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-incremental-confirm"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toMatch(/queue failed/i);
     });

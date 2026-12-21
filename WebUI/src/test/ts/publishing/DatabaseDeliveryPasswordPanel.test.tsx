@@ -161,8 +161,6 @@ describe("DatabaseDeliveryPasswordPanel", () => {
 
   it("does not write a blank or overlong password or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(databaseServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("db-password-open"));
     await screen.findByTestId("db-password-input");
@@ -187,7 +185,12 @@ describe("DatabaseDeliveryPasswordPanel", () => {
       target: { value: "N3w-secret!" },
     });
     fireEvent.click(screen.getByTestId("db-password-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.queryByTestId("db-password-form")).toBeNull();
     expect(document.body.textContent).not.toContain("N3w-secret!");

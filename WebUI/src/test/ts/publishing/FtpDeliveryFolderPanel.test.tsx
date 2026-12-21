@@ -118,8 +118,6 @@ describe("FtpDeliveryFolderPanel", () => {
       .mockResolvedValueOnce(ftpServer())
       .mockResolvedValueOnce(ftpServer(""));
     vi.mocked(serversApi.updateServer).mockResolvedValue({});
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("ftp-folder-open"));
     await screen.findByTestId("ftp-folder-input");
@@ -136,7 +134,12 @@ describe("FtpDeliveryFolderPanel", () => {
       target: { value: "/remote/new" },
     });
     fireEvent.click(screen.getByTestId("ftp-folder-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("ftp-folder-current")).toHaveTextContent("/kept/folder");
     expect(screen.queryByTestId("ftp-folder-form")).toBeNull();

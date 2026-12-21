@@ -240,8 +240,8 @@ test.describe("PublishingShell Design set location scheme description", () => {
 
     await page.locator("#scheme-description-input").fill(nextDescription);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-description-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-description")).toBeHidden();
     await expect(schemeRow(page, name).getByTestId(/scheme-list-description-/)).toHaveText(
       stored.description || meta.description,
@@ -393,8 +393,8 @@ test.describe("PublishingShell Design set location scheme description", () => {
         0,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-description-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(schemeRow(page, source).getByTestId(/scheme-list-description-/)).toHaveText(
       meta.description,
     );

@@ -151,8 +151,6 @@ describe("S3DeliveryRegionPanel", () => {
 
   it("does not write a blank region or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(s3Server());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("s3-region-open"));
     await screen.findByTestId("s3-region-input");
@@ -173,7 +171,12 @@ describe("S3DeliveryRegionPanel", () => {
       target: { value: "us-east-1" },
     });
     fireEvent.click(screen.getByTestId("s3-region-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("s3-region-current")).toHaveTextContent(
       "us-west-2",

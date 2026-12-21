@@ -25,6 +25,7 @@ import {
   type EditionSummary,
 } from "../../api/publishing/designApi";
 import { message, MSG } from "../../i18n/message";
+import { usePublishingDialogs } from "../publishingDialogs";
 import { contentListsAfterSuccessfulCopy } from "../contentListCopy";
 import { contentListsAfterSuccessfulDescription } from "../contentListDescription";
 import { contentListsAfterSuccessfulGenerator } from "../contentListGenerator";
@@ -115,6 +116,7 @@ export function DesignSection(): React.ReactElement {
   const [editionSchedule, setEditionSchedule] = useState<EditionSummary | null>(
     null,
   );
+  const dialogs = usePublishingDialogs("publish-design-confirm");
   /** Edition id with an in-flight priority reorder; row buttons stay disabled. */
   const [movingEdition, setMovingEdition] = useState<string | null>(null);
   /** Operator search + schedule facet for the editions list. */
@@ -231,7 +233,7 @@ export function DesignSection(): React.ReactElement {
         ? MSG.PUBLISH.DESIGN.EDITIONS.CONFIRM_EDITION_MOVE_DOWN
         : MSG.PUBLISH.DESIGN.EDITIONS.CONFIRM_EDITION_MOVE_UP,
     );
-    if (!window.confirm(confirmText)) {
+    if (!(await dialogs.confirm(confirmText))) {
       return;
     }
     const nextPriority = body.priority;
@@ -505,6 +507,7 @@ export function DesignSection(): React.ReactElement {
 
   return (
     <div data-testid="publish-section-design">
+      {dialogs.element}
       <div
         style={toolbarStyle}
         role="tablist"

@@ -146,8 +146,6 @@ describe("SftpDeliveryFolderPanel", () => {
       .mockResolvedValueOnce(sftpServer())
       .mockResolvedValueOnce(sftpServer(""));
     vi.mocked(serversApi.updateServer).mockResolvedValue({});
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("sftp-folder-open"));
     await screen.findByTestId("sftp-folder-input");
@@ -164,7 +162,12 @@ describe("SftpDeliveryFolderPanel", () => {
       target: { value: "/remote/new" },
     });
     fireEvent.click(screen.getByTestId("sftp-folder-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("sftp-folder-current")).toHaveTextContent("/kept/folder");
     expect(screen.queryByTestId("sftp-folder-form")).toBeNull();

@@ -68,11 +68,8 @@ async function createContentList(page, name) {
 }
 
 async function acceptDiscard(page) {
-  page.once("dialog", async (dialog) => {
-    expect(dialog.type()).toBe("confirm");
-    await dialog.accept();
-  });
   await page.getByRole("button", { name: /^Back$/ }).click();
+  await page.getByTestId("publishing-dirty-confirm-ok").click();
   await expect(page.getByTestId("contentlist-editor")).toBeHidden({
     timeout: 10000,
   });

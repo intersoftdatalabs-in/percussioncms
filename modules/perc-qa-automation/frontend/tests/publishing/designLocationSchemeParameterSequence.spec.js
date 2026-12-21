@@ -266,8 +266,8 @@ test.describe("PublishingShell Design change one location scheme parameter seque
 
     const putsBeforeCancel = putBodies.length;
     await page.locator("#scheme-parameter-sequence-input").fill("4");
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-parameter-sequence-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-parameter-sequence")).toBeHidden();
     await expect(listedSequence(page, name, paramName)).toHaveText("1");
     await expect(listedSequence(page, name, "path")).toHaveText("0");
@@ -422,8 +422,8 @@ test.describe("PublishingShell Design change one location scheme parameter seque
       );
       await expect(schemeRow(page, source).getByTestId(/scheme-list-parameters-/)).toHaveCount(0);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-parameter-sequence-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(listedSequence(page, source, "path")).toHaveText("0");
     await expect(schemeRow(page, source).getByTestId(/scheme-list-parameters-/)).toContainText(
       "path (String)",

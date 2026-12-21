@@ -171,8 +171,8 @@ test.describe("PublishingShell Design rename publishing context", () => {
 
     await page.locator("#context-rename-name").fill(renamed);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("context-rename-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("context-rename-form")).toBeHidden();
     await expect(page.getByRole("option", { name: original, exact: true })).toBeAttached();
     await expect(page.getByRole("option", { name: renamed, exact: true })).toHaveCount(0);
@@ -290,8 +290,8 @@ test.describe("PublishingShell Design rename publishing context", () => {
       await expect(page.getByTestId("context-rename-description")).toHaveText(description);
       await expect(page.getByRole("option", { name: requested, exact: true })).toHaveCount(0);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("context-rename-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByRole("option", { name: source, exact: true })).toBeAttached();
     await expect(page.getByLabel("Publishing context").locator("option:checked")).toHaveText(
       source,

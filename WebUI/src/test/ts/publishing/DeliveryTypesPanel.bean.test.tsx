@@ -148,8 +148,13 @@ describe("DeliveryTypesPanel bean name", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Bean name is required");
     expect(updateDeliveryType).not.toHaveBeenCalled();
     expect(listDeliveryTypes).toHaveBeenCalledTimes(loads);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("delivery-type-bean-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("delivery-type-bean-form")).toBeNull());
     expect(screen.getByTestId("delivery-type-bean-1")).toHaveTextContent(
       "sys_fileDeliveryHandler",
@@ -179,8 +184,13 @@ describe("DeliveryTypesPanel bean name", () => {
     fireEvent.change(screen.getByLabelText("* Bean name"), {
       target: { value: "sys_willNotSave" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("delivery-type-bean-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("delivery-type-bean-form")).toBeNull());
     expect(updateDeliveryType).not.toHaveBeenCalled();
     expect(screen.getByTestId("delivery-type-bean-1")).toHaveTextContent(
@@ -214,8 +224,13 @@ describe("DeliveryTypesPanel bean name", () => {
       expect(screen.getByTestId("delivery-type-bean-form")).toBeTruthy();
       expect(screen.queryByTestId("delivery-type-bean-1")).toBeNull();
       expect(listDeliveryTypes).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("delivery-type-bean-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() => expect(screen.queryByTestId("delivery-type-bean-form")).toBeNull());
       expect(screen.getByTestId("delivery-type-bean-1")).toHaveTextContent(
         "sys_fileDeliveryHandler",

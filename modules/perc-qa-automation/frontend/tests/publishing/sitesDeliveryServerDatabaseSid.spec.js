@@ -194,8 +194,8 @@ test.describe("PublishingShell Sites Oracle delivery-server SID", () => {
 
     await page.getByTestId("db-sid-input").fill(UPDATED_SID);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-sid-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-sid-form")).toHaveCount(0);
     await expect(page.getByTestId("db-sid-current")).toHaveText(ORIGINAL_SID);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -329,8 +329,8 @@ test.describe("PublishingShell Sites Oracle delivery-server SID", () => {
       await expect(page.getByTestId("db-sid-port")).toHaveText(PORT);
       await expect(page.getByTestId("db-sid-user")).toHaveText(USER);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-sid-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-sid-current")).toHaveText(ORIGINAL_SID);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(PASSWORD);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

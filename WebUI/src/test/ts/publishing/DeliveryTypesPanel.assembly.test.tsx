@@ -172,8 +172,13 @@ describe("DeliveryTypesPanel unpublish assembly flag", () => {
     await openAssemblyForm();
     fireEvent.click(screen.getByTestId("delivery-type-assembly-flag"));
     expect(screen.getByTestId("delivery-type-assembly-flag")).toBeChecked();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("delivery-type-assembly-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("delivery-type-assembly-form")).toBeNull());
     expect(updateDeliveryType).not.toHaveBeenCalled();
     expect(screen.getByTestId("delivery-type-assembly-1")).toHaveTextContent("No");
@@ -207,8 +212,13 @@ describe("DeliveryTypesPanel unpublish assembly flag", () => {
       expect(screen.getByTestId("delivery-type-assembly-form")).toBeTruthy();
       expect(screen.queryByTestId("delivery-type-assembly-1")).toBeNull();
       expect(listDeliveryTypes).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("delivery-type-assembly-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() => expect(screen.queryByTestId("delivery-type-assembly-form")).toBeNull());
       expect(screen.getByTestId("delivery-type-assembly-1")).toHaveTextContent("Yes");
       expect(screen.getByRole("button", { name: "filesystem" })).toBeTruthy();

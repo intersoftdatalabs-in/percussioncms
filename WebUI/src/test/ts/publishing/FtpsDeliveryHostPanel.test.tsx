@@ -118,8 +118,6 @@ describe("FtpsDeliveryHostPanel", () => {
 
   it("does not write a blank host or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(ftpsServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("ftps-host-open"));
     await screen.findByTestId("ftps-host-input");
@@ -136,7 +134,12 @@ describe("FtpsDeliveryHostPanel", () => {
       target: { value: "ftps.will-not-save.example" },
     });
     fireEvent.click(screen.getByTestId("ftps-host-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("ftps-host-current")).toHaveTextContent("old.example");
     expect(screen.queryByTestId("ftps-host-form")).toBeNull();

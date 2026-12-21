@@ -54,11 +54,11 @@ export function ContentListCopyPanel({
   const [saving, setSaving] = useState(false);
   const { setDirty, confirmIfDirty } = useDirtyForm();
 
-  function handleCancel(): void {
+  async function handleCancel(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);

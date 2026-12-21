@@ -138,8 +138,6 @@ describe("FtpDeliveryPasswordPanel", () => {
 
   it("does not write a blank or overlong password or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(ftpServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("ftp-password-open"));
     await screen.findByTestId("ftp-password-input");
@@ -162,7 +160,12 @@ describe("FtpDeliveryPasswordPanel", () => {
       target: { value: "N3w-secret!" },
     });
     fireEvent.click(screen.getByTestId("ftp-password-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.queryByTestId("ftp-password-form")).toBeNull();
     expect(document.body.textContent).not.toContain("N3w-secret!");

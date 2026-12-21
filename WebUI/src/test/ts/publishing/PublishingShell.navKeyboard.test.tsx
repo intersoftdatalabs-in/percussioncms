@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PublishingShell } from "@/publishing/PublishingShell";
 import { renderA11yGate } from "../contentExplorer/a11y";
@@ -73,10 +73,13 @@ describe("PublishingShell section-nav keyboard operation (#4531)", () => {
     }
   });
 
-  it("ArrowRight moves focus and opens the next section", () => {
+  it("ArrowRight moves focus and opens the next section", async () => {
     render(<PublishingShell />);
     expect(screen.getByTestId("publish-section-sites")).toBeTruthy();
     fireEvent.keyDown(navTestId("sites"), { key: "ArrowRight" });
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-section-status")).toBeTruthy(),
+    );
     expect(document.activeElement).toBe(navTestId("status"));
     expect(screen.getByTestId("publish-section-status")).toBeTruthy();
     expect(screen.queryByTestId("publish-section-sites")).toBeNull();
@@ -84,19 +87,27 @@ describe("PublishingShell section-nav keyboard operation (#4531)", () => {
     expect(navTestId("sites").getAttribute("tabindex")).toBe("-1");
   });
 
-  it("ArrowLeft from the first section wraps to the last", () => {
+  it("ArrowLeft from the first section wraps to the last", async () => {
     render(<PublishingShell />);
     fireEvent.keyDown(navTestId("sites"), { key: "ArrowLeft" });
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-section-runtime")).toBeTruthy(),
+    );
     expect(document.activeElement).toBe(navTestId("runtime"));
     expect(screen.getByTestId("publish-section-runtime")).toBeTruthy();
   });
 
-  it("End jumps to runtime and Home jumps back to sites", () => {
+  it("End jumps to runtime and Home jumps back to sites", async () => {
     render(<PublishingShell />);
     fireEvent.keyDown(navTestId("sites"), { key: "End" });
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-section-runtime")).toBeTruthy(),
+    );
     expect(document.activeElement).toBe(navTestId("runtime"));
-    expect(screen.getByTestId("publish-section-runtime")).toBeTruthy();
     fireEvent.keyDown(navTestId("runtime"), { key: "Home" });
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-section-sites")).toBeTruthy(),
+    );
     expect(document.activeElement).toBe(navTestId("sites"));
     expect(screen.getByTestId("publish-section-sites")).toBeTruthy();
   });
