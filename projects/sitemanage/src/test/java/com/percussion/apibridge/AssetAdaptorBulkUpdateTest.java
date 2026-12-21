@@ -290,7 +290,9 @@ class AssetAdaptorBulkUpdateTest {
   }
 
   @Test
-  void bulkUpdate_saveFailureIsStructuredServerError() throws Exception {
+  void bulkUpdate_saveFailureWithPreexistingCheckoutKeepsThatCheckout() throws Exception {
+    // Deliberate (issue #8760): the asset was already checked out to the current user before
+    // this call, so a failed save must not release the caller's pre-existing lock.
     PSAsset image = asset(IMAGE_ID, "percImageAsset", "old alt", "Title", "Link");
     when(assetService.load(IMAGE_ID)).thenReturn(image);
     when(workflowHelper.isCheckedOutToCurrentUser(IMAGE_ID)).thenReturn(true);
@@ -304,6 +306,116 @@ class AssetAdaptorBulkUpdateTest {
     assertEquals(Response.Status.INTERNAL_SERVER_ERROR, ex.getStatus());
     assertTrue(ex.getMessage().contains("Unable to update asset"));
     verify(itemWorkflowService, never()).checkIn(anyString());
+  }
+
+  @Test
+  void bulkUpdate_saveFailureAfterForcedCheckoutReleasesCheckout() throws Exception {
+    // Issue #8760: this call forced the checkout, so a failed save releases it best-effort
+    // instead of leaving the asset locked to the bulk-update caller.
+    PSAsset image = asset(IMAGE_ID, "percImageAsset", "old alt", "Title", "Link");
+    when(assetService.load(IMAGE_ID)).thenReturn(image);
+    when(workflowHelper.isCheckedOutToCurrentUser(IMAGE_ID)).thenReturn(false);
+    doThrow(new PSDataServiceException("db down")).when(assetService).save(any());
+    String report = "GUID,ALT TEXT,BULK ACTION\n" + IMAGE_ID + ",new alt,UPDATE\n";
+
+    RestExceptionBase ex =
+        assertThrows(
+            RestExceptionBase.class, () -> adaptor.bulkupdateImageAssets(BASE, csv(report)));
+
+    assertEquals(Response.Status.INTERNAL_SERVER_ERROR, ex.getStatus());
+    assertTrue(ex.getMessage().contains("Unable to update asset"));
+    verify(itemWorkflowService).forceCheckOut(IMAGE_ID);
+    verify(itemWorkflowService).checkIn(IMAGE_ID);
+  }
+
+  @Test
+  void bulkUpdate_saveFailureCleanupCheckInFailureDoesNotMaskServerError() throws Exception {
+    PSAsset image = asset(IMAGE_ID, "percImageAsset", "old alt", "Title", "Link");
+    when(assetService.load(IMAGE_ID)).thenReturn(image);
+    when(workflowHelper.isCheckedOutToCurrentUser(IMAGE_ID)).thenReturn(false);
+    doThrow(new PSDataServiceException("db down")).when(assetService).save(any());
+    doThrow(new IPSItemWorkflowService.PSItemWorkflowServiceException("unlock down"))
+        .when(itemWorkflowService)
+        .checkIn(IMAGE_ID);
+    String report = "GUID,ALT TEXT,BULK ACTION\n" + IMAGE_ID + ",new alt,UPDATE\n";
+
+    RestExceptionBase ex =
+        assertThrows(
+            RestExceptionBase.class, () -> adaptor.bulkupdateImageAssets(BASE, csv(report)));
+
+    assertEquals(Response.Status.INTERNAL_SERVER_ERROR, ex.getStatus());
+    assertTrue(ex.getMessage().contains("Unable to update asset"));
+    verify(itemWorkflowService).checkIn(IMAGE_ID);
+    assertEquals(1, ex.getCause().getSuppressed().length);
+    assertTrue(ex.getCause().getSuppressed()[0].getMessage().contains("unlock down"));
+  }
+
+  @Test
+  void bulkUpdate_oversizedCsvIs413WithoutBufferingWholeUpload() {
+    GeneratingInputStream stream =
+        new GeneratingInputStream((long) AssetAdaptor.MAX_BULK_UPDATE_CSV_BYTES + 1024);
+
+    RestExceptionBase ex =
+        assertThrows(
+            RestExceptionBase.class, () -> adaptor.bulkupdateImageAssets(BASE, stream));
+
+    assertEquals(Response.Status.REQUEST_ENTITY_TOO_LARGE, ex.getStatus());
+    assertTrue(ex.getMessage().contains("maximum size"));
+    verifyNoInteractions(assetService);
+    // Bounded read: at most cap + 1 bytes were pulled from the upload stream.
+    assertTrue(stream.bytesRead() <= (long) AssetAdaptor.MAX_BULK_UPDATE_CSV_BYTES + 1);
+  }
+
+  @Test
+  void readBulkUpdateCsvBytes_exactlyAtCapIsAcceptedAndOverCapIs413() throws Exception {
+    byte[] atCap =
+        AssetAdaptor.readBulkUpdateCsvBytes(
+            new GeneratingInputStream(AssetAdaptor.MAX_BULK_UPDATE_CSV_BYTES));
+    assertEquals(AssetAdaptor.MAX_BULK_UPDATE_CSV_BYTES, atCap.length);
+
+    RestExceptionBase ex =
+        assertThrows(
+            RestExceptionBase.class,
+            () ->
+                AssetAdaptor.readBulkUpdateCsvBytes(
+                    new GeneratingInputStream((long) AssetAdaptor.MAX_BULK_UPDATE_CSV_BYTES + 1)));
+    assertEquals(Response.Status.REQUEST_ENTITY_TOO_LARGE, ex.getStatus());
+  }
+
+  /** InputStream that synthesizes {@code 'x'} bytes without allocating a huge backing array. */
+  private static final class GeneratingInputStream extends InputStream {
+    private long remaining;
+    private long read;
+
+    GeneratingInputStream(long totalBytes) {
+      this.remaining = totalBytes;
+    }
+
+    long bytesRead() {
+      return read;
+    }
+
+    @Override
+    public int read() {
+      if (remaining <= 0) {
+        return -1;
+      }
+      remaining--;
+      read++;
+      return 'x';
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) {
+      if (remaining <= 0) {
+        return -1;
+      }
+      int n = (int) Math.min(len, remaining);
+      java.util.Arrays.fill(b, off, off + n, (byte) 'x');
+      remaining -= n;
+      read += n;
+      return n;
+    }
   }
 
   @Test

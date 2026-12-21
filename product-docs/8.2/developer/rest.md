@@ -4397,9 +4397,13 @@ CSV columns are matched by header label. Rows are identified by `GUID` (or numer
 `SKIP`, `IGNORE`, and `NOOP` leave the row untouched; any other value is rejected.
 Blank editable cells clear that field, unchanged rows are not checked out or saved,
 and rows whose asset type does not match the endpoint (image vs file) return
-**400**. Malformed CSV returns a structured **400**, a missing asset **404**, a
-non-admin caller **403**, and backend failures **500**. The response is a
-`Status` message reporting the updated and skipped row counts.
+**400**. Uploads are capped at **16 MiB**; larger CSV files return **413** without
+buffering the whole upload. When a row fails after the endpoint forced a checkout
+for that asset, the forced checkout is released best-effort so the asset is not
+left locked to the bulk-update caller (a checkout that already existed before the
+row ran is left in place). Malformed CSV returns a structured **400**, a missing
+asset **404**, a non-admin caller **403**, and backend failures **500**. The
+response is a `Status` message reporting the updated and skipped row counts.
 
 ### Asset import preview (unsupported)
 
