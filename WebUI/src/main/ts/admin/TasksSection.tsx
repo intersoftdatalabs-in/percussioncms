@@ -28,7 +28,7 @@ export interface ScheduledTask {
   extensionName: string;
   emailAddresses?: string;
   notify?: boolean;
-  notifyWhen?: "ALWAYS" | "ON_FAILURE" | "NEVER" | "ON_SUCCESS";
+  notifyWhen?: "ALWAYS" | "FAILURE" | "NEVER";
   server?: string;
   notificationTemplateId?: string;
 }
@@ -156,7 +156,7 @@ export const TasksSection: React.FC = () => {
               cronSpecification: "0 0 12 * * ?",
               extensionName: "com.percussion.services.schedule.impl.PSPurgeScheduledTaskLog",
               notify: false,
-              notifyWhen: "ON_FAILURE",
+              notifyWhen: "FAILURE",
               emailAddresses: "",
               server: "",
             })
