@@ -1905,41 +1905,58 @@ public final class PSPipelineSqlPlanner {
     }
     Map<String, TransformFieldDependency> byKey = new LinkedHashMap<>();
     for (ColumnMapping m : mappings) {
-      if (m.entry == null || m.entry.getTransformArgs() == null) {
-        continue;
-      }
-      for (String arg : m.entry.getTransformArgs()) {
-        String field = transformFieldOperand(arg);
-        if (field == null) {
-          continue;
-        }
-        // A field: operand may name an existing mapping alias (document field, JSON field, bare
-        // column, qualified backend) — that mapping already projects the value and the
-        // post-projection context binds the alias, so no hidden column is needed.
-        if (mappedAliases.contains(field.toLowerCase(Locale.ROOT))) {
-          continue;
-        }
-        QualifiedColumn qc = parseBackendColumn(field);
-        String key =
-            (qc.tableAlias != null ? qc.tableAlias.toLowerCase(Locale.ROOT) + "." : "")
-                + qc.column.toLowerCase(Locale.ROOT);
-        if (byKey.containsKey(key)) {
-          continue;
-        }
-        String base =
-            TRANSFORM_FIELD_ALIAS_PREFIX
-                + (qc.tableAlias != null ? qc.tableAlias.toLowerCase(Locale.ROOT) + "_" : "")
-                + qc.column.toLowerCase(Locale.ROOT);
-        String alias = base;
-        int suffix = 2;
-        while (taken.contains(alias.toLowerCase(Locale.ROOT))) {
-          alias = base + "_" + suffix++;
-        }
-        taken.add(alias.toLowerCase(Locale.ROOT));
-        byKey.put(key, new TransformFieldDependency(qc, alias, field));
-      }
+      collectMappingFieldDependencies(m, mappedAliases, taken, byKey);
     }
     return new ArrayList<>(byKey.values());
+  }
+
+  /** Collect hidden field dependencies referenced by one mapping's transform arguments. */
+  private static void collectMappingFieldDependencies(
+      ColumnMapping m,
+      Set<String> mappedAliases,
+      Set<String> taken,
+      Map<String, TransformFieldDependency> byKey)
+      throws PSPipelineIrException {
+    if (m.entry == null || m.entry.getTransformArgs() == null) {
+      return;
+    }
+    for (String arg : m.entry.getTransformArgs()) {
+      String field = transformFieldOperand(arg);
+      // A field: operand may name an existing mapping alias (document field, JSON field, bare
+      // column, qualified backend) — that mapping already projects the value and the
+      // post-projection context binds the alias, so no hidden column is needed.
+      if (field == null || mappedAliases.contains(field.toLowerCase(Locale.ROOT))) {
+        continue;
+      }
+      QualifiedColumn qc = parseBackendColumn(field);
+      String key = backendColumnKey(qc);
+      if (byKey.containsKey(key)) {
+        continue;
+      }
+      String alias = uniqueDependencyAlias(qc, taken);
+      byKey.put(key, new TransformFieldDependency(qc, alias, field));
+    }
+  }
+
+  /** Lower-case dedupe key for a hidden dependency backend column ({@code alias.column}). */
+  private static String backendColumnKey(QualifiedColumn qc) {
+    return (qc.tableAlias != null ? qc.tableAlias.toLowerCase(Locale.ROOT) + "." : "")
+        + qc.column.toLowerCase(Locale.ROOT);
+  }
+
+  /** Allocate a collision-free hidden projection alias and reserve it in {@code taken}. */
+  private static String uniqueDependencyAlias(QualifiedColumn qc, Set<String> taken) {
+    String base =
+        TRANSFORM_FIELD_ALIAS_PREFIX
+            + (qc.tableAlias != null ? qc.tableAlias.toLowerCase(Locale.ROOT) + "_" : "")
+            + qc.column.toLowerCase(Locale.ROOT);
+    String alias = base;
+    int suffix = 2;
+    while (taken.contains(alias.toLowerCase(Locale.ROOT))) {
+      alias = base + "_" + suffix++;
+    }
+    taken.add(alias.toLowerCase(Locale.ROOT));
+    return alias;
   }
 
   /** Record every alias that resolves an existing mapping in the post-projection context. */
@@ -3175,11 +3192,42 @@ public final class PSPipelineSqlPlanner {
     }
     PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
     List<ColumnMapping> mappings = columnMappings(resource);
-    boolean anyConditionOrTransform =
-        mappings.stream().anyMatch(m -> hasConditionOrTransform(m.entry));
-    if (!anyConditionOrTransform) {
+    if (!hasAnyConditionOrTransform(mappings)) {
       return rows;
     }
+    MapperPostProjectionState state = mapperPostProjectionState(resource, mappings);
+    List<Map<String, Object>> out = new ArrayList<>(rows.size());
+    for (Map<String, Object> row : rows) {
+      projectMapperRow(resource, row, mappings, state, req, out);
+    }
+    return out;
+  }
+
+  /** True when any mapping carries a condition or non-identity transform. */
+  private static boolean hasAnyConditionOrTransform(List<ColumnMapping> mappings) {
+    for (ColumnMapping m : mappings) {
+      if (hasConditionOrTransform(m.entry)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Synthetic aliases and distinct-document state for one post-projection pass. */
+  private static final class MapperPostProjectionState {
+    final Map<String, String> syntheticAliases;
+    final boolean distinctDocuments;
+    final Set<Map<String, Object>> seenDocuments = new LinkedHashSet<>();
+
+    MapperPostProjectionState(Map<String, String> syntheticAliases, boolean distinctDocuments) {
+      this.syntheticAliases = syntheticAliases;
+      this.distinctDocuments = distinctDocuments;
+    }
+  }
+
+  /** Resolve hidden dependency aliases and distinct-document policy for one projection pass. */
+  private static MapperPostProjectionState mapperPostProjectionState(
+      PipelineResourceIr resource, List<ColumnMapping> mappings) throws PSPipelineIrException {
     SelectorStageIr selector =
         resource.getStages() != null ? resource.getStages().getSelector() : null;
     // Native SQL was not modified to project hidden dependencies: never interpret or strip
@@ -3192,31 +3240,41 @@ public final class PSPipelineSqlPlanner {
     }
     boolean distinctDocuments =
         selector != null && selector.isUnique() && !dependencies.isEmpty();
-    Set<Map<String, Object>> seenDocuments = new LinkedHashSet<>();
-    List<Map<String, Object>> out = new ArrayList<>(rows.size());
-    for (Map<String, Object> row : rows) {
-      Map<String, Object> dest = new LinkedHashMap<>(row);
-      Map<String, Object> context = conditionContext(row, mappings, syntheticAliases);
-      for (ColumnMapping m : mappings) {
-        if (hasConditionOrTransform(m.entry)) {
-          applyConditionedMapping(resource, row, dest, context, m, req);
-        }
-      }
-      // Hidden dependency projections never leak into the document (exact generated aliases
-      // only — authored fields that happen to share the prefix are preserved).
-      if (!syntheticAliases.isEmpty()) {
-        dest.keySet().removeIf(
-            k -> k != null && syntheticAliases.containsKey(k.toLowerCase(Locale.ROOT)));
-      }
-      // A row whose every field was condition-suppressed carries no document
-      // fields: drop it (mirroring HTTP mapRows) so an all-suppressed result
-      // is truly empty and the allowEmptyDocReturn policy applies upstream.
-      // Passthrough native columns keep dest non-empty and the row survives.
-      if (!dest.isEmpty() && (!distinctDocuments || seenDocuments.add(dest))) {
-        out.add(dest);
+    return new MapperPostProjectionState(syntheticAliases, distinctDocuments);
+  }
+
+  /** Project one JDBC row: apply conditioned mappings, strip synthetic aliases, drop if empty. */
+  private static void projectMapperRow(
+      PipelineResourceIr resource,
+      Map<String, Object> row,
+      List<ColumnMapping> mappings,
+      MapperPostProjectionState state,
+      PipelineExecuteRequest request,
+      List<Map<String, Object>> out)
+      throws PSPipelineIrException {
+    Map<String, Object> dest = new LinkedHashMap<>(row);
+    Map<String, Object> context = conditionContext(row, mappings, state.syntheticAliases);
+    for (ColumnMapping m : mappings) {
+      if (hasConditionOrTransform(m.entry)) {
+        applyConditionedMapping(resource, row, dest, context, m, request);
       }
     }
-    return out;
+    // Hidden dependency projections never leak into the document (exact generated aliases
+    // only — authored fields that happen to share the prefix are preserved).
+    if (!state.syntheticAliases.isEmpty()) {
+      dest.keySet()
+          .removeIf(
+              k ->
+                  k != null
+                      && state.syntheticAliases.containsKey(k.toLowerCase(Locale.ROOT)));
+    }
+    // A row whose every field was condition-suppressed carries no document
+    // fields: drop it (mirroring HTTP mapRows) so an all-suppressed result
+    // is truly empty and the allowEmptyDocReturn policy applies upstream.
+    // Passthrough native columns keep dest non-empty and the row survives.
+    if (!dest.isEmpty() && (!state.distinctDocuments || state.seenDocuments.add(dest))) {
+      out.add(dest);
+    }
   }
 
   /**

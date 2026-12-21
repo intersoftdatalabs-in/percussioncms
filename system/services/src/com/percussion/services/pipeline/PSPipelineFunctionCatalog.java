@@ -266,36 +266,67 @@ public final class PSPipelineFunctionCatalog {
   }
 
   private static List<String> splitArguments(String inner, String expression) {
-    List<String> out = new ArrayList<>();
-    StringBuilder current = new StringBuilder();
-    boolean inString = false;
-    for (int i = 0; i < inner.length(); i++) {
-      char c = inner.charAt(i);
-      if (c == '\'') {
-        current.append(c);
-        if (inString && i + 1 < inner.length() && inner.charAt(i + 1) == '\'') {
-          // Escaped quote inside a quoted literal: consume both, stay inside the string.
-          current.append('\'');
-          i++;
-        } else {
-          inString = !inString;
-        }
-      } else if (c == ',' && !inString) {
-        out.add(current.toString());
-        current.setLength(0);
-      } else {
-        current.append(c);
-      }
-    }
-    if (inString) {
-      throw new IllegalArgumentException("Unterminated string literal in: " + expression);
-    }
+    List<String> tokens = scanSqlFunctionArguments(inner, expression);
     // A trailing comma (empty last token) is malformed; an all-blank body has no column.
-    out.add(current.toString());
-    if (!out.isEmpty() && out.get(out.size() - 1).trim().isEmpty()) {
+    if (!tokens.isEmpty() && tokens.get(tokens.size() - 1).trim().isEmpty()) {
       throw new IllegalArgumentException("Missing argument after comma in: " + expression);
     }
-    return out;
+    return tokens;
+  }
+
+  /** Split top-level function arguments, rejecting an unterminated string literal. */
+  private static List<String> scanSqlFunctionArguments(String inner, String expression) {
+    SqlArgumentScan scan = new SqlArgumentScan();
+    int i = 0;
+    while (i < inner.length()) {
+      i = scan.consume(inner, i);
+    }
+    if (scan.inString) {
+      throw new IllegalArgumentException("Unterminated string literal in: " + expression);
+    }
+    scan.flush();
+    return scan.tokens;
+  }
+
+  /** Stateful scanner for comma-separated SQL function arguments with quoted literals. */
+  private static final class SqlArgumentScan {
+    final List<String> tokens = new ArrayList<>();
+    final StringBuilder current = new StringBuilder();
+    boolean inString;
+
+    /** Consume one character (or a doubled-quote pair) and return the next index. */
+    int consume(String inner, int i) {
+      char c = inner.charAt(i);
+      if (c == '\'') {
+        return consumeQuote(inner, i);
+      }
+      if (c == ',' && !inString) {
+        flush();
+        return i + 1;
+      }
+      current.append(c);
+      return i + 1;
+    }
+
+    private int consumeQuote(String inner, int i) {
+      current.append('\'');
+      if (inString && isDoubledQuote(inner, i)) {
+        // Escaped quote inside a quoted literal: consume both, stay inside the string.
+        current.append('\'');
+        return i + 2;
+      }
+      inString = !inString;
+      return i + 1;
+    }
+
+    private static boolean isDoubledQuote(String inner, int i) {
+      return i + 1 < inner.length() && inner.charAt(i + 1) == '\'';
+    }
+
+    void flush() {
+      tokens.add(current.toString());
+      current.setLength(0);
+    }
   }
 
   private static SqlLiteral parseLiteral(SqlFunction function, String token, String expression) {
@@ -303,30 +334,7 @@ public final class PSPipelineFunctionCatalog {
       throw new IllegalArgumentException("Empty SQL function argument in: " + expression);
     }
     if (token.startsWith("'")) {
-      if (token.length() < 2 || !token.endsWith("'")) {
-        throw new IllegalArgumentException("Unterminated string literal in: " + expression);
-      }
-      String body = token.substring(1, token.length() - 1);
-      StringBuilder unescaped = new StringBuilder();
-      for (int i = 0; i < body.length(); i++) {
-        char c = body.charAt(i);
-        if (c == '\'') {
-          if (i + 1 < body.length() && body.charAt(i + 1) == '\'') {
-            unescaped.append('\'');
-            i++;
-          } else {
-            throw new IllegalArgumentException(
-                "Unescaped single quote in SQL function argument: " + token);
-          }
-        } else {
-          unescaped.append(c);
-        }
-      }
-      if (function.numericArgs()) {
-        throw new IllegalArgumentException(
-            "SQL function '" + function.name() + "' requires numeric arguments");
-      }
-      return new SqlLiteral(true, unescaped.toString());
+      return parseQuotedLiteral(function, token, expression);
     }
     if ("NULL".equalsIgnoreCase(token)) {
       return new SqlLiteral(false, null);
@@ -336,6 +344,38 @@ public final class PSPipelineFunctionCatalog {
           "SQL function argument must be a number, single-quoted string, or NULL: " + token);
     }
     return new SqlLiteral(false, token);
+  }
+
+  private static SqlLiteral parseQuotedLiteral(
+      SqlFunction function, String token, String expression) {
+    if (token.length() < 2 || !token.endsWith("'")) {
+      throw new IllegalArgumentException("Unterminated string literal in: " + expression);
+    }
+    String body = token.substring(1, token.length() - 1);
+    String unescaped = unescapeSqlStringBody(body, token);
+    if (function.numericArgs()) {
+      throw new IllegalArgumentException(
+          "SQL function '" + function.name() + "' requires numeric arguments");
+    }
+    return new SqlLiteral(true, unescaped);
+  }
+
+  private static String unescapeSqlStringBody(String body, String token) {
+    StringBuilder unescaped = new StringBuilder();
+    for (int i = 0; i < body.length(); i++) {
+      char c = body.charAt(i);
+      if (c != '\'') {
+        unescaped.append(c);
+        continue;
+      }
+      if (i + 1 >= body.length() || body.charAt(i + 1) != '\'') {
+        throw new IllegalArgumentException(
+            "Unescaped single quote in SQL function argument: " + token);
+      }
+      unescaped.append('\'');
+      i++;
+    }
+    return unescaped.toString();
   }
 
   /**

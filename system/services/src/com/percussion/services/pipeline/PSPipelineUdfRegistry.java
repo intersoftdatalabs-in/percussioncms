@@ -28,6 +28,7 @@ import com.percussion.extension.PSExtensionRef;
 import com.percussion.server.IPSRequestContext;
 import com.percussion.services.pipeline.model.PipelineExecuteRequest;
 import java.lang.reflect.Array;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -416,51 +417,72 @@ public final class PSPipelineUdfRegistry {
   private static IPSRequestContext requestContextProxy(
       PipelineExecuteRequest request, Map<String, Object> context) {
     PipelineExecuteRequest req = request != null ? request : PipelineExecuteRequest.empty();
-    Map<String, Object> ctx = context != null ? context : Map.of();
     return (IPSRequestContext)
         Proxy.newProxyInstance(
             IPSRequestContext.class.getClassLoader(),
             new Class<?>[] {IPSRequestContext.class},
-            (proxy, method, args) -> {
-              String name = method.getName();
-              Object[] params = args != null ? args : new Object[0];
-              switch (name) {
-                case "getParameter":
-                  return stringParameter(req, params);
-                case "getParameterObject":
-                  return objectParameter(req, params);
-                case "getParameters":
-                  return new LinkedHashMap<>(req.getParams());
-                case "getParameterList":
-                  return parameterList(req, params);
-                case "getRequestCookie":
-                  return cookie(req, params);
-                case "getHeaders":
-                  return headersEnumeration(req);
-                case "getCgiVariable":
-                  return params.length > 0
-                      ? stringValue(
-                          PSPipelineValueCoercion.lookupHeader(req.getHeaders(), asString(params[0])))
-                      : null;
-                case "getUserName":
-                  return stringValue(
-                      PSPipelineValueCoercion.lookupIgnoreCase(req.getUserContext(), "name"));
-                case "getUserLocale":
-                  return "en-us";
-                case "getRoles":
-                  return roles(req);
-                case "isTraceEnabled":
-                  return Boolean.FALSE;
-                case "toString":
-                  return "PSPipelineRequestMappingContext";
-                case "hashCode":
-                  return System.identityHashCode(proxy);
-                case "equals":
-                  return proxy == params[0];
-                default:
-                  return defaultValue(method.getReturnType());
-              }
-            });
+            (proxy, method, args) -> dispatchRequestContext(proxy, method, args, req));
+  }
+
+  /** Dispatch one proxy call for parameter accessors (request params only). */
+  private static Object dispatchRequestContext(
+      Object proxy, Method method, Object[] args, PipelineExecuteRequest req) {
+    String name = method.getName();
+    Object[] params = args != null ? args : new Object[0];
+    switch (name) {
+      case "getParameter":
+        return stringParameter(req, params);
+      case "getParameterObject":
+        return objectParameter(req, params);
+      case "getParameters":
+        return new LinkedHashMap<>(req.getParams());
+      case "getParameterList":
+        return parameterList(req, params);
+      default:
+        return dispatchRequestContextRequest(proxy, method, params, req);
+    }
+  }
+
+  /** Dispatch one proxy call for cookie, header, user-context, and role accessors. */
+  private static Object dispatchRequestContextRequest(
+      Object proxy, Method method, Object[] params, PipelineExecuteRequest req) {
+    switch (method.getName()) {
+      case "getRequestCookie":
+        return cookie(req, params);
+      case "getHeaders":
+        return headersEnumeration(req);
+      case "getCgiVariable":
+        return params.length > 0
+            ? stringValue(
+                PSPipelineValueCoercion.lookupHeader(req.getHeaders(), asString(params[0])))
+            : null;
+      case "getUserName":
+        return stringValue(
+            PSPipelineValueCoercion.lookupIgnoreCase(req.getUserContext(), "name"));
+      case "getUserLocale":
+        return "en-us";
+      case "getRoles":
+        return roles(req);
+      case "isTraceEnabled":
+        return Boolean.FALSE;
+      default:
+        return dispatchRequestContextObject(proxy, method, params);
+    }
+  }
+
+  /** Dispatch one proxy call for Object methods and unsupported-interface defaults. */
+  private static Object dispatchRequestContextObject(
+      Object proxy, Method method, Object[] params) {
+    switch (method.getName()) {
+      case "toString":
+        return "PSPipelineRequestMappingContext";
+      case "hashCode":
+        return System.identityHashCode(proxy);
+      case "equals":
+        return proxy == params[0];
+      default:
+        return defaultValue(method.getReturnType());
+    }
   }
 
   private static Object stringParameter(PipelineExecuteRequest req, Object[] params) {
