@@ -31,6 +31,7 @@ import {
 } from "../../api/packages";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 import styles from "./PackagesSection.module.css";
 
 interface BuilderFeedback {
@@ -651,57 +652,55 @@ export const PackageBuilderView: React.FC = () => {
             )}
             {preview.resolved.length > 0 && (
               <div className={styles.tableWrap}>
-                <table
-                  className={styles.table}
-                  data-testid="builder-preview-table"
-                >
-                  <thead>
-                    <tr>
-                      <th scope="col">
-                        {message(ADMIN_MSG.PKG_BUILDER_PREVIEW_COL_TYPE)}
-                      </th>
-                      <th scope="col">
-                        {message(ADMIN_MSG.PKG_BUILDER_PREVIEW_COL_NAME)}
-                      </th>
-                      <th scope="col">
-                        {message(ADMIN_MSG.PKG_BUILDER_PREVIEW_COL_DEPENDENCY)}
-                      </th>
-                      <th scope="col">
-                        {message(ADMIN_MSG.PKG_BUILDER_PREVIEW_COL_INCLUDED)}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {preview.resolved.map((dep) => (
-                      <tr
-                        key={selectionKey(dep.objectType, dep.dependencyId)}
-                        data-testid={`builder-preview-row-${dep.objectType}-${dep.dependencyId}`}
+                <SimpleCatalogTable
+                  tableTestId="builder-preview-table"
+                  tableClassName={styles.table}
+                  wrapInScrollContainer={false}
+                  rowTestId="builder-preview-row"
+                  columns={[
+                    {
+                      label: message(ADMIN_MSG.PKG_BUILDER_PREVIEW_COL_TYPE),
+                      scope: "col",
+                    },
+                    {
+                      label: message(ADMIN_MSG.PKG_BUILDER_PREVIEW_COL_NAME),
+                      scope: "col",
+                    },
+                    {
+                      label: message(ADMIN_MSG.PKG_BUILDER_PREVIEW_COL_DEPENDENCY),
+                      scope: "col",
+                    },
+                    {
+                      label: message(ADMIN_MSG.PKG_BUILDER_PREVIEW_COL_INCLUDED),
+                      scope: "col",
+                    },
+                  ]}
+                  rows={preview.resolved.map((dep) => ({
+                    key: selectionKey(dep.objectType, dep.dependencyId),
+                    testId: `builder-preview-row-${dep.objectType}-${dep.dependencyId}`,
+                    cells: [
+                      dep.objectTypeName || dep.objectType,
+                      <>
+                        {dep.displayName}
+                        <span className={styles.objectId}>
+                          {dep.dependencyId}
+                        </span>
+                      </>,
+                      dep.dependencyType,
+                      <span
+                        className={
+                          dep.included
+                            ? `${styles.badge} ${styles.badgeSuccess}`
+                            : `${styles.badge} ${styles.badgeNeutral}`
+                        }
                       >
-                        <td>{dep.objectTypeName || dep.objectType}</td>
-                        <td>
-                          {dep.displayName}
-                          <span className={styles.objectId}>
-                            {dep.dependencyId}
-                          </span>
-                        </td>
-                        <td>{dep.dependencyType}</td>
-                        <td>
-                          <span
-                            className={
-                              dep.included
-                                ? `${styles.badge} ${styles.badgeSuccess}`
-                                : `${styles.badge} ${styles.badgeNeutral}`
-                            }
-                          >
-                            {dep.included
-                              ? message(ADMIN_MSG.PKG_BUILDER_PREVIEW_INCLUDED_YES)
-                              : message(ADMIN_MSG.PKG_BUILDER_PREVIEW_INCLUDED_NO)}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        {dep.included
+                          ? message(ADMIN_MSG.PKG_BUILDER_PREVIEW_INCLUDED_YES)
+                          : message(ADMIN_MSG.PKG_BUILDER_PREVIEW_INCLUDED_NO)}
+                      </span>,
+                    ],
+                  }))}
+                />
               </div>
             )}
           </>

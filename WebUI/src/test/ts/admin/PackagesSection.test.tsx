@@ -129,6 +129,35 @@ describe("PackagesSection", () => {
     await renderA11yGate(container);
   });
 
+  it("sort headers expose aria-sort/scope on th and toggle row order (#8731)", async () => {
+    const { container } = render(<PackagesSection />);
+    await waitFor(() => {
+      expect(screen.getByTestId("packages-table")).toBeDefined();
+    });
+
+    const nameHeader = screen.getByTestId("packages-sort-name").closest("th");
+    expect(nameHeader?.getAttribute("scope")).toBe("col");
+    // Default sort is name ascending.
+    expect(nameHeader?.getAttribute("aria-sort")).toBe("ascending");
+    expect(
+      screen
+        .getByTestId("packages-sort-publisher")
+        .closest("th")
+        ?.getAttribute("aria-sort"),
+    ).toBe("none");
+
+    fireEvent.click(screen.getByTestId("packages-sort-name"));
+
+    expect(nameHeader?.getAttribute("aria-sort")).toBe("descending");
+    expect(
+      screen.getByTestId("packages-sort-name").textContent,
+    ).toContain("▼");
+    const rowIds = Array.from(
+      container.querySelectorAll('[data-testid^="package-row-"]'),
+    ).map((el) => el.getAttribute("data-testid"));
+    expect(rowIds[0]).toBe("package-row-perc.system.core");
+  });
+
   it("filters by text and category", async () => {
     render(<PackagesSection />);
     await waitFor(() => {

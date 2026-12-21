@@ -162,6 +162,59 @@ describe("SecurityAuditLogViewer", () => {
     expect(auditApi.queryAuditLogEntries).toHaveBeenCalled();
   });
 
+  it("renders colSpan empty state when no entries match (#8731)", async () => {
+    vi.mocked(auditApi.queryAuditLogEntries).mockResolvedValue({
+      entries: [],
+      total: 0,
+      offset: 0,
+      limit: 50,
+    });
+
+    render(<SecurityAuditLogViewer />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-log-table")).toBeDefined();
+    });
+    const emptyCell = screen.getByTestId(
+      "audit-log-empty",
+    ) as HTMLTableCellElement;
+    expect(emptyCell.colSpan).toBe(7);
+  });
+
+  it("row exposes button semantics and Enter selects it (#8731)", async () => {
+    vi.mocked(auditApi.queryAuditLogEntries).mockResolvedValue({
+      entries: [sampleEntry],
+      total: 1,
+      offset: 0,
+      limit: 50,
+    });
+    vi.mocked(auditApi.getAuditLogEntry).mockResolvedValue(sampleEntry);
+
+    render(<SecurityAuditLogViewer />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId(`audit-log-row-${sampleEntry.auditId}`),
+      ).toBeDefined();
+    });
+    const row = screen.getByTestId(`audit-log-row-${sampleEntry.auditId}`);
+    expect(row.getAttribute("role")).toBe("button");
+    expect(row.tabIndex).toBe(0);
+    expect(row.getAttribute("data-audit-id")).toBe(sampleEntry.auditId);
+    expect(row.getAttribute("aria-selected")).toBe("false");
+
+    fireEvent.keyDown(row, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("audit-log-detail")).toBeDefined();
+    });
+    expect(
+      screen
+        .getByTestId(`audit-log-row-${sampleEntry.auditId}`)
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+  });
+
   it("shows forbidden state on 403", async () => {
     vi.mocked(auditApi.queryAuditLogEntries).mockRejectedValue(
       new AuditLogForbiddenError(),

@@ -37,6 +37,10 @@ import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
 import { PackageBuilderView } from "./PackageBuilderView";
 import { PackageVisibilityView } from "./PackageVisibilityView";
+import {
+  SimpleCatalogTable,
+  type SimpleCatalogColumn,
+} from "../../components/CatalogTable";
 import styles from "./PackagesSection.module.css";
 
 type PackagesSubView = "packages" | "visibility" | "builder";
@@ -779,20 +783,14 @@ export const PackagesSection: React.FC = () => {
     }
   };
 
-  const renderSortHeader = (key: SortKey, label: string) => {
+  const renderSortHeader = (
+    key: SortKey,
+    label: string,
+  ): SimpleCatalogColumn => {
     const indicator =
       sortKey === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
-    return (
-      <th
-        scope="col"
-        aria-sort={
-          sortKey === key
-            ? sortDir === "asc"
-              ? "ascending"
-              : "descending"
-            : "none"
-        }
-      >
+    return {
+      label: (
         <button
           type="button"
           className={styles.sortButton}
@@ -802,8 +800,15 @@ export const PackagesSection: React.FC = () => {
           {label}
           {indicator}
         </button>
-      </th>
-    );
+      ),
+      scope: "col",
+      ariaSort:
+        sortKey === key
+          ? sortDir === "asc"
+            ? "ascending"
+            : "descending"
+          : "none",
+    };
   };
 
   return (
@@ -1035,10 +1040,14 @@ export const PackagesSection: React.FC = () => {
         </div>
       ) : (
         <div className={styles.tableWrap}>
-          <table className={styles.table} data-testid="packages-table">
-            <thead>
-              <tr>
-                <th scope="col">
+          <SimpleCatalogTable
+            tableTestId="packages-table"
+            tableClassName={styles.table}
+            wrapInScrollContainer={false}
+            rowTestId="package-row"
+            columns={[
+              {
+                label: (
                   <input
                     type="checkbox"
                     aria-label={message(ADMIN_MSG.PKG_SELECT_ALL)}
@@ -1047,58 +1056,64 @@ export const PackagesSection: React.FC = () => {
                     onChange={toggleSelectAll}
                     data-testid="packages-select-all"
                   />
-                </th>
-                {renderSortHeader("name", message(ADMIN_MSG.PKG_COL_NAME))}
-                <th scope="col">{message(ADMIN_MSG.PKG_COL_DESC)}</th>
-                {renderSortHeader(
-                  "publisher",
-                  message(ADMIN_MSG.PKG_COL_PUBLISHER),
-                )}
-                {renderSortHeader(
-                  "version",
-                  message(ADMIN_MSG.PKG_COL_VERSION),
-                )}
-                {renderSortHeader(
-                  "installdate",
-                  message(ADMIN_MSG.PKG_COL_INSTALL_DATE),
-                )}
-                <th scope="col">{message(ADMIN_MSG.PKG_COL_INSTALLER)}</th>
-                {renderSortHeader(
-                  "packageStatus",
-                  message(ADMIN_MSG.PKG_COL_PACKAGE_STATUS),
-                )}
-                {renderSortHeader(
-                  "configStatus",
-                  message(ADMIN_MSG.PKG_COL_CONFIG_STATUS),
-                )}
-                {renderSortHeader(
-                  "category",
-                  message(ADMIN_MSG.PKG_COL_CATEGORY),
-                )}
-                {renderSortHeader(
-                  "lockStatus",
-                  message(ADMIN_MSG.PKG_COL_LOCK_STATUS),
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {filteredAndSorted.length === 0 ? (
-                <tr>
-                  <td colSpan={11} className={styles.emptyState}>
-                    {message(ADMIN_MSG.PKG_EMPTY)}
-                  </td>
-                </tr>
-              ) : (
-                filteredAndSorted.map((pkg) => {
-                  const selectable = isSelectable(pkg);
-                  const checked = selectedNames.includes(pkg.name);
-                  return (
-                    <tr
-                      key={pkg.name}
-                      className={selectable ? undefined : styles.rowDisabled}
-                      data-testid={`package-row-${pkg.name}`}
-                    >
-                      <td>
+                ),
+                scope: "col",
+              },
+              renderSortHeader("name", message(ADMIN_MSG.PKG_COL_NAME)),
+              { label: message(ADMIN_MSG.PKG_COL_DESC), scope: "col" },
+              renderSortHeader(
+                "publisher",
+                message(ADMIN_MSG.PKG_COL_PUBLISHER),
+              ),
+              renderSortHeader(
+                "version",
+                message(ADMIN_MSG.PKG_COL_VERSION),
+              ),
+              renderSortHeader(
+                "installdate",
+                message(ADMIN_MSG.PKG_COL_INSTALL_DATE),
+              ),
+              { label: message(ADMIN_MSG.PKG_COL_INSTALLER), scope: "col" },
+              renderSortHeader(
+                "packageStatus",
+                message(ADMIN_MSG.PKG_COL_PACKAGE_STATUS),
+              ),
+              renderSortHeader(
+                "configStatus",
+                message(ADMIN_MSG.PKG_COL_CONFIG_STATUS),
+              ),
+              renderSortHeader(
+                "category",
+                message(ADMIN_MSG.PKG_COL_CATEGORY),
+              ),
+              renderSortHeader(
+                "lockStatus",
+                message(ADMIN_MSG.PKG_COL_LOCK_STATUS),
+              ),
+            ]}
+            rows={
+              filteredAndSorted.length === 0
+                ? [
+                    {
+                      key: "empty",
+                      testId: null,
+                      cells: [
+                        {
+                          content: message(ADMIN_MSG.PKG_EMPTY),
+                          colSpan: 11,
+                          className: styles.emptyState,
+                        },
+                      ],
+                    },
+                  ]
+                : filteredAndSorted.map((pkg) => {
+                    const selectable = isSelectable(pkg);
+                    const checked = selectedNames.includes(pkg.name);
+                    return {
+                      key: pkg.name,
+                      testId: `package-row-${pkg.name}`,
+                      className: selectable ? undefined : styles.rowDisabled,
+                      cells: [
                         <input
                           type="checkbox"
                           aria-label={formatMessage(
@@ -1109,40 +1124,30 @@ export const PackagesSection: React.FC = () => {
                           disabled={!selectable}
                           onChange={() => toggleRow(pkg.name)}
                           data-testid={`package-select-${pkg.name}`}
-                        />
-                      </td>
-                      <td>{pkg.name}</td>
-                      <td>{pkg.desc || "—"}</td>
-                      <td>{pkg.publisher || "—"}</td>
-                      <td>{pkg.version || "—"}</td>
-                      <td>{formatInstallDate(pkg.installdate)}</td>
-                      <td>{pkg.installer || "—"}</td>
-                      <td>
+                        />,
+                        pkg.name,
+                        pkg.desc || "—",
+                        pkg.publisher || "—",
+                        pkg.version || "—",
+                        formatInstallDate(pkg.installdate),
+                        pkg.installer || "—",
                         <span className={statusBadgeClass(pkg.packageStatus)}>
                           {pkg.packageStatus || "—"}
-                        </span>
-                      </td>
-                      <td>
+                        </span>,
                         <span className={statusBadgeClass(pkg.configStatus)}>
                           {pkg.configStatus || "—"}
-                        </span>
-                      </td>
-                      <td>
+                        </span>,
                         <span className={statusBadgeClass(pkg.category)}>
                           {pkg.category || "—"}
-                        </span>
-                      </td>
-                      <td>
+                        </span>,
                         <span className={statusBadgeClass(pkg.lockStatus)}>
                           {pkg.lockStatus || "—"}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        </span>,
+                      ],
+                    };
+                  })
+            }
+          />
         </div>
       )}
 
@@ -1274,33 +1279,27 @@ export const PackagesSection: React.FC = () => {
                     </div>
                   )}
                   {modal.messages.length > 0 && (
-                    <table
-                      className={styles.table}
-                      data-testid="packages-uninstall-messages"
-                    >
-                      <thead>
-                        <tr>
-                          <th scope="col">{message(ADMIN_MSG.PKG_MSG_TYPE)}</th>
-                          <th scope="col">{message(ADMIN_MSG.PKG_MSG_BODY)}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {modal.messages.map((m, idx) => (
-                          <tr key={`${m.packageName}-${m.type}-${idx}`}>
-                            <td>
-                              <span className={statusBadgeClass(m.type)}>
-                                {m.type || "Info"}
-                              </span>
-                            </td>
-                            <td>
-                              <pre className={styles.resultPre}>
-                                {formatServerReportText(m.body)}
-                              </pre>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    <SimpleCatalogTable
+                      tableTestId="packages-uninstall-messages"
+                      tableClassName={styles.table}
+                      wrapInScrollContainer={false}
+                      rowTestId="packages-uninstall-message-row"
+                      columns={[
+                        { label: message(ADMIN_MSG.PKG_MSG_TYPE), scope: "col" },
+                        { label: message(ADMIN_MSG.PKG_MSG_BODY), scope: "col" },
+                      ]}
+                      rows={modal.messages.map((m, idx) => ({
+                        key: `${m.packageName}-${m.type}-${idx}`,
+                        cells: [
+                          <span className={statusBadgeClass(m.type)}>
+                            {m.type || "Info"}
+                          </span>,
+                          <pre className={styles.resultPre}>
+                            {formatServerReportText(m.body)}
+                          </pre>,
+                        ],
+                      }))}
+                    />
                   )}
                 </>
               )}
@@ -1591,36 +1590,35 @@ export const PackagesSection: React.FC = () => {
                       {message(ADMIN_MSG.PKG_ELEMENTS_EMPTY)}
                     </p>
                   ) : (
-                    <table
-                      className={styles.table}
-                      data-testid="packages-elements-table"
-                    >
-                      <thead>
-                        <tr>
-                          <th scope="col">
-                            {message(ADMIN_MSG.PKG_ELEMENTS_COL_TYPE)}
-                          </th>
-                          <th scope="col">
-                            {message(ADMIN_MSG.PKG_ELEMENTS_COL_GUID)}
-                          </th>
-                          <th scope="col">
-                            {message(ADMIN_MSG.PKG_ELEMENTS_COL_VERSION)}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {modal.result.elements.map((element, idx) => (
-                          <tr
-                            key={`${element.objectGuid}-${element.objectType}-${idx}`}
-                            data-testid={`package-element-row-${idx}`}
-                          >
-                            <td>{element.typeName || "—"}</td>
-                            <td>{element.objectGuid || "—"}</td>
-                            <td>{element.version}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    <SimpleCatalogTable
+                      tableTestId="packages-elements-table"
+                      tableClassName={styles.table}
+                      wrapInScrollContainer={false}
+                      rowTestId="package-element-row"
+                      columns={[
+                        {
+                          label: message(ADMIN_MSG.PKG_ELEMENTS_COL_TYPE),
+                          scope: "col",
+                        },
+                        {
+                          label: message(ADMIN_MSG.PKG_ELEMENTS_COL_GUID),
+                          scope: "col",
+                        },
+                        {
+                          label: message(ADMIN_MSG.PKG_ELEMENTS_COL_VERSION),
+                          scope: "col",
+                        },
+                      ]}
+                      rows={modal.result.elements.map((element, idx) => ({
+                        key: `${element.objectGuid}-${element.objectType}-${idx}`,
+                        testId: `package-element-row-${idx}`,
+                        cells: [
+                          element.typeName || "—",
+                          element.objectGuid || "—",
+                          element.version,
+                        ],
+                      }))}
+                    />
                   )}
                 </div>
               )}

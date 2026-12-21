@@ -346,6 +346,72 @@ describe("CatalogTable helpers", () => {
     expect(onDragStart).toHaveBeenCalledTimes(1);
   });
 
+  it("SimpleCatalogTable supports cell colSpan/className and tableClassName (#8731)", () => {
+    render(
+      <SimpleCatalogTable
+        tableTestId="admin-table"
+        tableClassName="admin-table-class"
+        wrapInScrollContainer={false}
+        rowTestId="admin-row"
+        columns={["A", "B", "C"]}
+        rows={[
+          {
+            key: "detail",
+            cells: [
+              "",
+              {
+                content: "detail text",
+                testId: "detail-cell",
+                colSpan: 2,
+                className: "detail-cell-class",
+              },
+            ],
+          },
+          {
+            key: "empty",
+            cells: [
+              {
+                content: "nothing here",
+                testId: "empty-cell",
+                colSpan: 3,
+                rowSpan: 1,
+                className: "empty-cell-class",
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+    const table = screen.getByTestId("admin-table");
+    expect(table.className).toContain("admin-table-class");
+    const detailCell = screen.getByTestId("detail-cell");
+    expect(detailCell.textContent).toBe("detail text");
+    expect(detailCell.getAttribute("colspan")).toBe("2");
+    expect(detailCell.className).toContain("detail-cell-class");
+    const emptyCell = screen.getByTestId("empty-cell");
+    expect(emptyCell.getAttribute("colspan")).toBe("3");
+    expect(emptyCell.getAttribute("rowspan")).toBe("1");
+    expect(emptyCell.className).toContain("empty-cell-class");
+  });
+
+  it("SimpleCatalogTable omits data-testid when row testId is null (#8731)", () => {
+    const { container } = render(
+      <SimpleCatalogTable
+        tableTestId="nullid-table"
+        rowTestId="nullid-row"
+        columns={["Name"]}
+        rows={[
+          { key: "empty", testId: null, cells: ["nothing here"] },
+          { key: "real", cells: ["real row"] },
+        ]}
+      />,
+    );
+    const rows = container.querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].getAttribute("data-testid")).toBeNull();
+    expect(rows[1].getAttribute("data-testid")).toBe("nullid-row-1");
+  });
+
   it("custom onKeyDown replaces the default Enter/Space activation (#8730)", () => {
     const onRow = vi.fn();
     const onKey = vi.fn();
