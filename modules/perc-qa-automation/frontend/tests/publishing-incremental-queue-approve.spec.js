@@ -166,9 +166,9 @@ test.describe("PublishingShell approve one incremental queue item (#4912)", () =
   test(`confirm approves the row and reloads it ${TAGS.join(" ")}`, async ({ page }) => {
     const consoleErrors = trackConsole(page);
     const approved = await stubQueueApis(page, { approveStatus: 204 });
-    page.once("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-approve").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     await expect(page.getByTestId("publish-incremental-queue-approved")).toBeVisible();
     await expect(page.getByTestId("publish-incremental-queue-row")).toHaveCount(2);
     await expect(page.getByTestId("publish-incremental-queue-row").first()).toContainText(
@@ -182,9 +182,9 @@ test.describe("PublishingShell approve one incremental queue item (#4912)", () =
   test(`cancel approves nothing ${TAGS.join(" ")}`, async ({ page }) => {
     const consoleErrors = trackConsole(page);
     const approved = await stubQueueApis(page);
-    page.once("dialog", (dialog) => dialog.dismiss());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-approve").first().click();
+    await page.getByTestId("publish-site-confirm-cancel").click();
     await expect(page.getByTestId("publish-incremental-queue-approved")).toHaveCount(0);
     await expect(page.getByTestId("publish-incremental-queue-row")).toHaveCount(2);
     expect(approved).toEqual([]);
@@ -193,9 +193,9 @@ test.describe("PublishingShell approve one incremental queue item (#4912)", () =
 
   test(`400 stays visible ${TAGS.join(" ")}`, async ({ page }) => {
     await stubQueueApis(page, { approveStatus: 400 });
-    page.on("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-approve").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     const err = page.getByTestId("publish-incremental-queue-approve-error");
     await expect(err).toBeVisible();
     await expect(err).toContainText(/could not be approved/i);
@@ -205,9 +205,9 @@ test.describe("PublishingShell approve one incremental queue item (#4912)", () =
 
   test(`403 stays visible ${TAGS.join(" ")}`, async ({ page }) => {
     await stubQueueApis(page, { approveStatus: 403 });
-    page.on("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-approve").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     const err = page.getByTestId("publish-incremental-queue-approve-error");
     await expect(err).toBeVisible();
     await expect(err).toContainText(/not allowed/i);
@@ -216,9 +216,9 @@ test.describe("PublishingShell approve one incremental queue item (#4912)", () =
 
   test(`404 stays visible ${TAGS.join(" ")}`, async ({ page }) => {
     await stubQueueApis(page, { approveStatus: 404 });
-    page.on("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-approve").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     const err = page.getByTestId("publish-incremental-queue-approve-error");
     await expect(err).toBeVisible();
     await expect(err).toContainText(/not on the incremental queue/i);

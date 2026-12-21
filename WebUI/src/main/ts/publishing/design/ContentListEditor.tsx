@@ -376,8 +376,8 @@ export function ContentListEditor({
     }
   }
 
-  function handleCancel(): void {
-    if (!confirmIfDirty()) {
+  async function handleCancel(): Promise<void> {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);

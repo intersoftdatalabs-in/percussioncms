@@ -151,8 +151,6 @@ describe("S3DeliveryBucketPanel", () => {
 
   it("does not write a blank bucket or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(s3Server());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("s3-bucket-open"));
     await screen.findByTestId("s3-bucket-input");
@@ -173,7 +171,12 @@ describe("S3DeliveryBucketPanel", () => {
       target: { value: "new-bucket" },
     });
     fireEvent.click(screen.getByTestId("s3-bucket-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("s3-bucket-current")).toHaveTextContent(
       "old-bucket",

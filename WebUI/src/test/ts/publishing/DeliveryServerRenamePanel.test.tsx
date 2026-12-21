@@ -104,8 +104,6 @@ describe("DeliveryServerRenamePanel", () => {
 
   it("does not write a blank, duplicate, or cancelled name", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(ftpServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("delivery-server-rename-open"));
     await screen.findByTestId("delivery-server-rename-input");
@@ -131,7 +129,12 @@ describe("DeliveryServerRenamePanel", () => {
       target: { value: "will-not-save" },
     });
     fireEvent.click(screen.getByTestId("delivery-server-rename-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("delivery-server-rename-current")).toHaveTextContent(
       "ftp-prod",

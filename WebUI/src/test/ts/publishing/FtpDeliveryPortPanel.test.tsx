@@ -112,8 +112,6 @@ describe("FtpDeliveryPortPanel", () => {
 
   it("does not write a blank or non-numeric port or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(ftpServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("ftp-port-open"));
     await screen.findByTestId("ftp-port-input");
@@ -138,7 +136,12 @@ describe("FtpDeliveryPortPanel", () => {
       target: { value: "3333" },
     });
     fireEvent.click(screen.getByTestId("ftp-port-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("ftp-port-current")).toHaveTextContent("2121");
     expect(screen.queryByTestId("ftp-port-form")).toBeNull();

@@ -156,8 +156,13 @@ describe("DeliveryTypesPanel copy", () => {
     fireEvent.change(screen.getByLabelText(/New name/i), {
       target: { value: "other" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("delivery-type-copy-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() =>
       expect(screen.queryByTestId("delivery-type-copy-form")).toBeNull(),
     );

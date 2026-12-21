@@ -113,7 +113,6 @@ describe("ContextsPanel location scheme parameter value", () => {
     createScheme.mockReset();
     listSchemesForContext.mockResolvedValue([source, other]);
     getScheme.mockResolvedValue(source);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
   it("shows the new value only after the save reload and keeps type, sequence, and the other parameter", async () => {
@@ -198,6 +197,12 @@ describe("ContextsPanel location scheme parameter value", () => {
     await openValue();
     fireEvent.change(screen.getByLabelText("* Value"), { target: { value: "page.html" } });
     fireEvent.click(screen.getByTestId("location-scheme-parameter-value-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-parameter-value")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(screen.getByTestId("scheme-list-parameters-11")).toHaveTextContent("article");
@@ -256,6 +261,9 @@ describe("ContextsPanel location scheme parameter value", () => {
       expect(screen.getByTestId("scheme-parameter-value-other")).toHaveTextContent("$sys.site.path");
       expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
       fireEvent.click(screen.getByTestId("location-scheme-parameter-value-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
       await waitFor(() => expect(screen.queryByTestId("scheme-parameter-value")).toBeNull());
       expect(screen.getByTestId("scheme-list-parameters-11")).toHaveTextContent("article");
       expect(screen.getByTestId("scheme-list-parameters-11")).toHaveTextContent("$sys.site.path");

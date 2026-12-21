@@ -145,8 +145,8 @@ test.describe("PublishingShell Design delivery type unpublish assembly", () => {
 
     await page.getByTestId("delivery-type-assembly-flag").check();
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-type-assembly-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("delivery-type-assembly-form")).toBeHidden();
     await expect(
       sourceRow(page, name).locator("[data-testid^='delivery-type-assembly-']"),
@@ -278,8 +278,8 @@ test.describe("PublishingShell Design delivery type unpublish assembly", () => {
       );
       await page.getByTestId("delivery-type-assembly-flag").uncheck();
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-type-assembly-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(
       sourceRow(page, name).locator("[data-testid^='delivery-type-assembly-']"),
     ).toHaveText("No");

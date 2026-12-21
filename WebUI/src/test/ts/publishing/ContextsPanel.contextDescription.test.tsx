@@ -178,8 +178,13 @@ describe("ContextsPanel publishing context description", () => {
     expect(updateContext).not.toHaveBeenCalled();
     expect(listContexts).toHaveBeenCalledTimes(loads);
     expect(listSchemesForContext).toHaveBeenCalledTimes(schemeLoads);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("context-describe-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("context-describe-form")).toBeNull());
     expect(screen.getByTestId("context-description-3")).toHaveTextContent("Public site");
     expect(screen.getByRole("option", { name: "Publish" })).toBeTruthy();
@@ -191,8 +196,13 @@ describe("ContextsPanel publishing context description", () => {
     fireEvent.change(screen.getByLabelText("Description"), {
       target: { value: "Will not save" },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("context-describe-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("context-describe-form")).toBeNull());
     expect(updateContext).not.toHaveBeenCalled();
     expect(screen.getByTestId("context-description-3")).toHaveTextContent("Public site");
@@ -227,8 +237,13 @@ describe("ContextsPanel publishing context description", () => {
       expect(screen.getByTestId("context-describe-scheme")).toHaveTextContent("Article");
       expect(listContexts).toHaveBeenCalledTimes(loads);
       expect(listSchemesForContext).toHaveBeenCalledTimes(schemeLoads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("context-describe-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() => expect(screen.queryByTestId("context-describe-form")).toBeNull());
       expect(screen.getByTestId("context-description-3")).toHaveTextContent("Public site");
       expect(screen.getByRole("option", { name: "Publish" })).toBeTruthy();

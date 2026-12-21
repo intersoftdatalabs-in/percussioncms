@@ -181,9 +181,9 @@ test.describe("PublishingShell unapprove one incremental queue item (#4913)", ()
   }) => {
     const consoleErrors = trackConsole(page);
     const calls = await stubQueueApis(page, { unapproveStatus: 204 });
-    page.once("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-unapprove").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     await expect(page.getByTestId("publish-action-message")).toContainText(
       /Approval removed/i,
     );
@@ -203,9 +203,9 @@ test.describe("PublishingShell unapprove one incremental queue item (#4913)", ()
   test(`cancel writes nothing ${TAGS.join(" ")}`, async ({ page }) => {
     const consoleErrors = trackConsole(page);
     const calls = await stubQueueApis(page);
-    page.once("dialog", (dialog) => dialog.dismiss());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-unapprove").first().click();
+    await page.getByTestId("publish-site-confirm-cancel").click();
     await expect(page.getByTestId("publish-incremental-queue-approved")).toHaveCount(2);
     await expect(page.getByTestId("publish-incremental-queue-row")).toHaveCount(2);
     expect(calls).toEqual([]);
@@ -214,9 +214,9 @@ test.describe("PublishingShell unapprove one incremental queue item (#4913)", ()
 
   test(`400 stays visible ${TAGS.join(" ")}`, async ({ page }) => {
     await stubQueueApis(page, { unapproveStatus: 400 });
-    page.on("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-unapprove").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     const err = page.getByTestId("publish-incremental-queue-unapprove-error");
     await expect(err).toBeVisible();
     await expect(err).toContainText(/could not be unapproved/i);
@@ -226,9 +226,9 @@ test.describe("PublishingShell unapprove one incremental queue item (#4913)", ()
 
   test(`403 stays visible ${TAGS.join(" ")}`, async ({ page }) => {
     await stubQueueApis(page, { unapproveStatus: 403 });
-    page.on("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-unapprove").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     const err = page.getByTestId("publish-incremental-queue-unapprove-error");
     await expect(err).toBeVisible();
     await expect(err).toContainText(/not allowed/i);
@@ -237,9 +237,9 @@ test.describe("PublishingShell unapprove one incremental queue item (#4913)", ()
 
   test(`404 stays visible ${TAGS.join(" ")}`, async ({ page }) => {
     await stubQueueApis(page, { unapproveStatus: 404 });
-    page.on("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-unapprove").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     const err = page.getByTestId("publish-incremental-queue-unapprove-error");
     await expect(err).toBeVisible();
     await expect(err).toContainText(/not on the incremental queue/i);

@@ -241,8 +241,8 @@ test.describe("PublishingShell Design add one location scheme parameter", () => 
     await page.locator("#scheme-add-parameter-name-input").fill(paramName);
     await page.locator("#scheme-add-parameter-value-input").fill(paramValue);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-add-parameter-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-add-parameter")).toBeHidden();
     await expect(schemeRow(page, name).getByTestId("scheme-list-parameter")).toContainText(
       "path",
@@ -346,8 +346,8 @@ test.describe("PublishingShell Design add one location scheme parameter", () => 
       page.getByTestId("scheme-rename-parameter").filter({ hasText: paramName }),
     ).toHaveCount(1);
     const putsBeforeRenameCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-rename-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-rename")).toBeHidden();
     expect(putBodies.length).toBe(putsBeforeRenameCancel);
 
@@ -416,8 +416,8 @@ test.describe("PublishingShell Design add one location scheme parameter", () => 
       );
       await expect(schemeRow(page, source).getByTestId(/scheme-list-parameters-/)).toHaveCount(0);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-add-parameter-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(schemeRow(page, source).getByTestId(/scheme-list-parameters-/)).toContainText(
       "path",
     );

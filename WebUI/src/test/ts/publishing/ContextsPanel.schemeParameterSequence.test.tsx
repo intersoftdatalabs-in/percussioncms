@@ -124,7 +124,6 @@ describe("ContextsPanel location scheme parameter sequence", () => {
     createScheme.mockReset();
     listSchemesForContext.mockResolvedValue([source, other]);
     getScheme.mockResolvedValue(source);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
   it("shows the new sequence only after the save reload and keeps type, value, and the other parameter", async () => {
@@ -213,6 +212,12 @@ describe("ContextsPanel location scheme parameter sequence", () => {
     await openSequence();
     fireEvent.change(screen.getByLabelText("* Sequence"), { target: { value: "4" } });
     fireEvent.click(screen.getByTestId("location-scheme-parameter-sequence-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-parameter-sequence")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(listedSequence("suffix")).toHaveTextContent("1");
@@ -282,6 +287,9 @@ describe("ContextsPanel location scheme parameter sequence", () => {
     expect(screen.getByTestId("scheme-parameter-sequence-other")).toHaveTextContent("#0");
     expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
     fireEvent.click(screen.getByTestId("location-scheme-parameter-sequence-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-parameter-sequence")).toBeNull());
     expect(listedSequence("suffix")).toHaveTextContent("1");
     expect(listedSequence("path")).toHaveTextContent("0");

@@ -113,13 +113,16 @@ describe("DeliveryServerDefaultPanel", () => {
 
   it("does not write when cancelled", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(ftpServer(false));
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("delivery-server-default-open"));
     await screen.findByTestId("delivery-server-default-form");
     fireEvent.click(screen.getByTestId("delivery-server-default-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.queryByTestId("delivery-server-default-form")).toBeNull();
     expect(screen.getByTestId("delivery-server-default-flag")).toHaveTextContent("No");

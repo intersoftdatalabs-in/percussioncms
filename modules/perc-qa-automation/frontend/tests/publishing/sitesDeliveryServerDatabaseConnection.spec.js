@@ -207,8 +207,8 @@ test.describe("PublishingShell Sites database delivery-server connection", () =>
     await page.getByTestId("db-conn-user-input").fill(NEW_USER);
     await page.getByTestId("db-conn-password-input").fill(NEW_SECRET);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-conn-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-conn-form")).toHaveCount(0);
     await expect(page.getByTestId("db-conn-password-status")).toContainText(/never shown/i);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -360,8 +360,8 @@ test.describe("PublishingShell Sites database delivery-server connection", () =>
         `${NEW_SECRET}-${trial}`,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-conn-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-conn-password-status")).toContainText(/never shown/i);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(NEW_SECRET);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

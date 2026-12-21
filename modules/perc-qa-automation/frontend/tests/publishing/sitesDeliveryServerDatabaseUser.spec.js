@@ -193,8 +193,8 @@ test.describe("PublishingShell Sites database delivery-server user id", () => {
 
     await page.getByTestId("db-user-input").fill(UPDATED_USER);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-user-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-user-form")).toHaveCount(0);
     await expect(page.getByTestId("db-user-current")).toHaveText(ORIGINAL_USER);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -325,8 +325,8 @@ test.describe("PublishingShell Sites database delivery-server user id", () => {
       await expect(page.getByTestId("db-user-port")).toHaveText(PORT);
       await expect(page.getByTestId("db-user-database")).toHaveText(DATABASE);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-user-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-user-current")).toHaveText(ORIGINAL_USER);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(PASSWORD);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

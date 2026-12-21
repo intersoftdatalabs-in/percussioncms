@@ -260,8 +260,8 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "context-edit", context: c });
   }
 
-  function closeContextEditor(): void {
-    if (!confirmIfDirty()) {
+  async function closeContextEditor(): Promise<void> {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -279,11 +279,11 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "context-copy", source });
   }
 
-  function closeContextCopy(): void {
+  async function closeContextCopy(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -302,11 +302,11 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "context-rename", source });
   }
 
-  function closeContextRename(): void {
+  async function closeContextRename(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -363,11 +363,11 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "context-describe", source });
   }
 
-  function closeContextDescribe(): void {
+  async function closeContextDescribe(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -490,8 +490,8 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "scheme-edit", scheme: s, contextId });
   }
 
-  function closeSchemeEditor(): void {
-    if (!confirmIfDirty()) {
+  async function closeSchemeEditor(): Promise<void> {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -508,8 +508,8 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "scheme-copy", source, contextId: selected });
   }
 
-  function closeSchemeCopy(): void {
-    if (!confirmIfDirty()) {
+  async function closeSchemeCopy(): Promise<void> {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -534,11 +534,11 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "scheme-rename", source: full, contextId });
   }
 
-  function closeSchemeRename(): void {
+  async function closeSchemeRename(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -595,11 +595,11 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "scheme-generator", source: full, contextId });
   }
 
-  function closeSchemeGenerator(): void {
+  async function closeSchemeGenerator(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -658,11 +658,11 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "scheme-describe", source: full, contextId });
   }
 
-  function closeSchemeDescribe(): void {
+  async function closeSchemeDescribe(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -722,11 +722,11 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "scheme-content-type", source: full, contextId });
   }
 
-  function closeSchemeContentType(): void {
+  async function closeSchemeContentType(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -791,11 +791,11 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "scheme-template", source: full, contextId });
   }
 
-  function closeSchemeTemplate(): void {
+  async function closeSchemeTemplate(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -858,11 +858,11 @@ export function ContextsPanel(): React.ReactElement {
     setMode({ kind: "scheme-add-parameter", source: full, contextId });
   }
 
-  function closeSchemeAddParameter(): void {
+  async function closeSchemeAddParameter(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -936,11 +936,11 @@ export function ContextsPanel(): React.ReactElement {
     });
   }
 
-  function closeSchemeRemoveParameter(): void {
+  async function closeSchemeRemoveParameter(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -1014,11 +1014,11 @@ export function ContextsPanel(): React.ReactElement {
     });
   }
 
-  function closeSchemeParameterValue(): void {
+  async function closeSchemeParameterValue(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -1093,11 +1093,11 @@ export function ContextsPanel(): React.ReactElement {
     });
   }
 
-  function closeSchemeParameterType(): void {
+  async function closeSchemeParameterType(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -1172,11 +1172,11 @@ export function ContextsPanel(): React.ReactElement {
     });
   }
 
-  function closeSchemeParameterSequence(): void {
+  async function closeSchemeParameterSequence(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);
@@ -1251,11 +1251,11 @@ export function ContextsPanel(): React.ReactElement {
     });
   }
 
-  function closeSchemeParameterName(): void {
+  async function closeSchemeParameterName(): Promise<void> {
     if (saving) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);

@@ -144,8 +144,6 @@ describe("SftpDeliveryPassphrasePanel", () => {
 
   it("does not write a blank passphrase or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(sftpServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("sftp-passphrase-open"));
     await screen.findByTestId("sftp-passphrase-input");
@@ -163,7 +161,12 @@ describe("SftpDeliveryPassphrasePanel", () => {
       target: { value: NEW_PASSPHRASE },
     });
     fireEvent.click(screen.getByTestId("sftp-passphrase-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.queryByTestId("sftp-passphrase-form")).toBeNull();
     expect(document.body.textContent).not.toContain(NEW_PASSPHRASE);

@@ -128,11 +128,11 @@ export function FtpDeliveryPortPanel({
     }
   }
 
-  function cancel(): void {
+  async function cancel(): Promise<void> {
     if (busy) {
       return;
     }
-    if (!confirmIfDirty()) {
+    if (!(await confirmIfDirty())) {
       return;
     }
     setDirty(false);

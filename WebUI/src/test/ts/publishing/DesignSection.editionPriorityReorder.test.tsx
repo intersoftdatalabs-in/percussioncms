@@ -103,7 +103,6 @@ describe("DesignSection edition priority reorder", () => {
   });
 
   it("moves an edition up with a priority-only update and re-sorts", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     let rows = [low, high];
     listEditionsBySite.mockImplementation(() => Promise.resolve(rows));
     updateEdition.mockImplementation(async (id: unknown, body: unknown) => {
@@ -119,6 +118,7 @@ describe("DesignSection edition priority reorder", () => {
     const before = editionOrder();
     expect(before[0]).toContain("NightZzz");
     fireEvent.click(screen.getByTestId("design-edition-move-up-21"));
+    fireEvent.click(await screen.findByTestId("publish-design-confirm-ok"));
     await waitFor(() =>
       expect(updateEdition).toHaveBeenCalledWith("21", { priority: 3 }),
     );
@@ -140,9 +140,9 @@ describe("DesignSection edition priority reorder", () => {
   });
 
   it("does not call the server when the confirm is dismissed", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     await openEditions();
     fireEvent.click(screen.getByTestId("design-edition-move-up-21"));
+    fireEvent.click(await screen.findByTestId("publish-design-confirm-cancel"));
     expect(updateEdition).not.toHaveBeenCalled();
     expect(await screen.findByTestId("design-edition-21")).toBeTruthy();
   });
@@ -150,7 +150,6 @@ describe("DesignSection edition priority reorder", () => {
   it.each([400, 403, 409])(
     "keeps the previous order on HTTP %i",
     async (status) => {
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       updateEdition.mockRejectedValue({
         status,
         statusText: "Rejected",
@@ -159,6 +158,7 @@ describe("DesignSection edition priority reorder", () => {
       await openEditions();
       const before = editionOrder();
       fireEvent.click(screen.getByTestId("design-edition-move-down-22"));
+      fireEvent.click(await screen.findByTestId("publish-design-confirm-ok"));
       await waitFor(() => expect(updateEdition).toHaveBeenCalledTimes(1));
       expect(await screen.findByRole("alert")).toBeTruthy();
       expect(editionOrder()).toEqual(before);

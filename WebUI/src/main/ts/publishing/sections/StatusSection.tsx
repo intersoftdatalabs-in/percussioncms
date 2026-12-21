@@ -23,6 +23,7 @@ import {
 import { stopPublishing } from "../../api/publishing/serversApi";
 import { fetchCurrentJobs } from "../../api/publishing/statusApi";
 import { message, MSG } from "../../i18n/message";
+import { usePublishingDialogs } from "../publishingDialogs";
 import {
   isJobRetryable,
   jobRetryKind,
@@ -103,6 +104,7 @@ export function StatusSection({
   const [sort, setSort] = useState<StatusSortState>(DEFAULT_SORT);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const dialogs = usePublishingDialogs("publish-status-confirm");
   /** True once a deep-linked request selection was shown or dismissed. */
   const deepLinkConsumedRef = useRef(false);
 
@@ -177,7 +179,7 @@ export function StatusSection({
     if (!isJobStoppable(job)) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_STOP))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_STOP)))) {
       return;
     }
     try {
@@ -192,7 +194,7 @@ export function StatusSection({
     if (!isJobRetryable(job)) {
       return;
     }
-    if (!window.confirm(message(MSG.PUBLISH_CONFIRM_RETRY))) {
+    if (!(await dialogs.confirm(message(MSG.PUBLISH_CONFIRM_RETRY)))) {
       return;
     }
     const site = String(job.siteName ?? "").trim();
@@ -243,6 +245,7 @@ export function StatusSection({
 
   return (
     <div data-testid="publish-section-status">
+      {dialogs.element}
       <ItemPublishingHistoryPanel
         itemId={itemId}
         currentSection="status"

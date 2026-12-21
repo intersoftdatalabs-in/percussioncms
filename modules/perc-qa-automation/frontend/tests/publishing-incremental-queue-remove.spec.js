@@ -153,9 +153,9 @@ test.describe("PublishingShell remove one incremental queue item (#4788)", () =>
   test(`confirm removes the row ${TAGS.join(" ")}`, async ({ page }) => {
     const consoleErrors = trackConsole(page);
     const removed = await stubQueueApis(page, { removeStatus: 204 });
-    page.once("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-remove").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     await expect(page.getByTestId("publish-incremental-queue-row")).toHaveCount(1);
     await expect(page.getByTestId("publish-incremental-queue-row")).toContainText("88");
     expect(removed.length).toBe(1);
@@ -166,9 +166,9 @@ test.describe("PublishingShell remove one incremental queue item (#4788)", () =>
   test(`cancel leaves the queue unchanged ${TAGS.join(" ")}`, async ({ page }) => {
     const consoleErrors = trackConsole(page);
     const removed = await stubQueueApis(page);
-    page.once("dialog", (dialog) => dialog.dismiss());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-remove").first().click();
+    await page.getByTestId("publish-site-confirm-cancel").click();
     await expect(page.getByTestId("publish-incremental-queue-row")).toHaveCount(2);
     expect(removed).toEqual([]);
     expect(consoleErrors, consoleErrors.join("\n")).toEqual([]);
@@ -176,9 +176,9 @@ test.describe("PublishingShell remove one incremental queue item (#4788)", () =>
 
   test(`403 and 404 stay visible ${TAGS.join(" ")}`, async ({ page }) => {
     await stubQueueApis(page, { removeStatus: 403 });
-    page.on("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-remove").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     const err = page.getByTestId("publish-incremental-queue-remove-error");
     await expect(err).toBeVisible();
     await expect(err).toContainText(/not allowed/i);
@@ -187,9 +187,9 @@ test.describe("PublishingShell remove one incremental queue item (#4788)", () =>
 
   test(`404 stays visible ${TAGS.join(" ")}`, async ({ page }) => {
     await stubQueueApis(page, { removeStatus: 404 });
-    page.on("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-remove").first().click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     const err = page.getByTestId("publish-incremental-queue-remove-error");
     await expect(err).toBeVisible();
     await expect(err).toContainText(/not on the incremental queue/i);

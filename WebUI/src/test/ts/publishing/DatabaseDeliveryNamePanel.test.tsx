@@ -141,8 +141,6 @@ describe("DatabaseDeliveryNamePanel", () => {
 
   it("does not write a blank database name or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(mysqlServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("db-dbname-open"));
     await screen.findByTestId("db-dbname-input");
@@ -159,7 +157,12 @@ describe("DatabaseDeliveryNamePanel", () => {
       target: { value: "rxnew" },
     });
     fireEvent.click(screen.getByTestId("db-dbname-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("db-dbname-current")).toHaveTextContent("rxdb");
     expect(screen.queryByTestId("db-dbname-form")).toBeNull();

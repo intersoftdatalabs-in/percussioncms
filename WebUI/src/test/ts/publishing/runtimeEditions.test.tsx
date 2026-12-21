@@ -451,3 +451,70 @@ describe("RuntimeSection", () => {
     expect(screen.getByTestId("runtime-start-11")).toBeTruthy();
   });
 });
+
+describe("RuntimeSection clear/purge in-app confirms (#8766)", () => {
+  const nativeConfirm = () => vi.spyOn(window, "confirm");
+
+  afterEach(() => {
+    vi.mocked(runtimeApi.clearSiteItems).mockReset();
+    vi.mocked(runtimeApi.purgeRuntimeJobLog).mockReset();
+    vi.restoreAllMocks();
+  });
+
+  it("clear-site Cancel via dialog does not call the API", async () => {
+    const confirmSpy = nativeConfirm();
+    render(<RuntimeSection />);
+    await screen.findByTestId("runtime-start-10");
+    fireEvent.click(screen.getByRole("button", { name: /Clear site record/i }));
+    expect(
+      await screen.findByTestId("publish-runtime-confirm-body"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByTestId("publish-runtime-confirm-cancel"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("publish-runtime-confirm")).toBeNull(),
+    );
+    expect(runtimeApi.clearSiteItems).not.toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it("clear-site OK via dialog calls the API for the selected site", async () => {
+    vi.mocked(runtimeApi.clearSiteItems).mockResolvedValue({
+      status: "site cleared",
+    } as never);
+    render(<RuntimeSection />);
+    await screen.findByTestId("runtime-start-10");
+    fireEvent.click(screen.getByRole("button", { name: /Clear site record/i }));
+    fireEvent.click(await screen.findByTestId("publish-runtime-confirm-ok"));
+    await waitFor(() =>
+      expect(runtimeApi.clearSiteItems).toHaveBeenCalledWith("1"),
+    );
+  });
+
+  it("purge-log Cancel via dialog does not call the API; OK does", async () => {
+    const confirmSpy = nativeConfirm();
+    vi.mocked(runtimeApi.purgeRuntimeJobLog).mockResolvedValue({
+      jobId: 9,
+      status: "log purged",
+    } as never);
+    render(<RuntimeSection />);
+    await screen.findByTestId("runtime-start-10");
+    fireEvent.change(document.getElementById("purge-job") as HTMLInputElement, {
+      target: { value: "9" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Purge log$/i }));
+    expect(
+      await screen.findByTestId("publish-runtime-confirm-body"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByTestId("publish-runtime-confirm-cancel"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("publish-runtime-confirm")).toBeNull(),
+    );
+    expect(runtimeApi.purgeRuntimeJobLog).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^Purge log$/i }));
+    fireEvent.click(await screen.findByTestId("publish-runtime-confirm-ok"));
+    await waitFor(() =>
+      expect(runtimeApi.purgeRuntimeJobLog).toHaveBeenCalledWith("9"),
+    );
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+});

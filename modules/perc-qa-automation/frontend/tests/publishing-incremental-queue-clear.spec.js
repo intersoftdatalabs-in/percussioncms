@@ -163,9 +163,9 @@ test.describe("PublishingShell clear incremental queue (#4836)", () => {
   test(`confirm clears and reloads empty ${TAGS.join(" ")}`, async ({ page }) => {
     const consoleErrors = trackConsole(page);
     const cleared = await stubQueueApis(page, { clearStatus: 204, afterClear: [] });
-    page.once("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-clear").click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     await expect(page.getByTestId("publish-incremental-queue-empty")).toBeVisible();
     await expect(page.getByTestId("publish-incremental-queue-row")).toHaveCount(0);
     await expect(page.getByTestId("publish-action-message")).toContainText(/cleared/i);
@@ -177,9 +177,9 @@ test.describe("PublishingShell clear incremental queue (#4836)", () => {
   test(`cancel leaves the queue unchanged ${TAGS.join(" ")}`, async ({ page }) => {
     const consoleErrors = trackConsole(page);
     const cleared = await stubQueueApis(page);
-    page.once("dialog", (dialog) => dialog.dismiss());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-clear").click();
+    await page.getByTestId("publish-site-confirm-cancel").click();
     await expect(page.getByTestId("publish-incremental-queue-row")).toHaveCount(2);
     expect(cleared).toEqual([]);
     expect(consoleErrors, consoleErrors.join("\n")).toEqual([]);
@@ -191,9 +191,9 @@ test.describe("PublishingShell clear incremental queue (#4836)", () => {
       clearStatus: 204,
       afterClear: [{ id: "88", title: "About Us" }],
     });
-    page.once("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-clear").click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     await expect(page.getByTestId("publish-incremental-queue-row")).toHaveCount(1);
     await expect(page.getByTestId("publish-action-message")).toContainText(
       /still on the incremental queue/i,
@@ -203,9 +203,9 @@ test.describe("PublishingShell clear incremental queue (#4836)", () => {
 
   test(`403 stays visible ${TAGS.join(" ")}`, async ({ page }) => {
     await stubQueueApis(page, { clearStatus: 403 });
-    page.once("dialog", (dialog) => dialog.accept());
     await openPreview(page);
     await page.getByTestId("publish-incremental-queue-clear").click();
+    await page.getByTestId("publish-site-confirm-ok").click();
     const err = page.getByTestId("publish-incremental-queue-remove-error");
     await expect(err).toBeVisible();
     await expect(err).toContainText(/not allowed to clear/i);

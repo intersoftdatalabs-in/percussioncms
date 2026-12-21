@@ -156,8 +156,8 @@ test.describe("PublishingShell Sites FTP delivery-server host", () => {
 
     await page.getByTestId("ftp-host-input").fill(UPDATED_HOST);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("ftp-host-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("ftp-host-form")).toHaveCount(0);
     await expect(page.getByTestId("ftp-host-current")).toHaveText(ORIGINAL_HOST);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -262,8 +262,8 @@ test.describe("PublishingShell Sites FTP delivery-server host", () => {
       await expect(page.getByTestId("ftp-host-port")).toHaveText(PORT);
       await expect(page.getByTestId("ftp-host-user")).toHaveText(USER);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("ftp-host-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("ftp-host-current")).toHaveText(ORIGINAL_HOST);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(PASSWORD);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

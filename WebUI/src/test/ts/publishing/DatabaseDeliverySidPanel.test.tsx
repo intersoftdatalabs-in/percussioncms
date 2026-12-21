@@ -142,8 +142,6 @@ describe("DatabaseDeliverySidPanel", () => {
 
   it("does not write a blank SID or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(oracleServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("db-sid-open"));
     await screen.findByTestId("db-sid-input");
@@ -160,7 +158,12 @@ describe("DatabaseDeliverySidPanel", () => {
       target: { value: "ORCL2" },
     });
     fireEvent.click(screen.getByTestId("db-sid-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("db-sid-current")).toHaveTextContent("ORCL");
     expect(screen.queryByTestId("db-sid-form")).toBeNull();

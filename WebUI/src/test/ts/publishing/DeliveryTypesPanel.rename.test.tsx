@@ -150,8 +150,13 @@ describe("DeliveryTypesPanel rename", () => {
     );
     expect(updateDeliveryType).not.toHaveBeenCalled();
     expect(listDeliveryTypes).toHaveBeenCalledTimes(loads);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("delivery-type-rename-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() =>
       expect(screen.queryByTestId("delivery-type-rename-form")).toBeNull(),
     );
@@ -164,8 +169,13 @@ describe("DeliveryTypesPanel rename", () => {
   it("cancel keeps the old name and does not update", async () => {
     await openRename();
     fireEvent.change(screen.getByLabelText("* Name"), { target: { value: "Nope" } });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("delivery-type-rename-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() =>
       expect(screen.queryByTestId("delivery-type-rename-form")).toBeNull(),
     );
@@ -197,8 +207,13 @@ describe("DeliveryTypesPanel rename", () => {
       expect(screen.getByTestId("delivery-type-rename-form")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Taken" })).toBeNull();
       expect(listDeliveryTypes).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("delivery-type-rename-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() =>
         expect(screen.queryByTestId("delivery-type-rename-form")).toBeNull(),
       );

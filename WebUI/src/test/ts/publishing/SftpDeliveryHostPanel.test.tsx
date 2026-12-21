@@ -116,8 +116,6 @@ describe("SftpDeliveryHostPanel", () => {
 
   it("does not write a blank host or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(sftpServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("sftp-host-open"));
     await screen.findByTestId("sftp-host-input");
@@ -134,7 +132,12 @@ describe("SftpDeliveryHostPanel", () => {
       target: { value: "sftp.will-not-save.example" },
     });
     fireEvent.click(screen.getByTestId("sftp-host-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("sftp-host-current")).toHaveTextContent("old.example");
     expect(screen.queryByTestId("sftp-host-form")).toBeNull();

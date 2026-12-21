@@ -116,8 +116,6 @@ describe("FtpsDeliveryUserPanel", () => {
 
   it("does not write a blank or overlong user id or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(ftpsServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("ftps-user-open"));
     await screen.findByTestId("ftps-user-input");
@@ -142,7 +140,12 @@ describe("FtpsDeliveryUserPanel", () => {
       target: { value: "cmsftps" },
     });
     fireEvent.click(screen.getByTestId("ftps-user-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("ftps-user-current")).toHaveTextContent("ftpsuser");
     expect(screen.queryByTestId("ftps-user-form")).toBeNull();

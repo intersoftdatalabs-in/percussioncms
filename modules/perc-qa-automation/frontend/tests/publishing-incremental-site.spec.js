@@ -122,11 +122,14 @@ test.describe("PublishingShell incremental site publish (#4614)", () => {
     const incremental = page.getByTestId("publish-incremental-confirm");
     await expect(incremental).toBeEnabled({ timeout: 15000 });
 
-    page.once("dialog", (dialog) => {
-      expect(isIncrementalConfirmMessage(dialog.message())).toBeTruthy();
-      void dialog.accept();
-    });
     await incremental.click();
+    await expect(page.getByTestId("publish-site-confirm-body")).toBeVisible();
+    expect(
+      isIncrementalConfirmMessage(
+        await page.getByTestId("publish-site-confirm-body").textContent(),
+      ),
+    ).toBeTruthy();
+    await page.getByTestId("publish-site-confirm-ok").click();
 
     await expect(page.getByTestId("publish-action-message")).toContainText(
       /Publish Job Started/i,
@@ -165,11 +168,8 @@ test.describe("PublishingShell incremental site publish (#4614)", () => {
     await siteCard.click();
     const incremental = page.getByTestId("publish-incremental-confirm");
     await expect(incremental).toBeEnabled({ timeout: 15000 });
-    page.once("dialog", (dialog) => {
-      expect(isIncrementalConfirmMessage(dialog.message())).toBeTruthy();
-      void dialog.dismiss();
-    });
     await incremental.click();
+    await page.getByTestId("publish-site-confirm-cancel").click();
     await expect(page.getByTestId("publish-action-message")).toHaveCount(0);
     expect(incrementalHits).toBe(0);
   });

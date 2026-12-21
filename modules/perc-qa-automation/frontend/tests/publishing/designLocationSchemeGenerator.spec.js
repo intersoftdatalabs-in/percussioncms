@@ -279,8 +279,8 @@ test.describe("PublishingShell Design set location scheme generator", () => {
 
     await page.locator("#scheme-generator-input").fill(nextGenerator);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-generator-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-generator")).toBeHidden();
     await expect(schemeRow(page, name).getByTestId(/scheme-list-generator-/)).toHaveText(
       stored.generator || GENERATOR,
@@ -411,8 +411,8 @@ test.describe("PublishingShell Design set location scheme generator", () => {
         0,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-generator-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(schemeRow(page, source).getByTestId(/scheme-list-generator-/)).toHaveText(
       GENERATOR,
     );

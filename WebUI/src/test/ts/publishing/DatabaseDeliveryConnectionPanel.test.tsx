@@ -166,8 +166,6 @@ describe("DatabaseDeliveryConnectionPanel", () => {
 
   it("does not write a blank host, user, password, or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(mysqlServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("db-conn-open"));
     await screen.findByTestId("db-conn-host-input");
@@ -209,7 +207,12 @@ describe("DatabaseDeliveryConnectionPanel", () => {
         target: { value: "typed-but-cancelled" },
       });
       fireEvent.click(screen.getByTestId("db-conn-cancel"));
-      expect(confirm).toHaveBeenCalled();
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       expect(screen.queryByTestId("db-conn-form")).toBeNull();
       expect(serversApi.updateServer).not.toHaveBeenCalled();
       expect(document.body.textContent).not.toContain("typed-but-cancelled");

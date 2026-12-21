@@ -198,8 +198,8 @@ test.describe("PublishingShell Sites database delivery-server password", () => {
 
     await page.getByTestId("db-password-input").fill(UPDATED_PASSWORD);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-password-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-password-form")).toHaveCount(0);
     await expect(page.getByTestId("db-password-status")).toContainText(/never shown/i);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -343,8 +343,8 @@ test.describe("PublishingShell Sites database delivery-server password", () => {
         `pw-will-not-save-${status}`,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("db-password-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("db-password-status")).toContainText(/never shown/i);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(PASSWORD);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

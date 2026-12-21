@@ -137,8 +137,6 @@ describe("SftpDeliveryUsernamePanel", () => {
 
   it("does not write a blank or overlong username or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(sftpServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("sftp-username-open"));
     await screen.findByTestId("sftp-username-input");
@@ -163,7 +161,12 @@ describe("SftpDeliveryUsernamePanel", () => {
       target: { value: "nightsftp" },
     });
     fireEvent.click(screen.getByTestId("sftp-username-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("sftp-username-current")).toHaveTextContent("sftpuser");
     expect(screen.queryByTestId("sftp-username-form")).toBeNull();

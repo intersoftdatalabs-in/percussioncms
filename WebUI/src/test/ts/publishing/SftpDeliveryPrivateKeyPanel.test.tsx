@@ -138,8 +138,6 @@ describe("SftpDeliveryPrivateKeyPanel", () => {
 
   it("does not write a blank private key or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(sftpServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("sftp-private-key-open"));
     await screen.findByTestId("sftp-private-key-input");
@@ -157,7 +155,12 @@ describe("SftpDeliveryPrivateKeyPanel", () => {
       target: { value: NEW_PRIVATE_KEY },
     });
     fireEvent.click(screen.getByTestId("sftp-private-key-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.queryByTestId("sftp-private-key-form")).toBeNull();
     expect(document.body.textContent).not.toContain(NEW_PRIVATE_KEY);

@@ -216,7 +216,7 @@ describe("ContentListEditor item filter", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
     expect(updateContentList).not.toHaveBeenCalled();
-    expect(onCancel).toHaveBeenCalled();
+    await waitFor(() => expect(onCancel).toHaveBeenCalled());
   });
 
   it("hides the filter on a legacy list and does not send one", async () => {

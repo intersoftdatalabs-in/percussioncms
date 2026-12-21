@@ -195,8 +195,8 @@ test.describe("PublishingShell Design copy delivery type", () => {
     await page.getByTestId("delivery-type-copy-submit").click();
     await expect(page.getByRole("alert")).toContainText(/50 characters or fewer/i);
 
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-type-copy-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("delivery-type-copy-form")).toBeHidden();
     await expect(page.getByRole("button", { name: source, exact: true })).toBeVisible();
     expect(posts, "blank, overlong, and cancel must not POST").toEqual([]);
@@ -243,8 +243,8 @@ test.describe("PublishingShell Design copy delivery type", () => {
         0,
       );
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("delivery-type-copy-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByRole("button", { name: source, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /WillNotCopy/ })).toHaveCount(0);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

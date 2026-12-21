@@ -113,7 +113,6 @@ describe("ContextsPanel location scheme parameter type", () => {
     createScheme.mockReset();
     listSchemesForContext.mockResolvedValue([source, other]);
     getScheme.mockResolvedValue(source);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
   it("shows the new type only after the save reload and keeps value, sequence, and the other parameter", async () => {
@@ -199,6 +198,12 @@ describe("ContextsPanel location scheme parameter type", () => {
     await openType();
     fireEvent.change(screen.getByLabelText("* Type"), { target: { value: "String" } });
     fireEvent.click(screen.getByTestId("location-scheme-parameter-type-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-parameter-type")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(screen.getByTestId("scheme-list-parameters-11")).toHaveTextContent("BackendColumn");
@@ -255,6 +260,9 @@ describe("ContextsPanel location scheme parameter type", () => {
     expect(screen.getByTestId("scheme-parameter-type-other")).toHaveTextContent("$sys.site.path");
     expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
     fireEvent.click(screen.getByTestId("location-scheme-parameter-type-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-parameter-type")).toBeNull());
     expect(screen.getByTestId("scheme-list-parameters-11")).toHaveTextContent("BackendColumn");
     expect(screen.getByTestId("scheme-list-parameters-11")).toHaveTextContent("article");

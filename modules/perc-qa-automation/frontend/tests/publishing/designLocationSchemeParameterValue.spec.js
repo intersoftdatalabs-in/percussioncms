@@ -379,8 +379,8 @@ test.describe("PublishingShell Design change one location scheme parameter value
       await expect(page.getByTestId("scheme-parameter-value-type")).toHaveText("String");
       await expect(schemeRow(page, source).getByTestId(/scheme-list-parameters-/)).toHaveCount(0);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-parameter-value-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(schemeRow(page, source).getByTestId(/scheme-list-parameters-/)).toContainText(
       "$sys.site.path",
     );

@@ -119,8 +119,6 @@ describe("DatabaseDeliveryPortPanel", () => {
 
   it("does not write a blank or non-numeric port or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(mysqlServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("db-port-open"));
     await screen.findByTestId("db-port-input");
@@ -145,7 +143,12 @@ describe("DatabaseDeliveryPortPanel", () => {
       target: { value: "3308" },
     });
     fireEvent.click(screen.getByTestId("db-port-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("db-port-current")).toHaveTextContent("3306");
     expect(screen.queryByTestId("db-port-form")).toBeNull();

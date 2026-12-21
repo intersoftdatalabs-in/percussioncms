@@ -195,8 +195,13 @@ describe("ContextsPanel location scheme template", () => {
     expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
     expect(getScheme).toHaveBeenCalledTimes(reads);
     expect(screen.getByTestId("scheme-template-name")).toHaveTextContent("Article");
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-template-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-template")).toBeNull());
     expect(screen.getByTestId("scheme-list-template-11")).toHaveTextContent("8");
     expect(screen.getByTestId("scheme-list-content-type-11")).toHaveTextContent("4");
@@ -207,8 +212,13 @@ describe("ContextsPanel location scheme template", () => {
   it("cancel keeps the old template and does not update", async () => {
     await openTemplate();
     fireEvent.change(screen.getByLabelText("* Template id"), { target: { value: "99" } });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-template-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-template")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(screen.getByTestId("scheme-list-template-11")).toHaveTextContent("8");
@@ -245,8 +255,13 @@ describe("ContextsPanel location scheme template", () => {
         "$sys.site.path",
       );
       expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("location-scheme-template-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() => expect(screen.queryByTestId("scheme-template")).toBeNull());
       expect(screen.getByTestId("scheme-list-template-11")).toHaveTextContent("8");
       expect(screen.getByTestId("scheme-list-content-type-11")).toHaveTextContent("4");

@@ -74,7 +74,6 @@ function renderWorkspace(): void {
 describe("SiteWorkspace stop publish job (#4615)", () => {
   afterEach(() => {
     vi.mocked(serversApi.stopPublishing).mockClear();
-    vi.mocked(window.confirm)?.mockRestore?.();
   });
 
   it("offers Stop only on running jobs", async () => {
@@ -86,29 +85,28 @@ describe("SiteWorkspace stop publish job (#4615)", () => {
   });
 
   it("does not stop when confirm is cancelled", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     renderWorkspace();
     await waitFor(() => {
       expect(screen.getByTestId("publish-stop-job-4615")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-stop-job-4615"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-cancel"));
     expect(serversApi.stopPublishing).not.toHaveBeenCalled();
   });
 
   it("stops after confirm", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderWorkspace();
     await waitFor(() => {
       expect(screen.getByTestId("publish-stop-job-4615")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-stop-job-4615"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(serversApi.stopPublishing).toHaveBeenCalledWith(4615);
     });
   });
 
   it("maps HTTP 409 as error, not success", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(serversApi.stopPublishing).mockRejectedValueOnce({
       status: 409,
       statusText: "Conflict",
@@ -119,6 +117,7 @@ describe("SiteWorkspace stop publish job (#4615)", () => {
       expect(screen.getByTestId("publish-stop-job-4615")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-stop-job-4615"));
+    fireEvent.click(await screen.findByTestId("publish-site-confirm-ok"));
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toMatch(
         /cannot be stopped|409|Conflict/i,

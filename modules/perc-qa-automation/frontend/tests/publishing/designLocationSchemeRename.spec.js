@@ -279,8 +279,8 @@ test.describe("PublishingShell Design rename location scheme", () => {
 
     await page.locator("#scheme-rename-name").fill(renamed);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-rename-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-rename")).toBeHidden();
     await expect(page.getByRole("button", { name: original, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: renamed, exact: true })).toHaveCount(0);
@@ -414,8 +414,8 @@ test.describe("PublishingShell Design rename location scheme", () => {
       await expect(page.getByTestId("scheme-rename-parameters")).toBeAttached();
       await expect(page.getByRole("button", { name: requested, exact: true })).toHaveCount(0);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-rename-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByRole("button", { name: source, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /WillNotRename/ })).toHaveCount(0);
     expect(jsErrors, `console/page errors: ${jsErrors.join("\n")}`).toEqual([]);

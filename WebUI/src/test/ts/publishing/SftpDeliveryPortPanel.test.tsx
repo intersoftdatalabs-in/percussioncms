@@ -137,8 +137,6 @@ describe("SftpDeliveryPortPanel", () => {
 
   it("does not write a blank or non-numeric port or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(sftpServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("sftp-port-open"));
     await screen.findByTestId("sftp-port-input");
@@ -163,7 +161,12 @@ describe("SftpDeliveryPortPanel", () => {
       target: { value: "2222" },
     });
     fireEvent.click(screen.getByTestId("sftp-port-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("sftp-port-current")).toHaveTextContent("22");
     expect(screen.queryByTestId("sftp-port-form")).toBeNull();

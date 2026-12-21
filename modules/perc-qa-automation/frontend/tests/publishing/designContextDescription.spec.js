@@ -171,8 +171,8 @@ test.describe("PublishingShell Design publishing context description", () => {
 
     await page.locator("#context-describe-description").fill(updated);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("context-describe-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("context-describe-form")).toBeHidden();
     await expect(page.locator("[data-testid^='context-description-']")).toHaveText(original);
     await expect(page.getByRole("button", { name: scheme, exact: true })).toBeVisible();
@@ -300,8 +300,8 @@ test.describe("PublishingShell Design publishing context description", () => {
       await expect(page.getByTestId("context-describe-name")).toHaveText(name);
       await expect(page.getByTestId("context-describe-scheme")).toHaveText(scheme);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("context-describe-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.locator("[data-testid^='context-description-']")).toHaveText(description);
     await expect(page.getByLabel("Publishing context").locator("option:checked")).toHaveText(
       name,

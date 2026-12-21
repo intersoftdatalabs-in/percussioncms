@@ -201,8 +201,13 @@ describe("ContextsPanel location scheme add parameter", () => {
   it("cancel does not write and keeps the previous parameter list", async () => {
     await openAdd();
     fillParameter("suffix", "article");
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-add-parameter-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-add-parameter")).toBeNull());
     expect(updateScheme).not.toHaveBeenCalled();
     expect(screen.getByTestId("scheme-list-parameters-11")).toHaveTextContent("path");
@@ -226,8 +231,13 @@ describe("ContextsPanel location scheme add parameter", () => {
     expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
     expect(screen.getByTestId("scheme-add-parameter-existing")).toHaveTextContent("path");
     expect(screen.getByTestId("scheme-add-parameter-existing")).not.toHaveTextContent("suffix");
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByTestId("location-scheme-add-parameter-cancel"));
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     await waitFor(() => expect(screen.queryByTestId("scheme-add-parameter")).toBeNull());
     expect(screen.getByTestId("scheme-list-parameters-11")).toHaveTextContent("$sys.site.path");
     expect(screen.getByTestId("scheme-list-parameters-11").textContent ?? "").not.toContain(
@@ -260,8 +270,13 @@ describe("ContextsPanel location scheme add parameter", () => {
       );
       expect(screen.getAllByTestId("scheme-add-parameter-existing-row")).toHaveLength(1);
       expect(listSchemesForContext).toHaveBeenCalledTimes(loads);
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       fireEvent.click(screen.getByTestId("location-scheme-add-parameter-cancel"));
+      fireEvent.click(
+        await screen.findByTestId("publishing-dirty-confirm-ok"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+      );
       await waitFor(() => expect(screen.queryByTestId("scheme-add-parameter")).toBeNull());
       expect(screen.getByTestId("scheme-list-parameters-11")).toHaveTextContent("$sys.site.path");
       expect(screen.getByTestId("scheme-list-parameters-11")).not.toHaveTextContent("suffix");

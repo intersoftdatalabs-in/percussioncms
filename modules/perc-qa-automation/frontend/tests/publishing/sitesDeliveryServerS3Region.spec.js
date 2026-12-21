@@ -196,8 +196,8 @@ test.describe("PublishingShell Sites S3 delivery-server region", () => {
 
     await page.getByTestId("s3-region-input").fill(UPDATED_REGION);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("s3-region-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("s3-region-form")).toHaveCount(0);
     await expect(page.getByTestId("s3-region-current")).toHaveText(ORIGINAL_REGION);
     expect(putBodies.length).toBe(putsBeforeCancel);
@@ -327,8 +327,8 @@ test.describe("PublishingShell Sites S3 delivery-server region", () => {
       await expect(page.getByTestId("s3-region-current")).toHaveText(ORIGINAL_REGION);
       await expect(page.getByTestId("s3-region-bucket")).toHaveText(BUCKET);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("s3-region-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("s3-region-current")).toHaveText(ORIGINAL_REGION);
     await expect(page.getByTestId("publish-site-workspace")).not.toContainText(
       SECRET_KEY,

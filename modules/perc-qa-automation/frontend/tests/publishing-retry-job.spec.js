@@ -156,18 +156,18 @@ test.describe("PublishingShell retry failed status job (#4887)", () => {
     await expect(page.getByTestId("publish-retry-job-51")).toHaveCount(0);
     await expect(page.getByTestId("publish-retry-job-52")).toHaveCount(0);
 
-    page.once("dialog", (dialog) => dialog.dismiss());
     await page.getByTestId("publish-retry-job-4887").click();
+    await page.getByTestId("publish-status-confirm-cancel").click();
     expect(publishes.length).toBe(0);
 
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("publish-retry-job-4887").click();
+    await page.getByTestId("publish-status-confirm-ok").click();
     await expect.poll(() => publishes.length).toBe(1);
     expect(publishes[0].kind).toBe("incremental");
     expect(publishes[0].url).toMatch(/FastForward\/Production/i);
 
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("publish-retry-job-50").click();
+    await page.getByTestId("publish-status-confirm-ok").click();
     await expect.poll(() => publishes.length).toBe(2);
     expect(publishes[1].kind).toBe("full");
     expect(consoleErrors).toEqual([]);
@@ -225,8 +225,8 @@ test.describe("PublishingShell retry failed status job (#4887)", () => {
     await expect(page.getByTestId("publish-retry-job-50")).toBeVisible({
       timeout: 30000,
     });
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("publish-retry-job-50").click();
+    await page.getByTestId("publish-status-confirm-ok").click();
     await expect(page.getByRole("alert")).toContainText(/missing host/i, {
       timeout: 15000,
     });

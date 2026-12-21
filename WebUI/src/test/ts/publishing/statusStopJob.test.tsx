@@ -40,7 +40,6 @@ const serversApi = await import("@/api/publishing/serversApi");
 describe("StatusSection cancel/stop job (#4615)", () => {
   afterEach(() => {
     vi.mocked(serversApi.stopPublishing).mockClear();
-    vi.mocked(window.confirm)?.mockRestore?.();
   });
 
   it("shows Stop only for running jobs", async () => {
@@ -52,22 +51,22 @@ describe("StatusSection cancel/stop job (#4615)", () => {
   });
 
   it("does not call stop when confirm is cancelled", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<StatusSection />);
     await waitFor(() => {
       expect(screen.getByTestId("publish-stop-job-4615")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-stop-job-4615"));
+    fireEvent.click(await screen.findByTestId("publish-status-confirm-cancel"));
     expect(serversApi.stopPublishing).not.toHaveBeenCalled();
   });
 
   it("posts stop after confirm", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<StatusSection />);
     await waitFor(() => {
       expect(screen.getByTestId("publish-stop-job-4615")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-stop-job-4615"));
+    fireEvent.click(await screen.findByTestId("publish-status-confirm-ok"));
     await waitFor(() => {
       expect(serversApi.stopPublishing).toHaveBeenCalledWith(4615);
     });
@@ -75,7 +74,6 @@ describe("StatusSection cancel/stop job (#4615)", () => {
   });
 
   it("maps HTTP 403 as error, not success", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.mocked(serversApi.stopPublishing).mockRejectedValueOnce({
       status: 403,
       statusText: "Forbidden",
@@ -86,6 +84,7 @@ describe("StatusSection cancel/stop job (#4615)", () => {
       expect(screen.getByTestId("publish-stop-job-4615")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("publish-stop-job-4615"));
+    fireEvent.click(await screen.findByTestId("publish-status-confirm-ok"));
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toMatch(/Forbidden|403/i);
     });

@@ -119,8 +119,6 @@ describe("DatabaseDeliveryHostPanel", () => {
 
   it("does not write a blank host or a cancel", async () => {
     vi.mocked(serversApi.getServer).mockResolvedValue(mysqlServer());
-    const confirm = vi.fn().mockReturnValue(true);
-    vi.stubGlobal("confirm", confirm);
     renderPanel();
     fireEvent.click(screen.getByTestId("db-host-open"));
     await screen.findByTestId("db-host-input");
@@ -137,7 +135,12 @@ describe("DatabaseDeliveryHostPanel", () => {
       target: { value: "db.will-not-save.example" },
     });
     fireEvent.click(screen.getByTestId("db-host-cancel"));
-    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByTestId("publishing-dirty-confirm-ok"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("publishing-dirty-confirm")).toBeNull(),
+    );
     expect(serversApi.updateServer).not.toHaveBeenCalled();
     expect(screen.getByTestId("db-host-current")).toHaveTextContent("old.example");
     expect(screen.queryByTestId("db-host-form")).toBeNull();

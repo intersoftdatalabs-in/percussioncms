@@ -280,8 +280,8 @@ test.describe("PublishingShell Design set location scheme content type", () => {
 
     await page.locator("#scheme-content-type-input").fill(nextContentType);
     const putsBeforeCancel = putBodies.length;
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-content-type-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("scheme-content-type")).toBeHidden();
     await expect(schemeRow(page, name).getByTestId(/scheme-list-content-type-/)).toHaveText(
       previousType,
@@ -419,8 +419,8 @@ test.describe("PublishingShell Design set location scheme content type", () => {
         schemeRow(page, source).getByTestId(/scheme-list-content-type-/),
       ).toHaveCount(0);
     }
-    page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("location-scheme-content-type-cancel").click();
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(schemeRow(page, source).getByTestId(/scheme-list-content-type-/)).toHaveText(
       meta.contentTypeId,
     );

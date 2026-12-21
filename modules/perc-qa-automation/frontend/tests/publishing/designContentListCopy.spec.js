@@ -86,11 +86,8 @@ async function sourceCopyButton(page, name) {
 }
 
 async function acceptDiscard(page) {
-  page.once("dialog", async (dialog) => {
-    expect(dialog.type()).toBe("confirm");
-    await dialog.accept();
-  });
   await page.getByTestId("contentlist-copy-cancel").click();
+  await page.getByTestId("publishing-dirty-confirm-ok").click();
   await expect(page.getByTestId("contentlist-copy")).toBeHidden({
     timeout: 10000,
   });
@@ -255,11 +252,8 @@ test.describe("PublishingShell Design content-list copy", () => {
     await expect(page.getByTestId("contentlist-copy")).toBeVisible();
     await expect(page.locator("#contentlist-copy-name")).toBeFocused();
     await page.locator("#contentlist-copy-name").fill(`${original} kb`);
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("confirm");
-      await dialog.accept();
-    });
     await page.locator("#contentlist-copy-name").press("Escape");
+    await page.getByTestId("publishing-dirty-confirm-ok").click();
     await expect(page.getByTestId("contentlist-copy")).toBeHidden({
       timeout: 10000,
     });
