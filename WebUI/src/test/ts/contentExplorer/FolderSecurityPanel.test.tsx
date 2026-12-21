@@ -141,9 +141,8 @@ describe("FolderSecurityPanel", () => {
     // self-lockout tests below.
   });
 
-  it("self-lockout warning is shown when the current user is removed from a level; save is aborted when confirm returns false", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+  it("self-lockout warning renders the in-app dialog when the current user is removed from a level; cancel aborts the save (#8764)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
     const props = makeProps({ permission: permission(["Admin"], [], [], []) });
-    confirmSpy.mockReturnValue(false);
     const saveMock = vi.fn().mockResolvedValue(undefined);
     render(
       <FolderSecurityPanel
@@ -157,20 +156,30 @@ describe("FolderSecurityPanel", () => {
     fireEvent.click(
       screen.getByTestId("folder-security-list-adminPrincipals-remove-Admin"),
     );
-    // Save triggers the lockout check → window.confirm() called.
+    // Save triggers the lockout check → in-app dialog, never native confirm.
     fireEvent.click(screen.getByTestId("folder-security-save"));
     await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByTestId("folder-security-lockout-confirm"),
+      ).toBeInTheDocument();
     },
       { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
     );
+    expect(confirmSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("folder-security-lockout-confirm-cancel"));
     // Cancel path: save not called.
     expect(saveMock).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("folder-security-lockout-confirm"),
+      ).not.toBeInTheDocument();
+    },
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
   });
 
-  it("self-lockout warning allow path: confirm=true proceeds with the save", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+  it("self-lockout dialog: Escape cancels and confirm proceeds with the save (#8764)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
     const props = makeProps({ permission: permission(["Admin"], [], [], []) });
-    confirmSpy.mockReturnValue(true);
     const saveMock = vi.fn().mockResolvedValue(undefined);
     render(
       <FolderSecurityPanel
@@ -185,11 +194,37 @@ describe("FolderSecurityPanel", () => {
     );
     fireEvent.click(screen.getByTestId("folder-security-save"));
     await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByTestId("folder-security-lockout-confirm"),
+      ).toBeInTheDocument();
+    },
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("folder-security-lockout-confirm"),
+      ).not.toBeInTheDocument();
+    },
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    expect(saveMock).not.toHaveBeenCalled();
+    // Save again and confirm this time.
+    fireEvent.click(screen.getByTestId("folder-security-save"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("folder-security-lockout-confirm"),
+      ).toBeInTheDocument();
+    },
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("folder-security-lockout-confirm-ok"));
+    await waitFor(() => {
       expect(saveMock).toHaveBeenCalledTimes(1);
     },
       { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
     );
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 
   it("self-lockout warning fires WITHOUT initial props (load fetches its own snapshot) — bug fix for kilo-code-bot PR #1397 thread 3614415903", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {

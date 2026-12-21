@@ -293,6 +293,8 @@ import { offerClearDisplayTitle } from "./setItemDisplayTitle";
 import type { ExplorerMenuCommandId } from "./menuBarModel";
 import { EXPLORER_MSG } from "./messages";
 import { CopyDestinationPickerDialog } from "./CopyDestinationPickerDialog";
+import { ExplorerAboutDialog } from "./ExplorerAboutDialog";
+import { ExplorerConfirmDialog } from "./ExplorerConfirmDialog";
 import { MoveDestinationPickerDialog } from "./MoveDestinationPickerDialog";
 import { PurgeConfirmDialog } from "./PurgeConfirmDialog";
 import { BulkStageDialog } from "./BulkStageDialog";
@@ -1476,6 +1478,39 @@ function ContentExplorerShellInner({
     openerTestId: string | null;
     resolve: (confirmed: boolean) => void;
   } | null>(null);
+  /**
+   * Generic in-app confirm request (#8764, parent #4530). Supplied to
+   * action dispatch (and copy-folder-path) in place of the native browser
+   * confirm; resolves true only on confirm, cancel / Escape resolves false.
+   * The body may arrive as a TMX key or pre-resolved text — {@code message()}
+   * handles both, matching the previous wiring.
+   */
+  const [nativeConfirmRequest, setNativeConfirmRequest] = useState<{
+    body: string;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
+  const confirmViaDialog = useCallback((body: string): Promise<boolean> => {
+    captureDialogOpener(document.activeElement);
+    return new Promise<boolean>((resolve) => {
+      // A second confirm while one is open resolves the displaced request
+      // false so its dispatcher never hangs awaiting an unmounted dialog.
+      setNativeConfirmRequest((current) => {
+        current?.resolve(false);
+        return { body: message(body), resolve };
+      });
+    });
+  }, []);
+  const finishNativeConfirm = useCallback(
+    (confirmed: boolean) => {
+      setNativeConfirmRequest((current) => {
+        current?.resolve(confirmed);
+        return null;
+      });
+    },
+    [],
+  );
+  /** Help → About in-app modal (#8764), replacing the native alert. */
+  const [showAbout, setShowAbout] = useState(false);
   const [clipboard, setClipboardState] = useState<Clipboard>(EMPTY_CLIPBOARD);
   const [clipboardMode, setClipboardMode] = useState<"copy" | "cut">("copy");
   /** Folder content id for security/properties (resolved from selection or path). */
@@ -2879,7 +2914,7 @@ function ContentExplorerShellInner({
                 throw new Error(message(EXPLORER_MSG.ACTION_UNAVAILABLE));
               }
             },
-            confirm: (body) => window.confirm(message(body)),
+            confirm: confirmViaDialog,
             confirmBulkStage,
             confirmBulkTakedown,
             confirmBulkWorkflowTransition,
@@ -3022,6 +3057,7 @@ function ContentExplorerShellInner({
       confirmBulkTakedown,
       confirmBulkWorkflowTransition,
       confirmTakedown,
+      confirmViaDialog,
       promptCheckinComment,
       loadContentTypes,
       slot,
@@ -3323,8 +3359,8 @@ function ContentExplorerShellInner({
               folderPath: current.folderPath,
               itemPath: current.item?.path,
               itemType: current.item?.type,
-              confirm: (path) =>
-                (typeof window !== "undefined" ? window.confirm : () => false)(
+              confirm: async (path) =>
+                confirmViaDialog(
                   `${message(EXPLORER_MSG.CONFIRM_COPY_FOLDER_PATH)}\n${path}`,
                 ),
               writeClipboard: async (text) => {
@@ -4440,9 +4476,8 @@ function ContentExplorerShellInner({
           }
           break;
         case "help-about":
-          if (typeof window !== "undefined") {
-            window.alert(message(EXPLORER_MSG.MENU_HELP_ABOUT_BODY));
-          }
+          captureDialogOpener(document.activeElement);
+          setShowAbout(true);
           break;
         default:
           break;
@@ -4455,6 +4490,7 @@ function ContentExplorerShellInner({
       sourceFolderPathForCopy,
       showSubfolderCopy,
       openBulkConfirm,
+      confirmViaDialog,
     ],
   );
 
@@ -5210,6 +5246,18 @@ function ContentExplorerShellInner({
           onConfirm={() => finishTakedown(true)}
           onCancel={() => finishTakedown(false)}
         />
+      ) : null}
+      {nativeConfirmRequest ? (
+        <ExplorerConfirmDialog
+          title={message(EXPLORER_MSG.CONFIRM_DIALOG_TITLE)}
+          body={nativeConfirmRequest.body}
+          testIdPrefix="explorer-native-confirm"
+          onConfirm={() => finishNativeConfirm(true)}
+          onCancel={() => finishNativeConfirm(false)}
+        />
+      ) : null}
+      {showAbout ? (
+        <ExplorerAboutDialog onClose={() => setShowAbout(false)} />
       ) : null}
       {/*
         Bulk restore result banner (#7037). Same persistent-region pattern:

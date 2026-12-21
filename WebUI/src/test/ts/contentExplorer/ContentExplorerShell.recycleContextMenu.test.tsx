@@ -16,7 +16,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
 import type { SpaBootstrap } from "../../../main/ts/app/bootstrap/types";
 import { ContentExplorerShell } from "../../../main/ts/contentExplorer/ContentExplorerShell";
@@ -174,8 +174,7 @@ describe("ContentExplorerShell recycled-row context menu (#6254)", () => {
       });
     });
 
-    const realConfirm = window.confirm;
-    window.confirm = () => true;
+    const confirmSpy = vi.spyOn(window, "confirm");
     try {
       renderShell(
         <ContentExplorerShell
@@ -192,11 +191,16 @@ describe("ContentExplorerShell recycled-row context menu (#6254)", () => {
       const purgeItem = await screen.findByTestId("context-menu-item-Purge", undefined, { timeout: RECYCLE_CONTEXT_MENU_ROUND_TRIP_TIMEOUT });
       fireEvent.click(purgeItem);
 
+      // Context-menu purge confirms via dispatch + in-app dialog (#8764).
+      const purgeOk = await screen.findByTestId("explorer-native-confirm-ok", undefined, { timeout: RECYCLE_CONTEXT_MENU_ROUND_TRIP_TIMEOUT });
+      fireEvent.click(purgeOk);
+      expect(confirmSpy).not.toHaveBeenCalled();
+
       await waitFor(() => {
         expect(purgeUrls.length).toBeGreaterThan(0);
       }, { timeout: RECYCLE_CONTEXT_MENU_ROUND_TRIP_TIMEOUT });
     } finally {
-      window.confirm = realConfirm;
+      confirmSpy.mockRestore();
     }
   });
 

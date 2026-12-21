@@ -17,7 +17,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
 import type { SpaBootstrap } from "../../../main/ts/app/bootstrap/types";
 import { ContentExplorerShell } from "../../../main/ts/contentExplorer/ContentExplorerShell";
@@ -106,8 +106,7 @@ describe("ContentExplorerShell recycle purge one (#4763)", () => {
       });
     });
 
-    const realConfirm = window.confirm;
-    window.confirm = () => true;
+    const confirmSpy = vi.spyOn(window, "confirm");
     try {
       renderShell(
         <ContentExplorerShell
@@ -123,6 +122,11 @@ describe("ContentExplorerShell recycle purge one (#4763)", () => {
       const purgeBtn = await screen.findByTestId("action-purge", undefined, { timeout: PURGE_ROUND_TRIP_TIMEOUT });
       fireEvent.click(purgeBtn);
 
+      // Single-item purge confirms via the in-app dialog (#8764).
+      const purgeOk = await screen.findByTestId("explorer-reduced-purge-confirm-ok", undefined, { timeout: PURGE_ROUND_TRIP_TIMEOUT });
+      fireEvent.click(purgeOk);
+      expect(confirmSpy).not.toHaveBeenCalled();
+
       await waitFor(() => {
         expect(purgeUrls.length).toBeGreaterThan(0);
       }, { timeout: PURGE_ROUND_TRIP_TIMEOUT });
@@ -130,7 +134,7 @@ describe("ContentExplorerShell recycle purge one (#4763)", () => {
         expect(screen.queryByTestId("detail-row-1-101-9")).not.toBeInTheDocument();
       }, { timeout: PURGE_ROUND_TRIP_TIMEOUT });
     } finally {
-      window.confirm = realConfirm;
+      confirmSpy.mockRestore();
     }
   });
 });

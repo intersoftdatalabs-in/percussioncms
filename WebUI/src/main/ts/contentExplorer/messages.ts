@@ -938,6 +938,10 @@ export const EXPLORER_MSG = {
   MENU_HELP_ABOUT: "perc.ui.explorer@About Content Explorer",
   MENU_HELP_ABOUT_BODY:
     "perc.ui.explorer@Percussion CMS Content Explorer — modern SPA shell (DCE parity program).",
+  /** Close button for the Help → About in-app dialog (#8764); same TMX tuid as {@link BULK_STAGE_CLOSE}. */
+  MENU_HELP_ABOUT_CLOSE: "perc.ui.explorer@Close",
+  /** Generic in-app confirm dialog title (#8764); same TMX tuid as {@link SITE_COPY_STEP_CONFIRM}. */
+  CONFIRM_DIALOG_TITLE: "perc.ui.explorer@Confirm",
   TOGGLE_SEARCH_ARIA: "perc.ui.explorer@Show or hide search",
   TOGGLE_SECURITY_ARIA: "perc.ui.explorer@Show or hide folder security",
   SEARCH_PANEL_REGION: "perc.ui.explorer@Search panel",

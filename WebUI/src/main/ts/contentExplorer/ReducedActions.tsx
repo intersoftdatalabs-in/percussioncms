@@ -43,6 +43,8 @@ import { formatMoveItemError } from "./moveItemErrors";
 import { CreateAssetDialog } from "./CreateAssetDialog";
 import { CreatePageDialog } from "./CreatePageDialog";
 import { EmptyRecycleDialog } from "./EmptyRecycleDialog";
+import { ExplorerConfirmDialog } from "./ExplorerConfirmDialog";
+import { ExplorerPromptDialog } from "./ExplorerPromptDialog";
 import { FolderRenameDialog } from "./FolderRenameDialog";
 import { RestoreConfirmDialog } from "./RestoreConfirmDialog";
 import { formatCreateAssetError } from "./createAssetErrors";
@@ -148,8 +150,10 @@ export interface ReducedActionHandlers {
   /** Permanently empty the open recycle bin via the confirm dialog (#6470). */
   onEmptyRecycle: () => Promise<void>;
   /**
-   * Optional prompt helper (defaults to {@link window.prompt} / confirm).
-   * Hosts may override to provide a richer dialog.
+   * Optional synchronous prompt/confirm overrides for hosts (and tests)
+   * that already own a dialog. When omitted, {@link ReducedActions} renders
+   * its own accessible in-app prompt/confirm dialogs (#8764) — it never
+   * falls back to a native browser dialog.
    */
   prompt?: (msg: string, def?: string) => string | null;
   confirm?: (msg: string) => boolean;
@@ -192,15 +196,21 @@ export interface ReducedActionsProps {
   loadRecycleBin?: () => Promise<PSPathItem[]>;
 }
 
-const defaultPrompt = (msg: string, def?: string): string | null => {
-  if (typeof window === "undefined") return def ?? null;
-  return window.prompt(msg, def ?? "");
-};
+/** Pending in-app prompt (#8764): submitted value flows to {@link onSubmit}. */
+interface PendingPrompt {
+  label: string;
+  defaultValue: string;
+  testIdPrefix: string;
+  onSubmit: (value: string) => void;
+}
 
-const defaultConfirm = (msg: string): boolean => {
-  if (typeof window === "undefined") return false;
-  return window.confirm(msg);
-};
+/** Pending in-app confirm (#8764): confirm runs {@link onConfirm} only. */
+interface PendingConfirm {
+  title: string;
+  body: string;
+  testIdPrefix: string;
+  onConfirm: () => void;
+}
 
 export function ReducedActions({
   item,
@@ -224,6 +234,10 @@ export function ReducedActions({
   const [restoreItem, setRestoreItem] = useState<PSPathItem | null>(null);
   /** Empty-recycle-bin confirm dialog open flag (#6470). */
   const [emptyRecycleOpen, setEmptyRecycleOpen] = useState(false);
+  /** In-app prompt replacing the native prompt when no host override (#8764). */
+  const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
+  /** In-app confirm replacing the native confirm when no host override (#8764). */
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
 
   const itemWrite = canWrite(item) || canAdmin(item);
   const folderWrite = canWrite(folder) || canAdmin(folder);
@@ -276,25 +290,40 @@ export function ReducedActions({
     void runItemAction("preview", () => handlers.onPreview(item));
   }, [handlers, item, runItemAction]);
 
+  /** Shared create-folder validation for the host prompt and in-app dialog. */
+  const submitCreateFolderName = useCallback(
+    (parent: PSPathItem, name: string | null) => {
+      if (!name) return;
+      if (folderNameContainsNul(name)) {
+        onError?.(message(EXPLORER_MSG.ACTION_CREATE_FOLDER_NUL));
+        return;
+      }
+      if (!isValidExplorerFolderName(name)) {
+        onError?.(message(EXPLORER_MSG.ACTION_CREATE_FOLDER_INVALID));
+        return;
+      }
+      void runItemAction("createFolder", () => handlers.onCreateFolder(parent, name));
+    },
+    [handlers, onError, runItemAction],
+  );
+
   const handleCreateFolder = useCallback(() => {
     const parent = folder ?? item;
     if (!parent) return;
-    const prompt = handlers.prompt ?? defaultPrompt;
-    const name = prompt(
-      message(EXPLORER_MSG.PROMPT_NEW_FOLDER_NAME),
-      "New Folder",
-    );
-    if (!name) return;
-    if (folderNameContainsNul(name)) {
-      onError?.(message(EXPLORER_MSG.ACTION_CREATE_FOLDER_NUL));
+    if (handlers.prompt) {
+      submitCreateFolderName(
+        parent,
+        handlers.prompt(message(EXPLORER_MSG.PROMPT_NEW_FOLDER_NAME), "New Folder"),
+      );
       return;
     }
-    if (!isValidExplorerFolderName(name)) {
-      onError?.(message(EXPLORER_MSG.ACTION_CREATE_FOLDER_INVALID));
-      return;
-    }
-    void runItemAction("createFolder", () => handlers.onCreateFolder(parent, name));
-  }, [folder, handlers, item, onError, runItemAction]);
+    setPendingPrompt({
+      label: message(EXPLORER_MSG.PROMPT_NEW_FOLDER_NAME),
+      defaultValue: "New Folder",
+      testIdPrefix: "explorer-create-folder-prompt",
+      onSubmit: (name) => submitCreateFolderName(parent, name),
+    });
+  }, [folder, handlers, item, submitCreateFolderName]);
 
   const handleCreatePage = useCallback(() => {
     if (!(folder ?? item)) {
@@ -320,17 +349,29 @@ export function ReducedActions({
       setRenameFolderItem(item);
       return;
     }
-    const prompt = handlers.prompt ?? defaultPrompt;
-    const newName = prompt(
-      message(EXPLORER_MSG.PROMPT_NEW_NAME),
-      item.name ?? item.path,
-    );
-    if (!newName || newName === item.name) return;
-    if (folderNameContainsNul(newName)) {
-      onError?.(message(EXPLORER_MSG.ACTION_RENAME_ITEM_NUL));
+    const submitRename = (newName: string | null) => {
+      if (!newName || newName === item.name) return;
+      if (folderNameContainsNul(newName)) {
+        onError?.(message(EXPLORER_MSG.ACTION_RENAME_ITEM_NUL));
+        return;
+      }
+      void runItemAction("rename", () => handlers.onRename(item, newName));
+    };
+    if (handlers.prompt) {
+      submitRename(
+        handlers.prompt(
+          message(EXPLORER_MSG.PROMPT_NEW_NAME),
+          item.name ?? item.path,
+        ),
+      );
       return;
     }
-    void runItemAction("rename", () => handlers.onRename(item, newName));
+    setPendingPrompt({
+      label: message(EXPLORER_MSG.PROMPT_NEW_NAME),
+      defaultValue: item.name ?? item.path ?? "",
+      testIdPrefix: "explorer-rename-item-prompt",
+      onSubmit: submitRename,
+    });
   }, [handlers, item, onError, runItemAction]);
 
   const handleMove = useCallback(() => {
@@ -350,12 +391,19 @@ export function ReducedActions({
 
   const handleDelete = useCallback(() => {
     if (!item) return;
-    const confirm = handlers.confirm ?? defaultConfirm;
-    const ok = confirm(
-      `${message(EXPLORER_MSG.CONFIRM_DELETE_BODY)}\n\n${item.path}`,
-    );
-    if (!ok) return;
-    void runItemAction("delete", () => handlers.onDelete(item));
+    const body = `${message(EXPLORER_MSG.CONFIRM_DELETE_BODY)}\n\n${item.path}`;
+    if (handlers.confirm) {
+      if (!handlers.confirm(body)) return;
+      void runItemAction("delete", () => handlers.onDelete(item));
+      return;
+    }
+    setPendingConfirm({
+      title: message(EXPLORER_MSG.CONFIRM_DELETE_TITLE),
+      body,
+      testIdPrefix: "explorer-delete-confirm",
+      onConfirm: () =>
+        void runItemAction("delete", () => handlers.onDelete(item)),
+    });
   }, [handlers, item, runItemAction]);
 
   const multiRestore =
@@ -395,10 +443,18 @@ export function ReducedActions({
       return;
     }
     if (!item) return;
-    const confirm = handlers.confirm ?? defaultConfirm;
-    const ok = confirm(message(EXPLORER_MSG.CONFIRM_PURGE));
-    if (!ok) return;
-    void runItemAction("purge", () => handlers.onPurge(item));
+    if (handlers.confirm) {
+      if (!handlers.confirm(message(EXPLORER_MSG.CONFIRM_PURGE))) return;
+      void runItemAction("purge", () => handlers.onPurge(item));
+      return;
+    }
+    setPendingConfirm({
+      title: message(EXPLORER_MSG.ACTION_PURGE),
+      body: message(EXPLORER_MSG.CONFIRM_PURGE),
+      testIdPrefix: "explorer-reduced-purge-confirm",
+      onConfirm: () =>
+        void runItemAction("purge", () => handlers.onPurge(item)),
+    });
   }, [handlers, item, multiPurge, runItemAction]);
 
   const handleEmptyRecycle = useCallback(() => {
@@ -672,6 +728,32 @@ export function ReducedActions({
           loadBin={loadRecycleBin}
           runEmpty={() => handlers.onEmptyRecycle()}
           onDone={() => setEmptyRecycleOpen(false)}
+        />
+      ) : null}
+      {pendingPrompt ? (
+        <ExplorerPromptDialog
+          label={pendingPrompt.label}
+          defaultValue={pendingPrompt.defaultValue}
+          testIdPrefix={pendingPrompt.testIdPrefix}
+          onSubmit={(value) => {
+            const request = pendingPrompt;
+            setPendingPrompt(null);
+            request.onSubmit(value);
+          }}
+          onCancel={() => setPendingPrompt(null)}
+        />
+      ) : null}
+      {pendingConfirm ? (
+        <ExplorerConfirmDialog
+          title={pendingConfirm.title}
+          body={pendingConfirm.body}
+          testIdPrefix={pendingConfirm.testIdPrefix}
+          onConfirm={() => {
+            const request = pendingConfirm;
+            setPendingConfirm(null);
+            request.onConfirm();
+          }}
+          onCancel={() => setPendingConfirm(null)}
         />
       ) : null}
     </div>

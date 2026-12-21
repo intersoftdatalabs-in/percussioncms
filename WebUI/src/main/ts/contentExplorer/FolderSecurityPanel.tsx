@@ -29,10 +29,9 @@
  *       add / remove controls per row. Controls are disabled when
  *       {@link canEditSecurityPanel} returns false (FR-016).</li>
  *   <li>Self-lockout warning (FR-015): before invoking
- *       {@link FolderSecurityPanelProps.onSave}, the panel asks the
- *       host to confirm; the host may either pass
- *       {@code confirmLockout: true} (e.g. after a native confirm
- *       dialog) or abort the save.</li>
+ *       {@link FolderSecurityPanelProps.onSave}, the panel confirms with
+ *       the host (or its own in-app lockout dialog when no host callback
+ *       is supplied, #8764) and aborts the save on cancel.</li>
  *   <li>Read-only banner: shown when the user lacks ADMIN rights.</li>
  * </ul>
  *
@@ -61,6 +60,7 @@ import type {
   PSPrincipal,
 } from "../api/contentExplorer/types";
 import { message } from "../i18n/message";
+import { ExplorerConfirmDialog } from "./ExplorerConfirmDialog";
 import { EXPLORER_MSG } from "./messages";
 import {
   canEditSecurityPanel,
@@ -89,7 +89,8 @@ export interface FolderSecurityPanelProps {
    * Called after the panel detects a self-lockout risk; the host
    * must return a promise that resolves to {@code true} when the
    * user confirmed (continue) or {@code false} when the user
-   * cancelled. The default uses {@code window.confirm}.
+   * cancelled. When omitted, the panel renders its own in-app
+   * lockout confirm dialog (#8764).
    */
   confirmLockout?: (
     level: PrincipalListKey,
@@ -139,47 +140,20 @@ function toPrincipalDrafts(
   }));
 }
 
-interface LockoutConfirmation {
-  before: PSFolderPermission;
-  after: PSFolderPermission;
-  identities: ReadonlyArray<string>;
-  confirmLockout?: FolderSecurityPanelProps["confirmLockout"];
-}
-
 /**
- * Self-lockout gate (FR-015). Compares the originally loaded permission
- * against the edited permission and, when the current user removed
- * themselves from a level, asks the host (or falls back to
- * {@code window.confirm}) whether the save may proceed. Resolves
- * {@code true} when there is no lockout risk or the user confirmed,
- * {@code false} when the user cancelled or confirmation itself failed.
+ * Self-lockout gate for a host-supplied callback (FR-015). A throwing host
+ * {@code confirmLockout} is treated as "user cancelled" so the save does
+ * NOT proceed with no confirmation (kilo-code-bot PR #1397 thread
+ * 3614415910).
  */
-async function confirmSaveWhenLockout(
-  args: LockoutConfirmation,
+async function confirmLockoutWithHost(
+  confirmLockout: NonNullable<FolderSecurityPanelProps["confirmLockout"]>,
+  level: PrincipalListKey,
+  identities: ReadonlyArray<string>,
 ): Promise<boolean> {
-  const lockoutLevels = detectSelfLockout(
-    args.before,
-    args.after,
-    args.identities,
-  );
-  if (lockoutLevels.length === 0) {
-    return true;
-  }
   try {
-    if (args.confirmLockout) {
-      return await args.confirmLockout(
-        lockoutLevels[0]!.level,
-        args.identities,
-      );
-    }
-    return window.confirm(
-      message(EXPLORER_MSG.SECURITY_LOCKOUT_WARNING_BODY),
-    );
+    return await confirmLockout(level, identities);
   } catch (err: unknown) {
-    // Host-supplied confirmLockout threw; treat rejection-from-confirm
-    // as "user cancelled" so the save does NOT proceed with no
-    // confirmation. Mitigation for kilo-code-bot PR #1397
-    // thread 3614415910.
     console.warn(
       `[FolderSecurityPanel] confirmLockout rejected; aborting save: ${err instanceof Error ? err.message : String(err)}`,
     );
@@ -282,6 +256,8 @@ interface FolderSecurityState {
 function useFolderSecurityState(args: FolderSecurityState): {
   status: Status;
   pendingSave: boolean;
+  lockoutOpen: boolean;
+  finishLockout: (confirmed: boolean) => void;
   patchProps: (updater: (p: PSFolderProperties) => PSFolderProperties) => void;
   attemptSave: () => Promise<void>;
   retry: () => void;
@@ -301,6 +277,56 @@ function useFolderSecurityState(args: FolderSecurityState): {
       : { kind: "loading" },
   );
   const [pendingSave, setPendingSave] = useState(false);
+  /**
+   * Pending in-app lockout confirmation (#8764). Resolved by the dialog's
+   * confirm/cancel/Escape; only set when no host {@code confirmLockout}
+   * callback was supplied, so the save awaits the operator's answer.
+   */
+  const [lockoutResolver, setLockoutResolver] = useState<
+    ((confirmed: boolean) => void) | null
+  >(null);
+
+  function finishLockout(confirmed: boolean): void {
+    const resolve = lockoutResolver;
+    setLockoutResolver(null);
+    resolve?.(confirmed);
+  }
+
+  /**
+   * Self-lockout gate (FR-015): true only when no level locks the current
+   * user out, a host callback confirms, or the in-app dialog confirms.
+   * Cancel / Escape / a throwing host callback resolve false.
+   */
+  function requestLockoutConfirmation(
+    before: PSFolderPermission,
+    after: PSFolderPermission,
+  ): Promise<boolean> {
+    const lockoutLevels = detectSelfLockout(
+      before,
+      after,
+      currentUserIdentities,
+    );
+    if (lockoutLevels.length === 0) {
+      return Promise.resolve(true);
+    }
+    if (confirmLockout) {
+      return confirmLockoutWithHost(
+        confirmLockout,
+        lockoutLevels[0]!.level,
+        currentUserIdentities,
+      );
+    }
+    return new Promise<boolean>((resolve) => {
+      // A re-triggered save while the dialog is open resolves the displaced
+      // request false so the first attemptSave never hangs (#8764 review).
+      setLockoutResolver(
+        (current: ((confirmed: boolean) => void) | null) => {
+          current?.(false);
+          return resolve;
+        },
+      );
+    });
+  }
   /**
    * Snapshot of the permission object that was *originally loaded* from
    * the server. The lockout warning compares this against the
@@ -361,12 +387,10 @@ function useFolderSecurityState(args: FolderSecurityState): {
     // level is detected. Without `originalPermissionRef`, `before`
     // and `after` collapse to the same object and the check never
     // fires. Mitigation for kilo-code-bot PR #1397 thread 3614415903.
-    const proceed = await confirmSaveWhenLockout({
-      before: originalPermissionRef.current ?? current.permission,
-      after: current.permission,
-      identities: currentUserIdentities,
-      confirmLockout,
-    });
+    const proceed = await requestLockoutConfirmation(
+      originalPermissionRef.current ?? current.permission,
+      current.permission,
+    );
     if (!proceed) {
       return;
     }
@@ -393,7 +417,15 @@ function useFolderSecurityState(args: FolderSecurityState): {
     setStatus({ kind: "loading" });
   }
 
-  return { status, pendingSave, patchProps, attemptSave, retry };
+  return {
+    status,
+    pendingSave,
+    lockoutOpen: lockoutResolver != null,
+    finishLockout,
+    patchProps,
+    attemptSave,
+    retry,
+  };
 }
 
 export function FolderSecurityPanel(
@@ -409,8 +441,15 @@ export function FolderSecurityPanel(
     onSaved,
   } = props;
 
-  const { status, pendingSave, patchProps, attemptSave, retry } =
-    useFolderSecurityState({
+  const {
+    status,
+    pendingSave,
+    lockoutOpen,
+    finishLockout,
+    patchProps,
+    attemptSave,
+    retry,
+  } = useFolderSecurityState({
       folderId,
       initial,
       load,
@@ -510,6 +549,17 @@ export function FolderSecurityPanel(
         pendingSave={pendingSave}
         onSave={() => void attemptSave()}
       />
+      {lockoutOpen ? (
+        <ExplorerConfirmDialog
+          title={message(EXPLORER_MSG.SECURITY_LOCKOUT_WARNING_TITLE)}
+          body={message(EXPLORER_MSG.SECURITY_LOCKOUT_WARNING_BODY)}
+          confirmLabel={message(EXPLORER_MSG.SECURITY_LOCKOUT_WARNING_CONFIRM)}
+          cancelLabel={message(EXPLORER_MSG.SECURITY_LOCKOUT_WARNING_CANCEL)}
+          testIdPrefix="folder-security-lockout-confirm"
+          onConfirm={() => finishLockout(true)}
+          onCancel={() => finishLockout(false)}
+        />
+      ) : null}
     </section>
   );
 }
