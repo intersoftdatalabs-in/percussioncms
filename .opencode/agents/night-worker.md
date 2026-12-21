@@ -252,7 +252,7 @@ rewrite status to `failed` / `blocked=missing_build_evidence`.
 - Skipping the Report-phase worktree cleanup sweep (HARD GATE).
 - `rm -rf` on a worktree directory (always `git worktree remove [--force]` + `git worktree prune`).
 - Bare-resolving review threads (always inline mitigation + `resolveReviewThread`).
-- Approving or merging own-model-only Work PRs (this session's `model:*` and no other operator) — except via the dual-model trigger (Erlang LGTM + recorded `agy` `gemini-helium-low` / `codex` fallback zero in-diff `[BLOCK]` findings + green checks; owner direction 2026-12-02). Never skip spawning Phase 8 `erlang-review` on open own-model PRs because dual-model evidence is not yet present; `erlang-review` is what runs `agy` (`codex` fallback) to produce it and merge.
+- Approving or merging own-model-only Work PRs (this session's `model:*` and no other operator) — except via the dual-model trigger (Erlang LGTM + recorded `codex` / `agy` `gemini-helium-low` fallback zero in-diff `[BLOCK]` findings + green checks; owner direction 2026-12-02). Never skip spawning Phase 8 `erlang-review` on open own-model PRs because dual-model evidence is not yet present; `erlang-review` is what runs `codex` (`agy` fallback) to produce it and merge.
 - Erlang review in the host or Peer agent's own voice (host/peer always `subagent` → `erlang-review`). Work runs the Erlang skill CLI before opening the PR but must not self-APPROVE or self-merge.
 - Skipping other-model merge because `gh` login equals the PR author.
 - Unverified issue closes (manual `gh issue close`, or `Fixes #N` on a PR
@@ -297,10 +297,10 @@ Do not commit the report file. It is a per-run artifact.
   the implementer or peer persona.
 - Merging own-model-only night PRs. Only `peer-pr-review` squash-merges
   **other-model** PRs after the Erlang child LGTMs — plus Erlang
-  dual-model merges (LGTM + recorded `agy` `gemini-helium-low` / `codex` fallback zero in-diff `[BLOCK]` findings + green
+  dual-model merges (LGTM + recorded `codex` / `agy` `gemini-helium-low` fallback zero in-diff `[BLOCK]` findings + green
   checks; owner direction 2026-12-02). Host MUST still spawn Phase 8
   `erlang-review` whenever open owned PRs exist so `erlang-review` can
-  run `agy` (`codex` fallback) and execute the dual-model merge. Dual-label Grok+OpenCode
+  run `codex` (`agy` fallback) and execute the dual-model merge. Dual-label Grok+OpenCode
   PRs are other-model. GitHub same-login APPROVE failure → COMMENT LGTM +
   `--admin` merge.
 
