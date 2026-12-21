@@ -1569,6 +1569,123 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     });
   });
 
+  it("comment-required workflow transition prompts in-app, cancel blocks and submit sends the comment (#8765)", async () => {
+    const nativePrompt = vi.spyOn(window, "prompt").mockReturnValue("native");
+    const runWorkflowTransition = vi.fn(async () => undefined);
+    const loadWorkflowMenuActions = vi.fn(async (item) => {
+      if (!item?.id) return null;
+      return {
+        name: "workflow",
+        label: "Workflow",
+        sortRank: 9000,
+        menuType: "MENU" as const,
+        children: [
+          {
+            name: "workflow-transition:Reject",
+            label: "Reject",
+            sortRank: 1,
+            menuType: "MENUITEM" as const,
+            commentRequired: true,
+          },
+        ],
+      };
+    });
+
+    mockFetch(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("paginatedFolder") || url.includes("/folder/")) {
+        return new Response(
+          JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "33554432-101-1",
+                  name: "page-one",
+                  path: "/Sites/page-one",
+                  type: "page",
+                  accessLevel: "WRITE",
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 1,
+            },
+            PathItem: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", {
+        status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    renderShell(
+      <ContentExplorerShell
+        initialPath="/Sites"
+        loadDisplayFormats={async () => []}
+        loadMenuActions={async () => [
+          {
+            name: "open",
+            label: "Open",
+            sortRank: 1,
+            menuType: "MENUITEM",
+          },
+        ]}
+        loadWorkflowMenuActions={loadWorkflowMenuActions}
+        runWorkflowTransition={runWorkflowTransition}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("detail-row-33554432-101-1") ||
+          screen.getByText("page-one"),
+      ).toBeTruthy();
+    });
+    const row =
+      screen.queryByTestId("detail-row-33554432-101-1") ??
+      screen.getByText("page-one");
+    fireEvent.click(row);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("action-toolbar-group-workflow"),
+      ).toBeInTheDocument();
+    });
+
+    // Cancel: the in-app prompt closes and nothing transitions.
+    fireEvent.click(
+      screen.getByTestId("action-toolbar-item-workflow-transition:Reject"),
+    );
+    expect(
+      await screen.findByTestId("explorer-workflow-comment"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("explorer-workflow-comment-cancel"));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("explorer-workflow-comment"),
+      ).not.toBeInTheDocument();
+    });
+    expect(runWorkflowTransition).not.toHaveBeenCalled();
+
+    // Submit: the trimmed comment rides the transition call.
+    fireEvent.click(
+      screen.getByTestId("action-toolbar-item-workflow-transition:Reject"),
+    );
+    const input = await screen.findByTestId(
+      "explorer-workflow-comment-input",
+    );
+    fireEvent.change(input, { target: { value: "  needs work  " } });
+    fireEvent.click(screen.getByTestId("explorer-workflow-comment-ok"));
+    await waitFor(() => {
+      expect(runWorkflowTransition).toHaveBeenCalledWith(
+        "33554432-101-1",
+        "Reject",
+        "needs work",
+      );
+    });
+    expect(nativePrompt).not.toHaveBeenCalled();
+  });
+
   it("flush cache API failure surfaces the server message, not a generic error", async () => {
     mockFetch(async (input) => {
       const url = typeof input === "string" ? input : (input as Request).url;

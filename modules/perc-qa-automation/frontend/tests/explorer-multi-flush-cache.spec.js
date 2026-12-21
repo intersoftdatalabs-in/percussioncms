@@ -271,8 +271,8 @@ test.describe("Explorer multi-select flush assembler cache", () => {
       const routes = await installRoutes(page);
       await openListing(page);
       const button = await openFlush(page);
-      page.once("dialog", (dialog) => dialog.accept());
       await button.click();
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
       await expect
         .poll(() => routes.flushPostCount(), { timeout: 15_000 })
         .toBe(2);
@@ -297,8 +297,9 @@ test.describe("Explorer multi-select flush assembler cache", () => {
       const routes = await installRoutes(page);
       await openListing(page);
       const button = await openFlush(page);
-      page.once("dialog", (dialog) => dialog.dismiss());
       await button.click();
+      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+      await expect(page.locator('[data-testid="explorer-native-confirm"]')).toHaveCount(0);
       await page.waitForTimeout(1_000);
       expect(routes.flushPostCount()).toBe(0);
       await expect(page.locator('[data-testid="explorer-flush-cache-status"]')).toHaveCount(0);
@@ -314,8 +315,8 @@ test.describe("Explorer multi-select flush assembler cache", () => {
       const routes = await installRoutes(page, { failingPost: 2 });
       await openListing(page);
       const button = await openFlush(page);
-      page.once("dialog", (dialog) => dialog.accept());
       await button.click();
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
       await expect
         .poll(() => routes.flushPostCount(), { timeout: 15_000 })
         .toBe(2);

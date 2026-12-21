@@ -87,6 +87,8 @@ import {
   dispatchAction,
   parseTemplateIdFromAction,
 } from "../contentExplorer/actionDispatch";
+import { ExplorerConfirmDialog } from "../contentExplorer/ExplorerConfirmDialog";
+import { EXPLORER_MSG } from "../contentExplorer/messages";
 import { createEditorItem } from "../editor/itemCreateApi";
 import {
   checkoutEditorItem,
@@ -631,6 +633,13 @@ export function AssemblyHost({
   const [dialog, setDialog] = useState<
     null | "add" | "create" | "change"
   >(null);
+  /** Pending slot-action confirm (#8765); resolver in the ref below. */
+  const [slotConfirmRequest, setSlotConfirmRequest] = useState<{
+    body: string;
+  } | null>(null);
+  const slotConfirmResolveRef = useRef<((confirmed: boolean) => void) | null>(
+    null,
+  );
   const [fieldPayload, setFieldPayload] = useState<ItemEditorFields | null>(null);
   const [schemaFields, setSchemaFields] = useState<ContentTypeFieldSummary[]>([]);
   const [keywordCatalog, setKeywordCatalog] = useState<KeywordSummary[]>([]);
@@ -1125,6 +1134,32 @@ export function AssemblyHost({
     [],
   );
 
+  /**
+   * Slot-action confirm (#8765, parent #4530). Resolves via the in-app
+   * {@code ExplorerConfirmDialog} instead of this host's former native
+   * confirm wrapper; cancel / Escape resolves false and nothing runs. A
+   * second request resolves the displaced one false.
+   */
+  const confirmSlotViaDialog = useCallback((body: string) => {
+    return new Promise<boolean>((resolve) => {
+      const previous = slotConfirmResolveRef.current;
+      slotConfirmResolveRef.current = resolve;
+      setSlotConfirmRequest({ body: message(body) });
+      if (previous) {
+        previous(false);
+      }
+    });
+  }, []);
+
+  const finishSlotConfirm = useCallback((confirmed: boolean) => {
+    const resolve = slotConfirmResolveRef.current;
+    slotConfirmResolveRef.current = null;
+    setSlotConfirmRequest(null);
+    if (resolve) {
+      resolve(confirmed);
+    }
+  }, []);
+
   const pickSlotDependent = useCallback(
     (slot: AssemblySlotContext) => {
       return new Promise<SlotDependentPick | null>((resolve) => {
@@ -1176,6 +1211,11 @@ export function AssemblyHost({
       const changeCurrent = slotTemplatePickerRef.current;
       slotTemplatePickerRef.current = null;
       settleSlotTemplateSlotPickerSession(changeCurrent, null);
+      const confirmResolve = slotConfirmResolveRef.current;
+      slotConfirmResolveRef.current = null;
+      if (confirmResolve) {
+        confirmResolve(false);
+      }
     };
   }, []);
 
@@ -1468,12 +1508,7 @@ export function AssemblyHost({
           pickSlotDependent,
           pickSlotCreate,
           pickSlotTemplateSlot,
-          confirm: (body) => {
-            if (typeof window === "undefined") {
-              return true;
-            }
-            return window.confirm(message(body));
-          },
+          confirm: confirmSlotViaDialog,
         },
       );
       if (result.messageKey) {
@@ -2282,6 +2317,15 @@ export function AssemblyHost({
           loadTemplates={loadAllowedTemplates}
           onCancel={() => finishSlotTemplatePick(null)}
           onApply={(pick) => finishSlotTemplatePick(pick)}
+        />
+      ) : null}
+      {slotConfirmRequest ? (
+        <ExplorerConfirmDialog
+          title={message(EXPLORER_MSG.CONFIRM_DIALOG_TITLE)}
+          body={slotConfirmRequest.body}
+          testIdPrefix="assembly-slot-confirm"
+          onConfirm={() => finishSlotConfirm(true)}
+          onCancel={() => finishSlotConfirm(false)}
         />
       ) : null}
       <div className={styles.stage} data-testid="assembly-stage">

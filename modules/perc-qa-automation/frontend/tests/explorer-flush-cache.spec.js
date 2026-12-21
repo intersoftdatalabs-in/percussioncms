@@ -145,21 +145,28 @@ test.describe("modern React Content Explorer — flush assembler cache", () => {
         await expect(button).toBeVisible({ timeout: 10_000 });
       }
 
-      page.once("dialog", (dialog) => {
-        void dialog.dismiss();
+      // Dispatch confirms are in-app now (#8765): no native dialog may
+      // fire; a tracker records (and dismisses) any that do so the final
+      // assertion fails loudly instead of hanging.
+      const nativeDialogs = [];
+      page.on("dialog", async (dialog) => {
+        nativeDialogs.push(dialog.type());
+        await dialog.dismiss();
       });
+      const confirmDialog = page.locator('[data-testid="explorer-native-confirm"]');
       const postsBeforeCancel = flushPosts;
       await openFlush();
       await button.click();
-      await page.waitForTimeout(400);
+      await expect(confirmDialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+      await expect(confirmDialog).toHaveCount(0);
       expect(flushPosts, "cancel must not POST flush-cache").toBe(postsBeforeCancel);
       await expect(page.locator('[data-testid="explorer-flush-cache-status"]')).toHaveCount(0);
 
-      page.once("dialog", (dialog) => {
-        void dialog.accept();
-      });
       await openFlush();
       await button.click();
+      await expect(confirmDialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
       await expect(page.locator('[data-testid="explorer-flush-cache-status"]')).toHaveText(
         /Assembler cache flushed/,
         { timeout: 15_000 },
@@ -167,17 +174,17 @@ test.describe("modern React Content Explorer — flush assembler cache", () => {
       expect(flushPosts).toBe(postsBeforeCancel + 1);
       expect(legacy, "legacy flushcache.html must not be requested").toEqual([]);
 
-      page.once("dialog", (dialog) => {
-        void dialog.accept();
-      });
       await openFlush();
       await button.click();
+      await expect(confirmDialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
       const error = page.locator('[data-testid="explorer-server-actions-error"]');
       await expect(error).toBeVisible({ timeout: 15_000 });
       await expect(error).toContainText(/not allowed/);
       await expect(page.locator('[data-testid="explorer-flush-cache-status"]')).toHaveCount(0);
       await expect(error).not.toContainText(/Assembler cache flushed/);
 
+      expect(nativeDialogs, "no native browser dialog may fire").toEqual([]);
       expect(pageErrors, pageErrors.join("\n")).toEqual([]);
       const noisy = consoleErrors.filter(
         (line) => !/favicon|Download the React DevTools/i.test(line),

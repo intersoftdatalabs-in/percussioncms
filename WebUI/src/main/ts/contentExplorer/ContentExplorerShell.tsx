@@ -295,6 +295,7 @@ import { EXPLORER_MSG } from "./messages";
 import { CopyDestinationPickerDialog } from "./CopyDestinationPickerDialog";
 import { ExplorerAboutDialog } from "./ExplorerAboutDialog";
 import { ExplorerConfirmDialog } from "./ExplorerConfirmDialog";
+import { ExplorerPromptDialog } from "./ExplorerPromptDialog";
 import { MoveDestinationPickerDialog } from "./MoveDestinationPickerDialog";
 import { PurgeConfirmDialog } from "./PurgeConfirmDialog";
 import { BulkStageDialog } from "./BulkStageDialog";
@@ -1224,6 +1225,13 @@ function ContentExplorerShellInner({
   const checkinCommentResolveRef = useRef<((comment: string | null) => void) | null>(
     null,
   );
+  /** Pending workflow-comment prompt (#8765); label only, resolver in the ref. */
+  const [workflowCommentRequest, setWorkflowCommentRequest] = useState<{
+    label: string;
+  } | null>(null);
+  const workflowCommentResolveRef = useRef<
+    ((comment: string | null) => void) | null
+  >(null);
   /** Bumped only after a successful single-item check-in (#5199). */
   const [checkoutOwnerReload, setCheckoutOwnerReload] = useState(0);
   /**
@@ -2775,6 +2783,36 @@ function ContentExplorerShellInner({
     }
   }, []);
 
+  /**
+   * Comment-required workflow prompt (#8765, parent #4530). Resolves via
+   * the in-app {@code ExplorerPromptDialog} instead of dispatch's former
+   * native prompt fallback; cancel / Escape resolves null and the
+   * transition is cancelled. A second prompt resolves the displaced one
+   * null so its dispatcher never hangs.
+   */
+  const promptWorkflowComment = useCallback((trigger: string) => {
+    captureDialogOpener(document.activeElement);
+    return new Promise<string | null>((resolve) => {
+      const previous = workflowCommentResolveRef.current;
+      workflowCommentResolveRef.current = resolve;
+      setWorkflowCommentRequest({
+        label: `${message(EXPLORER_MSG.WORKFLOW_COMMENT_PROMPT)} (${trigger})`,
+      });
+      if (previous) {
+        previous(null);
+      }
+    });
+  }, []);
+
+  const finishWorkflowComment = useCallback((comment: string | null) => {
+    const resolve = workflowCommentResolveRef.current;
+    workflowCommentResolveRef.current = null;
+    setWorkflowCommentRequest(null);
+    if (resolve) {
+      resolve(comment);
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       const typeCurrent = contentTypePickerRef.current;
@@ -2804,6 +2842,11 @@ function ContentExplorerShellInner({
       checkinCommentResolveRef.current = null;
       if (checkinResolve) {
         checkinResolve(null);
+      }
+      const workflowCommentResolve = workflowCommentResolveRef.current;
+      workflowCommentResolveRef.current = null;
+      if (workflowCommentResolve) {
+        workflowCommentResolve(null);
       }
     };
   }, []);
@@ -2942,6 +2985,7 @@ function ContentExplorerShellInner({
             confirmClearScheduledDates,
             confirmClearScheduleMulti: confirmClearScheduleMultiSelection,
             promptCheckinComment,
+            promptWorkflowComment,
             loadContentTypes,
             slot,
             addToSlot,
@@ -3059,6 +3103,7 @@ function ContentExplorerShellInner({
       confirmTakedown,
       confirmViaDialog,
       promptCheckinComment,
+      promptWorkflowComment,
       loadContentTypes,
       slot,
       addToSlot,
@@ -5254,6 +5299,14 @@ function ContentExplorerShellInner({
           testIdPrefix="explorer-native-confirm"
           onConfirm={() => finishNativeConfirm(true)}
           onCancel={() => finishNativeConfirm(false)}
+        />
+      ) : null}
+      {workflowCommentRequest ? (
+        <ExplorerPromptDialog
+          label={workflowCommentRequest.label}
+          testIdPrefix="explorer-workflow-comment"
+          onSubmit={(value) => finishWorkflowComment(value)}
+          onCancel={() => finishWorkflowComment(null)}
         />
       ) : null}
       {showAbout ? (
