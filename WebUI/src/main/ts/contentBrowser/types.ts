@@ -42,8 +42,6 @@ export type ContentBrowserRoots = "sites" | "assets" | "all" | string[];
 export interface ContentBrowserProps {
   /** "select" requires user confirmation; "browse" may omit. */
   mode?: ContentBrowserMode;
-  /** Allow multiple items. */
-  multiSelect?: boolean;
   /** Folders selectable. */
   allowFolderSelect?: boolean;
   /** Items (non-folder) selectable. */
@@ -86,8 +84,6 @@ export interface ContentBrowserProps {
   title?: string | null;
   /** Required in select mode. */
   onConfirm?: (selection: SelectionResult) => void;
-  /** Browser tells host which item is currently being previewed (drives host UI like Insert-button hint). */
-  onPreviewChange?: (preview: PreviewInfo | null) => void;
   onCancel?: () => void;
   onError?: (message: string) => void;
 }

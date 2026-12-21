@@ -30,10 +30,7 @@ import { ContentBrowser } from "../../../main/ts/contentBrowser/ContentBrowser";
 import * as pathApi from "../../../main/ts/api/contentExplorer/pathApi";
 import * as assemblyApi from "../../../main/ts/api/contentExplorer/assemblyApi";
 import type { PSPathItem } from "../../../main/ts/api/contentExplorer/types";
-import {
-  appendUniqueById,
-  selectionItemFromSearchResult,
-} from "../../../main/ts/contentBrowser/selectionHelpers";
+import { selectionItemFromSearchResult } from "../../../main/ts/contentBrowser/selectionHelpers";
 import { renderA11yGate } from "../contentExplorer/a11y";
 
 /**
@@ -112,7 +109,7 @@ describe("ContentBrowser", () => {
 
   it("calls onConfirm with a SelectionResult when an item is double-clicked", async () => {
     const onConfirm = vi.fn();
-    render(<ContentBrowser mode="select" multiSelect onConfirm={onConfirm} />);
+    render(<ContentBrowser mode="select" onConfirm={onConfirm} />);
     // The DetailList fires onActivateItem on Enter / dblclick. We exercise
     // the activation path by invoking the click on the row that the
     // DetailList renders once data is loaded.
@@ -126,32 +123,57 @@ describe("ContentBrowser", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it("multiSelect activation does not duplicate items in the selection", () => {
-    // Unit-level regression for handleListActivate multiSelect path (#1391
-    // Kilo review): repeated activate on the same id must not grow the list.
-    // Pure helper is what ContentBrowser uses for the append path.
-    const page = { id: "p-1", path: "/Sites/Page1", name: "Page1" };
-    const once = appendUniqueById([], page);
-    expect(once).toHaveLength(1);
-    const twice = appendUniqueById(once, page);
-    expect(twice).toHaveLength(1);
-    expect(twice[0]?.id).toBe("p-1");
-    const other = appendUniqueById(twice, {
-      id: "p-2",
-      path: "/Sites/Page2",
-      name: "Page2",
+  it("single-select activation replaces the selection without duplicating items", async () => {
+    // Regression for the former handleListActivate append path (#1391,
+    // retired with the dead multiSelect prop in #8802): repeated activate
+    // on the same row stays at one selected item, and activating a
+    // second row replaces — never appends — the selection.
+    const onConfirm = vi.fn();
+    vi.spyOn(pathApi, "paginatedFolder").mockResolvedValue({
+      children: SAMPLE,
+      totalCount: SAMPLE.length,
+      startIndex: 0,
     });
-    expect(other).toHaveLength(2);
+    render(
+      <ContentBrowser
+        mode="select"
+        roots="sites"
+        initialPath="/Sites"
+        enablePreview={false}
+        onConfirm={onConfirm}
+      />,
+    );
+    const pageRow = await screen.findByTestId("detail-row-p-1");
+    fireEvent.doubleClick(pageRow);
+    fireEvent.doubleClick(pageRow);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("content-browser-selection-summary"),
+      ).toHaveTextContent("1 selected");
+    });
+    fireEvent.doubleClick(screen.getByTestId("detail-row-a-1"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("content-browser-selection-summary"),
+      ).toHaveTextContent("1 selected");
+    });
+    fireEvent.click(screen.getByTestId("content-browser-confirm"));
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+    expect(onConfirm.mock.calls[0]?.[0]?.items?.map((i: { id: string }) => i.id)).toEqual([
+      "a-1",
+    ]);
   });
 
 
-  it("confirm is disabled in single-select when selection is empty (no programmatic empty confirm)", () => {
-    // The fix for review thread #1: handleConfirm is a no-op for empty
-    // selections in BOTH single-select and multi-select modes. The
-    // button is disabled in both modes, so this is the defense-in-depth
-    // guard. (Asserted by checking the button's disabled state; the
-    // internal handler is also tightened but the public surface — the
-    // disabled button — is the host-visible contract.)
+  it("confirm is disabled when selection is empty (no programmatic empty confirm)", () => {
+    // handleConfirm is a no-op for empty selections. The button is
+    // disabled when the selection is empty, so this is the
+    // defense-in-depth guard. (Asserted by checking the button's
+    // disabled state; the internal handler is also tightened but the
+    // public surface — the disabled button — is the host-visible
+    // contract.)
     const onConfirm = vi.fn();
     const { container } = render(
       <ContentBrowser mode="select" onConfirm={onConfirm} />,
@@ -654,7 +676,7 @@ describe("ContentBrowser", () => {
     expect(screen.queryByTestId("content-browser-confirm")).not.toBeInTheDocument();
   });
 
-  it("search Open multiSelect appends without duplicating the same id", async () => {
+  it("search Open selects the hit without duplicating the same id", async () => {
     const listSavedSearches = vi.fn().mockResolvedValue([]);
     const search = vi.fn().mockResolvedValue({
       children: [
@@ -672,7 +694,6 @@ describe("ContentBrowser", () => {
     render(
       <ContentBrowser
         mode="select"
-        multiSelect
         enableSearch
         listSavedSearches={listSavedSearches}
         search={search}
@@ -1135,11 +1156,10 @@ describe("ContentBrowser picker contract parity (#8340)", () => {
     ).toHaveTextContent("No items selected");
   });
 
-  it("multi-select tree navigation does not append folders to the selection", async () => {
+  it("tree navigation selects the clicked folder in the single-select picker", async () => {
     render(
       <ContentBrowser
         mode="select"
-        multiSelect
         roots="sites"
         initialPath="/Sites"
         enablePreview={false}
@@ -1148,17 +1168,18 @@ describe("ContentBrowser picker contract parity (#8340)", () => {
     );
     const node = await screen.findByTestId("tree-node-/Sites/Foo");
     fireEvent.click(within(node).getByRole("treeitem"));
-    expect(screen.getByTestId("content-browser-confirm")).toBeDisabled();
-    expect(
-      screen.getByTestId("content-browser-selection-summary"),
-    ).toHaveTextContent("No items selected");
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("content-browser-selection-summary"),
+      ).toHaveTextContent("1 selected");
+    });
+    expect(screen.getByTestId("content-browser-confirm")).not.toBeDisabled();
   });
 
-  it("multi-select list folder click navigates without selecting the folder", async () => {
+  it("list folder click selects the folder and navigates into it", async () => {
     render(
       <ContentBrowser
         mode="select"
-        multiSelect
         roots="sites"
         initialPath="/Sites"
         enablePreview={false}
@@ -1173,10 +1194,12 @@ describe("ContentBrowser picker contract parity (#8340)", () => {
         expect.anything(),
       );
     });
-    expect(screen.getByTestId("content-browser-confirm")).toBeDisabled();
-    expect(
-      screen.getByTestId("content-browser-selection-summary"),
-    ).toHaveTextContent("No items selected");
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("content-browser-selection-summary"),
+      ).toHaveTextContent("1 selected");
+    });
+    expect(screen.getByTestId("content-browser-confirm")).not.toBeDisabled();
   });
 
   it("nested multi-root browses ancestors in tree/list but selects only inside roots", async () => {
@@ -1251,42 +1274,6 @@ describe("ContentBrowser picker contract parity (#8340)", () => {
     });
   });
 
-  it("multi-select renders DetailList checkboxes and toggles rows", async () => {
-    const onConfirm = vi.fn();
-    render(
-      <ContentBrowser
-        mode="select"
-        multiSelect
-        roots="sites"
-        initialPath="/Sites"
-        enablePreview={false}
-        onConfirm={onConfirm}
-      />,
-    );
-    const pageCheckbox = await screen.findByTestId("detail-select-p-1");
-    const assetCheckbox = screen.getByTestId("detail-select-a-1");
-    fireEvent.click(pageCheckbox);
-    fireEvent.click(assetCheckbox);
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("content-browser-selection-summary"),
-      ).toHaveTextContent("2 selected");
-    });
-    fireEvent.click(assetCheckbox);
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("content-browser-selection-summary"),
-      ).toHaveTextContent("1 selected");
-    });
-    fireEvent.click(screen.getByTestId("content-browser-confirm"));
-    await waitFor(() => {
-      expect(onConfirm).toHaveBeenCalledTimes(1);
-    });
-    expect(onConfirm.mock.calls[0]?.[0]?.items?.map((i: { id: string }) => i.id)).toEqual([
-      "p-1",
-    ]);
-  });
-
   it("does not render row checkboxes in single-select mode", async () => {
     render(
       <ContentBrowser
@@ -1340,7 +1327,7 @@ describe("ContentBrowser picker contract parity (#8340)", () => {
     });
   });
 
-  it("renders the inline preview pane and invokes onPreviewChange with previewTemplate", async () => {
+  it("renders the inline preview pane with previewTemplate", async () => {
     const fetchPreviewLocation = vi
       .spyOn(assemblyApi, "fetchPreviewLocation")
       .mockResolvedValue({
@@ -1363,31 +1350,20 @@ describe("ContentBrowser picker contract parity (#8340)", () => {
       totalCount: 1,
       startIndex: 0,
     });
-    const onPreviewChange = vi.fn();
     render(
       <ContentBrowser
         mode="select"
         roots="sites"
         initialPath="/Sites"
         previewTemplate="7"
-        onPreviewChange={onPreviewChange}
         onConfirm={() => undefined}
       />,
     );
     expect(screen.getByTestId("content-browser-preview")).toBeInTheDocument();
     const row = await screen.findByTestId("detail-row-42");
     fireEvent.click(row);
-    await waitFor(() => {
-      expect(onPreviewChange).toHaveBeenCalledWith(
-        expect.objectContaining({
-          templateId: "7",
-          item: expect.objectContaining({ id: "42", path: "/Sites/Foo/Home" }),
-          url: expect.stringContaining("/assembler/render?sys_contentid=42"),
-        }),
-      );
-    });
-    expect(fetchPreviewLocation).toHaveBeenCalledWith(42, 7);
     const frame = await screen.findByTestId("content-browser-preview-frame");
+    expect(fetchPreviewLocation).toHaveBeenCalledWith(42, 7);
     expect(frame).toHaveAttribute(
       "src",
       expect.stringContaining("/assembler/render?sys_contentid=42"),

@@ -15,9 +15,9 @@
  */
 
 /**
- * Pure multi-select helpers for ContentBrowser (992 US2 + #2793 search host).
- * Extracted so activation-path dedupe and search-result selection mapping are
- * unit-testable without mounting the full ExplorerTree/DetailList shell.
+ * Pure selection helpers for ContentBrowser (992 US2 + #2793 search host).
+ * Extracted so search-result selection mapping is unit-testable without
+ * mounting the full ExplorerTree/DetailList shell.
  */
 
 import type {
@@ -25,8 +25,6 @@ import type {
   PSPathItem,
   SelectionItem,
 } from "../api/contentExplorer/types";
-
-export type SelectableId = { id: string };
 
 /** Map a CMS path item row into a ContentBrowser {@link SelectionItem}. */
 export function toSelectionItem(item: PSPathItem): SelectionItem {
@@ -38,20 +36,6 @@ export function toSelectionItem(item: PSPathItem): SelectionItem {
     category: item.category,
     contentTypeIds: undefined,
   };
-}
-
-/**
- * Append {@code item} to a multi-select list if its id is not already present.
- * Repeated activate (double-click / Enter) on the same row is a no-op.
- */
-export function appendUniqueById<T extends SelectableId>(
-  prev: ReadonlyArray<T>,
-  item: T,
-): T[] {
-  if (prev.some((s) => s.id === item.id)) {
-    return prev.slice();
-  }
-  return [...prev, item];
 }
 
 /**

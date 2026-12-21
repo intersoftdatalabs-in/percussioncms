@@ -41,12 +41,13 @@
  * assembler render responses are stubbed so the iframe assertion is
  * deterministic.</p>
  *
- * <p>The bridge-only {@code multiSelect: true} and {@code onPreviewChange}
- * host-callback legs have no live SPA host (every product host mounts
- * ContentBrowser single-select without a preview callback), so they are not
- * ported here; that contract remains covered by the Vitest suites in
- * {@code WebUI/src/test/ts/contentBrowser/ContentBrowser.test.tsx}
- * (multiSelect toggle/activate and onPreviewChange cases).</p>
+ * <p>The former bridge-only {@code multiSelect: true} checkbox leg and
+ * {@code onPreviewChange} host-callback leg had no live SPA host (every
+ * product host mounts ContentBrowser single-select without a preview
+ * callback), so they are not ported here. #8802 retired both dead props;
+ * the live single-select + inline-preview contract stays covered here and
+ * by the Vitest suites in
+ * {@code WebUI/src/test/ts/contentBrowser/ContentBrowser.test.tsx}.</p>
  *
  * <p>Run from {@code modules/perc-qa-automation/frontend}:</p>
  * <pre>
