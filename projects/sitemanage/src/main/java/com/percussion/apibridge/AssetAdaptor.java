@@ -70,7 +70,6 @@ import com.percussion.widgets.image.services.ImageResizeManager;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.StreamingOutput;
-import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -78,7 +77,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.URI;
-import java.net.URLConnection;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -999,6 +997,12 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     }
   }
 
+  /**
+   * Legacy bulk import preview retained only for {@link IAssetAdaptor} compatibility. Like {@link
+   * #assetImport} the CMS REST contract has no server-side OS-folder asset import, so this returns
+   * an explicit structured {@code 501 Not Implemented} error instead of silently emitting an empty
+   * CSV. Upload binaries through {@code POST /rest/assets/binary}.
+   */
   @Override
   public List<String> previewAssetImport(
       URI baseUri,
@@ -1008,56 +1012,14 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
       boolean onlyIfDifferent,
       boolean autoApprove)
       throws BackendException {
-
     checkAPIPermission();
-
-    List<String> ret = new ArrayList<String>();
-
-    // Verify that the os path exists and that it is a directory
-    // osFolder is an admin-provided OS path for bulk import preview; canonicalize
-    // and require it is an existing directory (CWE-22 residual #671/#672).
-    File f;
-    try {
-      f = new File(osFolder).getCanonicalFile(); // codeql[java/path-injection]
-    } catch (java.io.IOException e) {
-      throw new FolderNotFoundException();
-    }
-    if (!f.exists() || !f.isDirectory()) { // codeql[java/path-injection]
-      throw new FolderNotFoundException();
-    }
-
-    // Verify that the cm1 path exists and that it is a folder.
-    PSPathItem pi = null;
-    try {
-      pi = pathService.find(assetFolder);
-    } catch (Exception e) {
-      throw new FolderNotFoundException();
-    }
-
-    if (pi == null) {
-      throw new FolderNotFoundException();
-    }
-
-    String contentType = URLConnection.guessContentTypeFromName(f.getAbsolutePath());
-    File[] fileList = f.listFiles();
-    walkFileTree(pi, "", fileList);
-
-    return ret;
-  }
-
-  private void walkFileTree(PSPathItem rootAsset, String relativePath, File[] fileList) {
-
-    /*	String assetPath = "";
-    for(int i=0;i<fileList.length;i++){
-    	if(fileList[i].isDirectory() && fileList[i].listFiles().length>0){
-    		walkFileTree(rootAsset, relativePath + "/" + fileList[i].getName(), fileList[i].listFiles());
-    	}else{
-    		assetPath = (rootAsset.getFolderPath() + "/" + relativePath + "/" + fileList[i].getName()).replace("//", "/");
-    		uploadBinary(URI baseURI, String path, String assetTypeStr, InputStream inputStream,
-    	     String uploadFilename, String fileMimeType, boolean forceCheckOut)
-
-    	}
-    } */
+    throw new RestExceptionBase(
+        RestErrorCode.OTHER,
+        "Asset import preview is not supported",
+        "previewAssetImport is not supported: the CMS REST contract has no server-side OS-folder"
+            + " asset import; upload binaries with POST /rest/assets/binary",
+        null,
+        Response.Status.NOT_IMPLEMENTED);
   }
 
   /**

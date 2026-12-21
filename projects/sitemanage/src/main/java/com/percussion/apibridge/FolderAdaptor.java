@@ -1017,11 +1017,103 @@ public class FolderAdaptor implements IFolderAdaptor {
 
       existingSubSections.addAll(subSectionsToCreate);
 
-      int pos = 0;
-      /*
-       * TODO Re-order sections.
-       */
+      reorderSubSections(baseUri, folder, existingFolder);
     }
+  }
+
+  /**
+   * Applies the requested subsection order through the managed-navigation service. Children are
+   * matched by the same key used to de-duplicate the request (name, plus href for section links)
+   * and moved to their requested position with {@link IPSManagedNavService#moveNavon} under the
+   * parent section navon. Missing children or a folder without a navon are left untouched.
+   */
+  private void reorderSubSections(URI baseUri, Folder folder, Folder existingFolder)
+      throws PSDataServiceException {
+    List<SectionLinkRef> requested = folder.getSubsections();
+    if (requested == null || requested.isEmpty()) {
+      return;
+    }
+    String parentFolderUrl =
+        new UrlParts(
+                existingFolder.getSiteName(), existingFolder.getPath(), existingFolder.getName())
+            .getUrl();
+    String parentNavId = getNavGuidByPath(parentFolderUrl);
+    if (parentNavId == null) {
+      return;
+    }
+    IPSGuid parentNavGuid = idMapper.getGuid(parentNavId);
+    PSSiteSection parentSection = sectionService.load(parentNavId);
+    if (parentSection == null) {
+      return;
+    }
+    List<PSSiteSection> children = sectionService.loadChildSections(parentSection);
+    if (children == null || children.isEmpty()) {
+      return;
+    }
+    List<PSSiteSection> current = new ArrayList<>(children);
+    int position = 0;
+    for (SectionLinkRef ref : requested) {
+      if (ref == null || position >= current.size()) {
+        continue;
+      }
+      String key = requestedSubSectionKey(ref);
+      int currentIndex = findChildSectionByKey(baseUri, current, key, position);
+      if (currentIndex < 0) {
+        continue;
+      }
+      PSSiteSection child = current.remove(currentIndex);
+      if (currentIndex != position) {
+        String childId = child.getId();
+        if (childId != null) {
+          navSrv.moveNavon(idMapper.getGuid(childId), parentNavGuid, parentNavGuid, position);
+        }
+      }
+      current.add(position, child);
+      position++;
+    }
+  }
+
+  private static String requestedSubSectionKey(SectionLinkRef ref) {
+    String type = ref.getType();
+    if (StringUtils.isBlank(type)) {
+      type = PSSectionTypeEnum.section.name();
+    }
+    if (PSSectionTypeEnum.sectionlink.name().equalsIgnoreCase(type)) {
+      return ref.getName() + "-" + ref.getHref();
+    }
+    return ref.getName();
+  }
+
+  private int findChildSectionByKey(
+      URI baseUri, List<PSSiteSection> children, String key, int fromIndex) {
+    for (int i = fromIndex; i < children.size(); i++) {
+      if (key != null && key.equals(childSubSectionKey(baseUri, children.get(i)))) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private static String childSubSectionKey(URI baseUri, PSSiteSection child) {
+    if (child == null) {
+      return null;
+    }
+    String folderPath = child.getFolderPath();
+    String name =
+        StringUtils.remove(
+            StringUtils.substringAfterLast(StringUtils.defaultString(folderPath), "/"),
+            EXTERNAL_SECTION_NAME_PREFIX);
+    PSSectionTypeEnum type = child.getSectionType();
+    if (type == PSSectionTypeEnum.sectionlink && StringUtils.isNotBlank(folderPath)) {
+      UrlParts parts = new UrlParts(folderPath);
+      String href =
+          StringUtils.remove(
+              Folder.getFolderURI(baseUri, parts.getSite(), parts.getPath(), parts.getName())
+                  .toASCIIString(),
+              EXTERNAL_SECTION_NAME_PREFIX);
+      return name + "-" + href;
+    }
+    return name;
   }
 
   private String createNewFolder(URI baseUri, Folder folder)
@@ -1630,12 +1722,10 @@ public class FolderAdaptor implements IFolderAdaptor {
       throw new FolderNotFoundException(e);
     } catch (PSErrorResultsException | PSDataServiceException e) {
       throw new BackendException(e);
-    } catch (
-        Exception e) { // TODO: Figure out what is throwing a generic exception and fix so it throws
-      // something named.
-      if (e instanceof NotAuthorizedException nae) {
-        throw nae;
-      }
+    } catch (Exception e) {
+      // NotAuthorizedException is rethrown by the specific catch above. folderHelper.findItem and
+      // findFolder declare a checked Exception; map any other failure to a named BackendException
+      // preserving the cause.
       throw new BackendException(e);
     }
   }

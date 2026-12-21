@@ -139,7 +139,13 @@ public class AssetsResource {
             responseCode = "200",
             description = "OK",
             content = @Content(schema = @Schema(implementation = Response.class))),
+        @ApiResponse(responseCode = "403", description = "Caller is not an administrator"),
         @ApiResponse(responseCode = "404", description = "Path not found"),
+        @ApiResponse(
+            responseCode = "501",
+            description =
+                "Asset import preview is not supported; upload binaries with POST"
+                    + " /rest/assets/binary"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
   public Response importPreview(
@@ -161,6 +167,10 @@ public class AssetsResource {
                   "attachment; filename="
                       + APIUtilities.getReportFileName("asset-import-preview", "csv"));
       return r.build();
+    } catch (WebApplicationException e) {
+      // RestExceptionBase (403/404/501) and other structured JAX-RS errors map via the
+      // registered exception mappers; do not collapse them to an empty 500.
+      throw e;
     } catch (Exception e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));

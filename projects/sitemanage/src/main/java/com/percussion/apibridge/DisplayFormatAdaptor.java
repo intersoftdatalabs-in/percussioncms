@@ -31,6 +31,7 @@ import com.percussion.cms.objectstore.PSDisplayFormat;
 import com.percussion.cms.objectstore.PSProcessorProxy;
 import com.percussion.design.objectstore.PSUnknownNodeTypeException;
 import com.percussion.rest.Guid;
+import com.percussion.rest.ValueList;
 import com.percussion.rest.displayformat.*;
 import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.services.catalog.PSTypeEnum;
@@ -879,9 +880,58 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     return expected != null && actual != null && expected.equalsIgnoreCase(actual);
   }
 
-  private DisplayFormatPropertyList copyDisplayFormatProps(PSDFProperties props) {
-    // TODO: Implement property copying if needed.
-    return new DisplayFormatPropertyList(new ArrayList<>());
+  /**
+   * Copies the native display-format properties (for example {@code sortColumn}, {@code
+   * sys_community}, {@code folders}, {@code RelatedContent}) into the REST wire shape. Each native
+   * multi-valued property becomes one {@link DisplayFormatProperty}; a single value is exposed as
+   * {@code propertyValue}, multiple values as {@code propertyValues}. {@code propertyId} is the
+   * owning display id ({@code PROPERTYID} in {@code PSX_DISPLAYFORMATPROPERTIES}).
+   */
+  private DisplayFormatPropertyList copyDisplayFormatProps(PSDFProperties props, int displayId) {
+    var ret = new DisplayFormatPropertyList();
+    if (props == null) {
+      return ret;
+    }
+    Iterator<IPSDbComponent> it = props.iterator();
+    while (it.hasNext()) {
+      IPSDbComponent component = it.next();
+      if (!(component instanceof PSDFMultiProperty prop)) {
+        continue;
+      }
+      DisplayFormatProperty dto = copyDisplayFormatProperty(prop, displayId);
+      if (dto != null) {
+        ret.add(dto);
+      }
+    }
+    return ret;
+  }
+
+  private static DisplayFormatProperty copyDisplayFormatProperty(
+      PSDFMultiProperty prop, int displayId) {
+    String name = prop.getName();
+    if (StringUtils.isBlank(name)) {
+      return null;
+    }
+    var dto = new DisplayFormatProperty();
+    dto.setPropertyId(String.valueOf(displayId));
+    dto.setPropertyName(name);
+    if (StringUtils.isNotBlank(prop.getDescription())) {
+      dto.setDescription(prop.getDescription());
+    }
+    List<String> values = new ArrayList<>();
+    Iterator<String> valueIt = prop.iterator();
+    while (valueIt.hasNext()) {
+      String value = valueIt.next();
+      if (value != null) {
+        values.add(value);
+      }
+    }
+    if (values.size() == 1) {
+      dto.setPropertyValue(values.get(0));
+    } else {
+      dto.setPropertyValues(new ValueList(values));
+    }
+    return dto;
   }
 
   /**
@@ -917,7 +967,7 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
       throws PSCmsException, PSUnknownNodeTypeException {
     var ret = new DisplayFormat();
     if (f.getPropertyContainer() != null) {
-      ret.setProperties(copyDisplayFormatProps(f.getPropertyContainer()));
+      ret.setProperties(copyDisplayFormatProps(f.getPropertyContainer(), f.getDisplayId()));
     }
     ret.setInternalName(f.getInternalName());
     if (f.getColumnContainer() != null) {

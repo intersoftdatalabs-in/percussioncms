@@ -317,4 +317,19 @@ class AssetAdaptorBulkUpdateTest {
 
     assertTrue(ex.getMessage().contains("assetImport is not supported"));
   }
+
+  @Test
+  void previewAssetImport_returnsStructured501UnsupportedError() {
+    RestExceptionBase ex =
+        assertThrows(
+            RestExceptionBase.class,
+            () ->
+                adaptor.previewAssetImport(
+                    BASE, "os-folder", "/Assets/import", false, false, false));
+
+    assertEquals(Response.Status.NOT_IMPLEMENTED.getStatusCode(), ex.getStatus().getStatusCode());
+    assertEquals(RestErrorCode.OTHER, ex.getErrorCode());
+    assertTrue(ex.getDetailMessage().contains("previewAssetImport is not supported"));
+    assertTrue(ex.getDetailMessage().contains("POST /rest/assets/binary"));
+  }
 }
