@@ -161,71 +161,103 @@ final class AssetBulkUpdateCsv {
   }
 
   private static List<List<String>> parseRecords(String content) {
-    List<List<String>> records = new ArrayList<>();
     if (content == null || content.isEmpty()) {
-      return records;
+      return new ArrayList<>();
     }
     String text = content.charAt(0) == '\uFEFF' ? content.substring(1) : content;
-    List<String> record = new ArrayList<>();
-    StringBuilder field = new StringBuilder();
-    boolean inQuotes = false;
-    boolean fieldStarted = false;
-    int i = 0;
-    while (i < text.length()) {
-      char ch = text.charAt(i);
-      if (inQuotes) {
-        if (ch == '"') {
-          if (i + 1 < text.length() && text.charAt(i + 1) == '"') {
-            field.append('"');
-            i += 2;
-          } else {
-            inQuotes = false;
-            i++;
-          }
-        } else {
-          field.append(ch);
-          i++;
-        }
-        fieldStarted = true;
-        continue;
-      }
-      if (ch == '"' && field.length() == 0 && !fieldStarted) {
-        inQuotes = true;
-        fieldStarted = true;
-        i++;
-        continue;
-      }
-      if (ch == ',') {
-        record.add(field.toString());
-        field.setLength(0);
-        fieldStarted = false;
-        i++;
-        continue;
-      }
-      if (ch == '\r' || ch == '\n') {
-        record.add(field.toString());
-        field.setLength(0);
-        fieldStarted = false;
-        records.add(record);
-        record = new ArrayList<>();
-        if (ch == '\r' && i + 1 < text.length() && text.charAt(i + 1) == '\n') {
-          i += 2;
-        } else {
-          i++;
-        }
-        continue;
-      }
-      field.append(ch);
-      fieldStarted = true;
-      i++;
+    CsvReaderState state = new CsvReaderState(text);
+    while (state.hasNext()) {
+      state.consume();
     }
-    if (inQuotes) {
+    if (state.inQuotes) {
       throw new IllegalArgumentException("CSV upload has an unterminated quoted field");
     }
-    if (fieldStarted || field.length() > 0 || !record.isEmpty()) {
-      record.add(field.toString());
-      records.add(record);
+    state.finish();
+    return state.records;
+  }
+
+  /** Small mutable state machine for RFC 4180 record parsing. */
+  private static final class CsvReaderState {
+    private final String text;
+    private final List<List<String>> records = new ArrayList<>();
+    private final StringBuilder field = new StringBuilder();
+    private List<String> record = new ArrayList<>();
+    private int index;
+    private boolean inQuotes;
+    private boolean fieldStarted;
+
+    CsvReaderState(String text) {
+      this.text = text;
     }
-    return records;
+
+    boolean hasNext() {
+      return index < text.length();
+    }
+
+    void consume() {
+      char ch = text.charAt(index);
+      if (inQuotes) {
+        consumeQuoted(ch);
+        return;
+      }
+      if (ch == '"') {
+        if (field.length() == 0 && !fieldStarted) {
+          inQuotes = true;
+          fieldStarted = true;
+          index++;
+        } else {
+          appendLiteral(ch);
+        }
+      } else if (ch == ',') {
+        record.add(field.toString());
+        field.setLength(0);
+        fieldStarted = false;
+        index++;
+      } else if (ch == '\r' || ch == '\n') {
+        endRecord(ch);
+      } else {
+        appendLiteral(ch);
+      }
+    }
+
+    private void consumeQuoted(char ch) {
+      if (ch == '"') {
+        if (index + 1 < text.length() && text.charAt(index + 1) == '"') {
+          field.append('"');
+          index += 2;
+        } else {
+          inQuotes = false;
+          index++;
+        }
+      } else {
+        field.append(ch);
+        index++;
+      }
+      fieldStarted = true;
+    }
+
+    private void endRecord(char ch) {
+      record.add(field.toString());
+      field.setLength(0);
+      fieldStarted = false;
+      records.add(record);
+      record = new ArrayList<>();
+      boolean crlf =
+          ch == '\r' && index + 1 < text.length() && text.charAt(index + 1) == '\n';
+      index += crlf ? 2 : 1;
+    }
+
+    private void appendLiteral(char ch) {
+      field.append(ch);
+      fieldStarted = true;
+      index++;
+    }
+
+    void finish() {
+      if (fieldStarted || field.length() > 0 || !record.isEmpty()) {
+        record.add(field.toString());
+        records.add(record);
+      }
+    }
   }
 }
