@@ -61,6 +61,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -313,5 +314,48 @@ class AssetAdaptorLogicalPathsTest {
     verify(pathService).find("/Assets/folder");
     verify(pathService, never()).find("/Assets/folder/");
     verify(workflowHelper).transitionToReview(any());
+  }
+
+  @Test
+  void approveAllAssets_skipsArchivedAndNonAssetsAndTransitionsPending() throws Exception {
+    String archivedId = "1-101-203";
+    String nonAssetId = "1-101-204";
+    PSPathItem activeChild = pathItem(CHILD_A, "a.txt", "percFileAsset");
+    PSPathItem archivedChild = pathItem(archivedId, "old.txt", "percFileAsset");
+    PSPathItem nonAssetChild = pathItem(nonAssetId, "note.txt", "percPageAsset");
+
+    when(pathService.find("/Assets/folder"))
+        .thenReturn(pathItem("folder-root", "folder", "Folder"));
+    when(pathService.findChildren("/Assets/folder"))
+        .thenReturn(List.of(activeChild, archivedChild, nonAssetChild));
+    when(workflowHelper.isAsset(CHILD_A)).thenReturn(true);
+    when(workflowHelper.isArchived(CHILD_A)).thenReturn(false);
+    when(workflowHelper.isAsset(archivedId)).thenReturn(true);
+    when(workflowHelper.isArchived(archivedId)).thenReturn(true);
+    when(workflowHelper.isAsset(nonAssetId)).thenReturn(false);
+
+    int count = adaptor.approveAllAssets(BASE, "/Assets/folder/asset.txt");
+
+    assertEquals(1, count);
+    verify(itemWorkflowService).checkIn(CHILD_A);
+    verify(itemWorkflowService, never()).checkIn(archivedId);
+    verify(itemWorkflowService, never()).checkIn(nonAssetId);
+    // isArchived is short-circuited for non-assets, as before the extraction.
+    verify(workflowHelper, never()).isArchived(nonAssetId);
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Set<String>> captor = ArgumentCaptor.forClass(Set.class);
+    verify(workflowHelper).transitionToPending(captor.capture());
+    assertEquals(Set.of(CHILD_A), captor.getValue());
+  }
+
+  @Test
+  void approveAllAssets_missingPathItem_returnsZeroAndSkipsTransition() throws Exception {
+    when(pathService.find("/Assets/missing")).thenReturn(null);
+
+    int count = adaptor.approveAllAssets(BASE, "/Assets/missing/file.txt");
+
+    assertEquals(0, count);
+    verify(pathService, never()).findChildren(anyString());
+    verify(workflowHelper, never()).transitionToPending(any());
   }
 }

@@ -351,68 +351,16 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     newAsset.setName(assetName);
     newAsset.getFields().put(titleFieldName, assetName);
     newAsset.setType(assetType);
-    var defaultWorkflowId = this.workflowService.getDefaultWorkflowId();
-    if (defaultWorkflowId != null) {
-      newAsset
-          .getFields()
-          .put(workflowIdFieldName, String.valueOf(defaultWorkflowId.getUUID()));
-    }
-    if (assetBinaryTypes.contains(asset.getType())) {
-      String assetName2 = asset.getName();
-      boolean found =
-          asset.getFields().stream()
-              .map(AssetField::getName)
-              .anyMatch(n -> n != null && n.equalsIgnoreCase("displaytitle"));
-      if (!found) {
-        asset.getFields().add(new AssetField("displaytitle", assetName2));
-      }
-      try {
-        var fieldname = this.getFileFieldByType(assetType);
-        var tmpFile = new PSPurgableTempFile("api", null, null, assetName, "image/gif", null);
-        try (var fos = new FileOutputStream(tmpFile)) {
-          fos.write(PIXEL_BYTES);
-          fos.flush();
-        }
-        newAsset.getFields().put(fieldname, tmpFile);
-        asset.getFields().add(new AssetField("filename", assetName));
-        asset.getFields().add(new AssetField(fieldname + "_type", "image/gif"));
-        asset.getFields().add(new AssetField(fieldname + "_filename", assetName));
-      } catch (IOException e) {
-        throw new RestExceptionBase(
-            RestErrorCode.OTHER,
-            "Couldn't Open Temp File",
-            null,
-            Response.Status.INTERNAL_SERVER_ERROR);
-      }
-    }
+    applyDefaultWorkflowId(newAsset);
+    applyBinaryAssetPlaceholder(newAsset, asset);
     try {
-      if (asset.getFields() != null) {
-        if (asset.getFields() != null) {
-          for (var field : asset.getFields()) {
-            newAsset.getFields().put(field.getName(), field.getValue());
-          }
-        }
-      }
-      String folderPath = asset.getFolderPath();
-      if (folderPath != null
-          && StringUtils.isNotBlank(folderPath)
-          && folderPath.startsWith(PSPathUtils.ASSETS_FINDER_ROOT)) {
-        path = folderPath;
-      }
+      copyAssetFields(newAsset, asset);
+      path = resolveCreateFolderPath(asset, path);
       newAsset.setFolderPaths(
           Arrays.asList(PSPathUtils.getFolderPath("/" + asset.getFolderPath())));
       this.assetService.validate(newAsset);
       newAsset = this.assetDao.save(newAsset);
-      if (newAsset.getType().equals("percImageAsset")) {
-        ImageInfo thumb = asset.getThumbnail();
-        if (thumb != null) {
-          if (thumb.getWidth() != 0 && thumb.getHeight() != 0) {
-            newAsset.getFields().put("img2_width", thumb.getWidth());
-            newAsset.getFields().put("img2_height", thumb.getHeight());
-            newAsset = this.assetDao.save(newAsset);
-          }
-        }
-      }
+      newAsset = applyImageThumbnailDimensions(newAsset, asset);
       if (this.itemWorkflowService.isCheckedOutToCurrentUser(newAsset.getId())) {
         this.itemWorkflowService.checkIn(newAsset.getId());
       }
@@ -420,6 +368,84 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     } catch (IPSItemWorkflowService.PSItemWorkflowServiceException | PSDataServiceException e) {
       throw new BackendException(e);
     }
+  }
+
+  private void applyDefaultWorkflowId(PSAsset newAsset) {
+    var defaultWorkflowId = this.workflowService.getDefaultWorkflowId();
+    if (defaultWorkflowId != null) {
+      newAsset
+          .getFields()
+          .put(workflowIdFieldName, String.valueOf(defaultWorkflowId.getUUID()));
+    }
+  }
+
+  private void applyBinaryAssetPlaceholder(PSAsset newAsset, Asset asset) {
+    if (!assetBinaryTypes.contains(asset.getType())) {
+      return;
+    }
+    String assetName = asset.getName();
+    ensureDisplayTitleField(asset, assetName);
+    try {
+      var fieldname = this.getFileFieldByType(asset.getType());
+      var tmpFile = new PSPurgableTempFile("api", null, null, assetName, "image/gif", null);
+      try (var fos = new FileOutputStream(tmpFile)) {
+        fos.write(PIXEL_BYTES);
+        fos.flush();
+      }
+      newAsset.getFields().put(fieldname, tmpFile);
+      asset.getFields().add(new AssetField("filename", assetName));
+      asset.getFields().add(new AssetField(fieldname + "_type", "image/gif"));
+      asset.getFields().add(new AssetField(fieldname + "_filename", assetName));
+    } catch (IOException e) {
+      throw new RestExceptionBase(
+          RestErrorCode.OTHER,
+          "Couldn't Open Temp File",
+          null,
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  private static void ensureDisplayTitleField(Asset asset, String assetName) {
+    boolean found =
+        asset.getFields().stream()
+            .map(AssetField::getName)
+            .anyMatch(n -> n != null && n.equalsIgnoreCase("displaytitle"));
+    if (!found) {
+      asset.getFields().add(new AssetField("displaytitle", assetName));
+    }
+  }
+
+  private static void copyAssetFields(PSAsset newAsset, Asset asset) {
+    if (asset.getFields() == null) {
+      return;
+    }
+    for (var field : asset.getFields()) {
+      newAsset.getFields().put(field.getName(), field.getValue());
+    }
+  }
+
+  private static String resolveCreateFolderPath(Asset asset, String path) {
+    String folderPath = asset.getFolderPath();
+    if (folderPath != null
+        && StringUtils.isNotBlank(folderPath)
+        && folderPath.startsWith(PSPathUtils.ASSETS_FINDER_ROOT)) {
+      return folderPath;
+    }
+    return path;
+  }
+
+  private PSAsset applyImageThumbnailDimensions(PSAsset newAsset, Asset asset)
+      throws PSDataServiceException {
+    if (!newAsset.getType().equals("percImageAsset")) {
+      return newAsset;
+    }
+    ImageInfo thumb = asset.getThumbnail();
+    if (thumb == null || thumb.getWidth() == 0 || thumb.getHeight() == 0) {
+      return newAsset;
+    }
+    newAsset.getFields().put("img2_width", thumb.getWidth());
+    newAsset.getFields().put("img2_height", thumb.getHeight());
+    return this.assetDao.save(newAsset);
   }
 
   @Override
@@ -963,31 +989,48 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     int ctr = counter;
 
     PSPathItem pi = pathService.find(path);
-    Set<String> workflowList = new HashSet<String>();
-    if (pi != null) {
-
-      List<PSPathItem> children = pathService.findChildren(path);
-
-      for (PSPathItem child : children) {
-        if (child.isFolder()) {
-          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same
-          // as #8582/#5978/#6145) — CMS logical repository path, not an OS filesystem path;
-          // the joined path is fed back to IPSPathService.find/findChildren in finder form.
-          ctr += recursivelyWorkflowAllAssets(state, ctr, path + "/" + child.getName());
-        } else if (workflowHelper.isAsset(child.getId())
-            && !workflowHelper.isArchived(child.getId())) {
-          this.itemWorkflowService.checkIn(child.getId());
-          workflowList.add(child.getId());
-          ctr++;
-        }
-      }
-      if (state.equals(WorkflowStates.APPROVE)) workflowHelper.transitionToPending(workflowList);
-      else if (state.equals(WorkflowStates.ARCHIVE))
-        workflowHelper.transitionToArchive(workflowList);
-      else if (state.equals(WorkflowStates.REVIEW)) workflowHelper.transitionToReview(workflowList);
+    if (pi == null) {
+      return ctr;
     }
+    Set<String> workflowList = new HashSet<String>();
+    List<PSPathItem> children = pathService.findChildren(path);
+    for (PSPathItem child : children) {
+      ctr = workflowChildAsset(state, ctr, path, child, workflowList);
+    }
+    transitionWorkflowAssets(state, workflowList);
 
     return ctr;
+  }
+
+  private int workflowChildAsset(
+      WorkflowStates state, int ctr, String path, PSPathItem child, Set<String> workflowList)
+      throws PSDataServiceException,
+          IPSPathService.PSPathServiceException,
+          PSNotFoundException,
+          IPSItemWorkflowService.PSItemWorkflowServiceException {
+    if (child.isFolder()) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same
+      // as #8582/#5978/#6145) — CMS logical repository path, not an OS filesystem path;
+      // the joined path is fed back to IPSPathService.find/findChildren in finder form.
+      return ctr + recursivelyWorkflowAllAssets(state, ctr, path + "/" + child.getName());
+    }
+    if (workflowHelper.isAsset(child.getId()) && !workflowHelper.isArchived(child.getId())) {
+      this.itemWorkflowService.checkIn(child.getId());
+      workflowList.add(child.getId());
+      return ctr + 1;
+    }
+    return ctr;
+  }
+
+  private void transitionWorkflowAssets(WorkflowStates state, Set<String> workflowList)
+      throws PSDataServiceException {
+    if (state.equals(WorkflowStates.APPROVE)) {
+      workflowHelper.transitionToPending(workflowList);
+    } else if (state.equals(WorkflowStates.ARCHIVE)) {
+      workflowHelper.transitionToArchive(workflowList);
+    } else if (state.equals(WorkflowStates.REVIEW)) {
+      workflowHelper.transitionToReview(workflowList);
+    }
   }
 
   @Override
