@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -164,6 +165,21 @@ class FolderAdaptorCopyFolderItemTest {
   }
 
   @Test
+  void copyFolderItemMapsUnexpectedCheckedExceptionToBackendException() throws Exception {
+    when(folderHelper.findItem("//Folders/$System$/Assets/src/item"))
+        .thenThrow(new Exception("boom"));
+
+    com.percussion.rest.errors.BackendException thrown =
+        assertThrows(
+            com.percussion.rest.errors.BackendException.class,
+            () ->
+                adaptor.copyFolderItem(
+                    base, "/Folders/$System$/Assets/src/item", "/Folders/$System$/Assets/dst"));
+
+    assertTrue(thrown.getCause() != null && "boom".equals(thrown.getCause().getMessage()));
+  }
+
+  @Test
   void copyFolderItemTreatsRollbackOnlyAfterCloneInsertAsSuccess() throws Exception {
     PSDataItemSummary source = new PSDataItemSummary();
     source.setId("1-101-11");
@@ -190,6 +206,21 @@ class FolderAdaptorCopyFolderItemTest {
     assertThrows(
         NotAuthorizedException.class,
         () -> adaptor.copyFolderItem(base, "/Assets/src/item", "/Assets/dst"));
+  }
+
+  @Test
+  void copyFolderItemRethrowsNotAuthorizedFromHelper() throws Exception {
+    when(folderHelper.findItem("//Folders/$System$/Assets/src/item"))
+        .thenThrow(new NotAuthorizedException());
+
+    NotAuthorizedException thrown =
+        assertThrows(
+            NotAuthorizedException.class,
+            () ->
+                adaptor.copyFolderItem(
+                    base, "/Folders/$System$/Assets/src/item", "/Folders/$System$/Assets/dst"));
+
+    assertEquals(403, thrown.getStatus().getStatusCode());
   }
 
   @Test

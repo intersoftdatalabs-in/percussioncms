@@ -102,6 +102,11 @@ public interface IAssetAdaptor {
 
   // --- Import/Preview ---
 
+  /**
+   * Legacy asset import preview. Unsupported: the CMS REST contract has no server-side OS-folder
+   * asset import, so implementations return an explicit structured {@code 501} error (or {@code
+   * 403} for non-admins). Use {@code POST /rest/assets/binary} to upload binaries.
+   */
   List<String> previewAssetImport(
       URI baseUri,
       String osFolder,
@@ -111,6 +116,11 @@ public interface IAssetAdaptor {
       boolean autoApprove)
       throws BackendException;
 
+  /**
+   * Legacy asset import. Unsupported: the CMS REST contract has no server-side OS-folder asset
+   * import; implementations fail explicitly and callers upload binaries through {@code POST
+   * /rest/assets/binary}.
+   */
   void assetImport(
       URI baseUri,
       String osFolder,

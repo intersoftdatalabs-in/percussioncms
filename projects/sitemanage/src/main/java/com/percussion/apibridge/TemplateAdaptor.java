@@ -50,6 +50,15 @@ import com.percussion.services.locking.data.PSObjectLockSummary;
 import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.guidmgr.data.PSGuid;
+import com.percussion.services.contentmgr.IPSContentMgr;
+import com.percussion.services.contentmgr.IPSNodeDefinition;
+import com.percussion.services.contentmgr.PSContentMgrLocator;
+import com.percussion.services.security.IPSAclService;
+import com.percussion.services.security.IPSBackEndRoleMgr;
+import com.percussion.services.security.PSAclServiceLocator;
+import com.percussion.services.security.PSRoleMgrLocator;
+import com.percussion.services.security.PSServiceSecurityException;
+import com.percussion.services.security.data.PSCommunity;
 import com.percussion.services.sitemgr.IPSSite;
 import com.percussion.services.sitemgr.IPSSiteManager;
 import com.percussion.services.sitemgr.PSSiteManagerLocator;
@@ -77,6 +86,7 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.net.URI;
+import javax.jcr.RepositoryException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -137,6 +147,27 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
   private final IPSContentDesignWs contentDesign;
   private final IPSSiteManager siteManager;
   private final BooleanSupplier adminChecker;
+
+  /**
+   * Optional injectable collaborators for {@link #listTemplateSummaries}. Production resolves them
+   * lazily through the standard service locators; tests inject mocks through the package-visible
+   * setters below.
+   */
+  private IPSAclService aclService;
+  private IPSBackEndRoleMgr roleManager;
+  private IPSContentMgr contentManager;
+
+  void setAclService(IPSAclService aclService) {
+    this.aclService = aclService;
+  }
+
+  void setRoleManager(IPSBackEndRoleMgr roleManager) {
+    this.roleManager = roleManager;
+  }
+
+  void setContentManager(IPSContentMgr contentManager) {
+    this.contentManager = contentManager;
+  }
 
   /**
    * Injected by Spring in production ({@code required} so a missing bean fails at context load).
@@ -2408,38 +2439,185 @@ public class TemplateAdaptor implements ITemplatesAdaptor {
   }
 
   /**
-   * Returns all template summaries that match the supplied filter. NOTE: Currently only contentId
-   * is implemented. TODO: Implement for all filter options.
+   * Returns template summaries matching the supplied filter. Every populated filter is applied
+   * (intersection): {@code contentId} (templates for that item's content type), {@code
+   * contentTypeId}, {@code siteId} (site-template associations), {@code communityId} (templates
+   * visible to the community through ACLs) and {@code workflowId} (templates for content types
+   * allowed in the workflow). Zero/negative values are ignored; when no filter is populated all
+   * templates are returned. An unknown content item or community is HTTP 404.
    */
   @Override
   public List<TemplateSummary> listTemplateSummaries(URI baseUri, TemplateFilter filter) {
     if (filter == null) {
       throw new IllegalArgumentException("TemplateFilter cannot be null");
     }
-    var ret = new ArrayList<TemplateSummary>();
-    int contentID = filter.getContentId();
-
     try {
-      var guids = new ArrayList<IPSGuid>();
-      guids.add(PSGuidManagerLocator.getGuidMgr().makeGuid(contentID, PSTypeEnum.LEGACY_CONTENT));
-      var items = contentwsService.loadItems(guids, false, false, false, false);
-      if (items != null && !items.isEmpty()) {
-        var item = items.get(0);
-        long contentTypeId = item.getContentTypeId();
-        var ctypeGuid =
-            PSGuidManagerLocator.getGuidMgr().makeGuid(contentTypeId, PSTypeEnum.NODEDEF);
-        var templates = asmSvc.findTemplatesByContentType(ctypeGuid);
-
-        ret.addAll(
-            templates.stream().map(ApiUtils::convertTemplateSummary).collect(Collectors.toList()));
-        return ret;
-      } else {
-        throw new PSNotFoundException("Content Id: " + contentID + " not found.");
-      }
-    } catch (PSAssemblyException | PSErrorResultsException e) {
+      var templates = resolveTemplateFilter(filter);
+      return templates.stream()
+          .map(ApiUtils::convertTemplateSummary)
+          .collect(Collectors.toList());
+    } catch (PSAssemblyException | PSErrorResultsException | RepositoryException e) {
       throw new WebApplicationException(e, 500);
-    } catch (PSNotFoundException e) {
+    } catch (PSNotFoundException | PSServiceSecurityException e) {
       throw new WebApplicationException("Not Found", 404);
     }
+  }
+
+  private List<IPSAssemblyTemplate> resolveTemplateFilter(TemplateFilter filter)
+      throws PSAssemblyException,
+          PSErrorResultsException,
+          PSNotFoundException,
+          PSServiceSecurityException,
+          RepositoryException {
+    Set<Long> allowedUuids = null;
+    if (filter.getContentId() > 0) {
+      allowedUuids = intersect(allowedUuids, templateUuidsForContentId(filter.getContentId()));
+    }
+    if (filter.getContentTypeId() > 0) {
+      allowedUuids =
+          intersect(allowedUuids, templateUuidsForContentType(filter.getContentTypeId()));
+    }
+    if (filter.getSiteId() > 0) {
+      allowedUuids = intersect(allowedUuids, templateUuidsForSite(filter.getSiteId()));
+    }
+    if (filter.getCommunityId() > 0) {
+      allowedUuids = intersect(allowedUuids, templateUuidsForCommunity(filter.getCommunityId()));
+    }
+    if (filter.getWorkflowId() > 0) {
+      allowedUuids = intersect(allowedUuids, templateUuidsForWorkflow(filter.getWorkflowId()));
+    }
+    List<IPSAssemblyTemplate> all = asmSvc.findTemplates(null, null, null, null, null, null, null);
+    if (all == null || all.isEmpty()) {
+      return List.of();
+    }
+    if (allowedUuids == null) {
+      return all;
+    }
+    if (allowedUuids.isEmpty()) {
+      return List.of();
+    }
+    Set<Long> allowed = allowedUuids;
+    return all.stream()
+        .filter(t -> t != null && t.getGUID() != null)
+        .filter(t -> allowed.contains(templateUuid(t.getGUID())))
+        .collect(Collectors.toList());
+  }
+
+  private Set<Long> templateUuidsForContentId(int contentId)
+      throws PSAssemblyException, PSErrorResultsException, PSNotFoundException {
+    var guids = new ArrayList<IPSGuid>();
+    guids.add(PSGuidManagerLocator.getGuidMgr().makeGuid(contentId, PSTypeEnum.LEGACY_CONTENT));
+    var items = contentwsService.loadItems(guids, false, false, false, false);
+    if (items == null || items.isEmpty()) {
+      throw new PSNotFoundException("Content Id: " + contentId + " not found.");
+    }
+    long contentTypeId = items.get(0).getContentTypeId();
+    IPSGuid ctypeGuid = PSGuidManagerLocator.getGuidMgr().makeGuid(contentTypeId, PSTypeEnum.NODEDEF);
+    return toUuidSet(asmSvc.findTemplatesByContentType(ctypeGuid));
+  }
+
+  private Set<Long> templateUuidsForContentType(int contentTypeId) throws PSAssemblyException {
+    IPSGuid ctypeGuid = new PSGuid(PSTypeEnum.NODEDEF, contentTypeId);
+    return toUuidSet(asmSvc.findTemplatesByContentType(ctypeGuid));
+  }
+
+  private Set<Long> templateUuidsForSite(int siteId) {
+    Set<Long> out = new HashSet<>();
+    if (siteManager == null) {
+      return out;
+    }
+    Map<PSPair<IPSGuid, String>, Collection<IPSGuid>> assoc =
+        siteManager.findSiteTemplatesAssociations();
+    if (assoc == null) {
+      return out;
+    }
+    for (var entry : assoc.entrySet()) {
+      if (entry == null || entry.getKey() == null || entry.getValue() == null) {
+        continue;
+      }
+      IPSGuid siteGuid = entry.getKey().getFirst();
+      if (siteGuid == null || siteGuid.getUUID() != siteId) {
+        continue;
+      }
+      for (IPSGuid templateGuid : entry.getValue()) {
+        if (templateGuid != null) {
+          out.add(templateUuid(templateGuid));
+        }
+      }
+    }
+    return out;
+  }
+
+  private Set<Long> templateUuidsForCommunity(int communityId)
+      throws PSServiceSecurityException, PSNotFoundException {
+    IPSBackEndRoleMgr roles = roleManager != null ? roleManager : PSRoleMgrLocator.getBackEndRoleManager();
+    PSCommunity community =
+        roles == null ? null : roles.loadCommunity(new PSGuid(PSTypeEnum.COMMUNITY_DEF, communityId));
+    if (community == null || StringUtils.isBlank(community.getName())) {
+      throw new PSNotFoundException("Community Id: " + communityId + " not found.");
+    }
+    IPSAclService acl = aclService != null ? aclService : PSAclServiceLocator.getAclService();
+    Collection<IPSGuid> visible =
+        acl.findObjectsVisibleToCommunities(List.of(community.getName()), PSTypeEnum.TEMPLATE);
+    return toUuidSet(visible);
+  }
+
+  private Set<Long> templateUuidsForWorkflow(int workflowId)
+      throws PSAssemblyException, RepositoryException {
+    IPSContentMgr mgr = contentManager != null ? contentManager : PSContentMgrLocator.getContentMgr();
+    List<IPSNodeDefinition> defs =
+        mgr.findNodeDefinitionsByWorkflow(new PSGuid(PSTypeEnum.WORKFLOW, workflowId));
+    Set<Long> out = new HashSet<>();
+    if (defs == null) {
+      return out;
+    }
+    for (IPSNodeDefinition def : defs) {
+      if (def != null && def.getGUID() != null) {
+        out.addAll(toUuidSet(asmSvc.findTemplatesByContentType(def.getGUID())));
+      }
+    }
+    return out;
+  }
+
+  private static Set<Long> intersect(Set<Long> current, Set<Long> next) {
+    if (current == null) {
+      return new HashSet<>(next == null ? Set.of() : next);
+    }
+    if (next == null || next.isEmpty()) {
+      current.clear();
+      return current;
+    }
+    current.retainAll(next);
+    return current;
+  }
+
+  private static Set<Long> toUuidSet(Collection<IPSAssemblyTemplate> templates) {
+    Set<Long> out = new HashSet<>();
+    if (templates == null) {
+      return out;
+    }
+    for (IPSAssemblyTemplate template : templates) {
+      if (template != null && template.getGUID() != null) {
+        out.add(templateUuid(template.getGUID()));
+      }
+    }
+    return out;
+  }
+
+  private static Set<Long> toUuidSet(Iterable<IPSGuid> guids) {
+    Set<Long> out = new HashSet<>();
+    if (guids == null) {
+      return out;
+    }
+    for (IPSGuid guid : guids) {
+      if (guid != null) {
+        out.add(templateUuid(guid));
+      }
+    }
+    return out;
+  }
+
+  private static long templateUuid(IPSGuid guid) {
+    return (long) guid.getUUID();
   }
 }

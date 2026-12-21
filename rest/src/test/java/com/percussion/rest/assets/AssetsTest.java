@@ -22,6 +22,8 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.percussion.rest.errors.BackendException;
+import com.percussion.rest.errors.RestErrorCode;
+import com.percussion.rest.errors.RestExceptionBase;
 import com.percussion.rest.users.IUserAdaptor;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
@@ -132,5 +134,37 @@ public class AssetsTest {
 
     Response r = resource.getBinary("Assets/uploads/report.pdf");
     assertEquals("application/pdf", r.getHeaderString("Content-Type"));
+  }
+
+  @Test
+  void importPreview_rethrowsStructured501UnsupportedError() throws Exception {
+    RestExceptionBase unsupported =
+        new RestExceptionBase(
+            RestErrorCode.OTHER,
+            "Asset import preview is not supported",
+            "detail",
+            null,
+            Response.Status.NOT_IMPLEMENTED);
+    when(assetAdaptor.previewAssetImport(
+            any(), anyString(), anyString(), anyBoolean(), anyBoolean(), anyBoolean()))
+        .thenThrow(unsupported);
+
+    RestExceptionBase thrown =
+        assertThrows(
+            RestExceptionBase.class,
+            () -> resource.importPreview("os-folder", "/Assets/import", false, false, false));
+
+    assertEquals(501, thrown.getStatus().getStatusCode());
+  }
+
+  @Test
+  void importPreview_unexpectedFailureKeeps500Response() throws Exception {
+    when(assetAdaptor.previewAssetImport(
+            any(), anyString(), anyString(), anyBoolean(), anyBoolean(), anyBoolean()))
+        .thenThrow(new IllegalStateException("boom"));
+
+    Response response = resource.importPreview("os-folder", "/Assets/import", false, false, false);
+
+    assertEquals(500, response.getStatus());
   }
 }

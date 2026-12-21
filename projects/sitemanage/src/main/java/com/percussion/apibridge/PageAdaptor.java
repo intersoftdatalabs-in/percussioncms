@@ -141,9 +141,13 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
   private final IPSNameGenerator nameGenerator;
   private final IPSAssetService assetService;
   private final IAssetAdaptor assetAdaptor;
+  @Autowired(required = false)
   private IPSSiteDataService siteDataService;
+  @Autowired(required = false)
   private IPSContentMigrationService migrationService;
+  @Autowired(required = false)
   private IPSRecentService recentService;
+  @Autowired(required = false)
   private IPSItemService itemService;
   private IPSIdMapper idMapper;
 
@@ -180,9 +184,22 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     this.nameGenerator = nameGenerator;
     this.assetService = assetService;
     this.assetAdaptor = assetAdaptor;
+  }
+
+  /** Test seams for collaborators that Spring injects by type in production. */
+  void setSiteDataService(IPSSiteDataService siteDataService) {
     this.siteDataService = siteDataService;
+  }
+
+  void setMigrationService(IPSContentMigrationService migrationService) {
     this.migrationService = migrationService;
+  }
+
+  void setRecentService(IPSRecentService recentService) {
     this.recentService = recentService;
+  }
+
+  void setItemService(IPSItemService itemService) {
     this.itemService = itemService;
   }
 
@@ -1246,8 +1263,6 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       page.setId(psPage.getId());
       page.setDisplayName(psPage.getLinkTitle());
 
-      // Only set if auto flag off. page.setSummary(psPage.getSummary());
-
       PSTemplate template = templateService.load(psPage.getTemplateId());
 
       page.setTemplateName(template.getName());
@@ -1333,9 +1348,6 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
       getRegionInfo(baseUri, page, psPage, template);
 
-      // page.setBody(body);
-
-      // TODO: Populate Page
       return page;
     } catch (PSDataServiceException | IPSPathService.PSPathServiceException e) {
       throw new BackendException(e.getMessage(), e);

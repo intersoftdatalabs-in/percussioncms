@@ -1977,6 +1977,16 @@ Create uses the modern package/manifest model — **no Widget definition XML**.
 | `POST` | `/services/templates/{idOrName}/copy` | **Admin.** Copy a template to the new `TemplateCopy` `name` (design fields including legacy variant `assemblyUrl` / `styleSheet`, source, bindings, slots, content-type associations; source not modified; sites not copied) |
 | `DELETE` | `/services/templates/{idOrName}` | Delete a modern assembly template (204; no Widget XML) |
 
+`POST /services/templates/summaries-by-filter` accepts a wrapped `TemplateFilter` with
+`contentId`, `contentTypeId`, `siteId`, `communityId`, and `workflowId`. Populated
+(`> 0`) fields narrow the result by intersection: `contentId` resolves the item's
+content type, `contentTypeId` matches content-type template associations, `siteId`
+matches site–template associations, `communityId` matches templates visible to that
+community through ACLs, and `workflowId` matches templates for content types allowed
+in that workflow. Zero/omitted fields are ignored; when no field is populated all
+templates are returned. An unknown content item or community is **404**; template
+lookup failures are **500**.
+
 Create body is a Jackson-wrapped `TemplateDetail`:
 
 ```json
@@ -2098,7 +2108,11 @@ JSON wraps the list as `DisplayFormatList` (`{"DisplayFormatList":[…]}`) inclu
 catalog (`{"DisplayFormatList":[]}`, not a bare `[]`) and a single item as `DisplayFormat`.
 Integrators should unwrap those envelopes and read `guid.stringValue` or `guidString` (never
 assume the GUID is missing when `displayId` is present). See [Users, roles & security](id:admin-users-roles)
-for the operator Object ACL steps.
+for the operator Object ACL steps. For each format, `properties` copies the stored
+native display-format properties (for example `sortColumn`, `sortDirection`,
+`sys_community`, `folders`, `RelatedContent`, `ViewsAndSearches`): `propertyId` is the
+owning display id, single-valued properties populate `propertyValue`, and multi-valued
+properties populate `propertyValues`.
 
 Create (`POST /services/displayformats`) persists immediately (Workbench Finish, not an
 unsaved stub) and returns **201 Created** with a `Location` header pointing at
@@ -4386,6 +4400,14 @@ and rows whose asset type does not match the endpoint (image vs file) return
 **400**. Malformed CSV returns a structured **400**, a missing asset **404**, a
 non-admin caller **403**, and backend failures **500**. The response is a
 `Status` message reporting the updated and skipped row counts.
+
+### Asset import preview (unsupported)
+
+`GET /rest/assets/import` (query params `osPath`, `assetPath`, `replace`, `onlyIfDifferent`,
+`autoApprove`) is **not supported**: the CMS REST contract has no server-side OS-folder asset
+import. Administrators receive a structured **501 Not Implemented** error (`RestError`) instead of
+an empty CSV; non-admin callers receive **403**. Upload binaries through `POST /rest/assets/binary`
+instead.
 
 ## Testing tips
 
