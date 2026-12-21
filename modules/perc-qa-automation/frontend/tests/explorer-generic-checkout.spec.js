@@ -45,6 +45,7 @@ const {
   adminBasicAuthHeaders,
 } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const {
   uniqueCopyItemName,
@@ -220,9 +221,7 @@ test.describe("Explorer checkout trio for generic custom-type rows (#6651)", () 
       page.on("console", (msg) => {
         if (msg.type() === "error") jsErrors.push(msg.text());
       });
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const stamp = Date.now();
       /** @type {{ path?: string } | null} */
       let sourceFolder = null;
@@ -265,6 +264,10 @@ test.describe("Explorer checkout trio for generic custom-type rows (#6651)", () 
           { timeout: 30_000 },
         );
         await page.locator('[data-testid="action-toolbar-item-Force_Checkin"]').click();
+        const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+        await expect(confirm).toBeVisible({ timeout: 10_000 });
+        await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+        await expect(confirm).toHaveCount(0);
         expect((await forceResp).ok()).toBe(true);
         await expect(
           page.locator('[data-testid="explorer-server-actions-error"]'),
@@ -277,6 +280,7 @@ test.describe("Explorer checkout trio for generic custom-type rows (#6651)", () 
           (text) => !isKnownExplorerSitesConsoleNoise(text),
         );
         expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
       } finally {
         await page.unroute("**/pathmanagement/path/paginatedFolder**").catch(() => undefined);
         if (sourceFolder && sourceFolder.path) {

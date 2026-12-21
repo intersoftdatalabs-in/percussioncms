@@ -32,6 +32,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   explorerStatusBarUrl,
@@ -140,9 +141,7 @@ test.describe("Explorer status bar DCE parity (#6517 / #4530)", () => {
       test.setTimeout(120_000);
       const jsErrors = [];
       page.on("pageerror", (err) => jsErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await loginAsAdmin(page);
       // Fulfilled in-page: the CMS server is never hit, so no
       // server.log entries are produced by this failure path.
@@ -192,6 +191,10 @@ test.describe("Explorer status bar DCE parity (#6517 / #4530)", () => {
       );
       await expect(publishNow.first()).toBeVisible({ timeout: 15_000 });
       await publishNow.first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
 
       const operation = page.locator(
         `[data-testid="${TEST_IDS.operation}"]`,
@@ -207,6 +210,7 @@ test.describe("Explorer status bar DCE parity (#6517 / #4530)", () => {
         scope: '[data-testid="content-explorer-shell"]',
       });
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 

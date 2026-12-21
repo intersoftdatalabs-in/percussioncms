@@ -49,6 +49,7 @@ const {
   adminBasicAuthHeaders,
 } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   DELETE_TEST_IDS,
   explorerProductDeleteFolderUrl,
@@ -111,6 +112,7 @@ test.describe("Explorer Delete Folder on product route (#3646 / #3653 / #3102)",
           jsErrors.push(msg.text());
         }
       });
+      const nativeDialogs = trackNativeDialogs(page);
 
       /** @type {Array<{ url: string, method: string }>} */
       const mutations = [];
@@ -199,10 +201,6 @@ test.describe("Explorer Delete Folder on product route (#3646 / #3653 / #3102)",
           `Delete must be enabled for selected empty folder ${folderName}`,
         ).toBeEnabled();
 
-        page.once("dialog", async (dialog) => {
-          await dialog.accept();
-        });
-
         const deleteRespPromise = page.waitForResponse(
           (res) =>
             isPathmanagementDeleteFolderUrl(res.url()) &&
@@ -211,6 +209,10 @@ test.describe("Explorer Delete Folder on product route (#3646 / #3653 / #3102)",
         );
 
         await deleteBtn.click();
+        const confirm = page.locator('[data-testid="explorer-delete-confirm"]');
+        await expect(confirm).toBeVisible({ timeout: 10_000 });
+        await page.locator('[data-testid="explorer-delete-confirm-ok"]').click();
+        await expect(confirm).toHaveCount(0);
         const deleteResp = await deleteRespPromise;
         expect(
           isDeleteFolderSuccessStatus(deleteResp.status()),
@@ -251,6 +253,7 @@ test.describe("Explorer Delete Folder on product route (#3646 / #3653 / #3102)",
           (t) => !isKnownExplorerSitesConsoleNoise(t),
         );
         expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
       } finally {
         if (!deletedViaUi && seeded && seeded.path) {
           await recycleFolder(request, BASE_URL, adminBasicAuthHeaders(), {

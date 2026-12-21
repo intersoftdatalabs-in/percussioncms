@@ -30,6 +30,7 @@ const {
   seedDisposableEmptyFolder,
 } = require("./helpers/explorer-copy-item");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   explorerNewCopyUrl,
@@ -201,6 +202,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
     { tag: TAGS },
     async ({ page }) => {
       test.setTimeout(120_000);
+      const nativeDialogs = trackNativeDialogs(page);
       const posts = [];
       await page.route("**/itemmanagement/item/newCopy/**", async (route) => {
         posts.push(route.request().url());
@@ -216,15 +218,18 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
           }),
         });
       });
-      page.on("dialog", (dialog) => {
-        expect(dialog.message()).toMatch(/new copy/i);
-        void dialog.accept();
-      });
       const jsErrors = await openExplorer(page);
       const found = await selectFirstContentItem(page, "page");
       expect(found, "H2 Explorer has no selectable page").toBe(true);
       const before = await listEpoch(page);
       await clickNewCopy(page);
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-native-confirm-body"]'),
+      ).toContainText(/new copy/i);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect.poll(() => posts.length, { timeout: 15_000 }).toBe(1);
       expect(isItemNewCopyUrl(posts[0])).toBe(true);
       await expect
@@ -237,6 +242,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
         scope: `[data-testid="${TEST_IDS.shell}"]`,
       });
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -245,6 +251,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
     { tag: TAGS },
     async ({ page, request }) => {
       test.setTimeout(120_000);
+      const nativeDialogs = trackNativeDialogs(page);
       const stamp = Date.now().toString(36);
       const folderName = `qa5006a${stamp}`;
       const itemName = `qa5006i${stamp}`;
@@ -266,9 +273,6 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
           contentType: "application/json",
           body: JSON.stringify({ itemId: "9002", folderPath: "//Assets", promotable: false }),
         });
-      });
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
       });
       const jsErrors = await openExplorer(page);
       const tree = page.locator(`[data-testid="${TEST_IDS.tree}"]`);
@@ -305,6 +309,10 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
       await itemRow.click({ force: true });
       const before = await listEpoch(page);
       await clickNewCopy(page);
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect.poll(() => posts.length, { timeout: 15_000 }).toBe(1);
       expect(isItemNewCopyUrl(posts[0])).toBe(true);
       const error = page.locator(`[data-testid="${TEST_IDS.serverError}"]`);
@@ -315,6 +323,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
         })
         .toBe(true);
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -323,6 +332,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
     { tag: TAGS },
     async ({ page }) => {
       test.setTimeout(120_000);
+      const nativeDialogs = trackNativeDialogs(page);
       const posts = [];
       await page.route("**/itemmanagement/item/newCopy/**", async (route) => {
         posts.push(route.request().url());
@@ -332,19 +342,21 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
           body: "should not be called",
         });
       });
-      page.on("dialog", (dialog) => {
-        void dialog.dismiss();
-      });
       const jsErrors = await openExplorer(page);
       const found = await selectFirstContentItem(page, "page");
       expect(found, "H2 Explorer has no selectable page").toBe(true);
       const before = await listEpoch(page);
       await clickNewCopy(page);
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+      await expect(confirm).toHaveCount(0);
       await page.waitForTimeout(500);
       expect(posts).toEqual([]);
       expect(await listEpoch(page)).toBe(before);
       await expect(page.locator(`[data-testid="${TEST_IDS.serverError}"]`)).toHaveCount(0);
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -353,6 +365,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
     { tag: TAGS },
     async ({ page }) => {
       test.setTimeout(120_000);
+      const nativeDialogs = trackNativeDialogs(page);
       const posts = [];
       await page.route("**/itemmanagement/item/newCopy/**", async (route) => {
         posts.push(route.request().url());
@@ -371,9 +384,6 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
       await expect(folderRow.first()).toBeVisible({ timeout: 20_000 });
       await folderRow.first().click({ force: true });
       const before = await listEpoch(page);
-      page.once("dialog", (dialog) => {
-        void dialog.accept();
-      });
       await clickNewCopy(page);
       const error = page.locator(`[data-testid="${TEST_IDS.serverError}"]`);
       await expect(error).toBeVisible({ timeout: 10_000 });
@@ -381,6 +391,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
       expect(posts).toEqual([]);
       expect(await listEpoch(page)).toBe(before);
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -389,6 +400,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
     { tag: TAGS },
     async ({ page }) => {
       test.setTimeout(120_000);
+      const nativeDialogs = trackNativeDialogs(page);
       const posts = [];
       await page.route("**/itemmanagement/item/newCopy/**", async (route) => {
         posts.push(route.request().url());
@@ -398,9 +410,6 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
       const shell = page.locator(`[data-testid="${TEST_IDS.shell}"]`);
       await expect(shell).toHaveAttribute("data-selected-item-id", "");
       const before = await listEpoch(page);
-      page.once("dialog", (dialog) => {
-        void dialog.accept();
-      });
       await clickNewCopy(page);
       const error = page.locator(`[data-testid="${TEST_IDS.serverError}"]`);
       await expect(error).toContainText(/Select a content item first/i);
@@ -408,6 +417,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
       expect(await listEpoch(page)).toBe(before);
       expect(isNewCopySuccess(before, await listEpoch(page), "")).toBe(false);
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -417,6 +427,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
       { tag: TAGS },
       async ({ page }) => {
         test.setTimeout(120_000);
+        const nativeDialogs = trackNativeDialogs(page);
         let posts = 0;
         await page.route("**/itemmanagement/item/newCopy/**", async (route) => {
           posts += 1;
@@ -426,14 +437,15 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
             body: JSON.stringify({ message: "no" }),
           });
         });
-        page.on("dialog", (dialog) => {
-          void dialog.accept();
-        });
         const jsErrors = await openExplorer(page);
         const found = await selectFirstContentItem(page, "page");
         expect(found, "H2 Explorer has no selectable page").toBe(true);
         const before = await listEpoch(page);
         await clickNewCopy(page);
+        const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+        await expect(confirm).toBeVisible({ timeout: 10_000 });
+        await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+        await expect(confirm).toHaveCount(0);
         await expect.poll(() => posts, { timeout: 15_000 }).toBe(1);
         const error = page.locator(`[data-testid="${TEST_IDS.serverError}"]`);
         await expect(error).toBeVisible({ timeout: 10_000 });
@@ -441,6 +453,7 @@ test.describe("Explorer create a new copy of the selected item (#5006 / #4530)",
         expect(isNewCopyHttpFailure(text, status)).toBe(true);
         expect(await listEpoch(page)).toBe(before);
         expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
       },
     );
   }

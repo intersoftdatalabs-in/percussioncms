@@ -36,6 +36,7 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 
 const PRIOR_START = "09/18/2026 09:00 am";
 
@@ -216,10 +217,7 @@ test.describe("Explorer multi-select Schedule publish dates", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        expect(dialog.message()).toMatch(/every selected item/i);
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const posted = await installScheduleRoutes(page);
       await openMultiListing(page);
       await openScheduleDialog(page);
@@ -229,6 +227,13 @@ test.describe("Explorer multi-select Schedule publish dates", () => {
       await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-end"]').fill("2026-09-25T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-native-confirm-body"]'),
+      ).toContainText(/every selected item/i);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect.poll(() => posted.length).toBe(2);
       const ids = posted.map((body) => body?.ItemDates?.itemId).sort();
       expect(ids).toEqual(["42", "43"]);
@@ -247,6 +252,7 @@ test.describe("Explorer multi-select Schedule publish dates", () => {
         scope: '[data-testid="content-explorer-shell"]',
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -356,14 +362,16 @@ test.describe("Explorer multi-select Schedule publish dates", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const posted = await installScheduleRoutes(page, { aboutStatus: 403 });
       await openMultiListing(page);
       await openScheduleDialog(page);
       await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       const error = page.locator('[data-testid="explorer-server-actions-error"]');
       await expect(error).toBeVisible({ timeout: 10_000 });
       await expect(error).toContainText(/About/i);
@@ -378,6 +386,7 @@ test.describe("Explorer multi-select Schedule publish dates", () => {
       );
       await page.locator('[data-testid="explorer-schedule-cancel"]').click();
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -393,10 +402,7 @@ test.describe("Explorer multi-select Schedule publish dates", () => {
       // the locked row while Home still saves.
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
-      page.on("dialog", (dialog) => {
-        expect(dialog.message()).toMatch(/every selected item/i);
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const posted = await installScheduleRoutes(page, {
         locked: { 43: "Editor2" },
       });
@@ -408,6 +414,13 @@ test.describe("Explorer multi-select Schedule publish dates", () => {
       await page.locator('[data-testid="explorer-schedule-start"]').fill("2026-09-20T09:00");
       await page.locator('[data-testid="explorer-schedule-end"]').fill("2026-09-25T09:00");
       await page.locator('[data-testid="explorer-schedule-save"]').click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="explorer-native-confirm-body"]'),
+      ).toContainText(/every selected item/i);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       const error = page.locator('[data-testid="explorer-server-actions-error"]');
       await expect(error).toBeVisible({ timeout: 10_000 });
       await expect(error).toContainText(/About/i);
@@ -430,6 +443,7 @@ test.describe("Explorer multi-select Schedule publish dates", () => {
         scope: '[data-testid="content-explorer-shell"]',
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 });

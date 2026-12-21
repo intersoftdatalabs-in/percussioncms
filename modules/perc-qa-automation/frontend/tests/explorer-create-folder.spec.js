@@ -46,6 +46,7 @@ const {
   adminBasicAuthHeaders,
 } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   recycleFolder,
 } = require("./helpers/folder-recycle-smoke");
@@ -110,6 +111,7 @@ test.describe("Explorer Create Folder on product route (#3640 / #3102)", () => {
           jsErrors.push(msg.text());
         }
       });
+      const nativeDialogs = trackNativeDialogs(page);
 
       /** @type {Array<{ url: string, method: string, status?: number }>} */
       const mutations = [];
@@ -164,8 +166,22 @@ test.describe("Explorer Create Folder on product route (#3640 / #3102)", () => {
         "H2 Explorer tree must show Assets or Sites for Create Folder",
       ).toBe(true);
 
+      // Wait for the tree's folder-children request before creating: the
+      // shell reloads the tree from folderTreeEpoch right after create, and
+      // an in-flight stale load would otherwise satisfy that reload with the
+      // pre-create list (no new node in the tree).
+      const treeChildrenLoaded = page
+        .waitForResponse(
+          (res) =>
+            res.url().includes("/pathmanagement/path/folder/") &&
+            res.url().includes(parentLabel) &&
+            res.request().method() === "GET",
+          { timeout: 10_000 },
+        )
+        .catch(() => undefined);
       await parentNode.click({ force: true });
       await expandExplorerTreeNode(parentNode).catch(() => undefined);
+      await treeChildrenLoaded;
       await page
         .locator(`[data-testid="${CREATE_TEST_IDS.detailList}"]`)
         .waitFor({ timeout: 15_000 });
@@ -180,10 +196,6 @@ test.describe("Explorer Create Folder on product route (#3640 / #3102)", () => {
         `Create Folder must be enabled under ${parentLabel} on the product route`,
       ).toBeEnabled();
 
-      page.once("dialog", async (dialog) => {
-        await dialog.accept(folderName);
-      });
-
       const createRespPromise = page.waitForResponse(
         (res) =>
           isFoldersCreateUrl(res.url()) &&
@@ -192,6 +204,17 @@ test.describe("Explorer Create Folder on product route (#3640 / #3102)", () => {
       );
 
       await createBtn.click();
+      const prompt = page.locator(
+        '[data-testid="explorer-create-folder-prompt"]',
+      );
+      await expect(prompt).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="explorer-create-folder-prompt-input"]')
+        .fill(folderName);
+      await page
+        .locator('[data-testid="explorer-create-folder-prompt-ok"]')
+        .click();
+      await expect(prompt).toHaveCount(0);
       const createResp = await createRespPromise;
       expect(
         isCreateFolderSuccessStatus(createResp.status()),
@@ -227,6 +250,7 @@ test.describe("Explorer Create Folder on product route (#3640 / #3102)", () => {
         (t) => !isKnownExplorerSitesConsoleNoise(t),
       );
       expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
       } finally {
         if (createdItem && createdItem.path) {
           await recycleFolder(request, BASE_URL, adminBasicAuthHeaders(), {

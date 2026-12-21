@@ -26,6 +26,8 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
+const { stubMockedItemLookups } = require("./helpers/explorer-mock-lookups");
 const {
   TEST_IDS,
   copyListedOnlyAfterPost,
@@ -220,6 +222,7 @@ async function clickNewCopy(page) {
 test.describe("Explorer create a new copy of each multi-selected item (#5247, #7702)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(120_000);
+    await stubMockedItemLookups(page);
     await loginAsAdmin(page);
   });
 
@@ -228,10 +231,7 @@ test.describe("Explorer create a new copy of each multi-selected item (#5247, #7
     { tag: TAGS },
     async ({ page }) => {
       const jsErrors = watchPageErrors(page);
-      page.on("dialog", (dialog) => {
-        expect(isMultiNewCopyConfirm(dialog.message())).toBe(true);
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const { posts, homeGate, aboutGate } = await installCopyRoutes(page, {
         hold: true,
       });
@@ -240,6 +240,17 @@ test.describe("Explorer create a new copy of each multi-selected item (#5247, #7
       try {
         await openCheckedListing(page);
         await clickNewCopy(page);
+        const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+        await expect(confirm).toBeVisible({ timeout: 10_000 });
+        expect(
+          isMultiNewCopyConfirm(
+            await page
+              .locator('[data-testid="explorer-native-confirm-body"]')
+              .innerText(),
+          ),
+        ).toBe(true);
+        await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+        await expect(confirm).toHaveCount(0);
         await expect
           .poll(() => posts.some((url) => url.includes("/newCopy/42")))
           .toBe(true);
@@ -276,6 +287,7 @@ test.describe("Explorer create a new copy of each multi-selected item (#5247, #7
           scope: `[data-testid="${TEST_IDS.shell}"]`,
         });
         expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
       } finally {
         homeGate.resolve();
         aboutGate.resolve();
@@ -288,13 +300,21 @@ test.describe("Explorer create a new copy of each multi-selected item (#5247, #7
     { tag: TAGS },
     async ({ page }) => {
       const jsErrors = watchPageErrors(page);
-      page.on("dialog", (dialog) => {
-        expect(isMultiNewCopyConfirm(dialog.message())).toBe(true);
-        void dialog.dismiss();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const { posts } = await installCopyRoutes(page);
       await openCheckedListing(page);
       await clickNewCopy(page);
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      expect(
+        isMultiNewCopyConfirm(
+          await page
+            .locator('[data-testid="explorer-native-confirm-body"]')
+            .innerText(),
+        ),
+      ).toBe(true);
+      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "0",
@@ -305,6 +325,7 @@ test.describe("Explorer create a new copy of each multi-selected item (#5247, #7
         0,
       );
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -314,13 +335,21 @@ test.describe("Explorer create a new copy of each multi-selected item (#5247, #7
       { tag: TAGS },
       async ({ page }) => {
         const jsErrors = watchPageErrors(page);
-        page.on("dialog", (dialog) => {
-          expect(isMultiNewCopyConfirm(dialog.message())).toBe(true);
-          void dialog.accept();
-        });
+        const nativeDialogs = trackNativeDialogs(page);
         const { posts } = await installCopyRoutes(page, { aboutStatus: status });
         await openCheckedListing(page);
         await clickNewCopy(page);
+        const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+        await expect(confirm).toBeVisible({ timeout: 10_000 });
+        expect(
+          isMultiNewCopyConfirm(
+            await page
+              .locator('[data-testid="explorer-native-confirm-body"]')
+              .innerText(),
+          ),
+        ).toBe(true);
+        await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+        await expect(confirm).toHaveCount(0);
         const error = page.locator(`[data-testid="${TEST_IDS.serverError}"]`);
         await expect(error).toBeVisible({ timeout: 15_000 });
         const errorText = await error.innerText();
@@ -334,6 +363,7 @@ test.describe("Explorer create a new copy of each multi-selected item (#5247, #7
         expect(posts.some((url) => url.includes("/newCopy/43"))).toBe(true);
         expect(posts.some((url) => url.includes("/newCopy/7"))).toBe(false);
         expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
       },
     );
   }

@@ -40,6 +40,7 @@ const { loginAsAdmin, BASE_URL, adminBasicAuthHeaders } =
 const { isKnownExplorerSitesConsoleNoise } = require("./helpers/explorer-copy-item");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 
 const LISTING = {
   PagedItemList: {
@@ -257,11 +258,7 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
     { tags: ["@explorer", "@explorer-publish", "@explorer-all-items"] },
     async ({ page }) => {
       const { pageErrors, consoleErrors } = trackJsErrors(page);
-      const dialogs = [];
-      page.on("dialog", (dialog) => {
-        dialogs.push(dialog.message());
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const { published } = await installAllItemsRoutes(page);
       await openFolder(page);
 
@@ -299,6 +296,10 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
         '[data-testid="action-toolbar-item-Publish_Now"], [data-testid="action-toolbar-item-publish_now"]',
       );
       await publishNow.first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect.poll(() => published.length).toBe(1);
       expect(
         published.some((url) => url.includes("/publish/page/9001999")),
@@ -316,6 +317,7 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
         [...pageErrors, ...relatedConsole],
         [...pageErrors, ...relatedConsole].join(" | "),
       ).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -324,11 +326,7 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
     { tags: ["@explorer", "@explorer-publish", "@explorer-all-items"] },
     async ({ page }) => {
       const { pageErrors, consoleErrors } = trackJsErrors(page);
-      const dialogs = [];
-      page.on("dialog", (dialog) => {
-        dialogs.push(dialog.message());
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const { published } = await installAllItemsRoutes(page);
       await openFolder(page);
       const publishNow = page.locator(
@@ -336,13 +334,18 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
       );
       await expect(publishNow.first()).toBeVisible({ timeout: 15_000 });
       await publishNow.first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      const confirmBody = await page
+        .locator('[data-testid="explorer-native-confirm-body"]')
+        .innerText();
       // Folder confirm is type-neutral: items publish, nested folders do not.
-      expect(dialogs.some((text) => /Publish the items in this folder now/i.test(text))).toBe(
+      expect(/Publish the items in this folder now/i.test(confirmBody)).toBe(
         true,
       );
-      expect(dialogs.some((text) => /Other item types/i.test(text))).toBe(
-        false,
-      );
+      expect(/Other item types/i.test(confirmBody)).toBe(false);
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect.poll(() => published.length).toBe(2);
       expect(published.some((url) => url.includes("/publish/page/42"))).toBe(
         true,
@@ -368,6 +371,7 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
         [...pageErrors, ...relatedConsole],
         [...pageErrors, ...relatedConsole].join(" | "),
       ).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -376,9 +380,7 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
     { tags: ["@explorer", "@explorer-publish", "@explorer-all-items"] },
     async ({ page }) => {
       const { pageErrors, consoleErrors } = trackJsErrors(page);
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       const { published } = await installAllItemsRoutes(page, {
         genericStatus: 403,
       });
@@ -388,6 +390,10 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
       );
       await expect(publishNow.first()).toBeVisible({ timeout: 15_000 });
       await publishNow.first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect.poll(() => published.length).toBe(2);
       const banner = page.locator(
         '[data-testid="explorer-server-actions-error"]',
@@ -404,6 +410,7 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
         [...pageErrors, ...relatedConsole],
         [...pageErrors, ...relatedConsole].join(" | "),
       ).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 
@@ -412,9 +419,7 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
     { tags: ["@explorer", "@explorer-publish", "@explorer-all-items"] },
     async ({ page }) => {
       const { pageErrors, consoleErrors } = trackJsErrors(page);
-      page.on("dialog", (dialog) => {
-        void dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await installAllItemsRoutes(page, { children: { PathItem: [] } });
       await openFolder(page);
       const publishNow = page.locator(
@@ -422,6 +427,10 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
       );
       await expect(publishNow.first()).toBeVisible({ timeout: 15_000 });
       await publishNow.first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toContainText(/no items to publish/i, { timeout: 10_000 });
@@ -433,6 +442,7 @@ test.describe("Explorer publish submits all items (#6580 reversal)", () => {
         [...pageErrors, ...relatedConsole],
         [...pageErrors, ...relatedConsole].join(" | "),
       ).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
     },
   );
 });
