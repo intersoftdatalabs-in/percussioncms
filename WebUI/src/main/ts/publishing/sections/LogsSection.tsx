@@ -37,14 +37,12 @@ import {
   LOG_MAXCOUNT_OPTIONS,
   type LogStatusFilter,
 } from "../logsFilter";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 import {
   buttonStyle,
   emptyStyle,
   errorStyle,
   formRowStyle,
-  tableStyle,
-  tdStyle,
-  thStyle,
   toolbarStyle,
 } from "../publishing.styles";
 import { ItemPublishingHistoryPanel } from "../components/ItemPublishingHistoryPanel";
@@ -398,62 +396,52 @@ export function LogsSection({
       )}
 
       {visibleLogs.length > 0 && (
-        <table style={tableStyle} data-testid="publish-logs-table">
-          <thead>
-            <tr>
-              <th style={thStyle} />
-              <th style={thStyle}>{message(MSG.PUBLISH_SECTION_SITES)}</th>
-              <th style={thStyle}>{message(MSG.PUBLISH_SELECT_SERVER)}</th>
-              <th style={thStyle}>{message(MSG.PUBLISH_SECTION_STATUS)}</th>
-              <th style={thStyle}>{message(MSG.PUBLISH_FAILURE_REASON)}</th>
-              <th style={thStyle} />
-            </tr>
-          </thead>
-          <tbody>
-            {visibleLogs.map((log) => {
-              const id = String(log.jobId ?? "");
-              return (
-                <tr
-                  key={id || log.siteName}
-                  data-testid={id ? `publish-log-row-${id}` : "publish-log-row"}
-                >
-                  <td style={tdStyle}>
-                    <input
-                      type="checkbox"
-                      checked={selected.has(id)}
-                      onChange={() => toggle(id)}
-                      aria-label={`select log ${id}`}
-                    />
-                  </td>
-                  <td style={tdStyle}>{log.siteName ?? "—"}</td>
-                  <td style={tdStyle}>
-                    {String(log.serverName ?? log.pubServerName ?? "—")}
-                  </td>
-                  <td style={tdStyle}>{log.status ?? "—"}</td>
-                  <td
-                    style={tdStyle}
-                    data-testid={id ? `publish-log-error-${id}` : undefined}
-                  >
-                    {log.errorMessage && log.errorMessage.trim() !== ""
+        <SimpleCatalogTable
+          tableTestId="publish-logs-table"
+          rowTestId="publish-log-row"
+          columns={[
+            "",
+            message(MSG.PUBLISH_SECTION_SITES),
+            message(MSG.PUBLISH_SELECT_SERVER),
+            message(MSG.PUBLISH_SECTION_STATUS),
+            message(MSG.PUBLISH_FAILURE_REASON),
+            "",
+          ]}
+          rows={visibleLogs.map((log) => {
+            const id = String(log.jobId ?? "");
+            return {
+              key: id || log.siteName || `publish-log-row-${log.serverName ?? ""}`,
+              testId: id ? `publish-log-row-${id}` : "publish-log-row",
+              cells: [
+                <input
+                  type="checkbox"
+                  checked={selected.has(id)}
+                  onChange={() => toggle(id)}
+                  aria-label={`select log ${id}`}
+                />,
+                log.siteName ?? "—",
+                String(log.serverName ?? log.pubServerName ?? "—"),
+                log.status ?? "—",
+                {
+                  content:
+                    log.errorMessage && log.errorMessage.trim() !== ""
                       ? log.errorMessage
-                      : "—"}
-                  </td>
-                  <td style={tdStyle}>
-                    {id && (
-                      <button
-                        type="button"
-                        style={buttonStyle}
-                        onClick={() => void onDetails(log)}
-                      >
-                        details
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                      : "—",
+                  testId: id ? `publish-log-error-${id}` : undefined,
+                },
+                id ? (
+                  <button
+                    type="button"
+                    style={buttonStyle}
+                    onClick={() => void onDetails(log)}
+                  >
+                    details
+                  </button>
+                ) : null,
+              ],
+            };
+          })}
+        />
       )}
 
       {confirmPurge && (

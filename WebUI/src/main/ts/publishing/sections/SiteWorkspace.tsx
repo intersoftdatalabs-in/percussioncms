@@ -132,14 +132,12 @@ import {
   successPublishState,
 } from "../publishActions";
 import type { PublishActionResult } from "../publishActions";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 import {
   buttonStyle,
   emptyStyle,
   errorStyle,
   primaryButtonStyle,
-  tableStyle,
-  tdStyle,
-  thStyle,
   toolbarStyle,
 } from "../publishing.styles";
 import type {
@@ -1242,82 +1240,67 @@ export function SiteWorkspace({
                   )}
                 </p>
               ) : (
-                <table
-                  style={tableStyle}
-                  data-testid="publish-incremental-queue-list"
-                >
-                <thead>
-                  <tr>
-                    <th style={thStyle}>Id</th>
-                    <th style={thStyle}>Item</th>
-                    <th style={thStyle}>
-                      {message(MSG.PUBLISH.SECTIONS.SITE.QUEUE_STATUS_COLUMN)}
-                    </th>
-                    <th style={thStyle}>{message(MSG.PUBLISH_APPROVE_QUEUE_ITEM)}</th>
-                    <th style={thStyle}>{message(MSG.PUBLISH_UNAPPROVE_QUEUE_ITEM)}</th>
-                    <th style={thStyle}>{message(MSG.PUBLISH_REMOVE_QUEUE_ITEM)}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleQueue.map((item, idx) => {
+                <SimpleCatalogTable
+                  tableTestId="publish-incremental-queue-list"
+                  rowTestId="publish-incremental-queue-row"
+                  columns={[
+                    "Id",
+                    "Item",
+                    message(MSG.PUBLISH.SECTIONS.SITE.QUEUE_STATUS_COLUMN),
+                    message(MSG.PUBLISH_APPROVE_QUEUE_ITEM),
+                    message(MSG.PUBLISH_UNAPPROVE_QUEUE_ITEM),
+                    message(MSG.PUBLISH_REMOVE_QUEUE_ITEM),
+                  ]}
+                  rows={visibleQueue.map((item, idx) => {
                     const id = queueItemId(item);
                     const label = queueItemLabel(item);
                     const approved =
                       id !== "" &&
                       (approvedQueueIds.has(id) || queueItemApproved(item));
-                    return (
-                      <tr
-                        key={id !== "" ? id : `queue-${idx}`}
-                        data-testid="publish-incremental-queue-row"
-                      >
-                        <td style={tdStyle}>{id !== "" ? id : "—"}</td>
-                        <td style={tdStyle}>{label}</td>
-                        <td style={tdStyle}>
-                          {approved ? (
-                            <span data-testid="publish-incremental-queue-status-approved">
-                              {message(MSG.PUBLISH_QUEUE_APPROVED_BADGE)}
-                            </span>
-                          ) : (
-                            <span data-testid="publish-incremental-queue-status-pending">
-                              {message(
-                                MSG.PUBLISH.SECTIONS.SITE.QUEUE_STATUS_PENDING,
-                              )}
-                            </span>
-                          )}
-                        </td>
-                        <td style={tdStyle}>
-                          {id !== "" &&
-                          (approvedQueueIds.has(id) ||
-                            queueItemApproved(item)) && (
+                    return {
+                      key: id !== "" ? id : `queue-${idx}`,
+                      testId: "publish-incremental-queue-row",
+                      cells: [
+                        id !== "" ? id : "—",
+                        label,
+                        approved ? (
+                          <span data-testid="publish-incremental-queue-status-approved">
+                            {message(MSG.PUBLISH_QUEUE_APPROVED_BADGE)}
+                          </span>
+                        ) : (
+                          <span data-testid="publish-incremental-queue-status-pending">
+                            {message(
+                              MSG.PUBLISH.SECTIONS.SITE.QUEUE_STATUS_PENDING,
+                            )}
+                          </span>
+                        ),
+                        <>
+                          {approved && (
                             <span data-testid="publish-incremental-queue-approved">
                               {message(MSG.PUBLISH_QUEUE_APPROVED_BADGE)}
                             </span>
                           )}{" "}
-                        <button
-                          type="button"
-                          style={buttonStyle}
-                          disabled={id === "" || actionState === "starting"}
-                          data-testid="publish-incremental-queue-approve"
-                          onClick={() => void approveOneQueueItem(id)}
-                        >
-                          {message(MSG.PUBLISH_APPROVE_QUEUE_ITEM)}
-                        </button>
-                      </td>
-                      <td style={tdStyle}>
-                        {id !== "" &&
-                          (approvedQueueIds.has(id) || queueItemApproved(item)) && (
-                            <button
-                              type="button"
-                              style={buttonStyle}
-                              disabled={actionState === "starting"}
-                              data-testid="publish-incremental-queue-unapprove"
-                              onClick={() => void unapproveOneQueueItem(id)}
-                            >
-                              {message(MSG.PUBLISH_UNAPPROVE_QUEUE_ITEM)}
-                            </button>
-                          )}
-                      </td>
-                      <td style={tdStyle}>
+                          <button
+                            type="button"
+                            style={buttonStyle}
+                            disabled={id === "" || actionState === "starting"}
+                            data-testid="publish-incremental-queue-approve"
+                            onClick={() => void approveOneQueueItem(id)}
+                          >
+                            {message(MSG.PUBLISH_APPROVE_QUEUE_ITEM)}
+                          </button>
+                        </>,
+                        approved ? (
+                          <button
+                            type="button"
+                            style={buttonStyle}
+                            disabled={actionState === "starting"}
+                            data-testid="publish-incremental-queue-unapprove"
+                            onClick={() => void unapproveOneQueueItem(id)}
+                          >
+                            {message(MSG.PUBLISH_UNAPPROVE_QUEUE_ITEM)}
+                          </button>
+                        ) : null,
                         <button
                           type="button"
                           style={buttonStyle}
@@ -1326,13 +1309,11 @@ export function SiteWorkspace({
                           onClick={() => void removeOneQueueItem(id)}
                         >
                           {message(MSG.PUBLISH_REMOVE_QUEUE_ITEM)}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-                </tbody>
-                </table>
+                        </button>,
+                      ],
+                    };
+                  })}
+                />
               )}
             </>
           )}
@@ -1342,10 +1323,12 @@ export function SiteWorkspace({
               <h4 style={{ fontSize: "0.95rem" }}>
                 {message(MSG.PUBLISH_RELATED_ITEMS_FOR_APPROVAL)}
               </h4>
-              <table style={tableStyle}>
-                <thead>
-                  <tr>
-                    <th style={thStyle}>
+              <SimpleCatalogTable
+                tableTestId="publish-related-approval-table"
+                rowTestId="publish-related-row"
+                columns={[
+                  {
+                    label: (
                       <input
                         type="checkbox"
                         checked={allRelatedSelected}
@@ -1357,40 +1340,34 @@ export function SiteWorkspace({
                         )}
                         data-testid="publish-related-select-all"
                       />
-                    </th>
-                    <th style={thStyle}>
-                      {message(MSG.PUBLISH.SECTIONS.SITE.ITEM_HEADING)}
-                    </th>
-                    <th style={thStyle}>
-                      {message(MSG.PUBLISH.SECTIONS.SITE.ID_HEADING)}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {relatedPreview.map((item, idx) => {
-                    const id = relatedItemId(item) ?? `row-${idx}`;
-                    const selectable = relatedItemId(item) != null;
-                    return (
-                      <tr key={id}>
-                        <td style={tdStyle}>
-                          {selectable && (
-                            <input
-                              type="checkbox"
-                              checked={selectedRelated.has(id)}
-                              onChange={() => toggleRelated(id)}
-                              aria-label={message(
-                                MSG.PUBLISH.SECTIONS.SITE.APPROVE_RELATED_ARIA,
-                              ).replace("{0}", id)}
-                            />
-                          )}
-                        </td>
-                        <td style={tdStyle}>{relatedItemLabel(item)}</td>
-                        <td style={tdStyle}>{id}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    ),
+                  },
+                  message(MSG.PUBLISH.SECTIONS.SITE.ITEM_HEADING),
+                  message(MSG.PUBLISH.SECTIONS.SITE.ID_HEADING),
+                ]}
+                rows={relatedPreview.map((item, idx) => {
+                  const id = relatedItemId(item) ?? `row-${idx}`;
+                  const selectable = relatedItemId(item) != null;
+                  return {
+                    key: id,
+                    testId: null,
+                    cells: [
+                      selectable ? (
+                        <input
+                          type="checkbox"
+                          checked={selectedRelated.has(id)}
+                          onChange={() => toggleRelated(id)}
+                          aria-label={message(
+                            MSG.PUBLISH.SECTIONS.SITE.APPROVE_RELATED_ARIA,
+                          ).replace("{0}", id)}
+                        />
+                      ) : null,
+                      relatedItemLabel(item),
+                      id,
+                    ],
+                  };
+                })}
+              />
               <p
                 style={{ fontSize: "0.85rem", color: "#555" }}
                 data-testid="publish-related-approval-count"

@@ -41,6 +41,7 @@ import {
   type ItemRevisionsSummary,
 } from "../api/contentExplorer/itemRevisionsApi";
 import type { MenuAction } from "../api/contentExplorer/types";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { message } from "../i18n/message";
 import {
   loadAssemblyTemplates,
@@ -169,37 +170,6 @@ function itemLabel(items: AssemblyCompareItem[], contentId: number): string {
 
 function fieldCellValue(value: string): string {
   return value === "" ? "—" : value;
-}
-
-interface FieldRowProps {
-  row: AssemblyCompareField;
-  rev1: number;
-  rev2: number;
-}
-
-function FieldRow({ row, rev1, rev2 }: FieldRowProps): React.ReactElement {
-  return (
-    <tr
-      data-testid={`assembly-compare-field-${row.name}`}
-      data-changed={row.changed ? "true" : "false"}
-      className={row.changed ? styles.changedRow : undefined}
-    >
-      <th scope="row" title={row.name}>
-        {row.label || row.name}
-      </th>
-      <td title={`${message(ASSEMBLY_MSG.COMPARE_REV1)} ${rev1}`}>
-        {fieldCellValue(row.leftValue)}
-      </td>
-      <td title={`${message(ASSEMBLY_MSG.COMPARE_REV2)} ${rev2}`}>
-        {fieldCellValue(row.rightValue)}
-      </td>
-      <td className={styles.statusCell}>
-        {row.changed
-          ? message(ASSEMBLY_MSG.COMPARE_CHANGED)
-          : message(ASSEMBLY_MSG.COMPARE_SAME)}
-      </td>
-    </tr>
-  );
 }
 
 interface SlotListProps {
@@ -677,30 +647,54 @@ export function AssemblyCompareHost({
                 : message(ASSEMBLY_MSG.COMPARE_NO_FIELDS)}
             </div>
           ) : (
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th scope="col">{message(ASSEMBLY_MSG.FIELDS)}</th>
-                  <th scope="col">{`${message(ASSEMBLY_MSG.COMPARE_REV1)} ${
-                    compare.rev1
-                  }`}</th>
-                  <th scope="col">{`${message(ASSEMBLY_MSG.COMPARE_REV2)} ${
-                    compare.rev2
-                  }`}</th>
-                  <th scope="col"> </th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleFields.map((row) => (
-                  <FieldRow
-                    key={row.name}
-                    row={row}
-                    rev1={compare.rev1}
-                    rev2={compare.rev2}
-                  />
-                ))}
-              </tbody>
-            </table>
+            <SimpleCatalogTable
+              tableTestId="assembly-compare-fields-table"
+              tableClassName={styles.table}
+              wrapInScrollContainer={false}
+              rowTestId="assembly-compare-field"
+              columns={[
+                { label: message(ASSEMBLY_MSG.FIELDS), scope: "col" },
+                {
+                  label: `${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`,
+                  scope: "col",
+                },
+                {
+                  label: `${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`,
+                  scope: "col",
+                },
+                { label: " ", scope: "col" },
+              ]}
+              rows={visibleFields.map((row) => ({
+                key: row.name,
+                testId: `assembly-compare-field-${row.name}`,
+                dataAttrs: {
+                  "data-changed": row.changed ? "true" : "false",
+                },
+                className: row.changed ? styles.changedRow : undefined,
+                cells: [
+                  {
+                    content: row.label || row.name,
+                    header: true,
+                    scope: "row",
+                    title: row.name,
+                  },
+                  {
+                    content: fieldCellValue(row.leftValue),
+                    title: `${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`,
+                  },
+                  {
+                    content: fieldCellValue(row.rightValue),
+                    title: `${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`,
+                  },
+                  {
+                    content: row.changed
+                      ? message(ASSEMBLY_MSG.COMPARE_CHANGED)
+                      : message(ASSEMBLY_MSG.COMPARE_SAME),
+                    className: styles.statusCell,
+                  },
+                ],
+              }))}
+            />
           )}
         </section>
       ) : null}

@@ -26,6 +26,10 @@ import {
 import { parseRoleNameList } from "../../api/jsonList";
 import type { WorkflowDef } from "../../api/developer/types";
 import { PATHS } from "../../api/paths";
+import {
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "../../components/CatalogTable";
 import { message } from "../../i18n/message";
 import { WF_ADMIN_MSG } from "../messages";
 import { WorkflowDefinition, WorkflowEditor } from "./WorkflowEditor";
@@ -486,60 +490,74 @@ export const WorkflowSection: React.FC = () => {
         </div>
       )}
 
-      <table className="perc-table" style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr style={{ borderBottom: "2px solid #ccc", textAlign: "left" }}>
-            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.WORKFLOW_NAME)}</th>
-            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.IS_DEFAULT)}</th>
-            <th style={{ padding: "8px" }}>{message(WF_ADMIN_MSG.STAGING_ROLE)}</th>
-            <th style={{ padding: "8px", textAlign: "right" }}>{message(WF_ADMIN_MSG.TABLE_ACTIONS)}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {workflows.length === 0 ? (
-            <tr>
-              <td colSpan={4} style={{ padding: "16px", textAlign: "center", color: "#666" }}>
-                {message(WF_ADMIN_MSG.NO_WORKFLOWS_FOUND)}
-              </td>
-            </tr>
-          ) : (
-            workflows.map((wf) => (
-              <tr key={wf.name} style={{ borderBottom: "1px solid #eee" }} data-testid={`workflow-row-${wf.name}`}>
-                <td style={{ padding: "8px", fontWeight: 600 }}>{wf.name}</td>
-                <td style={{ padding: "8px" }}>
-                  {wf.isDefault ? (
-                    <span style={{ background: "#5cb85c", color: "#fff", padding: "2px 8px", borderRadius: "10px", fontSize: "12px" }}>
-                      {message(WF_ADMIN_MSG.IS_DEFAULT)}
-                    </span>
-                  ) : (
-                    "-"
-                  )}
-                </td>
-                <td style={{ padding: "8px" }}>{wf.stagingRoleId || <em>{message(WF_ADMIN_MSG.NONE)}</em>}</td>
-                <td style={{ padding: "8px", textAlign: "right" }}>
-                  <button
-                    type="button"
-                    onClick={() => handleEdit(wf)}
-                    style={{ marginRight: "8px" }}
-                    data-testid={`edit-wf-${wf.name}`}
-                  >
-                    {message(WF_ADMIN_MSG.EDIT)}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={wf.isDefault}
-                    onClick={() => handleDelete(wf)}
-                    style={{ color: wf.isDefault ? "#ccc" : "#d9534f" }}
-                    data-testid={`delete-wf-${wf.name}`}
-                  >
-                    {message(WF_ADMIN_MSG.DELETE)}
-                  </button>
-                </td>
-              </tr>
-            ))
-          )}
-        </tbody>
-      </table>
+      <SimpleCatalogTable
+        tableTestId="perc-workflow-table"
+        tableClassName="perc-table"
+        rowTestId="workflow-row"
+        columns={[
+          message(WF_ADMIN_MSG.WORKFLOW_NAME),
+          message(WF_ADMIN_MSG.IS_DEFAULT),
+          message(WF_ADMIN_MSG.STAGING_ROLE),
+          { label: message(WF_ADMIN_MSG.TABLE_ACTIONS), style: { textAlign: "right" } },
+        ]}
+        rows={
+          workflows.length === 0
+            ? [
+                {
+                  key: "empty",
+                  testId: null,
+                  cells: [
+                    {
+                      content: message(WF_ADMIN_MSG.NO_WORKFLOWS_FOUND),
+                      colSpan: 4,
+                      style: { padding: "16px", textAlign: "center", color: "#666" },
+                    },
+                  ],
+                } satisfies SimpleCatalogRow,
+              ]
+            : workflows.map(
+                (wf): SimpleCatalogRow => ({
+                  key: wf.name,
+                  testId: `workflow-row-${wf.name}`,
+                  cells: [
+                    { content: wf.name, style: { fontWeight: 600 } },
+                    wf.isDefault ? (
+                      <span style={{ background: "#5cb85c", color: "#fff", padding: "2px 8px", borderRadius: "10px", fontSize: "12px" }}>
+                        {message(WF_ADMIN_MSG.IS_DEFAULT)}
+                      </span>
+                    ) : (
+                      "-"
+                    ),
+                    wf.stagingRoleId || <em>{message(WF_ADMIN_MSG.NONE)}</em>,
+                    {
+                      content: (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(wf)}
+                            style={{ marginRight: "8px" }}
+                            data-testid={`edit-wf-${wf.name}`}
+                          >
+                            {message(WF_ADMIN_MSG.EDIT)}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={wf.isDefault}
+                            onClick={() => handleDelete(wf)}
+                            style={{ color: wf.isDefault ? "#ccc" : "#d9534f" }}
+                            data-testid={`delete-wf-${wf.name}`}
+                          >
+                            {message(WF_ADMIN_MSG.DELETE)}
+                          </button>
+                        </>
+                      ),
+                      style: { textAlign: "right" },
+                    },
+                  ],
+                }),
+              )
+        }
+      />
     </div>
   );
 };

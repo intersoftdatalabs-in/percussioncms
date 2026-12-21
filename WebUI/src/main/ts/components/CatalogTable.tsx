@@ -97,6 +97,14 @@ export type SimpleCatalogCellSpec = {
   rowSpan?: number;
   /** Optional `className` on the `<td>` (e.g. CSS-module empty-state styling). */
   className?: string;
+  /**
+   * Render as a row-header `<th>` instead of a `<td>` (e.g. Assembly
+   * compare field rows, #8732). Pair with `scope="row"` to preserve the
+   * legacy AT header semantics.
+   */
+  header?: boolean;
+  /** Optional `scope` on a header cell (`header: true`). */
+  scope?: "col" | "row" | "colgroup" | "rowgroup";
   /** Extra cell style merged after the default cell padding. */
   style?: React.CSSProperties;
   /** Optional `data-*` attributes on the `<td>` (`data-testid` uses `testId`). */
@@ -237,7 +245,8 @@ function rowDataProps(
  *
  * Admin &amp; Tools migration (#8731) added back-compatible hooks: cell
  * `colSpan`/`rowSpan`/`className` (empty-state and expanded-detail rows) and
- * `tableClassName` (CSS-module table styling).
+ * `tableClassName` (CSS-module table styling). Assembly compare (#8732)
+ * added cell `header`/`scope` so body row-header cells render as `<th>`.
  */
 export function SimpleCatalogTable({
   tableTestId,
@@ -363,6 +372,28 @@ export function SimpleCatalogTable({
             >
               {r.cells.map((cell, i) => {
                 if (isCellSpec(cell)) {
+                  const cellStyle = {
+                    padding: "var(--perc-catalog-cell-padding, 8px)",
+                    ...cell.style,
+                  };
+                  if (cell.header) {
+                    return (
+                      <th
+                        key={i}
+                        data-testid={cell.testId}
+                        title={cell.title}
+                        aria-label={cell.ariaLabel}
+                        scope={cell.scope}
+                        colSpan={cell.colSpan}
+                        rowSpan={cell.rowSpan}
+                        className={cell.className}
+                        {...rowDataProps(cell.dataAttrs)}
+                        style={cellStyle}
+                      >
+                        {cell.content}
+                      </th>
+                    );
+                  }
                   return (
                     <td
                       key={i}
@@ -373,10 +404,7 @@ export function SimpleCatalogTable({
                       rowSpan={cell.rowSpan}
                       className={cell.className}
                       {...rowDataProps(cell.dataAttrs)}
-                      style={{
-                        padding: "var(--perc-catalog-cell-padding, 8px)",
-                        ...cell.style,
-                      }}
+                      style={cellStyle}
                     >
                       {cell.content}
                     </td>
