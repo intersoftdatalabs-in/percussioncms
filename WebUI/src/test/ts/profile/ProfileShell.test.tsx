@@ -187,8 +187,9 @@ describe("ProfileShell", () => {
       expect(screen.getByTestId("perc-profile-preferences")).toBeTruthy();
       expect(screen.getByTestId("perc-profile-avatar")).toBeTruthy();
     });
-    // Scope to section status testids — avoid document-wide "Coming soon" text match.
-    expect(PROFILE_MSG.COMING_SOON).toContain("Coming soon");
+    // #8733: the unreachable COMING_SOON fallback and its section-status
+    // placeholders are deleted; no section renders a status placeholder.
+    expect(PROFILE_MSG).not.toHaveProperty("COMING_SOON");
     for (const statusId of [
       "perc-profile-section-account-status",
       "perc-profile-section-security-status",

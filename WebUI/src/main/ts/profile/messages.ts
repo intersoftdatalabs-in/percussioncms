@@ -38,8 +38,6 @@ export const PROFILE_MSG = {
   SECTION_AVATAR: "perc.ui.profile.modern@Avatar",
   SECTION_AVATAR_BODY:
     "perc.ui.profile.modern@Choose the email used for your Gravatar avatar and preview how it appears in the header.",
-  COMING_SOON: "perc.ui.profile.modern@Coming soon",
-
   // Security / password section (#2394)
   SECURITY_LOADING: "perc.ui.profile.modern@Loading security settings…",
   SECURITY_LOAD_ERROR:

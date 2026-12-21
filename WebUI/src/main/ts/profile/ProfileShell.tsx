@@ -138,7 +138,6 @@ export function ProfileShell(
           const isAccount = section.id === "account";
           const isSecurity = section.id === "security";
           const isPreferences = section.id === "preferences";
-          const isAvatar = section.id === "avatar";
           return (
             <section
               key={section.id}
@@ -158,22 +157,16 @@ export function ProfileShell(
               <p className={styles.sectionBody} {...i18nKeyAttr(section.bodyKey)}>
                 {message(section.bodyKey)}
               </p>
+              {/* All four ProfileSectionId sections are live (#8733);
+                  the trailing branch is the exhaustive avatar case. */}
               {isAccount ? (
                 <AccountSection />
               ) : isSecurity ? (
                 <SecuritySection />
               ) : isPreferences ? (
                 <PreferencesSection />
-              ) : isAvatar ? (
-                <AvatarSection />
               ) : (
-                <p
-                  className={styles.comingSoon}
-                  data-testid={`${section.testId}-status`}
-                  {...i18nKeyAttr(PROFILE_MSG.COMING_SOON)}
-                >
-                  {message(PROFILE_MSG.COMING_SOON)}
-                </p>
+                <AvatarSection />
               )}
             </section>
           );

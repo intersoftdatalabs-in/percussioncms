@@ -10,7 +10,6 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -23,17 +22,31 @@
  *   <li>folder-only picker mode (Architecture create-from-folder) selects a
  *       folder from the ExplorerTree and from the DetailList and confirms the
  *       folder path;</li>
- *   <li>multi-select mode renders DetailList row checkboxes and counts the
- *       checked rows;</li>
- *   <li>inline preview renders for a focused page item and reports through
- *       {@code onPreviewChange}.</li>
+ *   <li>item picker mode (Assembly slot-add dialog,
+ *       {@code spa.jsp?entry=assembly}) selects an item row, reports the
+ *       selection summary, and confirm closes the picker through the SPA
+ *       host's {@code onConfirm};</li>
+ *   <li>inline preview pane renders an iframe for a focused page item.</li>
  * </ul>
  *
- * <p>The Architecture folder picker reads the live CMS folder tree. The
- * multi-select / preview checks mount the registered ContentBrowser component
- * on the live architecture SPA page through the product bridge
- * ({@code window.PercModernUI.mount}); the page preview iframe response is
- * stubbed so the assertion is deterministic.</p>
+ * <p>#8733: this spec no longer mounts ContentBrowser through the legacy
+ * PercModernUI bridge; it was the last live call site of that mount API
+ * outside {@code bridge.ts} itself. Every leg now drives a real
+ * SPA host — Architecture for the folder picker and the Assembly slot-add
+ * dialog for the item picker (the established SPA picker home since
+ * #8173; see {@code host-page-picker.spec.js} /
+ * {@code host-asset-picker.spec.js}). The assembly host is stubbed
+ * hermetically (fixture ids 42/7, canvas with one slot); the ContentBrowser
+ * tree itself reads the live CMS folder tree, and the preview-location /
+ * assembler render responses are stubbed so the iframe assertion is
+ * deterministic.</p>
+ *
+ * <p>The bridge-only {@code multiSelect: true} and {@code onPreviewChange}
+ * host-callback legs have no live SPA host (every product host mounts
+ * ContentBrowser single-select without a preview callback), so they are not
+ * ported here; that contract remains covered by the Vitest suites in
+ * {@code WebUI/src/test/ts/contentBrowser/ContentBrowser.test.tsx}
+ * (multiSelect toggle/activate and onPreviewChange cases).</p>
  *
  * <p>Run from {@code modules/perc-qa-automation/frontend}:</p>
  * <pre>
@@ -51,6 +64,15 @@ function architectureUrl(extra = {}) {
     ...extra,
   });
   return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?${q.toString()}`;
+}
+
+function assemblySpaUrl(query = "") {
+  const params = new URLSearchParams(
+    query.startsWith("?") ? query.slice(1) : query,
+  );
+  params.set("entry", "assembly");
+  params.set("_", String(Date.now()));
+  return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?${params.toString()}`;
 }
 
 /** Open the create-from-folder ContentBrowser in folder mode. */
@@ -87,42 +109,183 @@ async function openFolderBrowser(page) {
   return dialog;
 }
 
-/** Mount ContentBrowser on the live SPA page through the product bridge. */
-async function mountContentBrowser(page, props) {
-  await page.goto(architectureUrl(), { waitUntil: "domcontentloaded" });
-  await expect(page.locator('[data-testid="perc-architecture-shell"]')).toBeVisible({
-    timeout: 30_000,
-  });
-  await page.waitForFunction(
-    () => Boolean(window.PercModernUI && window.PercModernUI.mount),
-    null,
-    { timeout: 20_000 },
+/** Hermetic assembly host stubs (fixture ids 42/7; canvas with one slot). */
+async function stubAssemblyHost(page) {
+  await page.route(
+    "**/services/itemmanagement/workflow/getTransitions/**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ItemStateTransition: {
+            itemId: "42",
+            stateName: "Draft",
+            transitionTriggers: ["Approve"],
+            commentRequiredTriggers: [],
+            assigneeRequiredTriggers: [],
+          },
+        }),
+      });
+    },
   );
-  await page.evaluate((rawProps) => {
-    const host = document.createElement("div");
-    host.id = "cb-parity-host";
-    host.style.cssText =
-      "position:fixed;inset:0;z-index:2147483647;background:#fff;overflow:auto;padding:16px;";
-    document.body.appendChild(host);
-    window.__cbPreviewEvents = [];
-    window.__cbConfirmed = null;
-    window.PercModernUI.mount("cb-parity-host", "ContentBrowser", {
-      onConfirm: (selection) => {
-        window.__cbConfirmed = selection;
-      },
-      onCancel: () => undefined,
-      onPreviewChange: (info) => {
-        window.__cbPreviewEvents.push(info);
-      },
-      ...rawProps,
+  await page.route("**/services/actions/find/templates/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ActionMenuList: [
+          {
+            name: "rffPgGeneric",
+            label: "Generic Page",
+            url: "../assembler/render?sys_template=7",
+            sortRank: 0,
+            type: "MENUITEM",
+          },
+        ],
+      }),
     });
-  }, props);
-  const dialog = page.locator("#cb-parity-host [data-testid='content-browser']");
-  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  });
+  await page.route("**/rest/editor/items/**/checkout", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
+  await page.route("**/itemmanagement/item/fields/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        contentId: "42",
+        contentType: "percPage",
+        name: "Home",
+        checkoutUser: "Admin",
+        fields: [{ name: "sys_title", value: "Home" }],
+      }),
+    });
+  });
+  await page.route("**/services/contenttypes/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        name: "percPage",
+        fields: [{ name: "sys_title", label: "Title", control: "sys_EditBox" }],
+      }),
+    });
+  });
+  await page.route(
+    "**/services/assembly/preview-location**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+          contentId: 42,
+          templateId: 7,
+          revision: 1,
+        }),
+      });
+    },
+  );
+  await page.route(
+    "**/services/assembly/slot-relationships/canvas**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ownerId: 42,
+          templateId: 7,
+          slots: [
+            {
+              slotId: 3,
+              name: "sidebar",
+              label: "Sidebar",
+              items: [],
+            },
+          ],
+        }),
+      });
+    },
+  );
+  await page.route("**/assembler/render**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<html><body><p>ContentBrowser preview stub</p></body></html>",
+    });
+  });
+  await page.route("**/pagemanagement/render/page/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<html><body><p>ContentBrowser preview stub</p></body></html>",
+    });
+  });
+  await page.route(
+    "**/itemmanagement/workflow/checkOut/**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: "{}",
+      });
+    },
+  );
+}
+
+/** Open the slot-add ContentBrowser picker in the Assembly SPA host. */
+async function openSlotAddBrowser(page) {
+  await stubAssemblyHost(page);
+  await page.goto(assemblySpaUrl("contentId=42&templateId=7"), {
+    waitUntil: "domcontentloaded",
+  });
+  await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.locator('[data-testid="assembly-slot-bar"]')).toBeVisible();
+  await page.locator('[data-testid="assembly-slot-3"]').click();
+  const add = page.locator('[data-testid="assembly-slot-add"]');
+  await expect(add).toBeEnabled({ timeout: 15_000 });
+  await add.click();
+  const dialog = page.locator('[data-testid="content-browser"]');
+  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.locator('[data-testid="assembly-slot-add-dialog"]'),
+  ).toBeVisible({ timeout: 15_000 });
   return dialog;
 }
 
-test.describe("ContentBrowser picker contract parity (#8340)", () => {
+/**
+ * Browse the picker DetailList from the root to
+ * {@code /Sites/Corporate_Investments/Pages} by clicking folder rows, so
+ * the assertions run against item rows on the live H2 tree.
+ */
+async function navigatePickerToPagesFolder(dialog) {
+  for (const folderName of ["Sites", "Corporate_Investments", "Pages"]) {
+    const folderRow = dialog
+      .locator('[data-testid^="detail-row-"][data-row-kind="folder"]')
+      .filter({ hasText: folderName })
+      .first();
+    await expect(folderRow, `picker folder row ${folderName}`).toBeVisible({
+      timeout: 30_000,
+    });
+    await folderRow.click();
+  }
+  const itemRows = dialog.locator(
+    '[data-testid^="detail-row-"][data-row-kind="item"]',
+  );
+  await expect(itemRows.first(), "picker item rows under Pages").toBeVisible({
+    timeout: 30_000,
+  });
+  return itemRows;
+}
+
+test.describe("ContentBrowser picker contract parity (#8340, #8733)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
     await loginAsAdmin(page);
@@ -171,65 +334,30 @@ test.describe("ContentBrowser picker contract parity (#8340)", () => {
     ).toHaveValue(/\/Sites\//);
   });
 
-  test("multi-select mode renders DetailList row checkboxes and counts checked rows", async ({
+  test("item picker in the Assembly SPA slot-add dialog selects an item row and confirm closes the picker", async ({
     page,
   }) => {
-    const dialog = await mountContentBrowser(page, {
-      mode: "select",
-      multiSelect: true,
-      roots: "sites",
-      initialPath: "/Sites/Corporate_Investments/Pages",
-      enablePreview: false,
-    });
-    const itemRows = dialog.locator(
-      '[data-testid^="detail-row-"][data-row-kind="item"]',
-    );
-    const checkboxes = itemRows.locator(
-      '[data-testid^="detail-select-"]:not([data-testid="detail-select-all"])',
-    );
-    await expect(checkboxes.first()).toBeVisible({ timeout: 30_000 });
-    await expect(dialog.locator('[data-testid="detail-select-all"]')).toBeVisible();
-    expect(await checkboxes.count()).toBeGreaterThanOrEqual(2);
-    await checkboxes.nth(0).click();
-    await checkboxes.nth(1).click();
+    const dialog = await openSlotAddBrowser(page);
+    const itemRows = await navigatePickerToPagesFolder(dialog);
+    await itemRows.first().click();
     await expect(
       dialog.locator('[data-testid="content-browser-selection-summary"]'),
-    ).toHaveText("2 selected", { timeout: 10_000 });
-    await expect(checkboxes.nth(0)).toBeChecked();
-    await expect(checkboxes.nth(1)).toBeChecked();
+    ).toHaveText("1 selected", { timeout: 10_000 });
+    const confirm = dialog.locator('[data-testid="content-browser-confirm"]');
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+    await expect(
+      page.locator('[data-testid="assembly-slot-add-dialog"]'),
+    ).toBeHidden({ timeout: 15_000 });
   });
 
-  test("inline preview pane renders for a focused page and reports through onPreviewChange", async ({
+  test("inline preview pane renders for a focused page item in the Assembly SPA slot-add dialog", async ({
     page,
   }) => {
-    await page.route("**/pagemanagement/render/page/**", async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "text/html",
-        body: "<html><body><p>ContentBrowser preview stub</p></body></html>",
-      });
-    });
-    await page.route("**/assembler/render**", async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "text/html",
-        body: "<html><body><p>ContentBrowser assembler preview stub</p></body></html>",
-      });
-    });
-    const dialog = await mountContentBrowser(page, {
-      mode: "select",
-      multiSelect: false,
-      roots: "sites",
-      initialPath: "/Sites/Corporate_Investments/Pages",
-      enablePreview: true,
-    });
+    const dialog = await openSlotAddBrowser(page);
     const previewPane = dialog.locator('[data-testid="content-browser-preview"]');
     await expect(previewPane).toBeVisible();
-    const itemRows = dialog.locator(
-      '[data-testid^="detail-row-"][data-row-kind="item"]',
-    );
-    await expect(itemRows.first()).toBeVisible({ timeout: 30_000 });
-    const targetId = await itemRows.first().getAttribute("data-item-id");
+    const itemRows = await navigatePickerToPagesFolder(dialog);
     await itemRows.first().click();
     const frame = dialog.locator('[data-testid="content-browser-preview-frame"]');
     await expect(frame).toBeVisible({ timeout: 15_000 });
@@ -237,14 +365,8 @@ test.describe("ContentBrowser picker contract parity (#8340)", () => {
       "src",
       /pagemanagement\/render\/page\/|assembler\/render/,
     );
-    await page.waitForFunction(
-      (id) => {
-        const events = window.__cbPreviewEvents || [];
-        const last = events[events.length - 1];
-        return Boolean(last && last.item && last.item.id === id && last.url);
-      },
-      targetId,
-      { timeout: 15_000 },
-    );
+    await expect(
+      dialog.locator('[data-testid="content-browser-selection-summary"]'),
+    ).toHaveText("1 selected", { timeout: 10_000 });
   });
 });
