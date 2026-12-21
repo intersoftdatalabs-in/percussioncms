@@ -41,6 +41,7 @@ import {
 } from "../api/contentExplorer/translationsApi";
 import { formatApiError } from "../api/client";
 import { message } from "../i18n/message";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { parseExplorerContentId } from "./menuCatalogLoad";
 import { EXPLORER_MSG } from "./messages";
 
@@ -574,53 +575,59 @@ export function TranslationsPanel(
                 {message(EXPLORER_MSG.TRANSLATIONS_VARIANTS_NO_MATCH)}
               </p>
             ) : (
-              <table
-                data-testid="translations-variants-table"
-                style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}
-              >
-                <thead>
-                  <tr>
-                    <th scope="col" style={{ textAlign: "left", padding: 4 }}>
-                      {message(EXPLORER_MSG.TRANSLATIONS_COL_LOCALE)}
-                    </th>
-                    <th scope="col" style={{ textAlign: "left", padding: 4 }}>
-                      {message(EXPLORER_MSG.TRANSLATIONS_COL_ROLE)}
-                    </th>
-                    <th scope="col" style={{ textAlign: "left", padding: 4 }}>
-                      {message(EXPLORER_MSG.TRANSLATIONS_COL_CONTENT_ID)}
-                    </th>
-                    <th scope="col" style={{ textAlign: "left", padding: 4 }}>
-                      {message(EXPLORER_MSG.TRANSLATIONS_COL_OPEN)}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleVariants.map((v) => (
-                <tr
-                  key={`${v.contentId}-${v.locale ?? ""}-${v.role ?? ""}`}
-                  data-testid={`translations-variant-row-${v.contentId}`}
-                >
-                  <td style={{ padding: 4 }}>{v.locale ?? "—"}</td>
-                  <td style={{ padding: 4 }}>{roleLabel(v.role)}</td>
-                  <td style={{ padding: 4 }}>{v.contentId}</td>
-                  <td style={{ padding: 4 }}>
-                    <button
-                      type="button"
-                      data-testid={`translations-open-variant-${v.contentId}`}
-                      disabled={!onOpenVariant || !v.contentId}
-                      onClick={() => {
-                        if (v.contentId) {
-                          onOpenVariant?.(v.contentId, v.locale);
-                        }
-                      }}
-                    >
-                      {message(EXPLORER_MSG.TRANSLATIONS_OPEN_VARIANT)}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+              <SimpleCatalogTable
+                tableTestId="translations-variants-table"
+                tableStyle={{ fontSize: 13 }}
+                rowTestId="translations-variant-row"
+                columns={[
+                  {
+                    label: message(EXPLORER_MSG.TRANSLATIONS_COL_LOCALE),
+                    scope: "col",
+                    style: { textAlign: "left", padding: 4 },
+                  },
+                  {
+                    label: message(EXPLORER_MSG.TRANSLATIONS_COL_ROLE),
+                    scope: "col",
+                    style: { textAlign: "left", padding: 4 },
+                  },
+                  {
+                    label: message(EXPLORER_MSG.TRANSLATIONS_COL_CONTENT_ID),
+                    scope: "col",
+                    style: { textAlign: "left", padding: 4 },
+                  },
+                  {
+                    label: message(EXPLORER_MSG.TRANSLATIONS_COL_OPEN),
+                    scope: "col",
+                    style: { textAlign: "left", padding: 4 },
+                  },
+                ]}
+                rows={visibleVariants.map((v) => ({
+                  key: `${v.contentId}-${v.locale ?? ""}-${v.role ?? ""}`,
+                  testId: `translations-variant-row-${v.contentId}`,
+                  cells: [
+                    { content: v.locale ?? "—", style: { padding: 4 } },
+                    { content: roleLabel(v.role), style: { padding: 4 } },
+                    { content: v.contentId, style: { padding: 4 } },
+                    {
+                      content: (
+                        <button
+                          type="button"
+                          data-testid={`translations-open-variant-${v.contentId}`}
+                          disabled={!onOpenVariant || !v.contentId}
+                          onClick={() => {
+                            if (v.contentId) {
+                              onOpenVariant?.(v.contentId, v.locale);
+                            }
+                          }}
+                        >
+                          {message(EXPLORER_MSG.TRANSLATIONS_OPEN_VARIANT)}
+                        </button>
+                      ),
+                      style: { padding: 4 },
+                    },
+                  ],
+                }))}
+              />
             )}
           </>
         )}

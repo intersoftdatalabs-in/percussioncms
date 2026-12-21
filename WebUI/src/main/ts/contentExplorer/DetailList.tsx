@@ -98,6 +98,7 @@ import {
 } from "../api/contentExplorer/pathApi";
 import type { PSPathItem, PSPagedResult } from "../api/contentExplorer/types";
 import { MKD_LANG_IGNORE_ATTR } from "../i18n/mkdLangIgnore";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { explorerSiteDisplayName } from "./sitePath";
 
 /**
@@ -1954,24 +1955,24 @@ export function DetailList({
           </div>
         ) : null}
       </div>
-      <table
-        style={detailTableStyle(compact)}
-        aria-rowcount={gridRowCount}
-        aria-busy={loading ? true : undefined}
-        data-testid="detail-table"
-      >
-        <thead style={theadStyle}>
-          <tr>
-            {multiSelectEnabled ? (
-              <th
-                style={detailThCellStyle(compact)}
-                data-testid="detail-col-header-select"
-                aria-label={message(
-                  allVisibleChecked
-                    ? EXPLORER_MSG.SELECT_ALL_CLEAR_LABEL
-                    : EXPLORER_MSG.SELECT_ALL_LABEL,
-                )}
-              >
+      <SimpleCatalogTable
+        tableTestId="detail-table"
+        tableStyle={detailTableStyle(compact)}
+        ariaRowCount={gridRowCount}
+        ariaBusy={loading ? true : undefined}
+        theadStyle={theadStyle}
+        tbodyRef={bodyRef}
+        tbodyDataAttrs={{ [MKD_LANG_IGNORE_ATTR]: "1" }}
+        wrapInScrollContainer={false}
+        rowTestId="detail-row"
+        headerRows={[
+          {
+            style: { borderBottom: "1px solid #ddd", textAlign: "left" },
+            cells: [
+              ...(multiSelectEnabled
+                ? [
+                    {
+                      label: (
                 <input
                   type="checkbox"
                   data-testid="detail-select-all"
@@ -1996,37 +1997,33 @@ export function DetailList({
                     }
                   }}
                 />
-              </th>
-            ) : null}
-            <th
-              style={detailIconThCellStyle(compact)}
-              data-testid="detail-col-header-icon"
-              aria-label={message(EXPLORER_MSG.ICON_COLUMN_LABEL)}
-            />
-            {columnsToRender.map((c) => {
+                      ),
+                      testId: "detail-col-header-select",
+                      ariaLabel: message(
+                        allVisibleChecked
+                          ? EXPLORER_MSG.SELECT_ALL_CLEAR_LABEL
+                          : EXPLORER_MSG.SELECT_ALL_LABEL,
+                      ),
+                      style: detailThCellStyle(compact),
+                    },
+                  ]
+                : []),
+              {
+                label: "",
+                testId: "detail-col-header-icon",
+                ariaLabel: message(EXPLORER_MSG.ICON_COLUMN_LABEL),
+                style: detailIconThCellStyle(compact),
+              },
+              ...columnsToRender.map((c) => {
               const active = sort?.column === c;
               const ariaSortValue: "none" | "ascending" | "descending" =
                 !active ? "none" : sort.direction === "asc" ? "ascending" : "descending";
               const label = columnHeaderLabel(c, EXPLORER_MSG);
               const widthOverride = columnWidths[c];
               const resized = widthOverride != null;
-              return (
-                <th
-                  key={c}
-                  style={
-                    resized
-                      ? {
-                          ...detailThCellStyle(compact),
-                          width: widthOverride,
-                          minWidth: MIN_DETAIL_COLUMN_WIDTH,
-                          maxWidth: widthOverride,
-                        }
-                      : detailThCellStyle(compact)
-                  }
-                  data-testid={`detail-col-header-${c}`}
-                  data-column-width={resized ? String(widthOverride) : undefined}
-                  aria-sort={ariaSortValue}
-                >
+              return {
+                label: (
+                  <>
                   <button
                     type="button"
                     data-testid={`detail-col-sort-${c}`}
@@ -2072,13 +2069,30 @@ export function DetailList({
                       touchAction: "none",
                     }}
                   />
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <tbody ref={bodyRef} {...{ [MKD_LANG_IGNORE_ATTR]: "1" as const }}>
-          {visibleChildren.map((item, rowIndex) => {
+                  </>
+                ),
+                key: c,
+                testId: `detail-col-header-${c}`,
+                ariaSort: ariaSortValue,
+                style: resized
+                  ? {
+                      ...detailThCellStyle(compact),
+                      width: widthOverride,
+                      minWidth: MIN_DETAIL_COLUMN_WIDTH,
+                      maxWidth: widthOverride,
+                    }
+                  : detailThCellStyle(compact),
+                dataAttrs: {
+                  "data-column-width": resized
+                    ? String(widthOverride)
+                    : undefined,
+                },
+              };
+            }),
+            ],
+          },
+        ]}
+        rows={visibleChildren.map((item, rowIndex) => {
             const selected = sameExplorerItemId(selectedItemId, item.id);
             const idKey = explorerDetailRowIdKey(item);
             const isChecked = multiSelectEnabled && multiSelected.has(idKey);
@@ -2144,65 +2158,67 @@ export function DetailList({
             const scheduleLabel = [scheduleOnRow.startDate, scheduleOnRow.endDate]
               .filter((part) => part.length > 0)
               .join(" – ");
-            return (
-              <tr
-                key={idKey}
-                className="perc-explorer-detail-row"
-                data-testid={`detail-row-${idKey}`}
-                data-item-id={idKey}
-                data-row-kind={folderish ? "folder" : "item"}
-                data-item-name={itemName}
-                data-schedule-start={scheduleOnRow.startDate || undefined}
-                data-schedule-end={scheduleOnRow.endDate || undefined}
-                data-item-type={item.type ?? ""}
-                data-previewable={isPreviewableItem(item) ? "true" : "false"}
-                data-incremental-approved={
-                  incrementalApproved ? "true" : undefined
-                }
-                data-community-id={
-                  shownCommunity?.communityId ?? shownFolderCommunity?.communityId
-                }
-                data-community-name={
-                  shownCommunity?.communityName ?? shownFolderCommunity?.communityName
-                }
-                data-page-template-id={shownPageTemplate?.templateId}
-                data-page-template-name={shownPageTemplate?.templateName}
-                data-locale={shownFolderLocale?.localeCode}
-                data-locale-name={shownFolderLocale?.localeName}
-                data-workflow-id={shownWorkflow?.workflowId}
-                data-workflow-name={shownWorkflow?.workflowName}
-                data-format-id={shownFolderDisplayFormat?.displayFormatId}
-                data-format-name={shownFolderDisplayFormat?.displayFormatName}
-                data-allowed-sites={shownFolderAllowedSites?.allowedSites}
-                data-allowed-site-names={shownFolderAllowedSites?.allowedSiteNames}
-                data-allowed-sites-cleared={
-                  shownFolderAllowedSites
-                    ? shownFolderAllowedSites.cleared
-                      ? "true"
-                      : "false"
-                    : undefined
-                }
-                data-selected={selected ? "true" : undefined}
-                data-checked={isChecked ? "true" : undefined}
-                data-finder-mime={
-                  visible ? finderDragMimeForItem(item) : undefined
-                }
-                data-drop-folder-path={folderish ? item.path : undefined}
-                draggable={visible}
-                style={
-                  folderish && dragOverKey === item.path
+            return {
+              key: idKey,
+              testId: `detail-row-${idKey}`,
+              className: "perc-explorer-detail-row",
+              ariaRowIndex: rowIndex + 1,
+              ariaSelected: selected,
+              ariaDisabled: !visible,
+              role: "row",
+              tabIndex: visible ? (rowIndex === safeFocusIndex ? 0 : -1) : -1,
+              draggable: visible,
+              style: folderish && dragOverKey === item.path
                     ? {
                         ...rowStyle(selected),
                         outline: EXPLORER_DROP_HIGHLIGHT_OUTLINE,
                         outlineOffset: "-2px",
                       }
-                    : rowStyle(selected)
-                }
-                role="row"
-                aria-rowindex={rowIndex + 1}
-                aria-selected={selected}
-                aria-disabled={!visible}
-                onDragStart={(e) => {
+                    : rowStyle(selected),
+              dataAttrs: {
+                "data-item-id": idKey,
+                "data-row-kind": folderish ? "folder" : "item",
+                "data-item-name": itemName,
+                "data-schedule-start": scheduleOnRow.startDate || undefined,
+                "data-schedule-end": scheduleOnRow.endDate || undefined,
+                "data-item-type": item.type ?? "",
+                "data-previewable": isPreviewableItem(item) ? "true" : "false",
+                "data-incremental-approved": incrementalApproved
+                  ? "true"
+                  : undefined,
+                "data-community-id":
+                  shownCommunity?.communityId ??
+                  shownFolderCommunity?.communityId,
+                "data-community-name":
+                  shownCommunity?.communityName ??
+                  shownFolderCommunity?.communityName,
+                "data-page-template-id": shownPageTemplate?.templateId,
+                "data-page-template-name": shownPageTemplate?.templateName,
+                "data-locale": shownFolderLocale?.localeCode,
+                "data-locale-name": shownFolderLocale?.localeName,
+                "data-workflow-id": shownWorkflow?.workflowId,
+                "data-workflow-name": shownWorkflow?.workflowName,
+                "data-format-id": shownFolderDisplayFormat?.displayFormatId,
+                "data-format-name":
+                  shownFolderDisplayFormat?.displayFormatName,
+                "data-allowed-sites": shownFolderAllowedSites?.allowedSites,
+                "data-allowed-site-names":
+                  shownFolderAllowedSites?.allowedSiteNames,
+                "data-allowed-sites-cleared": shownFolderAllowedSites
+                  ? shownFolderAllowedSites.cleared
+                    ? "true"
+                    : "false"
+                  : undefined,
+                "data-selected": selected ? "true" : undefined,
+                "data-checked": isChecked ? "true" : undefined,
+                "data-finder-mime": visible
+                  ? finderDragMimeForItem(item)
+                  : undefined,
+                "data-drop-folder-path": folderish ? item.path : undefined,
+              },
+              onClick: () => visible && onSelectItem(item),
+              onDoubleClick: () => visible && onActivateItem?.(item),
+              onDragStart: (e) => {
                   if (!visible) {
                     e.preventDefault();
                     return;
@@ -2246,40 +2262,32 @@ export function DetailList({
                   e.dataTransfer.setData(mime, payload);
                   e.dataTransfer.setData("text/plain", payload);
                   e.dataTransfer.effectAllowed = "copyMove";
-                }}
-                onDragOver={
-                  folderish && (onDropItems || onDropFiles)
+                },
+              onDragOver: folderish && (onDropItems || onDropFiles)
                     ? (e) => {
                         e.stopPropagation();
                         if (acceptDetailDragOver(e)) {
                           setDragOverKey(item.path);
                         }
                       }
-                    : undefined
-                }
-                onDragLeave={
-                  folderish
+                    : undefined,
+              onDragLeave: folderish
                     ? () => {
                         setDragOverKey((cur) =>
                           cur === item.path ? null : cur,
                         );
                       }
-                    : undefined
-                }
-                onDrop={
-                  folderish && (onDropItems || onDropFiles)
+                    : undefined,
+              onDrop: folderish && (onDropItems || onDropFiles)
                     ? (e) => fireDetailDrop(e, item.path, item.accessLevel)
-                    : undefined
-                }
-                onClick={() => visible && onSelectItem(item)}
-                onDoubleClick={() => visible && onActivateItem?.(item)}
-                onContextMenu={(e) => {
+                    : undefined,
+              onContextMenu: (e) => {
                   if (!visible || !onItemContextMenu) return;
                   e.preventDefault();
                   onSelectItem(item);
                   onItemContextMenu(item, e.clientX, e.clientY);
-                }}
-                onKeyDown={(e) => {
+                },
+              onKeyDown: (e) => {
                   if (!visible) return;
                   // Keyboard equivalent of right-click (#6863, parent
                   // #6826): the context-menu key or Shift+F10 selects the
@@ -2318,12 +2326,13 @@ export function DetailList({
                   setFocusIndex(next);
                   onSelectItem(nextItem);
                   focusDetailRow(next);
-                }}
-                tabIndex={visible ? (rowIndex === safeFocusIndex ? 0 : -1) : -1}
-              >
-                {multiSelectEnabled ? (
-                  <td style={detailTdCellStyle(compact)}>
-                    <input
+                },
+              cells: [
+                ...(multiSelectEnabled
+                  ? [
+                      {
+                        content: (
+                          <input
                       type="checkbox"
                       data-testid={`detail-select-${idKey}`}
                       aria-label={message(EXPLORER_MSG.SELECT_ROW_LABEL)}
@@ -2334,10 +2343,15 @@ export function DetailList({
                       }}
                       onClick={(e) => e.stopPropagation()}
                     />
-                  </td>
-                ) : null}
-                <td style={detailIconTdCellStyle(compact)} data-testid={`detail-cell-icon-${idKey}`}>
-                  {folderish ? (
+                        ),
+                        style: detailTdCellStyle(compact),
+                      },
+                    ]
+                  : []),
+                {
+                  content: (
+                    <>
+                      {folderish ? (
                     <button
                       type="button"
                       style={folderIconButtonStyle}
@@ -2365,24 +2379,15 @@ export function DetailList({
                       <ItemGlyph />
                     </span>
                   )}
-                </td>
-                {columnsToRender.map((c) => (
-                  <td
-                    key={c}
-                    style={
-                      columnWidths[c] != null
-                        ? {
-                            ...detailTdCellStyle(compact),
-                            width: columnWidths[c],
-                            minWidth: MIN_DETAIL_COLUMN_WIDTH,
-                            maxWidth: columnWidths[c],
-                          }
-                        : detailTdCellStyle(compact)
-                    }
-                    data-testid={`detail-cell-${c}-${idKey}`}
-                    title={renderDisplayFormatCell(c, item)}
-                  >
-                    {renderDisplayFormatCell(c, item)}
+                    </>
+                  ),
+                  testId: `detail-cell-icon-${idKey}`,
+                  style: detailIconTdCellStyle(compact),
+                },
+                ...columnsToRender.map((c) => ({
+                  content: (
+                    <>
+                      {renderDisplayFormatCell(c, item)}
                     {c === "name" && incrementalApproved ? (
                       <span
                         data-testid={`detail-incremental-approved-${idKey}`}
@@ -2480,13 +2485,24 @@ export function DetailList({
                         {scheduleLabel}
                       </span>
                     ) : null}
-                  </td>
-                ))}
-              </tr>
-            );
+                    </>
+                  ),
+                  testId: `detail-cell-${c}-${idKey}`,
+                  title: renderDisplayFormatCell(c, item),
+                  style: columnWidths[c] != null
+                        ? {
+                            ...detailTdCellStyle(compact),
+                            width: columnWidths[c],
+                            minWidth: MIN_DETAIL_COLUMN_WIDTH,
+                            maxWidth: columnWidths[c],
+                          }
+                        : detailTdCellStyle(compact),
+                })),
+              ],
+            };
           })}
-        </tbody>
-      </table>
+        />
+
       {visibleChildren.length === 0 && children.length > 0 ? (
         <div
           style={emptyStateStyle}

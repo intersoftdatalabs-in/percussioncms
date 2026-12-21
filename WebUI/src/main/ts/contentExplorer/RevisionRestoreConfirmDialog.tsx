@@ -22,6 +22,7 @@ import {
   useDialogFocusTrap,
 } from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { EXPLORER_MSG } from "./messages";
 
 /**
@@ -134,45 +135,46 @@ export function RevisionRestoreConfirmDialog({
             </p>
           ) : null}
           {verify.status === "ready" && fields.length > 0 ? (
-            <table
-              data-testid="revisions-restore-verify-table"
-              style={{ width: "100%", fontSize: 14 }}
-            >
-              <thead>
-                <tr>
-                  <th>{message(EXPLORER_MSG.REVISIONS_COMPARE_COL_FIELD)}</th>
-                  <th>
-                    {message(EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_COL_CURRENT)}{" "}
-                    (rev {currentRevId})
-                  </th>
-                  <th>
-                    {message(
-                      EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_COL_REVISION,
-                    )}{" "}
-                    (rev {revId})
-                  </th>
-                  <th>{message(EXPLORER_MSG.REVISIONS_COL_STATUS)}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fields.map((field) => (
-                  <tr
-                    key={field.name}
-                    data-testid={`revisions-restore-verify-row-${field.name}`}
-                    data-testid-changed={field.changed ? "true" : "false"}
-                  >
-                    <td>{field.name}</td>
-                    <td>{field.leftValue}</td>
-                    <td>{field.rightValue}</td>
-                    <td>
-                      {field.changed
-                        ? message(EXPLORER_MSG.REVISIONS_COMPARE_CHANGED)
-                        : message(EXPLORER_MSG.REVISIONS_COMPARE_SAME)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <SimpleCatalogTable
+              tableTestId="revisions-restore-verify-table"
+              tableStyle={{ fontSize: 14 }}
+              rowTestId="revisions-restore-verify-row"
+              columns={[
+                message(EXPLORER_MSG.REVISIONS_COMPARE_COL_FIELD),
+                {
+                  label: (
+                    <>
+                      {message(EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_COL_CURRENT)}{" "}
+                      (rev {currentRevId})
+                    </>
+                  ),
+                },
+                {
+                  label: (
+                    <>
+                      {message(EXPLORER_MSG.REVISIONS_RESTORE_VERIFY_COL_REVISION)}{" "}
+                      (rev {revId})
+                    </>
+                  ),
+                },
+                message(EXPLORER_MSG.REVISIONS_COL_STATUS),
+              ]}
+              rows={fields.map((field) => ({
+                key: field.name,
+                testId: `revisions-restore-verify-row-${field.name}`,
+                dataAttrs: {
+                  "data-testid-changed": field.changed ? "true" : "false",
+                },
+                cells: [
+                  field.name,
+                  field.leftValue,
+                  field.rightValue,
+                  field.changed
+                    ? message(EXPLORER_MSG.REVISIONS_COMPARE_CHANGED)
+                    : message(EXPLORER_MSG.REVISIONS_COMPARE_SAME),
+                ],
+              }))}
+            />
           ) : null}
         </section>
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
