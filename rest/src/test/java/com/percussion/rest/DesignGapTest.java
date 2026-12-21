@@ -27,6 +27,7 @@ import com.percussion.rest.locales.LocaleDetail;
 import com.percussion.rest.serverconfigs.ServerConfigSummary;
 import com.percussion.rest.sharedfields.SharedFieldGroupDetail;
 import com.percussion.rest.systemdef.SystemDefDetail;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,21 @@ public class DesignGapTest {
     DesignGap g = DesignGap.of("CT_ITEM_EXITS", "Item-level pre/post exits not exposed");
     assertEquals("CT_ITEM_EXITS", g.getCode());
     assertEquals("Item-level pre/post exits not exposed", g.getMessage());
+  }
+
+  @Test
+  public void schemaExamplesIllustrateStillEmittedGap() throws Exception {
+    // #8753: CT_FIELD_RULE_EXPR was retired in #8752 when field rule expressions shipped,
+    // so the OpenAPI example must illustrate a code/message pair that is still emitted
+    // (ContentTypeAdaptor.contentTypeDesignGaps emits this exact pair).
+    Schema codeSchema = DesignGap.class.getDeclaredField("code").getAnnotation(Schema.class);
+    Schema messageSchema =
+        DesignGap.class.getDeclaredField("message").getAnnotation(Schema.class);
+    assertEquals("CT_TEMPLATE_ASSOC_SAVE_ORDER", codeSchema.example());
+    assertEquals(
+        "Template association save is a separate design write after content-type save; if it"
+            + " fails, meta/field/workflow changes may already be committed",
+        messageSchema.example());
   }
 
   @Test
