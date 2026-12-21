@@ -15,6 +15,7 @@ import type {
   WorkflowTransitionNotificationList,
 } from "./types";
 import { unwrapNamedObjectRefList } from "./contentTypesApi";
+import type { DesignGap } from "./designGaps";
 
 /** Coerce a wire GUID value to {@link RestGuid} when it carries a usable shape. */
 function asRestGuid(value: unknown): RestGuid | undefined {
@@ -40,7 +41,7 @@ function asRestGuid(value: unknown): RestGuid | undefined {
  * gap text is gone. Notification definition CRUD and transition notification assignment ship on
  * the Developer Workflows detail panel (slice 81), so no workflow design gap remains here.
  */
-export const WORKFLOW_DESIGN_GAPS: string[] = [];
+export const WORKFLOW_DESIGN_GAPS: DesignGap[] = [];
 
 /** Known envelope keys for list payloads (PSUiWorkflowList @JsonRootName + historical aliases). */
 const LIST_WRAPPER_KEYS = [

@@ -26,7 +26,10 @@ vi.mock("../../../main/ts/api/developer/sitesApi", async (importOriginal) => {
     isValidSiteName: actual.isValidSiteName,
     coerceDisplayString: (value: unknown) =>
       typeof value === "string" ? value.trim() : "",
-    SITE_DESIGN_GAPS: ["gap-publish", "gap-wf"],
+    SITE_DESIGN_GAPS: [
+      { code: "SITE_PUBLISH_OUTSIDE_CATALOG", message: "gap-publish" },
+      { code: "SITE_WF_GAP", message: "gap-wf" },
+    ],
   };
 });
 
@@ -53,7 +56,7 @@ describe("SitesPanel", () => {
         baseUrl: "https://example.com",
         siteProtocol: "https",
         pageBasedSite: true,
-        designGaps: ["gap-a"],
+        designGaps: [{ code: "SITE_ROW_GAP", message: "gap-a" }],
       },
     ]);
     render(<SitesPanel />);
@@ -67,7 +70,9 @@ describe("SitesPanel", () => {
       expect(screen.getByTestId("developer-site-detail")).toBeTruthy();
     });
     expect(screen.getByTestId("developer-site-detail-title").textContent).toContain("Corporate");
-    expect(screen.getByTestId("developer-site-gaps").textContent).toContain("gap-a");
+    const siteGaps = screen.getByTestId("developer-site-gaps");
+    expect(siteGaps.textContent).toContain("gap-a");
+    expect(siteGaps.querySelector('li[data-gap-code="SITE_ROW_GAP"]')).toBeTruthy();
     fireEvent.click(screen.getByTestId("developer-site-back"));
     await waitFor(() => {
       expect(screen.getByTestId("developer-site-table")).toBeTruthy();

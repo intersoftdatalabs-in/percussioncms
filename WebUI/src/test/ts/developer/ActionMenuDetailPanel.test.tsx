@@ -69,6 +69,7 @@ const sampleDetail = {
   guid: { stringValue: "0-11-42" },
   parameters: [{ name: "sys_contentid", value: "0" }],
   properties: [{ name: "AcceleratorKey", value: "E" }],
+  designGaps: [{ code: "AM_TEST_GAP", message: "Action menu gap" }],
 };
 
 describe("ActionMenuDetailPanel", () => {
@@ -107,7 +108,11 @@ describe("ActionMenuDetailPanel", () => {
     const acl = screen.getByTestId("developer-am-acl-stub");
     expect(acl.getAttribute("data-object-kind")).toBe("action-menu");
     expect(acl.getAttribute("data-object-guid")).toBe("0-11-42");
-    expect(screen.getByTestId("developer-am-gaps")).toBeTruthy();
+    const amGaps = screen.getByTestId("developer-am-gaps");
+    expect(amGaps).toBeTruthy();
+    expect(amGaps.querySelector('li[data-gap-code="AM_TEST_GAP"]')?.textContent).toBe(
+      "Action menu gap",
+    );
     expect(getActionMenuDetailMock).toHaveBeenCalledWith("Edit");
     expect(screen.getByTestId("developer-am-detail-guid").textContent).toBe("0-11-42");
     const back = screen.getByTestId("developer-am-back");

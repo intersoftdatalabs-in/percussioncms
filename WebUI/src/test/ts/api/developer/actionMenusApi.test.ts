@@ -183,10 +183,16 @@ describe("action menu wire wrap", () => {
   });
 
   it("drops the create/update/delete and cascading-children gaps from ACTION_MENU_DESIGN_GAPS", () => {
-    expect(ACTION_MENU_DESIGN_GAPS.some((g) => /create/i.test(g))).toBe(false);
-    expect(ACTION_MENU_DESIGN_GAPS.some((g) => /usage/i.test(g))).toBe(false);
-    expect(ACTION_MENU_DESIGN_GAPS.some((g) => /cascading/i.test(g))).toBe(false);
-    expect(ACTION_MENU_DESIGN_GAPS.some((g) => /visibility/i.test(g))).toBe(false);
+    expect(ACTION_MENU_DESIGN_GAPS.some((g) => /create/i.test(g.message ?? ""))).toBe(
+      false,
+    );
+    expect(ACTION_MENU_DESIGN_GAPS.some((g) => /usage/i.test(g.message ?? ""))).toBe(false);
+    expect(ACTION_MENU_DESIGN_GAPS.some((g) => /cascading/i.test(g.message ?? ""))).toBe(
+      false,
+    );
+    expect(ACTION_MENU_DESIGN_GAPS.some((g) => /visibility/i.test(g.message ?? ""))).toBe(
+      false,
+    );
   });
 
   it("wraps children PUT under ActionMenuList", () => {
@@ -382,13 +388,14 @@ describe("actionMenusApi write paths", () => {
   });
 
   it("preserves server-provided designGaps on GET detail without client filtering", async () => {
+    const gaps = [{ code: "AM_SERVER_GAP", message: "Server gap note" }];
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
-        ActionMenu: { name: "Edit", designGaps: ["Server gap note"] },
+        ActionMenu: { name: "Edit", designGaps: gaps },
       }),
     );
     const detail = await getActionMenuDetail("Edit");
-    expect(detail.designGaps).toEqual(["Server gap note"]);
+    expect(detail.designGaps).toEqual(gaps);
   });
 
   it("unwraps GET /services/actions/catalog/{idOrName} Jackson root", async () => {

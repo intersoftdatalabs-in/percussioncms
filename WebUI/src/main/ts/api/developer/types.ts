@@ -16,7 +16,7 @@
  */
 
 import type { ContentTypeFieldRule } from "./contentTypeFieldRules";
-import type { DesignGapWire } from "./designGaps";
+import type { DesignGap, DesignGapWire } from "./designGaps";
 
 export type { DesignGap, DesignGapWire } from "./designGaps";
 export { designGapCode, designGapKey, formatDesignGap } from "./designGaps";
@@ -1573,7 +1573,8 @@ export interface ActionMenu {
   /** Nested catalog children (GET); write uses PUT /actions/{id}/children. */
   children?: ActionMenu[];
   parentId?: number;
-  designGaps?: string[];
+  /** Structured design capability gaps; filled by actionMenusApi when absent. */
+  designGaps?: DesignGap[];
 }
 
 /** Search field criterion from GET/PUT /services/searches. */
@@ -1784,8 +1785,8 @@ export interface ExtensionDef {
   runtimeParameters?: { name?: string; dataType?: string; description?: string }[];
   initParameters?: Record<string, string>;
   methods?: Record<string, ExtensionMethodDef> | ExtensionMethodDef[];
-  /** Developer surface honesty; defaults filled by extensionsApi when absent. */
-  designGaps?: string[];
+  /** Structured design capability gaps; defaults filled by extensionsApi when absent. */
+  designGaps?: DesignGap[];
 }
 
 /** One condition clause on a relationship-type effect. */
@@ -2007,8 +2008,8 @@ export interface WorkflowDef {
   stagingRoleNames?: string;
   defaultWorkflow?: boolean;
   workflowSteps?: WorkflowStepSummary[];
-  /** Developer surface honesty; defaults filled by workflowsApi when absent. */
-  designGaps?: string[];
+  /** Structured design capability gaps; defaults filled by workflowsApi when absent. */
+  designGaps?: DesignGap[];
 }
 
 /** Server configuration from GET /services/serverconfigs (SY-02). */
@@ -2099,7 +2100,8 @@ export interface SiteDef {
   isCanonical?: boolean;
   canonical?: boolean;
   guid?: RestGuid;
-  designGaps?: string[];
+  /** Structured design capability gaps; defaults filled by sitesApi when absent. */
+  designGaps?: DesignGap[];
   /** Site-folder workflow name when loaded on detail. */
   workflowName?: string;
   /**

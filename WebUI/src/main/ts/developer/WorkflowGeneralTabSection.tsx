@@ -16,6 +16,12 @@
  */
 
 import React from "react";
+import {
+  designGapCode,
+  designGapKey,
+  formatDesignGap,
+  type DesignGap,
+} from "../api/developer/designGaps";
 import type { WorkflowDef } from "../api/developer/types";
 import { catalogColors, detailSectionGroup, errorAlert } from "./catalogStyles";
 import { DEV_MSG } from "./messages";
@@ -27,15 +33,20 @@ import { WorkflowRenameSection } from "./WorkflowRenameSection";
 function WorkflowDesignGapsSection({
   designGaps,
 }: {
-  designGaps?: string[];
+  designGaps?: DesignGap[];
 }): React.ReactElement {
-  const gaps = designGaps && designGaps.length ? designGaps : [DEV_MSG.WF_GAP_GRAPH];
+  const gaps: DesignGap[] =
+    designGaps && designGaps.length
+      ? designGaps
+      : [{ code: "WF_GRAPH_ONLY", message: DEV_MSG.WF_GAP_GRAPH }];
   return (
     <section style={{ marginTop: "16px" }} data-testid="developer-wf-gaps">
       <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.WF_GAPS}</h3>
       <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
         {gaps.map((g, i) => (
-          <li key={`${g}-${i}`}>{g}</li>
+          <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+            {formatDesignGap(g)}
+          </li>
         ))}
       </ul>
     </section>

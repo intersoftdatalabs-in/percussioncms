@@ -28,8 +28,8 @@ export interface DesignGap {
 }
 
 /**
- * Accepts structured objects (new wire) or legacy free-text strings (remaining detail
- * peers still emit string arrays until migrated).
+ * Accepts structured objects (new wire) or legacy free-text strings from older
+ * detail payloads still cached or serialized as string arrays.
  */
 export type DesignGapWire = DesignGap | string;
 

@@ -102,6 +102,26 @@ describe("ExtensionDetailPanel", () => {
     expect(onBack).toHaveBeenCalled();
   });
 
+  it("renders structured designGaps with machine code", async () => {
+    getExtensionDetailMock.mockResolvedValue({
+      ...sampleSystemDetail,
+      designGaps: [
+        { code: "EX_TEST_GAP", message: "Extension gap" },
+        { message: "Message-only gap" },
+      ],
+    });
+    render(<ExtensionDetailPanel idOrName="sys_add" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-gaps")).toBeTruthy();
+    });
+    const gaps = screen.getByTestId("developer-ex-gaps");
+    expect(gaps.querySelector('li[data-gap-code="EX_TEST_GAP"]')?.textContent).toBe(
+      "Extension gap",
+    );
+    expect(gaps.textContent).toContain("Message-only gap");
+    expect(gaps.querySelectorAll("li")).toHaveLength(2);
+  });
+
   it("shows empty runtime params editor when detail has none", async () => {
     getExtensionDetailMock.mockResolvedValue({
       ...sampleUserDetail,

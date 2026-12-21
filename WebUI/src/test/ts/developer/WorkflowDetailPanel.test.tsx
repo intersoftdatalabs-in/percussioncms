@@ -71,7 +71,10 @@ vi.mock("../../../main/ts/api/developer/workflowsApi", () => ({
   wrapWorkflowContentTypesForWire: vi.fn((body) => ({ WorkflowContentTypes: body })),
   WORKFLOW_CONTENT_TYPES_ROOT: "WorkflowContentTypes",
   WORKFLOW_DESIGN_GAPS: [
-    "Full workflow graph design is not exposed in the Developer catalog",
+    {
+      code: "WF_GRAPH_ONLY",
+      message: "Full workflow graph design is not exposed in the Developer catalog",
+    },
   ],
 }));
 
@@ -110,7 +113,7 @@ const sampleDetail = {
       stepRoles: [{ roleName: "Admin" }],
     },
   ],
-  designGaps: ["gap-a"],
+  designGaps: [{ code: "WF_GAP_A", message: "gap-a" }],
 };
 
 describe("WorkflowDetailPanel", () => {
@@ -163,7 +166,9 @@ describe("WorkflowDetailPanel", () => {
     expect(screen.getByTestId("developer-wf-step-transitions-0").textContent).toContain(
       "Submit",
     );
-    expect(screen.getByTestId("developer-wf-gaps").textContent).toContain("gap-a");
+    const wfGaps = screen.getByTestId("developer-wf-gaps");
+    expect(wfGaps.textContent).toContain("gap-a");
+    expect(wfGaps.querySelector('li[data-gap-code="WF_GAP_A"]')).toBeTruthy();
     expect(getWorkflowDetail).toHaveBeenCalledWith("Simple Workflow");
     const back = screen.getByTestId("developer-wf-back");
     expect(back.getAttribute("aria-label")).toBe("Back to list");

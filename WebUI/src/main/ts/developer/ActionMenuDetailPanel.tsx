@@ -52,6 +52,7 @@ import {
   saveActionMenuChildren,
   type ActionMenuWriteBody,
 } from "../api/developer/actionMenusApi";
+import { designGapCode, designGapKey, formatDesignGap } from "../api/developer/designGaps";
 import { resolveActionMenuObjectGuid } from "../api/displayFormatGuid";
 import type {
   ActionMenu,
@@ -1783,8 +1784,10 @@ function hasFollowUpUi03(
               <section style={{ marginTop: "16px" }} data-testid="developer-am-gaps">
                 <h3 style={{ fontSize: "1rem" }}>{DEV_MSG.AM_GAPS}</h3>
                 <ul style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
-                  {gapList.map((g) => (
-                    <li key={g}>{g}</li>
+                  {gapList.map((g, i) => (
+                    <li key={designGapKey(g, i)} data-gap-code={designGapCode(g)}>
+                      {formatDesignGap(g)}
+                    </li>
                   ))}
                 </ul>
               </section>

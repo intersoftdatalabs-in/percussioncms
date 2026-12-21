@@ -68,7 +68,7 @@ const sampleSite: SiteDef = {
   defaultFileExtention: "html",
   pageBasedSite: true,
   guid: { stringValue: "0-10-1" },
-  designGaps: ["gap-a"],
+  designGaps: [{ code: "SITE_CUSTOM_GAP", message: "gap-a" }],
 };
 
 describe("SiteDetailPanel", () => {
@@ -93,7 +93,9 @@ describe("SiteDetailPanel", () => {
     render(<SiteDetailPanel site={sampleSite} onBack={onBack} />);
     expect(screen.getByTestId("developer-site-detail")).toBeTruthy();
     expect(screen.getByTestId("developer-site-detail-title").textContent).toContain("Corporate");
-    expect(screen.getByTestId("developer-site-gaps").textContent).toContain("gap-a");
+    const siteGaps = screen.getByTestId("developer-site-gaps");
+    expect(siteGaps.textContent).toContain("gap-a");
+    expect(siteGaps.querySelector('li[data-gap-code="SITE_CUSTOM_GAP"]')).toBeTruthy();
     expect(
       (screen.getByTestId("developer-site-base-url-input") as HTMLInputElement).value,
     ).toBe("https://example.com");
@@ -118,6 +120,7 @@ describe("SiteDetailPanel", () => {
     render(<SiteDetailPanel site={site} onBack={() => undefined} />);
     const gaps = screen.getByTestId("developer-site-gaps");
     expect(gaps.textContent).toContain(DEV_MSG.SITE_GAP_PUBLISH);
+    expect(gaps.querySelector('li[data-gap-code="SITE_PUBLISH_OUTSIDE_CATALOG"]')).toBeTruthy();
     expect(gaps.textContent).not.toContain("Workflow association is browsed");
     expect(gaps.textContent).not.toContain("not supported from this Developer surface");
   });

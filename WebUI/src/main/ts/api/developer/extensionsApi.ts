@@ -18,6 +18,7 @@ import { del, get, post, put } from "../client";
 import { PATHS } from "../paths";
 import { normalizeMethods } from "./extensionMethods";
 import { runtimeParamsToRows } from "./extensionRuntimeParams";
+import type { DesignGap } from "./designGaps";
 import type { ExtensionDef, ExtensionMethodDef } from "./types";
 
 /** Jackson/JAXB root for Extension wire payloads. */
@@ -67,7 +68,7 @@ export const JAVASCRIPT_EXTENSION_HANDLER = "JavaScript";
 export const EXTENSION_HANDLER_NAME = "ExtensionHandler";
 
 /** Closed: SY-01 SPA write, method-map edit (#4543), runtime params (#4607). */
-export const EXTENSION_DESIGN_GAPS: string[] = [];
+export const EXTENSION_DESIGN_GAPS: DesignGap[] = [];
 
 export type ExtensionWriteBody = {
   extensionName: string;
