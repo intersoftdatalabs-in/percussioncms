@@ -18,6 +18,7 @@
 // REFACTORED: CP-JAVA11
 package com.percussion.deployer.server;
 
+import com.intsof.percussioncms.auditlog.codes.DeploymentErrorCodes;
 import com.percussion.deployer.client.IPSDeployConstants;
 import com.percussion.deployer.client.PSDeploymentManager;
 import com.percussion.deployer.objectstore.*;
@@ -49,7 +50,6 @@ import java.util.*;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import com.intsof.percussioncms.auditlog.codes.DeploymentErrorCodes;
 
 /**
  * Manager class for all dependency handlers. The {@link PSDeploymentHandler} creates and holds an
@@ -216,26 +216,51 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
 
     if (dependency.isIncluded()) {
       updateJobStatus(dependency, jobHandle);
-      if (!archiveHandler.hasDependencyFiles(dependency)) {
-        Iterator<PSDependencyFile> files = handler.getDependencyFiles(tok, dependency);
-        if (files.hasNext()) archiveHandler.addFiles(dependency, files);
-
-        if (dependency.supportsIdTypes()) {
-          // Get id type map and store it in the archive.
-          PSApplicationIDTypes idTypes = PSIdTypeManager.loadIdTypes(dependency.getKey());
-          if (idTypes == null) {
-            Object[] args = {dependency.getObjectTypeName(), dependency.getDependencyId()};
-            throw new PSDeployException(DeploymentErrorCodes.MISSING_ID_TYPES, args);
-          }
-
-          archiveHandler.addIdTypes(dependency, idTypes);
-        }
-
-        List<PSDatasourceMap> dbmsInfoList = handler.getExternalDbmsInfoList(tok, dependency);
-        if (dbmsInfoList != null) archiveHandler.addDbmsInfoList(dependency, dbmsInfoList);
-      }
+      addIncludedDependencyToArchive(tok, dependency, handler, archiveHandler);
     }
 
+    addChildDependenciesToArchive(tok, dependency, archiveHandler, jobHandle);
+  }
+
+  /** Adds the files, id types and DBMS info of an included dependency to the archive. */
+  private void addIncludedDependencyToArchive(
+      PSSecurityToken tok,
+      PSDependency dependency,
+      PSDependencyHandler handler,
+      PSArchiveHandler archiveHandler)
+      throws PSDeployException, PSNotFoundException {
+    if (archiveHandler.hasDependencyFiles(dependency)) return;
+
+    Iterator<PSDependencyFile> files = handler.getDependencyFiles(tok, dependency);
+    if (files.hasNext()) archiveHandler.addFiles(dependency, files);
+
+    if (dependency.supportsIdTypes()) {
+      addIdTypesToArchive(dependency, archiveHandler);
+    }
+
+    List<PSDatasourceMap> dbmsInfoList = handler.getExternalDbmsInfoList(tok, dependency);
+    if (dbmsInfoList != null) archiveHandler.addDbmsInfoList(dependency, dbmsInfoList);
+  }
+
+  /** Loads the id type map for the dependency and stores it in the archive. */
+  private static void addIdTypesToArchive(PSDependency dependency, PSArchiveHandler archiveHandler)
+      throws PSDeployException {
+    PSApplicationIDTypes idTypes = PSIdTypeManager.loadIdTypes(dependency.getKey());
+    if (idTypes == null) {
+      Object[] args = {dependency.getObjectTypeName(), dependency.getDependencyId()};
+      throw new PSDeployException(DeploymentErrorCodes.MISSING_ID_TYPES, args);
+    }
+
+    archiveHandler.addIdTypes(dependency, idTypes);
+  }
+
+  /** Recursively adds non-deployable-element child dependencies to the archive. */
+  private void addChildDependenciesToArchive(
+      PSSecurityToken tok,
+      PSDependency dependency,
+      PSArchiveHandler archiveHandler,
+      IPSJobHandle jobHandle)
+      throws PSDeployException, PSNotFoundException {
     Iterator<PSDependency> deps = dependency.getDependencies();
 
     if (deps != null) {
@@ -379,8 +404,10 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
 
     for (PSImportPackage elem : elements) {
       log.debug(
-          // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8598; same as #8477/#6730/#6759/#7521)
-          // — escaped quotes delimit a debug-log message, not a path separator; no File or Path use.
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated FP (issue #8598; same as
+          // #8477/#6730/#6759/#7521)
+          // — escaped quotes delimit a debug-log message, not a path separator; no File or Path
+          // use.
           "\t objectType=\"{}" + "\", displayName=\"{}" + "\".",
           getObjectType(elem),
           elem.getPackage().getDisplayName());
@@ -487,6 +514,22 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
 
     // validation results may indicate an included shared dependency should be
     // skipped
+    boolean isIncluded = resolveIncludedForRestore(dependency, isLocal, ctx);
+
+    // local deps will appear included, but don't try to restore them
+    // if the first non-local ancestor is not included (only included with
+    // parent)
+    if (isIncluded && (!isLocal || root.includesDependency(dependency, true))) {
+      installOrDeferDependency(tok, dependency, root, archiveHandler, ctx, deferList, jobHandle);
+    }
+
+    // now install children
+    restoreChildDependencies(tok, dependency, root, archiveHandler, ctx, deferList, jobHandle);
+  }
+
+  /** Resolves whether the dependency is included for restore, honoring validation skips. */
+  private boolean resolveIncludedForRestore(
+      PSDependency dependency, boolean isLocal, PSImportCtx ctx) {
     boolean isIncluded = dependency.isIncluded();
     if (isIncluded && !isLocal) {
       PSValidationResults valResults = ctx.getCurrentValidationResults();
@@ -495,20 +538,39 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
         if (result != null && result.isSkip()) isIncluded = false;
       }
     }
+    return isIncluded;
+  }
 
-    // local deps will appear included, but don't try to restore them
-    // if the first non-local ancestor is not included (only included with
-    // parent)
-    if (isIncluded && (!isLocal || root.includesDependency(dependency, true))) {
-      PSDependencyDef def = getDependencyDef(dependency.getObjectType());
-      PSDependencyHandler depHandler = m_depMap.getDependencyHandler(def);
-      if (depHandler.shouldDeferInstallation()) deferList.add(dependency);
-      else if (!jobHandle.isCancelled()) {
-        installDependency(tok, dependency, depHandler, archiveHandler, ctx, jobHandle, root);
-      }
+  /**
+   * Defers the dependency for later installation, or installs it now unless the job is cancelled.
+   */
+  private void installOrDeferDependency(
+      PSSecurityToken tok,
+      PSDependency dependency,
+      PSDeployableElement root,
+      PSArchiveHandler archiveHandler,
+      PSImportCtx ctx,
+      List<PSDependency> deferList,
+      IPSJobHandle jobHandle)
+      throws PSDeployException, PSAssemblyException, PSNotFoundException {
+    PSDependencyDef def = getDependencyDef(dependency.getObjectType());
+    PSDependencyHandler depHandler = m_depMap.getDependencyHandler(def);
+    if (depHandler.shouldDeferInstallation()) deferList.add(dependency);
+    else if (!jobHandle.isCancelled()) {
+      installDependency(tok, dependency, depHandler, archiveHandler, ctx, jobHandle, root);
     }
+  }
 
-    // now install children
+  /** Recursively restores the dependency's children unless the job is cancelled. */
+  private void restoreChildDependencies(
+      PSSecurityToken tok,
+      PSDependency dependency,
+      PSDeployableElement root,
+      PSArchiveHandler archiveHandler,
+      PSImportCtx ctx,
+      List<PSDependency> deferList,
+      IPSJobHandle jobHandle)
+      throws PSDeployException, PSAssemblyException, PSNotFoundException {
     Iterator<PSDependency> deps = dependency.getDependencies();
     if (deps != null) {
       while (deps.hasNext() && !jobHandle.isCancelled()) {
@@ -728,50 +790,14 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
     Iterator<PSDependency> result = m_depCache.getDependencies(type);
     if (result == null) {
       // see if it is a Custom type
-      String custType = null;
-      StringTokenizer toker = new StringTokenizer(type, "/");
-      if (toker.hasMoreTokens()) {
-        String tmpType = toker.nextToken();
-        if (tmpType.equals(IPSDeployConstants.DEP_OBJECT_TYPE_CUSTOM) && toker.hasMoreTokens()) {
-          custType = toker.nextToken();
-          type = tmpType;
-        }
-      }
+      String custType = resolveCustomChildType(type);
+      if (custType != null) type = IPSDeployConstants.DEP_OBJECT_TYPE_CUSTOM;
 
       PSDependencyDef def = getDependencyDef(type);
       PSDependencyHandler handler = m_depMap.getDependencyHandler(def);
 
       if (custType != null) {
-        List<PSDependency> customDeps = new ArrayList<>();
-        if (custType.equals(PSUserDependency.USER_DEPENDENCY_TYPE)) {
-          PSDependency userDep = handler.getDependency(tok, custType);
-          if (userDep != null) customDeps.add(userDep);
-        } else {
-          // get all child deps of the specified custom type
-          PSDependencyHandler childHandler =
-              m_depMap.getDependencyHandler(getDependencyDef(custType));
-          Iterator<PSDependency> childDeps = null;
-          try {
-            childDeps = childHandler.getDependencies(tok);
-          } catch (PSDeployException e) {
-            log.error(PSExceptionUtils.getMessageForLog(e));
-          }
-
-          if (childDeps != null) {
-            while (childDeps.hasNext()) {
-              try {
-                // create a custom deployable element with the child
-                PSDependency childDep = childDeps.next();
-                PSDependency dep = handler.getDependency(tok, childDep.getKey());
-                if (dep != null) customDeps.add(dep);
-              } catch (PSDeployException e) {
-                log.error(PSExceptionUtils.getMessageForLog(e));
-                // Log the error but continue so one child issue doesn't block them all.
-              }
-            }
-          }
-        }
-        result = customDeps.iterator();
+        result = getCustomDependencies(tok, handler, custType).iterator();
       } else {
         result = handler.getDependencies(tok);
       }
@@ -780,6 +806,77 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
     }
 
     return result;
+  }
+
+  /**
+   * Resolves the custom child type from a {@code Custom/<childType>} type string.
+   *
+   * @return the child type token, or {@code null} if the supplied type is not a custom child type.
+   */
+  private static String resolveCustomChildType(String type) {
+    String custType = null;
+    StringTokenizer toker = new StringTokenizer(type, "/");
+    if (toker.hasMoreTokens()) {
+      String tmpType = toker.nextToken();
+      if (tmpType.equals(IPSDeployConstants.DEP_OBJECT_TYPE_CUSTOM) && toker.hasMoreTokens()) {
+        custType = toker.nextToken();
+      }
+    }
+    return custType;
+  }
+
+  /** Gets the custom deployable elements for the supplied custom child type. */
+  private List<PSDependency> getCustomDependencies(
+      PSSecurityToken tok, PSDependencyHandler handler, String custType)
+      throws PSDeployException, PSNotFoundException {
+    List<PSDependency> customDeps = new ArrayList<>();
+    if (custType.equals(PSUserDependency.USER_DEPENDENCY_TYPE)) {
+      PSDependency userDep = handler.getDependency(tok, custType);
+      if (userDep != null) customDeps.add(userDep);
+    } else {
+      addCustomDependenciesForChildType(tok, handler, custType, customDeps);
+    }
+    return customDeps;
+  }
+
+  /** Adds a custom deployable element for each existing child of the custom child type. */
+  private void addCustomDependenciesForChildType(
+      PSSecurityToken tok,
+      PSDependencyHandler handler,
+      String custType,
+      List<PSDependency> customDeps)
+      throws PSDeployException, PSNotFoundException {
+    // get all child deps of the specified custom type
+    PSDependencyHandler childHandler = m_depMap.getDependencyHandler(getDependencyDef(custType));
+    Iterator<PSDependency> childDeps = null;
+    try {
+      childDeps = childHandler.getDependencies(tok);
+    } catch (PSDeployException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+    }
+
+    if (childDeps != null) {
+      while (childDeps.hasNext()) {
+        addCustomDependencyForChild(tok, handler, childDeps.next(), customDeps);
+      }
+    }
+  }
+
+  /** Adds the custom deployable element for one child dep, logging and skipping failures. */
+  private void addCustomDependencyForChild(
+      PSSecurityToken tok,
+      PSDependencyHandler handler,
+      PSDependency childDep,
+      List<PSDependency> customDeps)
+      throws PSNotFoundException {
+    try {
+      // create a custom deployable element with the child
+      PSDependency dep = handler.getDependency(tok, childDep.getKey());
+      if (dep != null) customDeps.add(dep);
+    } catch (PSDeployException e) {
+      log.error(PSExceptionUtils.getMessageForLog(e));
+      // Log the error but continue so one child issue doesn't block them all.
+    }
   }
 
   /**
@@ -1146,31 +1243,46 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
     Iterator<PSDependencyDef> defs = m_depMap.getDefs();
     while (defs.hasNext()) {
       PSDependencyDef def = defs.next();
-      if (!def.isDeployableElement() && def.supportsIdMapping()) {
-        PSDependencyHandler handler = m_depMap.getDependencyHandler(def);
-        if (handler != null) {
-          boolean existsForType = false;
-          if (def.supportsParentId()) {
-            // get all parents, then check combination of the id w/each
-            // possible parent
-            PSDependencyDef parentDef = m_depMap.getDependencyDef(handler.getParentType());
-            if (parentDef != null) {
-              PSDependencyHandler parentHandler = m_depMap.getDependencyHandler(parentDef);
-              Iterator<PSDependency> parentDeps = parentHandler.getDependencies(tok);
-              while (parentDeps.hasNext() && !existsForType) {
-                PSDependency parentDep = parentDeps.next();
-                existsForType = handler.doesDependencyExist(tok, id, parentDep.getDependencyId());
-              }
-            }
-          } else {
-            existsForType = handler.doesDependencyExist(tok, id);
-          }
-
-          if (existsForType) types.add(def);
-        }
+      if (isPossibleIdTypeCandidate(def) && dependencyExistsForIdType(tok, id, def)) {
+        types.add(def);
       }
     }
     return types.iterator();
+  }
+
+  /** Determines whether the def is a non-deployable type that supports id mapping. */
+  private static boolean isPossibleIdTypeCandidate(PSDependencyDef def) {
+    return !def.isDeployableElement() && def.supportsIdMapping();
+  }
+
+  /** Determines whether a dependency with the id exists for the supplied def's handler. */
+  private boolean dependencyExistsForIdType(PSSecurityToken tok, String id, PSDependencyDef def)
+      throws PSDeployException, PSNotFoundException {
+    PSDependencyHandler handler = m_depMap.getDependencyHandler(def);
+    if (handler == null) return false;
+
+    if (def.supportsParentId()) {
+      return dependencyExistsWithAnyParent(tok, id, handler);
+    }
+    return handler.doesDependencyExist(tok, id);
+  }
+
+  /** Checks the id against each possible parent until one combination exists. */
+  private boolean dependencyExistsWithAnyParent(
+      PSSecurityToken tok, String id, PSDependencyHandler handler)
+      throws PSDeployException, PSNotFoundException {
+    // get all parents, then check combination of the id w/each possible parent
+    PSDependencyDef parentDef = m_depMap.getDependencyDef(handler.getParentType());
+    if (parentDef == null) return false;
+
+    PSDependencyHandler parentHandler = m_depMap.getDependencyHandler(parentDef);
+    Iterator<PSDependency> parentDeps = parentHandler.getDependencies(tok);
+    boolean existsForType = false;
+    while (parentDeps.hasNext() && !existsForType) {
+      PSDependency parentDep = parentDeps.next();
+      existsForType = handler.doesDependencyExist(tok, id, parentDep.getDependencyId());
+    }
+    return existsForType;
   }
 
   /**
@@ -1596,74 +1708,11 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
     if (deps != null) {
       boolean exists = doesDependencyExist(tok, pkg);
       if (exists) {
-        Iterator<PSDependency> childDeps;
-        if (pkg.getObjectType().equals(IPSDeployConstants.DEP_OBJECT_TYPE_CUSTOM)) {
-          // its custom, so just check to be sure the child deps exist
-          List<PSDependency> newList = new ArrayList<>();
-          while (deps.hasNext()) {
-            PSDependency childDep = deps.next();
-            PSDependency localDep = getActualDependency(tok, childDep);
-            if (localDep == null) isMod = true;
-            else {
-              // def may have changed
-              childDep.updateDependencyDefinition(localDep);
-              // display name and type may have changed.
-              childDep.setDisplayName(localDep.getDisplayName());
-              childDep.setDependencyType(localDep.getDependencyType());
-              newList.add(childDep);
-            }
-          }
-
-          // now set the new list on the pkg
-          pkg.setDependencies(newList.iterator());
-
-          childDeps = newList.iterator();
-        } else {
-          // build map of actual dependencies using key
-          List<PSDependency> newList = new ArrayList<>();
-          List<PSDependency> depList = PSDeployComponentUtils.cloneList(getDependencies(tok, pkg));
-
-          Map<String, PSDependency> depMap = new HashMap<>();
-          childDeps = depList.iterator();
-          while (childDeps.hasNext()) {
-            PSDependency childDep = childDeps.next();
-            depMap.put(childDep.getKey(), childDep);
-          }
-
-          // walk listed dependencies and see if in the actual map
-          Set<String> newDepSet = new HashSet<>();
-          while (deps.hasNext()) {
-            PSDependency childDep = deps.next();
-            PSDependency curDep = depMap.get(childDep.getKey());
-            if (curDep == null) {
-              // it's not still actually a dependency, leave it out
-              isMod = true;
-            } else {
-              // update def in case it has changed
-              childDep.updateDependencyDefinition(curDep);
-              // update display name and type in case it has changed
-              childDep.setDisplayName(curDep.getDisplayName());
-              childDep.setDependencyType(curDep.getDependencyType());
-              newList.add(childDep);
-              newDepSet.add(childDep.getKey());
-            }
-          }
-
-          // now walk actual deps and add any not already listed
-          for (PSDependency childDep : depList) {
-            if (!newDepSet.contains(childDep.getKey())) {
-              isMod = true;
-              newList.add(childDep);
-            }
-          }
-
-          // now set the new list on the pkg
-          pkg.setDependencies(newList.iterator());
-
-          childDeps = newList.iterator();
-        }
+        ModifiedChildren result = refreshChildDependencies(tok, pkg, deps);
+        isMod = result.modified;
 
         // now recurse the child deps
+        Iterator<PSDependency> childDeps = result.children;
         while (childDeps.hasNext()) {
           PSDependency childDep = childDeps.next();
           isMod = checkModifiedDependencies(tok, childDep) || isMod;
@@ -1672,6 +1721,105 @@ public class PSDependencyManager implements IPSDependencyManagerBaseline {
     }
 
     return isMod;
+  }
+
+  /** The refreshed child list of a package and whether refreshing modified the list. */
+  private static final class ModifiedChildren {
+    private final boolean modified;
+    private final Iterator<PSDependency> children;
+
+    private ModifiedChildren(boolean modified, Iterator<PSDependency> children) {
+      this.modified = modified;
+      this.children = children;
+    }
+  }
+
+  /** Dispatches to the custom or non-custom child refresh based on the package object type. */
+  private ModifiedChildren refreshChildDependencies(
+      PSSecurityToken tok, PSDependency pkg, Iterator<PSDependency> deps)
+      throws PSDeployException, PSNotFoundException {
+    if (pkg.getObjectType().equals(IPSDeployConstants.DEP_OBJECT_TYPE_CUSTOM)) {
+      return refreshCustomChildDependencies(tok, pkg, deps);
+    }
+    return reconcileChildDependenciesWithActual(tok, pkg, deps);
+  }
+
+  /** Refreshes the listed children of a custom package, keeping only those that still exist. */
+  private ModifiedChildren refreshCustomChildDependencies(
+      PSSecurityToken tok, PSDependency pkg, Iterator<PSDependency> deps)
+      throws PSDeployException, PSNotFoundException {
+    // its custom, so just check to be sure the child deps exist
+    boolean isMod = false;
+    List<PSDependency> newList = new ArrayList<>();
+    while (deps.hasNext()) {
+      PSDependency childDep = deps.next();
+      PSDependency localDep = getActualDependency(tok, childDep);
+      if (localDep == null) isMod = true;
+      else {
+        updateChildDependency(childDep, localDep);
+        newList.add(childDep);
+      }
+    }
+
+    // now set the new list on the pkg
+    pkg.setDependencies(newList.iterator());
+
+    return new ModifiedChildren(isMod, newList.iterator());
+  }
+
+  /** Reconciles the listed children of a non-custom package with its actual dependencies. */
+  private ModifiedChildren reconcileChildDependenciesWithActual(
+      PSSecurityToken tok, PSDependency pkg, Iterator<PSDependency> deps)
+      throws PSDeployException, PSNotFoundException {
+    boolean isMod = false;
+
+    // build map of actual dependencies using key
+    List<PSDependency> newList = new ArrayList<>();
+    List<PSDependency> depList = PSDeployComponentUtils.cloneList(getDependencies(tok, pkg));
+
+    Map<String, PSDependency> depMap = new HashMap<>();
+    Iterator<PSDependency> childDeps = depList.iterator();
+    while (childDeps.hasNext()) {
+      PSDependency childDep = childDeps.next();
+      depMap.put(childDep.getKey(), childDep);
+    }
+
+    // walk listed dependencies and see if in the actual map
+    Set<String> newDepSet = new HashSet<>();
+    while (deps.hasNext()) {
+      PSDependency childDep = deps.next();
+      PSDependency curDep = depMap.get(childDep.getKey());
+      if (curDep == null) {
+        // it's not still actually a dependency, leave it out
+        isMod = true;
+      } else {
+        updateChildDependency(childDep, curDep);
+        newList.add(childDep);
+        newDepSet.add(childDep.getKey());
+      }
+    }
+
+    // now walk actual deps and add any not already listed
+    for (PSDependency childDep : depList) {
+      if (!newDepSet.contains(childDep.getKey())) {
+        isMod = true;
+        newList.add(childDep);
+      }
+    }
+
+    // now set the new list on the pkg
+    pkg.setDependencies(newList.iterator());
+
+    return new ModifiedChildren(isMod, newList.iterator());
+  }
+
+  /** Updates a listed child dependency's definition, display name and type from the actual dep. */
+  private static void updateChildDependency(PSDependency childDep, PSDependency actualDep) {
+    // def may have changed
+    childDep.updateDependencyDefinition(actualDep);
+    // display name and type may have changed.
+    childDep.setDisplayName(actualDep.getDisplayName());
+    childDep.setDependencyType(actualDep.getDependencyType());
   }
 
   /**
