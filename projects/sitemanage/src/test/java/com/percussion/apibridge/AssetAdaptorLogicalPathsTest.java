@@ -296,4 +296,22 @@ class AssetAdaptorLogicalPathsTest {
     verify(itemWorkflowService).checkIn(CHILD_B);
     verify(workflowHelper, times(2)).transitionToArchive(any());
   }
+
+  @Test
+  void submitForReviewAllAsets_trimsTrailingSlashBeforeLogicalLookup() throws Exception {
+    PSPathItem assetChildA = pathItem(CHILD_A, "a.txt", "percFileAsset");
+
+    when(pathService.find("/Assets/folder"))
+        .thenReturn(pathItem("folder-root", "folder", "Folder"));
+    when(pathService.findChildren("/Assets/folder")).thenReturn(List.of(assetChildA));
+    when(workflowHelper.isAsset(CHILD_A)).thenReturn(true);
+    when(workflowHelper.isArchived(CHILD_A)).thenReturn(false);
+
+    int count = adaptor.submitForReviewAllAsets(BASE, "/Assets/folder/");
+
+    assertEquals(1, count);
+    verify(pathService).find("/Assets/folder");
+    verify(pathService, never()).find("/Assets/folder/");
+    verify(workflowHelper).transitionToReview(any());
+  }
 }
