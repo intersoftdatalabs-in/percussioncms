@@ -52,6 +52,10 @@ import org.xml.sax.InputSource;
  * {@code CmsUi.tmx} exactly once with a matching {@code en-us} source segment. This is an
  * English-catalog parity guard only: non-en locales back-fill later via {@code
  * i18n_translate.py}, so no non-en (or {@code lou}) segment is required here.
+ *
+ * <p>Also asserts every {@code perc.ui.editor@} key defined in {@code editorPageMetadata.ts}
+ * (issue #8729: Page Summary, SEO, Tags And Categories, Calendar, Additional Code) is cataloged
+ * the same way, so that file cannot drift from the TMX catalog.
  */
 public class PSEditorMessagesTmxParityTest {
 
@@ -71,7 +75,33 @@ public class PSEditorMessagesTmxParityTest {
 
     Set<String> tsKeys = extractEditorKeys(Files.readString(messagesTs, StandardCharsets.UTF_8));
     assertFalse(tsKeys.isEmpty(), "Expected perc.ui.editor@ keys in editor/messages.ts");
+    assertEditorKeysCataloged(tsKeys, cmsUi);
+  }
 
+  @Test
+  public void allEditorPageMetadataKeys_areCatalogedInCmsUiTmx() throws Exception {
+    Path metadataTs = resolveEditorPageMetadataTs();
+    assertNotNull(metadataTs, "WebUI/src/main/ts/editor/editorPageMetadata.ts not found");
+
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+
+    Set<String> tsKeys =
+        extractEditorKeys(Files.readString(metadataTs, StandardCharsets.UTF_8));
+    assertFalse(
+        tsKeys.isEmpty(), "Expected perc.ui.editor@ keys in editor/editorPageMetadata.ts");
+    assertTrue(
+        tsKeys.contains(PREFIX + "Page Summary")
+            && tsKeys.contains(PREFIX + "SEO")
+            && tsKeys.contains(PREFIX + "Tags And Categories")
+            && tsKeys.contains(PREFIX + "Calendar")
+            && tsKeys.contains(PREFIX + "Additional Code"),
+        "Expected the #8729 editorPageMetadata.ts keys in editor/editorPageMetadata.ts: "
+            + tsKeys);
+    assertEditorKeysCataloged(tsKeys, cmsUi);
+  }
+
+  private static void assertEditorKeysCataloged(Set<String> tsKeys, Path cmsUi) throws Exception {
     Map<String, List<String>> enSegsByTuid = loadEditorEnSegments(parse(cmsUi));
     List<String> missing = new ArrayList<>();
     List<String> mismatched = new ArrayList<>();
@@ -150,14 +180,21 @@ public class PSEditorMessagesTmxParityTest {
   }
 
   /**
-   * Resolve {@code WebUI/src/main/ts/editor/messages.ts} portably: walk up from the process
+   * Resolve {@code WebUI/src/main/ts/editor/<fileName>} portably: walk up from the process
    * working directory (Maven surefire runs with the module dir as CWD), then fall back to the
    * classpath TMX location and module-relative candidates. All joins use {@link Path#resolve}
    * so the test runs on Windows, Linux, and macOS.
    */
   private static Path resolveEditorMessagesTs() throws URISyntaxException {
-    Path rel =
-        Paths.get("WebUI", "src", "main", "ts", "editor", "messages.ts");
+    return resolveEditorTsFile("messages.ts");
+  }
+
+  private static Path resolveEditorPageMetadataTs() throws URISyntaxException {
+    return resolveEditorTsFile("editorPageMetadata.ts");
+  }
+
+  private static Path resolveEditorTsFile(String fileName) throws URISyntaxException {
+    Path rel = Paths.get("WebUI", "src", "main", "ts", "editor", fileName);
     Path dir = Paths.get("").toAbsolutePath().normalize();
     for (int i = 0; i < 4 && dir != null; i++) {
       Path candidate = dir.resolve(rel);
@@ -182,8 +219,8 @@ public class PSEditorMessagesTmxParityTest {
     }
     Path[] candidates =
         new Path[] {
-          Paths.get("..", "..", "WebUI", "src", "main", "ts", "editor", "messages.ts"),
-          Paths.get("WebUI", "src", "main", "ts", "editor", "messages.ts"),
+          Paths.get("..", "..", "WebUI", "src", "main", "ts", "editor", fileName),
+          Paths.get("WebUI", "src", "main", "ts", "editor", fileName),
         };
     for (Path candidate : candidates) {
       Path abs = candidate.toAbsolutePath().normalize();
