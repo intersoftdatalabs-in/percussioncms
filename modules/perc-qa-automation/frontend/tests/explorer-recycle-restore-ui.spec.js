@@ -286,10 +286,9 @@ test.describe("modern Content Explorer UI recycle / restore companion", () => {
       }
     });
 
-    // Accept window.confirm used by ReducedActions delete.
-    page.on("dialog", async (dialog) => {
-      await dialog.accept().catch(() => {});
-    });
+    // ReducedActions delete confirms via the in-app dialog (#8764); the
+    // confirm click happens after the delete click below. No native dialog
+    // handler is registered any more.
 
     await loginAsAdmin(page);
     const loginUrl = page.url();
@@ -363,6 +362,11 @@ test.describe("modern Content Explorer UI recycle / restore companion", () => {
 
       if (deleteEnabled) {
         await deleteBtn.click();
+        // In-app delete confirm (#8764): OK runs the recycle POST.
+        await page
+          .locator('[data-testid="explorer-delete-confirm-ok"]')
+          .click({ timeout: 10_000 })
+          .catch(() => {});
         try {
           await expect
             .poll(

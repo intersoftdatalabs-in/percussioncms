@@ -31,7 +31,12 @@
  */
 
 const { test, expect } = require("@playwright/test");
-const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const {
+  loginAsAdmin,
+  BASE_URL,
+  adminBasicAuthHeaders,
+} = require("./helpers/auth");
+const { createNamedFolder } = require("./helpers/folder-recycle-smoke");
 
 const EXPLORER_URL = `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=explorer&_=${Date.now()}`;
 
@@ -83,12 +88,28 @@ test.describe("Explorer in-app dialogs (#8764)", () => {
 
   test("Delete confirm is in-app and cancel leaves the row untouched", async ({
     page,
+    request,
   }) => {
     const nativeDialogs = trackNativeDialogs(page);
+    // /Sites rows are site roots (Delete stays disabled) and /Assets starts
+    // empty on the H2 cell, so seed one folder via REST (the proven
+    // folder-recycle-smoke fixture), then drive delete through the UI.
+    const created = await createNamedFolder(
+      request,
+      BASE_URL,
+      adminBasicAuthHeaders(),
+      { parentPath: "Assets" },
+    );
+    expect(created.name).toBeTruthy();
+    await page.goto(`${EXPLORER_URL}&path=/Assets`, {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      page.locator('[data-testid="content-explorer-shell"]'),
+    ).toBeVisible({ timeout: 15_000 });
     const row = page
-      .locator(
-        '[data-testid="detail-list"] tbody tr[data-testid^="detail-row-"]:not([aria-disabled="true"])',
-      )
+      .locator('[data-testid="detail-list"] tbody tr[data-testid^="detail-row-"]')
+      .filter({ hasText: created.name })
       .first();
     await expect(row).toBeVisible({ timeout: 15_000 });
     await row.click();
@@ -100,6 +121,12 @@ test.describe("Explorer in-app dialogs (#8764)", () => {
     await page.locator('[data-testid="explorer-delete-confirm-cancel"]').click();
     await expect(confirm).toHaveCount(0);
     await expect(row).toBeVisible();
+
+    // Confirm this time: the row is recycled and the folder cleans up.
+    await deleteBtn.click();
+    await expect(confirm).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-testid="explorer-delete-confirm-ok"]').click();
+    await expect(row).toHaveCount(0, { timeout: 15_000 });
     expect(nativeDialogs).toEqual([]);
   });
 
