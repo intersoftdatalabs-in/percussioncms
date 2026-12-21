@@ -413,7 +413,7 @@ export interface ActionDispatchContext {
   /** Parent menu name when the user activated a child (AA vs Preview). */
   parentName?: string;
   writeClipboard?: (text: string) => Promise<void>;
-  confirm?: (body: string) => boolean;
+  confirm?: (body: string) => boolean | Promise<boolean>;
   openWindow?: (url: string, target?: string, features?: string) => Window | null;
   fetchPreview?: typeof fetchPreviewLocation;
   /**
@@ -1143,7 +1143,7 @@ async function forceCheckinMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_FORCE_CHECKIN_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1209,7 +1209,7 @@ async function checkinMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_CHECKIN_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1275,7 +1275,7 @@ async function checkoutMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_CHECKOUT_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1326,7 +1326,7 @@ async function publishFolderSelection(
   if (!path) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_FOLDER };
   }
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(
+  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(
     EXPLORER_MSG.CONFIRM_PUBLISH_FOLDER,
   );
   if (!ok) {
@@ -1384,7 +1384,7 @@ async function stageFolderSelection(
     }
     return { kind: "rest", refresh: outcome.refresh };
   }
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(
+  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(
     EXPLORER_MSG.CONFIRM_STAGE_FOLDER,
   );
   if (!ok) {
@@ -1445,7 +1445,7 @@ async function removeFromStagingFolderSelection(
     }
     return { kind: "rest", refresh: outcome.refresh };
   }
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(
+  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(
     EXPLORER_MSG.CONFIRM_UNSTAGE_FOLDER,
   );
   if (!ok) {
@@ -1497,7 +1497,7 @@ async function publishMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_PUBLISH_NOW_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1591,7 +1591,7 @@ async function takedownMultiSelection(
       return { kind: "rest" };
     }
   } else {
-    const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+    const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
     if (!ok) {
       return { kind: "rest" };
     }
@@ -1690,7 +1690,7 @@ async function stageMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_STAGE_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -1789,7 +1789,7 @@ async function removeFromStagingMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_REMOVE_FROM_STAGING_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -2035,11 +2035,11 @@ function nothingEligibleWorkflowResult(plan: {
 }
 
 /** Legacy single-confirm gate for the eligible rows. False cancels. */
-function confirmMultiWorkflowTransition(
+async function confirmMultiWorkflowTransition(
   ctx: ActionDispatchContext,
   eligibleCount: number,
   trigger: string,
-): boolean {
+): Promise<boolean> {
   const confirmBody = fillWorkflow(
     fillWorkflow(
       EXPLORER_MSG.CONFIRM_WORKFLOW_MULTI,
@@ -2049,7 +2049,7 @@ function confirmMultiWorkflowTransition(
     "{trigger}",
     trigger,
   );
-  return (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+  return await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
 }
 
 /**
@@ -2115,7 +2115,7 @@ async function transitionMultiSelection(
   if (plan.eligible.length === 0) {
     return nothingEligibleWorkflowResult(plan);
   }
-  if (!confirmMultiWorkflowTransition(ctx, plan.eligible.length, trigger)) {
+  if (!(await confirmMultiWorkflowTransition(ctx, plan.eligible.length, trigger))) {
     return { kind: "workflow" };
   }
   const commentGate = resolveMultiWorkflowComment(ctx, trigger, commentRequired);
@@ -2465,7 +2465,7 @@ async function approveMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_APPROVE_INCREMENTAL_MULTI)
     .split("{count}")
     .join(String(eligibleCount));
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -2508,7 +2508,7 @@ async function unapproveMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_UNAPPROVE_INCREMENTAL_MULTI)
     .split("{count}")
     .join(String(eligibleCount));
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -2555,7 +2555,7 @@ async function handleApproveIncrementalAction(
   if (invalid) {
     return invalid;
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     EXPLORER_MSG.CONFIRM_APPROVE_INCREMENTAL,
   );
   if (!ok) {
@@ -2610,7 +2610,7 @@ async function handleUnapproveIncrementalAction(
   if (invalid) {
     return invalid;
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     EXPLORER_MSG.CONFIRM_UNAPPROVE_INCREMENTAL,
   );
   if (!ok) {
@@ -2668,7 +2668,7 @@ async function handleRemoveIncrementalAction(
   if (invalid) {
     return invalid;
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     EXPLORER_MSG.CONFIRM_REMOVE_INCREMENTAL,
   );
   if (!ok) {
@@ -2760,7 +2760,7 @@ async function handleUnlinkAction(
   if (!folderPath) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_FOLDER };
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     EXPLORER_MSG.UNLINK_FROM_FOLDER_CONFIRM,
   );
   if (!ok) {
@@ -2826,7 +2826,7 @@ async function handleNewCopyAction(
   if (!item || isFolder(item) || copyId.length === 0) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     EXPLORER_MSG.CONFIRM_NEW_COPY,
   );
   if (!ok) {
@@ -2869,7 +2869,7 @@ async function handlePromotableVersionAction(
   if (!item || isFolder(item) || versionId.length === 0) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     EXPLORER_MSG.CONFIRM_PROMOTABLE,
   );
   if (!ok) {
@@ -2955,7 +2955,7 @@ async function handlePurgeAction(
   if (!item || !purgeId || (!recycledPurgeRow && isFolder(item))) {
     return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     // TMX key string is the confirm body (message() applied by caller if needed)
     EXPLORER_MSG.CONFIRM_PURGE_BODY,
   );
@@ -3088,7 +3088,7 @@ async function runSingleTakedownItem(
       return { kind: "rest" };
     }
   } else {
-    const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
       formatTakedownConfirmBody(linked),
     );
     if (!ok) {
@@ -3181,7 +3181,7 @@ async function runSingleStageItem(
     }
     return { kind: "rest", refresh: outcome.refresh };
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     EXPLORER_MSG.CONFIRM_STAGE,
   );
   if (!ok) {
@@ -3273,7 +3273,7 @@ async function runSingleUnstageItem(
     }
     return { kind: "rest", refresh: outcome.refresh };
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     EXPLORER_MSG.CONFIRM_REMOVE_FROM_STAGING,
   );
   if (!ok) {
@@ -3375,15 +3375,15 @@ async function pickScheduleDatesForTargets(
 }
 
 /** Confirm gate: multi-select uses the batch confirm key. False cancels. */
-function confirmScheduleTargets(
+async function confirmScheduleTargets(
   ctx: ActionDispatchContext,
   targetCount: number,
-): boolean {
+): Promise<boolean> {
   const confirmKey =
     targetCount > 1
       ? EXPLORER_MSG.CONFIRM_SCHEDULE_MULTI
       : EXPLORER_MSG.CONFIRM_SCHEDULE;
-  return (ctx.confirm ?? ((b) => window.confirm(b)))(confirmKey);
+  return await (ctx.confirm ?? ((b) => window.confirm(b)))(confirmKey);
 }
 
 /** Single-row failure detail for the one-row-saves-nothing case (#5632). */
@@ -3463,7 +3463,7 @@ async function handleScheduleAction(
   if (refused) {
     return refused;
   }
-  if (!confirmScheduleTargets(ctx, targets.length)) {
+  if (!(await confirmScheduleTargets(ctx, targets.length))) {
     return { kind: "rest" };
   }
   const batch = await applyScheduleDates(
@@ -3542,7 +3542,7 @@ async function handleClearScheduleAction(
     }
     return { kind: "rest", refresh: true };
   }
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
     EXPLORER_MSG.CLEAR_SCHEDULE_BODY,
   );
   if (!ok) {
@@ -3585,7 +3585,7 @@ async function clearScheduleMultiSelection(
       return { kind: "rest" };
     }
   } else {
-    const ok = (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
+    const ok = await (ctx.confirm ?? ((body) => window.confirm(body)))(confirmBody);
     if (!ok) {
       return { kind: "rest" };
     }
@@ -3794,7 +3794,7 @@ async function handleFlushCacheAction(action: MenuAction, ctx: ActionDispatchCon
     if (checked.length >= 2) {
       return flushCacheMultiSelection(ctx, checked);
     }
-    const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
       EXPLORER_MSG.CONFIRM_FLUSH_CACHE,
     );
     if (!ok) {
@@ -3845,7 +3845,7 @@ async function flushCacheMultiSelection(
   const confirmBody = message(EXPLORER_MSG.CONFIRM_FLUSH_CACHE_MULTI)
     .split("{count}")
     .join(String(eligibleCount));
-  const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
+  const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(confirmBody);
   if (!ok) {
     return { kind: "rest" };
   }
@@ -3877,7 +3877,7 @@ async function handleNavResetAction(action: MenuAction, ctx: ActionDispatchConte
   if (!(name === "navreset")) {
     return undefined;
   }
-    const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
       EXPLORER_MSG.CONFIRM_NAV_RESET,
     );
     if (!ok) {
@@ -3942,7 +3942,7 @@ async function handlePublishNowAction(action: MenuAction, ctx: ActionDispatchCon
     if (isFolder(item)) {
       return publishFolderSelection(ctx, item);
     }
-    const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
       EXPLORER_MSG.CONFIRM_PUBLISH_NOW,
     );
     if (!ok) {
@@ -4042,7 +4042,7 @@ async function handleForceCheckinAction(action: MenuAction, ctx: ActionDispatchC
     if (!item || isFolder(item) || !item.id) {
       return { kind: "rest", messageKey: EXPLORER_MSG.ACTION_NEEDS_ITEM };
     }
-    const ok = (ctx.confirm ?? ((b) => window.confirm(b)))(
+    const ok = await (ctx.confirm ?? ((b) => window.confirm(b)))(
       EXPLORER_MSG.CONFIRM_FORCE_CHECKIN,
     );
     if (!ok) {
@@ -4340,7 +4340,7 @@ async function dispatchSlotAction(
     }
     const relationshipId = slot.relationshipId;
     if (name === "arrange_remove") {
-      if (ctx.confirm && !ctx.confirm(EXPLORER_MSG.CONFIRM_SLOT_REMOVE)) {
+      if (ctx.confirm && !(await ctx.confirm(EXPLORER_MSG.CONFIRM_SLOT_REMOVE))) {
         return { kind: "rest" };
       }
       await remove(relationshipId);

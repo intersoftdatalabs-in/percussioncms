@@ -90,7 +90,6 @@ describe("Content → Copy folder path (#4911)", () => {
       configurable: true,
       value: { writeText },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { container } = renderShell(
       <ContentExplorerShell
         initialPath="/Sites/Demo"
@@ -107,6 +106,12 @@ describe("Content → Copy folder path (#4911)", () => {
       "/Sites/Demo",
     );
     openCopy();
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
+    },
+      { timeout: COPY_FOLDER_PATH_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-ok"));
     await waitFor(() => {
       expect(screen.getByTestId("explorer-copy-folder-path-status")).toHaveAttribute(
         "data-kind",
@@ -170,7 +175,6 @@ describe("Content → Copy folder path (#4911)", () => {
       configurable: true,
       value: { writeText },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     renderShell(
       <ContentExplorerShell
         initialPath="/Assets"
@@ -184,10 +188,11 @@ describe("Content → Copy folder path (#4911)", () => {
     );
     openCopy();
     await waitFor(() => {
-      expect(window.confirm).toHaveBeenCalled();
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
     },
       { timeout: COPY_FOLDER_PATH_ROUND_TRIP_TIMEOUT },
     );
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-cancel"));
     expect(writeText).not.toHaveBeenCalled();
     expect(screen.queryByTestId("explorer-copy-folder-path-status")).toBeNull();
     expect(screen.getByTestId("content-explorer-shell")).toHaveAttribute(
@@ -204,7 +209,6 @@ describe("Content → Copy folder path (#4911)", () => {
         writeText: vi.fn().mockRejectedValue(new Error("denied")),
       },
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderShell(
       <ContentExplorerShell
         initialPath="/Assets"
@@ -217,6 +221,12 @@ describe("Content → Copy folder path (#4911)", () => {
       { timeout: COPY_FOLDER_PATH_ROUND_TRIP_TIMEOUT },
     );
     openCopy();
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
+    },
+      { timeout: COPY_FOLDER_PATH_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-ok"));
     await waitFor(() => {
       const status = screen.getByTestId("explorer-copy-folder-path-status");
       expect(status).toHaveAttribute("data-kind", "error");

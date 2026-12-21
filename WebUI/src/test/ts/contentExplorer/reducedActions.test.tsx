@@ -1318,6 +1318,184 @@ describe("ReducedActions", () => {
     expect(report.textContent?.toLowerCase()).toContain("could not empty");
   });
 
+  it("creates a folder via the in-app prompt when no host prompt is supplied (#8764)", { timeout: REDUCED_ACTIONS_TEST_TIMEOUT }, async () => {
+    const { handlers, calls } = makeHandlers();
+    handlers.prompt = undefined;
+    handlers.confirm = undefined;
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const promptSpy = vi.spyOn(window, "prompt");
+    const { container } = render(
+      <ReducedActions
+        item={null}
+        folder={FOLDER}
+        handlers={handlers}
+        onError={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("action-create-folder"));
+    const input = await screen.findByTestId(
+      "explorer-create-folder-prompt-input",
+      undefined,
+      { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT },
+    );
+    expect(input).toHaveValue("New Folder");
+    fireEvent.change(input, { target: { value: "QA Folder" } });
+    fireEvent.click(screen.getByTestId("explorer-create-folder-prompt-ok"));
+    await waitFor(() => expect(calls.onCreateFolder).toHaveLength(1), { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    expect(calls.onCreateFolder[0]).toMatchObject({
+      parent: FOLDER,
+      name: "QA Folder",
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(promptSpy).not.toHaveBeenCalled();
+    await renderA11yGate(container);
+  });
+
+  it("cancels create-folder from the in-app prompt via Cancel and Escape (#8764)", { timeout: REDUCED_ACTIONS_TEST_TIMEOUT }, async () => {
+    const { handlers, calls } = makeHandlers();
+    handlers.prompt = undefined;
+    handlers.confirm = undefined;
+    render(
+      <ReducedActions
+        item={null}
+        folder={FOLDER}
+        handlers={handlers}
+        onError={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("action-create-folder"));
+    await screen.findByTestId("explorer-create-folder-prompt", undefined, { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    fireEvent.click(screen.getByTestId("explorer-create-folder-prompt-cancel"));
+    expect(calls.onCreateFolder).toHaveLength(0);
+    expect(screen.queryByTestId("explorer-create-folder-prompt")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("action-create-folder"));
+    await screen.findByTestId("explorer-create-folder-prompt", undefined, { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("explorer-create-folder-prompt")).not.toBeInTheDocument(),
+      { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT },
+    );
+    expect(calls.onCreateFolder).toHaveLength(0);
+  });
+
+  it("renames a non-folder item via the in-app prompt (#8764)", { timeout: REDUCED_ACTIONS_TEST_TIMEOUT }, async () => {
+    const { handlers, calls } = makeHandlers();
+    handlers.prompt = undefined;
+    handlers.confirm = undefined;
+    const asset: PSPathItem = {
+      id: "a-8764",
+      path: "/Assets/Home",
+      name: "Home",
+      type: "percSimpleTextAsset",
+      category: "ASSET",
+      accessLevel: "WRITE",
+      leaf: true,
+    };
+    render(
+      <ReducedActions
+        item={asset}
+        folder={{ ...FOLDER, path: "/Assets", name: "Assets" }}
+        handlers={handlers}
+        onError={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("action-rename"));
+    const input = await screen.findByTestId(
+      "explorer-rename-item-prompt-input",
+      undefined,
+      { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT },
+    );
+    expect(input).toHaveValue("Home");
+    // Unchanged submit is a no-op, mirroring the native prompt contract.
+    fireEvent.click(screen.getByTestId("explorer-rename-item-prompt-ok"));
+    expect(calls.onRename).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("action-rename"));
+    const again = await screen.findByTestId(
+      "explorer-rename-item-prompt-input",
+      undefined,
+      { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.change(again, { target: { value: "Home2" } });
+    fireEvent.click(screen.getByTestId("explorer-rename-item-prompt-ok"));
+    await waitFor(() => expect(calls.onRename).toHaveLength(1), { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    expect(calls.onRename[0]).toMatchObject({ newName: "Home2" });
+  });
+
+  it("confirms delete via the in-app dialog when no host confirm is supplied (#8764)", { timeout: REDUCED_ACTIONS_TEST_TIMEOUT }, async () => {
+    const { handlers, calls } = makeHandlers();
+    handlers.prompt = undefined;
+    handlers.confirm = undefined;
+    const confirmSpy = vi.spyOn(window, "confirm");
+    render(
+      <ReducedActions
+        item={FOLDER}
+        folder={null}
+        handlers={handlers}
+        onError={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("action-delete"));
+    const dialog = await screen.findByTestId("explorer-delete-confirm", undefined, { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    expect(dialog).toHaveTextContent(/delete this item/i);
+    // Cancel (and Escape) never delete.
+    fireEvent.click(screen.getByTestId("explorer-delete-confirm-cancel"));
+    expect(calls.onDelete).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("action-delete"));
+    await screen.findByTestId("explorer-delete-confirm", undefined, { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("explorer-delete-confirm")).not.toBeInTheDocument(),
+      { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT },
+    );
+    expect(calls.onDelete).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("action-delete"));
+    await screen.findByTestId("explorer-delete-confirm", undefined, { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    fireEvent.click(screen.getByTestId("explorer-delete-confirm-ok"));
+    await waitFor(() => expect(calls.onDelete).toHaveLength(1), { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it("confirms single-item purge via the in-app dialog (#8764)", { timeout: REDUCED_ACTIONS_TEST_TIMEOUT }, async () => {
+    const { handlers, calls } = makeHandlers();
+    handlers.prompt = undefined;
+    handlers.confirm = undefined;
+    const recycled: PSPathItem = {
+      id: "1-101-9",
+      path: "/Recycling/Assets/qa8764",
+      name: "qa8764",
+      type: "percSimpleTextAsset",
+      accessLevel: "WRITE",
+      leaf: true,
+    };
+    render(
+      <ReducedActions
+        item={recycled}
+        folder={{
+          id: "bin",
+          path: "/Recycling",
+          name: "Recycling",
+          type: "folder",
+          accessLevel: "ADMIN",
+        }}
+        handlers={handlers}
+        onError={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("action-purge"));
+    await screen.findByTestId("explorer-reduced-purge-confirm", undefined, { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    fireEvent.click(screen.getByTestId("explorer-reduced-purge-confirm-cancel"));
+    expect(calls.onPurge).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("action-purge"));
+    await screen.findByTestId("explorer-reduced-purge-confirm", undefined, { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+    fireEvent.click(screen.getByTestId("explorer-reduced-purge-confirm-ok"));
+    await waitFor(() => expect(calls.onPurge).toHaveLength(1), { timeout: REDUCED_ACTIONS_ROUND_TRIP_TIMEOUT });
+  });
+
   it("passes the zero serious/critical axe-core gate (admin item)", () => {
     const handlers = makeHandlers();
     const { container } = render(

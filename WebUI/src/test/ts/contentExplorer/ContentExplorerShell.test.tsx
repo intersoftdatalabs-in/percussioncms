@@ -412,7 +412,6 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const { container } = renderShell(
       <ContentExplorerShell
@@ -454,6 +453,10 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     }).length;
 
     fireEvent.click(screen.getByTestId("action-toolbar-item-Publish_Now"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-ok"));
 
     await waitFor(() => {
       expect(
@@ -625,7 +628,6 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const { container } = renderShell(
       <ContentExplorerShell
@@ -740,7 +742,6 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const { container } = renderShell(
       <ContentExplorerShell
@@ -857,7 +858,6 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const { container } = renderShell(
       <ContentExplorerShell
@@ -977,7 +977,6 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const { container } = renderShell(
       <ContentExplorerShell
@@ -1011,6 +1010,10 @@ describe("ContentExplorerShell product composition (#2400)", () => {
       target: { value: "2026-09-20T09:00" },
     });
     fireEvent.click(screen.getByTestId("explorer-schedule-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-ok"));
 
     await waitFor(() => {
       expect(
@@ -1067,7 +1070,6 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     const { container } = renderShell(
       <ContentExplorerShell
@@ -1594,7 +1596,6 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     renderShell(
       <ContentExplorerShell
@@ -1616,6 +1617,10 @@ describe("ContentExplorerShell product composition (#2400)", () => {
       ).toBeInTheDocument();
     });
     fireEvent.click(screen.getByTestId("action-toolbar-item-Flush_Cache"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-ok"));
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(
         "Assembler cache is locked",
@@ -1643,7 +1648,6 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderShell(
       <ContentExplorerShell
         loadDisplayFormats={async () => []}
@@ -1661,6 +1665,10 @@ describe("ContentExplorerShell product composition (#2400)", () => {
       expect(screen.getByTestId("action-toolbar-item-Flush_Cache")).toBeInTheDocument();
     });
     fireEvent.click(screen.getByTestId("action-toolbar-item-Flush_Cache"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-ok"));
     await waitFor(() => {
       expect(screen.getByTestId("explorer-flush-cache-status")).toHaveTextContent(
         "Assembler cache flushed",
@@ -1686,8 +1694,7 @@ describe("ContentExplorerShell product composition (#2400)", () => {
           headers: { "Content-Type": "application/json" },
         });
       });
-      vi.spyOn(window, "confirm").mockReturnValue(true);
-      renderShell(
+        renderShell(
         <ContentExplorerShell
           loadDisplayFormats={async () => []}
           loadMenuActions={async () => [
@@ -1704,6 +1711,10 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         expect(screen.getByTestId("action-toolbar-item-Flush_Cache")).toBeInTheDocument();
       });
       fireEvent.click(screen.getByTestId("action-toolbar-item-Flush_Cache"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-ok"));
       await waitFor(() => {
         expect(screen.getByTestId("explorer-server-actions-error")).toHaveTextContent(
           "refused",
@@ -1723,7 +1734,7 @@ describe("ContentExplorerShell product composition (#2400)", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirmSpy = vi.spyOn(window, "confirm");
     renderShell(
       <ContentExplorerShell
         loadDisplayFormats={async () => []}
@@ -1742,9 +1753,15 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     });
     const callsBefore = fetchMock.mock.calls.length;
     fireEvent.click(screen.getByTestId("action-toolbar-item-Flush_Cache"));
+    // In-app confirm (#8764): cancel resolves false; no native dialog.
     await waitFor(() => {
-      expect(window.confirm).toHaveBeenCalled();
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("explorer-native-confirm")).not.toBeInTheDocument();
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
     const flushCalls = fetchMock.mock.calls.filter((call) => {
       const input = call[0];
       const url = typeof input === "string" ? input : (input as Request).url;
@@ -1753,6 +1770,46 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     expect(flushCalls).toHaveLength(0);
     expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(callsBefore);
     expect(screen.queryByTestId("explorer-flush-cache-status")).toBeNull();
+  });
+
+  it("Help → About renders the in-app dialog, never a native alert (#8764)", async () => {
+    stubPathFetch();
+    const alertSpy = vi.spyOn(window, "alert");
+    renderShell(
+      <ContentExplorerShell
+        initialPath="/Sites"
+        loadDisplayFormats={async () => []}
+        loadMenuActions={async () => []}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-menu-help")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("explorer-menu-help"));
+    fireEvent.click(screen.getByTestId("explorer-menu-help-about"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-about")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("explorer-about-body")).toHaveTextContent(
+      /Content Explorer/,
+    );
+    expect(alertSpy).not.toHaveBeenCalled();
+    // Escape closes the modal.
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("explorer-about")).not.toBeInTheDocument();
+    });
+    // Reopen and close via the Close button.
+    fireEvent.click(screen.getByTestId("explorer-menu-help"));
+    fireEvent.click(screen.getByTestId("explorer-menu-help-about"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-about")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("explorer-about-close"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("explorer-about")).not.toBeInTheDocument();
+    });
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it("activating a pathmanagement Folder stays in Explorer browse (#3330)", async () => {

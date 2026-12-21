@@ -195,7 +195,8 @@ function dispatchFromResult(result: MultiNewCopyResult): MultiNewCopyDispatch {
  */
 export async function runMultiNewCopy(input: {
   items: readonly PSPathItem[];
-  confirm: (body: string) => boolean;
+  /** Operator confirm; hosts may answer synchronously or via an in-app dialog (#8764). */
+  confirm: (body: string) => boolean | Promise<boolean>;
   copyOne: (itemId: string) => Promise<{ itemId?: string } | void>;
   onItemCopied?: (copied: MultiNewCopyShown) => void | Promise<void>;
 }): Promise<MultiNewCopyDispatch> {
@@ -214,7 +215,7 @@ export async function runMultiNewCopy(input: {
   const confirmBody = message(EXPLORER_MSG.CONFIRM_NEW_COPY_MULTI)
     .split("{count}")
     .join(String(plan.eligible.length));
-  if (!input.confirm(confirmBody)) {
+  if (!(await input.confirm(confirmBody))) {
     return {};
   }
   const result = await copyCheckedItems(

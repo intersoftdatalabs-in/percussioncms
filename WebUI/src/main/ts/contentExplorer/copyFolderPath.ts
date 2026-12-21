@@ -37,7 +37,8 @@ export async function copySelectedFolderPath(input: {
   folderPath: string | null | undefined;
   itemPath?: string | null;
   itemType?: string | null;
-  confirm: (path: string) => boolean;
+  /** Operator confirm; hosts may answer synchronously or via an in-app dialog (#8764). */
+  confirm: (path: string) => boolean | Promise<boolean>;
   writeClipboard: (text: string) => Promise<void>;
 }): Promise<CopyFolderPathResult> {
   const path = resolveFolderPathFromSelection(
@@ -48,7 +49,7 @@ export async function copySelectedFolderPath(input: {
   if (path == null || path.trim().length === 0) {
     return { status: "empty" };
   }
-  if (!input.confirm(path)) {
+  if (!(await input.confirm(path))) {
     return { status: "cancelled", path };
   }
   try {

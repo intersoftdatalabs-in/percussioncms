@@ -184,7 +184,7 @@ describe("ContentExplorerShell slot arrange (#3496)", () => {
     stubPathFetch();
     const removeSlotRel = vi.fn().mockResolvedValue(undefined);
     const moveSlotRel = vi.fn().mockResolvedValue(undefined);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirmSpy = vi.spyOn(window, "confirm");
     renderShell(
       <ContentExplorerShell
         initialPath="/Sites"
@@ -208,11 +208,17 @@ describe("ContentExplorerShell slot arrange (#3496)", () => {
       { timeout: SLOT_ARRANGE_ROUND_TRIP_TIMEOUT },
     );
     fireEvent.click(screen.getByTestId("action-toolbar-item-Arrange_Remove"));
+    // Arrange-remove confirms through the in-app dialog (#8764).
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-native-confirm")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("explorer-native-confirm-ok"));
     await waitFor(() => {
       expect(removeSlotRel).toHaveBeenCalledWith(88);
     },
       { timeout: SLOT_ARRANGE_ROUND_TRIP_TIMEOUT },
     );
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 
   it("change template picker apply POSTs template-slot REST", { timeout: SLOT_ARRANGE_TEST_TIMEOUT }, async () => {
