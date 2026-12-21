@@ -159,6 +159,9 @@ test.describe("Developer workflow rename (slice 60 / #5139)", () => {
     );
     await page.locator('[data-testid="developer-wf-tab-general"]').click();
     await expect(page.locator('[data-testid="developer-wf-rename"]')).toBeVisible();
+    // Rename fields follow the detail panel's lock/edit model (slice 4): the
+    // input stays disabled until Edit is clicked.
+    await page.locator('[data-testid="developer-wf-lock-edit"]').click();
 
     const renameName = page.locator('[data-testid="developer-wf-rename-name"]');
     await renameName.fill(`${source} x`);
@@ -285,6 +288,8 @@ test.describe("Developer workflow rename (slice 60 / #5139)", () => {
       "Default Workflow",
       { timeout: 30_000 },
     );
+    // Detail tabs open on Graph; the rename section lives in the General panel.
+    await page.locator('[data-testid="developer-wf-tab-general"]').click();
     await expect(page.locator('[data-testid="developer-wf-rename-save"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="developer-wf-rename-unavailable"]')).toBeVisible();
 
@@ -292,6 +297,11 @@ test.describe("Developer workflow rename (slice 60 / #5139)", () => {
     await page
       .locator(catalogOpenByExactName("developer-wf-open", "data-wf-name", source))
       .click();
+    await expect(page.locator('[data-testid="developer-wf-detail-title"]')).toContainText(
+      source,
+      { timeout: 30_000 },
+    );
+    await page.locator('[data-testid="developer-wf-tab-general"]').click();
     await expect(page.locator('[data-testid="developer-wf-rename-name"]')).toBeVisible({
       timeout: 30_000,
     });
