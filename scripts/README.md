@@ -119,7 +119,7 @@ vars actually reach the plugin and the bash tool.
   orchestration/verify/review hosts (`night-worker`, `preflight`, `reconcile`,
   `peer-pr-review`, `erlang-review`, `cycle-verify`) to
   `opencode-go/muse-ember-1.1` (while `erlang-review` shells out to
-  `agy` `gemini-helium-low` with `codex` fallback, and
+  `codex` with `agy` `gemini-helium-low` fallback, and
   `scripts/night-backlog-refill.py` falls back to `codex exec` when `agy`
   fails or is unavailable; its low-water count is **product-only** —
   actionable `tech-debt` / p7 / p8 `Residual:` issues are reported as

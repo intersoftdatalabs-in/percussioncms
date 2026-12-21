@@ -232,47 +232,48 @@ this step. Nested headless runs can die on the first shell permission
    `## Pre-push local code review`.
 6. If the gate BLOCKs: fix the findings, re-run the CLI, and do not open the
    PR until it is clean.
-6a. **Independent LLM review — `agy` primary (`gemini-helium-low`), `codex` fallback (after the Erlang static gate).**
+6a. **Independent LLM review — `codex` primary, `agy` (`gemini-helium-low`) fallback (after the Erlang static gate).**
     Only once the `mkd-code-review --machine-only` gate is clean (fix static
-    BLOCKs first; don't spend LLM tokens on a diff that fails them), run `agy`
-    in read-only plan mode from the same checkout:
+    BLOCKs first; don't spend LLM tokens on a diff that fails them), run
+    `codex review` from the same checkout:
 
     ```bash
     mkdir -p scratch
+    timeout 900 codex review --base "origin/${NIGHT_BASE_BRANCH}" -c model_reasoning_effort=medium \
+      > scratch/codex-review-<N>.md 2> scratch/codex-review-<N>.log
+    ```
+
+    If `codex` is unavailable (not on `PATH`, not logged in, quota/rate-limited,
+    or `timeout` hits), fall back to `agy` in read-only plan mode:
+
+    ```bash
     timeout 900 agy --mode plan --model gemini-helium-low \
       --print-timeout 15m --output-format text --disable-slash-commands \
       --print="Review the diff against origin/${NIGHT_BASE_BRANCH} (run git diff origin/${NIGHT_BASE_BRANCH}...HEAD) per repo AGENTS.md. Report each in-diff finding with file:line as either [BLOCK] (any real in-diff bug, data loss, security/path portability defect, broken contract, or missing/vacuous behavioral test) or [NON-BLOCKING] (pure style/naming nit or preexisting/out-of-scope issue), or 'no actionable regressions'." \
       > scratch/agy-review-<N>.md 2> scratch/agy-review-<N>.log
     ```
 
-    If `agy` is unavailable (not on `PATH`, not logged in, quota/rate-limited,
-    or `timeout` hits), fall back to `codex review`:
-
-    ```bash
-    timeout 900 codex review --base "origin/${NIGHT_BASE_BRANCH}" -c model_reasoning_effort=medium \
-      > scratch/codex-review-<N>.md 2> scratch/codex-review-<N>.log
-    ```
-
-    - `agy --mode plan` and `codex review` are read-only (`--base` on
+    - `codex review` and `agy --mode plan` are read-only (`--base` on
       `codex review` cannot be combined with a custom prompt argument, so pass
       none; both read the repo `AGENTS.md`).
-    - Stdout is the final review: binary `[BLOCK]` / `[NON-BLOCKING]` findings
-      with file:line (or a "no actionable regressions" summary).
-    - **Gate:** every real **in-diff** `[BLOCK]` finding blocks PR creation —
-      fix all of them, then re-run the static gate and LLM review.
+    - Stdout is the final review: findings with file:line (or a "no actionable
+      regressions" summary).
+    - **Gate:** for `codex review` (which emits `[P0]..[P3]`), treat
+      `[P0]`/`[P1]` and any real in-diff correctness or vacuous-test `[P2]` as
+      `[BLOCK]`. When using the `agy` fallback (which emits `[BLOCK]` /
+      `[NON-BLOCKING]`), every real **in-diff** `[BLOCK]` finding blocks PR
+      creation. Fix all blockers, then re-run the static gate and LLM review.
       `[NON-BLOCKING]` and preexisting issues are recorded, not blocking (file
-      genuine leftovers as issues per the usual rules). When using the `codex`
-      fallback (which emits `[P0]..[P3]`), treat `[P0]`/`[P1]` and any real
-      in-diff correctness or vacuous-test `[P2]` as `[BLOCK]`.
-    - If both `agy` and `codex` are unavailable (not on `PATH`, not logged in,
+      genuine leftovers as issues per the usual rules).
+    - If both `codex` and `agy` are unavailable (not on `PATH`, not logged in,
       rate-limited, or `timeout` hits), record
-      `LLM review (agy/codex): unavailable (<reason>)` and do not block when
+      `LLM review (codex/agy): unavailable (<reason>)` and do not block when
       the static gate is clean. Never print or read `~/.codex/auth.json` or any
-      auth/token file, and never run `agy login` or `codex login`.
+      auth/token file, and never run `codex login` or `agy login`.
     - Never start or call a local Ollama server for this step.
     - Pipe the LLM review stdout through `python3 scripts/sanitize-erlang-review.py`
-      and append it under a `### LLM review (agy / gemini-helium-low)`
-      subsection (or `### Codex review` on fallback) of the same
+      and append it under a `### Codex review` subsection (or
+      `### LLM review (agy / gemini-helium-low)` on fallback) of the same
       `## Pre-push local code review` PR-body section and to `docs/ai-generated/code-reviews/issue-<N>-erlang.md`.
 7. If `mkd-code-review` is not on `PATH`, stop with `status=failed` and
    `blocked=erlang_cli_unavailable`. Do not fall back to a nested agent, and do
