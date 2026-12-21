@@ -266,67 +266,11 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     try {
       var oldPSAsset = this.assetService.load(id);
       var workflowInfo = this.getWorkflowInfo(oldPSAsset);
-      // WorkflowInfo getters are already plain (#3423); Asset.getWorkflow() is nullable (#3418)
-      String endState = workflowInfo.getState();
-      if (asset.getWorkflow() != null) {
-        String state = asset.getWorkflow().getState();
-        if (StringUtils.isNotBlank(state)) {
-          endState = state;
-        }
-      }
-
-      if (this.workflowHelper.isItemInApproveState(idMapper.getContentId(id))) {
-        workflowInfo.setState(
-            this.setWorkflowState(id, DefaultWorkflowStates.QUICK_EDIT, new ArrayList<>()));
-      }
-      if (!this.workflowHelper.isCheckedOutToCurrentUser(id)) {
-        var userInfo = this.itemWorkflowService.forceCheckOut(id);
-        workflowInfo.setCheckedOut(true);
-        workflowInfo.setCheckedOutUser(userInfo.getCurrentUser());
-      }
-      oldPSAsset.getFields().put(lastModifiedDateFieldName, new Date());
-      String assetName = asset.getName();
-      if (StringUtils.isNotBlank(assetName) && !assetName.equals(oldPSAsset.getName())) {
-        oldPSAsset.setName(assetName);
-      }
-      for (var field : asset.getFields()) {
-        oldPSAsset.getFields().put(field.getName(), field.getValue());
-      }
-      String assetFolder = asset.getFolderPath();
-      if (StringUtils.isNotBlank(assetFolder)) {
-        if (assetFolder.endsWith("/")) {
-          assetFolder = assetFolder.substring(0, assetFolder.length() - 1);
-          asset.setFolderPath(assetFolder);
-        }
-        var currentPath = PSPathUtils.getFinderPath(oldPSAsset.getFolderPaths().get(0));
-        if (currentPath.endsWith("/")) {
-          currentPath = currentPath.substring(1, currentPath.length() - 1);
-        }
-        if (currentPath.startsWith("//")) {
-          currentPath = currentPath.substring(1);
-        }
-        if (assetFolder.startsWith("//")) {
-          assetFolder = assetFolder.substring(1);
-          asset.setFolderPath(assetFolder);
-        }
-        if (!assetFolder.startsWith("/")) {
-          asset.setFolderPath("/" + assetFolder);
-        }
-        if (!currentPath.startsWith("/")) {
-          currentPath = "/" + currentPath;
-        }
-        if (!assetFolder.equalsIgnoreCase(currentPath)) {
-          this.pathService.addFolder(assetFolder + "/");
-          var request = new PSMoveFolderItem();
-          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same as
-          // #8582/#5978/#6145) — CMS logical repository path, not an OS filesystem path;
-          // PSMoveFolderItem.itemPath is consumed by IPSPathService.moveItem in finder form.
-          request.setItemPath(currentPath + "/" + oldPSAsset.getName());
-          request.setTargetFolderPath(assetFolder + "/");
-          this.pathService.moveItem(request);
-          oldPSAsset.setFolderPaths(Arrays.asList("//" + PSPathUtils.getFolderPath(assetFolder)));
-        }
-      }
+      String endState = resolveUpdateEndState(workflowInfo, asset);
+      transitionApprovedToQuickEdit(id, workflowInfo);
+      ensureCheckedOutForUpdate(id, workflowInfo);
+      applyUpdateFields(oldPSAsset, asset);
+      moveAssetToRequestedFolder(oldPSAsset, asset);
       this.assetDao.save(oldPSAsset);
       workflowInfo.setState(this.setWorkflowState(id, endState, new ArrayList<>()));
       if (this.itemWorkflowService.isCheckedOutToCurrentUser(id)) {
@@ -338,6 +282,88 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
         | PSDataServiceException e) {
       throw new BackendException(e);
     }
+  }
+
+  // WorkflowInfo getters are already plain (#3423); Asset.getWorkflow() is nullable (#3418)
+  private static String resolveUpdateEndState(WorkflowInfo workflowInfo, Asset asset) {
+    String endState = workflowInfo.getState();
+    if (asset.getWorkflow() != null) {
+      String state = asset.getWorkflow().getState();
+      if (StringUtils.isNotBlank(state)) {
+        endState = state;
+      }
+    }
+    return endState;
+  }
+
+  private void transitionApprovedToQuickEdit(String id, WorkflowInfo workflowInfo) {
+    if (this.workflowHelper.isItemInApproveState(idMapper.getContentId(id))) {
+      workflowInfo.setState(
+          this.setWorkflowState(id, DefaultWorkflowStates.QUICK_EDIT, new ArrayList<>()));
+    }
+  }
+
+  private void ensureCheckedOutForUpdate(String id, WorkflowInfo workflowInfo)
+      throws IPSItemWorkflowService.PSItemWorkflowServiceException, PSDataServiceException {
+    if (!this.workflowHelper.isCheckedOutToCurrentUser(id)) {
+      var userInfo = this.itemWorkflowService.forceCheckOut(id);
+      workflowInfo.setCheckedOut(true);
+      workflowInfo.setCheckedOutUser(userInfo.getCurrentUser());
+    }
+  }
+
+  private static void applyUpdateFields(PSAsset oldPSAsset, Asset asset) {
+    oldPSAsset.getFields().put(lastModifiedDateFieldName, new Date());
+    String assetName = asset.getName();
+    if (StringUtils.isNotBlank(assetName) && !assetName.equals(oldPSAsset.getName())) {
+      oldPSAsset.setName(assetName);
+    }
+    for (var field : asset.getFields()) {
+      oldPSAsset.getFields().put(field.getName(), field.getValue());
+    }
+  }
+
+  private void moveAssetToRequestedFolder(PSAsset oldPSAsset, Asset asset)
+      throws IPSPathService.PSPathServiceException,
+          PSDataServiceException,
+          IPSItemWorkflowService.PSItemWorkflowServiceException {
+    String assetFolder = asset.getFolderPath();
+    if (StringUtils.isBlank(assetFolder)) {
+      return;
+    }
+    if (assetFolder.endsWith("/")) {
+      assetFolder = assetFolder.substring(0, assetFolder.length() - 1);
+      asset.setFolderPath(assetFolder);
+    }
+    var currentPath = PSPathUtils.getFinderPath(oldPSAsset.getFolderPaths().get(0));
+    if (currentPath.endsWith("/")) {
+      currentPath = currentPath.substring(1, currentPath.length() - 1);
+    }
+    if (currentPath.startsWith("//")) {
+      currentPath = currentPath.substring(1);
+    }
+    if (assetFolder.startsWith("//")) {
+      assetFolder = assetFolder.substring(1);
+      asset.setFolderPath(assetFolder);
+    }
+    if (!assetFolder.startsWith("/")) {
+      asset.setFolderPath("/" + assetFolder);
+    }
+    if (!currentPath.startsWith("/")) {
+      currentPath = "/" + currentPath;
+    }
+    if (assetFolder.equalsIgnoreCase(currentPath)) {
+      return;
+    }
+    this.pathService.addFolder(assetFolder + "/");
+    var request = new PSMoveFolderItem();
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #8758, same as
+    // #8582/#5978/#6145) — CMS logical repository path, not an OS filesystem path;
+    // PSMoveFolderItem.itemPath is consumed by IPSPathService.moveItem in finder form.
+    request.setItemPath(currentPath + "/" + oldPSAsset.getName());
+    request.setTargetFolderPath(assetFolder + "/");
+    this.pathService.moveItem(request);
+    oldPSAsset.setFolderPaths(Arrays.asList("//" + PSPathUtils.getFolderPath(assetFolder)));
   }
 
   @Override
@@ -565,8 +591,7 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     to.setId(from.getId());
     to.setName(from.getName());
     to.setType(from.getType());
-    var wfi = getWorkflowInfo(from);
-    to.setWorkflow(wfi);
+    to.setWorkflow(getWorkflowInfo(from));
     to.setLastModifiedDate(
         PSDateUtils.parseSystemDateString(
             (String) from.getFields().get(lastModifiedDateFieldName)));
@@ -575,62 +600,89 @@ public class AssetAdaptor extends SiteManageAdaptorBase implements IAssetAdaptor
     to.setFolderPath(
         StringUtils.substring(PSPathUtils.getFinderPath(from.getFolderPaths().get(0)), 1));
     if (from.getType().equals("percImageAsset")) {
-      var image = new ImageInfo();
-      if (from.getFields().get("img_filename") != null)
-        image.setFilename(from.getFields().get("img_filename").toString());
-      image.setExtension(from.getFields().get("img_ext").toString());
-      image.setType(from.getFields().get("img_type").toString());
-      image.setWidth(Integer.parseInt(from.getFields().get("img_width").toString()));
-      image.setHeight(Integer.parseInt(from.getFields().get("img_height").toString()));
-      image.setSize(Long.parseLong(from.getFields().get("img_size").toString()));
-      to.setImage(image);
-      var thumb = new ImageInfo();
-      thumb.setFilename(
-          from.getFields().get("thumbprefix").toString()
-              + from.getFields().get("filename").toString());
-      thumb.setExtension(from.getFields().get("img2_ext").toString());
-      thumb.setType(from.getFields().get("img2_type").toString());
-      thumb.setWidth(Integer.parseInt(from.getFields().get("img2_width").toString()));
-      thumb.setHeight(Integer.parseInt(from.getFields().get("img2_height").toString()));
-      thumb.setSize(Long.parseLong(from.getFields().get("img2_size").toString()));
-      to.setThumbnail(thumb);
+      applyImageInfo(to, from);
     } else if (from.getType().equals("percFileAsset")) {
-      var file = new BinaryFile();
-      if (from.getFields().get("item_file_attachment_filename") != null)
-        file.setFilename(from.getFields().get("item_file_attachment_filename").toString());
-      if (from.getFields().get("item_file_attachment_size") != null)
-        file.setSize(Long.parseLong(from.getFields().get("item_file_attachment_size").toString()));
-      if (from.getFields().get("item_file_attachment_type") != null)
-        file.setType(from.getFields().get("item_file_attachment_type").toString());
-      if (from.getFields().get("item_file_attachment_ext") != null)
-        file.setExtension(from.getFields().get("item_file_attachment_ext").toString());
-      to.setFile(file);
+      applyFileInfo(to, from);
     }
+    copyGenericAssetFields(to, from);
+    return to;
+  }
+
+  private static void applyImageInfo(Asset to, PSAsset from) {
+    var fields = from.getFields();
+    var image = new ImageInfo();
+    if (fields.get("img_filename") != null) {
+      image.setFilename(fields.get("img_filename").toString());
+    }
+    image.setExtension(fields.get("img_ext").toString());
+    image.setType(fields.get("img_type").toString());
+    image.setWidth(Integer.parseInt(fields.get("img_width").toString()));
+    image.setHeight(Integer.parseInt(fields.get("img_height").toString()));
+    image.setSize(Long.parseLong(fields.get("img_size").toString()));
+    to.setImage(image);
+
+    var thumb = new ImageInfo();
+    thumb.setFilename(fields.get("thumbprefix").toString() + fields.get("filename").toString());
+    thumb.setExtension(fields.get("img2_ext").toString());
+    thumb.setType(fields.get("img2_type").toString());
+    thumb.setWidth(Integer.parseInt(fields.get("img2_width").toString()));
+    thumb.setHeight(Integer.parseInt(fields.get("img2_height").toString()));
+    thumb.setSize(Long.parseLong(fields.get("img2_size").toString()));
+    to.setThumbnail(thumb);
+  }
+
+  private static void applyFileInfo(Asset to, PSAsset from) {
+    var fields = from.getFields();
+    var file = new BinaryFile();
+    if (fields.get("item_file_attachment_filename") != null) {
+      file.setFilename(fields.get("item_file_attachment_filename").toString());
+    }
+    if (fields.get("item_file_attachment_size") != null) {
+      file.setSize(Long.parseLong(fields.get("item_file_attachment_size").toString()));
+    }
+    if (fields.get("item_file_attachment_type") != null) {
+      file.setType(fields.get("item_file_attachment_type").toString());
+    }
+    if (fields.get("item_file_attachment_ext") != null) {
+      file.setExtension(fields.get("item_file_attachment_ext").toString());
+    }
+    to.setFile(file);
+  }
+
+  private static void copyGenericAssetFields(Asset to, PSAsset from) {
     for (var kvp : from.getFields().entrySet()) {
       var fieldname = kvp.getKey();
-      var value = kvp.getValue();
-      if (!fieldname.startsWith("jcr:")
-          && !fieldname.startsWith("sys_")
-          && !fieldname.startsWith("img_")
-          && !fieldname.startsWith("img2_")
-          && !fieldname.startsWith("item_file_attachment_")
-          && !localHandledFields.contains(fieldname)) {
-        if (value == null) {
-          to.getFields().add(new AssetField(fieldname, null));
-        } else if (value instanceof List) {
-          throw new RuntimeException(
-              "Multi-valued asset fields not currently supported in API, field =" + fieldname);
-        } else if (value instanceof PSPurgableTempFile) {
-          throw new RuntimeException("Found unknown binary field " + fieldname + " in asset");
-        } else if (value instanceof String) {
-          to.getFields().add(new AssetField(fieldname, kvp.getValue().toString()));
-        } else {
-          throw new RuntimeException(
-              "Found unknown field type " + value.getClass().getName() + " field=" + fieldname);
-        }
+      if (isGenericAssetField(fieldname)) {
+        to.getFields().add(toAssetField(fieldname, kvp.getValue()));
       }
     }
-    return to;
+  }
+
+  private static AssetField toAssetField(String fieldname, Object value) {
+    if (value == null) {
+      return new AssetField(fieldname, null);
+    }
+    if (value instanceof List) {
+      throw new RuntimeException(
+          "Multi-valued asset fields not currently supported in API, field =" + fieldname);
+    }
+    if (value instanceof PSPurgableTempFile) {
+      throw new RuntimeException("Found unknown binary field " + fieldname + " in asset");
+    }
+    if (value instanceof String) {
+      return new AssetField(fieldname, value.toString());
+    }
+    throw new RuntimeException(
+        "Found unknown field type " + value.getClass().getName() + " field=" + fieldname);
+  }
+
+  private static boolean isGenericAssetField(String fieldname) {
+    return !fieldname.startsWith("jcr:")
+        && !fieldname.startsWith("sys_")
+        && !fieldname.startsWith("img_")
+        && !fieldname.startsWith("img2_")
+        && !fieldname.startsWith("item_file_attachment_")
+        && !localHandledFields.contains(fieldname);
   }
 
   /** Retrieves the workflow info object for a given PSAsset. */
