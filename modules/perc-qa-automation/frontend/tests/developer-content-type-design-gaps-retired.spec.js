@@ -16,18 +16,21 @@
  */
 
 /**
- * Developer content type retired design gaps (#5741 / parent #1690).
+ * Developer content type retired design gaps (#8735, #5741 / parent #1690).
  *
- * The icon strategy picker, type-level search indexing toggle, and
- * import/export wizard all ship in the Developer content-type editor, so the
- * gaps list must no longer carry the retired {@code CT_SEARCH_INDEXING} /
- * {@code CT_IMPORT_EXPORT} codes (or the stale "not exposed" / "remains
- * Workbench" claims). {@code CT_ICON_STRATEGY} stays visible with corrected
- * text because binary icon upload remains Workbench-only.
+ * Shipped Developer editor capabilities no longer emit server design gaps from
+ * ContentTypeAdaptor.contentTypeDesignGaps, and the client-side retired-code
+ * filter is gone. Content-type detail `designGaps` must carry only the genuine
+ * semantics/limitation codes (CT_WF_TEMPLATE_ASSOC_SEMANTICS,
+ * CT_TEMPLATE_ASSOC_SAVE_ORDER) and must never emit the eight retired
+ * shipped-feature codes: CT_FIELD_RULE_EXPR, CT_ITEM_EXITS,
+ * CT_CREATE_DELETE, CT_FIELD_CREATE_DELETE, CT_SHARED_FIELD_INCLUSION,
+ * CT_ICON_STRATEGY, CT_SEARCH_INDEXING, CT_IMPORT_EXPORT.
  *
  * Surface-filtered QA:
  * <pre>
  *   perc-devctl qa-up
+ *   python docker/scripts/perc-devctl.py qa-health
  *   cd modules/perc-qa-automation/frontend
  *   TEST_CMS_URL=… ADMIN_USERNAME=Admin ADMIN_PASSWORD=… \
  *     npm run test:surface -- --path tests/developer-content-type-design-gaps-retired.spec.js
@@ -38,6 +41,26 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { catalogRowSelector } = require("./helpers/developer-catalog-selectors");
+const { proofScreenshot } = require("./helpers/proof-shot");
+
+/** Packaged design content type shipped with the CMS (preferred readback row). */
+const PACKAGED_CONTENT_TYPE = "percPage";
+
+const RETIRED_CONTENT_TYPE_GAP_CODES = [
+  "CT_FIELD_RULE_EXPR",
+  "CT_ITEM_EXITS",
+  "CT_CREATE_DELETE",
+  "CT_FIELD_CREATE_DELETE",
+  "CT_SHARED_FIELD_INCLUSION",
+  "CT_ICON_STRATEGY",
+  "CT_SEARCH_INDEXING",
+  "CT_IMPORT_EXPORT",
+];
+
+const GENUINE_CONTENT_TYPE_GAP_CODES = [
+  "CT_WF_TEMPLATE_ASSOC_SEMANTICS",
+  "CT_TEMPLATE_ASSOC_SAVE_ORDER",
+];
 
 function developerContentTypesUrl() {
   const q = new URLSearchParams({
@@ -46,6 +69,43 @@ function developerContentTypesUrl() {
     _: String(Date.now()),
   });
   return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?${q.toString()}`;
+}
+
+/**
+ * Same-origin fetch so OWASP CSRF + session cookies apply.
+ *
+ * @param {import("@playwright/test").Page} page
+ * @param {string} path
+ * @param {string} method
+ * @returns {Promise<{status: number, text: string}>}
+ */
+async function inPageJson(page, path, method) {
+  return page.evaluate(
+    async ({ path: url, method: httpMethod }) => {
+      const tokenObj = window.OWASP_CSRFTOKEN;
+      const metaToken = document.querySelector('meta[name="_csrf"]');
+      const metaHeader = document.querySelector('meta[name="_csrf_header"]');
+      const token =
+        (tokenObj && tokenObj.token) || (metaToken && metaToken.content) || "";
+      const headerName =
+        (metaHeader && metaHeader.content) || "OWASP-CSRFTOKEN";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[headerName] = token;
+      }
+      const res = await fetch(url, {
+        method: httpMethod,
+        credentials: "same-origin",
+        headers,
+      });
+      const text = await res.text();
+      return { status: res.status, text };
+    },
+    { path, method },
+  );
 }
 
 function attachConsoleGuards(page) {
@@ -70,7 +130,7 @@ function assertConsoleClean(pageErrors, consoleErrors) {
   expect(unexpectedConsole, `console error: ${unexpectedConsole.join(" | ")}`).toEqual([]);
 }
 
-async function openFirstContentTypeDetail(page) {
+async function openContentTypeDetail(page) {
   await page.goto(developerContentTypesUrl(), { waitUntil: "networkidle" });
   await expect(page.locator('[data-testid="nav-developer"]')).toBeVisible({
     timeout: 20_000,
@@ -95,14 +155,19 @@ async function openFirstContentTypeDetail(page) {
 
   const table = page.locator('[data-testid="developer-ct-table"]');
   await expect(table).toBeVisible({ timeout: 15_000 });
-  const targetRow = page.locator(catalogRowSelector("developer-ct-row", 0));
-  await expect(targetRow).toBeVisible();
-  const openBtn = targetRow.locator('button[aria-label^="Open "]');
-  if (await openBtn.count()) {
-    await openBtn.click();
-  } else {
-    await targetRow.click();
-  }
+  const packagedOpen = page.locator(
+    `[data-testid="developer-ct-open"][data-ct-name="${PACKAGED_CONTENT_TYPE}"]`,
+  );
+  const firstRow = page.locator(catalogRowSelector("developer-ct-row", 0));
+  await expect(firstRow).toBeVisible({ timeout: 15_000 });
+  const openBtn =
+    (await packagedOpen.count()) > 0
+      ? packagedOpen.first()
+      : firstRow.locator('[data-testid="developer-ct-open"]');
+  await expect(openBtn).toBeVisible();
+  const rowName = await openBtn.getAttribute("data-ct-name");
+  expect(rowName, "catalog row carries data-ct-name").toBeTruthy();
+  await openBtn.click();
 
   const detail = page.locator('[data-testid="developer-ct-detail"]');
   const detailError = page.locator('[data-testid="developer-ct-detail-error"]');
@@ -113,45 +178,82 @@ async function openFirstContentTypeDetail(page) {
     );
   }
   await page.locator('[data-testid="developer-ct-tab-properties"]').click();
-  return detail;
+  return rowName;
 }
 
-test.describe("Developer content type retired design gaps (#5741)", () => {
-  test("retired gap codes stay out of the gaps list; icon remainder stays honest", async ({
+test.describe("Developer content type retired design gaps (#8735)", () => {
+  test("retired shipped-feature codes stay out of REST and SPA; genuine gaps stay", async ({
     page,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     const { pageErrors, consoleErrors } = attachConsoleGuards(page);
 
     await loginAsAdmin(page);
-    await openFirstContentTypeDetail(page);
+    const rowName = await openContentTypeDetail(page);
+
+    const restProbe = await inPageJson(
+      page,
+      `/Rhythmyx/services/contenttypes/${encodeURIComponent(rowName)}`,
+      "GET",
+    );
+    expect(
+      restProbe.status,
+      `thin-read detail should be 200 (got ${restProbe.status}): ${restProbe.text.slice(0, 200)}`,
+    ).toBe(200);
+    const body = JSON.parse(restProbe.text);
+    const detail =
+      body.ContentTypeDetail ?? body.contentTypeDetail ?? body.ContentType ?? body;
+    const designGaps = Array.isArray(detail.designGaps) ? detail.designGaps : [];
+    const codes = designGaps.map((g) => (g && g.code) || "");
+    for (const retired of RETIRED_CONTENT_TYPE_GAP_CODES) {
+      expect(
+        codes,
+        `REST designGaps must not emit retired ${retired}: ${JSON.stringify(designGaps)}`,
+      ).not.toContain(retired);
+    }
+    for (const genuine of GENUINE_CONTENT_TYPE_GAP_CODES) {
+      expect(
+        codes,
+        `REST designGaps must keep genuine ${genuine}: ${JSON.stringify(designGaps)}`,
+      ).toContain(genuine);
+    }
+    const rawGapText = JSON.stringify(designGaps).toLowerCase();
+    for (const stale of [
+      "spa picker remain workbench",
+      "is not exposed",
+      "apply-when on field validation is read-only",
+      "binary upload remains workbench",
+      "export slice is installed",
+    ]) {
+      expect(rawGapText, `stale gap claim <${stale}> in REST designGaps`).not.toContain(stale);
+    }
 
     const gaps = page.locator('[data-testid="developer-ct-gaps"]');
-    await expect(gaps).toBeVisible({ timeout: 30_000 });
-    const text = (await gaps.innerText()) || "";
-
-    expect(
-      text,
-      `retired search-indexing gap still shown: ${text.slice(0, 500)}`,
-    ).not.toMatch(/SPA Properties checkbox is not exposed/i);
-    expect(
-      text,
-      `retired import/export gap still shown: ${text.slice(0, 500)}`,
-    ).not.toMatch(/export slice is installed|SPA import wizard is not exposed/i);
-    expect(
-      text,
-      `retired icon picker gap still shown: ${text.slice(0, 500)}`,
-    ).not.toMatch(/SPA picker remain Workbench/i);
-
-    await expect(gaps.locator('[data-gap-code="CT_SEARCH_INDEXING"]')).toHaveCount(0);
-    await expect(gaps.locator('[data-gap-code="CT_IMPORT_EXPORT"]')).toHaveCount(0);
+    await expect(gaps).toBeVisible({ timeout: 20_000 });
+    for (const retired of RETIRED_CONTENT_TYPE_GAP_CODES) {
+      await expect(gaps.locator(`[data-gap-code="${retired}"]`)).toHaveCount(0);
+    }
     await expect(
-      gaps.locator('[data-gap-code="CT_SHARED_FIELD_INCLUSION"]'),
-    ).toHaveCount(0);
+      gaps.locator('[data-gap-code="CT_WF_TEMPLATE_ASSOC_SEMANTICS"]'),
+    ).toBeVisible();
+    await expect(
+      gaps.locator('[data-gap-code="CT_TEMPLATE_ASSOC_SAVE_ORDER"]'),
+    ).toBeVisible();
 
-    const iconGap = gaps.locator('[data-gap-code="CT_ICON_STRATEGY"]');
-    await expect(iconGap).toHaveCount(1);
-    await expect(iconGap).toContainText(/binary upload remains Workbench/i);
+    const text = (await gaps.innerText()) || "";
+    for (const stale of [
+      "SPA picker remain Workbench",
+      "is not exposed",
+      "apply-when on field validation is read-only",
+      "binary upload remains Workbench",
+      "export slice is installed",
+    ]) {
+      expect(text, `stale gap text <${stale}> still shown`).not.toMatch(
+        new RegExp(stale.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"),
+      );
+    }
+
+    await proofScreenshot(page, "issue-8735-content-type-design-gaps.png");
 
     assertConsoleClean(pageErrors, consoleErrors);
   });

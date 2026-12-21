@@ -42,7 +42,7 @@ icon (hover for lock user and time, click for a toast with lock user, lock
 time, and last-save timestamp), and outer sections for **Usage**
 (name/label/description plus **Usage / Command / Visibility** sub-tabs),
 **Children** (cascading menu composition), and **Security** (Object ACL and
-design gaps).
+any server-reported design gaps).
 
 On a **user cascading MENU** (menu type `MENU` and a blank URL), the editor
 **Children** section composes ordered child menus (add, remove, reorder, Save).

@@ -36,7 +36,6 @@ import {
   parseExtensionInterfaces,
   saveExtension,
   unwrapExtension,
-  withoutStaleExtensionWriteGap,
   wrapExtensionForWire,
 } from "../../../../main/ts/api/developer/extensionsApi";
 
@@ -264,20 +263,8 @@ describe("extension wire wrap", () => {
     });
   });
 
-  it("filters stale REST write gaps on GET detail (design gaps closed)", () => {
-    expect(
-      withoutStaleExtensionWriteGap([
-        "Extension install / remove not supported via this API",
-        "Workbench parameter dialog parity beyond fields on the wire DTO",
-      ]),
-    ).toEqual([]);
+  it("keeps EXTENSION_DESIGN_GAPS empty now that writes ship", () => {
     expect(EXTENSION_DESIGN_GAPS.some((g) => /install/i.test(g))).toBe(false);
-    expect(
-      withoutStaleExtensionWriteGap([
-        "Extension method map editing not supported via this chrome",
-        "Workbench parameter dialog parity beyond fields on the wire DTO",
-      ]),
-    ).toEqual([]);
     expect(EXTENSION_DESIGN_GAPS.some((g) => /method map/i.test(g))).toBe(false);
     expect(EXTENSION_DESIGN_GAPS.some((g) => /parameter dialog/i.test(g))).toBe(false);
     expect(EXTENSION_DESIGN_GAPS).toEqual([]);
@@ -400,6 +387,19 @@ describe("extensionsApi write paths", () => {
       { name: "htmlParams", dataType: "java.util.Map", description: "" },
     ]);
     expect(String(fetchMock.mock.calls[1][0])).toContain(`${PATHS.EXTENSIONS}/item?key=`);
+  });
+
+  it("preserves server-provided designGaps on GET detail without client filtering", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        Extension: {
+          extensionName: "sys_add",
+          designGaps: ["Server gap note"],
+        },
+      }),
+    );
+    const detail = await getExtensionDetail("sys_add");
+    expect(detail.designGaps).toEqual(["Server gap note"]);
   });
 
   it("POSTs create body to /services/extensions", async () => {

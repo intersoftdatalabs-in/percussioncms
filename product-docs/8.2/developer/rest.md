@@ -1417,10 +1417,10 @@ Jackson root wrap:
 | `409` | No design lock, or locked by another user |
 | `500` | Design service or server failure |
 
-Content type **detail** still lists `designGaps` code `CT_ITEM_EXITS` pointing
-at this dedicated path (apply-when on translations/validations is writable).
-Developer Content Types detail chrome consumes that path after a held design
-lock (CD-09).
+Content type **detail** no longer emits a `CT_ITEM_EXITS` design gap now that
+this dedicated path and the Developer Content Types detail chrome consume it
+after a held design lock (CD-09; retired in #8735). Apply-when on
+translations/validations is writable on `PUT .../itemExits`.
 
 ### Field rule expressions (CD-05–07)
 
@@ -3172,8 +3172,8 @@ On those migrated detail responses, each gap is a structured object:
 {
   "designGaps": [
     {
-      "code": "CT_ITEM_EXITS",
-      "message": "Item-level exits/validations: GET/PUT /contenttypes/{idOrName}/itemExits (held lock for write). Apply-when on translations/validations is writable"
+      "code": "CT_TEMPLATE_ASSOC_SAVE_ORDER",
+      "message": "Template association save is a separate design write after content-type save; if it fails, meta/field/workflow changes may already be committed"
     }
   ]
 }
@@ -3191,6 +3191,14 @@ Migrated detail gap codes in this slice: `SF_SYSTEM_DEF_SEPARATE` (shared field 
 `SYS_SHARED_FIELDS_SEPARATE` (system definition), `CTL_SYSTEM_READONLY` (CE control detail),
 `LOC_FORMAT_CHAIN_RUNTIME_ONLY` (locale detail), and `CFG_CREATE_UNSUPPORTED` (server
 configuration detail).
+
+**Content-type shipped-feature gaps retired (#8735):** `GET /services/contenttypes/{idOrName}`
+no longer emits the stale shipped-feature gap codes `CT_FIELD_RULE_EXPR`, `CT_ITEM_EXITS`,
+`CT_CREATE_DELETE`, `CT_FIELD_CREATE_DELETE`, `CT_SHARED_FIELD_INCLUSION`, `CT_ICON_STRATEGY`,
+`CT_SEARCH_INDEXING`, or `CT_IMPORT_EXPORT`. Content-type detail `designGaps` now carries only
+the genuine semantics/limitation notices (`CT_WF_TEMPLATE_ASSOC_SEMANTICS`,
+`CT_TEMPLATE_ASSOC_SAVE_ORDER`) plus `CT_CONTROL_RESOLUTION` when display control/label
+resolution fails. Clients no longer need to filter retired codes.
 
 Clients should render **`message`** when present and fall back to **`code`** (or a legacy string)
 when needed.

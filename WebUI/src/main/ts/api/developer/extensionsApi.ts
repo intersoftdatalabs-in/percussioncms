@@ -69,9 +69,6 @@ export const EXTENSION_HANDLER_NAME = "ExtensionHandler";
 /** Closed: SY-01 SPA write, method-map edit (#4543), runtime params (#4607). */
 export const EXTENSION_DESIGN_GAPS: string[] = [];
 
-const STALE_WRITE_GAP =
-  /extension\s+(install|remove|create|update|delete|register)|parameter and method edit|extension method map editing|parameter dialog parity|parameter-dialog parity/i;
-
 export type ExtensionWriteBody = {
   extensionName: string;
   handlerName?: string;
@@ -319,14 +316,8 @@ export function wrapExtensionForWire(
   return { [EXTENSION_ROOT]: wire };
 }
 
-/** Drop stale REST write-gap strings now that SY-01 SPA write ships. */
-export function withoutStaleExtensionWriteGap(gaps: string[] | undefined | null): string[] {
-  if (gaps == null || gaps.length === 0) return [];
-  return gaps.filter((g) => !STALE_WRITE_GAP.test(g));
-}
-
 function withGaps(ext: ExtensionDef): ExtensionDef {
-  const fromServer = withoutStaleExtensionWriteGap(ext.designGaps);
+  const fromServer = ext.designGaps ?? [];
   const initParameters = normalizeInitParameters(ext.initParameters);
   const methods = normalizeMethods(ext.methods);
   return {

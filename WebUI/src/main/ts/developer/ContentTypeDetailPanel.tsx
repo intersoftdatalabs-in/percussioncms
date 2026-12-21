@@ -587,29 +587,6 @@ function contentTypeDesignGaps(detail: ContentTypeDetail | null | undefined): De
 }
 
 /**
- * Design-gap codes whose SPA surface has shipped; the gaps list hides them so
- * the panel never claims Workbench-only status for working editors (#5741).
- * Codes with true remainders (e.g. {@code CT_ICON_STRATEGY} binary upload)
- * stay visible with corrected server text.
- */
-export const RETIRED_CONTENT_TYPE_DESIGN_GAPS: readonly string[] = [
-  "CT_SHARED_FIELD_INCLUSION",
-  "CT_SEARCH_INDEXING",
-  "CT_IMPORT_EXPORT",
-];
-
-export function withoutRetiredContentTypeDesignGaps(
-  gaps: DesignGapWire[] | null | undefined,
-): DesignGapWire[] {
-  if (!Array.isArray(gaps) || gaps.length === 0) {
-    return Array.isArray(gaps) ? gaps : [];
-  }
-  return gaps.filter(
-    (g) => !RETIRED_CONTENT_TYPE_DESIGN_GAPS.includes(designGapCode(g) ?? ""),
-  );
-}
-
-/**
  * Builds a same-origin {@code /Rhythmyx/...} preview URL for a specified content-type
  * icon value, encoding every path segment and rejecting traversal, backslashes, or
  * scheme-like colons so DOM text cannot be reinterpreted as unsafe HTML/URLs.
@@ -1277,7 +1254,7 @@ export function ContentTypeDetailPanel({
     setFieldSetRenameDrafts({});
   }, [detail]);
   const fieldSets = contentTypeFieldSets(detail);
-  const gapRows = withoutRetiredContentTypeDesignGaps(contentTypeDesignGaps(detail));
+  const gapRows = contentTypeDesignGaps(detail);
   const canEdit = heldLock && !busy && detail != null;
   const canEditItemExits = canEdit && itemExitsLoaded;
   const currentInternalName = asContentTypeText(detail?.name) || activeKey;

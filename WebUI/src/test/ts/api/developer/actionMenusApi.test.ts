@@ -37,7 +37,6 @@ import {
   visibilityContextName,
   visibilityContextValue,
   normalizeVisibilityContexts,
-  withoutStaleActionMenuWriteGap,
   wrapActionMenuChildrenForWire,
   wrapActionMenuCopyForWire,
   wrapActionMenuForWire,
@@ -188,18 +187,6 @@ describe("action menu wire wrap", () => {
     expect(ACTION_MENU_DESIGN_GAPS.some((g) => /usage/i.test(g))).toBe(false);
     expect(ACTION_MENU_DESIGN_GAPS.some((g) => /cascading/i.test(g))).toBe(false);
     expect(ACTION_MENU_DESIGN_GAPS.some((g) => /visibility/i.test(g))).toBe(false);
-  });
-
-  it("filters stale REST write and children gaps on GET detail", () => {
-    expect(
-      withoutStaleActionMenuWriteGap([
-        "Action menu create / update / delete not supported via this API",
-        "Usage / command / visibility tab completeness is a later slice.",
-        "Visibility context editing not supported via this API",
-        "Cascading child menu composition not supported via this API",
-        "Visibility context editing not supported via this API",
-      ]),
-    ).toEqual([]);
   });
 
   it("wraps children PUT under ActionMenuList", () => {
@@ -392,6 +379,16 @@ describe("actionMenusApi write paths", () => {
     expect(list).toHaveLength(1);
     expect(list[0].name).toBe("Edit");
     expect(list[0].designGaps).toEqual(ACTION_MENU_DESIGN_GAPS);
+  });
+
+  it("preserves server-provided designGaps on GET detail without client filtering", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        ActionMenu: { name: "Edit", designGaps: ["Server gap note"] },
+      }),
+    );
+    const detail = await getActionMenuDetail("Edit");
+    expect(detail.designGaps).toEqual(["Server gap note"]);
   });
 
   it("unwraps GET /services/actions/catalog/{idOrName} Jackson root", async () => {

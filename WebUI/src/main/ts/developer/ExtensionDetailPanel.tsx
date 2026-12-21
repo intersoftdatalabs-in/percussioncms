@@ -36,7 +36,6 @@ import {
   normalizeExtensionName,
   parseExtensionInterfaces,
   saveExtension,
-  withoutStaleExtensionWriteGap,
   type ExtensionWriteBody,
 } from "../api/developer/extensionsApi";
 import {
@@ -499,7 +498,7 @@ export function ExtensionDetailPanel({
 
   const gapList =
     detail != null && detail.designGaps && detail.designGaps.length > 0
-      ? withoutStaleExtensionWriteGap(detail.designGaps)
+      ? detail.designGaps
       : [...EXTENSION_DESIGN_GAPS];
 
   // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the

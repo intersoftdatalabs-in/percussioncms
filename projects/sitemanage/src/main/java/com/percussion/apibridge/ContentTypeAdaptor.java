@@ -823,50 +823,13 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
 
   /**
    * Structured designGaps for content-type detail (REST-GAPS-01). Package-visible for unit tests.
+   *
+   * <p>Shipped Developer editor surfaces (field rule expressions, item exits, create/delete, local
+   * field create/delete, shared-field include/detach, icon strategy + upload, type-level search
+   * indexing, import/export) no longer emit gaps; only genuine semantic/limitation notices remain.
    */
   static List<DesignGap> contentTypeDesignGaps(boolean controlsResolved) {
     List<DesignGap> gaps = new ArrayList<>();
-    gaps.add(
-        DesignGap.of(
-              "CT_FIELD_RULE_EXPR",
-              "Field rule expressions: GET/PUT .../fields/{fieldName}/ruleExpressions"
-                  + " (held lock for write). Detail field rows remain summary strings."
-                  + " Field-validation apply-when is writable on PUT (empty clears, omit"
-                  + " preserves) and editable in the Developer editor Field rule expressions"
-                  + " section after lock. Control property values:"
-                  + " GET/PUT .../fields/{fieldName}/controlProperties"));
-    gaps.add(
-        DesignGap.of(
-            "CT_ITEM_EXITS",
-            "Item-level exits/validations: GET/PUT /contenttypes/{idOrName}/itemExits"
-                + " (held lock for write). Apply-when on translations/validations is writable"));
-    gaps.add(
-        DesignGap.of(
-            "CT_CREATE_DELETE",
-            "Create via POST /contenttypes. Rename via PUT /contenttypes/{idOrName}/name"
-                + " (held lock). Hide from menu via PUT /contenttypes/{idOrName}/hideFromMenu"
-                + " (held lock; also accepted on bulk PUT detail). DELETE"
-                + " /contenttypes/{idOrName} requires a held"
-                + " design lock. PUT save requires a held design lock for"
-                + " label/description/enabled, field searchable/occurrence, workflows (+ default),"
-                + " and templates"));
-    gaps.add(
-        DesignGap.of(
-            "CT_FIELD_CREATE_DELETE",
-            "Local field create/delete: POST/DELETE /contenttypes/{idOrName}/fields"
-                + " (held lock). Optional fieldSet names an existing child or creates a named"
-                + " complex child. Include system/shared: POST .../fields/include (CD-04)."
-                + " Parent field order: fields[].sequence on PUT detail (held lock). Child"
-                + " field-set order: fields[].sequence plus fieldSet on PUT detail (held lock);"
-                + " the Developer editor Fields table ships per-set Move up / Move down plus"
-                + " save."));
-    gaps.add(
-        DesignGap.of(
-            "CT_SHARED_FIELD_INCLUSION",
-            "Include system/shared fields: POST /contenttypes/{idOrName}/fields/include"
-                + " (held lock, Admin). Origin stays system/shared. The Developer editor"
-                + " ships the include picker plus shared-field detach"
-                + " (DELETE .../fields/include/{fieldName})"));
     gaps.add(
         DesignGap.of(
             "CT_WF_TEMPLATE_ASSOC_SEMANTICS",
@@ -877,25 +840,6 @@ public class ContentTypeAdaptor implements IContentTypesAdaptor {
             "CT_TEMPLATE_ASSOC_SAVE_ORDER",
             "Template association save is a separate design write after content-type save; if it"
                 + " fails, meta/field/workflow changes may already be committed"));
-    gaps.add(
-        DesignGap.of(
-            "CT_ICON_STRATEGY",
-            "Icon strategy: GET/PUT /contenttypes/{idOrName}/icon (held lock for write)."
-                + " source none|specified|fromFileField. none clears value. The Developer"
-                + " editor ships the SPA picker, PUT save, and binary upload"
-                + " (POST .../icon/upload)"));
-    gaps.add(
-        DesignGap.of(
-            "CT_SEARCH_INDEXING",
-            "Type-level search indexing: GET/PUT /contenttypes/{idOrName}/searchIndexing"
-                + " (held lock for write). Default is on. Per-field searchable is a separate PUT"
-                + " detail flag. The Developer editor Properties section exposes the toggle"));
-    gaps.add(
-        DesignGap.of(
-            "CT_IMPORT_EXPORT",
-            "Import: POST /contenttypes/import (Admin, create-only, 409 on name collision)."
-                + " Export: GET /contenttypes/{idOrName}/export (no lock steal). The Developer"
-                + " editor ships export download plus the import wizard"));
     if (!controlsResolved) {
       gaps.add(
           DesignGap.of(
