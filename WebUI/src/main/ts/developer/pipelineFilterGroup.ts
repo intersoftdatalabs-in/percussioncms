@@ -123,31 +123,53 @@ export function parseSqlFunctionExpression(expression: unknown): ParsedSqlFuncti
   return { name: entry.name, column, args };
 }
 
+interface SqlTokenScanState {
+  tokens: string[];
+  current: string;
+  inString: boolean;
+}
+
 function splitSqlFunctionTokens(inner: string): string[] | null {
-  const out: string[] = [];
-  let current = "";
-  let inString = false;
-  for (let i = 0; i < inner.length; i++) {
-    const c = inner[i];
-    if (c === "'") {
-      current += c;
-      if (inString && i + 1 < inner.length && inner[i + 1] === "'") {
-        current += "'";
-        i++;
-      } else {
-        inString = !inString;
-      }
-    } else if (c === "," && !inString) {
-      out.push(current);
-      current = "";
-    } else {
-      current += c;
-    }
+  const state: SqlTokenScanState = { tokens: [], current: "", inString: false };
+  let i = 0;
+  while (i < inner.length) {
+    i = consumeSqlTokenChar(inner, i, state);
   }
-  if (inString) return null;
-  out.push(current);
-  if (out.length > 0 && out[out.length - 1].trim() === "") return null;
-  return out;
+  if (state.inString) return null;
+  state.tokens.push(state.current);
+  return hasTrailingEmptyToken(state.tokens) ? null : state.tokens;
+}
+
+function consumeSqlTokenChar(inner: string, i: number, state: SqlTokenScanState): number {
+  const c = inner[i];
+  if (c === "'") {
+    state.current += c;
+    return consumeSqlTokenQuote(inner, i, state);
+  }
+  if (c === "," && !state.inString) {
+    state.tokens.push(state.current);
+    state.current = "";
+    return i + 1;
+  }
+  state.current += c;
+  return i + 1;
+}
+
+function consumeSqlTokenQuote(inner: string, i: number, state: SqlTokenScanState): number {
+  if (state.inString && isDoubledQuote(inner, i)) {
+    state.current += "'";
+    return i + 2;
+  }
+  state.inString = !state.inString;
+  return i + 1;
+}
+
+function isDoubledQuote(inner: string, i: number): boolean {
+  return i + 1 < inner.length && inner[i + 1] === "'";
+}
+
+function hasTrailingEmptyToken(tokens: string[]): boolean {
+  return tokens.length > 0 && tokens[tokens.length - 1].trim() === "";
 }
 
 /** Bounded ROUND precision mirror of PSPipelineFunctionCatalog.MAX_ROUND_SCALE (#8551). */
