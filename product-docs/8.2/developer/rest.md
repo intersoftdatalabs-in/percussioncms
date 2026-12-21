@@ -3829,6 +3829,112 @@ Example register body:
 | `500` | Extension manager failure |
 | `503` | Extension adaptor not configured |
 
+## JEXL extensions, location scheme generators, and mime types
+
+Three small read-only resources expose registered server extensions and a health-check ping.
+They share the `Extension` wire type documented under
+[Extensions (catalog)](#extensions-catalog) above (fields include `handlerName`, `context`,
+`extensionName`, `category`, `fqn`, `version`, `deprecated`, `supportedInterfaces`, and
+`initParameters`; null fields are omitted). None of the three takes a request body or query
+parameter, and none enforces an Admin-only gate itself — calls still go through the server's
+normal authentication for the `/services` surface. Prefer the generated OpenAPI schema as the
+integration source of truth.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/services/jexl/extensions` | List registered JEXL extensions |
+| `GET` | `/services/locationschemes/generators` | List registered location scheme generators |
+| `GET` | `/services/mimetypes` | Health-check ping (`pong`) |
+
+### JEXL extensions (`/services/jexl`)
+
+`GET /services/jexl/extensions` (`application/json`) returns every registered extension whose
+supported interfaces match `com.percussion.extension.IPSJexlExpression`, as an `ExtensionList`
+(JSON array of `Extension` objects; possibly empty when none are registered). This is a
+read-only catalog listing — registering or editing extensions is the
+[Extensions (catalog)](#extensions-catalog) write surface, not this endpoint.
+
+| Status | Typical meaning |
+|--------|-----------------|
+| `200` | List success (possibly empty) |
+| `500` | Extension manager failure |
+
+### Location scheme generators (`/services/locationschemes`)
+
+`GET /services/locationschemes/generators` (`application/json`) returns every registered
+location scheme generator — extensions whose supported interfaces match
+`com.percussion.extension.IPSAssemblyLocation` — as a JSON array of `Extension` objects
+(possibly empty when none are registered). The endpoint only lists generators; defining or
+changing a location scheme (for example on a site or content type) stays on those resources.
+
+| Status | Typical meaning |
+|--------|-----------------|
+| `200` | List success (possibly empty) |
+| `500` | Extension manager failure |
+
+### Mime types (`/services/mimetypes`)
+
+`GET /services/mimetypes` is a ping/health-check placeholder only: it returns the plain-text
+body `pong` with **200** and takes no parameters. It does **not** look up, list, create, or
+delete mime types — despite the `MimeType` wire type (`extension` and `type` fields) and the
+`IMimeTypeAdaptor` interface (`getMimeType` / `listMimeTypes` / `createOrUpdateMimeType` /
+`deleteMimeType`) existing in the `rest` module, no resource method exposes them over REST.
+Do not build a mime-type catalog client against this path.
+
+## Variant migration (Admin)
+
+The legacy **Variant Migration** (ConvertVariant) tool — converting legacy XSL variant sets
+into shared templates — is exposed under `/services/variantmigration` and backed by the
+`IVariantMigrationAdaptor` apibridge implementation. **Both endpoints require the Admin role**;
+the Admin SPA (**Admin → System Tools → Variant Migration**) uses the same surface.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/services/variantmigration/variants` | **Admin.** List migratable legacy variant sets |
+| `POST` | `/services/variantmigration/convert` | **Admin.** Convert selected variant sets into shared templates |
+
+### Request / response shape
+
+Both endpoints produce `application/json` arrays of `VariantSummary` wire objects (fields:
+`name` — computed common variant name, `resource` — assembly application URL, `stylesheet` —
+XSL stylesheet path, `contentTypes` — associated content type ids, `processed` — true when
+already migrated, `newTemplateName` — proposed target template name, or final name after
+conversion, and `errors` — per-variant conversion errors, possibly empty).
+
+`POST /convert` consumes a `VariantConversionRequest` body wrapped under a
+`VariantConversionRequest` root (JAXB/Jackson root wrap; a flat `{ "variants": [...] }` body
+fails). `variants` is required and must select at least one variant set. Each selection is a
+`VariantSelection` with a required `name` (variant set name, as listed by the GET) and an
+optional `newTemplateName` (blank uses the computed default target name).
+
+Example convert body:
+
+```json
+{
+  "VariantConversionRequest": {
+    "variants": [
+      { "name": "myVariant", "newTemplateName": "mySharedTemplate" }
+    ]
+  }
+}
+```
+
+### Status codes and authorization
+
+| Status | Typical meaning |
+|--------|-----------------|
+| `200` | List / convert success (converted rows carry final names and per-variant `errors`) |
+| `400` | Convert only: missing `VariantConversionRequest` body, empty selection, or unknown variant name |
+| `403` | Caller is not an administrator |
+| `500` | Unexpected server failure |
+| `503` | Variant migration adaptor not configured (deployment miswire) |
+
+- Authorization is enforced in the sitemanage apibridge adaptor, not only in the resource:
+  non-admin callers receive **403** on both endpoints and no variant data.
+- Convert returns the converted variant summaries with final template names and any
+  per-variant errors; check `processed` and `errors` per row rather than treating **200**
+  alone as full success.
+
 ## Searches catalog and execute
 
 CX design **searches** (and optionally **views** on GET/execute) are exposed under
