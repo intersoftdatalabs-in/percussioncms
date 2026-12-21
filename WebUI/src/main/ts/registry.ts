@@ -51,8 +51,6 @@ const loaders: Record<string, Loader> = {
     import("./widgetbuilder/WidgetBuilderApp").then((m) => ({
       default: m.WidgetBuilderApp,
     })),
-  UnavailableView: () =>
-    import("./home/UnavailableView").then((m) => ({ default: m.UnavailableView })),
   ContentExplorerShell: () =>
     import("./contentExplorer/ContentExplorerShell").then((m) => ({
       default: m.ContentExplorerShell,

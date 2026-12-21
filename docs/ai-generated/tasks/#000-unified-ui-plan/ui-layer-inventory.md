@@ -312,7 +312,7 @@ the dead `perc_admin.packed.min.css` include.
 
 **Service layer**: 31 JS service files in `WebUI/war/services/` — REST/JSON calls
 **Controllers**: 11 JS files in `WebUI/war/controllers/`
-**Views**: ~37 JS view files in `WebUI/war/views/`
+**Views**: 36 JS view files in `WebUI/war/views/`
 
 ---
 
@@ -347,10 +347,10 @@ RequireJS/Knockout contributor sources remain.
 **Bridge**: `window.PercModernUI.mount(elementId, componentName, props)` — legacy debt only; no
 product page mounts new bridge islands (SPA entries live in `app/routes.tsx` / `allowlists.ts`).
 
-**Registered components (32, `registry.ts:26-119`)**: `HelloWorld`, `Dashboard`,
+**Registered components (31, `registry.ts:26-118`)**: `HelloWorld`, `Dashboard`,
 `WorkflowStatusWidget`, `ActivityWidget`, `ProcessMonitorWidget`, `EffectivenessWidget`,
 `AssetsStatusWidget`, `BulkUploadWidget`, `ReportsWidget`, `TrafficWidget`, `HomeShell`,
-`PublishingShell`, `WidgetBuilderApp`, `UnavailableView`, `ContentExplorerShell`,
+`PublishingShell`, `WidgetBuilderApp`, `ContentExplorerShell`,
 `ContentBrowser`, `ClipboardPanel`, `SiteCopyWizard`, `SiteCreateWizard`, `SubfolderCopyWizard`,
 `DependencyViewer`, `RelationshipsView`, `SearchPanel`, `FolderSecurityPanel`, `ActionToolbar`,
 `ContextMenu`, `WorkflowAdminShell` (redirect → `AdminShell`), `AdminShell`, `DeveloperShell`,

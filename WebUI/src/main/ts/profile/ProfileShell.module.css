@@ -111,14 +111,3 @@
   line-height: 1.5;
 }
 
-.comingSoon {
-  display: inline-block;
-  margin: 0;
-  padding: 0.2rem 0.55rem;
-  border-radius: 999px;
-  background: var(--color-surface-alt, #eef2f8);
-  color: var(--color-text-muted, #5b6478);
-  font-size: 0.8rem;
-  font-weight: 600;
-  line-height: 1.4;
-}
