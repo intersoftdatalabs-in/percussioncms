@@ -156,11 +156,6 @@ export function visibilityContextName(
  */
 export const ACTION_MENU_DESIGN_GAPS: string[] = [];
 
-const STALE_WRITE_GAP = /create\s*\/\s*update\s*\/\s*delete/i;
-const STALE_UI03_GAP = /usage\s*\/\s*command\s*\/\s*visibility/i;
-const STALE_VIS_GAP = /visibility context editing/i;
-const STALE_CHILDREN_GAP = /cascading child/i;
-
 function asArray<T>(payload: unknown): T[] {
   if (payload == null) return [];
   if (Array.isArray(payload)) return payload as T[];
@@ -387,18 +382,6 @@ export function wrapActionMenuForWire(
   return { [ACTION_MENU_ROOT]: { ...body, visibilityContexts: filtered } };
 }
 
-/** Drop stale REST write-gap strings now that UI-02/UI-03/UI-04 ship. */
-export function withoutStaleActionMenuWriteGap(gaps: string[] | undefined | null): string[] {
-  if (gaps == null || gaps.length === 0) return [];
-  return gaps.filter(
-    (g) =>
-      !STALE_WRITE_GAP.test(g) &&
-      !STALE_UI03_GAP.test(g) &&
-      !STALE_VIS_GAP.test(g) &&
-      !STALE_CHILDREN_GAP.test(g),
-  );
-}
-
 /** Wire JSON for PUT children — ActionMenuList envelope (array also accepted). */
 export function wrapActionMenuChildrenForWire(
   children: ActionMenuChildrenWriteBody[],
@@ -407,7 +390,7 @@ export function wrapActionMenuChildrenForWire(
 }
 
 function withGaps(menu: ActionMenu): ActionMenu {
-  const fromServer = withoutStaleActionMenuWriteGap(menu.designGaps);
+  const fromServer = menu.designGaps ?? [];
   return {
     ...menu,
     designGaps: fromServer.length > 0 ? fromServer : ACTION_MENU_DESIGN_GAPS,

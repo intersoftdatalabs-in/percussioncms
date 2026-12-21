@@ -34,38 +34,22 @@ import org.junit.jupiter.api.Test;
 class DesignGapsStructuredTest {
 
   @Test
-  void contentTypeDesignGaps_includeCodesAndMessages() {
+  void contentTypeDesignGaps_retireShippedFeatureCodes() {
     List<DesignGap> gaps = ContentTypeAdaptor.contentTypeDesignGaps(true);
-    assertFalse(gaps.isEmpty());
     Set<String> codes = gapCodes(gaps);
-    for (String code :
+    for (String retired :
         List.of(
             "CT_FIELD_RULE_EXPR",
             "CT_ITEM_EXITS",
             "CT_CREATE_DELETE",
             "CT_FIELD_CREATE_DELETE",
-            "CT_SEARCH_INDEXING",
+            "CT_SHARED_FIELD_INCLUSION",
             "CT_ICON_STRATEGY",
+            "CT_SEARCH_INDEXING",
             "CT_IMPORT_EXPORT")) {
-      assertTrue(codes.contains(code), () -> "missing gap " + code + ": " + gaps);
+      assertFalse(
+          codes.contains(retired), () -> "shipped-feature gap still emitted: " + retired);
     }
-    assertGapMessageContains(gaps, "CT_IMPORT_EXPORT", "/contenttypes/import", "create-only");
-    assertGapMessageContains(gaps, "CT_SEARCH_INDEXING", "searchIndexing", "held", "default");
-    assertGapMessageContains(gaps, "CT_ICON_STRATEGY", "/icon", "held");
-    assertGapMessageContains(
-        gaps,
-        "CT_CREATE_DELETE",
-        "POST /contenttypes",
-        "PUT /contenttypes/{idOrName}/name",
-        "hideFromMenu",
-        "DELETE",
-        "held");
-    assertGapMessageContains(gaps, "CT_FIELD_CREATE_DELETE", "POST/DELETE", "/fields", "held");
-    assertGapMessageContains(gaps, "CT_SHARED_FIELD_INCLUSION", "fields/include", "held");
-    assertFalse(
-        gapMessage(gaps, "CT_CREATE_DELETE").startsWith("Create / delete not supported"),
-        () -> gaps.toString());
-    assertFalse(codes.contains("CT_CONTROL_RESOLUTION"));
     assertFalse(
         codes.contains("CT_FIELD_LABELS_WRITE"),
         "local field display labels are writable on PUT detail");
@@ -105,70 +89,28 @@ class DesignGapsStructuredTest {
   }
 
   @Test
-  void contentTypeDesignGaps_retiredClaimsStayShipped() {
+  void contentTypeDesignGaps_keepGenuineRemainderCodes() {
     List<DesignGap> gaps = ContentTypeAdaptor.contentTypeDesignGaps(true);
-    for (String code : List.of("CT_ICON_STRATEGY", "CT_SEARCH_INDEXING", "CT_IMPORT_EXPORT")) {
-      String message =
-          gaps.stream()
-              .filter(g -> code.equals(g.getCode()))
-              .map(DesignGap::getMessage)
-              .findFirst()
-              .orElseThrow(() -> new AssertionError("missing gap " + code + ": " + gaps));
-      assertFalse(
-          message.contains("SPA picker remain Workbench"),
-          () -> code + " still claims the SPA picker is Workbench-only: " + message);
-      assertFalse(
-          message.contains("is not exposed"),
-          () -> code + " still claims the SPA surface is not exposed: " + message);
-      assertFalse(
-          message.contains("remains Workbench until the export slice is installed"),
-          () -> code + " still claims export awaits a slice: " + message);
-    }
-    assertTrue(
-        gaps.stream()
-            .anyMatch(
-                g ->
-                    "CT_ICON_STRATEGY".equals(g.getCode())
-                        && g.getMessage().contains("SPA picker")),
-        () -> gaps.toString());
-    assertTrue(
-        gaps.stream()
-            .anyMatch(
-                g ->
-                    "CT_SEARCH_INDEXING".equals(g.getCode())
-                        && g.getMessage().contains("Developer editor")),
-        () -> gaps.toString());
-    assertTrue(
-        gaps.stream()
-            .anyMatch(
-                g ->
-                    "CT_IMPORT_EXPORT".equals(g.getCode())
-                        && g.getMessage().contains("import wizard")),
-        () -> gaps.toString());
-  }
-
-  @Test
-  void contentTypeDesignGaps_correctedClaimsStayShipped() {
-    List<DesignGap> gaps = ContentTypeAdaptor.contentTypeDesignGaps(true);
-    String ruleExpr = gapMessage(gaps, "CT_FIELD_RULE_EXPR");
-    assertFalse(
-        ruleExpr.contains("Apply-when on field validation is read-only"),
-        () -> "CT_FIELD_RULE_EXPR still claims field-validation apply-when is read-only: "
-            + ruleExpr);
+    assertEquals(
+        Set.of("CT_WF_TEMPLATE_ASSOC_SEMANTICS", "CT_TEMPLATE_ASSOC_SAVE_ORDER"),
+        gapCodes(gaps));
     assertGapMessageContains(
-        gaps, "CT_FIELD_RULE_EXPR", "apply-when is writable", "ruleExpressions", "held");
-    String inclusion = gapMessage(gaps, "CT_SHARED_FIELD_INCLUSION");
-    assertFalse(
-        inclusion.contains("SPA field picker remains Workbench"),
-        () -> "CT_SHARED_FIELD_INCLUSION still claims the SPA picker is Workbench-only: "
-            + inclusion);
+        gaps, "CT_WF_TEMPLATE_ASSOC_SEMANTICS", "full replace", "omit", "clears");
     assertGapMessageContains(
-        gaps, "CT_SHARED_FIELD_INCLUSION", "include picker", "fields/include", "detach");
+        gaps, "CT_TEMPLATE_ASSOC_SAVE_ORDER", "separate design write", "committed");
+    assertFalse(gapCodes(gaps).contains("CT_CONTROL_RESOLUTION"));
+    assertGapsWellFormed(gaps);
   }
 
   @Test
   void contentTypeDesignGaps_addsControlResolutionWhenUnresolved() {
     List<DesignGap> gaps = ContentTypeAdaptor.contentTypeDesignGaps(false);
+    assertEquals(
+        Set.of(
+            "CT_WF_TEMPLATE_ASSOC_SEMANTICS",
+            "CT_TEMPLATE_ASSOC_SAVE_ORDER",
+            "CT_CONTROL_RESOLUTION"),
+        gapCodes(gaps));
     assertTrue(
         gaps.stream().anyMatch(g -> "CT_CONTROL_RESOLUTION".equals(g.getCode())),
         () -> gaps.toString());

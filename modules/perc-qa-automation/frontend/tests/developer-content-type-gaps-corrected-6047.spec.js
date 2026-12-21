@@ -10,22 +10,21 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 
 /**
- * Developer content-type corrected gap claims (#6047 / parent #1690).
+ * Developer content-type corrected gap claims — retired (#6047 -> #8735 /
+ * parent #1690).
  *
- * Proves the two stale content-type-api-gaps claims are corrected end to
- * end: the `CT_FIELD_RULE_EXPR` gap no longer says field-validation
- * apply-when is read-only (REST PUT persists it, #4449; the SPA Field rule
- * expressions section edits it), and `CT_SHARED_FIELD_INCLUSION` no longer
- * says the SPA field picker remains Workbench (the Developer editor ships
- * the include picker plus Detach confirm).
- *
- * Zero-write: opens a packaged catalog row and reads the SPA gaps list plus
- * thin-read REST probes for the same row. Out of scope: sibling slices.
+ * The codes this slice originally kept visible with corrected text
+ * (CT_FIELD_RULE_EXPR, CT_FIELD_CREATE_DELETE, CT_SHARED_FIELD_INCLUSION) are
+ * now fully retired because their Developer editor surfaces shipped. This
+ * spec proves the stale "corrected" gap rows are gone from the SPA gaps list
+ * and from the thin-read REST detail payload for the packaged content type
+ * (zero-write).
  *
  * Surface-filtered QA:
  * <pre>
@@ -41,11 +40,7 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { catalogRowSelector } = require("./helpers/developer-catalog-selectors");
 
-/**
- * Packaged design content type shipped with the CMS. Preferred zero-write
- * readback target; the spec falls back to the first catalog row when it is
- * not listed.
- */
+/** Packaged design content type shipped with the CMS (preferred readback row). */
 const PACKAGED_CONTENT_TYPE = "percPage";
 
 function developerContentTypesUrl() {
@@ -148,8 +143,8 @@ async function openPackagedContentTypeDetail(page) {
   return rowName;
 }
 
-test.describe("Developer content-type corrected gap claims (#6047)", () => {
-  test("gaps list shows the corrected rule-expression and inclusion claims", async ({
+test.describe("Developer content-type corrected gap claims retired (#6047 -> #8735)", () => {
+  test("rule-expression, field create/delete, and inclusion gap codes are gone", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -158,37 +153,30 @@ test.describe("Developer content-type corrected gap claims (#6047)", () => {
     await loginAsAdmin(page);
     const rowName = await openPackagedContentTypeDetail(page);
 
-    // SPA gaps list: corrected CT_FIELD_RULE_EXPR stays visible (detail
-    // field rows remain summary strings) with the writable apply-when
-    // claim; the stale read-only sentence is gone.
+    const retiredCodes = [
+      "CT_FIELD_RULE_EXPR",
+      "CT_FIELD_CREATE_DELETE",
+      "CT_SHARED_FIELD_INCLUSION",
+    ];
+
     const gaps = page.locator('[data-testid="developer-ct-gaps"]');
     await expect(gaps).toBeVisible({ timeout: 20_000 });
-    const ruleExprGap = gaps.locator('li[data-gap-code="CT_FIELD_RULE_EXPR"]');
-    await expect(ruleExprGap).toBeVisible({ timeout: 15_000 });
-    await expect(ruleExprGap).toContainText("apply-when is writable");
-    await expect(ruleExprGap).not.toContainText("is read-only");
-    // Retired inclusion code stays hidden; no stale picker claim anywhere.
-    await expect(
-      gaps.locator('li[data-gap-code="CT_SHARED_FIELD_INCLUSION"]'),
-    ).toHaveCount(0);
+    for (const code of retiredCodes) {
+      await expect(gaps.locator(`li[data-gap-code="${code}"]`)).toHaveCount(0);
+    }
     const gapsText = ((await gaps.innerText()) || "").toLowerCase();
-    expect(gapsText, "no stale picker claim").not.toContain(
+    for (const stale of [
+      "apply-when is writable",
+      "plus fieldset on put detail",
+      "include picker",
       "spa field picker remains workbench",
-    );
-    expect(gapsText, "no stale read-only apply-when claim").not.toContain(
       "apply-when on field validation is read-only",
-    );
-    // CT_FIELD_CREATE_DELETE now states child field-set order is writable
-    // (PUT detail fieldSet + sequence; #6464) — no "remains Workbench" remainder.
-    await expect(
-      gaps.locator('li[data-gap-code="CT_FIELD_CREATE_DELETE"]'),
-    ).toContainText("plus fieldSet on PUT detail");
-    await expect(
-      gaps.locator('li[data-gap-code="CT_FIELD_CREATE_DELETE"]'),
-    ).not.toContainText("remains Workbench");
+    ]) {
+      expect(gapsText, `stale corrected gap text <${stale}>`).not.toContain(stale);
+    }
 
-    // Thin-read REST probe for the same row: server designGaps carry the
-    // corrected messages.
+    // Thin-read REST probe for the same row: server designGaps no longer carry
+    // the corrected retired codes.
     const detailProbe = await inPageJson(
       page,
       `/Rhythmyx/services/contenttypes/${encodeURIComponent(rowName)}`,
@@ -199,34 +187,16 @@ test.describe("Developer content-type corrected gap claims (#6047)", () => {
       `thin-read detail should be 200 (got ${detailProbe.status}): ${detailProbe.text.slice(0, 200)}`,
     ).toBe(200);
     const body = JSON.parse(detailProbe.text);
-    // Jackson WRAP_ROOT_VALUE: detail nests under the class-name root.
     const detail =
       body.ContentTypeDetail ?? body.contentTypeDetail ?? body.ContentType ?? body;
     const designGaps = Array.isArray(detail.designGaps) ? detail.designGaps : [];
-    const byCode = (code) => designGaps.find((g) => g && g.code === code);
-    const ruleExpr = byCode("CT_FIELD_RULE_EXPR");
-    expect(ruleExpr, "REST designGaps carry CT_FIELD_RULE_EXPR").toBeTruthy();
-    expect(
-      String(ruleExpr.message),
-      "server rule-expression gap states apply-when is writable",
-    ).toContain("apply-when is writable");
-    expect(
-      String(ruleExpr.message),
-      "server rule-expression gap drops the stale read-only sentence",
-    ).not.toContain("Apply-when on field validation is read-only");
-    const inclusion = byCode("CT_SHARED_FIELD_INCLUSION");
-    expect(
-      inclusion,
-      "REST designGaps carry CT_SHARED_FIELD_INCLUSION",
-    ).toBeTruthy();
-    expect(
-      String(inclusion.message),
-      "server inclusion gap states the SPA picker shipped",
-    ).toContain("include picker");
-    expect(
-      String(inclusion.message),
-      "server inclusion gap drops the stale Workbench-only sentence",
-    ).not.toContain("SPA field picker remains Workbench");
+    const codes = designGaps.map((g) => (g && g.code) || "");
+    for (const code of retiredCodes) {
+      expect(
+        codes,
+        `REST designGaps must not emit retired ${code}: ${JSON.stringify(designGaps)}`,
+      ).not.toContain(code);
+    }
 
     assertConsoleClean(pageErrors, consoleErrors);
   });

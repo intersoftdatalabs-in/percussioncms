@@ -22,7 +22,8 @@ with an interactive lock-status icon (hover for lock user and time, click for a
 toast with lock user, lock time, and last-save timestamp), and three tabs:
 
 - **General** — FQN/context/version metadata, interfaces, class name (Java)
-  or script body (JavaScript), deprecated flag, and design gaps.
+  or script body (JavaScript), deprecated flag, and design gaps when reported
+  by the server.
 - **Methods** — Extension method map and per-method parameters.
 - **Parameters** — Extra initialization parameters dialog and runtime
   parameters table.

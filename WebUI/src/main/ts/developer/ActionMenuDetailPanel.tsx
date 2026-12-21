@@ -50,7 +50,6 @@ import {
   propertyValue,
   saveActionMenu,
   saveActionMenuChildren,
-  withoutStaleActionMenuWriteGap,
   type ActionMenuWriteBody,
 } from "../api/developer/actionMenusApi";
 import { resolveActionMenuObjectGuid } from "../api/displayFormatGuid";
@@ -1433,7 +1432,7 @@ function hasFollowUpUi03(
 
   const gapList =
     detail != null && detail.designGaps && detail.designGaps.length > 0
-      ? withoutStaleActionMenuWriteGap(detail.designGaps)
+      ? detail.designGaps
       : [];
 
   function yesNoSelect(

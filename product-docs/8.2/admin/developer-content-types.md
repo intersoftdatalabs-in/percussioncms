@@ -20,7 +20,7 @@ and opens a Workbench-style multi-tab detail editor (auto-collapsing the shell's
 | **Field config** | **Field properties** (storage size, default value, mime type mode/value, mnemonic, error label, summary/preview/clear-binary flags, and full-text search flags: multi-field query, enable search transformation, tokenize search content, user customizable), **Control properties**, **Field choices** (including lookup URL parameters), and **Field rules**. |
 | **Child sets** | Child field sets associated with the content type: create, edit display metadata (label, error label, repeatability / row count, parent-mapper order), rename, and delete sets. |
 | **Templates & Workflows** | **Allowed templates** and **Allowed workflows** associations. |
-| **Properties** | **Enabled**, **Hidden from menu**, and **Search indexing** toggles, **Icon strategy**, **Name** / **Label** / **Description** (plus inline **Set label** / **Set description**), and any design gaps. |
+| **Properties** | **Enabled**, **Hidden from menu**, and **Search indexing** toggles, **Icon strategy**, **Name** / **Label** / **Description** (plus inline **Set label** / **Set description**), and any server-reported design gaps (genuine semantics/limitation notices; shipped editor features no longer appear). |
 | **Exits & Security** | **Item-level exits** and **Object ACL** permissions. |
 
 Admins can **create** a content type from this catalog (**New content type**) or with
