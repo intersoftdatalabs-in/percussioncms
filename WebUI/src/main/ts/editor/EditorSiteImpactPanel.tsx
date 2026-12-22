@@ -43,6 +43,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../api/client";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { message } from "../i18n/message";
 import type { PageSiteImpact } from "./editorPageMetadata";
 import { EDITOR_MSG } from "./messages";
@@ -184,24 +185,36 @@ export function EditorSiteImpactPanel({
       {!loading && errorKey == null && pages.length > 0 ? (
         <div data-testid="editor-site-impact-pages">
           <h3 className={styles.label}>{message(EDITOR_MSG.SITE_IMPACT_PAGES)}</h3>
-          <table className={styles.tableGrid} data-testid="editor-site-impact-pages-table">
-            <thead>
-              <tr>
-                <th scope="col">{message(EDITOR_MSG.SITE_IMPACT_PAGE_NAME)}</th>
-                <th scope="col">{message(EDITOR_MSG.SITE_IMPACT_SITE)}</th>
-                <th scope="col">{message(EDITOR_MSG.SITE_IMPACT_STATUS)}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pages.map((page, index) => (
-                <tr key={`${page.id || page.name}:${index}`} data-testid="editor-site-impact-page-row">
-                  <td title={page.path || undefined}>{page.name}</td>
-                  <td>{page.site}</td>
-                  <td>{page.status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <SimpleCatalogTable
+            tableTestId="editor-site-impact-pages-table"
+            tableClassName={styles.tableGrid}
+            rowTestId="editor-site-impact-page-row"
+            columns={[
+              {
+                label: message(EDITOR_MSG.SITE_IMPACT_PAGE_NAME),
+                scope: "col",
+              },
+              {
+                label: message(EDITOR_MSG.SITE_IMPACT_SITE),
+                scope: "col",
+              },
+              {
+                label: message(EDITOR_MSG.SITE_IMPACT_STATUS),
+                scope: "col",
+              },
+            ]}
+            rows={pages.map((page, index) => ({
+              key: `${page.id || page.name}:${index}`,
+              // Legacy identity: every page row shares this one test id
+              // (not the indexed `${rowTestId}-${index}` contract).
+              testId: "editor-site-impact-page-row",
+              cells: [
+                { content: page.name, title: page.path || undefined },
+                page.site,
+                page.status,
+              ],
+            }))}
+          />
         </div>
       ) : null}
       {!loading && errorKey == null ? (
@@ -210,30 +223,28 @@ export function EditorSiteImpactPanel({
             {message(EDITOR_MSG.SITE_IMPACT_TEMPLATES)}
           </h3>
           {templates.length > 0 ? (
-            <table
-              className={styles.tableGrid}
-              data-testid="editor-site-impact-templates-table"
-            >
-              <thead>
-                <tr>
-                  <th scope="col">
-                    {message(EDITOR_MSG.SITE_IMPACT_TEMPLATE_NAME)}
-                  </th>
-                  <th scope="col">{message(EDITOR_MSG.SITE_IMPACT_SITE)}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {templates.map((template, index) => (
-                  <tr
-                    key={`${template.name || template.site}:${index}`}
-                    data-testid="editor-site-impact-template-row"
-                  >
-                    <td>{template.name}</td>
-                    <td>{template.site}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <SimpleCatalogTable
+              tableTestId="editor-site-impact-templates-table"
+              tableClassName={styles.tableGrid}
+              rowTestId="editor-site-impact-template-row"
+              columns={[
+                {
+                  label: message(EDITOR_MSG.SITE_IMPACT_TEMPLATE_NAME),
+                  scope: "col",
+                },
+                {
+                  label: message(EDITOR_MSG.SITE_IMPACT_SITE),
+                  scope: "col",
+                },
+              ]}
+              rows={templates.map((template, index) => ({
+                key: `${template.name || template.site}:${index}`,
+                // Legacy identity: every template row shares this one
+                // test id (not the indexed contract).
+                testId: "editor-site-impact-template-row",
+                cells: [template.name, template.site],
+              }))}
+            />
           ) : (
             <div
               className={styles.status}

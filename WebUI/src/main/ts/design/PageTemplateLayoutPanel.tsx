@@ -32,6 +32,7 @@ import {
   type PageTemplateSiteOption,
   type PageTemplateSummary,
 } from "../api/design/pageTemplateLayoutApi";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { catalogColors } from "../developer/catalogStyles";
 import { DESIGN_MSG } from "./messages";
 import { PageTemplateCreateDialog } from "./PageTemplateCreateDialog";
@@ -468,71 +469,41 @@ export function PageTemplateLayoutPanel({
           {DESIGN_MSG.LAYOUT_LIST_EMPTY}
         </div>
       ) : (
-        <div style={{ overflowX: "auto" }}>
-          <table
-            data-testid="design-layout-table"
-            style={{
-              width: "100%",
-              borderCollapse: "collapse",
-              fontSize: "0.95rem",
-            }}
-          >
-            <thead>
-              <tr style={{ borderBottom: `1px solid ${catalogColors.headerBorder}` }}>
-                <th style={{ padding: "8px", textAlign: "left" }}>
-                  {DESIGN_MSG.FIELD_LABEL}
-                </th>
-                <th style={{ padding: "8px", textAlign: "left" }}>
-                  {DESIGN_MSG.FIELD_NAME}
-                </th>
-                <th style={{ padding: "8px", textAlign: "left" }}>
-                  {DESIGN_MSG.FIELD_ID}
-                </th>
-                <th style={{ padding: "8px", textAlign: "left" }}>
-                  {DESIGN_MSG.FIELD_DESCRIPTION}
-                </th>
-                <th style={{ padding: "8px", textAlign: "left" }}>
-                  {DESIGN_MSG.LAYOUT_COL_READONLY}
-                </th>
-                <th style={{ padding: "8px", textAlign: "left" }}>
-                  {DESIGN_MSG.TPL_COL_ACTIONS}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item, index) => {
-                const label = item.label || item.name || item.id;
-                return (
-                  <tr
-                    key={item.id}
-                    data-testid={`design-layout-row-${index}`}
-                    style={{ borderBottom: `1px solid ${catalogColors.softBorder}` }}
-                  >
-                    <td style={{ padding: "8px" }}>{item.label || "—"}</td>
-                    <td
-                      style={{
-                        padding: "8px",
-                        fontFamily: "monospace",
-                      }}
-                      data-testid={`design-layout-row-name-${index}`}
-                    >
-                      {item.name}
-                    </td>
-                    <td
-                      style={{ padding: "8px", fontFamily: "monospace" }}
-                      data-testid={`design-layout-row-id-${index}`}
-                    >
-                      {item.id}
-                    </td>
-                    <td
-                      style={{ padding: "8px", color: catalogColors.muted }}
-                    >
-                      {item.description || ""}
-                    </td>
-                    <td style={{ padding: "8px" }}>
-                      {item.readOnly ? DESIGN_MSG.LAYOUT_COL_READONLY : DESIGN_MSG.NONE}
-                    </td>
-                    <td style={{ padding: "8px", whiteSpace: "nowrap" }}>
+        <SimpleCatalogTable
+          tableTestId="design-layout-table"
+          rowTestId="design-layout-row"
+          columns={[
+            DESIGN_MSG.FIELD_LABEL,
+            DESIGN_MSG.FIELD_NAME,
+            DESIGN_MSG.FIELD_ID,
+            DESIGN_MSG.FIELD_DESCRIPTION,
+            DESIGN_MSG.LAYOUT_COL_READONLY,
+            DESIGN_MSG.TPL_COL_ACTIONS,
+          ]}
+          rows={items.map((item, index) => {
+            const label = item.label || item.name || item.id;
+            return {
+              key: item.id,
+              cells: [
+                item.label || "—",
+                {
+                  content: item.name,
+                  testId: `design-layout-row-name-${index}`,
+                  style: { fontFamily: "monospace" },
+                },
+                {
+                  content: item.id,
+                  testId: `design-layout-row-id-${index}`,
+                  style: { fontFamily: "monospace" },
+                },
+                {
+                  content: item.description || "",
+                  style: { color: catalogColors.muted },
+                },
+                item.readOnly ? DESIGN_MSG.LAYOUT_COL_READONLY : DESIGN_MSG.NONE,
+                {
+                  content: (
+                    <>
                       <button
                         type="button"
                         data-testid={`design-layout-open-${index}`}
@@ -612,13 +583,14 @@ export function PageTemplateLayoutPanel({
                       >
                         {DESIGN_MSG.PT_DELETE}
                       </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </>
+                  ),
+                  style: { whiteSpace: "nowrap" },
+                },
+              ],
+            };
+          })}
+        />
       )}
       {createDialog}
       {deleteDialog}

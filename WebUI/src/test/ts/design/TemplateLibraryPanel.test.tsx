@@ -368,6 +368,13 @@ describe("TemplateLibraryPanel (#2808)", () => {
       (screen.getByTestId("design-tpl-assembler-select") as HTMLSelectElement).value,
     ).toContain("velocityAssembler");
     expect(screen.getByTestId("design-tpl-editor-bindings-table")).toBeTruthy();
+    // SimpleCatalogTable conversion (#8770): bindings row and its
+    // editable order/variable/expression/remove controls are preserved.
+    expect(screen.getByTestId("design-tpl-binding-row-0")).toBeTruthy();
+    expect(screen.getByTestId("design-tpl-binding-order-0")).toBeTruthy();
+    expect(screen.getByTestId("design-tpl-binding-var-0")).toBeTruthy();
+    expect(screen.getByTestId("design-tpl-binding-expr-0")).toBeTruthy();
+    expect(screen.getByTestId("design-tpl-binding-remove-0")).toBeTruthy();
     fireEvent.click(screen.getByTestId("design-tpl-editor-back"));
     await waitFor(() => {
       expect(screen.queryByTestId("design-tpl-editor")).toBeNull();

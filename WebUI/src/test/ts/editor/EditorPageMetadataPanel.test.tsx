@@ -182,11 +182,33 @@ describe("page site impact panel (#5739)", () => {
     expect(screen.getByTestId("editor-site-impact-page-row").textContent).toContain(
       "Home",
     );
+    // SimpleCatalogTable conversion (#8770) preserves scope="col"
+    // headers and the page-path title tooltip on the first cell.
+    const pageHeaders = screen
+      .getByTestId("editor-site-impact-pages-table")
+      .querySelectorAll("th");
+    expect(pageHeaders).toHaveLength(3);
+    pageHeaders.forEach((th) => {
+      expect(th.getAttribute("scope")).toBe("col");
+    });
+    expect(
+      screen
+        .getByTestId("editor-site-impact-page-row")
+        .querySelector("td")
+        ?.getAttribute("title"),
+    ).toBe("/Sites/Demo/Home");
     expect(
       await screen.findByTestId("editor-site-impact-templates-table", undefined, {
         timeout: SITE_IMPACT_ROUND_TRIP_TIMEOUT,
       }),
     ).toBeTruthy();
+    const templateHeaders = screen
+      .getByTestId("editor-site-impact-templates-table")
+      .querySelectorAll("th");
+    expect(templateHeaders).toHaveLength(2);
+    templateHeaders.forEach((th) => {
+      expect(th.getAttribute("scope")).toBe("col");
+    });
   });
 
   it("renders empty and error states", { timeout: SITE_IMPACT_TEST_TIMEOUT }, async () => {

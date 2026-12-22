@@ -33,13 +33,12 @@ import {
   isApiError,
   isSessionRedirectError,
 } from "../api/client";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import {
   backButton,
   catalogColors,
   monoCell,
   mutedCell,
-  tableHeaderRow,
-  tableRow,
 } from "../developer/catalogStyles";
 import { AssemblerPicker } from "./AssemblerPicker";
 import { DeleteTemplateDialog } from "./DeleteTemplateDialog";
@@ -715,89 +714,75 @@ export function TemplateSourceEditor({
                 {DESIGN_MSG.EDITOR_BINDINGS_EMPTY}
               </p>
             ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table
-                  data-testid="design-tpl-editor-bindings-table"
-                  style={{
-                    width: "100%",
-                    borderCollapse: "collapse",
-                    fontSize: "0.95rem",
-                  }}
-                >
-                  <thead>
-                    <tr style={tableHeaderRow}>
-                      <th style={{ padding: "8px" }}>{DESIGN_MSG.EDITOR_COL_ORDER}</th>
-                      <th style={{ padding: "8px" }}>{DESIGN_MSG.EDITOR_COL_VARIABLE}</th>
-                      <th style={{ padding: "8px" }}>{DESIGN_MSG.EDITOR_COL_EXPRESSION}</th>
-                      <th style={{ padding: "8px" }}>{DESIGN_MSG.EDITOR_COL_ACTIONS}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {bindings.map((b, i) => (
-                      <tr
-                        key={`design-binding-${i}`}
-                        style={tableRow}
-                        data-testid={`design-tpl-binding-row-${i}`}
-                      >
-                        <td style={{ padding: "8px", width: 72 }}>
-                          <input
-                            type="number"
-                            data-testid={`design-tpl-binding-order-${i}`}
-                            style={{ ...inputStyle, width: 64 }}
-                            value={b.executionOrder ?? i + 1}
-                            min={1}
-                            disabled={busy}
-                            onChange={(e) =>
-                              updateBinding(i, {
-                                executionOrder: Number(e.target.value) || i + 1,
-                              })
-                            }
-                          />
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          <input
-                            data-testid={`design-tpl-binding-var-${i}`}
-                            style={{ ...inputStyle, fontFamily: "monospace" }}
-                            value={b.variable || ""}
-                            disabled={busy}
-                            onChange={(e) =>
-                              updateBinding(i, { variable: e.target.value })
-                            }
-                          />
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          <input
-                            data-testid={`design-tpl-binding-expr-${i}`}
-                            style={{ ...inputStyle, fontFamily: "monospace" }}
-                            value={b.expression || ""}
-                            disabled={busy}
-                            onChange={(e) =>
-                              updateBinding(i, { expression: e.target.value })
-                            }
-                          />
-                        </td>
-                        <td style={{ padding: "8px" }}>
-                          <button
-                            type="button"
-                            data-testid={`design-tpl-binding-remove-${i}`}
-                            disabled={busy}
-                            onClick={() => removeBinding(i)}
-                            style={{
-                              background: "transparent",
-                              border: `1px solid ${catalogColors.softBorder}`,
-                              borderRadius: "4px",
-                              padding: "4px 8px",
-                              cursor: busy ? "not-allowed" : "pointer",
-                            }}
-                          >
-                            {DESIGN_MSG.EDITOR_BINDING_REMOVE}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <SimpleCatalogTable
+                tableTestId="design-tpl-editor-bindings-table"
+                rowTestId="design-tpl-binding-row"
+                columns={[
+                  DESIGN_MSG.EDITOR_COL_ORDER,
+                  DESIGN_MSG.EDITOR_COL_VARIABLE,
+                  DESIGN_MSG.EDITOR_COL_EXPRESSION,
+                  DESIGN_MSG.EDITOR_COL_ACTIONS,
+                ]}
+                rows={bindings.map((b, i) => ({
+                  key: `design-binding-${i}`,
+                  cells: [
+                    {
+                      content: (
+                        <input
+                          type="number"
+                          data-testid={`design-tpl-binding-order-${i}`}
+                          style={{ ...inputStyle, width: 64 }}
+                          value={b.executionOrder ?? i + 1}
+                          min={1}
+                          disabled={busy}
+                          onChange={(e) =>
+                            updateBinding(i, {
+                              executionOrder: Number(e.target.value) || i + 1,
+                            })
+                          }
+                        />
+                      ),
+                      style: { width: 72 },
+                    },
+                    <input
+                      key="var"
+                      data-testid={`design-tpl-binding-var-${i}`}
+                      style={{ ...inputStyle, fontFamily: "monospace" }}
+                      value={b.variable || ""}
+                      disabled={busy}
+                      onChange={(e) =>
+                        updateBinding(i, { variable: e.target.value })
+                      }
+                    />,
+                    <input
+                      key="expr"
+                      data-testid={`design-tpl-binding-expr-${i}`}
+                      style={{ ...inputStyle, fontFamily: "monospace" }}
+                      value={b.expression || ""}
+                      disabled={busy}
+                      onChange={(e) =>
+                        updateBinding(i, { expression: e.target.value })
+                      }
+                    />,
+                    <button
+                      key="remove"
+                      type="button"
+                      data-testid={`design-tpl-binding-remove-${i}`}
+                      disabled={busy}
+                      onClick={() => removeBinding(i)}
+                      style={{
+                        background: "transparent",
+                        border: `1px solid ${catalogColors.softBorder}`,
+                        borderRadius: "4px",
+                        padding: "4px 8px",
+                        cursor: busy ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      {DESIGN_MSG.EDITOR_BINDING_REMOVE}
+                    </button>,
+                  ],
+                }))}
+              />
             )}
             <button
               type="button"
