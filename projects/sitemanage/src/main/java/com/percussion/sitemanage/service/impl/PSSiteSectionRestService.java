@@ -340,15 +340,16 @@ public class PSSiteSectionRestService {
     try {
       return siteSectionService.loadRoot(siteName);
     } catch (PSNotFoundException pne) {
+      // Unknown site is an expected client outcome, not a server failure (#8863):
+      // keep the existing 400 validation semantics and log at debug only, mirroring
+      // loadTree above. The parameters-validation mapper also logs at debug, so an
+      // ERROR line here would falsely signal a server fault for a missing site.
       Object[] args = {siteName};
       String invalidMessage =
           new String(
               MessageFormat.format("The site with name: {0} does not exist", args)
                   .getBytes(StandardCharsets.UTF_8));
       log.debug(PSExceptionUtils.getDebugMessageForLog(pne));
-      log.error(PSExceptionUtils.getMessageForLog(pne) + " : " + invalidMessage);
-      PSNoContent validationResponse = new PSNoContent("Success");
-      validationResponse.setOperation("loadSite");
       PSParameterValidationUtils.validateParameters("loadSite")
           .reject(siteName, invalidMessage)
           .throwIfInvalid();
