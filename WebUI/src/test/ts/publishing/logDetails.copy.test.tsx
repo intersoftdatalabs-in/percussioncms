@@ -92,6 +92,9 @@ describe("LogDetailsPanel copy location", () => {
       />,
     );
 
+    // The item rows render in the shared catalog table (#8821).
+    expect(screen.getByTestId("publish-log-details-table")).toBeTruthy();
+
     fireEvent.click(screen.getByTestId("publish-log-copy-location-0"));
     await waitFor(() => {
       expect(screen.getByTestId("publish-log-copy-status")).toHaveTextContent(

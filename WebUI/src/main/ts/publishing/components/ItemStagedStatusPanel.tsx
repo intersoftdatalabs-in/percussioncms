@@ -28,14 +28,12 @@ import {
   type StagedItemLogLine,
   type StagedStatusSeverityFilter,
 } from "../itemStagedStatus";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 import {
   emptyStyle,
   errorStyle,
   formRowStyle,
   primaryButtonStyle,
-  tableStyle,
-  tdStyle,
-  thStyle,
   toolbarStyle,
 } from "../publishing.styles";
 import { EmptyState } from "./EmptyState";
@@ -236,45 +234,37 @@ export function ItemStagedStatusPanel({
             />
           )}
           {visibleLines.length > 0 && (
-          <table
-            style={tableStyle}
-            data-testid="item-staged-status-table"
-          >
-            <thead>
-              <tr>
-                <th style={thStyle}>{message(MSG.PUBLISH_ITEM_HISTORY_SERVER)}</th>
-                <th style={thStyle}>{message(MSG.PUBLISH_ITEM_HISTORY_LOCATION)}</th>
-                <th style={thStyle}>{message(MSG.PUBLISH_ITEM_HISTORY_REVISION)}</th>
-                <th style={thStyle}>{message(MSG.PUBLISH_ITEM_HISTORY_DATE)}</th>
-                <th style={thStyle}>{message(MSG.PUBLISH_ITEM_HISTORY_OPERATION)}</th>
-                <th style={thStyle}>{message(MSG.PUBLISH_ITEM_HISTORY_STATUS)}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleLines.map((row, idx) => {
+            <SimpleCatalogTable
+              tableTestId="item-staged-status-table"
+              rowTestId="item-staged-status-row"
+              columns={[
+                message(MSG.PUBLISH_ITEM_HISTORY_SERVER),
+                message(MSG.PUBLISH_ITEM_HISTORY_LOCATION),
+                message(MSG.PUBLISH_ITEM_HISTORY_REVISION),
+                message(MSG.PUBLISH_ITEM_HISTORY_DATE),
+                message(MSG.PUBLISH_ITEM_HISTORY_OPERATION),
+                message(MSG.PUBLISH_ITEM_HISTORY_STATUS),
+              ]}
+              rows={visibleLines.map((row, idx) => {
                 const failed =
                   String(row.status ?? "").toUpperCase() === "FAILURE";
-                return (
-                  <tr
-                    key={`${row.contentId ?? ""}-${row.revisionId ?? ""}-${idx}`}
-                    data-testid="item-staged-status-row"
-                  >
-                    <td style={tdStyle}>{row.server ?? "—"}</td>
-                    <td style={tdStyle}>{row.location ?? "—"}</td>
-                    <td style={tdStyle}>{row.revisionId ?? "—"}</td>
-                    <td style={tdStyle}>{formatPublishedDate(row.publishedDate)}</td>
-                    <td style={tdStyle}>{row.operation ?? "—"}</td>
-                    <td
-                      style={tdStyle}
-                      title={failed ? row.errorMessage : undefined}
-                    >
-                      {row.status ?? "—"}
-                    </td>
-                  </tr>
-                );
+                return {
+                  key: `${row.contentId ?? ""}-${row.revisionId ?? ""}-${idx}`,
+                  testId: "item-staged-status-row",
+                  cells: [
+                    row.server ?? "—",
+                    row.location ?? "—",
+                    row.revisionId ?? "—",
+                    formatPublishedDate(row.publishedDate),
+                    row.operation ?? "—",
+                    {
+                      content: row.status ?? "—",
+                      title: failed ? row.errorMessage : undefined,
+                    },
+                  ],
+                };
               })}
-            </tbody>
-          </table>
+            />
           )}
         </>
       )}

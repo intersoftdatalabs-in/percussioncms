@@ -32,13 +32,11 @@ import {
   type OpenLogItemReason,
   type OpenLogItemResult,
 } from "../openLogItemInEditor";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 import {
   buttonStyle,
   emptyStyle,
   formRowStyle,
-  tableStyle,
-  tdStyle,
-  thStyle,
   toolbarStyle,
 } from "../publishing.styles";
 
@@ -187,55 +185,51 @@ export function LogDetailsPanel({
               placeholder="status, operation, location…"
             />
           </div>
-          <table style={tableStyle}>
-            <thead>
-              <tr>
-                <th style={thStyle} />
-                <th style={thStyle}>{message(MSG.PUBLISH_SECTION_STATUS)}</th>
-                <th style={thStyle}>Operation</th>
-                <th style={thStyle}>Location</th>
-                <th style={thStyle}>Elapsed</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((item, idx) => {
-                const key = String(
-                  item.itemStatusId ?? item.contentid ?? item.fileName ?? idx,
-                );
-                return (
-                  <tr key={key}>
-                    <td style={tdStyle}>
-                      <button
-                        type="button"
-                        style={buttonStyle}
-                        onClick={() => setSelected(item)}
-                        aria-label={`item details ${key}`}
-                      >
-                        view
-                      </button>
-                    </td>
-                    <td style={tdStyle}>{item.status ?? "—"}</td>
-                    <td style={tdStyle}>{item.operation ?? "—"}</td>
-                    <td style={tdStyle}>
-                      {item.fileName ?? item.fileLocation ?? "—"}
-                      <button
-                        type="button"
-                        style={{ ...buttonStyle, marginLeft: 8 }}
-                        data-testid={`publish-log-copy-location-${idx}`}
-                        aria-label={message(MSG.PUBLISH_COPY_LOCATION)}
-                        onClick={() => void onCopyLocation(item)}
-                      >
-                        {message(MSG.PUBLISH_COPY_LOCATION)}
-                      </button>
-                    </td>
-                    <td style={tdStyle}>
-                      {item.elapsedTime != null ? String(item.elapsedTime) : "—"}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <SimpleCatalogTable
+            tableTestId="publish-log-details-table"
+            rowTestId="publish-log-details-row"
+            columns={[
+              "",
+              message(MSG.PUBLISH_SECTION_STATUS),
+              "Operation",
+              "Location",
+              "Elapsed",
+            ]}
+            rows={filtered.map((item, idx) => {
+              const key = String(
+                item.itemStatusId ?? item.contentid ?? item.fileName ?? idx,
+              );
+              return {
+                key,
+                testId: null,
+                cells: [
+                  <button
+                    type="button"
+                    style={buttonStyle}
+                    onClick={() => setSelected(item)}
+                    aria-label={`item details ${key}`}
+                  >
+                    view
+                  </button>,
+                  item.status ?? "—",
+                  item.operation ?? "—",
+                  <>
+                    {item.fileName ?? item.fileLocation ?? "—"}
+                    <button
+                      type="button"
+                      style={{ ...buttonStyle, marginLeft: 8 }}
+                      data-testid={`publish-log-copy-location-${idx}`}
+                      aria-label={message(MSG.PUBLISH_COPY_LOCATION)}
+                      onClick={() => void onCopyLocation(item)}
+                    >
+                      {message(MSG.PUBLISH_COPY_LOCATION)}
+                    </button>
+                  </>,
+                  item.elapsedTime != null ? String(item.elapsedTime) : "—",
+                ],
+              };
+            })}
+          />
           {copyNotice && (
             <div
               role="status"
