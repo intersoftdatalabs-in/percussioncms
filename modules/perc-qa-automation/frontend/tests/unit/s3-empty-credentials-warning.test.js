@@ -10,6 +10,8 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const {
   PRODUCT_ISSUE,
   MESSAGE_KEYS,
@@ -110,6 +112,26 @@ describe("s3-empty-credentials-warning helpers", () => {
     assert.equal(
       u.pathname,
       `/intersoftdatalabs-in/percussioncms/issues/${PRODUCT_ISSUE}`,
+    );
+  });
+
+  it("live spec has no empty catch handlers (#8885)", () => {
+    const specPath = path.join(
+      __dirname,
+      "..",
+      "bugs",
+      "bug-2284-s3-empty-credentials-warning.spec.js",
+    );
+    const src = fs.readFileSync(specPath, "utf8");
+    assert.equal(
+      /\.catch\(\(\)\s*=>\s*\{\s*\}\)/.test(src),
+      false,
+      "spec must not swallow failures with an empty promise catch handler",
+    );
+    assert.equal(
+      /catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(src),
+      false,
+      "spec must not swallow failures with an empty catch block",
     );
   });
 });
