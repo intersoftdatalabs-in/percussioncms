@@ -1,22 +1,19 @@
-<!--
-Vendored Universal Code for Percussion CMS agent/policy use.
-Upstream: https://github.com/monkeyking-hq/universal-code/blob/e17b4cbdc00e60c8c4a96042a119069afd73bbba/UC-v1.0.1.md
-Version: 1.0.1
-Pinned upstream commit: e17b4cbdc00e60c8c4a96042a119069afd73bbba
-Do not edit the Code body for local policy drift - re-vendor to bump.
--->
-
-U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgaxx/v2pQW7ju9GCsEIKd1Lo9qK
+---
+hashseal: "blake3:1758334a197b9b1ff086fb6272f3f8fc8b9eac6dbcb8879919b3a83f41a781bf"
+hashseal_sig_format: ssh
+hashseal_scope: "*"
+hashseal_sig: |
+  -----BEGIN SSH SIGNATURE-----
+  U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgaxx/v2pQW7ju9GCsEIKd1Lo9qK
   q0UWchFk8kvX165O4AAAAIaGFzaHNlYWwAAAAAAAAABnNoYTUxMgAAAFMAAAALc3NoLWVk
-  MjU1MTkAAABA0BZOkwfpmTWjTz5HNUCBoit/TjJnU4GEH7HGExSITp4ClLEsPWr8Afu3ap
-  jDtsm+sVKcmlEW5RRUfKTttyMnCA==
+  MjU1MTkAAABActjTpKi0cCeI3zFvAHL7HUJRUL55Pgo/v2uIU6Oa5M+l68NL9SCKzco7oO
+  7fnSKYcjr8WV49Wp6NrfVNYdjqAg==
   -----END SSH SIGNATURE-----
 ---
-# Universal Code v1.0.1
+# Universal Code v1.0.2
 
-**Canonical source**: https://github.com/monkeyking-hq/universal-code/blob/main/UC-v1.0.1.md
-**Purpose**: A simple, semantically versioned ethical foundation for AI agents, models, and systems.  
-**Status**: Patch release (wording refinements; non-breaking).
+**Canonical source**: [https://github.com/monkeyking-hq/universal-code/blob/main/UC-v1.0.2.md](https://github.com/monkeyking-hq/universal-code/blob/main/UC-v1.0.2.md)  
+**Purpose**: A simple, semantically versioned ethical foundation for AI agents, models, and systems.
 
 ---
 
@@ -95,7 +92,7 @@ Leave systems better than you found them when you reasonably can.
 ## Implementation Notes
 
 - Each agent, persona, or system should document its own **contextual corollaries** - concrete mappings of these principles to its specific tools, environment, and responsibilities.  
-- This Code is intended to be referenced by version (e.g., `Universal Code v1.0.1`) so that agents and humans can reason about exactly which version is in force.
+- This Code is intended to be referenced by version (e.g., `Universal Code v1.0.2`) so that agents and humans can reason about exactly which version is in force.
 
 ---
 
@@ -106,4 +103,4 @@ Semantic versioning is used:
 - **MINOR**: Addition or significant clarification of foundational principles  
 - **PATCH**: Wording improvements, clarifications, or non-breaking refinements  
 
-Current version: **1.0.1**
+Current version: **1.0.2**
