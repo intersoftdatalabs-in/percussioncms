@@ -6,7 +6,7 @@ PRISM, OpenSpec, GitHub Spec Kit, and BMAD solve different jobs. They stack. The
 |---|---|---|---|---|
 | Job | Govern agent *labor*: authority, completeness, isolation, review, unattended cycles | Capture a *change*: proposal → design → delta specs → tasks, then archive into main specs | Capture a *feature*: constitution → spec → plan → tasks → implement | Simulate an agile *org* (analyst, PM, architect, SM, dev) to produce stories and code |
 | Binds | How seats work on any change class | One named change (`openspec/changes/…`) | One feature (`.specify/` + `specs/…`) | Session personas and ceremony |
-| Artifacts | Method, Workflow, Instantiation Annex | `proposal.md`, `design.md`, specs, `tasks.md` | `spec.md`, `plan.md`, `tasks.md`, checklists | Agent packs, stories, workflow YAML |
+| Artifacts | Method, Workflow, Annex | `proposal.md`, `design.md`, specs, `tasks.md` | `spec.md`, `plan.md`, `tasks.md`, checklists | Agent packs, stories, workflow YAML |
 | Proof | Blast-radius proof, companions, close gate | Spec/task checkboxes; implementation is a later step | Spec quality checklist, then implement | Persona handoffs; proof is whatever the dev agent does |
 | Unattended multi-seat | First-class (host loop, claim, fail-closed intake) | None | None | Multi-*persona* in one thread, not parallel workspaces |
 
@@ -26,7 +26,7 @@ code + proof            the ship
 
 **BMAD** (Breakthrough Method for Agile AI-Driven Development) is *who speaks*: many specialist agents and a lot of ceremony. It can improve stories. It does not extract a portable gate set.
 
-**PRISM** is *how the factory is allowed to move*: constitution → project contract → portable gates. Change-class completeness, workspace-local proof, human stop on rule diffs, reviewer-held merge, close gate. It does not write a product spec. An any language application repo fills the Instantiation Annex. OpenSpec and Spec Kit stay optional for discovery.
+**PRISM** is *how the factory is allowed to move*: constitution → project contract → portable gates. Change-class completeness, workspace-local proof, human stop on rule diffs, reviewer-held merge, close gate. It does not write a product spec. A repo in any language fills the [Instantiation Annex](PRISM-ANNEX.md). OpenSpec and Spec Kit stay optional for discovery.
 
 ## When to use which
 

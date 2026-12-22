@@ -4,9 +4,9 @@
 
 A governance model for AI-assisted engineering on long-lived systems. Agents work as high-capability collaborators under human authority and objective exit gates. The aim is safe, complete, auditable change: incompleteness, unreviewed rule drift, and ungrounded claims are made expensive.
 
-PRISM is stack-agnostic. It applies to a any application language or framework, **once the project fills the Instantiation Annex** in `PRISM-WORKFLOW.md`. Without it, PRISM is intent, not instructions.
+PRISM is stack-agnostic. It applies to any application language or framework, **once the project fills the [Instantiation Annex](PRISM-ANNEX.md)**. Without it, PRISM is intent, not instructions.
 
-**Layering.** This file is the *why*. Workflow Phases 0–6 are one seat's *how*; Phase 7 is the host's unattended cycle; the Annex binds both to one project. Build tools, frameworks, reviewers, forges, trackers, and doc trees are named only in the Annex and the project's contract. How PRISM relates to OpenSpec, GitHub Spec Kit, and BMAD: [PRISM-COMPARE.md](PRISM-COMPARE.md).
+**Layering.** This file is the *why*. [Workflow](PRISM-WORKFLOW.md) Phases 0–6 are one seat's *how*; Phase 7 is the host's unattended cycle; the [Annex](PRISM-ANNEX.md) binds both to one project. Build tools, frameworks, reviewers, forges, trackers, and doc trees are named only in the Annex and the project's contract. How PRISM relates to OpenSpec, GitHub Spec Kit, and BMAD: [PRISM-COMPARE.md](PRISM-COMPARE.md).
 
 ---
 
