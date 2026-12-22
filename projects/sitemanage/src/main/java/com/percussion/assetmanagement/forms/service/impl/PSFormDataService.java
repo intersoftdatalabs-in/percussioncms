@@ -117,6 +117,10 @@ public class PSFormDataService implements IPSFormDataService {
 
       var result = new ArrayList<PSFormSummary>();
       var deliveryClient = createDeliveryClient();
+      // Read/enrichment path: an absent DTS (CMS-only cell) degrades to the
+      // WARN below and an empty list, so keep the client's transport failure at
+      // WARN (#8874).
+      deliveryClient.setQuietTransportFailures(true);
       var getJson =
           deliveryClient.getJsonObject(
               new PSDeliveryActionOptions(
