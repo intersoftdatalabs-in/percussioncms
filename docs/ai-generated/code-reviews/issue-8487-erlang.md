@@ -1,11 +1,8 @@
-# Pre-push local code review — issue #8487 (batch-B explorer translations, first 60 keys)
+# Issue #8487 batch-B slice 2 — Erlang pre-push review
 
-Refreshed after rebasing onto `origin/main` (`31f06911f0`, which includes the
-#8502 batch-A merge): the shared cache `i18n_translate.json` conflict was
-resolved as the union of batch-A (590 entries) and batch-B (600 entries);
-`CmsUi.tmx` and `PSExplorerMessagesTmxParityTest.java` hunks auto-merged.
+Branch `fix/issue-8487-batch-b-explorer-slice-2` vs `origin/main`. Work seat model `muse-ember-1.1` ran the review itself via the skill CLI (no nested subagent, no Ollama), per night-issue-prs Work contract.
 
-## Static gate (mkd-code-review 0.4.0, machine-only)
+## mkd-code-review (machine-only, gate advisory)
 
 ## Summary
 
@@ -15,7 +12,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 2 analyzed
+- Files: 1 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -32,17 +29,29 @@ approve
 
 _No issues._
 
-### LLM review (agy / gemini-pro-orchestrator-neon)
 
-**no actionable regressions** (0 `[BLOCK]` findings).
+LLM stage skipped by `--machine-only` per operator direction (no local Ollama); the independent LLM review below was run via Codex instead.
 
-### Verification
-- **XML & TMX integrity** ([CmsUi.tmx](modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx)): `xmllint --noout` exits `0`. Exactly 60 `<tu>` entries modified, adding 600 inline `<tuv>` elements (60 keys × 10 Batch-B locales: `ar`, `bn`, `he`, `hi`, `ja-jp`, `ru`, `te`, `uk`, `zh-cn`, `zh-tw`). Zero removed or altered preexisting `<tuv>`s, zero duplicate `xml:lang` tags per `<tu>`, zero blank or untranslated segments, zero double-escaped entities, and intact `{placeholder}` tokens across all 600 translations.
-- **Translation cache parity** ([i18n_translate.json](modules/perc-i18n/scripts/cache/i18n_translate.json)): Valid JSON; 600 keys added, 0 removed, 0 modified; exact multiset match with the 600 added `<seg>` values in `CmsUi.tmx` (per [modules/perc-i18n/AGENTS.md](modules/perc-i18n/AGENTS.md)).
-- **Behavioral tests** ([PSExplorerMessagesTmxParityTest.java](modules/perc-i18n/src/test/java/com/percussion/i18n/PSExplorerMessagesTmxParityTest.java#L337-L451)): `BATCH_B_8487_ENGLISH` matches the 60 modified TUs in exact document order. `./mvnw -pl modules/perc-i18n test` passes all **127** tests (0 failures, 0 errors, 0 skipped), including `PSExplorerMessagesTmxParityTest`, `PSTmxCatalogIntegrityTest`, and `PSZhTwTraditionalTmxTest`.
-- **Repo gates**: No agent-rule files modified, no cross-platform path/file I/O defects, and no `product-docs/` update required for an existing-key translation backfill.
+### Codex review
 
-### Non-blocking findings
-- `[NON-BLOCKING]` [PSExplorerMessagesTmxParityTest.java:416-451](modules/perc-i18n/src/test/java/com/percussion/i18n/PSExplorerMessagesTmxParityTest.java#L416-L451): `batchBLocales_haveNonBlankCoverageForBatch8487Keys` duplicates the TMX parsing and gap-check loop from `batchALocales_haveNonBlankCoverageForBatch8486Keys` ([PSExplorerMessagesTmxParityTest.java:237-272](modules/perc-i18n/src/test/java/com/percussion/i18n/PSExplorerMessagesTmxParityTest.java#L237-L272)); could share a small private helper in a future cleanup.
-- `[NON-BLOCKING]` [issue-8487-erlang.md:31-43](docs/ai-generated/code-reviews/issue-8487-erlang.md#L31-L43): Review report links point to a local worktree path (`file://~/.opencode/worktrees/.../night-cycle-lane-a/...`), and the cited line range (`#L231-L337`) and test count (`125`) are slightly stale after rebase onto `#8486` (now `#L337-L451` and `127` tests).
-- `[NON-BLOCKING]` [CmsUi.tmx](modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx): Machine-translated `ru` segment for `perc.ui.explorer@Take down (unpublish) {name} from its site?` reads `Удалить (отменить публикацию) пользователя {name} с его сайта?` (inserts `"пользователя"` / "user" before `{name}`, though `{name}` is a content item); safe to leave as-is or refine in a translation QA pass.
+The patch adds 600 translations without changing or removing existing segments, and extends the locale coverage test accordingly. XML parsing and interpolation-placeholder checks passed; no actionable defects were identified. Maven tests were not run.
+
+
+##Review-loop note
+
+Codex round 1 reported 2 in-diff [P2] wrong-sense findings (theatrical
+"staging" renderings in the two staging-cancellation keys; "Sort"
+rendered as type/category in ar/he/zh-cn/zh-tw). Both were fixed as
+cache-synced copy-edits (14 segments) using each locale's established
+publishing stem, the module was rebuilt green (187 tests), and both
+gates were re-run: mkd-code-review 0 findings, Codex "no actionable
+defects" (above).
+
+Independent diff audit (Work seat): exactly 60 `<tu>` entries changed,
+600 batch-B TUVs added, 0 pre-existing `<seg>` texts modified or
+removed, 0 duplicate `tuid`, 0 duplicate `xml:lang` per `<tu>`;
+`i18n_translate.json` +590/-0/0-changed vs `origin/main` (10 of the 600
+slice pairs were already cached identically); 36 placeholder repairs,
+12 Telugu escape-artifact repairs, 1 uk `Content Explorer` copy-edit,
+and 14 Codex copy-edits, all cache-synced by rebuilding the cache as
+`origin/main` plus exactly the 600 slice entries taken from the TMX.

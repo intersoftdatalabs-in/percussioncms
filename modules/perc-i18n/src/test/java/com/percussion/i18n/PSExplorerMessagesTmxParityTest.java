@@ -526,12 +526,14 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
-   * Batch-B slice for issue #8487: the first 60 {@code perc.ui.explorer@} keys in {@code
-   * CmsUi.tmx} document order missing {@code ar} at slice start, back-filled in {@code ar},
-   * {@code bn}, {@code he}, {@code hi}, {@code ja-jp}, {@code ru}, {@code te}, {@code uk}, {@code
-   * zh-cn}, {@code zh-tw} via {@code i18n_translate_direct.py} (zh-tw converted with
-   * OpenCC {@code s2tw}). Later #8487 slices continue in document order after {@code
-   * Purged {count} item(s)} and extend this list.
+   * Batch-B slices for issue #8487: slice 1 is the first 60 {@code perc.ui.explorer@} keys in
+   * {@code CmsUi.tmx} document order missing {@code ar} at slice start, back-filled in {@code
+   * ar}, {@code bn}, {@code he}, {@code hi}, {@code ja-jp}, {@code ru}, {@code te}, {@code uk},
+   * {@code zh-cn}, {@code zh-tw} via {@code i18n_translate_direct.py} (zh-tw converted with
+   * OpenCC {@code s2tw}). Slice 2 continues in document order with the next 60 keys missing
+   * {@code ar} after {@code Purged {count} item(s)} (through {@code Compact}), back-filled the
+   * same way. Later #8487 slices continue in document order after {@code Compact} and extend
+   * this list.
    */
   private static final List<String> BATCH_B_8487_ENGLISH =
       List.of(
@@ -596,7 +598,67 @@ public class PSExplorerMessagesTmxParityTest {
           "Recycle cancelled — nothing was recycled.",
           "Purge selected",
           "Permanently purge the selected recycled items? This cannot be undone.",
-          "Purged {count} item(s)");
+          "Purged {count} item(s)",
+          "Purged {count} item(s); the rest of the selection was not purged",
+          "No items were purged",
+          "Purge failed for: {details}",
+          "Purge cancelled — nothing was purged.",
+          "Restore selected",
+          "Restore the checked pages, assets, and folders to their original folders?",
+          "Restored {count} item(s)",
+          "Restored {count} item(s); the rest of the selection was not restored",
+          "No items were restored",
+          "Restore failed for: {details}",
+          "Restore cancelled — nothing was restored.",
+          "Purge",
+          "Restore",
+          "Delete Confirmation",
+          "Restore this recycled item to its original folder?",
+          "The selected item was not found",
+          "The recycled item was not found",
+          "(unnamed)",
+          "Staging cancelled — nothing was staged.",
+          "Remove from staging cancelled — nothing was removed.",
+          "Publish failed",
+          "Takedown failed",
+          "Loading items",
+          "No items in this folder",
+          "Use New Item, Create Page, or Create Asset to add content to this folder.",
+          "Failed to load items",
+          "The item list request was not valid (HTTP 400)",
+          "You do not have permission to list the items in this folder (HTTP 403)",
+          "This folder was not found (HTTP 404)",
+          "The item list could not be loaded because of a conflict (HTTP 409)",
+          "Folder: {path}",
+          "Approved",
+          "Page {page}",
+          "Page {page} of {total}",
+          "{count} item(s)",
+          "Content Explorer",
+          "Loading folders",
+          "No folders available",
+          "Failed to load folders",
+          "Expand all",
+          "Collapse all",
+          "New folder name",
+          "Enter a folder name",
+          "This item cannot be opened in the editor",
+          "Sort",
+          "Column visibility",
+          "At least one column stays visible",
+          "Selected column order",
+          "Resize column",
+          "Reset column width",
+          "Row density",
+          "Export CSV",
+          "Filter items by name",
+          "Filter by type",
+          "Filter by category",
+          "All",
+          "Clear filter",
+          "No items match the current filter",
+          "Comfortable",
+          "Compact");
 
   /** Batch-B locales back-filled for issue #8487 (base/regional tags as shipped). */
   private static final List<String> BATCH_B_8487_LOCALES =
