@@ -103,9 +103,30 @@ class PSSiteTemplateServiceUnknownSiteTest {
   }
 
   @Test
-  void unknownSiteReturnsEmptyWithoutErrorLog() throws Exception {
-    when(siteDao.find("Help"))
-        .thenThrow(new PSNotFoundException("Help", PSTypeEnum.SITE));
+  void unknownSiteDaoReturnsNullYieldsEmptyWithoutErrorLog() throws Exception {
+    // Production shape (#8864): the not-found path no longer poisons the transaction, so
+    // PSSiteDao.find resolves the missing site to null instead of throwing.
+    when(siteDao.find("Help")).thenReturn(null);
+
+    var result = service.findTemplatesBySite("Help");
+
+    assertNotNull(result);
+    assertTrue(result.isEmpty(), "unknown site must yield an empty template list");
+    assertFalse(
+        logAppender.getEvents().stream()
+            .anyMatch(
+                event ->
+                    event.getLevel() == Level.ERROR
+                        && event
+                            .getMessage()
+                            .getFormattedMessage()
+                            .contains("Failed to load site")),
+        "unknown site must not log 'Failed to load site' at ERROR");
+  }
+
+  @Test
+  void unknownSiteNotFoundExceptionYieldsEmptyWithoutErrorLog() throws Exception {
+    when(siteDao.find("Help")).thenThrow(new PSNotFoundException("Help", PSTypeEnum.SITE));
 
     var result = service.findTemplatesBySite("Help");
 

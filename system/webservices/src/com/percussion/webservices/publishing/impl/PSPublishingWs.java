@@ -245,7 +245,15 @@ public class PSPublishingWs implements IPSPublishingWs
       return pubSvc.loadEditionContentLists(editionId);
    }
 
+   /**
+    * A missing site is an expected outcome of this lookup (#8864), so the not-found
+    * {@link PSErrorException} must not mark the surrounding transaction rollback-only. Callers
+    * such as {@code PSSitePublishDao.findSummary} catch that exception to return null; leaving
+    * the shared transaction rollback-only makes their commit throw
+    * {@code UnexpectedRollbackException} even though no write failed.
+    */
    @Override
+   @Transactional(noRollbackFor = PSErrorException.class)
    public IPSSite findSite(String sitename) throws PSErrorException
    {
       notBlank(sitename, "sitename may not be blank");
