@@ -174,8 +174,15 @@ test.describe("GH-3363 Assets stay on pathmanagement", () => {
           createdBody = {};
         }
         const createdItem = unwrapCreatedPathItem(createdBody);
+        const rawCreatedPath = String(
+          createdItem.path || `/Assets/${folderName}`,
+        );
         createdFolder = {
-          path: createdItem.path || `/Assets/${folderName}`,
+          // Delete via the canonical repository path; finder /Assets/<name>
+          // paths trigger a double-slash permission error on teardown.
+          path: rawCreatedPath.startsWith("/Assets/")
+            ? `/Folders/$System$/Assets/${rawCreatedPath.slice("/Assets/".length)}`
+            : rawCreatedPath,
           guid: createdItem.id || createdItem.guid || "",
         };
 
