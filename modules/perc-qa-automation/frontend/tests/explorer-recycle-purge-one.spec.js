@@ -55,7 +55,11 @@ async function selectTreePath(page, path) {
     if ((await node.count()) > 0) {
       const row = node.first().locator('[role="treeitem"]').first();
       await row.click({ timeout: 10_000 });
-      await row.press("ArrowRight").catch(() => {});
+      // Best-effort expand: leaf / already-expanded nodes need no
+      // ArrowRight, and a press racing a tree re-render may detach.
+      // Tolerated explicitly here; callers assert the detail list that
+      // follows, so a node that never expanded fails loudly there.
+      await row.press("ArrowRight").catch(() => undefined);
       await page.waitForTimeout(600);
       return true;
     }

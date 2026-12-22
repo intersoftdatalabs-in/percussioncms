@@ -265,7 +265,18 @@ async function seedDisposableAsset(request, baseUrl, headers, opts) {
       errors.push(`${contentType}:${res.status()}:${text.slice(0, 120)}`);
       continue;
     }
-    const created = unwrapItemCreateResult(await res.json().catch(() => ({})));
+    // res.ok() is proven above; an unparseable 2xx body is a contract
+    // breach — fail the seed loudly instead of proceeding with {} and a
+    // fabricated guid-less result (check-in would be skipped silently).
+    let createdBody;
+    try {
+      createdBody = await res.json();
+    } catch (err) {
+      throw new Error(
+        `item/create ${contentType} returned ${res.status()} but body is not valid JSON (${createUrl}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const created = unwrapItemCreateResult(createdBody);
     const createdName = String(created.name || created.Name || name);
     const guid = String(created.itemId || created.ItemId || created.id || "");
     if (guid) {
