@@ -23,7 +23,7 @@
 ## Phase 4: WP2 decisions
 
 - [x] T008 File slice-growth issues for thin areas OR record scoped-out rationale (with #1690 link); resolve the 1 blocked slice (implement-or-defer in #1690) — done 2026-12-12 (#8069): thin areas closed as shipped (no growth issues, no scope-outs); blocked-slice resolution owned by #1690 table
-- [ ] T009 Define the journey-level trial set (§14 scenarios) and file the QA tracking issue
+- [ ] T009 Define the journey-level trial set (§14 scenarios) and file the QA tracking issue — draft trial matrix 2026-12-21 (#8831): [t009-journey-trial-matrix.md](checklists/t009-journey-trial-matrix.md) defines journey-level trials T-A–T-I (Journeys A–D + supporting navigators/security/workflow/system-pipelines/wizards) with gap-matrix traceability, pass criteria, and results table; QA tracking issue filing + human trial execution remain the human-QA gate (T011 closeout waits on trial results)
 
 ## Phase 5: WP3 closeout
 
