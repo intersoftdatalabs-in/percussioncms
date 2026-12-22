@@ -496,6 +496,11 @@ public class PSDeliveryClient implements IPSDeliveryClient
 
         this.requestType = actionOptions.getHttpMethod();
 
+        // Save the body for the entity-enclosing (POST/PUT) and DELETE paths
+        // (#8876). Unconditional so a no-body call on a reused client clears
+        // any body left over from a previous call.
+        this.requestMessageBody = requestMessageBody;
+
         if (actionOptions.getSuccessfullHttpStatusCodes() != null &&
                 !actionOptions.getSuccessfullHttpStatusCodes().isEmpty())
             successfulHttpStatusCodes.addAll(actionOptions.getSuccessfullHttpStatusCodes());
