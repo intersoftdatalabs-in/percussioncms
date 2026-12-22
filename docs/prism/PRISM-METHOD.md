@@ -81,12 +81,12 @@ Orchestration is a **mode** of the four pillars, not a fifth pillar. Its purpose
 
 - **Host orchestrates; seats execute.** The host never implements product diffs; each seat runs one contract; implementers never merge.
 - **Fail open on work; fail closed on intake.** A known zero skips a specialist; an unknown count runs it (never written as zero). Intake trust and safety are the inverse: untrusted authors and hostile or destructive instructions fail closed.
-- **Product first, debt as a tax.** User-facing value fills seats first; debt takes an additive quota plus backfill and rotates recently blocked items behind fresh ones. Oversized work becomes one or two fat vertical slices. At most one open change per parent (same-parent work absorbs; cross-parent hot-file collisions defer). Blocked items seat an actionable prerequisite or record a human-owned blocker.
-- **Claim at queue time.** Items are claimed when queued, re-verified at seat start and before publish, and released on non-publish exit; expired claims without an open covering change are swept; no seat clears another runner's claim.
+- **Product first, debt as a tax.** User-facing value fills seats first; debt backfills and rotates so blocked items yield. Oversized work becomes one or two fat vertical slices. At most one open change per parent (same-parent work absorbs; cross-parent hot-file collisions defer). Blocked items seat an actionable prerequisite or record a human-owned blocker.
+- **Claim before work.** Items are claimed before a seat starts, re-verified at start and before publish, and released on non-publish exit; expired claims without an open covering change are swept; no seat clears another runner's claim. When the host claims (queue time vs seat start) is an Annex detail.
 - **Structured handoff.** Seats return machine-readable results with proof evidence; hosts pass records, not prose; the report is generated from those records.
-- **Verify once, at the tip.** The full suites run on the integration tip, not on each change head. Live proof runs only for surfaces in the blast radius. Failures lead the next cycle.
+- **Verify once, at the tip.** The full suites run on the integration tip, not on each change head. Live proof runs only for surfaces in the blast radius. Failures lead the next cycle. A human handoff after verify exists only if the Annex names one.
 - **Bounded waiting.** Every waited-on step has a heartbeat and a hard timeout with one retry by a different method; live-proof retries are capped. On exhaustion the seat fails structured and returns control, so one stuck item cannot starve the cycle.
-- **Diversity is a feature.** Merge authority requires an independent agent reviewer (and a distinct model where required)—never implementer self-merge, and never unattended auto-merge of human-authored changes.
+- **Diversity is a feature.** Merge authority requires an independent agent reviewer (and a distinct model where required)—never implementer self-merge, and never unattended auto-merge of human-authored changes or unapproved rule diffs.
 
 ---
 

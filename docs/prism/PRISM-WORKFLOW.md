@@ -26,7 +26,7 @@ Runbook for a task under the **PRISM Method**. This file is the sequence, not th
 13. **Debug from the first failure**, not the cascade.
 
 ## Phase 4 — Blast-radius proof
-14. **Climb the Annex proof ladder** to completion in-turn inside the workspace: static checks → affected or full tests per tiering → reverse dependents for public-contract changes (recorded, or `none`). Never skip tests; no new warnings; record exact commands, filters, and counts. Never publish into or mutate shared resources other seats consume.
+14. **Climb the Annex proof ladder** to completion before handoff, inside the workspace: static checks → affected or full tests per tiering → reverse dependents for public-contract changes (recorded, or `none`). Never skip tests; no new warnings; record exact commands, filters, and counts. Never publish into or mutate shared resources other seats consume.
     - No automated suite for the touched behavior: add characterization tests or record a residual; never report green.
     - Proof only possible interactively: return *unverified — needs human proof*.
 15. **Docs smoke** when customer-facing docs changed: stable identifiers, links, the project's doc build.
@@ -37,7 +37,7 @@ Runbook for a task under the **PRISM Method**. This file is the sequence, not th
 
 ## Phase 6 — Human gate, publication, follow-up
 18. **Armed flag from step 6?** Stop before commit, present the rule diff, and wait for explicit human approval. Product changes may proceed; rule files do not ride along.
-19. **Publish** only after all gates and a pre-publish check that the item remains open and claimed: commit, push (never directly to the base branch; history rewrites use lease-checked push only), and open the change request with review summary, exact proof commands and results, reverse-dependent check, and the docs item (*updated* or *N/A* + reason). Never approve or merge your own change.
+19. **Publish** only after all gates and a pre-publish check that the item remains open and claimed: commit, push (never directly to the integration/base branch; history-rewrite locks follow the Annex), and open the change request with review summary, exact proof commands and results, reverse-dependent check, and the docs item (*updated* or *N/A* + reason). Never approve or merge your own change.
 20. **Follow up**: answer each review comment with the mitigation (commit, change, backing test), resolve it, and re-check the resolution state. Never resolve without a mitigation; leave threads deferred to residuals open.
 21. **Close only through the close gate**: every acceptance criterion met with evidence on the integration tip, and no open child items, changes, or human sign-offs remaining. Partial slices update progress on the parent tracker item (never in committed repo files) and leave it open.
 22. **Clean up**: remove and prune the workspace on abort, merge/close, or turn end unless kept for active review fixes. State removal or the keep reason in the handoff.
@@ -48,8 +48,8 @@ The host does not implement. It spawns seats only on signal; each seat runs Phas
 
 1. **Decide**: sweep expired claims lacking an open covering change; run thin preflight producing the skip matrix (known zero skips; unknown runs) and a one-per-parent implement queue from trusted, non-hostile items.
 2. **Reconcile** fully implemented items (and finished umbrellas with no open children or pending sign-offs) through the close gate.
-3. **Follow up (pre)**: conflicts and open review threads on owned in-flight changes (oldest first; finish all threads per change; no remote-CI polling).
-4. **Triage**: product first, additive debt quota plus backfill, rotating recently blocked items behind fresh ones; adjudicate blockers (seat actionable prerequisites or record human-owned blockers); claim queued items.
+3. **Follow up (pre)**: conflicts and open review threads on owned in-flight changes. Drain order, whether seats wait on remote CI, and related host SOP live in the Annex.
+4. **Triage**: product first, debt as a tax (quota and rotation in the Annex); adjudicate blockers (seat actionable prerequisites or record human-owned blockers); claim queued items.
 5. **Peer review**: changes from other agent harnesses or models (never human-authored changes or unapproved rule diffs) go to the independent reviewer, who may approve and merge.
 6. **Drain** owned open changes: reviewer merges accepted green work; findings get one fix pass and re-review; leftovers become capped residuals.
 7. **Work seats**: a skip decision spawns nothing; parallel seats run only across disjoint scopes and hot files (shared live harnesses serialized); each seat runs Phases 0–6 and returns a structured result with proof evidence.
@@ -57,7 +57,7 @@ The host does not implement. It spawns seats only on signal; each seat runs Phas
 9. **Follow up (post)** on this run's changes and leftover blockers.
 10. **Union** conflicting in-flight changes only when the contract recommends it; open the union and close superseded changes only after full blast-radius proof passes.
 11. **Security audit** of known open alerts, severity first; dismissals only via the ledger.
-12. **Cycle verify**: full suites once on the integration tip; live proof only for surfaces built this cycle (always tearing down the harness); capped retries, then structured failure. The cycle ends here; failures lead the next cycle and never route to humans.
+12. **Cycle verify**: full suites once on the integration tip; live proof only for surfaces in this cycle's blast radius; tear down live-proof environments per the Annex; capped retries, then structured failure. The cycle ends at verify; failures lead the next cycle. A human-QA phase exists only if the Annex names one.
 13. **Report** from seat artifacts (no report agent); release unfinished claims; audit every close and reopen unverified ones.
 
 ---
@@ -75,7 +75,13 @@ Fill the middle column for your project. Use explicit `N/A` (with reason) or `no
 | Supported platforms | OS, runtimes, and engines portability must cover | Windows, Linux, macOS; Java 25 |
 | Workspace mechanism | Isolation, override seeding, cleanup, shared resources not to mutate | git worktrees; `scripts/night-seed-worktree.py`; cleanup `scripts/prune-stale-worktrees.py` |
 | Forge, change request, tracker | Where changes open, items track, and trusted authors resolve | GitHub PRs and issues (`intersoftdatalabs-in/percussioncms`) |
-| Claim mechanism | How items are claimed, verified, expired, and released | GitHub `in progress` label + `night-claim:v1` HTML comment via `scripts/night-queue-claim.py` (queue-time claim; Work re-verifies at start and pre-PR; released on non-PR exit; never strip another runner's label) |
+| Claim mechanism | How items are claimed, verified, expired, and released; queue-time vs seat-start | Queue-time: GitHub `in progress` label + `night-claim:v1` HTML comment via `scripts/night-queue-claim.py` (Work re-verifies at start and pre-PR; released on non-PR exit; never strip another runner's label) |
+| Push / history-rewrite policy | Base-branch protection; whether force-push needs a lease/lock | Never push to `main`. History rewrites: `--force-with-lease` only when the contract allows; no lease-less force-push. |
+| Forge wait policy | Whether seats poll remote CI/checks | No remote-CI polling. Follow-up is conflicts and review threads only. |
+| Follow-up order | How in-flight threads and conflicts are drained | Oldest first; finish all threads on a change before the next change. |
+| Triage debt | How debt competes with product work | Additive debt quota plus backfill; recently blocked items rotate behind fresh product work. |
+| Live-proof teardown | How harnesses/environments are torn down | Always tear down the QA cell (`perc-devctl qa-down` / stop the cell) after live proof. |
+| Cycle-verify human routing | Human-QA phase after verify, or none | None. Failures lead the next cycle; no assumed human-QA handoff. |
 | Proof ladder — seat | Static checks, tests, tiering/exclusions, isolated caches | Reactor or standalone `mvnw package`, tests on, outputs in workspace `target/`; no feature-branch SNAPSHOTs into a shared local repo. Affected `-Dtest=` per 2026-12-01 tiering; full module `package` for shared Spring/CXF contexts, static shared state, rest/sitemanage adaptor surfaces. Vitest affected specs for UI. Reverse deps recorded as `downstream_checked`. If a seat must install: `-Dmaven.repo.local=<worktree>/tmp/m2-worktree/repository`. |
 | Proof ladder — cycle verify | Serialized full-suite proof | `clean install` of touched modules on the integration tip only |
 | Live / UI proof | Runtime/UI harness and tiers (or `N/A`) | `perc-devctl qa-up` → `qa-health` → surface-filtered Playwright (`modules/perc-qa-automation/`); Tier L (TS-only) on the warm cell, Tier F for installer/startup/auth/packaging; screenshots as absolute GitHub URLs |
