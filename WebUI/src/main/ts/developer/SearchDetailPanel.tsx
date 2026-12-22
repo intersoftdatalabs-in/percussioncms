@@ -877,7 +877,7 @@ export function SearchDetailPanel({
   const gapList =
     detail != null && detail.designGaps && detail.designGaps.length > 0
       ? detail.designGaps
-      : SEARCH_DESIGN_GAPS;
+      : [...SEARCH_DESIGN_GAPS];
 
   if (isNew) {
     return (

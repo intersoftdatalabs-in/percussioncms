@@ -556,7 +556,7 @@ export function ApplicationFileDetailPanel({
   const gaps =
     detail != null && detail.designGaps && detail.designGaps.length > 0
       ? detail.designGaps
-      : APPLICATION_FILE_DESIGN_GAPS;
+      : [...APPLICATION_FILE_DESIGN_GAPS];
 
   async function handleDownload(): Promise<void> {
     if (inflight.current) return;

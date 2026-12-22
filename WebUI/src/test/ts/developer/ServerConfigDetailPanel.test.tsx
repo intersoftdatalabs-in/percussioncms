@@ -214,6 +214,17 @@ describe("ServerConfigDetailPanel", () => {
     expect(gaps.querySelector('[data-gap-code="CFG_CREATE_UNSUPPORTED"]')).toBeTruthy();
   });
 
+  it("falls back to SERVER_CONFIG_DESIGN_GAPS when detail omits gaps (#8905)", async () => {
+    getServerConfigDetail.mockResolvedValue({ ...sampleDetail, designGaps: [] });
+    render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-cfg-gaps")).toBeTruthy();
+    });
+    const gaps = screen.getByTestId("developer-cfg-gaps");
+    expect(gaps.textContent).toContain("Configuration create is not supported");
+    expect(gaps.querySelector('[data-gap-code="CFG_CREATE_UNSUPPORTED"]')).toBeTruthy();
+  });
+
   it("disables save until lock is held then unlocks", async () => {
     getServerConfigDetail.mockResolvedValue(sampleDetail);
     render(<ServerConfigDetailPanel name="LOG_CONFIG" onBack={() => undefined} />);

@@ -149,6 +149,22 @@ describe("ApplicationFileDetailPanel", () => {
     expect(gaps.querySelector('li[data-gap-code="APPFILE_GAP"]')).toBeTruthy();
   });
 
+  it("falls back to APPLICATION_FILE_DESIGN_GAPS when detail omits gaps (#8905)", async () => {
+    getApplicationFileDetail.mockResolvedValue({
+      applicationName: "sys_resources",
+      path: "ApplicationFiles/a.css",
+      name: "a.css",
+      content: "body{}",
+      designGaps: [],
+    });
+    renderDetail(true);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-appfile-gaps")).toBeTruthy();
+    });
+    // The mocked fallback constant is the legacy string entry "gap-binary".
+    expect(screen.getByTestId("developer-appfile-gaps").textContent).toContain("gap-binary");
+  });
+
   it("shows detail load 500", async () => {
     getApplicationFileDetail.mockRejectedValue({
       status: 500,

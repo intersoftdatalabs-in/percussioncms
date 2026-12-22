@@ -300,7 +300,7 @@ export function ServerConfigDetailPanel({
     detail != null
       ? detail.designGaps && detail.designGaps.length > 0
         ? detail.designGaps
-        : SERVER_CONFIG_DESIGN_GAPS
+        : [...SERVER_CONFIG_DESIGN_GAPS]
       : [];
 
   const actionToolbar =
