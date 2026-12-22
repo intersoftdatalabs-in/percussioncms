@@ -142,6 +142,9 @@ public class PSCookieConsentService implements IPSCookieConsentService {
 
       try {
         var deliveryClient = new PSDeliveryClient();
+        // Read path: an absent DTS (CMS-only cell) degrades to the WARN below
+        // and empty totals, so keep the client's transport failure at WARN (#8874).
+        deliveryClient.setQuietTransportFailures(true);
         var response =
             deliveryClient.getString(
                 new PSDeliveryActionOptions(
@@ -183,6 +186,9 @@ public class PSCookieConsentService implements IPSCookieConsentService {
 
     try {
       var deliveryClient = new PSDeliveryClient();
+      // Read path: an absent DTS (CMS-only cell) degrades to the WARN below
+      // and empty totals, so keep the client's transport failure at WARN (#8874).
+      deliveryClient.setQuietTransportFailures(true);
       var response =
           deliveryClient.getString(
               new PSDeliveryActionOptions(
