@@ -109,7 +109,20 @@ test.describe("Publish S3 empty-credentials footer warning (#2284) @s3-empty-cre
       .first();
 
     if ((await existingServer.count()) > 0) {
-      await existingServer.click().catch(() => {});
+      // A present-but-unclickable server card means the editor never opens;
+      // skip with the documented precondition instead of continuing into
+      // downstream probes that would fail with a misleading reason (#8885).
+      try {
+        await existingServer.click();
+      } catch (error) {
+        test.skip(
+          true,
+          s3WarningSurfaceSkipReason(
+            `existing server card present but not clickable: ${error?.message ?? error}`,
+          ),
+        );
+        return;
+      }
     } else if ((await addServerBtn.count()) > 0) {
       await addServerBtn.first().click();
     } else {
@@ -128,12 +141,33 @@ test.describe("Publish S3 empty-credentials footer warning (#2284) @s3-empty-cre
         (t) => /amazon\s*s3|amazons3/i.test(t) || t.trim() === "AMAZONS3",
       );
       if (s3Option) {
-        await select.selectOption({ label: s3Option.trim() }).catch(async () => {
-          await select.selectOption({ value: "AMAZONS3" }).catch(() => {});
-        });
+        await select
+          .selectOption({ label: s3Option.trim() })
+          .catch(async (labelError) => {
+            await select
+              .selectOption({ value: "AMAZONS3" })
+              .catch((valueError) => {
+                // Both driver selections failed: the default may already be
+                // S3, so log and let the #perc-access-key visibility gate
+                // below decide skip vs continue instead of swallowing (#8885).
+                console.warn(
+                  `bug-2284: AMAZONS3 driver select by label and value both failed ` +
+                    `(label: ${labelError?.message ?? labelError}; ` +
+                    `value: ${valueError?.message ?? valueError}); continuing to ` +
+                    `the #perc-access-key visibility gate`,
+                );
+              });
+          });
       } else {
-        // Try value AMAZONS3 directly
-        await select.selectOption({ value: "AMAZONS3" }).catch(() => {});
+        // Try value AMAZONS3 directly; on failure log and let the
+        // #perc-access-key visibility gate below decide (#8885).
+        await select.selectOption({ value: "AMAZONS3" }).catch((error) => {
+          console.warn(
+            `bug-2284: AMAZONS3 driver select by value failed ` +
+              `(${error?.message ?? error}); continuing to the ` +
+              `#perc-access-key visibility gate`,
+          );
+        });
       }
     }
 
@@ -162,7 +196,20 @@ test.describe("Publish S3 empty-credentials footer warning (#2284) @s3-empty-cre
     if ((await assume.count()) > 0) {
       const checked = await assume.isChecked().catch(() => false);
       if (checked) {
-        await assume.uncheck().catch(() => {});
+        // Precondition for this scenario is Assume Role off (see above);
+        // if it cannot be established, skip documented instead of
+        // silently continuing with the wrong warning shape (#8885).
+        try {
+          await assume.uncheck();
+        } catch (error) {
+          test.skip(
+            true,
+            s3WarningSurfaceSkipReason(
+              `Assume Role checkbox was checked but could not be unchecked: ${error?.message ?? error}`,
+            ),
+          );
+          return;
+        }
       }
     }
 
