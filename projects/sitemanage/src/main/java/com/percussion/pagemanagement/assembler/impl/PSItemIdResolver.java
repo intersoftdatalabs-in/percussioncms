@@ -19,9 +19,12 @@ package com.percussion.pagemanagement.assembler.impl;
 import static org.apache.commons.lang3.Validate.*;
 
 import com.percussion.services.assembly.IPSAssemblyItem;
+import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.guidmgr.data.PSLegacyGuid;
 import com.percussion.share.data.PSAbstractPersistantObject;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.system.utils.PSSiteManageBean;
+import com.percussion.utils.guid.IPSGuid;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -48,9 +51,30 @@ public class PSItemIdResolver {
   public String getId(PSAbstractPersistantObject item) {
     notNull(item.getId(), "item id");
     var guid = idMapper.getGuid(item.getId());
-    guid = contentDesignWs.getItemGuid(guid);
+    if (isLegacyContentGuid(guid)) {
+      if (!(guid instanceof PSLegacyGuid)) {
+        guid = new PSLegacyGuid(guid.longValue());
+      }
+      guid = contentDesignWs.getItemGuid(guid);
+    }
     var pageId = idMapper.getString(guid);
     return pageId;
+  }
+
+  /**
+   * Only legacy content GUIDs can be resolved to a revisioned content locator by {@link
+   * IPSContentDesignWs#getItemGuid(IPSGuid)}. Read-only base/assembly templates loaded by {@link
+   * com.percussion.pagemanagement.dao.IPSTemplateDao#find(String)} carry a design {@code TEMPLATE}
+   * GUID (e.g. {@code 0-4-1016}); passing those to the content service throws an {@code
+   * IllegalArgumentException} during page assembly. Leave non-content design GUIDs unchanged.
+   */
+  private static boolean isLegacyContentGuid(IPSGuid guid) {
+    if (guid == null) {
+      return false;
+    }
+    var type = guid.getType();
+    return type == PSTypeEnum.LEGACY_CONTENT.getOrdinal()
+        || type == PSTypeEnum.LEGACY_CHILD.getOrdinal();
   }
 
   public void updateItemId(PSAbstractPersistantObject item) {
