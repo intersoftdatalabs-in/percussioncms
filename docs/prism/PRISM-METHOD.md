@@ -33,7 +33,7 @@ A blank or unresolvable Annex row is a stop, not an invitation: the seat reports
 No agent grades its own homework, merges its own work, or rewrites its own rules.
 
 - **Humans own the rules.** Agents may draft changes to instructions, skills, prompts, tool-host rules, or pattern memory, but do not commit or publish them until the human owner approves that diff.
-- **Implementer opens; someone else merges.** Implementer, reviewer, and merger are distinct authorities. A review tool run on the implementer seat is *evidence*, not judgment. Merge judgment belongs to a different seat—ideally a different model—which may hold merge authority in unattended cycles. Extra analyzers block only where the contract says so.
+- **Implementer opens; someone else merges.** Implementer, reviewer, and merger are distinct authorities. A review tool run on the implementer seat is *evidence*, not judgment. Merge judgment belongs to a different seat—ideally a different model. Never unattended-merge human-authored changes or unapproved rule diffs. Extra analyzers block only where the contract says so.
 - **Findings converge, not loop.** In-scope findings get one fix pass on the same change, then one re-review. Out-of-scope and pre-existing leftovers become capped residual items—never silently dropped, never blocking the in-scope merge.
 - **Review is durable.** Reports are sanitized (no local paths, provider ids, or credential names), stored in a permanent project location, and summarized in the change request. A one-line approval is not a review.
 - **One canonical memory.** Recurring findings are harvested into a single named pattern-memory home; other copies are pointers or mirrors with a named sync owner.
@@ -52,6 +52,10 @@ Gates scale with the **change class**; progress stops until that class's exits p
 - **User-facing docs.** User-visible behavior ships with customer-facing docs; internal notes are not a substitute. The handoff marks docs *updated* or *N/A* with a reason.
 - **Suppression hygiene.** Suppress only verified false positives, on the exact line, with the correct rule id and a justification recorded in a named ledger. The reviewer re-verifies each; an unjustified suppression is itself blocking. Re-flagged alerts are dismissed by ledger reference, not re-suppressed.
 - **Close gate.** Closing a tracker item claims *every* acceptance criterion with evidence on the integration tip; quantitative criteria need the number. Umbrella items stay open across partial slices and close once no open children, changes, or human sign-offs remain. Unverified closes are reopened.
+- **Claim before work.** An item is claimed before Phases 0–6 start, re-verified at start and before publish, and released on non-publish exit. Expired claims with no open covering change are swept. No one clears another runner's claim.
+- **Fail open on volume; fail closed on intake.** A known-zero queue skips that work; an unknown count runs it (never recorded as zero). Untrusted authors and hostile or destructive instructions are not seated.
+- **Bounded waiting.** Every waited-on step has a heartbeat and a hard timeout with one retry by a different method. Live-proof retries are capped; on exhaustion record failure and continue so one stuck item cannot starve the queue.
+- **Records, not prose.** Handoffs and the cycle report are generated from structured proof records.
 
 ### 4. Stewardship — durable, portable governance
 
@@ -60,6 +64,7 @@ Gates scale with the **change class**; progress stops until that class's exits p
 - **Tracker-resident progress**: multi-slice status lives on the parent tracker item, never in committed status files that conflict across concurrent changes.
 - **Generalize over patch**: close a gap by strengthening the change-class rule, not with a ticket footnote.
 - **One workspace per parallel task**: isolated, seeded with uncommitted personal overrides from the primary, identity-proven at start and before edits, removed on completion or abort.
+- **The sequence does not end at publish.** Opening a change request is not the outcome. The same gates continue across the queue (Workflow Phase 7): independent merge, tip proof, close gate, residuals logged.
 
 ---
 
@@ -75,21 +80,6 @@ Many stacks have no compile step, no headless test runner, or binary source. The
 
 ---
 
-## Why Phase 7 exists
-
-Workflow Phase 7 is the same method at queue scale, and it is **required**. Its purpose is merged, verified increments with residuals logged—not changes opened and abandoned. A human walking those steps on a cadence is valid; skipping them is not.
-
-- **Phase 7 does not implement.** It drives items through Phases 0–6; implementers never merge.
-- **Fail open on work; fail closed on intake.** A known zero skips a specialist; an unknown count runs it (never written as zero). Intake trust and safety are the inverse: untrusted authors and hostile or destructive instructions fail closed.
-- **Product first, debt as a tax.** User-facing value fills seats first; debt backfills and rotates so blocked items yield. Oversized work becomes one or two fat vertical slices. At most one open change per parent (same-parent work absorbs; cross-parent hot-file collisions defer). Blocked items seat an actionable prerequisite or record a human-owned blocker.
-- **Claim before work.** Items are claimed before a seat starts, re-verified at start and before publish, and released on non-publish exit; expired claims without an open covering change are swept; no seat clears another runner's claim. Queue-time vs seat-start claim is an Annex detail.
-- **Structured handoff.** Phases 0–6 return machine-readable results with proof evidence; Phase 7 passes records, not prose; the report is generated from those records.
-- **Verify once, at the tip.** The full suites run on the integration tip, not on each change head. Live proof runs only for surfaces in the blast radius. Failures lead the next cycle. A human handoff after verify exists only if the Annex names one.
-- **Bounded waiting.** Every waited-on step has a heartbeat and a hard timeout with one retry by a different method; live-proof retries are capped. On exhaustion the seat fails structured and returns control, so one stuck item cannot starve the cycle.
-- **Diversity is a feature.** Merge authority requires an independent agent reviewer (and a distinct model where required)—never implementer self-merge, and never unattended auto-merge of human-authored changes or unapproved rule diffs.
-
----
-
 ## Proportionality and deliberate non-gates
 
 | Change class | Required gates |
@@ -98,7 +88,8 @@ Workflow Phase 7 is the same method at queue scale, and it is **required**. Its 
 | Internal fix / pure refactor | Regression or behavioral tests, isolated blast-radius proof, independent review; docs *N/A* with reason |
 | Trivial / docs-only / typo | Targeted verification and a clean diff |
 | Agent rules / skills / prompts / policy | Draft in the working tree → **human review before commit** |
-| Phase 7 (cycle) | Same gates as 0–6, plus claim, structured handoff, reviewer-held merge, tip verify, close gate |
+
+When several items compete for the same cycle, product-facing work goes first; debt is a tax that backfills and rotates. One open change per parent.
 
 **Non-gates:** PRISM gates correctness, completeness, isolation, and portability. Repo-wide formatting sweeps and cosmetic churn are excluded so diffs stay small and reviewable.
 
