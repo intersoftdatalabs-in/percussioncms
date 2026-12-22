@@ -374,6 +374,8 @@ export const EXPLORER_MSG = {
    */
   CONTEXT_MENU_LOAD_FAILED:
     "perc.ui.explorer@Could not load the available actions.",
+  /** Default aria-label for the context menu when no label is supplied (#8900). */
+  CONTEXT_MENU_ARIA: "perc.ui.explorer@Context menu",
   EMPTY_RECYCLE_REMOVED:
     "perc.ui.explorer@Removed {count} item(s) from the recycle bin: {names}",
   EMPTY_RECYCLE_ROW_REMOVED: "perc.ui.explorer@Removed",
@@ -916,6 +918,8 @@ export const EXPLORER_MSG = {
   LIST_COLUMNS_MOVE_DOWN: "perc.ui.explorer@Move down",
   /** Product shell: server-driven action toolbar (US3 / #2400 / #2972). */
   SERVER_ACTIONS_ARIA: "perc.ui.explorer@Server actions",
+  /** Default aria-label for the action toolbar when no label is supplied (#8900). */
+  ACTION_TOOLBAR_ARIA: "perc.ui.explorer@Action toolbar",
   /** Visible chrome label so QA/operators can identify the toolbar region. */
   SERVER_ACTIONS_LABEL: "perc.ui.explorer@Server actions",
   /** Non-fatal load failure for the server action catalog. */

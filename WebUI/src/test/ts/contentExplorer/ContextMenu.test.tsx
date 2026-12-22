@@ -18,6 +18,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
 import { ContextMenu } from "../../../main/ts/contentExplorer/ContextMenu";
+import { EXPLORER_MSG } from "../../../main/ts/contentExplorer/messages";
 import { renderA11yGate } from "./a11y";
 
 /**
@@ -103,11 +104,27 @@ describe("ContextMenu", () => {
     );
   });
 
-  it("defaults aria-label to 'Context menu' when not supplied", () => {
+  it("defaults aria-label to the catalogued Context menu label when not supplied (#8900)", () => {
     render(<ContextMenu actions={ACTIONS} />);
     expect(screen.getByRole("menu").getAttribute("aria-label")).toBe(
       "Context menu",
     );
+    expect(EXPLORER_MSG.CONTEXT_MENU_ARIA).toBe(
+      "perc.ui.explorer@Context menu",
+    );
+  });
+
+  it("routes the default menu aria-label through the TMX catalog (#8900)", () => {
+    window.I18N = {
+      message: (key: string) =>
+        key === EXPLORER_MSG.CONTEXT_MENU_ARIA
+          ? "CATALOG_CONTEXT_MENU"
+          : key.slice(key.lastIndexOf("@") + 1),
+    };
+    render(<ContextMenu actions={ACTIONS} />);
+    const label = screen.getByRole("menu").getAttribute("aria-label");
+    delete window.I18N;
+    expect(label).toBe("CATALOG_CONTEXT_MENU");
   });
 
   it("renders the menu in the document (vanilla DOM check)", () => {

@@ -373,6 +373,7 @@ export function LogsSection({
           style={buttonStyle}
           disabled={!canPurge([...selected])}
           onClick={() => setConfirmPurge(true)}
+          data-testid="publish-logs-purge"
         >
           {message("perc.ui.publish.title@Delete")}
         </button>
@@ -451,6 +452,7 @@ export function LogsSection({
             type="button"
             style={buttonStyle}
             onClick={() => void onPurgeConfirmed()}
+            data-testid="publish-logs-purge-confirm"
           >
             Confirm
           </button>
@@ -458,6 +460,7 @@ export function LogsSection({
             type="button"
             style={buttonStyle}
             onClick={() => setConfirmPurge(false)}
+            data-testid="publish-logs-purge-cancel"
           >
             Cancel
           </button>
