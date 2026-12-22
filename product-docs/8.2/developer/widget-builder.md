@@ -72,7 +72,11 @@ Metadata:
   `rx_resources/widgets/...`) to the custom tray icon image. The path must
   exist; backslashes are normalized to forward slashes on save.
 - **Responsive** — persisted responsive flag.
-- **Widget HTML** — the widget's HTML.
+- **Widget HTML** — the widget's HTML. A definition can be **saved** without
+  HTML, but it cannot be **deployed** until HTML is supplied: deploying a
+  definition with blank HTML fails, and the row reports **Not deployed**
+  (no generated package can be built for it). Add HTML, save again, then
+  **Deploy**.
 - **JS resources** and **CSS resources** — one resource per line; blank lines
   are trimmed and dropped.
 - Validation failures are listed under the editor and block **Save**.

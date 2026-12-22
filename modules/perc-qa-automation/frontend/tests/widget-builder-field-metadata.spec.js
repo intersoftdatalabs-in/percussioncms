@@ -22,7 +22,11 @@
  * - field authoring with distinct storage name vs display label
  * - inline editing of an existing field's label
  * - field reordering (move up)
- * - Deployed Status column badge in the definition list (GET /deployed)
+ * - Deployed Status column badge in the definition list (GET /deployed):
+ *   a freshly saved (never deployed) definition reports "Not deployed";
+ *   after its row Deploy action installs the generated package the same
+ *   badge flips to "Deployed" (#8791 — /deployed is the real on-disk
+ *   package check, not a stub that answers true)
  *
  * Surface-filtered only:
  *   npm run test:surface -- --path tests/widget-builder-field-metadata.spec.js
@@ -95,6 +99,12 @@ test.describe("Widget Builder field & metadata editing (#8542)", () => {
     await page.getByTestId("wb-tooltip").fill("Drag onto a page");
     await page.getByTestId("wb-icon").fill(iconPath);
 
+    // Deployable definitions need widget HTML: PSWidgetPackageSpec rejects
+    // blank HTML, so a definition saved without it can never deploy and
+    // GET /deployed answers false for it (#8791). Supply minimal HTML now
+    // so the row Deploy action below installs a real package.
+    await page.locator("#wb-html").fill(`<div>QA widget ${suffix}</div>`);
+
     // Field 1: distinct storage name vs display label.
     await page.getByTestId("wb-add-field-name").fill("herotitle");
     await page.getByTestId("wb-add-field-label").fill("Hero Title");
@@ -138,12 +148,24 @@ test.describe("Widget Builder field & metadata editing (#8542)", () => {
     await expect(page.getByRole("cell", { name: label, exact: true })).toBeVisible({
       timeout: 15_000,
     });
-    // Badge scoped to the new row with exact status text (backend
-    // /deployed stub answers true, so the bare word "Deployed" — not the
-    // post-deploy banner sentence from modern@Deployed).
+    // Badge scoped to the new row. Fresh-cell contract (#8791): a
+    // never-deployed definition reports "Not deployed" because no
+    // generated .ppkg exists yet — /deployed is the real on-disk check,
+    // not a stub. The suffix-unique prefix/label means no earlier run can
+    // have left a package with this name.
     const row = page.getByRole("row", { name: new RegExp(label) });
+    await expect(row.getByTestId("wb-not-deployed-badge")).toHaveText(
+      "Not deployed",
+      { timeout: 15_000 },
+    );
+
+    // Deploy via the row action (builds + installs the .ppkg from the HTML
+    // supplied above), then the same badge must flip to the bare word
+    // "Deployed" — not the post-deploy banner sentence from modern@Deployed.
+    // Deploy builds and installs a package, so allow longer than a probe.
+    await row.getByRole("button", { name: "Deploy", exact: true }).click();
     await expect(row.getByTestId("wb-deployed-badge")).toHaveText("Deployed", {
-      timeout: 15_000,
+      timeout: 60_000,
     });
 
     expect(consoleErrors, `JS console errors: ${consoleErrors.join(" | ")}`).toEqual([]);

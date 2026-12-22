@@ -101,6 +101,23 @@ class PSWidgetBuilderServiceDeployedTest {
   }
 
   @Test
+  void blankHtmlDefinitionReturnsFalseEvenWhenPackageExists() throws IOException {
+    // #8791 fresh-cell contract: a definition saved without widget HTML can
+    // never be deployed (PSWidgetPackageSpec rejects blank HTML), so it
+    // reports not deployed even if a stale package file is on disk.
+    var rxDir = createRxDir();
+    createPackageFile(rxDir.resolve("rx_resources").resolve("widgets_generated"));
+    var definition = newDefinition();
+    definition.setWidgetHtml("");
+    var dao = mockDaoForDefinition(definition);
+    try (var server = mockStatic(PSServer.class)) {
+      var service = createService(server, dao, rxDir, null);
+
+      assertFalse(service.isWidgetDefinitionDeployed(DEFINITION_ID));
+    }
+  }
+
+  @Test
   void saasMutablePackageReturnsTrueWhenSaasEnabled() throws IOException {
     var rxDir = createRxDir();
     createPackageFile(rxDir.resolve("var").resolve("widgets_generated"));
