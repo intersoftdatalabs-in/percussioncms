@@ -1,14 +1,14 @@
 # UI Layer Inventory & Technical Research
 
 **Created**: 2026-02-27
-**Reconciled**: 2026-12-20 (#8686) — retired JSF Publishing, GWT `PCM-PkgMgtUI/`, and CUI layers marked retired; React component list aligned with `WebUI/src/main/ts/registry.ts`
+**Reconciled**: 2026-12-20 (#8686) — retired JSF Publishing, GWT `PCM-PkgMgtUI/`, and CUI layers marked retired; React component list aligned with `WebUI/src/main/ts/registry.ts`. Dojo footprint section refreshed for the #1197/#8344/#8541 removals (#8830, verified 2026-12-22)
 **Purpose**: Detailed technical inventory supporting the [Unified UI Plan](unified-ui-plan.md)
 
 ---
 
 ## Table of Contents
 
-- [Dojo 0.4.3 Footprint](#dojo-043-footprint)
+- [Dojo 0.4.3 Footprint (retired)](#dojo-043-footprint-retired)
 - [Layer 1: Desktop Content Explorer](#layer-1-desktop-content-explorer-swingjavafx)
 - [Layer 2: Rhythmyx Admin — MyFaces/JSF](#layer-2-rhythmyx-admin--myfacesjsf)
 - [Layer 3: Rhythmyx Publishing — MyFaces/JSF](#layer-3-rhythmyx-publishing--myfacesjsf)
@@ -22,64 +22,77 @@
 
 ---
 
-## Dojo 0.4.3 Footprint
+## Dojo 0.4.3 Footprint (retired)
 
-**Version**: Dojo 0.4.3 — a pre-1.0 release from 2006. Declared in `dojo.js` (lines 36-42):
-`major: 0, minor: 4, patch: 3, flag: "release"`, revision 8617.
+**Status (verified 2026-12-22, #8830): deleted.** The vendored Dojo 0.4.3 tree was removed
+in #1197, the WebUI Dojo dialog fragments in #8344, and the `ps.*` Active Assembly runtime
+in #8541. No Dojo runtime, `dojoType` markup, or `ps.*` module remains in the product tree;
+the tables below are the historical record with per-path current status. Guards:
+`PSLegacyUiRetirementTest` (`system` module — `dojoPsRuntimeFilesAreRemoved`,
+`xslCallSitesHaveNoDojoReferences`, `javaHandlersHaveNoDojoReferences`),
+`retired-dojo-ps-runtime.test.ts` (WebUI Vitest), and
+`classic-import-template-xss.spec.js` (perc-qa-automation Playwright).
 
-### Vendor Distribution (~1,477 files)
+### Former vendor distribution (deleted #1197)
 
-Root: `system/cms/content/applications/sys_resources/ApplicationFiles/dojo/`
+Root was `system/cms/content/applications/sys_resources/ApplicationFiles/dojo/` (~1,477
+files). Its former contents, all deleted with the tree:
 
-|              Path              |                                     Description                                     |
-|--------------------------------|-------------------------------------------------------------------------------------|
-| `dojo/dojo.js`                 | Compiled/minified bootstrap (27,207 lines)                                          |
-| `dojo/dojo.js.uncompressed.js` | Uncompressed source (42,375 lines)                                                  |
-| `dojo/build.txt`               | Build manifest listing baked-in modules (138 lines)                                 |
-| `dojo/src/`                    | Full source tree: widget/, dnd/, io/, lfx/, html/, lang/, event/, gfx/, data/, etc. |
-| `dojo/src/widget/`             | ~100+ widget source files (pre-1.0 structure)                                       |
-| `dojo/src/crypto/`             | Ancient Blowfish/Rijndael/MD5/SHA (scanner flagged)                                 |
-| `dojo/tests/`                  | Test suite HTML/JS/XSL files                                                        |
-| `dojo/demos/`                  | Demo HTML pages                                                                     |
-| `dojo/release/dojo/`           | Nested release build output (includes SWF files)                                    |
+|              Former path               |                    Former description                    |
+|----------------------------------------|----------------------------------------------------------|
+| `dojo/dojo.js`                         | Compiled/minified bootstrap (declared version 0.4.3)     |
+| `dojo/dojo.js.uncompressed.js`         | Uncompressed source                                      |
+| `dojo/build.txt`                       | Build manifest listing baked-in modules                  |
+| `dojo/src/`                            | Full source tree: widget/, dnd/, io/, lfx/, html/, lang/, event/, gfx/, data/, etc. |
+| `dojo/src/widget/`                     | ~100+ widget source files (pre-1.0 structure)            |
+| `dojo/src/crypto/`                     | Ancient Blowfish/Rijndael/MD5/SHA (scanner flagged)      |
+| `dojo/tests/`                          | Test suite HTML/JS/XSL files                             |
+| `dojo/demos/`                          | Demo HTML pages                                          |
+| `dojo/release/dojo/`                   | Nested release build output (included SWF files)        |
 
-### Custom `ps.*` Modules (~43 JS files)
+The whole `dojo/` directory is absent from `origin/main`; nothing loads it.
 
-Root: `system/cms/content/applications/sys_resources/ApplicationFiles/ps/`
+### Former custom `ps.*` modules (deleted #8541)
 
-|    Package    |                                                                                                Key Files                                                                                                 |          Purpose          |
-|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------|
-| `ps.aa`       | aa.js, controller.js, dnd.js, Field.js, Menu.js, Page.js, Tree.js, SnippetMove.js                                                                                                                        | Active Assembly UI        |
-| `ps.content`  | Browse.js, BrowseTabPanel.js, FoldersTabPanel.js, SitesTabPanel.js, SearchTabPanel.js, History.js, SelectTemplates.js, SnippetPicker.js, CreateItem.js                                                   | Content Browser           |
-| `ps.io`       | Actions.js, Response.js                                                                                                                                                                                  | AJAX/server communication |
-| `ps.widget`   | Tree.js, TreeSelector.js, TreeIcon.js, TreeDndController.js, PSButton.js, PSSplitContainer.js, PopupMenu.js, MenuBar2.js, ContentPaneProgress.js, ScrollableNodes.js, Autoscroller.js, PSImageGallery.js | Custom Dojo widgets       |
-| `ps.workflow` | WorkflowActions.js                                                                                                                                                                                       | Workflow action triggers  |
-| `ps.util`     | util.js                                                                                                                                                                                                  | Utilities/constants       |
-| `ps.UserInfo` | UserInfo.js                                                                                                                                                                                              | User session info         |
-| `sos`         | manifest.js, charting/tooltip.js, charting/events.js                                                                                                                                                     | SOS charting module       |
+Root was `system/cms/content/applications/sys_resources/ApplicationFiles/ps/` (~43 JS
+files). The whole `ps/` directory is absent from `origin/main`.
 
-#### Retirement audit — issue #8076 (2026-12-12)
+|    Former package    |                                                                 Former key files                                                                 |          Former purpose          |
+|----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------|
+| `ps.aa`              | aa.js, controller.js, dnd.js, Field.js, Menu.js, Page.js, Tree.js, SnippetMove.js                                                                 | Active Assembly UI               |
+| `ps.content`         | Browse.js, BrowseTabPanel.js, FoldersTabPanel.js, SitesTabPanel.js, SearchTabPanel.js, History.js, SelectTemplates.js, SnippetPicker.js, CreateItem.js | Content Browser                  |
+| `ps.io`              | Actions.js, Response.js                                                                                                                          | AJAX/server communication        |
+| `ps.widget`          | Tree.js, TreeSelector.js, TreeIcon.js, TreeDndController.js, PSButton.js, PSSplitContainer.js, PopupMenu.js, MenuBar2.js, ContentPaneProgress.js, ScrollableNodes.js, Autoscroller.js, PSImageGallery.js | Custom Dojo widgets              |
+| `ps.workflow`        | WorkflowActions.js                                                                                                                               | Workflow action triggers         |
+| `ps.util`            | util.js                                                                                                                                          | Utilities/constants              |
+| `ps.UserInfo`        | UserInfo.js                                                                                                                                      | User session info                |
+| `sos`                | manifest.js, charting/tooltip.js, charting/events.js                                                                                             | SOS charting module              |
+
+#### Retirement audit — issue #8076 (2026-12-12) [historical]
+
+Superseded by the #8541 audit below; retained as the pre-removal census.
 
 The 40 `ps/*.js` files were audited for live references before any removal:
 
-- **All 40 files are still live** — loaded by `sys_aaPageHeader.html` (production via the
-  compressed `dojo.js` bundle; DEBUG_DOJO builds via explicit script tags), by
-  `sys_rcSupport/.../rceditor.xsl`, by `js/editorinline.js` (`ps.io.Actions`, `ps.util`), and
-  via `dojoType="ps:PSButton"` markup in `WebUI/src/main/webapp/ui/content/*.jsp` and
-  `singleFieldEdit.xsl`. Wholesale deletion would break Active Assembly / Content Explorer
-  surfaces, so the files were kept. `ps/compat.js` remains covered by
-  `WebUI/src/test/js/compat.test.js`.
-- **Retired (dead):** the `$appletparams` variable in
+- **All 40 files were still live at audit time** — loaded by `sys_aaPageHeader.html`
+  (production via the compressed `dojo.js` bundle; DEBUG_DOJO builds via explicit script
+  tags), by `sys_rcSupport/.../rceditor.xsl`, by `js/editorinline.js` (`ps.io.Actions`,
+  `ps.util`), and via `dojoType="ps:PSButton"` markup in
+  `WebUI/src/main/webapp/ui/content/*.jsp` and `singleFieldEdit.xsl`. Wholesale deletion
+  would then have broken Active Assembly / Content Explorer surfaces, so the files were
+  kept at that time. (`ps/compat.js` and its `WebUI/src/test/js/compat.test.js` coverage
+  were both deleted in #8541.)
+- **Retired (dead) at audit time:** the `$appletparams` variable in
   `sys_Compare/.../leftframe.xsl` (defined but never consumed by any template) and the
-  dangling `ps/widget/keyboard.js` script tag in `sys_aaPageHeader.html` (no such file exists
-  in the repository). Guarded by `PSLegacyUiRetirementTest` (`system` module), which also
-  asserts every `ps/*.js` script source declared by `sys_aaPageHeader.html` resolves to a
-  file on disk (zero broken references).
-- **Kept (live XML-app contracts):** the `<AppletParams>` blocks in `cxpage.xsl`,
-  `dependencytree.xsl`, and `itemassembly.xsl` are consumed by their `applet-body` templates
-  and served by live XML applications (`sys_cx`, `sys_cxDependencyTree`,
-  `sys_cxItemAssembly`). Removing them is a product decision for a follow-up, not a safe
-  mechanical deletion.
+  dangling `ps/widget/keyboard.js` script tag in `sys_aaPageHeader.html` (no such file
+  existed in the repository). Guarded by `PSLegacyUiRetirementTest` (`system` module),
+  which also asserted every `ps/*.js` script source declared by `sys_aaPageHeader.html`
+  resolved to a file on disk (zero broken references).
+- **Kept (live XML-app contracts) at audit time:** the `<AppletParams>` blocks in
+  `cxpage.xsl`, `dependencytree.xsl`, and `itemassembly.xsl` are consumed by their
+  `applet-body` templates and served by live XML applications (`sys_cx`,
+  `sys_cxDependencyTree`, `sys_cxItemAssembly`). Removing them is a product decision for a
+  follow-up, not a safe mechanical deletion.
 
 #### Retirement audit — issue #8541 (2026-12-19)
 
@@ -96,78 +109,78 @@ until #8077 as the `common_js.jsp` Playwright host) escapes its reflected `messa
 Guarded by `PSLegacyUiRetirementTest` (system), `retired-dojo-ps-runtime.test.ts` (WebUI
 Vitest), and `classic-import-template-xss.spec.js` (perc-qa-automation).
 
-### Files Referencing Dojo (Outside Vendor Directory)
+### Former referencing files — current status (verified #8830, 2026-12-22)
 
-#### XSL Files
+#### XSL files
 
-|                                                       File                                                       |                             Nature                             |
-|------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
-| `system/cms/content/applications/sys_rcSupport/ApplicationFiles/rceditor.xsl` (line 32)                          | Script loading: `<script src="../sys_resources/dojo/dojo.js">` |
-| `system/cms/content/applications/sys_resources/ApplicationFiles/stylesheets/sys_Templates.xsl` (line 3883)       | Control file descriptor: `psxctl:FileDescriptor` for `dojo.js` |
-| `system/cms/content/applications/sys_resources/ApplicationFiles/stylesheets/singleFieldEdit.xsl` (lines 159-169) | Widget markup: `dojoType="ps:PSButton"` on buttons             |
-| `system/cms/content/applications/sys_searchSupport/ApplicationFiles/getQuery.xsl` (lines 133-134)                | Widget markup: `dojoType="Button"` on search buttons           |
-| `system/cms/content/applications/sys_resources/ApplicationFiles/stylesheets/activeEdit.xsl` (lines 145-155)      | Dojo API calls via `ps.aa.controller`                          |
+|                                                       File                                                       |                          Current status                          |
+|------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------|
+| `system/cms/content/applications/sys_rcSupport/ApplicationFiles/rceditor.xsl`                          | Survives; `dojo/dojo.js` script load and `ps.io.Actions`/`ps.util.` references removed (#8541). Guarded. |
+| `system/cms/content/applications/sys_resources/ApplicationFiles/stylesheets/sys_Templates.xsl`       | Survives; no `dojo.js` file-descriptor reference remains (grep clean). Still references `MetaDataTable.jsp` (line 3779). |
+| `system/cms/content/applications/sys_resources/ApplicationFiles/stylesheets/singleFieldEdit.xsl`     | Survives; `dojoType="ps:PSButton"` markup and `psDojoButtons` removed (#8541). Guarded. |
+| `system/cms/content/applications/sys_searchSupport/ApplicationFiles/getQuery.xsl`                     | Survives; `dojoType="Button"` markup removed — plain buttons (#8541). Guarded. |
+| `system/cms/content/applications/sys_resources/ApplicationFiles/stylesheets/activeEdit.xsl`            | Survives; `dojoType` / `ps.aa.controller` calls removed (#8541). Guarded. |
+| `system/cms/content/applications/sys_resources/ApplicationFiles/vm/sys_assembly.vm`                    | Survives; `ps.aa.controller` / `DivActionHelper` references removed (#8541). Guarded. |
 
-#### JSP Files
+#### JSP files (all deleted #8344)
 
-|                               File                               |                                 Nature                                 |
-|------------------------------------------------------------------|------------------------------------------------------------------------|
-| `system/ear/jsps/ui/content/ContentBrowserDialog.jsp` (line 21)  | Script loading + `dojo.hostenv.writeIncludes()`                        |
-| `system/ear/jsps/ui/content/snippetpicker.jsp`                   | `dojoType="ContentPane"`, `dojoType="ps:PSButton"`                     |
-| `system/ear/jsps/ui/content/selecttemplate.jsp`                  | `dojoType="LayoutContainer"`, `"ps:PSSplitContainer"`, `"ContentPane"` |
-| `system/ear/jsps/ui/activeassembly/workflow/workflowactions.jsp` | `dojoType="Button"`, `dojoType="ps:PSButton"`                          |
-| `system/ear/jsps/ui/activeassembly/workflow/adhocsearch.jsp`     | `dojoType="ps:PSButton"`                                               |
-| `system/ear/jsps/ui/content/searchpanel.jsp`                     | `dojoType="ps:PSSplitContainer"`, `"ContentPane"`                      |
-| `system/ear/jsps/ui/content/filterpanel.jsp`                     | CSS class `PsDojoLabelText`                                            |
-| `system/ear/jsps/ui/content/commandpanel.jsp`                    | `dojoType="ps:PSButton"`                                               |
-| `system/ear/jsps/ui/content/CreateItem.jsp`                      | `dojoType="Select"`, `"PSImageGallery"`, `"ps:PSButton"`               |
-| `system/ear/jsps/ui/content/addressbarpanel.jsp`                 | `dojoType="ContentPane"`, `"Button"`                                   |
-| `system/ear/jsps/ui/content/filteringtable.jsp`                  | `dojoType="filteringTable"`                                            |
-| `system/ear/jsps/ui/content/sitesfolderpanel.jsp`                | `dojoType="ps:PSSplitContainer"`, `"ContentPane"`                      |
+|                               Former file                               |                              Former nature                              |
+|-------------------------------------------------------------------------|-----------------------------------------------------------------------|
+| `ui/content/ContentBrowserDialog.jsp` (historical `system/ear/jsps` path) | Script loading + `dojo.hostenv.writeIncludes()`                     |
+| `ui/content/snippetpicker.jsp`                                          | `dojoType="ContentPane"`, `dojoType="ps:PSButton"`                   |
+| `ui/content/selecttemplate.jsp`                                         | `dojoType="LayoutContainer"`, `"ps:PSSplitContainer"`, `"ContentPane"` |
+| `ui/activeassembly/workflow/workflowactions.jsp`                        | `dojoType="Button"`, `dojoType="ps:PSButton"`                        |
+| `ui/activeassembly/workflow/adhocsearch.jsp`                            | `dojoType="ps:PSButton"`                                             |
+| `ui/content/searchpanel.jsp`                                            | `dojoType="ps:PSSplitContainer"`, `"ContentPane"`                    |
+| `ui/content/filterpanel.jsp`                                            | CSS class `PsDojoLabelText`                                          |
+| `ui/content/commandpanel.jsp`                                           | `dojoType="ps:PSButton"`                                             |
+| `ui/content/CreateItem.jsp`                                             | `dojoType="Select"`, `"PSImageGallery"`, `"ps:PSButton"`             |
+| `ui/content/addressbarpanel.jsp`                                        | `dojoType="ContentPane"`, `"Button"`                                 |
+| `ui/content/filteringtable.jsp`                                         | `dojoType="filteringTable"`                                          |
+| `ui/content/sitesfolderpanel.jsp`                                       | `dojoType="ps:PSSplitContainer"`, `"ContentPane"`                    |
 
 **Retirement (#8344, child of #4530):** the WebUI `ui/content/*.jsp` Dojo
 fragments above (11 files; the table's `system/ear/jsps` paths are the
 historical location) are deleted — they loaded the removed `dojo/dojo.js`
 and could not run. Bookmarks 301 to the SPA Explorer shell via
 `PSRetiredContentRedirect` + `PSWebUiSpaFallbackFilter.isRetiredContentJsp`.
-`MetaDataTable.jsp` is **kept** (still referenced by `sys_Templates.xsl`).
-The same slice deleted the uncompilable `ui/admin/AdminAuthentication.jsp`,
-the dead layout/nav `.tag` files + `ui/header.jsp` (stylesheet links inlined
-into the surviving `banner`/`error`/`userstatus` JSPs), the AA
+`MetaDataTable.jsp` is **kept** at `WebUI/src/main/webapp/ui/content/MetaDataTable.jsp`
+(still referenced by `sys_Templates.xsl`). The same slice deleted the uncompilable
+`ui/admin/AdminAuthentication.jsp`, the dead layout/nav `.tag` files + `ui/header.jsp`
+(stylesheet links inlined into the surviving `banner`/`error`/`userstatus` JSPs), the AA
 `UserStatus.jsp` / `aboutaahelp.jsp` fragments, the unused classic
 `cm/app` (+ `cm/pages/app` + `war`) includes cluster, and
 `PercProcessMonitor.jsp` (301 to SPA Home gadgets); the unvalidated
 `view=popup` redirect branch in `cm/app/index.jsp` is removed.
 
-#### HTML Files
+#### HTML files
 
-|                                            File                                             |                              Nature                               |
-|---------------------------------------------------------------------------------------------|-------------------------------------------------------------------|
-| `system/cms/content/applications/sys_resources/ApplicationFiles/html/sys_aaPageHeader.html` | Core AA page header: loads dojo.js, loads ~25 custom ps.* modules |
+|                                            Former file                                             |                              Current status                               |
+|--------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------|
+| `system/cms/content/applications/sys_resources/ApplicationFiles/html/sys_aaPageHeader.html` | Deleted (#8541) with `sys_aaPageActionBar.html` / `sys_aaPageFooter.html`; absence guarded by `PSLegacyUiRetirementTest.dojoPsRuntimeFilesAreRemoved`. |
 
-#### Java Files
+#### Java files
 
-|                                                 File                                                 |                   Nature                   |
-|------------------------------------------------------------------------------------------------------|--------------------------------------------|
-| `system/services/src/com/percussion/services/aaclient/PSPageTree.java` (line 389)                    | Emits `dojoType="TreeNodeV3"`              |
-| `system/services/src/com/percussion/services/aaclient/PSActionBar.java` (line 304)                   | Emits `dojoType="MenuItem2"`               |
-| `modules/ContentUI/src/main/java/com/percussion/content/ui/search/PSSearchResult.java` (lines 64-69) | References "dojo table widget" in comments |
+|                                                 File                                                 |                          Current status                          |
+|------------------------------------------------------------------------------------------------------|------------------------------------------------------------------|
+| `system/services/src/com/percussion/services/aaclient/PSPageTree.java`                    | Survives; no longer emits `dojoType="TreeNodeV3"` (#8541). Guarded. |
+| `system/services/src/com/percussion/services/aaclient/PSActionBar.java`                   | Survives; no longer emits `dojoType="MenuItem2"` (#8541). Guarded. |
+| `modules/ContentUI/src/main/java/com/percussion/content/ui/search/PSSearchResult.java` (lines 64, 73) | Survives; only stale Javadoc wording ("dojo table widget" / "dojo filtering table") remains — comment residue, no runtime reference. Not guarded by the retirement test. |
 
-#### CSS Files
+#### CSS files
 
-|           File           |                              Nature                              |
-|--------------------------|------------------------------------------------------------------|
-| `ps/widget/PSButton.css` | `.dojoButton`, `.dojoButtonContents`, `.dojoButtonHover` styles  |
-| `ps/widget/Tree.css`     | References `../../dojo/src/widget/templates/images/TreeV3/`      |
-| `css/aa/styles.css`      | Overrides `.dojoButton`, `.dojoMenuBar2`, `.dojoSplitPane`, etc. |
+|                  File                  |                          Current status                          |
+|----------------------------------------|------------------------------------------------------------------|
+| `ps/widget/PSButton.css`               | Deleted with the `ps/` tree (#8541); its `.dojoButton` styles are gone. |
+| `ps/widget/Tree.css`                   | Deleted with the `ps/` tree (#8541); its `TreeV3` image references are gone. |
+| `css/aa/styles.css`                    | Survives with inert `.dojoButton` / `.dojoMenuBar2` / `.dojoSplitPane` / `.dojoFloatingPaneTitleBar` / `.dojoTabPaneWrapper` overrides (lines 45, 77, 82, 87, 91, 129). No Dojo runtime loads, so these selectors match nothing; residue only, not asserted by the retirement test. |
 
-#### Build Files
+#### Build files
 
-|                  File                  |                   Nature                    |
-|----------------------------------------|---------------------------------------------|
-| `system/ear/install-dojo.xml`          | Ant script to deploy Dojo from build output |
-| `system/ear/install.xml` (line ~598)   | Invokes `install-dojo.xml`                  |
-| `pom.xml` (lines 2337-2343, 2419-2471) | Spotless/Prettier exclusions for Dojo files |
+|                  File                  |                   Current status                    |
+|----------------------------------------|-----------------------------------------------------|
+| `system/ear/install-dojo.xml`          | Deleted; `system/ear/install.xml` no longer invokes it (grep clean, verified #8830). |
+| `pom.xml`                              | No Dojo Spotless/Prettier exclusions remain (grep `dojo` clean, verified #8830). |
 
 ---
 
@@ -434,6 +447,12 @@ and Desktop CE (Layer 1) is out of band for 8.2 core admin.
 
 ## Dojo API Surface Catalog (Track A Reference)
 
+> **Retired historical reference (verified #8830, 2026-12-22).** The `ps.io.Actions` /
+> `/contentui/aa?action=...` surface below was deleted with the `ps.*` runtime (#8541),
+> and the Dojo→jQuery translation tables are the retired Track-A record — not current
+> product direction. Replacement surfaces are React + typed REST (`WebUI/src/main/ts/`;
+> unified plan KD-R2/KD-R7). Retained only so the removal scope stays auditable.
+
 ### `ps.io.Actions` — Server Communication Layer
 
 All requests go to: `/contentui/aa?action=<ActionName>` (the `PSAAClientServlet`)
@@ -508,4 +527,6 @@ All requests go to: `/contentui/aa?action=<ActionName>` (the `PSAAClientServlet`
 | npm audit                          | Not configured in CI             | Would need to be added for WebUI `package.json`            |
 
 Dojo 0.4.3 known CVE exposure: CVE-2018-6561, CVE-2020-4051, CVE-2021-23450.
-The distribution also includes `src/crypto/` with ancient Blowfish/Rijndael/MD5/SHA implementations.
+**Closed by removal (#8830):** the vendored Dojo tree (including `src/crypto/` with ancient
+Blowfish/Rijndael/MD5/SHA implementations) was deleted (#1197) and the `ps.*` runtime
+followed (#8541); no Dojo code ships in 8.2.
