@@ -163,6 +163,15 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
     });
     expect(screen.getByTestId("design-layout-create")).toBeTruthy();
     expect(screen.getByTestId("design-layout-import")).toBeTruthy();
+    // SimpleCatalogTable conversion (#8770): six catalog columns and the
+    // indexed row/name/id cell identity are preserved.
+    expect(
+      screen.getByTestId("design-layout-table").querySelectorAll("th"),
+    ).toHaveLength(6);
+    expect(screen.getByTestId("design-layout-row-0")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-row-id-0").textContent).toBe(
+      "src-1",
+    );
     expect(screen.getByTestId("design-layout-open-0")).toBeTruthy();
     expect(screen.getByTestId("design-layout-clone-0")).toBeTruthy();
     expect(screen.getByTestId("design-layout-sites-0")).toBeTruthy();

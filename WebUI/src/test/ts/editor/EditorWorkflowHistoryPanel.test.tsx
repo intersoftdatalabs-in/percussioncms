@@ -68,6 +68,28 @@ describe("EditorWorkflowHistoryPanel (#5829)", () => {
     ).toBeNull();
   });
 
+  it("renders accessible column headers on the catalog table (#8770)", () => {
+    render(
+      <EditorWorkflowHistoryPanel
+        comments={[
+          {
+            comment: "Looks good",
+            commenter: "admin",
+            commentType: "Approve",
+            commentDate: "2026-04-12",
+          },
+        ]}
+      />,
+    );
+    const headers = screen
+      .getByTestId("editor-workflow-history-table")
+      .querySelectorAll("th");
+    expect(headers).toHaveLength(4);
+    headers.forEach((th) => {
+      expect(th.getAttribute("scope")).toBe("col");
+    });
+  });
+
   it("shows an explicit empty state instead of a blank panel", () => {
     render(<EditorWorkflowHistoryPanel comments={[]} />);
     expect(screen.getByTestId("editor-workflow-history-empty")).toBeTruthy();

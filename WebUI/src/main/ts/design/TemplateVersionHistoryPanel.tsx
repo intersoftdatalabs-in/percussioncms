@@ -28,6 +28,7 @@ import {
   isSessionRedirectError,
 } from "../api/client";
 import { lockTemplate, unlockTemplate } from "../api/developer/assemblyApi";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { catalogColors } from "../developer/catalogStyles";
 import { DESIGN_MSG } from "./messages";
 
@@ -84,26 +85,6 @@ const panelSection: React.CSSProperties = {
   border: `1px solid ${catalogColors.softBorder}`,
   borderRadius: "6px",
   padding: "12px 14px",
-};
-
-const tableStyle: React.CSSProperties = {
-  width: "100%",
-  borderCollapse: "collapse",
-  fontSize: "0.9rem",
-};
-
-const thStyle: React.CSSProperties = {
-  textAlign: "left",
-  padding: "6px 8px",
-  borderBottom: `1px solid ${catalogColors.softBorder}`,
-  color: catalogColors.muted,
-  fontWeight: 600,
-};
-
-const tdStyle: React.CSSProperties = {
-  padding: "6px 8px",
-  borderBottom: `1px solid ${catalogColors.softBorder}`,
-  verticalAlign: "top",
 };
 
 const monoCell: React.CSSProperties = {
@@ -297,64 +278,60 @@ export function TemplateVersionHistoryPanel({
       )}
       {versions != null && !versionsError && versions.length > 0 && (
         <>
-          <div style={{ overflowX: "auto" }}>
-            <table data-testid="design-tpl-history-table" style={tableStyle}>
-              <thead>
-                <tr>
-                  <th style={thStyle}>{DESIGN_MSG.HIST_COL_REVISION}</th>
-                  <th style={thStyle}>{DESIGN_MSG.HIST_COL_ACTOR}</th>
-                  <th style={thStyle}>{DESIGN_MSG.HIST_COL_CAPTURED}</th>
-                  <th style={thStyle}>{DESIGN_MSG.HIST_COL_SUMMARY}</th>
-                  <th style={thStyle}>{DESIGN_MSG.HIST_COL_ACTIONS}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {versions.map((v) => (
-                  <tr
-                    key={v.versionNumber}
-                    data-testid="design-tpl-history-row"
-                    data-revision={v.versionNumber}
-                  >
-                    <td style={{ ...tdStyle, ...monoCell }}>{v.versionNumber}</td>
-                    <td style={tdStyle}>
-                      {v.actor && String(v.actor).trim()
-                        ? String(v.actor)
-                        : DESIGN_MSG.NONE}
-                    </td>
-                    <td style={{ ...tdStyle, ...monoCell }}>
-                      {formatCapturedAt(v.capturedAt)}
-                    </td>
-                    <td style={tdStyle}>{formatVersionSummary(v)}</td>
-                    <td style={tdStyle}>
-                      <button
-                        type="button"
-                        data-testid={`design-tpl-history-restore-${v.versionNumber}`}
-                        aria-label={fill(
-                          DESIGN_MSG.HIST_RESTORE_ARIA,
-                          v.versionNumber,
-                        )}
-                        disabled={restoreBusy || actionsDisabled}
-                        onClick={() => {
-                          setRestoreError(null);
-                          setRestoreTarget(v.versionNumber);
-                        }}
-                        style={{
-                          background: "transparent",
-                          border: `1px solid ${catalogColors.softBorder}`,
-                          borderRadius: "4px",
-                          padding: "4px 8px",
-                          cursor: restoreBusy ? "not-allowed" : "pointer",
-                          font: "inherit",
-                        }}
-                      >
-                        {DESIGN_MSG.HIST_RESTORE}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <SimpleCatalogTable
+            tableTestId="design-tpl-history-table"
+            tableStyle={{ fontSize: "0.9rem" }}
+            rowTestId="design-tpl-history-row"
+            columns={[
+              DESIGN_MSG.HIST_COL_REVISION,
+              DESIGN_MSG.HIST_COL_ACTOR,
+              DESIGN_MSG.HIST_COL_CAPTURED,
+              DESIGN_MSG.HIST_COL_SUMMARY,
+              DESIGN_MSG.HIST_COL_ACTIONS,
+            ]}
+            rows={versions.map((v) => ({
+              key: String(v.versionNumber),
+              // Legacy identity: every history row shares this one test
+              // id (getAllByTestId contract), plus data-revision.
+              testId: "design-tpl-history-row",
+              dataAttrs: { "data-revision": String(v.versionNumber) },
+              cells: [
+                { content: v.versionNumber, style: monoCell },
+                v.actor && String(v.actor).trim()
+                  ? String(v.actor)
+                  : DESIGN_MSG.NONE,
+                {
+                  content: formatCapturedAt(v.capturedAt),
+                  style: monoCell,
+                },
+                formatVersionSummary(v),
+                <button
+                  key="restore"
+                  type="button"
+                  data-testid={`design-tpl-history-restore-${v.versionNumber}`}
+                  aria-label={fill(
+                    DESIGN_MSG.HIST_RESTORE_ARIA,
+                    v.versionNumber,
+                  )}
+                  disabled={restoreBusy || actionsDisabled}
+                  onClick={() => {
+                    setRestoreError(null);
+                    setRestoreTarget(v.versionNumber);
+                  }}
+                  style={{
+                    background: "transparent",
+                    border: `1px solid ${catalogColors.softBorder}`,
+                    borderRadius: "4px",
+                    padding: "4px 8px",
+                    cursor: restoreBusy ? "not-allowed" : "pointer",
+                    font: "inherit",
+                  }}
+                >
+                  {DESIGN_MSG.HIST_RESTORE}
+                </button>,
+              ],
+            }))}
+          />
 
           {revisions.length >= 2 && (
             <div

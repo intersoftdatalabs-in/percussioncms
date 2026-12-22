@@ -138,6 +138,10 @@ describe("TemplateVersionHistoryPanel (#7570)", () => {
     });
     const rows = screen.getAllByTestId("design-tpl-history-row");
     expect(rows).toHaveLength(2);
+    // SimpleCatalogTable conversion (#8770) preserves the legacy shared
+    // row test id plus the per-row data-revision identity.
+    expect(rows[0]?.getAttribute("data-revision")).toBe("1");
+    expect(rows[1]?.getAttribute("data-revision")).toBe("2");
     expect(rows[0]?.textContent).toContain("Admin");
     expect(rows[1]?.textContent).toContain("editor");
     expect(rows[1]?.textContent).toContain("Seven v2");

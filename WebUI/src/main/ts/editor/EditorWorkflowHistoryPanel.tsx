@@ -31,6 +31,7 @@
 
 import React from "react";
 import type { ItemAuditComment } from "../api/contentExplorer/itemRevisionsApi";
+import { SimpleCatalogTable } from "../components/CatalogTable";
 import { message } from "../i18n/message";
 import styles from "./EditorHost.module.css";
 import { EDITOR_MSG } from "./messages";
@@ -95,40 +96,50 @@ export function EditorWorkflowHistoryPanel({
         </div>
       ) : null}
       {!loading && loadErrorKey == null && comments.length > 0 ? (
-        <table
-          className={styles.tableGrid}
-          data-testid="editor-workflow-history-table"
-        >
-          <thead>
-            <tr>
-              <th scope="col">{message(EDITOR_MSG.WORKFLOW_HISTORY_DATE)}</th>
-              <th scope="col">{message(EDITOR_MSG.WORKFLOW_HISTORY_USER)}</th>
-              <th scope="col">{message(EDITOR_MSG.WORKFLOW_HISTORY_TYPE)}</th>
-              <th scope="col">{message(EDITOR_MSG.WORKFLOW_HISTORY_COMMENT)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {comments.map((entry, index) => (
-              <tr
-                key={`${entry.commentDate}-${entry.commenter}-${index}`}
-                data-testid={`editor-workflow-history-row-${index}`}
-              >
-                <td data-testid={`editor-workflow-history-date-${index}`}>
-                  {entry.commentDate}
-                </td>
-                <td data-testid={`editor-workflow-history-user-${index}`}>
-                  {entry.commenter}
-                </td>
-                <td data-testid={`editor-workflow-history-type-${index}`}>
-                  {entry.commentType}
-                </td>
-                <td data-testid={`editor-workflow-history-comment-${index}`}>
-                  {entry.comment}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SimpleCatalogTable
+          tableTestId="editor-workflow-history-table"
+          tableClassName={styles.tableGrid}
+          rowTestId="editor-workflow-history-row"
+          columns={[
+            {
+              label: message(EDITOR_MSG.WORKFLOW_HISTORY_DATE),
+              scope: "col",
+            },
+            {
+              label: message(EDITOR_MSG.WORKFLOW_HISTORY_USER),
+              scope: "col",
+            },
+            {
+              label: message(EDITOR_MSG.WORKFLOW_HISTORY_TYPE),
+              scope: "col",
+            },
+            {
+              label: message(EDITOR_MSG.WORKFLOW_HISTORY_COMMENT),
+              scope: "col",
+            },
+          ]}
+          rows={comments.map((entry, index) => ({
+            key: `${entry.commentDate}-${entry.commenter}-${index}`,
+            cells: [
+              {
+                content: entry.commentDate,
+                testId: `editor-workflow-history-date-${index}`,
+              },
+              {
+                content: entry.commenter,
+                testId: `editor-workflow-history-user-${index}`,
+              },
+              {
+                content: entry.commentType,
+                testId: `editor-workflow-history-type-${index}`,
+              },
+              {
+                content: entry.comment,
+                testId: `editor-workflow-history-comment-${index}`,
+              },
+            ],
+          }))}
+        />
       ) : null}
     </div>
   );
