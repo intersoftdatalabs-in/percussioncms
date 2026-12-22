@@ -361,4 +361,318 @@ public class PSDeveloperMessagesTmxParityTest {
     }
     return null;
   }
+
+  /** 21 ship-matrix locales back-filled by issue #8897 (Batch 2, parent #1690). */
+  private static final List<String> BATCH2_SHIP_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Partial D-G keys owned by #8896 (Batch 1); excluded from the #8897 scope because Batch 1
+   * fills their missing locales, while #8897 only back-fills the 351 missing-all-21 D-G TUs.
+   */
+  private static final Set<String> BATCH2_EXCLUDED_BATCH1_PARTIALS =
+      Set.of(PREFIX + "Date", PREFIX + "Flat");
+
+  /**
+   * Embedded executable literals, FQNs/paths, dotted/underscore/camel identifiers, code
+   * literals, generic acronyms (ACL/URL/GUID/XML/REST/HTTP/JSON/SDL/FQN, claimed in the #8897
+   * sweep), the {@code en-us} locale tag, the {@code ms} duration unit, and MessageFormat
+   * placeholders guarded on the #8897 D-G key range. The acronym/{@code en-us}/{@code ms}
+   * alternatives close the #8914 Erlang coverage gap: the previous pattern extracted nothing
+   * for the {@code en-us} segment at {@code DeveloperUi.tmx:13761} or {@code Duration (ms)}.
+   */
+  private static final Pattern BATCH2_EMBEDDED_LITERAL =
+      Pattern.compile(
+          "\\{[0-9]+(?:,[0-9]+)*\\}"
+              + "|https?://[^\\s<>\"']+"
+              + "|\\bhttp\\(s\\)"
+              + "|\\b(?:USER|COMMUNITY|DATE|ISO|FAIL|DISTINCT|GET|POST|PUT|PATCH|DELETE|QUERY|UPDATE|ACL|URL|GUID|XML|REST|HTTP|JSON|SDL|FQN)\\b"
+              + "|\\bSE-05\\b"
+              + "|(?<![\\w$])ms(?![\\w$])"
+              + "|(?<![\\w$])en-us(?![\\w$])"
+              + "|(?<![\\w$])(?:[A-Za-z0-9_.$:\\-…]|\\.{2,})+(?:/[A-Za-z0-9_.$\\-{}]+)+(?![\\w$])"
+              + "|(?<![\\w])[A-Za-z_][\\w.]*=[A-Za-z0-9_.\\-]+"
+              + "|(?<![\\w$])[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)+(?![\\w$])"
+              + "|(?<![\\w$])\\d+(?:-\\d+)+(?![\\w$])"
+              + "|(?<![\\w$])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\\w$])"
+              + "|(?<![\\w$])[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*(?![\\w$])"
+              + "|(?<![\\w$])[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*(?![\\w$])");
+
+  /**
+   * The pre-existing sibling of the {@code en-us} TU at {@code DeveloperUi.tmx:13761} (which
+   * #8897 back-filled and which preserves {@code en-us} in all 21 locales). Its de/hi/sv
+   * segments pre-date #8897 and drop the token; see {@link #BATCH2_PREEXISTING_TOKEN_EXEMPTIONS}.
+   */
+  private static final String BATCH2_EF_PREEXISTING_TUID =
+      PREFIX
+          + "Exact format row for this language string. Runtime may still resolve via regional → base → en-us defaults when empty.";
+
+  /**
+   * Token gaps inherited byte-identical from {@code main} (residual #8915), keyed {@code
+   * tuid|lang|literal}. Every segment below is unchanged from {@code origin/main} at {@code
+   * cbdef3f3} and drops the token via transliteration or a localized acronym rendering; #8897
+   * authored none of them (all 351 segments it back-filled preserve the expanded token set).
+   * The guard exempts exactly these triples until #8915 fixes the data — remove each entry as
+   * its segment is fixed. PR-added segments are never exempted.
+   */
+  private static final Set<String> BATCH2_PREEXISTING_TOKEN_EXEMPTIONS =
+      Set.of(
+          // FQN label dropped in 18 pre-existing locales (only lou/zh-cn/zh-tw preserve it).
+          PREFIX + "FQN|ar|FQN",
+          PREFIX + "FQN|bn|FQN",
+          PREFIX + "FQN|de|FQN",
+          PREFIX + "FQN|es|FQN",
+          PREFIX + "FQN|fr|FQN",
+          PREFIX + "FQN|he|FQN",
+          PREFIX + "FQN|hi|FQN",
+          PREFIX + "FQN|it|FQN",
+          PREFIX + "FQN|ja-jp|FQN",
+          PREFIX + "FQN|nb|FQN",
+          PREFIX + "FQN|nl|FQN",
+          PREFIX + "FQN|pl|FQN",
+          PREFIX + "FQN|pt|FQN",
+          PREFIX + "FQN|ru|FQN",
+          PREFIX + "FQN|sv|FQN",
+          PREFIX + "FQN|te|FQN",
+          PREFIX + "FQN|tr|FQN",
+          PREFIX + "FQN|uk|FQN",
+          // GUID label corrupted (GUIDA/GUIA) or transliterated pre-existing.
+          PREFIX + "GUID|it|GUID",
+          PREFIX + "GUID|pt|GUID",
+          PREFIX + "GUID|ru|GUID",
+          PREFIX + "GUID|te|GUID",
+          // en-us tag dropped in the pre-existing Exact-format TU (de En-US, hi/sv localized).
+          BATCH2_EF_PREEXISTING_TUID + "|de|en-us",
+          BATCH2_EF_PREEXISTING_TUID + "|hi|en-us",
+          BATCH2_EF_PREEXISTING_TUID + "|sv|en-us",
+          // ACL transliterated to Devanagari in three pre-existing hi segments.
+          PREFIX
+              + "Design objects visible to this community (read-only lens). Complements per-object ACL edit.|hi|ACL",
+          PREFIX
+              + "Design-time access control for this object. Toggle permissions, add or remove entries, then save (full entry list replace via bulk ACL API).|hi|ACL",
+          PREFIX
+              + "Design-time and runtime access control for this object. Toggle Design access (Read, Update, Delete, Modify ACL) and Runtime visibility where applicable, add or remove entries, then save (full entry list replace via bulk ACL API).|hi|ACL");
+
+  private static final Pattern BATCH2_PLACEHOLDER = Pattern.compile("\\{[0-9]+(?:,[0-9]+)*\\}");
+
+  /**
+   * Issue #8897 (Batch 2, parent #1690): all D-G Developer keys (except the two #8896 Batch 1
+   * partials {@code Date}/{@code Flat}) have non-blank segments in all 21 ship-matrix locales.
+   */
+  @Test
+  public void batch2DeveloperTranslations_haveAll21ShipLocales() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsForBatch2(parse(developerTmx));
+
+    List<String> scope = resolveBatch2Scope8897(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 414,
+        "Expected at least 414 D-G Developer keys (351 missing-all + 63 already complete), got "
+            + scope.size());
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : BATCH2_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(), "DeveloperUi.tmx D-G keys missing 21-locale ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Issue #8897 embedded-literal guard: every executable literal, extension/FQN path, URL,
+   * identifier, code literal, generic acronym, locale tag, unit, and placeholder in a D-G en-us
+   * segment stays byte-identical in all 21 locales (the #8896 Batch 1 regression translated
+   * {@code builtin/pipeline/sys_markResult}). Presence is boundary-aware ({@link
+   * #containsAsToken}): a glued occurrence (flanked by {@code [A-Za-z0-9_$]}) fails even though
+   * {@code contains} would pass — the #8914 zh {@code PUT.../systemdef/...} defect class, same
+   * as the #8911 round-2 {@code sys_markResulteller} block. The 28 pre-existing {@code main}
+   * token gaps in {@link #BATCH2_PREEXISTING_TOKEN_EXEMPTIONS} (#8915) are the only exemptions.
+   */
+  @Test
+  public void batch2DeveloperTranslations_preserveEmbeddedLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsForBatch2(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch2Scope8897(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> literals = extractBatch2EmbeddedLiterals(en);
+      if (literals.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH2_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : literals) {
+          if (BATCH2_PREEXISTING_TOKEN_EXEMPTIONS.contains(tuid + "|" + lang + "|" + literal)) {
+            continue;
+          }
+          if (!containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] dropped embedded literal '" + literal + "'");
+          }
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 56,
+        "Expected at least 56 D-G Developer keys with embedded literals (33 pre-acronym-expansion"
+            + " + acronym/ms/en-us coverage), got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx D-G translations altered embedded literals: " + offenders);
+  }
+
+  /** Issue #8897: MessageFormat placeholders in D-G translations match the en-us source. */
+  @Test
+  public void batch2DeveloperTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsForBatch2(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch2Scope8897(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractBatch2Placeholders(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      for (String lang : BATCH2_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          continue;
+        }
+        List<String> actual = extractBatch2Placeholders(seg);
+        if (!expected.equals(actual)) {
+          offenders.add(
+              tuid + " [" + lang + "] expected=" + expected + " actual=" + actual);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx D-G translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  private static List<String> resolveBatch2Scope8897(Set<String> developerTuids) {
+    return developerTuids.stream()
+        .filter(tuid -> tuid.startsWith(PREFIX))
+        .filter(
+            tuid -> {
+              String name = tuid.substring(PREFIX.length());
+              if (name.isEmpty()) {
+                return false;
+              }
+              char first = name.charAt(0);
+              return Character.isLetter(first) && "DEFG".indexOf(Character.toUpperCase(first)) >= 0;
+            })
+        .filter(tuid -> !BATCH2_EXCLUDED_BATCH1_PARTIALS.contains(tuid))
+        .sorted()
+        .toList();
+  }
+
+  /**
+   * Boundary-aware literal presence: an occurrence counts only when the characters immediately
+   * flanking it are not identifier characters {@code [A-Za-z0-9_$]} (segment edges count as
+   * clean). Glued tokens such as {@code sys_markResulteller} or {@code PUT.../systemdef/...}
+   * therefore fail even though {@code contains} succeeds, while occurrences flanked by spaces,
+   * punctuation, or CJK characters (zh segments often omit spaces around Latin tokens) pass.
+   */
+  private static boolean containsAsToken(String seg, String literal) {
+    int from = 0;
+    int idx;
+    while ((idx = seg.indexOf(literal, from)) >= 0) {
+      boolean beforeOk = idx == 0 || !isTokenFlank(seg.charAt(idx - 1));
+      int afterIdx = idx + literal.length();
+      boolean afterOk = afterIdx >= seg.length() || !isTokenFlank(seg.charAt(afterIdx));
+      if (beforeOk && afterOk) {
+        return true;
+      }
+      from = idx + 1;
+    }
+    return false;
+  }
+
+  private static boolean isTokenFlank(char c) {
+    return (c >= 'A' && c <= 'Z')
+        || (c >= 'a' && c <= 'z')
+        || (c >= '0' && c <= '9')
+        || c == '_'
+        || c == '$';
+  }
+
+  private static List<String> extractBatch2EmbeddedLiterals(String text) {
+    List<String> out = new ArrayList<>();
+    Matcher matcher = BATCH2_EMBEDDED_LITERAL.matcher(text);
+    while (matcher.find()) {
+      String token = matcher.group();
+      if ("e.g".equals(token) || "i.e".equals(token)) {
+        continue;
+      }
+      out.add(token);
+    }
+    return out;
+  }
+
+  private static List<String> extractBatch2Placeholders(String text) {
+    List<String> out = new ArrayList<>();
+    Matcher matcher = BATCH2_PLACEHOLDER.matcher(text);
+    while (matcher.find()) {
+      out.add(matcher.group());
+    }
+    out.sort(null);
+    return out;
+  }
+
+  private static Map<String, Map<String, String>> loadDeveloperSegmentsForBatch2(Document doc) {
+    Map<String, Map<String, String>> byTuid = new LinkedHashMap<>();
+    NodeList tus = doc.getElementsByTagName("tu");
+    for (int i = 0; i < tus.getLength(); i++) {
+      Element tu = (Element) tus.item(i);
+      String tuid = tu.getAttribute("tuid");
+      if (!tuid.startsWith(PREFIX)) {
+        continue;
+      }
+      Map<String, String> byLang = byTuid.computeIfAbsent(tuid, k -> new LinkedHashMap<>());
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        String lang = tuv.getAttribute("xml:lang");
+        if (lang == null || lang.isBlank()) {
+          lang = tuv.getAttribute("lang");
+        }
+        NodeList segs = tuv.getElementsByTagName("seg");
+        if (segs.getLength() > 0 && lang != null && !lang.isBlank()) {
+          byLang.put(lang.toLowerCase(java.util.Locale.ROOT), segs.item(0).getTextContent());
+        }
+      }
+    }
+    return byTuid;
+  }
 }
