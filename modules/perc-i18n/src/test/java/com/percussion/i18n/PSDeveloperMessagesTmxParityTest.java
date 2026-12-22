@@ -153,6 +153,46 @@ public class PSDeveloperMessagesTmxParityTest {
           "Date",
           "Image");
 
+  /**
+   * Copy-paste / executable literals embedded in DeveloperUi segments that must stay
+   * byte-identical in every locale (PR #8911 Erlang BLOCK): the {@code
+   * builtin/pipeline/sys_markResult} PIPE_HOOKS_REF_PLACEHOLDER example, the {@code
+   * Java/global/percussion/itemfilter} extension-name prefix (trailing ellipsis style varies by
+   * locale, so only the prefix is guarded), the {@code application/json} Accept value and {@code
+   * pages/result.xsl} relative path, and the {@code :param} named-parameter token. Machine
+   * translation must translate only the surrounding prose; if any of these is translated or
+   * transliterated the shipped example value can no longer be copied into its field verbatim.
+   * Descriptive prose acronyms (for example {@code DML/DDL} or {@code TO/CC}) are intentionally
+   * not in this map — they are not values a user types or copies.
+   */
+  private static final Map<String, List<String>> EMBEDDED_EXECUTABLE_LITERALS_BY_EN =
+      new LinkedHashMap<>();
+
+  static {
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "builtin/pipeline/sys_markResult or extension FQN",
+        List.of("builtin/pipeline/sys_markResult"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Add, edit, or remove filter rule definitions and parameters. Save writes rules[] on the"
+            + " Admin item-filter PUT. Clear all rules and Save sends rules: []. Extension names"
+            + " are typically Java/global/percussion/itemfilter/…",
+        List.of("Java/global/percussion/itemfilter"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Associate a local XSL stylesheet with this resource. Test HTML applies the stylesheet"
+            + " merge. Use raw structured output to omit presentation so Test invoke returns JSON"
+            + " or XML without XSL. JSON (.json / Accept: application/json) never applies XSL even"
+            + " when a result page remains. Cloud URLs, credentials, and path traversal are"
+            + " rejected. Legacy file:pages/result.xsl values are normalized to the portable"
+            + " relative path; operators stage app-owned sheets under the pipeline store app"
+            + " directory.",
+        List.of("application/json", "pages/result.xsl"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Author a native single-SELECT statement (with :param bindings) and/or the DISTINCT flag."
+            + " DML/DDL, multi-statement, and non-SELECT SQL are rejected. Blank statement clears"
+            + " native execution; saving reloads the IR.",
+        List.of(":param"));
+  }
+
   private static final Pattern PLACEHOLDER_TOKEN = Pattern.compile("\\{[0-9]+(?:,[0-9]+)*\\}");
 
   private static final Pattern DOUBLE_QUOTED_LITERAL =
@@ -359,6 +399,57 @@ public class PSDeveloperMessagesTmxParityTest {
     assertTrue(
         offenders.isEmpty(),
         "DeveloperUi.tmx translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  /**
+   * Embedded-identifier preservation (PR #8911 Erlang BLOCK): executable/copy-paste literals in
+   * {@link #EMBEDDED_EXECUTABLE_LITERALS_BY_EN} must appear byte-identically in every locale
+   * segment present for their TU. The Batch 1 machine translation corrupted {@code
+   * builtin/pipeline/sys_markResult} in 13 locales (including altering the identifier itself to
+   * {@code sys_markResultat} in {@code nb}); the shipped hook-reference example must remain
+   * copyable verbatim, with only the surrounding {@code or extension FQN} prose translated.
+   */
+  @Test
+  public void developerTranslations_preserveEmbeddedExecutableLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, List<String>> entry : EMBEDDED_EXECUTABLE_LITERALS_BY_EN.entrySet()) {
+      String tuid = PREFIX + entry.getKey();
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      if (byLang == null) {
+        offenders.add(tuid + " [missing TU]");
+        continue;
+      }
+      String en = byLang.get("en-us");
+      for (String literal : entry.getValue()) {
+        if (en == null || !en.contains(literal)) {
+          offenders.add(tuid + " [en-us] source segment no longer carries literal: " + literal);
+        }
+      }
+      for (Map.Entry<String, String> seg : byLang.entrySet()) {
+        for (String literal : entry.getValue()) {
+          if (seg.getValue() == null || !seg.getValue().contains(literal)) {
+            offenders.add(
+                tuid
+                    + " ["
+                    + seg.getKey()
+                    + "] missing literal "
+                    + literal
+                    + ": "
+                    + seg.getValue());
+          }
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx translations altered embedded executable literals (must stay"
+            + " byte-identical in every locale): "
+            + offenders);
   }
 
   private static List<String> resolveBatch1Scope8896(Set<String> developerTuids) {
