@@ -4,9 +4,9 @@ Filled annex for **this repository**. Rows match the portable template in [PRISM
 
 | PRISM element | Percussion CMS |
 |---|---|
-| Constitution embed | `docs/policies/UC-EMBED-v1.0.2.md` (hashsealed; wins over global copies). Signer key `.hashseal/allowed_signers` (vendored from upstream `monkeyking-hq/universal-code`). Verify: `hashseal check --require-signature docs/policies/UC-EMBED-v1.0.2.md` (picks up `.hashseal/allowed_signers` by default). hashseal 0.7.0 writes `hashseal-bundle/report.json` in the working directory; it is gitignored. |
+| Constitution embed | `docs/policies/UC-EMBED-v1.0.2.md` (hashsealed; wins over global copies). Signer key `.hashseal/allowed_signers` (vendored from upstream `monkeyking-hq/universal-code`). From the repository root: `hashseal check --require-signature --allowed-signers .hashseal/allowed_signers docs/policies/UC-EMBED-v1.0.2.md`. hashseal 0.7.0 writes `hashseal-bundle/report.json` in the working directory; it is gitignored. |
 | Root contract | `AGENTS.md` |
-| Phase 7 cadence | Nightly scheduled OpenCode/Grok cycle; defined in `.grok/workflows/README.md` (wins over mirrors) + `night-gates` skill + `.opencode/agents/*` |
+| Phase 7 cadence | Nightly scheduled OpenCode/Grok cycle; defined in `.grok/workflows/README.md` (wins over mirrors) + `night-gates` skill + `.opencode/agents/*`. Wait bounds follow that README (heartbeat, timeout, one retry, capped live-proof retries); on exhaustion record a structured failure and continue. |
 | Rule-file classes (human gate) | `AGENTS*.md`, `Claude.md`, `modules/ai-shared-develop/src/main/resources/{skills,agents,prompts}/**`, `.kilocode/**`, `.grok/**`, `.opencode/**` |
 | Supported platforms | Windows, Linux, macOS; Java 25 |
 | Workspace mechanism | git worktrees; solo-on-primary per `AGENTS.md`; seeding `scripts/night-seed-worktree.py` (`--check` at seat start); cleanup `scripts/prune-stale-worktrees.py`. Seats must not mutate the shared local Maven repository (see proof ladder) or the warm QA cell outside a serialized live-proof slot. |
@@ -17,11 +17,11 @@ Filled annex for **this repository**. Rows match the portable template in [PRISM
 | Follow-up order | Oldest first; finish all threads on a change before the next change. Conflicting leftovers may be combined by PR cluster (union branch) when preflight recommends it. |
 | Triage debt and residuals | Additive debt quota plus backfill; recently blocked items rotate behind fresh product work. Residual cap per PR: `max_erlang_residuals` in `.grok/workflows/README.md`. |
 | Live-proof teardown | Always tear down the QA cell (`perc-devctl qa-down` / stop the cell) after live proof. |
-| Cycle-verify human routing | None. Failures lead the next cycle; no assumed human-QA handoff. |
+| Cycle-verify human routing | `none`. Failures lead the next cycle; no assumed human-QA handoff. |
 | Proof ladder — one item | Reactor or standalone `mvnw package`, tests on, outputs in workspace `target/`; no feature-branch SNAPSHOTs into a shared local repo. Affected `-Dtest=` per the 2026-12-01 tiered verification (`.grok/workflows/README.md`, C1); full module `package` for shared Spring/CXF contexts, static shared state, rest/sitemanage adaptor surfaces. Vitest affected specs for UI. Reverse deps recorded as `downstream_checked`. If a seat must install: `-Dmaven.repo.local=<worktree>/tmp/m2-worktree/repository`. |
-| Proof ladder — integration tip | `clean install` of touched modules on the integration tip only (Workflow step 35). Narrower than METHOD's full-suite default; widening it is a human decision. |
+| Proof ladder — integration tip | `clean install` of touched modules on the integration tip only (Workflow step 35). Widening to a larger suite is a human decision. |
 | Live / UI proof | `perc-devctl qa-up` → `qa-health` → surface-filtered Playwright (`modules/perc-qa-automation/`); Tier L (TS-only) on the warm cell, Tier F for installer/startup/auth/packaging; screenshots as absolute GitHub URLs |
-| Interactive-only fallback | None needed today; return unverified per Phase 4 |
+| Interactive-only fallback | `none`. Phase 4 still returns unverified when no scripted path exists. |
 | Reviewable form | N/A — reviewed sources are text (Java, JS/TS, XML/XSL, JSP) |
 | Reviewer | Erlang persona via `mkd-code-review` + Codex, sanitized by `scripts/sanitize-erlang-review.py`; reports in `docs/ai-generated/code-reviews/` + PR-body review section. CLI on the Work seat is evidence; merge judgment is the Erlang seat. Same-login APPROVE rejection: Erlang seat posts COMMENT LGTM and merges with `--admin`. |
 | Pattern memory | `modules/ai-shared-develop/src/main/resources/skills/erlang-review/patterns.md`; harvest `scripts/erlang-harvest-review-patterns.py --apply` |

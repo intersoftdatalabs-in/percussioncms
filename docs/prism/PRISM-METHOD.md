@@ -43,8 +43,8 @@ No agent grades its own homework, merges its own work, or rewrites its own rules
 Gates scale with the **change class**; progress stops until that class's exits pass.
 
 - **Companion completeness.** Name the change class, inspect a peer that already did it, and deliver the full companion set: production change, behavioral tests, packaging/distribution, and user/operator docs when the surface is user-facing. "A test for my new unit" is one companion, not the set. One increment's companions ship together—never split by layer.
-- **Blast-radius proof.** Prove what can break, not just what was added, using the strongest executable proof the stack offers (see *Proof without a build*). Never skip tests to green a handoff; add no new warnings. Public-contract changes also prove known reverse dependents, recorded explicitly (`none` only when inapplicable).
-- **Tiered verification with named exclusions.** Affected-scope runs suffice per seat only where the Annex proof ladder allows. Shared runtime contexts, shared static/global state, and public cross-boundary contracts keep the full suite per seat—a green focused test is necessary but not sufficient. The full suite always runs once more on the integration tip.
+- **Blast-radius proof.** Prove what can break, not just what was added, using the strongest executable proof the stack offers (see *Proof without a build*). Never skip tests to green a handoff; add no new warnings. Public-contract changes also prove known reverse dependents, recorded explicitly (`none` only when inapplicable). The Annex names the integration-tip command (Workflow step 35).
+- **Tiered verification with named exclusions.** Affected-scope runs suffice per seat only where the Annex proof ladder allows. Shared runtime contexts, shared static/global state, and public cross-boundary contracts keep the full suite per seat—a green focused test is necessary but not sufficient.
 - **Isolation.** Prove inside the workspace. Seats never publish into, or mutate, a shared resource other seats consume—artifact caches, package stores, databases, running servers, ports, published environments. Writing to shared state is a serialized integration privilege, even for a seat that happens to run alone.
 - **Tests match production.** Fakes use the same types and wiring production uses; shared state stubbed in tests is restored afterward.
 - **Portability.** Paths, I/O, and required scripts work on every platform and runtime the project claims—and only those.
@@ -67,9 +67,8 @@ Gates scale with the **change class**; progress stops until that class's exits p
 
 ## Proof without a build
 
-Many stacks have no compile step, no headless test runner, or binary source. The gates do not relax; the Annex names how each is met.
+Many stacks have no compile step, no headless test runner, or binary source. The gates do not relax. "No build" never means "no proof"; interpreted code still needs executed tests. How each gate is met is the Annex proof ladder (Workflow step 14) and the integration-tip row (step 35).
 
-- **Proof ladder.** Use every rung the stack offers: static checks (parse/lint/type) → automated tests → integration or in-engine harness → live proof. "No build" never means "no proof"; interpreted code still needs executed tests.
 - **No suite yet.** Add characterization tests around the touched behavior before changing it, or record the missing coverage as a residual. Never report "suite green" when no suite ran.
 - **Interactive-only proof** (IDE-, editor-, or device-bound). If the Annex has no scripted path, the result is *unverified*: return it as needing human proof.
 - **Reviewable form.** Changes must be reviewable as text. Binary or designer-generated sources need a text-serialized form or an Annex-named review method; an unreviewable diff fails review.
@@ -107,4 +106,4 @@ The table scales proof depth and docs; no change class skips independent review.
 | "Suite green" on a stack where nothing executed | Proof ladder; unverified is reported as unverified |
 | Trackers closed early or left open empty | Per-criterion close gate on the integration tip; finished umbrellas close; report reopens unverified closes |
 | Fix shipped, review discussion left open (or bare-resolved) | Reply with the mitigation, then resolve; leave deferred threads open |
-| Workspaces accumulate; stuck seats starve the cycle | Remove on completion; heartbeats, timeouts, capped retries |
+| Workspaces accumulate; stuck seats starve the cycle | Remove on completion; Annex cadence bounds waits so one stuck item cannot starve the cycle |

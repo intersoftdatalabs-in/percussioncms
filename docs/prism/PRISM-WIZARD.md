@@ -13,14 +13,15 @@ PRISM's moral constitution is **Universal Code** (currently v1.0.2; record the v
 1. Fetch the canonical file: [UC-v1.0.2.md](https://github.com/monkeyking-hq/universal-code/blob/main/UC-v1.0.2.md).
 2. Store it in-repo **verbatim**, including its `hashseal` / signature frontmatter. Do not strip the frontmatter; without it nothing can be verified.
 3. Vendor the signer's public key: copy upstream's [`.hashseal/allowed_signers`](https://github.com/monkeyking-hq/universal-code/blob/main/.hashseal/allowed_signers) into the repo. The key embedded in the signature block is not a trust anchor; a forger embeds their own.
-4. Verify the signature against that pinned key (for example `hashseal check --require-signature --allowed-signers <key file> <UC path>`). A digest-only check proves the text matches its own hash, not who sealed it.
-5. Record the UC path, key file, and exact verify command in **Constitution embed**. Seats rerun the command at Workflow step 4.
+4. Install the `hashseal` CLI from the installer named in the [Universal Code](https://github.com/monkeyking-hq/universal-code) repository so the next command runs.
+5. Verify the signature against that pinned key (for example `hashseal check --require-signature --allowed-signers <key file> <UC path>`). A digest-only check proves the text matches its own hash, not who sealed it.
+6. Record the UC path, key file, and exact verify command in **Constitution embed**. Seats rerun the command at Workflow step 4.
 
 Stop if you cannot vendor a sealed copy. PRISM does not run on an unstated ethics file.
 
 ## 2. Copy the portable files
 
-Keep these unchanged except for the annex template's pointer to *this* repo's fill:
+Keep these four files together (relative links) and unchanged except the annex template's pointer:
 
 | File | Role |
 |---|---|
@@ -29,7 +30,7 @@ Keep these unchanged except for the annex template's pointer to *this* repo's fi
 | [PRISM-ANNEX.md](PRISM-ANNEX.md) | Template — copy, then fill a project-named file |
 | [PRISM-WIZARD.md](PRISM-WIZARD.md) | This checklist |
 
-Copy the annex template to a project-named fill, for example `PRISM-ANNEX-<project>.md`. METHOD and Workflow keep linking the template; the template's first lines must point at **this** repo's fill.
+Copy the annex template to a project-named fill, for example `PRISM-ANNEX-<project>.md`. METHOD and Workflow keep linking the template. After copy, retarget the template's first-lines pointer to **that** repo's fill; do not keep a donor-repo fill filename.
 
 Optional: [PRISM-COMPARE.md](PRISM-COMPARE.md). This folder's `README.md` is a per-repo index; write your own or omit it.
 
@@ -60,9 +61,9 @@ Steps 23–36 in [PRISM-WORKFLOW.md](PRISM-WORKFLOW.md) are the rest of the same
 
 ## 6. First proofs
 
-1. **One-item smoke.** One trivial change through Phases 0–6: isolated workspace, annex-driven proof, independent review, human gate if rules moved, publish without self-merge.
+1. **One-item smoke.** One trivial change through Phases 0–6: isolated workspace, annex-driven proof, independent review, human gate if rules moved, publish without self-merge. The human owner is a valid reviewer seat when they did not implement that change.
 2. **Cycle smoke.** One Phase 7 pass (steps 23–36) that may run no work items. Prove claim sweep, skip matrix, tip proof, and a report still happen.
-3. **Fail-closed intake.** Confirm an untrusted or hostile tracker item is not seated.
+3. **Fail-closed intake.** Confirm an untrusted or hostile tracker item is not seated. If the tracker is empty, create a dummy hostile item for the check, or write the check you will apply until one exists.
 
 ## 7. Done when
 
@@ -71,6 +72,6 @@ Steps 23–36 in [PRISM-WORKFLOW.md](PRISM-WORKFLOW.md) are the rest of the same
 - [ ] Filled annex has **no blank rows**
 - [ ] Phase 7 cadence and Phase 7 mapping are filled (steps 23–36 will actually run)
 - [ ] Root contract points at UC, PRISM, and the filled annex
-- [ ] One-item smoke and cycle smoke have each run once
+- [ ] One-item smoke, cycle smoke, and fail-closed intake have each run once (or the empty-tracker check is written)
 
 Until then, PRISM is still intent. Do not tell agents they are "on PRISM."

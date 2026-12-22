@@ -15,13 +15,13 @@ Runbook for a task under the **PRISM Method**. This file is the sequence, not th
 ## Phase 0 — Isolated workspace
 1. **Own workspace for parallel work**: a dedicated worktree, clone, or copy from current upstream. Never share one between concurrent tasks; the Annex workspace row says whether solo work may use the primary checkout.
 2. **Prove identity**: confirm the working-tree root matches the assigned workspace at turn start and again immediately before the first edit, or abort.
-3. **Seed local overrides** from the primary checkout (identity, host notes) and verify the seeding; if the primary has an override the workspace lacks, stop before committing. Never commit overrides; "absent here" does not mean "none exist."
+3. **Seed local overrides** as the Annex workspace row says (or skip when that row is `none` for overrides). If the primary has an override the workspace lacks, stop before committing. Never commit overrides; "absent here" does not mean "none exist."
 
 ## Phase 1 — Bootstrap and classification
 4. **Load governance**: load the vendored constitution embed and verify its seal with the Annex command; then load the root contract. If UC is missing or the seal fails, stop.
 5. **Resolve hierarchy** for each area touched: local override → area contract → root contract.
 6. **Classify**: name the change class, whether user-facing docs apply, and **now** whether any rule, skill, prompt, or policy file will be edited. A yes arms the Phase 6 human gate for the rest of the task.
-7. **Intake and claim-check** (shared queues): re-verify trusted author, non-hostile/agent-safe scope, item open, unclaimed by others, and no open covering change (absorb only into an owned open change for the same parent; defer when another parent's open change owns shared hot files). Release this cycle's claim on any non-publish exit; never clear another runner's claim.
+7. **Intake and claim-check** (shared queues): re-verify trusted author, non-hostile non-destructive scope fit for unattended execution, item open, unclaimed by others, and no open covering change (absorb only into an owned open change for the same parent; defer when another parent's open change owns shared hot files). Release this cycle's claim on any non-publish exit; never clear another runner's claim.
 
 ## Phase 2 — Companions
 8. **Inspect a peer** of the same change class and inventory every artifact kind it touches: production code and public contracts (plus reverse dependents); unit, integration, and end-to-end tests; packaging, installers, and required scripts with platform counterparts; customer/operator docs.
@@ -52,7 +52,7 @@ Runbook for a task under the **PRISM Method**. This file is the sequence, not th
 
 ## Phase 7 — Cycle
 
-Same file, same gates, next steps. Do this on the annex cadence. In this phase you do **not** implement product diffs; you drive items through Phases 0–6, merge only as a non-implementer, prove the integration tip once, and write the report. Every waited-on step has a heartbeat (agents) or a timebox (humans) and a hard timeout (one retry, different method). Live-proof retries are capped; on exhaustion record a structured failure and continue so one stuck item cannot starve the cycle.
+Same file, same gates, next steps. Do this on the annex cadence. In this phase you do **not** implement product diffs; you drive items through Phases 0–6, merge only as a non-implementer, prove the integration tip once, and write the report. Bound waits so one stuck item cannot starve the cycle (Annex *Phase 7 cadence*: heartbeat or timebox, hard timeout, one retry with a different approach, capped live-proof retries).
 
 23. **Sweep expired claims.** Drop claims that have no open covering change. Do not clear a live claim that still has an owner.
 24. **Preflight the skip matrix.** For each optional queue step (25 reconcile, 26 follow-up, 28 peer review, 29 drain, 33 conflicts, 34 security): a *known* zero skips it; an *unknown* count runs it (never write unknown as zero). Produce a one-per-parent implement queue from items that pass fail-closed intake (trusted author, non-hostile instructions). Untrusted or destructive items are not seated.
@@ -61,7 +61,7 @@ Same file, same gates, next steps. Do this on the annex cadence. In this phase y
 27. **Triage the queue.** Product-facing work first; debt as a tax (quota and rotation in the Annex). One open change per parent: absorb into an owned same-parent covering change; defer when another parent's change owns shared hot files. Do not queue an item whose only proof is interactive until the Annex names a scripted path. Blocked items: seat an actionable prerequisite, or record a human-owned blocker and yield. Claim each queued item (step 7) before anyone starts Phases 0–6 on it.
 28. **Review others' ready changes.** Changes from other agents or models go to the Annex reviewer (step 16), who may approve and merge. Never unattended-merge human-authored changes or unapproved rule diffs. Implementer identity never self-merges; if the forge blocks approval under that login, use the Annex reviewer fallback.
 29. **Drain owned open changes.** Reviewer merges accepted work that is green on required proof. In-scope findings: one fix pass on the same change, then one re-review (step 16). Leftovers become capped residuals. Do not stuff out-of-scope work into the change.
-30. **Run work.** A skip decision starts nothing. Each implement seat runs **Phases 0–6** on one claimed item and returns a structured record: item, change, exact proof commands and counts, reverse dependents, docs item, review result, outcome. Parallel seats only on disjoint scopes and hot files; serialize shared live harnesses. Identity-proof the workspace (steps 1–3) on every seat.
+30. **Run work.** A skip from step 24 starts nothing. Each implement seat runs **Phases 0–6** on one claimed item and returns a structured record: item, change, exact proof commands and counts, reverse dependents, docs item, review result, outcome. Parallel seats only on disjoint scopes and hot files; serialize shared live harnesses. Identity-proof the workspace (steps 1–3) on every seat. On wait exhaustion, record a structured failure and continue.
 31. **Merge this run's clean changes** via the reviewer, same rule as step 28. Never the implementer.
 32. **Follow up this run** (same as step 26) on new changes and leftover blockers.
 33. **Consolidate conflicts.** When open changes conflict with each other, serialize them (merge one, update the other), or, where the Annex follow-up row allows, combine them into one change that passes full blast-radius proof (step 14) *before* it opens; then close the superseded changes.
