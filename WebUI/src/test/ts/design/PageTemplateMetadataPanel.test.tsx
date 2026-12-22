@@ -1,0 +1,257 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as pageTemplateLayoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
+import type { PageTemplateHtmlMetadata } from "../../../main/ts/api/design/types";
+import { PageTemplateMetadataPanel } from "../../../main/ts/design/PageTemplateMetadataPanel";
+import { DESIGN_MSG } from "../../../main/ts/design/messages";
+
+vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", () => ({
+  loadPageTemplateHtmlMetadata: vi.fn(),
+  savePageTemplateHtmlMetadata: vi.fn(),
+}));
+
+const loadPageTemplateHtmlMetadata = vi.mocked(
+  pageTemplateLayoutApi.loadPageTemplateHtmlMetadata,
+);
+const savePageTemplateHtmlMetadata = vi.mocked(
+  pageTemplateLayoutApi.savePageTemplateHtmlMetadata,
+);
+
+function metadataFixture(
+  overrides?: Partial<PageTemplateHtmlMetadata>,
+): PageTemplateHtmlMetadata {
+  return {
+    id: "tpl-1",
+    additionalHeadContent: "<meta name=\"head\">",
+    afterBodyStartContent: "after-start",
+    beforeBodyCloseContent: "before-close",
+    protectedRegion: "region-1",
+    protectedRegionText: "Region text",
+    description: "desc",
+    docType: {
+      selected: "custom",
+      options: [
+        { option: "xhtml", value: "<!DOCTYPE xhtml>" },
+        { option: "html5", value: "<!DOCTYPE html>" },
+        { option: "custom", value: "<!DOCTYPE custom>" },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+function renderPanel() {
+  const onBack = vi.fn();
+  render(<PageTemplateMetadataPanel idOrName="tpl-1" onBack={onBack} />);
+  return { onBack };
+}
+
+describe("PageTemplateMetadataPanel (#8825)", () => {
+  beforeEach(() => {
+    (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
+      message: (key: string) => key,
+    };
+    vi.clearAllMocks();
+    loadPageTemplateHtmlMetadata.mockResolvedValue(metadataFixture());
+    savePageTemplateHtmlMetadata.mockResolvedValue(undefined);
+  });
+
+  it("shows the loading region until metadata resolves, then renders all fields", async () => {
+    let resolveLoad!: (v: PageTemplateHtmlMetadata) => void;
+    loadPageTemplateHtmlMetadata.mockReturnValue(
+      new Promise((resolve) => {
+        resolveLoad = resolve;
+      }),
+    );
+    renderPanel();
+    expect(screen.getByTestId("design-layout-metadata-panel")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-metadata-loading")).toHaveTextContent(
+      DESIGN_MSG.PT_METADATA_LOADING,
+    );
+    expect(screen.queryByTestId("design-layout-metadata-head")).toBeNull();
+    expect(screen.queryByTestId("design-layout-metadata-save")).toBeNull();
+
+    resolveLoad(metadataFixture());
+    expect(await screen.findByTestId("design-layout-metadata-head")).toHaveValue(
+      "<meta name=\"head\">",
+    );
+    expect(screen.getByTestId("design-layout-metadata-after-body-start")).toHaveValue(
+      "after-start",
+    );
+    expect(
+      screen.getByTestId("design-layout-metadata-before-body-close"),
+    ).toHaveValue("before-close");
+    expect(screen.getByTestId("design-layout-metadata-protected-region")).toHaveValue(
+      "region-1",
+    );
+    expect(
+      screen.getByTestId("design-layout-metadata-protected-region-text"),
+    ).toHaveValue("Region text");
+    expect(screen.queryByTestId("design-layout-metadata-loading")).toBeNull();
+    expect(loadPageTemplateHtmlMetadata).toHaveBeenCalledWith("tpl-1");
+  });
+
+  it("preselects the custom doctype kind and shows its editable value", async () => {
+    renderPanel();
+    const custom = await screen.findByTestId(
+      "design-layout-metadata-doctype-custom",
+    );
+    expect(custom).toHaveValue("<!DOCTYPE custom>");
+    expect(screen.getByTestId("design-layout-metadata-doctype")).toHaveValue(
+      "custom",
+    );
+  });
+
+  it("maps a legacy PERC_HTML5 selection to the html5 kind and hides the custom editor", async () => {
+    loadPageTemplateHtmlMetadata.mockResolvedValue(
+      metadataFixture({
+        docType: {
+          selected: "PERC_HTML5",
+          options: [
+            { option: "xhtml", value: "<!DOCTYPE xhtml>" },
+            { option: "html5", value: "<!DOCTYPE html>" },
+            { option: "custom", value: "<!DOCTYPE custom>" },
+          ],
+        },
+      }),
+    );
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    expect(screen.getByTestId("design-layout-metadata-doctype")).toHaveValue(
+      "html5",
+    );
+    expect(
+      screen.queryByTestId("design-layout-metadata-doctype-custom"),
+    ).toBeNull();
+  });
+
+  it("calls onBack from the back button", async () => {
+    const { onBack } = renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves edited fields with the custom doctype value written back into its option", async () => {
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "<meta name=\"edited\">" },
+    });
+    fireEvent.change(screen.getByTestId("design-layout-metadata-protected-region"), {
+      target: { value: "region-2" },
+    });
+    fireEvent.change(
+      screen.getByTestId("design-layout-metadata-doctype-custom"),
+      { target: { value: "<!DOCTYPE mine>" } },
+    );
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("design-layout-metadata-notice"),
+      ).toHaveTextContent(DESIGN_MSG.PT_METADATA_SAVED),
+    );
+    expect(savePageTemplateHtmlMetadata).toHaveBeenCalledTimes(1);
+    const saved = savePageTemplateHtmlMetadata.mock.calls[0][0];
+    expect(saved.additionalHeadContent).toBe("<meta name=\"edited\">");
+    expect(saved.protectedRegion).toBe("region-2");
+    expect(saved.docType.selected).toBe("custom");
+    expect(
+      saved.docType.options.find((o) => o.option === "custom")?.value,
+    ).toBe("<!DOCTYPE mine>");
+    expect(
+      saved.docType.options.find((o) => o.option === "html5")?.value,
+    ).toBe("<!DOCTYPE html>");
+  });
+
+  it("saves the chosen non-custom kind by key when the operator switches the select", async () => {
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.change(screen.getByTestId("design-layout-metadata-doctype"), {
+      target: { value: "html5" },
+    });
+    expect(
+      screen.queryByTestId("design-layout-metadata-doctype-custom"),
+    ).toBeNull();
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() =>
+      expect(savePageTemplateHtmlMetadata).toHaveBeenCalledTimes(1),
+    );
+    const saved = savePageTemplateHtmlMetadata.mock.calls[0][0];
+    expect(saved.docType.selected).toBe("html5");
+  });
+
+  it("clears the saved notice when a field is edited afterwards", async () => {
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await screen.findByTestId("design-layout-metadata-notice");
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "changed again" },
+    });
+    expect(screen.queryByTestId("design-layout-metadata-notice")).toBeNull();
+  });
+
+  it("shows the save error with the underlying message and keeps fields editable", async () => {
+    savePageTemplateHtmlMetadata.mockRejectedValue(new Error("save down"));
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    expect(await screen.findByTestId("design-layout-metadata-error")).toHaveTextContent(
+      `${DESIGN_MSG.PT_METADATA_SAVE_ERROR} save down`,
+    );
+    expect(screen.getByTestId("design-layout-metadata-head")).not.toBeDisabled();
+    expect(screen.queryByTestId("design-layout-metadata-notice")).toBeNull();
+  });
+
+  it("disables fields and save while a save is pending", async () => {
+    let resolveSave!: () => void;
+    savePageTemplateHtmlMetadata.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() =>
+      expect(screen.getByTestId("design-layout-metadata-save")).toBeDisabled(),
+    );
+    expect(screen.getByTestId("design-layout-metadata-head")).toBeDisabled();
+    resolveSave();
+    await screen.findByTestId("design-layout-metadata-notice");
+    expect(screen.getByTestId("design-layout-metadata-save")).not.toBeDisabled();
+  });
+
+  it("surfaces an API load failure with its status and renders no editor", async () => {
+    loadPageTemplateHtmlMetadata.mockRejectedValue({
+      status: 500,
+      statusText: "Server Error",
+      body: "",
+    });
+    renderPanel();
+    expect(await screen.findByTestId("design-layout-metadata-error")).toHaveTextContent(
+      `${DESIGN_MSG.PT_METADATA_LOAD_ERROR} (500)`,
+    );
+    expect(screen.queryByTestId("design-layout-metadata-head")).toBeNull();
+    expect(screen.queryByTestId("design-layout-metadata-save")).toBeNull();
+    expect(screen.queryByTestId("design-layout-metadata-loading")).toBeNull();
+  });
+});
