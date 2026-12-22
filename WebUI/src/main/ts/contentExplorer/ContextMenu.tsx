@@ -74,7 +74,7 @@ export interface ContextMenuProps {
   onInvoke?: (actionName: string, action: MenuAction) => void;
   /** Triggered when the user closes the menu without selecting (Escape / blur). */
   onClose?: () => void;
-  /** Optional ARIA label; defaults to "Context menu". */
+  /** Optional ARIA label; defaults to the localized context-menu label. */
   ariaLabel?: string;
   /** Optional CSS class name for the menu container. */
   className?: string;
@@ -238,7 +238,7 @@ export function ContextMenu(props: ContextMenuProps): React.JSX.Element {
   return (
     <div
       role={showError ? "alertdialog" : "menu"}
-      aria-label={ariaLabel ?? "Context menu"}
+      aria-label={ariaLabel ?? message(EXPLORER_MSG.CONTEXT_MENU_ARIA)}
       className={className}
       data-testid="context-menu"
       tabIndex={-1}

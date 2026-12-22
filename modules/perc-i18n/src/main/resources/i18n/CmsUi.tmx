@@ -36820,5 +36820,12 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.workflow.view@//Sites/MySite/folder">
       <tuv xml:lang="en-us"><seg>//Sites/MySite/folder</seg></tuv>
     </tu>
+    <!-- #8900 (parent #4530): contentExplorer default aria-label fallbacks (ActionToolbar, ContextMenu) externalized to EXPLORER_MSG keys; lou draft mirrors en-us pending non-en backfill (same pattern as existing explorer TUs). -->
+    <tu tuid="perc.ui.explorer@Action toolbar">
+      <tuv xml:lang="en-us"><seg>Action toolbar</seg></tuv>
+    <tuv xml:lang="lou"><seg>Action toolbar</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Context menu">
+      <tuv xml:lang="en-us"><seg>Context menu</seg></tuv>
+    <tuv xml:lang="lou"><seg>Context menu</seg></tuv></tu>
   </body>
 </tmx>

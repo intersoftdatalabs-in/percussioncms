@@ -63,6 +63,29 @@ describe("ActionToolbar", () => {
     );
   });
 
+  it("defaults aria-label to the catalogued Action toolbar label when not supplied (#8900)", () => {
+    render(<ActionToolbar actions={ACTIONS} />);
+    expect(screen.getByRole("toolbar").getAttribute("aria-label")).toBe(
+      "Action toolbar",
+    );
+    expect(EXPLORER_MSG.ACTION_TOOLBAR_ARIA).toBe(
+      "perc.ui.explorer@Action toolbar",
+    );
+  });
+
+  it("routes the default toolbar aria-label through the TMX catalog (#8900)", () => {
+    window.I18N = {
+      message: (key: string) =>
+        key === EXPLORER_MSG.ACTION_TOOLBAR_ARIA
+          ? "CATALOG_ACTION_TOOLBAR"
+          : key.slice(key.lastIndexOf("@") + 1),
+    };
+    render(<ActionToolbar actions={ACTIONS} />);
+    const label = screen.getByRole("toolbar").getAttribute("aria-label");
+    delete window.I18N;
+    expect(label).toBe("CATALOG_ACTION_TOOLBAR");
+  });
+
   it("passes the zero serious/critical axe-core gate (populated state)", async () => {
     const { container } = render(<ActionToolbar actions={ACTIONS} ariaLabel="Item actions" />);
     await renderA11yGate(container);

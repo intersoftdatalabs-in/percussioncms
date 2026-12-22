@@ -422,7 +422,7 @@ export function ActionToolbar(props: ActionToolbarProps): React.JSX.Element {
     <div
       ref={rootRef}
       role="toolbar"
-      aria-label={ariaLabel ?? "Action toolbar"}
+      aria-label={ariaLabel ?? message(EXPLORER_MSG.ACTION_TOOLBAR_ARIA)}
       data-testid="action-toolbar"
       className={className}
       style={toolbarStyle}
