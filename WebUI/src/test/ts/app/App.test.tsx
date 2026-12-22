@@ -7,6 +7,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../../main/ts/app/App";
 import type { SpaBootstrap } from "../../../main/ts/app/bootstrap/types";
+import { message, MSG } from "../../../main/ts/i18n/message";
 
 vi.mock("../../../main/ts/api/home/homeApi", async (importOriginal) => {
   const actual =
@@ -460,5 +461,29 @@ describe("App shell", { timeout: APP_SHELL_TEST_TIMEOUT }, () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("labels the unavailable route placeholder from the message catalog (#8846)", async () => {
+    window.history.replaceState({}, "", "/cm/app/unavailable");
+    render(
+      <App
+        bootstrap={bootstrap}
+        entrySearch="?entry=home"
+        basename="/cm/app"
+      />,
+    );
+    expect(
+      await screen.findByTestId(
+        "route-unavailable",
+        {},
+        { timeout: SHELL_TIMEOUT },
+      ),
+    ).toBeTruthy();
+    expect(screen.getByTestId("route-unavailable-title").textContent).toBe(
+      message(MSG.APP.SHELL.UNAVAILABLE_TITLE),
+    );
+    expect(screen.getByTestId("route-unavailable-title").textContent).toBe(
+      "Unavailable",
+    );
   });
 });

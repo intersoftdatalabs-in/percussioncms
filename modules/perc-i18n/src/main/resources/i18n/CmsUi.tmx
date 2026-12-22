@@ -36810,5 +36810,15 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="en-us"><seg>AUTH</seg></tuv></tu>
     <tu tuid="perc.ui.editor@section-1">
       <tuv xml:lang="en-us"><seg>section-1</seg></tuv></tu>
+    <!-- #8846: shell-leftover aria-label / placeholder externalization (parent #4530); new en-us keys referenced from WebUI/src/main/ts/{workflowAdmin,home,design,app}; non-en locales back-fill via i18n_translate.py. -->
+    <tu tuid="perc.ui.app.shell@Unavailable">
+      <tuv xml:lang="en-us"><seg>Unavailable</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.design.modern@Design sections">
+      <tuv xml:lang="en-us"><seg>Design sections</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.workflow.view@//Sites/MySite/folder">
+      <tuv xml:lang="en-us"><seg>//Sites/MySite/folder</seg></tuv>
+    </tu>
   </body>
 </tmx>

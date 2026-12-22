@@ -223,7 +223,7 @@ export const WorkflowSiteAssign: React.FC<WorkflowSiteAssignProps> = ({
                 type="text"
                 value={customPath}
                 disabled={jobState === "inProgress"}
-                placeholder="//Sites/MySite/folder"
+                placeholder={message(WF_ADMIN_MSG.SITE_PATH_PLACEHOLDER)}
                 onChange={(e) => {
                   setCustomPath(e.target.value);
                   setSelectedPath("");

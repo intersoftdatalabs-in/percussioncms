@@ -19,6 +19,7 @@ import React from "react";
 import { BrandBar, BrandFooter } from "../ui-themes/components";
 import { ThemeProvider } from "../ui-themes/ThemeProvider";
 import type { SpaLandingBootstrap } from "../login/types";
+import { message, MSG } from "../i18n/message";
 
 export interface LandingShellProps {
   bootstrap?: SpaLandingBootstrap;
@@ -102,7 +103,7 @@ export function LandingShell({
               . Feature routes (Home, Publish, Admin, …) land next; this page
               proves the front-door login → SPA path.
             </p>
-            <nav style={navStyle} aria-label="Temporary navigation">
+            <nav style={navStyle} aria-label={message(MSG.APP.SHELL.TEMPORARY_NAV)}>
               <a style={linkStyle} href="/cm/app/spa.jsp?entry=home">
                 Home
               </a>

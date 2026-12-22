@@ -32,6 +32,7 @@ import { PublishRoute } from "./routes/PublishRoute";
 import { ProfileRoute } from "./routes/ProfileRoute";
 import { WidgetBuilderRoute } from "./routes/WidgetBuilderRoute";
 import { WorkflowRoute } from "./routes/WorkflowRoute";
+import { message, MSG } from "../i18n/message";
 
 /**
  * Authenticated SPA routes.
@@ -66,7 +67,10 @@ export function AppRoutes(): React.ReactElement {
         <Route
           path="unavailable"
           element={
-            <FeaturePlaceholder title="Unavailable" testId="route-unavailable" />
+            <FeaturePlaceholder
+              title={message(MSG.APP.SHELL.UNAVAILABLE_TITLE)}
+              testId="route-unavailable"
+            />
           }
         />
         <Route path="*" element={<Navigate to="/unavailable" replace />} />

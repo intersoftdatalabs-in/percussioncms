@@ -1826,7 +1826,7 @@ GADGET_DESC_DASHBOARD_CONFIG:
   APP: {
     SHELL: {
       TEMPORARY_NAV: "perc.ui.app.shell@Temporary navigation",
-      UNAVAILABLE_TITLE: "perc.ui.home.modern@Unavailable",
+      UNAVAILABLE_TITLE: "perc.ui.app.shell@Unavailable",
     },
   },
 

@@ -22,6 +22,8 @@ import {
   WorkflowStepList,
   type WorkflowStep,
 } from "../../../main/ts/workflowAdmin/workflow/WorkflowStepList";
+import { message } from "../../../main/ts/i18n/message";
+import { WF_ADMIN_MSG } from "../../../main/ts/workflowAdmin/messages";
 
 const ROLES = ["Author", "Editor"];
 
@@ -31,6 +33,19 @@ function renderList(steps: WorkflowStep[], onChange = vi.fn()) {
 }
 
 describe("WorkflowStepList #8401 fields (#8544)", () => {
+  it("labels the step reorder controls from the message catalog (#8846)", () => {
+    renderList([
+      { name: "Draft", roleNames: [], position: 0, contentValidValue: "n", sortOrder: 1 },
+      { name: "Review", roleNames: ["Editor"], position: 1, contentValidValue: "y", sortOrder: 2 },
+    ]);
+    const up = screen.getAllByLabelText(message(WF_ADMIN_MSG.MOVE_UP));
+    const down = screen.getAllByLabelText(message(WF_ADMIN_MSG.MOVE_DOWN));
+    expect(up).toHaveLength(2);
+    expect(down).toHaveLength(2);
+    expect(up[0].getAttribute("aria-label")).toBe("Move Up");
+    expect(down[0].getAttribute("aria-label")).toBe("Move Down");
+  });
+
   it("displays description, publishing eligibility and sort order columns", () => {
     renderList([
       {
