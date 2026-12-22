@@ -13030,5 +13030,27 @@
     <tu tuid="perc.ui.developer@{0} visible objects">
       <tuv xml:lang="en-us"><seg>{0} visible objects</seg></tuv>
     </tu>
+    <!-- Developer i18n aria-label / placeholder externalization (issue #8824, parent #1690): new en-us keys referenced from WebUI/src/main/ts/developer; non-en locales back-fill via i18n_translate.py. -->
+    <tu tuid="perc.ui.developer@Pipeline application lifecycle">
+      <tuv xml:lang="en-us"><seg>Pipeline application lifecycle</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@qty > 5">
+      <tuv xml:lang="en-us"><seg>qty &gt; 5</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Java/global/…">
+      <tuv xml:lang="en-us"><seg>Java/global/…</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Java/global/percussion/assembly/htmlAssembler">
+      <tuv xml:lang="en-us"><seg>Java/global/percussion/assembly/htmlAssembler</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@https://git.example.com/org/docs.git">
+      <tuv xml:lang="en-us"><seg>https://git.example.com/org/docs.git</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@main">
+      <tuv xml:lang="en-us"><seg>main</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@_config.yaml">
+      <tuv xml:lang="en-us"><seg>_config.yaml</seg></tuv>
+    </tu>
   </body>
 </tmx>

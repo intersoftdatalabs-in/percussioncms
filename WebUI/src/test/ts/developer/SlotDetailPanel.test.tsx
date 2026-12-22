@@ -806,6 +806,9 @@ describe("SlotDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-slot-assoc-tpl"), {
       target: { value: "perc.page" },
     });
+    expect(screen.getByTestId("developer-slot-assoc-add").getAttribute("aria-label")).toBe(
+      DEV_MSG.SLOT_ASSOC_ADD_ARIA,
+    );
     fireEvent.click(screen.getByTestId("developer-slot-assoc-add"));
     fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
     await waitFor(() => {

@@ -419,7 +419,7 @@ export function TemplateCreatePanel({
           style={{ ...inputStyle, fontFamily: "monospace" }}
           value={assembler}
           disabled={busy}
-          placeholder="Java/global/percussion/assembly/htmlAssembler"
+          placeholder={DEV_MSG.TPL_CREATE_ASSEMBLER_PLACEHOLDER}
           onChange={(e) => setAssembler(e.target.value)}
         />
       </div>

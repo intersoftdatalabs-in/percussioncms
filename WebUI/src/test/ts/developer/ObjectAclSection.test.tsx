@@ -7,6 +7,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ObjectAcl } from "../../../main/ts/api/developer/types";
 import { ObjectAclSection } from "../../../main/ts/developer/ObjectAclSection";
+import { DEV_MSG } from "../../../main/ts/developer/messages";
 
 const getAclForObject = vi.fn();
 const saveObjectAcl = vi.fn();
@@ -400,6 +401,9 @@ describe("ObjectAclSection special Default / AnyCommunity UX", () => {
     fireEvent.click(rt);
     expect((rt as HTMLInputElement).checked).toBe(true);
 
+    expect(screen.getByTestId("t-acl-save").getAttribute("aria-label")).toBe(
+      DEV_MSG.ACL_SAVE_ARIA,
+    );
     fireEvent.click(screen.getByTestId("t-acl-save"));
     await waitFor(() => {
       expect(saveObjectAcl).toHaveBeenCalled();

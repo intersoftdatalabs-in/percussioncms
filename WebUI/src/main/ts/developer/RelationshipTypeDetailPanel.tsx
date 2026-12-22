@@ -1575,7 +1575,7 @@ export function RelationshipTypeDetailPanel({
                         value={e.extensionRef}
                         disabled={fieldsDisabled}
                         aria-label={DEV_MSG.RT_COL_EXTREF}
-                        placeholder="Java/global/…"
+                        placeholder={DEV_MSG.RT_EFFECT_EXT_PLACEHOLDER}
                         onChange={(ev) => {
                           const next = [...effectRows];
                           next[i] = { ...next[i], extensionRef: ev.target.value };

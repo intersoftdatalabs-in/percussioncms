@@ -2107,7 +2107,7 @@ export function SlotDetailPanel({
                   <button
                     type="button"
                     data-testid="developer-slot-assoc-add"
-                    aria-label="Add slot association"
+                    aria-label={DEV_MSG.SLOT_ASSOC_ADD_ARIA}
                     disabled={!assocEditable || !newCtGuid.trim() || !newTplGuid.trim()}
                     onClick={addAssociation}
                     style={{

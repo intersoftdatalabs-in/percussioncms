@@ -824,6 +824,9 @@ describe("RelationshipTypeDetailPanel", () => {
     fireEvent.click(screen.getByTestId("developer-rt-effect-add"));
     expect(screen.getByTestId("developer-rt-effect-identity-incomplete")).toBeTruthy();
     expect(screen.getByTestId("developer-rt-lock-save")).toBeDisabled();
+    expect(
+      screen.getByTestId("developer-rt-effect-ext-1").getAttribute("placeholder"),
+    ).toBe(DEV_MSG.RT_EFFECT_EXT_PLACEHOLDER);
     fireEvent.change(screen.getByTestId("developer-rt-effect-ext-1"), {
       target: { value: "Java/global/percussion/generic/sys_CopyField" },
     });

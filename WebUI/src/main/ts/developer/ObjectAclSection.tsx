@@ -1008,7 +1008,7 @@ export function ObjectAclSection({
             <button
               type="button"
               data-testid={`${testIdPrefix}-save`}
-              aria-label="Save object ACL"
+              aria-label={DEV_MSG.ACL_SAVE_ARIA}
               disabled={busy || !dirty}
               onClick={() => void handleSave()}
               style={{

@@ -136,6 +136,9 @@ describe("TemplateCreatePanel", () => {
     fireEvent.change(screen.getByTestId("developer-tpl-create-charset"), {
       target: { value: "UTF-8" },
     });
+    expect(
+      screen.getByTestId("developer-tpl-create-assembler").getAttribute("placeholder"),
+    ).toBe(DEV_MSG.TPL_CREATE_ASSEMBLER_PLACEHOLDER);
     fireEvent.change(screen.getByTestId("developer-tpl-create-assembler"), {
       target: { value: "Java/global/percussion/assembly/velocityAssembler" },
     });

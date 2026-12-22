@@ -5602,7 +5602,7 @@ export function PipelineDetailPanel({
     detail && isAdmin ? (
       <div
         role="toolbar"
-        aria-label="Pipeline application lifecycle"
+        aria-label={DEV_MSG.PIPE_LIFECYCLE_TOOLBAR_ARIA}
         data-testid="developer-pipe-lifecycle"
         style={toolbarStyle}
       >
@@ -7434,7 +7434,7 @@ export function PipelineDetailPanel({
                     onChange={(e) => updateMapperRow(i, { condition: e.target.value })}
                     disabled={fieldsLocked || mapperBusy}
                     style={{ ...textInput, maxWidth: "180px" }}
-                    placeholder="qty > 5"
+                    placeholder={DEV_MSG.PIPE_MAPPER_CONDITION_PLACEHOLDER}
                     autoComplete="off"
                   />
                   <button

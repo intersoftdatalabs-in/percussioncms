@@ -523,6 +523,9 @@ describe("PipelineDetailPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-pipe-lifecycle")).toBeTruthy();
     });
+    expect(screen.getByTestId("developer-pipe-lifecycle").getAttribute("aria-label")).toBe(
+      DEV_MSG.PIPE_LIFECYCLE_TOOLBAR_ARIA,
+    );
     const startBtn = screen.getByTestId("developer-pipe-start") as HTMLButtonElement;
     const stopBtn = screen.getByTestId("developer-pipe-stop") as HTMLButtonElement;
     expect(startBtn.disabled).toBe(false);
@@ -2846,6 +2849,9 @@ describe("PipelineDetailPanel", () => {
     fireEvent.change(screen.getByTestId("developer-pipe-mapper-args-0"), {
       target: { value: "PRE-" },
     });
+    expect(
+      screen.getByTestId("developer-pipe-mapper-condition-0").getAttribute("placeholder"),
+    ).toBe(DEV_MSG.PIPE_MAPPER_CONDITION_PLACEHOLDER);
     fireEvent.change(screen.getByTestId("developer-pipe-mapper-condition-0"), {
       target: { value: "qty > 5" },
     });

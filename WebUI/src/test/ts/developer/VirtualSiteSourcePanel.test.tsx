@@ -108,6 +108,15 @@ describe("VirtualSiteSourcePanel", () => {
     expect(
       (screen.getByTestId("developer-site-virtual-config-file") as HTMLInputElement).value,
     ).toBe("_config.yaml");
+    expect(
+      screen.getByTestId("developer-site-virtual-config-file").getAttribute("placeholder"),
+    ).toBe(DEV_MSG.SITE_VIRT_CONFIG_FILE_PLACEHOLDER);
+    expect(
+      screen.getByTestId("developer-site-virtual-remote-url").getAttribute("placeholder"),
+    ).toBe(DEV_MSG.SITE_VIRT_REMOTE_URL_PLACEHOLDER);
+    expect(
+      screen.getByTestId("developer-site-virtual-branch").getAttribute("placeholder"),
+    ).toBe(DEV_MSG.SITE_VIRT_BRANCH_PLACEHOLDER);
     expect((screen.getByTestId("developer-site-virtual-site-key") as HTMLInputElement).value).toBe(
       "product-docs",
     );
