@@ -204,8 +204,13 @@ function isS3EmptyCredentialsWarningText(text, messageFn) {
  */
 function s3WarningSurfaceSkipReason(detail) {
   return (
-    `skip-with-BUG: publish S3 empty-credentials footer surface unavailable (${detail}). ` +
-    `Product issue: https://github.com/intersoftdatalabs-in/percussioncms/issues/${PRODUCT_ISSUE}`
+    `skip-documented-precondition: #2284 legacy Publish Minuet server-editor footer warning ` +
+    `surface is not provisionable on a fresh H2 QA cell (${detail}). ` +
+    `The retired legacy JSP view (cm/app/index.jsp?view=publish) now redirects to the ` +
+    `modern React Publishing SPA (#8074) with no .perc-site-card / #perc-access-key / ` +
+    `#percFooterAlertTarget chrome; reproducing the footer warning requires the removed ` +
+    `legacy minuet runtime. Product issue: ` +
+    `https://github.com/intersoftdatalabs-in/percussioncms/issues/${PRODUCT_ISSUE}`
   );
 }
 

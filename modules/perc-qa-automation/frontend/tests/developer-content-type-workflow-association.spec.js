@@ -185,18 +185,17 @@ test.describe("Developer workflow association dialog (#6062 / FR §5.5)", () => 
     });
     const panel = page.locator('[data-testid="developer-ct-panel"]');
     const empty = page.locator('[data-testid="developer-ct-empty"]');
-    if ((await panel.count()) === 0 && (await empty.count()) > 0) {
-      test.skip(true, "no content types in the QA catalog");
-      return;
-    }
+    // Fresh H2 QA cells seed content types; an empty catalog is a real
+    // regression, not a skip.
     await expect(panel).toBeVisible({ timeout: 30_000 });
+    await expect(empty).toHaveCount(0);
 
     const catalogBefore = await inPageGetWorkflowCatalog(page);
     expect(catalogBefore.status, "workflow catalog GET should succeed").toBe(200);
-    if (!catalogBefore.workflows || catalogBefore.workflows.length === 0) {
-      test.skip(true, "no workflows in the QA catalog");
-      return;
-    }
+    expect(
+      catalogBefore.workflows && catalogBefore.workflows.length,
+      "workflow catalog must contain at least one workflow on a fresh H2 cell",
+    ).toBeGreaterThan(0);
 
     // Wire-level gate on percPage (no lock needed): an unlocked PUT must be
     // rejected (400/403/409) and the persisted edge set must be identical.
@@ -254,10 +253,10 @@ test.describe("Developer workflow association dialog (#6062 / FR §5.5)", () => 
       await page.locator('[data-testid="developer-ct-back"]').click();
       await expect(panel).toBeVisible({ timeout: 30_000 });
     }
-    if (opened === null) {
-      test.skip(true, "no candidate type accepted a design lock in this cell");
-      return;
-    }
+    expect(
+      opened,
+      "at least one seeded content type must accept a design lock on a fresh H2 cell",
+    ).not.toBeNull();
 
     const wfSection = page.locator('[data-testid="developer-ct-workflows"]');
     await expect(wfSection).toBeVisible();

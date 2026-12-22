@@ -10,7 +10,6 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -53,11 +52,34 @@ async function openAdminShell(page, query) {
   });
 }
 
+function collectConsoleErrors(page) {
+  const errors = [];
+  page.on("pageerror", (err) => {
+    errors.push(String(err && err.message ? err.message : err));
+  });
+  page.on("console", (msg) => {
+    if (msg.type() !== "error") {
+      return;
+    }
+    const text = msg.text();
+    if (/favicon|Download the React DevTools|ResizeObserver|Failed to load resource|net::ERR_/i.test(text)) {
+      return;
+    }
+    errors.push(text);
+  });
+  return errors;
+}
+
 test.describe("Admin Tools ?tool= deep-link @admin-tool-deeplink @admin", () => {
-  test("tool=server-console preselects the Server Console panel", async ({
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(90_000);
+    await loginAsAdmin(page);
+  });
+
+  test("tool=server-console preselects the panel and survives reload @smoke", async ({
     page,
   }) => {
-    await loginAsAdmin(page);
+    const consoleErrors = collectConsoleErrors(page);
     await openAdminShell(page, "entry=admin&tab=tools&tool=server-console");
 
     // Deep-link lands with the console mounted — no tool-tab click needed.
@@ -68,10 +90,27 @@ test.describe("Admin Tools ?tool= deep-link @admin-tool-deeplink @admin", () => 
       page.getByTestId("tool-tab-server-console"),
     ).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    // Reload persistence: the deep-link still selects Server Console.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-admin-shell")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("perc-server-console")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("tool-tab-server-console"),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
   });
 
-  test("unknown tool falls back to the default panel", async ({ page }) => {
-    await loginAsAdmin(page);
+  test("unknown tool falls back to the default panel without echoing input", async ({
+    page,
+  }) => {
+    const consoleErrors = collectConsoleErrors(page);
     await openAdminShell(page, "entry=admin&tab=tools&tool=not-a-tool");
 
     await expect(page.getByTestId("panel-security-audit")).toBeVisible({
@@ -79,5 +118,79 @@ test.describe("Admin Tools ?tool= deep-link @admin-tool-deeplink @admin", () => 
     });
     await expect(page.getByTestId("perc-server-console")).toHaveCount(0);
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-admin-shell")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("panel-security-audit")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("missing, blank, and prototype-key tool params default to security-audit", async ({
+    page,
+  }) => {
+    const consoleErrors = collectConsoleErrors(page);
+
+    for (const query of [
+      "entry=admin&tab=tools",
+      "entry=admin&tab=tools&tool=%20%20",
+      "entry=admin&tab=tools&tool=constructor",
+    ]) {
+      await openAdminShell(page, query);
+      await expect(
+        page.getByTestId("panel-security-audit"),
+        `query ${query} must land on the default panel`,
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId("tool-tab-security-audit")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(page.getByTestId("perc-server-console")).toHaveCount(0);
+      await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    }
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("legacy aliases and case-insensitive tool values resolve to known panels", async ({
+    page,
+  }) => {
+    const consoleErrors = collectConsoleErrors(page);
+
+    await openAdminShell(page, "entry=admin&tab=tools&tool=serverconsole");
+    await expect(page.getByTestId("tool-tab-server-console")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByTestId("perc-server-console")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await openAdminShell(page, "entry=admin&tab=tools&tool=SERVER-CONSOLE");
+    await expect(page.getByTestId("tool-tab-server-console")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByTestId("perc-server-console")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // Retired RxFix deep links fold onto the unified Doctor panel.
+    await openAdminShell(page, "entry=admin&tab=tools&tool=rxfix");
+    await expect(page.getByTestId("panel-doctor")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("tool-tab-doctor")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
   });
 });

@@ -25,15 +25,43 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
+function profileUrl() {
+  return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=profile&_=${Date.now()}`;
+}
+
+async function openPasskeysSection(page) {
+  await page.goto(profileUrl(), { waitUntil: "domcontentloaded" });
+  const securityNav = page.getByTestId("perc-profile-nav-security");
+  if (await securityNav.isVisible().catch(() => false)) {
+    await securityNav.click();
+  }
+  const passkeysSection = page.getByTestId("perc-profile-passkeys");
+  await expect(passkeysSection).toBeVisible({ timeout: 30_000 });
+  return passkeysSection;
+}
+
 test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
-  test("Authenticated Admin registers, renames, and deletes a passkey with virtual authenticator", async ({
+  test("Authenticated Admin registers, validates step-up/cancel, renames, reload-persists, and deletes a passkey @auth @mfa", async ({
     page,
     browserName,
   }) => {
+    // Legitimate precondition: WebAuthn CDP Virtual Authenticator is
+    // Chromium-only (the QA project runs chromium).
     test.skip(
       browserName !== "chromium",
       "WebAuthn CDP virtual authenticator requires Chromium",
     );
+    test.setTimeout(180_000);
+
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      consoleErrors.push(String(err && err.message ? err.message : err));
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
 
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("WebAuthn.enable");
@@ -52,18 +80,12 @@ test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
 
     try {
       await loginAsAdmin(page);
-      await page.goto(
-        `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=profile&_=${Date.now()}`,
-        { waitUntil: "domcontentloaded" },
-      );
+      await openPasskeysSection(page);
 
       const securityNav = page.getByTestId("perc-profile-nav-security");
-      if (await securityNav.isVisible()) {
+      if (await securityNav.isVisible().catch(() => false)) {
         await securityNav.click();
       }
-
-      const passkeysSection = page.getByTestId("perc-profile-passkeys");
-      await expect(passkeysSection).toBeVisible({ timeout: 30_000 });
 
       const uniqueLabel = `Playwright Key ${Date.now()}`;
       const renamedLabel = `Renamed Key ${Date.now()}`;
@@ -84,7 +106,40 @@ test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
       }
       await expect(addedRow).toBeVisible({ timeout: 20_000 });
 
-      await addedRow
+      // Reload persistence: registration survives a fresh profile mount.
+      await openPasskeysSection(page);
+      const persistedRow = page
+        .locator('[data-testid^="perc-profile-passkey-item-"]')
+        .filter({ hasText: uniqueLabel });
+      await expect(persistedRow).toBeVisible({ timeout: 20_000 });
+
+      // Negative path: rename cancel keeps the original label.
+      await persistedRow
+        .locator('[data-testid^="perc-profile-passkey-rename-"]')
+        .click();
+      const renameInput = page.getByTestId("perc-profile-passkey-rename-input");
+      await expect(renameInput).toHaveValue(uniqueLabel);
+      await renameInput.fill("Discarded label");
+      const editingRow = page
+        .locator('[data-testid^="perc-profile-passkey-item-"]')
+        .filter({ has: renameInput });
+      await editingRow.getByRole("button", { name: /cancel/i }).click();
+      await expect(
+        page.locator('[data-testid^="perc-profile-passkey-item-"]').filter({
+          hasText: "Discarded label",
+        }),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid^="perc-profile-passkey-item-"]').filter({
+          hasText: uniqueLabel,
+        }),
+      ).toBeVisible();
+
+      // Rename path.
+      const currentRow = page
+        .locator('[data-testid^="perc-profile-passkey-item-"]')
+        .filter({ hasText: uniqueLabel });
+      await currentRow
         .locator('[data-testid^="perc-profile-passkey-rename-"]')
         .click();
       await page
@@ -97,22 +152,67 @@ test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
         .filter({ hasText: renamedLabel });
       await expect(renamedRow).toBeVisible({ timeout: 20_000 });
 
-      await renamedRow
+      // Reload persistence: renamed label survives a fresh profile mount.
+      await openPasskeysSection(page);
+      const persistedRenamedRow = page
+        .locator('[data-testid^="perc-profile-passkey-item-"]')
+        .filter({ hasText: renamedLabel });
+      await expect(persistedRenamedRow).toBeVisible({ timeout: 20_000 });
+
+      // Delete path: step-up cancel/validation then verified delete.
+      await persistedRenamedRow
         .locator('[data-testid^="perc-profile-passkey-delete-"]')
         .click();
 
-      try {
-        await expect(renamedRow).toHaveCount(0, { timeout: 3_000 });
-      } catch (deleteErr) {
-        if (await stepUpBtn.isVisible()) {
-          await stepUpBtn.click();
-        } else {
-          throw deleteErr;
-        }
+      const deleteStepUpPasskey = page.getByTestId(
+        "perc-profile-passkeys-stepup-passkey",
+      );
+      const deleteStepUpVisible = await deleteStepUpPasskey
+        .waitFor({ state: "visible", timeout: 5_000 })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (deleteStepUpVisible) {
+        const stepUpCancel = page.getByTestId(
+          "perc-profile-passkeys-stepup-cancel",
+        );
+        await expect(stepUpCancel).toBeVisible({ timeout: 5_000 });
+        await stepUpCancel.click();
+        await expect(deleteStepUpPasskey).toHaveCount(0);
+        await expect(persistedRenamedRow).toBeVisible();
+
+        // Re-open delete and exercise step-up empty-code validation.
+        await persistedRenamedRow
+          .locator('[data-testid^="perc-profile-passkey-delete-"]')
+          .click();
+        await expect(deleteStepUpPasskey).toBeVisible({ timeout: 10_000 });
+        await page.getByTestId("perc-profile-passkeys-stepup-submit").click();
+        await expect(
+          page.getByTestId("perc-profile-passkeys-stepup-error"),
+        ).toContainText(/Enter a verification code/i);
+
+        await deleteStepUpPasskey.click();
       }
 
-      await expect(renamedRow).toHaveCount(0, { timeout: 20_000 });
+      await expect(persistedRenamedRow).toHaveCount(0, { timeout: 20_000 });
       await expect(page.getByTestId("perc-profile-passkeys-success")).toBeVisible();
+
+      // Reload persistence: the removed passkey stays gone.
+      await openPasskeysSection(page);
+      await expect(
+        page
+          .locator('[data-testid^="perc-profile-passkey-item-"]')
+          .filter({ hasText: renamedLabel }),
+      ).toHaveCount(0);
+
+      const relevantErrors = consoleErrors.filter(
+        (e) =>
+          !/favicon|Download the React DevTools|ResizeObserver|third-party|Failed to load resource|net::ERR_/i.test(
+            String(e),
+          ),
+      );
+      expect(relevantErrors).toEqual([]);
     } finally {
       try {
         if (authenticatorId) {

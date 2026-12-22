@@ -36,6 +36,12 @@
  *
  * Surface filter tag: {@code @s3-empty-credentials}. Prefer stable selectors
  * ({@code #perc-access-key}, {@code #percFooterAlertTarget}).
+ *
+ * Precondition note: {@code cm/app/index.jsp?view=publish} now redirects to
+ * the modern React Publishing SPA (#8074); the retired legacy Minuet server
+ * editor (with {@code .perc-site-card} / {@code #perc-access-key} /
+ * {@code #percFooterAlertTarget}) cannot be provisioned on a fresh H2 QA cell,
+ * so the live case skips with that exact documented precondition.
  */
 
 const { test, expect } = require("@playwright/test");
@@ -72,17 +78,24 @@ test.describe("Publish S3 empty-credentials footer warning (#2284) @s3-empty-cre
       waitUntil: "domcontentloaded",
     });
 
-    // Site card / publish shell — soft skip if stock H2 has no publish surface.
-    const siteCard = page.locator(".perc-site-card").first();
-    try {
-      await expect(siteCard).toBeVisible({ timeout: 25_000 });
-    } catch {
+    // The modern Publishing SPA shell must load on a fresh H2 cell; the
+    // legacy Minuet server editor (.perc-site-card) is retired (#8074) and
+    // cannot be provisioned there (documented precondition skip).
+    await expect(page.locator('[data-testid="perc-spa-topnav"]')).toBeVisible({
+      timeout: 25_000,
+    });
+    const legacySiteCardCount = await page.locator(".perc-site-card").count();
+    if (legacySiteCardCount === 0) {
       test.skip(
         true,
-        s3WarningSurfaceSkipReason("no .perc-site-card on publish view"),
+        s3WarningSurfaceSkipReason(
+          "modern Publishing SPA rendered with no legacy .perc-site-card",
+        ),
       );
       return;
     }
+    const siteCard = page.locator(".perc-site-card").first();
+    await expect(siteCard).toBeVisible({ timeout: 25_000 });
     await siteCard.click();
 
     // Prefer editing an existing server, else Add Server.
