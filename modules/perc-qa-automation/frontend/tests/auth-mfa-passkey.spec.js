@@ -24,9 +24,45 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { toWebAuthnBaseUrl } = require("./helpers/webauthn-origin");
+const { proofScreenshot } = require("./helpers/proof-shot");
+
+// Chromium rejects WebAuthn ceremonies on IP-literal origins ("127.0.0.1
+// is an invalid domain") regardless of the server-sent rpId, so the QA
+// cell (published as http://127.0.0.1:<port>) must be driven via its
+// localhost hostname for passkey flows. See helpers/webauthn-origin.js
+// and issue #8886.
+const WEBAUTHN_BASE_URL = toWebAuthnBaseUrl(BASE_URL);
 
 function profileUrl() {
-  return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=profile&_=${Date.now()}`;
+  return `${WEBAUTHN_BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=profile&_=${Date.now()}`;
+}
+
+/**
+ * Login establishes the session/CSRF cookies on the BASE_URL origin.
+ * When the WebAuthn flow runs on the rewritten (localhost) origin, carry
+ * those cookies over so the profile SPA stays authenticated there.
+ */
+async function carrySessionToWebAuthnOrigin(page) {
+  if (WEBAUTHN_BASE_URL === BASE_URL) {
+    return;
+  }
+  let baseHost = "";
+  try {
+    baseHost = new URL(BASE_URL).hostname;
+  } catch {
+    return;
+  }
+  const cookies = await page.context().cookies();
+  const carried = cookies
+    .filter(
+      (cookie) =>
+        String(cookie.domain || "").replace(/^\./, "") === baseHost,
+    )
+    .map((cookie) => ({ ...cookie, domain: "localhost" }));
+  if (carried.length > 0) {
+    await page.context().addCookies(carried);
+  }
 }
 
 async function openPasskeysSection(page) {
@@ -80,6 +116,7 @@ test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
 
     try {
       await loginAsAdmin(page);
+      await carrySessionToWebAuthnOrigin(page);
       await openPasskeysSection(page);
 
       const securityNav = page.getByTestId("perc-profile-nav-security");
@@ -105,6 +142,10 @@ test.describe("WebAuthn Passkeys Management @auth @mfa @passkey", () => {
         await stepUpBtn.click();
       }
       await expect(addedRow).toBeVisible({ timeout: 20_000 });
+
+      // C5 live-proof capture (#8886): registered passkey row on the
+      // profile Security surface, at the passing assertion point.
+      await proofScreenshot(addedRow, "issue-8886-passkey-row.png");
 
       // Reload persistence: registration survives a fresh profile mount.
       await openPasskeysSection(page);
