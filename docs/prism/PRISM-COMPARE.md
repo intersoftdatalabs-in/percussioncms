@@ -24,7 +24,7 @@ code + proof            the ship
 
 **OpenSpec** is change-scoped spec-driven development: explore (thinking, no code) → change artifacts → apply → archive into durable specs. Strong rule: do not implement from chat; implement from the change. A filled `tasks.md` can still ship a layer-split increment with no companions and no blast-radius proof.
 
-**BMAD** (Breakthrough Method for Agile AI-Driven Development, and similar “MAD” persona packs) is *who speaks*: many specialist agents and a lot of ceremony. It can improve stories. It does not extract a portable gate set.
+**BMAD** (Breakthrough Method for Agile AI-Driven Development) is *who speaks*: many specialist agents and a lot of ceremony. It can improve stories. It does not extract a portable gate set.
 
 **PRISM** is *how the factory is allowed to move*: constitution → project contract → portable gates. Change-class completeness, workspace-local proof, human stop on rule diffs, reviewer-held merge, close gate. It does not write a product spec. A PHP, VB.NET, Roblox, or Java repo fills the Instantiation Annex. OpenSpec and Spec Kit stay optional for discovery.
 
