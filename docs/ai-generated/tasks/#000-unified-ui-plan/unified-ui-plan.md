@@ -92,7 +92,7 @@ Status meanings:
 
 | Surface  |             Entry             |          Status          |                                                                 Notes                                                                 |
 |----------|-------------------------------|--------------------------|---------------------------------------------------------------------------------------------------------------------------------------|
-| **Home** | `/cm/app/home`, `?entry=home` | **Partial — SPA shipped** | `HomeShell` renders all six SPA sections on `/home/*` from REST; formal acceptance checklist below still pending sign-off |
+| **Home** | `/cm/app/home`, `?entry=home` | **Partial — SPA shipped** | `HomeShell` renders all six SPA sections on `/home/*` from REST; acceptance checklist below verified 2026-12-22 (#8830) — 9/10 items carry file:line/test evidence, the manual-smoke sign-off item remains open, so Home stays Partial |
 
 **Home sections (each must work):** all six are implemented under
 `WebUI/src/main/ts/home/sections/` and surfaced by `HomeShell`:
@@ -108,16 +108,19 @@ Status meanings:
 
 **Home acceptance checklist (all required):**
 
-- [ ] Fresh login lands on Home (correct role homepage metadata)
-- [ ] Section tabs switch and deep links (`/home/gadgets`) work + refresh (path URL)
-- [ ] Each section loads real data against live REST (not forever loading / silent fail)
-- [ ] Open item navigates to a working editor path
-- [ ] Create wizards finish without dead ends
-- [ ] Gadgets usable for default set (no blank shell)
-- [ ] TMX labels (no raw keys for primary chrome)
-- [ ] Non-admin / admin differences correct
-- [ ] Vitest for non-trivial logic; manual smoke on docker/dev CMS recorded
-- [ ] No dependency on classic CUI Home for the same job
+Verified 2026-12-22 (#8830) against `origin/main` code, Vitest, and Playwright specs.
+Each item cites its evidence; the one genuinely unverified item stays unchecked with its gap.
+
+- [x] Fresh login lands on Home (correct role homepage metadata) — post-login default is the `/cm/app/` dispatcher (`WebUI/src/main/ts/login/redirect.ts:31`), which resolves `PSRoleService.getUserHomepage()` (`WebUI/src/main/webapp/cm/app/index.jsp:491`; `PSRoleService.java:524` in `projects/sitemanage` — user override > role resolve > Home, role-gated views fail closed to `home` via `PSDefaultLandingView`); the SPA index route redirects to `/home` (`app/routes.tsx:48`). Live-cell proof: `bug-3219-nav-homepage-landing.spec.js` (dispatcher default + Architecture-preference landing). Note: a user/role homepage preference for Architecture/Navigation intentionally lands there instead of Home.
+- [x] Section tabs switch and deep links (`/home/gadgets`) work + refresh (path URL) — routes `home` and `home/:section` (`app/routes.tsx:49-50`); `HomeRoute.tsx` reads the section param and navigates on tab change; `HomeShell.tsx` syncs the active section from the route param and `home/deepLinkMap.ts` maps legacy `initialScreen` values. Vitest: `HomeShell.test.tsx:96,103,113`. Live-cell: `home-deep-links-sc-007.spec.js`. Refresh re-enters the same `home/:section` BrowserRouter path via the standard SPA fallback; no dedicated reload assertion exists in the home specs (test-level gap only).
+- [x] Each section loads real data against live REST (not forever loading / silent fail) — Recent: `fetchRecentItems` with loading/error/empty states (`RecentSection.tsx:51-113`); Bookmarks: `fetchMyContent` with a retryable error block (`BookmarksSection.tsx:74-108,158-190`); Library: `fetchSites`/`fetchFolderChildren` (`LibrarySection.tsx:420-451`); Search: submit + error alert (`SearchSection.tsx:107,197-219`). Live-cell specs: `home-react-editor.spec.js`, `home-search-filters-row-actions-8543.spec.js`.
+- [x] Open item navigates to a working editor path — `HomeShell.tsx:84-100` (`openHomeItem` → `openEditorHost`, folders stay on Home); `editor/openEditorHost.ts:134`. Vitest: `HomeShell.test.tsx:126,143` (React editor host, not leftover `view=editor`; folders do not open). Live-cell: `home-react-editor.spec.js`.
+- [x] Create wizards finish without dead ends — `CreateWizard.tsx:73-79` mounts the Page, Asset, and Blog wizards. Vitest: `CreateWizard.test.tsx` (chooser incl. blog wizard `:73,106`), `PageWizard.test.tsx`, `AssetWizard.test.tsx`. Live-cell: `home-create-content-item-8174.spec.js`, `bug-3529-home-create-page-templates.spec.js`.
+- [x] Gadgets usable for default set (no blank shell) — `Dashboard.tsx:154-223` (`DEFAULT_GADGET_IDS`/`DEFAULT_GADGETS` fallback renders the default widget set when no saved layout exists); `GadgetsSection.tsx:29-33` embeds `Dashboard` with the bootstrap user. Vitest: `GadgetsSection.test.tsx:28`, `HomeShell.test.tsx:67`. Fresh-H2 live-cell: `bug-6399-home-gadgets-fresh-h2.spec.js` (default-set gadget REST returns 200, not 500). Widgets without a REST peer render an explicit "not available" placeholder (`Dashboard.tsx:149-153`), never a blank tile.
+- [x] TMX labels (no raw keys for primary chrome) — Home chrome resolves through the TMX `message(MSG…)` wrapper (`i18n/message.ts:133-134`, `HOME_TITLE`/`SECTION_RECENT`); a missing catalog entry falls back to the text after `@` in the key (`fallbackLabelFromKey`), never the raw `perc.ui…` key. Catalog entries: `modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx` (`perc.ui.home@My Recent`, `perc.ui.home.modern@Home`/`@Gadgets`). Vitest: `dashboardGadgetI18n.test.tsx`. Live-cell: `home-gadgets-i18n.spec.js`, `bug-1876-home-gadget-locale.spec.js`, `bug-1608-1609-login-locale.spec.js`.
+- [x] Non-admin / admin differences correct — `topNavConfig.ts:88-102` (`topNavItemIds`: Admin item is admin-only; Architecture/Developer/Publish are admin-or-designer); Library empty-state copy differs for admins (`LibrarySection.tsx:194`); homepage landing fails closed for role-gated views (`cm/app/index.jsp:481-491`, `PSDefaultLandingView`). Vitest: `topNavConfig.test.ts:29,43,52,69`.
+- [ ] Vitest for non-trivial logic; manual smoke on docker/dev CMS recorded — **partially verified; gap remains.** Vitest suites exist for the Home logic (`home/HomeShell.test.tsx`, `home/homeApi.test.ts`, `home/CreateWizard.test.tsx`, `dashboard/*`) and automated live-cell smoke exists as the Playwright surface specs cited above. **Gap:** no recorded human manual-smoke sign-off artifact for this checklist exists in-repo, and the #8830 docs verification did not run a live-cell manual smoke — this item stays unchecked until a human records a docker/dev manual pass.
+- [x] No dependency on classic CUI Home for the same job — there is no `WebUI/war/cui/` tree; `cm/app/index.jsp` dispatches the `home` view to SPA `entry=home` (`index.jsp:305`) and the retired `dash`/`dashboard` views to the Home gadgets section; Home sections call typed REST only (`api/home/homeApi.ts`). The residual `cm/cui/components/*` strings are CSRF-guard exemptions (`Owasp.CsrfGuard.properties:231,259`), not a Home dependency.
 
 **Home exit criteria:** checklist green → mark Home **Accepted** → remove any remaining classic Home peers still reachable from product nav.
 
@@ -185,8 +188,8 @@ Earlier plans used **Track A = Dojo→jQuery** and **Track B = React**. That spl
 |                      Fact                       |                                                 Status                                                  |
 |-------------------------------------------------|---------------------------------------------------------------------------------------------------------|
 | Vendored Dojo 0.4.3 under ApplicationFiles      | **Removed** (security; e.g. #1197)                                                                      |
-| Residual `ps.*` AA code / compat shims          | **Debt** — replace with React or delete when AA is rewritten; **not** a jQuery product investment track |
-| install-dojo.xml / residual `dojo.*` call sites | Cleanup when safe; not a parallel roadmap                                                               |
+| Residual `ps.*` AA code / compat shims          | **Removed** (#8541) — `ps/**`, the `sos/widget/ImageGallery.js` shim, and the AA header/action-bar/footer fragments are deleted; surviving call sites were cleaned, not carried as debt |
+| install-dojo.xml / residual `dojo.*` call sites | **Removed** — `install-dojo.xml` deleted and no longer invoked from `install.xml`; surviving XSL/Java call sites carry no Dojo references (guarded by `PSLegacyUiRetirementTest`; verified #8830) |
 
 ---
 

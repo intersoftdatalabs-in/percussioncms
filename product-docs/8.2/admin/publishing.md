@@ -1988,6 +1988,36 @@ only the description, copying one, and deleting one are separate actions. Removi
 parameter is described below and is not this action. Changing one parameter value is
 described after that and is not this action.
 
+### Browse for a location scheme parameter path (Design)
+
+From **Publish** (`spa.jsp?entry=publish&section=design`), open **Design** then
+**Contexts / schemes**, choose a **context**, and open a location scheme (for example
+**Add location scheme**). In the scheme editor, **Show site root / path browser** mounts the
+site-root browser; **Hide site root / path browser** closes it. The browser starts at the CMS
+root path `//Sites` and lists that folder's children from the pathmanagement folder API
+(`GET /services/pathmanagement/path/folder<path>`) — the same folder listing the Home
+**Library** section uses.
+
+The toolbar shows the path being browsed. **Up** moves to the parent folder (at the root it
+stays at `/`). Choosing a **folder** row opens that folder and copies its path into the
+scheme parameter **value** field. Choosing a **file** row copies its path into the value
+field only; the browser stays in the current folder. **Use this path** copies the path
+currently shown in the toolbar into the value field without changing folders.
+
+Selecting a path only fills the value field. Nothing is saved until you save the scheme
+itself, and browsing creates no folders or items. Closing (**Hide**) and reopening the
+browser starts again at `//Sites`.
+
+When a folder has no children (or the path no longer exists) the browser shows **Empty
+folder or path not found.** When the folder request fails, the list empties and an alert
+shows the generic publish error instead of partial results. While a folder loads, a loading
+message replaces the list.
+
+The **Up**, **Use this path**, and empty-folder labels are fixed English text in the current
+build; they do not follow the session locale. The folder/file icons in each row are
+decorative — the row name, and whether choosing it navigates (folder) or only selects
+(file), is the behavior to rely on.
+
 ### Remove one location scheme parameter (Design)
 
 From **Publish** (`spa.jsp?entry=publish&section=design`), open **Design** then
