@@ -98,6 +98,7 @@ import type {
 import { fetchSites } from "../api/home/homeApi";
 import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { resolveCurrentUserIdentities } from "../contentExplorer/currentUserIdentities";
+import { useExplorerConfirmDialog } from "../contentExplorer/useExplorerConfirmDialog";
 import { SiteCopyWizard } from "../contentExplorer/wizards/SiteCopyWizard";
 import { SiteCreateWizard } from "../contentExplorer/wizards/SiteCreateWizard";
 import { catalogColors } from "../developer/catalogStyles";
@@ -144,9 +145,11 @@ export interface ArchitectureShellProps {
    */
   embedded?: boolean;
   /**
-   * Optional confirm hook (tests). Defaults to {@code window.confirm}.
+   * Optional confirm hook (tests). Defaults to the in-app
+   * {@code ExplorerConfirmDialog} (#8769). A synchronous boolean return
+   * stays valid; the shell awaits either shape.
    */
-  confirmFn?: (message: string) => boolean;
+  confirmFn?: (message: string) => boolean | Promise<boolean>;
   /**
    * When false, landing dialog uses page-id field instead of ContentBrowser
    * (unit tests). Default true.
@@ -212,9 +215,13 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
   loadFolderProperties,
   saveFolderProperties: saveFolderPropertiesProp,
 }) => {
+  /** In-app confirm (#8769); Cancel/Escape/unmount resolve false. */
+  const dialogs = useExplorerConfirmDialog("architecture-confirm");
+  const confirmViaDialog = dialogs.confirm;
   const confirmAction = useCallback(
-    (msg: string) => (confirmFn ? confirmFn(msg) : window.confirm(msg)),
-    [confirmFn],
+    async (msg: string): Promise<boolean> =>
+      confirmFn ? await confirmFn(msg) : await confirmViaDialog(msg),
+    [confirmFn, confirmViaDialog],
   );
   const bootstrap = useSpaBootstrap();
   const currentUserIdentities = useMemo(() => {
@@ -1098,7 +1105,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     [selectedNode, treeRoot, runMutation],
   );
 
-  const onConvertToFolder = useCallback(() => {
+  const onConvertToFolder = useCallback(async () => {
     if (!selectedNode || !treeRoot) return;
     if (!canConvertSectionToFolder(treeRoot, selectedNode, blogIds)) {
       setMutationError(
@@ -1109,10 +1116,10 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
       return;
     }
     const msg = ARCH_MSG.CONVERT_CONFIRM.split("{0}").join(selectedNode.title);
-    if (!confirmAction(msg)) {
+    const nodeId = selectedNode.id;
+    if (!(await confirmAction(msg))) {
       return;
     }
-    const nodeId = selectedNode.id;
     void runMutation(async () => {
       await convertSectionToFolder(nodeId);
       setSelectedNodeId(null);
@@ -1138,7 +1145,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     [selectedSite, createParent, runMutation],
   );
 
-  const onDelete = useCallback(() => {
+  const onDelete = useCallback(async () => {
     if (!selectedNode || !treeRoot) return;
     if (!canDeleteNavNode(treeRoot, selectedNode)) {
       setMutationError(ARCH_MSG.DELETE_ROOT_BLOCKED);
@@ -1146,11 +1153,11 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     }
     // Avoid String#replace $`/$& injection from user-controlled titles.
     const msg = ARCH_MSG.DELETE_CONFIRM.split("{0}").join(selectedNode.title);
-    if (!confirmAction(msg)) {
-      return;
-    }
     const nodeId = selectedNode.id;
     const sectionType = selectedNode.sectionType;
+    if (!(await confirmAction(msg))) {
+      return;
+    }
     void runMutation(async () => {
       if (isSectionLinkType(sectionType)) {
         const place = findSiblingPlacement(treeRoot, nodeId);
@@ -1218,7 +1225,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     [reloadSites, selectedSite],
   );
 
-  const onDeleteSite = useCallback(() => {
+  const onDeleteSite = useCallback(async () => {
     if (!selectedSite) {
       setMutationError(ARCH_MSG.DELETE_SITE_NEED_SELECTION);
       return;
@@ -1228,7 +1235,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
     }
     const name = selectedSite;
     const msg = ARCH_MSG.DELETE_SITE_CONFIRM.split("{0}").join(name);
-    if (!confirmAction(msg)) {
+    if (!(await confirmAction(msg))) {
       return;
     }
     setMutationBusy(true);
@@ -2139,6 +2146,7 @@ export const ArchitectureShell: React.FC<ArchitectureShellProps> = ({
         }}
         onSubmit={onExternalLinkSubmit}
       />
+      {dialogs.element}
     </div>
   );
 };

@@ -57,6 +57,7 @@ import { deleteFolderItem, findItemById, renameFolderItem } from "../api/content
 import { formatApiError, isApiError, isSessionRedirectError } from "../api/client";
 import { CopyDestinationPickerDialog } from "../contentExplorer/CopyDestinationPickerDialog";
 import { MoveDestinationPickerDialog } from "../contentExplorer/MoveDestinationPickerDialog";
+import { useExplorerConfirmDialog } from "../contentExplorer/useExplorerConfirmDialog";
 import { parsePositiveInt } from "../assembly/assemblyHostUrl";
 import { captureDialogOpener, useDialogEscape, useDialogFocusTrap } from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
@@ -778,8 +779,8 @@ export interface EditorHostProps {
   checkin?: (itemId: string, comment?: string) => Promise<void>;
   /** Admin force check-in of another user's checkout ({@code forceCheckIn/{id}}). */
   forceCheckin?: (itemId: string) => Promise<void>;
-  /** Test seam: confirm force check-in (defaults to {@code window.confirm}). */
-  confirmForceCheckin?: (body: string) => boolean;
+  /** Test seam: confirm force check-in (defaults to the in-app confirm dialog). */
+  confirmForceCheckin?: (body: string) => boolean | Promise<boolean>;
   loadType?: (typeName: string) => Promise<{
     fields?: ContentTypeFieldSummary[];
     childFieldSets?: string[];
@@ -879,12 +880,12 @@ export interface EditorHostProps {
   ) => Promise<boolean>;
   /** Test seam: sitemanage stage ({@code publish/page|resource/staging/{id}}). */
   stageItem?: (itemId: string, kind: EditorPublishKind) => Promise<boolean>;
-  /** Test seam: confirm before Stage (defaults to {@code window.confirm}). */
-  confirmStage?: (body: string) => boolean;
+  /** Test seam: confirm before Stage (defaults to the in-app confirm dialog). */
+  confirmStage?: (body: string) => boolean | Promise<boolean>;
   /** Test seam: sitemanage staging takedown ({@code takedown/page|resource/staging/{id}}). */
   removeFromStaging?: (itemId: string, kind: EditorPublishKind) => Promise<boolean>;
-  /** Test seam: confirm before Remove from staging (defaults to {@code window.confirm}). */
-  confirmRemoveFromStaging?: (body: string) => boolean;
+  /** Test seam: confirm before Remove from staging (defaults to the in-app confirm dialog). */
+  confirmRemoveFromStaging?: (body: string) => boolean | Promise<boolean>;
   /** Test seam: sitemanage takedown ({@code takedown/page|resource/{id}}). */
   takedownItem?: (
     itemId: string,
@@ -893,8 +894,8 @@ export interface EditorHostProps {
   ) => Promise<boolean>;
   /** Test seam: linked pages listed on the takedown confirm. */
   loadTakedownLinked?: (itemId: string) => Promise<LinkedPageForTakedown[]>;
-  /** Test seam: confirm before Take down (defaults to {@code window.confirm}). */
-  confirmTakedown?: (body: string) => boolean;
+  /** Test seam: confirm before Take down (defaults to the in-app confirm dialog). */
+  confirmTakedown?: (body: string) => boolean | Promise<boolean>;
   /** Test seam: Explorer {@code openPreviewItem} wrapper. */
   previewItem?: (itemId: string, kind: EditorPublishKind) => Promise<void>;
   /**
@@ -905,8 +906,8 @@ export interface EditorHostProps {
     contentId: number,
     templateId: number,
   ) => Promise<{ previewUrl: string }>;
-  /** Test seam: confirm unsaved preview (defaults to {@code window.confirm}). */
-  confirmUnsavedPreview?: (body: string) => boolean;
+  /** Test seam: confirm unsaved preview (defaults to the in-app confirm dialog). */
+  confirmUnsavedPreview?: (body: string) => boolean | Promise<boolean>;
   /**
    * Test seam: confirm leaving with unsaved field edits. Without the seam
    * the unsaved-changes dialog decides (Save &amp; close / Discard /
@@ -918,8 +919,8 @@ export interface EditorHostProps {
   copyItem?: (itemId: string) => Promise<ItemCopyResult>;
   /** Test seam: itemmanagement {@code promotableVersion}. */
   copyPromotable?: (itemId: string) => Promise<ItemCopyResult>;
-  /** Test seam: confirm new copy / promotable (defaults to {@code window.confirm}). */
-  confirmCopy?: (body: string) => boolean;
+  /** Test seam: confirm new copy / promotable (defaults to the in-app confirm dialog). */
+  confirmCopy?: (body: string) => boolean | Promise<boolean>;
   /** Test seam: {@code POST /rest/folders/copy/item} into a chosen folder. */
   copyItemToFolder?: (itemPath: string, targetFolderPath: string) => Promise<void>;
   /** Test seam: folders {@code POST /folders/rename/item}. */
@@ -934,8 +935,8 @@ export interface EditorHostProps {
   resolveRecycleTarget?: (itemId: string) => Promise<EditorRecycleTarget>;
   /** Test seam: public REST item recycle ({@code DELETE /rest/folders/item}). */
   recycleItem?: (itemPath: string) => Promise<void>;
-  /** Test seam: confirm recycle (defaults to {@code window.confirm}). */
-  confirmRecycle?: (body: string) => boolean;
+  /** Test seam: confirm recycle (defaults to the in-app confirm dialog). */
+  confirmRecycle?: (body: string) => boolean | Promise<boolean>;
   /** Test seam: itemmanagement {@code revisions/{id}}. */
   loadRevisions?: (itemId: string) => Promise<ItemRevisionsSummary>;
   /** Test seam: itemmanagement {@code restoreRevision/{guid}}. */
@@ -946,8 +947,8 @@ export interface EditorHostProps {
     rev1: number,
     rev2: number,
   ) => Promise<ItemRevisionCompare>;
-  /** Test seam: confirm restore (defaults to {@code window.confirm}). */
-  confirmRestore?: (body: string) => boolean;
+  /** Test seam: confirm restore (defaults to the in-app confirm dialog). */
+  confirmRestore?: (body: string) => boolean | Promise<boolean>;
   /** Test seam: slot-relationships canvas for related content browse. */
   loadRelatedCanvas?: (ownerId: number) => Promise<SlotCanvas>;
   /** Test seam: local/inline related items. */
@@ -1589,6 +1590,12 @@ export function EditorHost({
   loadTemplates = loadPageTemplates,
   changeTemplate = changePageTemplate,
 }: EditorHostProps = {}): React.ReactElement {
+  /**
+   * In-app confirm for stage / unstage / takedown / preview / copy /
+   * recycle / force-check-in / restore (#8769). Each handler's test seam
+   * overrides this default; Cancel / Escape / unmount resolve false.
+   */
+  const editorConfirmDialogs = useExplorerConfirmDialog("editor-confirm");
   const navigate = useNavigate();
   const [params, setSearchParams] = useSearchParams();
   const routeContentId = parsePositiveInt(params.get("contentId"));
@@ -5713,11 +5720,8 @@ export function EditorHost({
       setStageErrorKey(EDITOR_MSG.STAGE_UNAVAILABLE);
       return;
     }
-    const confirmFn =
-      confirmStage ??
-      ((body: string) =>
-        typeof window !== "undefined" ? window.confirm(body) : false);
-    if (!confirmFn(message(EDITOR_MSG.CONFIRM_STAGE))) {
+    const confirmFn = confirmStage ?? editorConfirmDialogs.confirm;
+    if (!(await confirmFn(message(EDITOR_MSG.CONFIRM_STAGE)))) {
       return;
     }
     setStageBusy(true);
@@ -5754,11 +5758,8 @@ export function EditorHost({
       setUnstageErrorKey(EDITOR_MSG.REMOVE_FROM_STAGING_UNAVAILABLE);
       return;
     }
-    const confirmFn =
-      confirmRemoveFromStaging ??
-      ((body: string) =>
-        typeof window !== "undefined" ? window.confirm(body) : false);
-    if (!confirmFn(message(EDITOR_MSG.CONFIRM_REMOVE_FROM_STAGING))) {
+    const confirmFn = confirmRemoveFromStaging ?? editorConfirmDialogs.confirm;
+    if (!(await confirmFn(message(EDITOR_MSG.CONFIRM_REMOVE_FROM_STAGING)))) {
       return;
     }
     setUnstageBusy(true);
@@ -5798,11 +5799,8 @@ export function EditorHost({
       return;
     }
     const linked = await loadTakedownLinked(itemId);
-    const confirmFn =
-      confirmTakedown ??
-      ((body: string) =>
-        typeof window !== "undefined" ? window.confirm(body) : false);
-    if (!confirmFn(formatEditorTakedownConfirm(linked))) {
+    const confirmFn = confirmTakedown ?? editorConfirmDialogs.confirm;
+    if (!(await confirmFn(formatEditorTakedownConfirm(linked)))) {
       return;
     }
     setTakedownBusy(true);
@@ -5852,10 +5850,8 @@ export function EditorHost({
       childDraftIsDirty(payload?.childTables, childTables)
     ) {
       const confirmFn =
-        confirmUnsavedPreview ??
-        ((body: string) =>
-          typeof window !== "undefined" ? window.confirm(body) : false);
-      if (!confirmFn(message(EDITOR_MSG.CONFIRM_PREVIEW_UNSAVED))) {
+        confirmUnsavedPreview ?? editorConfirmDialogs.confirm;
+      if (!(await confirmFn(message(EDITOR_MSG.CONFIRM_PREVIEW_UNSAVED)))) {
         return;
       }
     }
@@ -5933,15 +5929,12 @@ export function EditorHost({
       setCopyErrorKey(EDITOR_MSG.COPY_UNAVAILABLE);
       return;
     }
-    const confirmFn =
-      confirmCopy ??
-      ((body: string) =>
-        typeof window !== "undefined" ? window.confirm(body) : false);
+    const confirmFn = confirmCopy ?? editorConfirmDialogs.confirm;
     const confirmKey =
       kind === "promotable"
         ? EDITOR_MSG.CONFIRM_PROMOTABLE
         : EDITOR_MSG.CONFIRM_NEW_COPY;
-    if (!confirmFn(message(confirmKey))) {
+    if (!(await confirmFn(message(confirmKey)))) {
       return;
     }
     requestLeave(() => {
@@ -6782,11 +6775,8 @@ export function EditorHost({
       setRecycleErrorKey(EDITOR_MSG.RECYCLE_UNAVAILABLE);
       return;
     }
-    const confirmFn =
-      confirmRecycle ??
-      ((body: string) =>
-        typeof window !== "undefined" ? window.confirm(body) : false);
-    if (!confirmFn(message(EDITOR_MSG.CONFIRM_RECYCLE))) {
+    const confirmFn = confirmRecycle ?? editorConfirmDialogs.confirm;
+    if (!(await confirmFn(message(EDITOR_MSG.CONFIRM_RECYCLE)))) {
       return;
     }
     requestLeave(() => {
@@ -7095,11 +7085,12 @@ export function EditorHost({
     ) {
       return;
     }
-    const confirmFn =
-      confirmForceCheckin ??
-      ((body: string) =>
-        typeof window !== "undefined" ? window.confirm(body) : false);
-    if (!confirmFn(formatLockOwnerNotice(message(EDITOR_MSG.CONFIRM_FORCE_CHECKIN), owner))) {
+    const confirmFn = confirmForceCheckin ?? editorConfirmDialogs.confirm;
+    if (
+      !(await confirmFn(
+        formatLockOwnerNotice(message(EDITOR_MSG.CONFIRM_FORCE_CHECKIN), owner),
+      ))
+    ) {
       return;
     }
     setLockBusy(true);
@@ -7424,15 +7415,12 @@ export function EditorHost({
       setRestoreErrorDetail("");
       return;
     }
-    const confirmFn =
-      confirmRestore ??
-      ((body: string) =>
-        typeof window !== "undefined" ? window.confirm(body) : false);
+    const confirmFn = confirmRestore ?? editorConfirmDialogs.confirm;
     const body = restoreRevisionConfirmBody(
       summarizeRevisionRow(selectedRev),
       payload?.name ?? "",
     );
-    if (!confirmFn(`${message(EDITOR_MSG.RESTORE_CONFIRM)} ${body}`)) {
+    if (!(await confirmFn(`${message(EDITOR_MSG.RESTORE_CONFIRM)} ${body}`))) {
       return;
     }
     setRestoreBusy(true);
@@ -7592,6 +7580,7 @@ export function EditorHost({
 
   return (
     <div className={styles.root} data-testid="editor-host">
+      {editorConfirmDialogs.element}
       <header className={styles.bar} data-testid="editor-overlay">
         <span className={styles.title}>{message(EDITOR_MSG.TITLE)}</span>
         <span className={styles.badge}>{message(badgeKey(mode))}</span>

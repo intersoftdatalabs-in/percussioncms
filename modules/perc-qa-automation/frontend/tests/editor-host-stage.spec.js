@@ -27,6 +27,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   editorSpaUrl,
@@ -179,10 +180,7 @@ test.describe("React Content Editor Stage", () => {
       leftoverOn(page, leftover);
       consoleOn(page, pageErrors);
       await stubEditorApis(page, { stageCalls });
-      page.on("dialog", async (dialog) => {
-        expect(dialog.message()).toMatch(/Stage this item/i);
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
 
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.stage}"]`)).toBeVisible({
@@ -193,6 +191,10 @@ test.describe("React Content Editor Stage", () => {
       await expect(page.locator(`[data-testid="${TEST_IDS.stageDone}"]`)).toBeAttached();
       await expect(page.locator(`[data-testid="${TEST_IDS.stageDone}"]`)).toBeEmpty();
       await page.locator(`[data-testid="${TEST_IDS.stage}"]`).click();
+      await expect(
+        page.locator('[data-testid="editor-confirm-body"]'),
+      ).toContainText(/Stage this item/i);
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => stageCalls.length).toBe(1);
       expect(stageCalls[0].method).toBe("GET");
       expect(isPageStageUrl(stageCalls[0].url)).toBe(true);
@@ -202,6 +204,7 @@ test.describe("React Content Editor Stage", () => {
       await expect(page.locator(`[data-testid="${TEST_IDS.stageError}"]`)).toHaveCount(0);
       expect(leftover, `leftover CE requested: ${leftover.join(" ")}`).toEqual([]);
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="editor-overlay"]',
       });
@@ -214,16 +217,17 @@ test.describe("React Content Editor Stage", () => {
     async ({ page }) => {
       const stageCalls = [];
       await stubEditorApis(page, { stageCalls });
-      page.on("dialog", async (dialog) => {
-        await dialog.dismiss();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.stage}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.stage}"]`).click();
+      await page.locator('[data-testid="editor-confirm-cancel"]').click();
+      await expect(page.locator('[data-testid="editor-confirm"]')).toHaveCount(0);
       expect(stageCalls).toEqual([]);
       await expect(page.locator(`[data-testid="${TEST_IDS.stageDone}"]`)).toBeEmpty();
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -233,19 +237,19 @@ test.describe("React Content Editor Stage", () => {
     async ({ page }) => {
       const stageCalls = [];
       await stubEditorApis(page, { stageCalls, stageStatus: 403, stageBody: "no" });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.stage}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.stage}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => stageCalls.length).toBe(1);
       await expect(page.locator(`[data-testid="${TEST_IDS.stageError}"]`)).toContainText(
         /Could not stage this item/i,
       );
       await expect(page.locator(`[data-testid="${TEST_IDS.stageDone}"]`)).toBeEmpty();
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -255,19 +259,19 @@ test.describe("React Content Editor Stage", () => {
     async ({ page }) => {
       const stageCalls = [];
       await stubEditorApis(page, { stageCalls, stageStatus: 400, stageBody: "bad" });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.stage}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.stage}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => stageCalls.length).toBe(1);
       await expect(page.locator(`[data-testid="${TEST_IDS.stageError}"]`)).toContainText(
         /Could not stage this item/i,
       );
       await expect(page.locator(`[data-testid="${TEST_IDS.stageDone}"]`)).toBeEmpty();
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -292,20 +296,20 @@ test.describe("React Content Editor Stage", () => {
     async ({ page }) => {
       const stageCalls = [];
       await stubEditorApis(page, { stageCalls, fields: ASSET_FIELDS });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=99&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.stage}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.stage}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => stageCalls.length).toBe(1);
       expect(isResourceStageUrl(stageCalls[0].url)).toBe(true);
       expect(parseStageUrl(stageCalls[0].url)).toEqual({
         kind: "resource",
         itemId: "99",
       });
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 });

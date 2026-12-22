@@ -290,6 +290,50 @@ describe("ArchitectureShell (#3095/#3096)", () => {
     });
   });
 
+  it("delete without confirmFn uses the in-app dialog, never window.confirm (#8769)", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm");
+    vi.spyOn(homeApi, "fetchSites").mockResolvedValue([{ name: "Demo" }]);
+    vi.spyOn(sectionApi, "loadSectionTree").mockResolvedValue(treeFixture);
+    const delSpy = vi
+      .spyOn(sectionApi, "deleteSiteSection")
+      .mockResolvedValue({});
+
+    render(<ArchitectureShell embedded initialSite="Demo" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("nav-tree-item-c1")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("nav-tree-item-c1"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("architecture-action-delete") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("architecture-action-delete"));
+    const dialog = await screen.findByTestId("architecture-confirm");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    fireEvent.click(screen.getByTestId("architecture-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("architecture-confirm")).toBeNull();
+    });
+    expect(delSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("architecture-action-delete"));
+    await screen.findByTestId("architecture-confirm");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("architecture-confirm")).toBeNull();
+    });
+    expect(delSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("architecture-action-delete"));
+    fireEvent.click(await screen.findByTestId("architecture-confirm-ok"));
+    await waitFor(() => {
+      expect(delSpy).toHaveBeenCalledWith("c1");
+    });
+    expect(nativeConfirm).not.toHaveBeenCalled();
+  });
+
   it("surfaces mutation errors without silent failure", async () => {
     vi.spyOn(homeApi, "fetchSites").mockResolvedValue([{ name: "Demo" }]);
     vi.spyOn(sectionApi, "loadSectionTree").mockResolvedValue(treeFixture);

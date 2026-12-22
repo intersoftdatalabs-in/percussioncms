@@ -27,6 +27,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 
 function editorSpaUrl(baseUrl, query = "") {
   const root = String(baseUrl || "").replace(/\/$/, "");
@@ -161,14 +162,16 @@ test.describe("React Content Editor recycle open item", () => {
         timeout: 20_000,
       });
 
-      page.once("dialog", (dialog) => dialog.dismiss());
+      const nativeDialogs = trackNativeDialogs(page);
       await page.locator('[data-testid="editor-recycle"]').click();
+      await page.locator('[data-testid="editor-confirm-cancel"]').click();
+      await expect(page.locator('[data-testid="editor-confirm"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="editor-content-id"]')).toContainText("42");
       expect(deletes).toEqual([]);
 
       deleteStatus = 403;
-      page.once("dialog", (dialog) => dialog.accept());
       await page.locator('[data-testid="editor-recycle"]').click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect(page.locator('[data-testid="editor-recycle-error"]')).toContainText(
         /not allowed/i,
       );
@@ -179,8 +182,8 @@ test.describe("React Content Editor recycle open item", () => {
       expect(deletes[0]).toContain("Home");
 
       deleteStatus = 200;
-      page.once("dialog", (dialog) => dialog.accept());
       await page.locator('[data-testid="editor-recycle"]').click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect(page.locator('[data-testid="editor-recycle-done"]')).toBeVisible();
       await expect(page.locator('[data-testid="editor-content-id"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="editor-recycle"]')).toHaveCount(0);
@@ -197,6 +200,7 @@ test.describe("React Content Editor recycle open item", () => {
       await expect(page.locator('[data-testid="editor-recycle"]')).toHaveCount(0);
 
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="editor-host"]',
         exclude: ['[data-testid="translations-panel"]'],
@@ -295,14 +299,16 @@ test.describe("React Content Editor recycle open item", () => {
         timeout: 20_000,
       });
 
-      page.once("dialog", (dialog) => dialog.dismiss());
+      const nativeDialogs = trackNativeDialogs(page);
       await page.locator('[data-testid="editor-recycle"]').click();
+      await page.locator('[data-testid="editor-confirm-cancel"]').click();
+      await expect(page.locator('[data-testid="editor-confirm"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="editor-content-id"]')).toContainText("42");
       expect(deletes).toEqual([]);
 
       deleteStatus = 404;
-      page.once("dialog", (dialog) => dialog.accept());
       await page.locator('[data-testid="editor-recycle"]').click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       const missingError = page.locator('[data-testid="editor-recycle-error"]');
       await expect(missingError).toContainText(/not found/i);
       await expect(missingError).toContainText(/\(Home\)/);
@@ -313,8 +319,8 @@ test.describe("React Content Editor recycle open item", () => {
       await expect(page.locator('[data-testid="editor-recycle"]')).toBeVisible();
 
       deleteStatus = 409;
-      page.once("dialog", (dialog) => dialog.accept());
       await page.locator('[data-testid="editor-recycle"]').click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       const conflictError = page.locator('[data-testid="editor-recycle-error"]');
       await expect(conflictError).toContainText(/in use or checked out/i);
       await expect(conflictError).toContainText(/\(Home\)/);
@@ -328,6 +334,7 @@ test.describe("React Content Editor recycle open item", () => {
       await page.screenshot({ path: "test-results/live-proof-6773-recycle-errors.png" });
 
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="editor-host"]',
         exclude: ['[data-testid="translations-panel"]'],

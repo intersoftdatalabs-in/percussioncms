@@ -27,6 +27,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   editorSpaUrl,
@@ -242,11 +243,7 @@ test.describe("React Content Editor Preview", () => {
     async ({ page }) => {
       const previewCalls = [];
       await stubEditorApis(page, { previewCalls });
-      page.on("dialog", async (dialog) => {
-        expect(dialog.type()).toBe("confirm");
-        expect(dialog.message()).toMatch(/last saved revision|unsaved/i);
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
 
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.form}"]`)).toBeVisible({
@@ -255,10 +252,15 @@ test.describe("React Content Editor Preview", () => {
       await page.locator(`[data-testid="${TEST_IDS.fieldTitle}"]`).fill("Draft title");
       const popupPromise = page.waitForEvent("popup");
       await page.locator(`[data-testid="${TEST_IDS.preview}"]`).click();
+      await expect(
+        page.locator('[data-testid="editor-confirm-body"]'),
+      ).toContainText(/last saved revision|unsaved/i);
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       const popup = await popupPromise;
       expect(isPageRenderPreviewUrl(popup.url())).toBe(true);
       await expect(page.locator(`[data-testid="${TEST_IDS.previewDone}"]`)).toBeVisible();
       await expect(page.locator(`[data-testid="${TEST_IDS.previewDone}"]`)).not.toBeEmpty();
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -311,17 +313,18 @@ test.describe("React Content Editor Preview", () => {
     async ({ page }) => {
       const previewCalls = [];
       await stubEditorApis(page, { previewCalls });
-      page.on("dialog", async (dialog) => {
-        await dialog.dismiss();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.form}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.fieldTitle}"]`).fill("Draft title");
       await page.locator(`[data-testid="${TEST_IDS.preview}"]`).click();
+      await page.locator('[data-testid="editor-confirm-cancel"]').click();
+      await expect(page.locator('[data-testid="editor-confirm"]')).toHaveCount(0);
       await expect(page.locator(`[data-testid="${TEST_IDS.previewDone}"]`)).toBeEmpty();
       expect(previewCalls.filter(isPageRenderPreviewUrl)).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 

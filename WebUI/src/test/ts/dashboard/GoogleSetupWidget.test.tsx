@@ -135,6 +135,39 @@ describe("GoogleSetupWidget", () => {
     });
   });
 
+  it("clear config confirms via the in-app dialog, never window.confirm (#8769)", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm");
+    vi.mocked(analyticsApi.fetchGoogleSetupSummary).mockResolvedValue({
+      provider: {
+        configured: true,
+        userId: "svc@example.iam.gserviceaccount.com",
+        siteProfiles: [],
+      },
+      sites: [],
+    });
+    vi.mocked(analyticsApi.fetchAnalyticsProfiles).mockResolvedValue([]);
+    vi.mocked(analyticsApi.deleteAnalyticsProviderConfig)
+      .mockReset()
+      .mockResolvedValue(undefined);
+    render(<GoogleSetupWidget />);
+    await waitFor(() => screen.getByTestId("google-setup-clear"));
+    fireEvent.click(screen.getByTestId("google-setup-clear"));
+    const dialog = await screen.findByTestId("google-setup-confirm");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    fireEvent.click(screen.getByTestId("google-setup-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("google-setup-confirm")).toBeNull();
+    });
+    expect(analyticsApi.deleteAnalyticsProviderConfig).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("google-setup-clear"));
+    fireEvent.click(await screen.findByTestId("google-setup-confirm-ok"));
+    await waitFor(() => {
+      expect(analyticsApi.deleteAnalyticsProviderConfig).toHaveBeenCalled();
+    });
+    expect(nativeConfirm).not.toHaveBeenCalled();
+  });
+
   it("shows error on failure", async () => {
     vi.mocked(analyticsApi.fetchGoogleSetupSummary).mockRejectedValue(
       new Error("analytics down"),

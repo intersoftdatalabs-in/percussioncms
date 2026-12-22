@@ -151,8 +151,8 @@ test.describe("Widget Builder field & metadata editing (#8542)", () => {
     // Best-effort cleanup so repeated runs against a persistent cell do not
     // accumulate QaWb* definitions. Failure here must not mask the asserts.
     try {
-      page.once("dialog", (dialog) => dialog.accept());
       await row.getByRole("button", { name: "Delete" }).click({ timeout: 5_000 });
+      await page.getByTestId("widget-builder-confirm-ok").click({ timeout: 5_000 });
       await expect(page.getByRole("cell", { name: label, exact: true })).toHaveCount(0, {
         timeout: 10_000,
       });
