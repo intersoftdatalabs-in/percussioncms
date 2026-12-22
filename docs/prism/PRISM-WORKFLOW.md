@@ -1,89 +1,90 @@
 # PRISM Workflow
 
-Operational runbook for executing an AI-assisted task under the **PRISM Method**. Commands, test runners, and review tools come from the **project's agent contract** (see the Instantiation Annex). This file is the sequence, not the stack. Phases 0–6 are one seat's work. Phase 7 is the host's unattended cycle, in portable form; concrete phase names and tools live in the annex.
+Runbook for a task under the **PRISM Method**. This file is the sequence, not the stack: every command, tool, path, and forge comes from the project's agent contract via the **Instantiation Annex** below. Phases 0–6 are one seat's work; Phase 7 is the host's unattended cycle. A step whose Annex row is empty stops and reports.
 
 ---
 
 ## Phase 0 — Isolated workspace
-1. **Give the task its own workspace** when work will run in parallel with other agents: a dedicated worktree, clone, or project copy from current upstream. Never share one workspace between concurrent tasks; never do task work in the primary checkout.
-2. **Prove identity before touching anything**: confirm the working-tree top-level is the assigned workspace; abort the turn if not.
-3. **Seed local overrides** from the primary workspace (personal identity, host notes) and run the project's seed check—if the primary has an override the workspace lacks, stop before committing anything. Never commit those override files; never assume "absent here" means "no overrides exist."
+1. **Own workspace for parallel work**: a dedicated worktree, clone, or copy from current upstream. Never share one between concurrent tasks; follow the contract on whether solo work may use the primary checkout.
+2. **Prove identity first**: the working-tree root is the assigned workspace, or abort the turn.
+3. **Seed local overrides** from the primary (identity, host notes) and run the seed check; if the primary has an override the workspace lacks, stop before committing. Never commit overrides; "absent here" does not mean "none exist."
 
-## Phase 1 — Bootstrap, Context & Classification
-4. **Load governance**: read the project's vendored, integrity-sealed constitution embed and verify its seal (an older global copy never overrides the in-repo embed), then the root agent contract.
-5. **Resolve rule hierarchy**: for each area you will touch, check local override → area/module contract → root contract.
-6. **Classify the task**: name the change class (product/API/UI/config, internal fix, trivial/docs, or rule/policy update), whether user-facing docs apply, and—**now, not later**—whether any rule, skill, or policy files will be edited. A yes means the Phase 6 human gate is already armed; carry that flag through every phase.
-7. **Claim-check** (shared queues): verify the item is open, unclaimed by others, and has no covering open change. If a covering change exists, absorb into it—never open a second. Never clear another runner's claim or label.
+## Phase 1 — Bootstrap and classification
+4. **Load governance**: the vendored constitution embed (verify its seal), then the root contract.
+5. **Resolve hierarchy** for each area touched: local override → area contract → root contract.
+6. **Classify**: name the change class, whether user-facing docs apply, and **now** whether any rule, skill, prompt, or policy file will be edited. A yes arms the Phase 6 human gate for the rest of the task.
+7. **Claim-check** (shared queues): item open, unclaimed by others, no covering change. If one covers it, absorb into it. Never clear another runner's claim.
 
-## Phase 2 — Companion Discovery & Checklist
-8. **Inspect peers**: locate an existing implementation of the same change class. Inventory every artifact kind it touches:
-   - Production code and any public contracts (plus their known reverse dependents)
-   - Unit tests, integration/runtime tests, and end-to-end coverage for user-visible surfaces
-   - Packaging, installers, and required scripts (with platform counterparts where the project requires them)
-   - Customer/operator documentation
-9. **Build the closure checklist**: write down the exact companion set before editing. Treat "unit test for my new unit" as one item, not the checklist. For oversized work, cut 1–2 fat *vertical* slices (complete user-visible increments, companions included)—never split one increment into layer-wise changes.
+## Phase 2 — Companions
+8. **Inspect a peer** of the same change class and inventory every artifact kind it touches: production code and public contracts (plus reverse dependents); unit, integration, and end-to-end tests; packaging, installers, and required scripts with platform counterparts; customer/operator docs.
+9. **Write the closure checklist before editing.** Oversized work becomes one or two vertical slices with companions included—never layer-wise changes.
 
 ## Phase 3 — Implementation
-10. **Implement production + companions together**: keep diffs scoped; match surrounding style without repo-wide reformatting.
-11. **Match production types in tests**: stub and fake with the same types and wiring production uses; restore shared state in teardown.
-12. **Maintain portability and safety**: use the project's portable path and I/O APIs; apply its license and copyright rules on new files (including a birth-year/owner rule where the contract has one). Never print or commit secrets; prefer read-only auth checks. Never run privileged or host-namespace containers or host-console-affecting commands.
-13. **Diagnose from the first failure**: when suites cascade, trace the earliest root cause rather than patching symptoms.
+10. **Production and companions together**, scoped diffs, surrounding style; no repo-wide reformatting.
+11. **Tests match production** types and wiring; restore shared state in teardown.
+12. **Portability and safety**: the project's portable path/I/O APIs; its license and copyright rules for new files; no secrets in output or commits; read-only auth checks; no elevated or host-sharing sandboxes.
+13. **Debug from the first failure**, not the cascade.
 
-## Phase 4 — Blast-Radius Verification
-14. **Prove the blast radius, isolation-safe.** Never skip tests; introduce no new warnings; record exact commands and counts as evidence. Use **workspace-local outputs**. Do not publish branch artifacts into a shared store other seats consume.
-    - *Tiering:* affected-scope runs are enough only where the contract allows; shared runtime contexts, shared static or global state, and public cross-module contracts keep the full suite per seat. Public-contract changes also build known reverse dependents; record that check explicitly.
-    - *Serialized integration / cycle verify:* the full suite on the integration tip, once, for the whole cycle.
-15. **Smoke-check docs** (when customer-facing docs changed): verify stable identifiers, links, and the project's doc build or smoke.
+## Phase 4 — Blast-radius proof
+14. **Climb the Annex proof ladder** inside the workspace: static checks → affected or full tests per tiering → reverse dependents for public-contract changes (recorded, or `none`). Never skip tests; no new warnings; record exact commands, filters, and counts. Never publish into or mutate shared resources other seats consume.
+    - No automated suite for the touched behavior: add characterization tests or record a residual; never report green.
+    - Proof only possible interactively: return *unverified — needs human proof*.
+15. **Docs smoke** when customer-facing docs changed: stable identifiers, links, the project's doc build.
 
-## Phase 5 — Independent Review & Suppression Hygiene
-16. **Run independent strict review** (the reviewer role named in the contract):
-    - The implementer may run the review CLI and attach a sanitized report (**evidence**). Merge judgment is a distinct seat or model.
-    - Fix all in-scope bug, missing-test, companion-gap, and portability findings; the fix pass goes on the same change, then **one re-review**. Out-of-scope leftovers become capped residual issues recorded on the change; pre-existing findings in touched files are filed as debt residuals, never silently dropped and never blocking in-scope merge.
-    - For verified false positives only, add a minimal suppression on the exact sink line citing rule id, justification, and precedent, and record it in the suppression ledger. Where the contract mandates sanitizing review output before writing or pasting it, sanitize first—always.
-17. **Persist the review artifact**: sanitized report in the designated permanent directory (never a wipeable temp path), summarized in the change request's review section. Harvest recurring findings into the contract's single canonical pattern-memory location.
+## Phase 5 — Independent review
+16. **Strict review by the Annex reviewer.** A review tool run on this seat is evidence; merge judgment belongs to a different seat or model. In-scope bug, missing-test, companion, and portability findings get one fix pass on the same change, then one re-review. Out-of-scope and pre-existing findings become capped residuals. Suppress only verified false positives, on the exact line, recorded in the ledger. Sanitize before writing or pasting any report.
+17. **Persist the review**: sanitized report in the permanent review location, summarized in the change request; harvest recurring findings into the canonical pattern memory.
 
-## Phase 6 — Human Gate, Publication & Follow-up
-18. **Check the armed flag from step 6**: if any agent rules, skills, prompts, or policy files were edited, **stop before commit**, present that diff explicitly, and wait for explicit human approval. Product fixes may proceed; rule files may not ride along unreviewed.
-19. **Commit, push, and open the change request** (only after all gates clear): include the review summary/artifact, exact build/test commands with results (including any test-filter used), reverse-dependent check, and the product-documentation item (updated, or **N/A** with reason). The implementer does not approve or merge their own change.
-20. **Post-open follow-up**: reply inline to each review comment with the mitigation (commit hash, what changed, backing tests), then resolve the thread; re-verify resolution state rather than assuming it. Outdated threads get the same reply + resolve.
-21. **Close only through the close gate**: a close keyword asserts every acceptance criterion with evidence on the integration tip. Partial slices leave trackers open.
-22. **Clean up**: keep the isolated workspace while the change is in flight; remove it when the task ends (merged, closed, or abandoned) and prune stale registrations. State the removal (or the keep reason) in the handoff.
+## Phase 6 — Human gate, publication, follow-up
+18. **Armed flag from step 6?** Stop before commit, present the rule diff, and wait for explicit human approval. Product changes may proceed; rule files do not ride along.
+19. **Publish** only after all gates: commit, push, open the change request with review summary, exact proof commands and results, reverse-dependent check, and the docs item (*updated* or *N/A* + reason). Never approve or merge your own change.
+20. **Follow up**: answer each review comment with the mitigation (commit, change, backing test), resolve it, and re-check the resolution state.
+21. **Close only through the close gate**: every acceptance criterion, with evidence on the integration tip. Partial slices leave items open.
+22. **Clean up**: keep the workspace while the change is in flight; remove and prune it when the task ends. State removal or the keep reason in the handoff.
 
 ## Phase 7 — Unattended cycle (host)
 
-When the project runs unattended cycles, the **host** walks the portable host rules in `PRISM-METHOD.md` → **Orchestration** and spawns seats only on signal. Each seat executes Phases 0–6 and returns structured evidence. Concrete phase names, skip matrix, models, and live-proof tools are in the Instantiation Annex and the project's night-cycle contract.
+The host does not implement. It spawns seats only on signal; each seat runs Phases 0–6 and returns a structured result. Every waited-on step carries a heartbeat and a hard timeout (one retry, different method).
 
-The host:
-
-1. Runs a thin decision/preflight pass (fail-open skips; implement queue of one item per parent).
-2. Reconciles fully-implemented items through the close gate.
-3. Follows up owned in-flight changes when blockers exist (conflicts, open threads).
-4. Triages product-first, gate-checks blockers, claims, and fills seats.
-5. Sends other-operator or other-model changes through the independent reviewer (who may approve and merge).
-6. Drains owned open changes: reviewer merges accepted green work; findings get one fix pass + re-review; leftovers become residuals.
-7. Spawns work seats (`disposition=skip` spawns nothing): claim-check → Phases 0–6 → structured result with build evidence.
-8. Merges this-run clean changes via the reviewer. Same-login approval limits degrade per the contract; they never become implementer self-merge.
-9. Follows up this-run changes (and any leftover blockers).
-10. Unions conflicting in-flight changes only when the contract recommends it, and only after that union branch is green.
-11. Audits security findings on known open alerts (unknown runs fail-open).
-12. Cycle-verifies full suites on the integration tip; live proof of user-visible surfaces only when those surfaces were built. Waited-on steps carry a heartbeat and a hard timeout (one retry, different method); live-proof retries are capped, then the seat fails structured.
-13. Writes the report from seat artifacts (no report agent). Audits every close against the close gate and reopens unverified ones. The cycle ends at verify.
+1. **Decide**: thin preflight producing the skip matrix (known zero skips; unknown runs) and an implement queue of one item per parent.
+2. **Reconcile** fully implemented items through the close gate.
+3. **Follow up (pre)**: conflicts and open review threads on owned in-flight changes.
+4. **Triage**: product first, debt backfill; gate-check blockers; claim; fill seats.
+5. **Peer review**: other-operator or other-model changes go to the independent reviewer, who may approve and merge.
+6. **Drain** owned open changes: reviewer merges accepted green work; findings get one fix pass and re-review; leftovers become residuals.
+7. **Work seats**: a skip decision spawns nothing; otherwise claim-check → Phases 0–6 → structured result with proof evidence.
+8. **Merge this run's clean changes** via the reviewer. Where the forge forbids approval under the implementer's identity, the contract names the fallback—never implementer self-merge.
+9. **Follow up (post)** on this run's changes and leftover blockers.
+10. **Union** conflicting in-flight changes only when the contract recommends it, and open the union only once it passes proof.
+11. **Security audit** of known open alerts, severity first; dismissals only via the ledger.
+12. **Cycle verify**: full suites once on the integration tip; live proof only for surfaces built this cycle; capped retries, then structured failure. The cycle ends here; failures lead the next cycle.
+13. **Report** from seat artifacts (no report agent); audit every close and reopen unverified ones.
 
 ---
 
-## Instantiation Annex (fill per project)
+## Instantiation Annex
 
-| PRISM element | Percussion CMS instantiation |
-|---|---|
-| Constitution embed | `docs/policies/UC-EMBED-v1.0.2.md` (hashsealed; wins over a global older copy) |
-| Root contract | `AGENTS.md` (daytime gates) |
-| Night-cycle contract | `.grok/workflows/README.md` (wins over mirrors) + `night-gates` skill + `.opencode/agents/*` |
-| Host loop (this repo) | Decision front → Reconcile → PR follow-up PRE → Triage → Peer review → leftover drain → Work seats → Review & merge this run → PR follow-up POST → Cluster → Security audit → Cycle verify → Report |
-| Reviewer | Erlang persona via `mkd-code-review` + Codex, sanitized by `scripts/sanitize-erlang-review.py`; reports in `docs/ai-generated/code-reviews/` + PR-body review section. CLI on the Work seat is evidence; merge judgment is the Erlang seat. |
-| Build proof | Isolation-safe default: reactor or standalone `mvnw package` with tests on (workspace `target/`, no feature-branch SNAPSHOTs into a shared local repo). Affected `-Dtest=` per 2026-12-01 tiering; full module `package` for shared Spring/CXF contexts, static shared state, and rest/sitemanage adaptor surfaces. Reverse dependents recorded as `downstream_checked`. Serialized cycle-verify may use `clean install`. Per-worktree `-Dmaven.repo.local=<worktree>/tmp/m2-worktree/repository` when a seat must install. Evidence in the PR body. |
-| UI live proof | `perc-devctl qa-up` → `qa-health` → surface-filtered Playwright (`modules/perc-qa-automation/`). Tier L (TS-only) on the warm cell; Tier F for installer/startup/auth/packaging. Screenshots as absolute GitHub URLs. |
-| Docs tree | `product-docs/8.2/` (frontmatter `id:` stable; smoke via `scripts/build-cms-docs.*` / `scripts/ci-smoke-product-docs.*`) |
-| Suppression ledger | `docs/ai-generated/tasks/gh-codeql-alerts/suppressions.md` + `.github/codeql/` config/models |
-| Pattern memory | `modules/ai-shared-develop/src/main/resources/skills/erlang-review/patterns.md` (canonical); harvest via `scripts/erlang-harvest-review-patterns.py --apply` |
-| Workspace seeding | `scripts/night-seed-worktree.py`; cleanup `scripts/prune-stale-worktrees.py` |
-| Close keyword | GitHub `Fixes #N` / `Closes #N` only with per-criterion evidence on the integration tip |
+Fill the middle column's question for your project. Rows left empty make the dependent steps stop-and-report. The right column is this repository's instantiation.
+
+| PRISM element | Fill with | Percussion CMS |
+|---|---|---|
+| Constitution embed | Vendored, sealed path | `docs/policies/UC-EMBED-v1.0.2.md` (hashsealed; wins over global copies) |
+| Root contract | Daytime gates file | `AGENTS.md` |
+| Unattended-cycle contract | Host/seat contract and which copy wins | `.grok/workflows/README.md` (wins over mirrors) + `night-gates` skill + `.opencode/agents/*` |
+| Rule-file classes (human gate) | Paths that need human approval | `AGENTS*.md`, `Claude.md`, `modules/ai-shared-develop/src/main/resources/{skills,agents,prompts}/**`, `.kilocode/**`, `.grok/**`, `.opencode/**` |
+| Supported platforms | OS/runtimes portability must cover | Windows, Linux, macOS; Java 25 |
+| Workspace mechanism | Isolation and seeding | git worktrees; `scripts/night-seed-worktree.py`; cleanup `scripts/prune-stale-worktrees.py` |
+| Forge, change request, tracker | Where changes open and items close | GitHub PRs and issues (`intersoftdatalabs-in/percussioncms`) |
+| Claim mechanism | How seats claim items | Live Work claim-check per the unattended-cycle contract (author and claim re-verified at seat start) |
+| Proof ladder — seat | Static checks, tests, tiering, exclusions | Reactor or standalone `mvnw package`, tests on, outputs in workspace `target/`; no feature-branch SNAPSHOTs into a shared local repo. Affected `-Dtest=` per 2026-12-01 tiering; full module `package` for shared Spring/CXF contexts, static shared state, rest/sitemanage adaptor surfaces. Vitest affected specs for UI. Reverse deps recorded as `downstream_checked`. If a seat must install: `-Dmaven.repo.local=<worktree>/tmp/m2-worktree/repository`. |
+| Proof ladder — cycle verify | Serialized full-suite proof | `clean install` of touched modules on the integration tip only |
+| Live / UI proof | Tools and tiers | `perc-devctl qa-up` → `qa-health` → surface-filtered Playwright (`modules/perc-qa-automation/`); Tier L (TS-only) on the warm cell, Tier F for installer/startup/auth/packaging; screenshots as absolute GitHub URLs |
+| Interactive-only fallback | What happens when no scripted proof exists | None needed today; return unverified per Phase 4 |
+| Reviewer | Role, tool, sanitizer, report location | Erlang persona via `mkd-code-review` + Codex, sanitized by `scripts/sanitize-erlang-review.py`; reports in `docs/ai-generated/code-reviews/` + PR-body review section. CLI on the Work seat is evidence; merge judgment is the Erlang seat. |
+| Pattern memory | Single canonical home | `modules/ai-shared-develop/src/main/resources/skills/erlang-review/patterns.md`; harvest `scripts/erlang-harvest-review-patterns.py --apply` |
+| Suppression ledger | Ledger and analyzer config | `docs/ai-generated/tasks/gh-codeql-alerts/suppressions.md` + `.github/codeql/` config/models |
+| Docs tree | Customer-facing docs and smoke | `product-docs/8.2/` (stable frontmatter `id:`; `scripts/build-cms-docs.*` / `scripts/ci-smoke-product-docs.*`) |
+| License rule | Header rule for new files | Apache-2.0; owner by file birth year per `AGENTS.md` |
+| Close action | Close syntax and evidence | `Fixes #N` / `Closes #N` only with per-criterion evidence on the integration tip |
+| Host loop | Concrete phase names | Decision front → Reconcile → PR follow-up PRE → Triage → Peer review → leftover drain → Work seats → Review & merge this run → PR follow-up POST → Cluster → Security audit → Cycle verify → Report |
+| Known contract drift | Contract text that disagrees with this Annex | Root `AGENTS.md` (*Pre-PR Maven verification*, change-class step 5) and `.grok/workflows/README.md` (C1, C2, B1, B2) still prescribe per-seat `clean install`. Stale relative to the isolation decision above; reconciling it is a human-gated rule change. Until then the contract formally outranks this row. |

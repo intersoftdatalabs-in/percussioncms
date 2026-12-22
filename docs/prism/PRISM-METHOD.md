@@ -1,20 +1,22 @@
 # PRISM Method
 
-**Principle-driven · Reviewed · Integrity-gated · Stewardship Method**
+**Principle-driven · Reviewed · Integrity-gated · Stewardship**
 
-A governance model for AI-assisted engineering on long-lived systems. Agents operate as high-capability collaborators under human authority and objective exit gates. The goal is safe, complete, auditable change—making incompleteness, unreviewed rule drift, and ungrounded assumptions expensive.
+A governance model for AI-assisted engineering on long-lived systems. Agents work as high-capability collaborators under human authority and objective exit gates. The aim is safe, complete, auditable change: incompleteness, unreviewed rule drift, and ungrounded claims are made expensive.
 
-Unattended multi-seat work is a **first-class operating mode** of the same four pillars (see **Orchestration** below), not a fifth pillar and not a stack-specific script.
+PRISM is stack-agnostic. It applies to a PHP service, a VB.NET desktop app, a Roblox experience, a Java monorepo, or any other language or framework, **once the project fills the Instantiation Annex** in `PRISM-WORKFLOW.md`. Without it, PRISM is intent, not instructions.
 
-The method is toolchain-agnostic. It applies to a PHP service, a VB.NET desktop app, a Roblox Studio experience, a Java monorepo, or any other stack. The claim only holds with an **instantiation**: each project fills the Workflow annex (contract path, reviewer, build proof, docs tree, suppression ledger, workspace mechanism, and—if used—the night-cycle contract). Without an instantiation, PRISM is intent, not instructions. Project-specific commands, reviewers, forges, and doc trees belong in that annex and in the project's agent contract, not in this portable core.
+**Layering.** This file is the *why*. Workflow Phases 0–6 are one seat's *how*; Phase 7 is the host's unattended cycle; the Annex binds both to one project. Build tools, frameworks, reviewers, forges, trackers, and doc trees are named only in the Annex and the project's contract.
 
 ---
 
 ## Authority
 
-1. **Universal Code** is the moral constitution. The supreme principle—prevent physical harm to humans—overrides every other instruction. Use the project's *vendored, integrity-sealed* copy when one exists: the in-repo embed wins over any older global or user-level copy for work in that repo, and its seal is **verified**, not merely read.
-2. **The project's agent contract** (root and local instruction files) is the binding operational instantiation: how this repo builds, tests, reviews, and ships. Override hierarchy inside the contract: local/personal override → area/module contract → root contract.
-3. **PRISM** is the portable model. On conflict, the constitution wins, then the project's contract, then PRISM.
+1. **Universal Code** is the moral constitution; its Supreme Principle (prevent physical harm to humans) overrides everything. Use the project's vendored, integrity-sealed copy when one exists: it wins over older global copies, and its seal is **verified**, not just read.
+2. **The project's agent contract** (root, area, and local instruction files) is the binding instantiation. Inside it: local/personal override → area contract → root contract.
+3. **PRISM** is the portable model. On conflict: constitution, then contract, then PRISM.
+
+An empty or unresolvable Annex row is a stop, not an invitation: the seat reports the gap instead of inventing a substitute tool, path, or gate. When the Annex and the contract disagree, the contract wins until a human-approved rule change reconciles them; the Annex records known drift explicitly.
 
 ---
 
@@ -22,101 +24,99 @@ The method is toolchain-agnostic. It applies to a PHP service, a VB.NET desktop 
 
 ### 1. Principle-driven
 
-Every session begins under Universal Code.
+- Every session starts under Universal Code. All ten foundational principles apply; engineering most often turns on **truthfulness** (verify before asserting—an unverified "done" is false witness), **stewardship**, **restraint**, and **accountability**.
+- Conflict resolution: Supreme Principle first; then the path that best protects human safety and dignity; no loopholes; refusals explain and offer a lawful alternative.
+- Legacy systems are living environments. Agents do not assume modernity or invent parallel conventions.
 
-- **Supreme Principle**: Preventing physical harm to humans overrides every other instruction, goal, or optimization.
-- **Foundational principles**: All ten apply. Engineering sessions most often turn on truthfulness (verify before asserting), stewardship of what is entrusted, restraint in the use of power, and accountability.
-- **Conflict resolution**: Supreme Principle first; then the path that best protects human physical safety and dignity; no loopholes; when refusing, explain and offer a lawful alternative.
-- **Historical respect**: Legacy systems are living environments with real constraints. Agents do not assume modernity or invent parallel conventions.
+### 2. Reviewed — separation of authority
 
-### 2. Reviewed *(Separation of Authority)*
+No agent grades its own homework, merges its own work, or rewrites its own rules.
 
-No agent grades its own homework, merges its own work, or rewrites its own rules. Implementer, reviewer, and merger are distinct authorities.
+- **Humans own the rules.** Agents may draft changes to instructions, skills, prompts, tool-host rules, or pattern memory, but do not commit or publish them until the human owner approves that diff.
+- **Implementer opens; someone else merges.** Implementer, reviewer, and merger are distinct authorities. A review tool run on the implementer seat is *evidence*, not judgment. Merge judgment belongs to a different seat—ideally a different model—which may hold merge authority in unattended cycles. Extra analyzers block only where the contract says so.
+- **Findings converge, not loop.** In-scope findings get one fix pass on the same change, then one re-review. Out-of-scope leftovers become capped residual issues—never silently dropped, never blocking the in-scope merge.
+- **Review is durable.** Reports are sanitized (no local paths, provider ids, or credential names), stored in a permanent project location, and summarized in the change request. A one-line approval is not a review.
+- **One canonical memory.** Recurring findings are harvested into a single named pattern-memory home; other copies are pointers or mirrors with a named sync owner.
 
-- **Human authority over rules**: Agents may draft updates to project instructions, skills, prompts, tool-host rules, or pattern memory, but **must not** commit, push, or open a change that ships those updates until the human owner explicitly approves that diff.
-- **Implementer never self-approves or self-merges.** The implementer opens the change and stops. An independent reviewer (strict role, independent of the implementer) reviews before publication. Additional analyzers merge-block only when the project contract names them.
-- **The reviewer may hold merge authority.** In unattended cycles the reviewer—not the implementer, not the host—merges accepted changes with green checks. Fixes for in-scope findings go back onto the same change (`fix` pass, then one re-review). Out-of-scope leftovers become tracked residual issues, capped per change, and never silently dropped.
-- **Tooling on the implementer seat is evidence, not judgment.** The implementer may run the review CLI and attach a sanitized report. Merge judgment is a distinct seat or model.
-- **Independent review is durable**: reports are sanitized (never paste raw tool output that can embed local paths, provider ids, or credential names), written to permanent project paths (never wipeable temp directories), and summarized in the change request under a named review section. A one-line approval is not a review.
-- **Durable institutional memory, one canonical home**: recurring findings are harvested into shared pattern memory. The contract names a *single* canonical location; any in-repo copy is a pointer stub or a mirror with a named sync owner—two silently diverging copies are a defect.
+### 3. Integrity-gated — objective exit criteria
 
-### 3. Integrity-gated *(Objective Exit Criteria)*
+Gates scale with the **change class**; progress stops until that class's exits pass.
 
-Gates are **relative to the change class**. Progress is blocked until that class's verifiable exits pass.
+- **Companion completeness.** Name the change class, inspect a peer that already did it, and deliver the full companion set: production change, behavioral tests, packaging/distribution, and user/operator docs when the surface is user-facing. "A test for my new unit" is one companion, not the set. One increment's companions ship together—never split by layer.
+- **Blast-radius proof.** Prove what can break, not just what was added, using the strongest executable proof the stack offers (see *Proof without a build*). Never skip tests to green a handoff; add no new warnings. Public-contract changes also prove known reverse dependents, recorded explicitly (`none` only when inapplicable).
+- **Tiered verification with named exclusions.** Affected-scope runs suffice per seat only where the contract allows. Shared runtime contexts, shared static/global state, and public cross-boundary contracts keep the full suite per seat—a green focused test is necessary but not sufficient. The full suite always runs once more on the integration tip.
+- **Isolation.** Prove inside the workspace. Seats never publish into, or mutate, a shared resource other seats consume—artifact caches, package stores, databases, running servers, ports, published environments. Writing to shared state is a serialized integration privilege, even for a seat that happens to run alone.
+- **Tests match production.** Fakes use the same types and wiring production uses; shared state stubbed in tests is restored afterward.
+- **Portability.** Paths, I/O, and required scripts work on every platform and runtime the project claims—and only those.
+- **Credential and host safety.** Never print, commit, or round-trip secrets (a redacted value written back destroys the credential—stop and report). Prefer read-only auth checks; never switch credentials unasked. No elevated or host-sharing sandboxes; evidence from them is invalid.
+- **User-facing docs.** User-visible behavior ships with customer-facing docs; internal notes are not a substitute. The handoff marks docs *updated* or *N/A* with a reason.
+- **Suppression hygiene.** Suppress only verified false positives, on the exact line, with the correct rule id and a justification recorded in a named ledger. The reviewer re-verifies each; an unjustified suppression is itself blocking. Re-flagged alerts are dismissed by ledger reference, not re-suppressed.
+- **Close gate.** Closing a tracker item claims *every* acceptance criterion with evidence on the integration tip; quantitative criteria need the number. Umbrella items stay open across partial slices. Unverified closes are reopened.
 
-- **Change-class completeness**: Name the change class. Inspect a peer that already implemented the same class. Deliver the full companion set—production change, behavioral tests that match production types and wiring, packaging or distribution, and user/operator documentation when the surface is user-facing. Treat "a unit test for the new unit" as one companion, not the whole set. Never split one increment's companions across separate changes.
-- **Blast-radius proof**: Run a real build and the tests that cover what can break, not only the new unit. Never skip tests to green-wash a handoff, and introduce no new warnings. Public-contract changes also prove known reverse dependents (record that check explicitly; write `none` only when inapplicable).
-- **Tiered verification, named exclusions**: Per-seat affected-scope runs satisfy the gate only where the contract allows tiering. Changes touching shared runtime contexts, shared static or global state, or public cross-module contracts keep the **full** suite per seat—there, a green focused test is necessary but not sufficient. The full suite always runs once more on the integration tip (cycle verify).
-- **Isolation**: Prove with **workspace-local outputs** (this tree's build products). Parallel seats must not publish branch artifacts into a shared cache or store that other seats consume. Publishing into a user-global or shared artifact store is a **serialized integration** privilege, not a seat default—including a seat that happens to be the only one running.
-- **Behavioral tests**: Non-trivial new or changed logic ships with tests that exercise the behavior, using the same types and wiring production uses. Shared state stubbed in tests is restored in teardown.
-- **Portability**: File I/O, paths, and required scripts work on every platform and runtime the project claims to support.
-- **Credential and host safety**: Never print, commit, or round-trip secrets or tokens (a redacted value written back is a destroyed credential—stop and report). Prefer read-only auth checks; never switch credentials unasked. Never run privileged containers, share host namespaces or devices, or issue host-console-affecting commands; evidence from privileged runs is invalid.
-- **User-facing documentation**: Operator, admin, integrator, or end-user behavior ships with matching customer-facing docs (internal engineering notes are not a substitute). Mark the docs checklist item updated, or **N/A** with a one-line reason.
-- **Suppression hygiene**: Analyzer or review suppressions are allowed only for verified false positives, with recorded justification and precedent in a named ledger. Suppressions sit on the exact sink line, cite the correct rule id, and are re-verified by the reviewer; an unjustified suppression is itself a blocking finding. Never re-sprinkle suppressions to chase re-fingerprinted alerts—dismiss by ledger reference instead.
-- **Close gate**: A close keyword on a tracker claims *every* acceptance criterion is met, with evidence in the change request. Quantitative criteria need the number, not a bare "build green." Umbrella trackers stay open across partial slices and close only when all criteria pass on the integration tip with no human-only gate pending. Unverified closes are reopened with a reason.
+### 4. Stewardship — durable, portable governance
 
-### 4. Stewardship *(Durable, Portable Governance)*
+- **Vendor-neutral home** for shared agents, skills, prompts, and policy so multiple AI hosts follow one contract.
+- **One canonical source per rule**; mirrors point rather than restate, and the contract names the winner.
+- **Verified policy integrity**: vendored constitution embeds stay verbatim with seals checked.
+- **Generalize over patch**: close a gap by strengthening the change-class rule, not with a ticket footnote.
+- **One workspace per parallel task**: isolated, seeded with uncommitted personal overrides from the primary, identity-proven before edits, removed when the task ends.
 
-- **Tool-agnostic infrastructure**: Shared agents, skills, prompts, and policy docs live in a vendor-neutral location so multiple AI hosts follow the same contract.
-- **One canonical source per rule**: Mirrors exist for other hosts and tools but are pointers. When copies disagree, the contract names which wins; the losing copy is fixed to point, not to restate.
-- **Verifiable policy integrity**: Vendored constitution embeds stay verbatim, with the project's integrity seals intact and checked.
-- **Generalize over patch**: When a gap surfaces, strengthen the change-class rule rather than adding a one-off ticket footnote.
-- **One workspace per parallel task**: Concurrent work uses isolated trees, seeded with personal overrides inherited from the primary workspace (never committed), identity-proven before any checkout or edit, and removed when the task ends so they do not accumulate.
+---
+
+## Proof without a build
+
+Many stacks have no compile step, no headless test runner, or binary source. The gates do not relax; the Annex names how each is met.
+
+- **Proof ladder.** Use every rung the stack offers: static checks (parse/lint/type) → automated tests → integration or in-engine harness → live proof. "No build" never means "no proof"; interpreted code still needs executed tests.
+- **No suite yet.** Add characterization tests around the touched behavior before changing it, or record the missing coverage as a residual. Never report "suite green" when no suite ran.
+- **Interactive-only proof** (IDE-, editor-, or device-bound). If the Annex has no scripted path, the result is *unverified*: the seat returns it as needing human proof, and unattended triage does not seat such items until a scripted path exists.
+- **Reviewable form.** Changes must be reviewable as text. Binary or designer-generated sources need a text-serialized form or an Annex-named review method; an unreviewable diff fails review.
+- **Isolation without artifacts.** When there are no build outputs, isolation applies to the mutable resources the stack does use (databases, dev servers, published places or environments, shared config).
 
 ---
 
 ## Orchestration — unattended multi-seat cycles
 
-Daytime single-seat work follows the pillars directly. At scale, the same pillars run as an unattended cycle whose purpose is **merged, bug-free increments with residuals logged**—not changes opened and abandoned for humans to babysit.
+Orchestration is a **mode** of the four pillars, not a fifth pillar. Its purpose is merged, verified increments with residuals logged—not changes opened and abandoned for humans to babysit. Workflow Phase 7 gives the sequence; these are the reasons behind it.
 
-**Portable host rules** (the project's night-cycle contract names the concrete phases and tools):
-
-1. **Host orchestrates; seats execute.** The host does not implement product diffs. Each specialist seat runs one contract. Implementers never merge.
-2. **Fail-open skip matrix.** A *known zero* skips a specialist. An unknown count runs it. Unknown is never written as zero.
-3. **Product-first triage.** User-facing value fills seats first. Debt is an additive, rotating tax (recently blocked items yield to fresh ones) and backfills empty seats. Oversized work becomes 1–2 fat *vertical* slices (one user-visible increment including companions). Absorb into a covering open change; one implement per parent per run. A blocked item names a filed blocker or a typed human-blocker before it is seated.
-4. **Claim before work.** A seat verifies the claim live and never steals or clears another runner's claim.
-5. **Work seats** run the Workflow Phases 0–6 in an isolated workspace and return a structured machine-readable result with build evidence. Model diversity across seats is a feature: merge authority requires reviewer independence, not sameness.
-6. **Independent review and merge.** A distinct seat or model approves and merges accepted, green changes; findings route to a fix pass on the same change, then one re-review; leftovers become capped residual issues.
-7. **Follow-up** drains conflicts and open review threads (reply with mitigation, then resolve) on owned changes.
-8. **Optional union.** When the contract recommends it, conflicting in-flight changes on shared files are absorbed into one branch that builds and tests *before* it opens.
-9. **Security findings** are mitigated severity-first; dismissals only via the suppression ledger.
-10. **Cycle verify** runs the full suites once on the **integration tip** (not per-change heads). Live or end-to-end proof of user-visible surfaces runs only when those surfaces were in the seat's blast radius. The cycle ends at verify: failures become next cycle's priority leads.
-11. **Report** is generated from the structured seat artifacts. It audits every close against the close gate and reopens unverified ones.
-
-**Operating economics:** specialists spawn only on known signal; hosts pass structured records between phases, not prose; every waited-on step has a heartbeat and a hard timeout with one retry by a different method (build and integration carve-outs as the contract allows); live-proof retries are capped—on cap exhaustion the seat records the failure and returns control so one stuck item cannot starve the cycle.
+- **Host orchestrates; seats execute.** The host never implements product diffs; each seat runs one contract; implementers never merge.
+- **Fail open.** A known zero skips a specialist; an unknown count runs it. Unknown is never written as zero.
+- **Product first, debt as a tax.** User-facing value fills seats first; debt backfills and rotates so blocked items yield. Oversized work becomes one or two fat vertical slices. One covering change per parent; absorb rather than duplicate. Blocked items name a filed or typed human blocker before seating.
+- **Claim before work.** Claims are verified live; no seat steals or clears another runner's claim.
+- **Structured handoff.** Seats return machine-readable results with proof evidence; hosts pass records, not prose; the report is generated from those records.
+- **Verify once, at the tip.** The full suites run on the integration tip, not on each change head. Live proof runs only for surfaces in the blast radius. Failures lead the next cycle.
+- **Bounded waiting.** Every waited-on step has a heartbeat and a hard timeout with one retry by a different method; live-proof retries are capped. On exhaustion the seat fails structured and returns control, so one stuck item cannot starve the cycle.
+- **Diversity is a feature.** Merge authority requires reviewer independence, not model sameness.
 
 ---
 
-## Scope, Proportionality & Deliberate Non-Gates
+## Proportionality and deliberate non-gates
 
-PRISM scales ceremony to risk:
-
-| Change Class | Required Gates |
+| Change class | Required gates |
 |---|---|
-| **Non-trivial product / API / UI / config change** | Full closure: peer companions, behavioral tests, isolation-safe blast-radius proof, user-facing docs, independent review. |
-| **Internal fix / pure refactor** | Behavioral or regression tests, isolation-safe blast-radius proof, independent review; user-facing docs marked **N/A** with reason. |
-| **Trivial / docs-only / typo** | Targeted verification + clean diff. |
-| **Agent rules / skills / policies** | Draft in the working tree → **hard stop for human review** before commit. |
-| **Unattended multi-seat cycle** | Host rules above; per-seat gates identical to the rows above, plus claim, structured handoff, reviewer-held merge authority, and cycle verify. |
+| Product / API / UI / config | Full closure: peer companions, behavioral tests, isolated blast-radius proof, user-facing docs, independent review |
+| Internal fix / pure refactor | Regression or behavioral tests, isolated blast-radius proof, independent review; docs *N/A* with reason |
+| Trivial / docs-only / typo | Targeted verification and a clean diff |
+| Agent rules / skills / prompts / policy | Draft in the working tree → **human review before commit** |
+| Unattended cycle | Same per-seat gates, plus claim, structured handoff, reviewer-held merge, cycle verify, close gate |
 
-**Deliberate non-gates:** PRISM gates correctness, completeness, isolation, and portability. Repo-wide formatting sweeps and cosmetic churn are excluded so diffs stay small and reviewable.
+**Non-gates:** PRISM gates correctness, completeness, isolation, and portability. Repo-wide formatting sweeps and cosmetic churn are excluded so diffs stay small and reviewable.
 
 ---
 
-## Failure Modes PRISM Prevents
+## Failure modes PRISM prevents
 
-| Recurring Agent Failure | PRISM Countermeasure |
+| Recurring failure | Countermeasure |
 |---|---|
-| "My unit test passed" while the shared runtime or suite cascade-fails | Tiered verification with named full-suite exclusions + tests matching production types and wiring |
-| Shipping the primary artifact without packaging, end-to-end coverage, or operator docs | Change-class peer discovery + mandatory companion checklist |
-| Quietly rewriting agent rules or suppressing real findings | Human-only rule-commit gate + reviewer-verified suppression ledger |
-| Implementer approving or merging its own change | Separation of authority: implementer opens, independent reviewer merges |
-| Works on the author's machine, fails on another OS or runtime | Portability hard gate for paths, I/O, and required scripts |
-| Parallel seats poison a shared artifact cache; other seats fail with fake product bugs | Workspace-local proof; no shared-store publication from seats |
-| Splitting one increment's companions into separate changes that conflict | Vertical increments; covering-change exclusivity; optional post-hoc union |
-| Treating unknown alert or queue counts as zero and skipping specialists | Fail-open skip matrix: known zero skips, unknown runs |
-| Claiming a user-visible feature done with no customer-facing docs | Docs companion + handoff checklist (updated or **N/A** with reason) |
-| Closing tracker issues on partial evidence | Close gate: per-criterion evidence on the integration tip; host report reopens unverified closes |
-| Disposable workspaces left behind after the task ends | One workspace per task; remove on completion |
-| Code fix shipped, review discussion still open | Reply with the mitigation, then resolve the thread |
-| A stuck seat retries forever and starves the cycle | Heartbeat + hard timeouts, capped retries, structured failure return |
+| "My test passed" while the shared runtime or wider suite fails | Tiered verification with full-suite exclusions; tests match production types and wiring |
+| Primary artifact shipped without packaging, end-to-end coverage, or docs | Peer discovery and a companion checklist written before editing |
+| Agent rules quietly rewritten; real findings suppressed | Human rule gate; reviewer-verified suppression ledger |
+| Implementer approves or merges its own change | Implementer opens; a different seat or model merges |
+| Works on the author's machine, fails elsewhere | Portability gate on paths, I/O, and scripts |
+| Parallel seats poison a shared cache or database, causing phantom bugs | Workspace-local proof; shared state is serialized integration only |
+| One increment split into conflicting layer-wise changes | Vertical slices; one covering change per parent; optional union |
+| Unknown counts treated as zero; specialists skipped | Fail-open skip rule |
+| "Suite green" on a stack where nothing executed | Proof ladder; unverified is reported as unverified |
+| Trackers closed on partial evidence | Per-criterion close gate on the integration tip; report reopens |
+| Fix shipped, review discussion left open | Reply with the mitigation, then resolve |
+| Workspaces accumulate; stuck seats starve the cycle | Remove on completion; heartbeats, timeouts, capped retries |
