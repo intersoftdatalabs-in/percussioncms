@@ -2563,7 +2563,7 @@ export function KeywordEditorPanel({
       <button
         type="button"
         data-testid="developer-kw-save"
-        aria-label="Save keyword"
+        aria-label={DEV_MSG.KW_SAVE_ARIA}
         disabled={busy || choiceWriteBusy || confirmKind != null || choiceEditOpen || !label.trim()}
         onClick={() => void handleSave()}
         style={{
@@ -2596,7 +2596,7 @@ export function KeywordEditorPanel({
         <button
           type="button"
           data-testid="developer-kw-delete"
-          aria-label="Delete keyword"
+          aria-label={DEV_MSG.KW_DELETE_ARIA}
           disabled={
             busy ||
             choiceWriteBusy ||
@@ -2628,7 +2628,7 @@ export function KeywordEditorPanel({
           type="button"
           onClick={onBack}
           data-testid="developer-kw-back"
-          aria-label="Back to keywords list"
+          aria-label={DEV_MSG.KW_BACK_ARIA}
           style={backButton}
         >
           ← {DEV_MSG.KW_BACK}

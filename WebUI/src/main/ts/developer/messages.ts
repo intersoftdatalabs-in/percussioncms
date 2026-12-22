@@ -90,6 +90,7 @@ export const DEV_MSG_KEYS = {
   ACL_SPECIAL_TYPE_DEFAULT: "perc.ui.developer@USER (system)",
   ACL_SPECIAL_TYPE_ANY_COMMUNITY: "perc.ui.developer@COMMUNITY (system)",
   ACL_SAVE: "perc.ui.developer@Save ACL",
+  ACL_SAVE_ARIA: "perc.ui.developer@Save object ACL",
   ACL_SAVING: "perc.ui.developer@Saving...",
   ACL_SAVED: "perc.ui.developer@Object ACL saved.",
   ACL_SAVE_ERROR: "perc.ui.developer@Could not save object ACL.",
@@ -622,6 +623,9 @@ export const DEV_MSG_KEYS = {
   KW_DELETE: "perc.ui.developer@Delete",
   KW_EDIT: "perc.ui.developer@Edit",
   KW_BACK: "perc.ui.developer@Back to list",
+  KW_SAVE_ARIA: "perc.ui.developer@Save keyword",
+  KW_DELETE_ARIA: "perc.ui.developer@Delete keyword",
+  KW_BACK_ARIA: "perc.ui.developer@Back to keywords list",
   /** Catalog open action; `{0}` is the row label / key. */
   KW_OPEN: "perc.ui.developer@Open {0}",
   KW_FORM_LABEL: "perc.ui.developer@Label",
@@ -778,6 +782,9 @@ export const DEV_MSG_KEYS = {
   TPL_DETAIL_LOADING: "perc.ui.developer@Loading template...",
   TPL_DETAIL_ERROR: "perc.ui.developer@Could not load template detail.",
   TPL_META_ASSEMBLER: "perc.ui.developer@Assembler",
+  /** Non-translatable syntax example for the assembler class (issue #8824). */
+  TPL_CREATE_ASSEMBLER_PLACEHOLDER:
+    "perc.ui.developer@Java/global/percussion/assembly/htmlAssembler",
   TPL_META_OUTPUT: "perc.ui.developer@Output format",
   TPL_META_TYPE: "perc.ui.developer@Template type",
   TPL_META_AA: "perc.ui.developer@Active assembly",
@@ -1031,6 +1038,7 @@ export const DEV_MSG_KEYS = {
   SLOT_ASSOCIATIONS_HINT:
     "perc.ui.developer@Lock, then add or remove content-type <-> template pairs by name or GUID. Save applies a full replace.",
   SLOT_ASSOC_ADD: "perc.ui.developer@Add association",
+  SLOT_ASSOC_ADD_ARIA: "perc.ui.developer@Add slot association",
   SLOT_ASSOC_REMOVE: "perc.ui.developer@Remove",
   SLOT_ASSOC_CT_PLACEHOLDER: "perc.ui.developer@Content type name or GUID",
   SLOT_ASSOC_TPL_PLACEHOLDER: "perc.ui.developer@Template name or GUID",
@@ -1401,6 +1409,7 @@ export const DEV_MSG_KEYS = {
   PIPE_META_VERSION: "perc.ui.developer@Version",
   PIPE_META_RUNNING: "perc.ui.developer@Running",
   PIPE_START: "perc.ui.developer@Start",
+  PIPE_LIFECYCLE_TOOLBAR_ARIA: "perc.ui.developer@Pipeline application lifecycle",
   PIPE_STOP: "perc.ui.developer@Stop",
   PIPE_STARTING: "perc.ui.developer@Starting…",
   PIPE_STOPPING: "perc.ui.developer@Stopping…",
@@ -1894,6 +1903,8 @@ export const DEV_MSG_KEYS = {
   PIPE_MAPPER_RESOURCE_REQUIRED:
     "perc.ui.developer@Enter a resource name before saving field mappings.",
   PIPE_MAPPER_CONDITION: "perc.ui.developer@Condition",
+  /** Non-translatable syntax example for a mapper condition (issue #8824). */
+  PIPE_MAPPER_CONDITION_PLACEHOLDER: "perc.ui.developer@qty > 5",
   PIPE_MAPPER_TRANSFORM: "perc.ui.developer@Transform",
   PIPE_MAPPER_TRANSFORM_ARGS: "perc.ui.developer@Transform arguments",
   PIPE_MAPPER_TRANSFORM_ARGS_REQUIRED:
@@ -3123,6 +3134,8 @@ export const DEV_MSG_KEYS = {
   RT_COL_EFFECT: "perc.ui.developer@Effect",
   RT_COL_ENDPOINT: "perc.ui.developer@Activation end point",
   RT_COL_EXTREF: "perc.ui.developer@Extension ref",
+  /** Non-translatable syntax example for an effect extension ref (issue #8824). */
+  RT_EFFECT_EXT_PLACEHOLDER: "perc.ui.developer@Java/global/…",
   RT_COL_PROP: "perc.ui.developer@Property",
   RT_COL_VALUE: "perc.ui.developer@Value",
   RT_FLAG_CLONE: "perc.ui.developer@Cloning",
@@ -4256,10 +4269,17 @@ export const DEV_MSG_KEYS = {
   SITE_VIRT_SOURCE_KIND: "perc.ui.developer@Source kind",
   SITE_VIRT_ROOT_PATH: "perc.ui.developer@Root path",
   SITE_VIRT_REMOTE_URL: "perc.ui.developer@Remote URL",
+  /** Non-translatable syntax example for a Git remote URL (issue #8824). */
+  SITE_VIRT_REMOTE_URL_PLACEHOLDER:
+    "perc.ui.developer@https://git.example.com/org/docs.git",
   SITE_VIRT_BRANCH: "perc.ui.developer@Branch",
+  /** Non-translatable syntax example for the Git branch name (issue #8824). */
+  SITE_VIRT_BRANCH_PLACEHOLDER: "perc.ui.developer@main",
   SITE_VIRT_REMOTE_HINT:
     "perc.ui.developer@Optional Git remote. Leave blank to keep the local root path. When set, Build clones or fetches on the CMS host (https://, ssh://, file://, or git@host:path). Branch defaults to main. The server validates the URL.",
   SITE_VIRT_CONFIG_FILE: "perc.ui.developer@Config file",
+  /** Non-translatable syntax example for the Virtual Site config file (issue #8824). */
+  SITE_VIRT_CONFIG_FILE_PLACEHOLDER: "perc.ui.developer@_config.yaml",
   SITE_VIRT_SITE_KEY: "perc.ui.developer@Site key",
   SITE_VIRT_KIND_REPOSITORY: "perc.ui.developer@Repository (traditional)",
   SITE_VIRT_KIND_GIT_FILESYSTEM: "perc.ui.developer@Git filesystem",

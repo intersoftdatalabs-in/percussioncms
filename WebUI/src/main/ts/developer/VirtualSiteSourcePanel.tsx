@@ -613,7 +613,7 @@ export function VirtualSiteSourcePanel({
                       value={form.remoteUrl}
                       onChange={(e) => setForm((prev) => ({ ...prev, remoteUrl: e.target.value }))}
                       style={inputStyle}
-                      placeholder="https://git.example.com/org/docs.git"
+                      placeholder={DEV_MSG.SITE_VIRT_REMOTE_URL_PLACEHOLDER}
                       autoComplete="off"
                       spellCheck={false}
                       disabled={busy}
@@ -628,7 +628,7 @@ export function VirtualSiteSourcePanel({
                       value={form.branch}
                       onChange={(e) => setForm((prev) => ({ ...prev, branch: e.target.value }))}
                       style={inputStyle}
-                      placeholder="main"
+                      placeholder={DEV_MSG.SITE_VIRT_BRANCH_PLACEHOLDER}
                       autoComplete="off"
                       spellCheck={false}
                       disabled={busy}
@@ -649,7 +649,7 @@ export function VirtualSiteSourcePanel({
                       value={form.configFile}
                       onChange={(e) => setForm((prev) => ({ ...prev, configFile: e.target.value }))}
                       style={inputStyle}
-                      placeholder="_config.yaml"
+                      placeholder={DEV_MSG.SITE_VIRT_CONFIG_FILE_PLACEHOLDER}
                       autoComplete="off"
                       spellCheck={false}
                       disabled={busy}

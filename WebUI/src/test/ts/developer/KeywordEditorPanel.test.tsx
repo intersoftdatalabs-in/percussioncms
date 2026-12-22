@@ -353,6 +353,9 @@ describe("KeywordEditorPanel add one choice", () => {
     fireEvent.change(screen.getByTestId("developer-kw-choices"), {
       target: { value: "Red|red|0" },
     });
+    expect(screen.getByTestId("developer-kw-save").getAttribute("aria-label")).toBe(
+      DEV_MSG.KW_SAVE_ARIA,
+    );
     createKeyword.mockResolvedValue({ ...loaded, label: "Colors" });
     fireEvent.click(screen.getByTestId("developer-kw-save"));
     await waitFor(() => {
@@ -371,6 +374,15 @@ describe("KeywordEditorPanel add one choice", () => {
     await waitFor(() => {
       expect(screen.getByTestId("developer-kw-add-choice")).toBeTruthy();
     });
+    expect(screen.getByTestId("developer-kw-save").getAttribute("aria-label")).toBe(
+      DEV_MSG.KW_SAVE_ARIA,
+    );
+    expect(screen.getByTestId("developer-kw-delete").getAttribute("aria-label")).toBe(
+      DEV_MSG.KW_DELETE_ARIA,
+    );
+    expect(screen.getByTestId("developer-kw-back").getAttribute("aria-label")).toBe(
+      DEV_MSG.KW_BACK_ARIA,
+    );
     fireEvent.change(screen.getByTestId("developer-kw-description"), {
       target: { value: "Still priority" },
     });
