@@ -4427,6 +4427,121 @@ import. Administrators receive a structured **501 Not Implemented** error (`Rest
 an empty CSV; non-admin callers receive **403**. Upload binaries through `POST /rest/assets/binary`
 instead.
 
+## Endpoint reference: admin, publishing, explorer/design, and i18n corrections
+
+This section indexes the remaining class-level `@Path` resources in the `rest` module.
+Paths below are rooted at the class-level `@Path` value (for example `/auth/mfa`), exactly
+as declared in Java; the full mounted URL adds the CXF servlet prefix configured for the
+deployment (see [OpenAPI / exploration](#openapi--exploration) above — prefer the generated
+OpenAPI contract as the integration source of truth). Operator walkthroughs for most of
+these surfaces live in the linked admin guides.
+
+### Auth, MFA, and admin tools
+
+| Resource (`@Path`) | Methods and sub-paths | Purpose and gate | Guide |
+|---|---|---|---|
+| `/auth/admin` | `GET /auth/admin/readiness`; `POST /auth/admin/mail/test`; `POST /auth/admin/recovery` | Admin readiness report (auth tables, account email/MFA coverage), synchronous SMTP test mail (`PSAuthMailService`), and break-glass admin recovery. **Admin role required** on all three; recovery also requires a recent Admin step-up MFA and a verification note. Errors: `400` invalid request, `403` non-Admin, `409` recovery blocked (missing verified email or mail config), `428` step-up/recovery precondition, `503` adaptor not configured. | [Authentication & MFA](id:admin-authentication-mfa) |
+| `/auth/mfa` | `GET /auth/mfa/status`; `POST /auth/mfa/step-up`; `POST /auth/mfa/totp/start`; `POST /auth/mfa/totp/confirm`; `DELETE /auth/mfa/totp`; `POST /auth/mfa/recovery-codes/regenerate`; `GET /auth/mfa/passkeys`; `POST /auth/mfa/passkeys/register/start`; `POST /auth/mfa/passkeys/register/finish`; `PUT /auth/mfa/passkeys/{passkeyId}`; `DELETE /auth/mfa/passkeys/{passkeyId}`; `POST /auth/mfa/step-up/passkey/start`; `POST /auth/mfa/step-up/passkey/verify` | Self-service authenticated TOTP, recovery-code, passkey, and step-up MFA management. Errors: `400` invalid/expired code or missing body, `401` not authenticated, `409` last MFA factor cannot be removed or no active factor to regenerate from. | [Authentication & MFA](id:admin-authentication-mfa) |
+| `/auth/profile` | `GET /auth/profile/email`; `POST /auth/profile/email/change`; `POST /auth/profile/email/resend` | Self-service authenticated email verification and staged email change. Errors: `400` invalid email, already-verified/missing email, or read-only directory account, `403` forbidden, `428` precondition, `429` throttled, `503` adaptor not configured. | [Authentication & MFA](id:admin-authentication-mfa) |
+| `/admin/console` | `POST /admin/console/execute` | Executes a Rhythmyx server console command for **Admin-role** callers and returns the structured `PSXConsoleCommandResults` payload (React Server Console panel). JSON body carries the command text. Errors: `400` blank/unparseable command, `403` non-Admin, `503` adaptor not configured. | [Server operations](id:admin-server-ops) |
+| `/auditlog` | `GET /auditlog/entries`; `GET /auditlog/entries/{auditId}`; `GET /auditlog/export?format=csv` or `format=json` | Query and export of the durable system audit log (`PSX_SYSTEM_AUDIT_LOG`). Requires the **Admin role or** role property `sys_securityAuditLogViewer=true`. Errors: `400` invalid query parameters, `403` caller not allowed, `404` entry not found, `503` adaptor not configured. | [Admin](id:admin) |
+| `/doctor` | `GET /doctor/commands`; `POST /doctor/commands/{command}`; `GET /doctor/fixes`; `POST /doctor/fixes/preview`; `POST /doctor/fixes/execute` | Unified Admin Doctor diagnostics, cleanups, and repository/DB fixes. **Admin role required**; dry-run is the default for command and fix-preview requests. Errors: `400` invalid/empty request, `403` non-Admin, `404` unknown command, `503` adaptor not configured. | [Admin](id:admin) |
+| `/developer/apikeys` | `GET /developer/apikeys/scopes`; `GET /developer/apikeys/presets`; `GET /developer/apikeys/keys`; `GET /developer/apikeys/keys/{name}`; `PUT /developer/apikeys/keys/{name}`; `DELETE /developer/apikeys/keys/{name}` | Developer API-key scope editor: scope catalog and least-privilege presets (policy-defined), plus named-key scope assignments in the sitemanage JSON registry. Writes require **Admin**; unknown scopes are `400`, unknown keys are `404` (delete of an unregistered key leaves the registry unchanged). | [Developer API keys](id:admin-developer-api-keys) |
+
+### Publishing
+
+| Resource (`@Path`) | Methods and sub-paths | Purpose | Guide |
+|---|---|---|---|
+| `/contentlists` | `GET /contentlists/{id}`; `GET /contentlists/generators`; `GET /contentlists/expanders`; `GET /contentlists/by-edition/{id}`; `GET /contentlists/unused/{id}`; `PUT /contentlists/`; `DELETE /contentlists/{id}` | Content List catalog and generators/expanders: load one list, list content-list generators and template expanders, list lists linked to an edition or unused for a site, create-or-update (`PUT`), and delete by id. | [Publishing](id:admin-publishing) |
+| `/deliverytypes` | `GET /deliverytypes/`; `GET /deliverytypes/{id}`; `PUT /deliverytypes/`; `DELETE /deliverytypes/{id}` | Delivery Type catalog: list, load by untyped Guid string id, create-or-update (`PUT`), and delete. Missing types are `404`. | [Publishing](id:admin-publishing) |
+| `/editions` | `POST /editions/{id}/publish` | Executes the publish action for one edition (numeric id) and returns a `PublishResponse` (`siteName`, `status`, `delivered`, `failures`, `warningMessage`, `jobid`) to monitor. Errors: `400` empty/non-numeric id, `403` publish permission denied, `404` edition not found, `500` publish failure. Full edition CRUD lives on the sitemanage publishing-design surface covered in the guide. | [Publishing](id:admin-publishing) |
+
+### Explorer and design
+
+| Resource (`@Path`) | Methods and sub-paths | Purpose and gate | Guide |
+|---|---|---|---|
+| `/actionpage` | `GET /actionpage/item/{contentId}?siteId=&folderId=` | React Action Page state for one item: title, whether the current user shares the item community, every site/folder placement, and the default Active Assembly template for a known site/folder (`ActionPageInfo`). Errors: `400` non-positive content id, `404` item not found, `503` adaptor not configured, `500` on failure. Replaces the legacy `sys_ActionPage/Entries.html` / `ui/actionpage/*.jsp` dispatch. | [Action Page](id:admin-action-page) |
+| `/content-explorer/relationships` | `GET /content-explorer/relationships/{itemId}/outgoing`; `…/incoming`; `…/taxonomy`; `…/local`; `…/reverse`; `…/summary`; `…/details/{dimension}`; `GET …/edges`; `POST …/edges`; `DELETE …/edges/{relationshipId}` | Content Explorer dependency/relationship views (DependencyViewer and RelationshipsView): typed outgoing/incoming/taxonomy/local/reverse lists, one consolidated summary, per-dimension drill-down, and edge list/add/remove (folder relationship types are refused on add). Read access is enforced server-side — id-resolution failure or read denial is `403`; unknown ids/dimensions are `400`/`404`; add/remove conflicts are `409`. | [Content Explorer](id:admin-content-explorer) |
+| `/explorer/identity` | `POST /explorer/identity/batch` | Batch visibility identity for Explorer rows: resolves the checkout-status token plus numeric content/object/workflow/community ids the shell `menuVisibility` evaluator needs for Workbench hide-on-match rules. Body carries the id list (max **50** per batch); unknown or unauthorized ids are omitted from the response (clients stay permissive for anything missing). Errors: `400` missing body, no usable ids, or over the cap; `500` wiring failure. | [Content Explorer](id:admin-content-explorer) |
+| `/explorer/list-columns` | `GET /explorer/list-columns?folderPath=`; `PUT /explorer/list-columns` | Per-user session overlay of Explorer folder-list columns for one folder path. This does **not** rewrite the shared display format. Errors: `400` missing/invalid folder path or unknown column sources, `403` no authenticated user. | [Content Explorer](id:admin-content-explorer) |
+| `/template-versions` | `GET /template-versions?templateId=`; `GET /template-versions/{templateId}/{revision}`; `GET /template-versions/{templateId}/compare?from=&to=`; `POST /template-versions/{templateId}/restore` | Durable template version store: list recorded revisions (oldest first), load one snapshot, compare two revisions (field-level change notes), and restore a revision. Reads require **Admin or** `sys_securityAuditLogViewer=true`; restore requires **Admin**. Errors: `400` invalid template id/revision, `403` not allowed, `404` revision not recorded, `409` restore conflict, `503` adaptor not configured. | [Template versioning](id:admin-template-versioning) |
+| `/user-folders` | `GET /user-folders/{domain}`; `POST /user-folders/{domain}/folders`; `PUT /user-folders/{domain}/folders/{folderGuid}`; `DELETE /user-folders/{domain}/folders/{folderGuid}`; `POST /user-folders/{domain}/items/move` | Workbench user folders (`USER_FILE` / `PSHierarchyNode`) across the Developer design domains (Content Types, Templates, Slots): list folders and item placeholders for a domain, create/rename/delete a folder, and move/assign an item into a folder. Writes require **Admin**. Errors: `400` unsupported domain or invalid request, `403` non-Admin, `404` folder/target not found, `409` duplicate folder name, `503` adaptor not configured. | [Developer Templates](id:admin-developer-templates) |
+
+### i18n corrections (`/i18n/corrections`)
+
+Crowd-sourced translation corrections from the modern UI language client (`@mkd/language`) are
+submitted through a backend-for-frontend (BFF) endpoint. The browser never holds the external
+service credential (GCM PAT); the server-side sitemanage adaptor forwards the correction to the
+configured GCM integration.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `POST` | `/i18n/corrections/` | Submit one correction (`I18nCorrectionSubmission` JSON in, `I18nCorrectionResult` JSON out) |
+
+#### Request shape
+
+JSON body is an `I18nCorrectionSubmission` object. `email` and `locale` are required; the
+remaining fields describe the string being corrected and its page context:
+
+| Field | Notes |
+|-------|-------|
+| `email` | **Required.** Submitter contact email; blank is `400`. |
+| `locale` | **Required.** Locale of the corrected string (for example `fr-fr`); blank is `400`. |
+| `currentText` / `proposedText` | Current and proposed visible text. |
+| `currentAriaLabel` / `proposedAriaLabel` / `ariaLabelledby` | Current/proposed accessible label and its `aria-labelledby` reference, when the correction targets an aria label. |
+| `currentTitle` | Current `title` attribute text, when applicable. |
+| `messageId` | i18n message id for the string, when known. |
+| `notes` | Free-form submitter notes. |
+| `submittedAt` | Client submission timestamp (string as sent by the language client). |
+| `source` | Page context object (`I18nCorrectionSource`): `tagName`, `matchReason`, `elementId`, `pageUrl`. |
+
+Example body:
+
+```json
+{
+  "currentText": "Save changes",
+  "proposedText": "Enregistrer les modifications",
+  "messageId": "save.changes",
+  "email": "translator@example.org",
+  "locale": "fr-fr",
+  "source": {
+    "tagName": "BUTTON",
+    "matchReason": "text",
+    "pageUrl": "/cm/app/spa.jsp"
+  }
+}
+```
+
+#### Response shape
+
+On success the server returns `200` with an `I18nCorrectionResult` body: `status` is `"ok"` and
+`gcmMessageId` is the backend message id assigned to the forwarded correction. A blank backend
+message id is treated as a failure (`502`), never as a successful `ok` with no id.
+
+#### Authorization and configuration
+
+- The caller must have an **authenticated session** (and satisfy the CSRF posture for `/rest`
+  described under [Auth and clients](#auth-and-clients) above); anonymous submissions are not
+  accepted.
+- The feature must be enabled server-side: `perc.mkd.language.enabled=true` in
+  `server.properties`. When disabled, submissions are refused (`403`).
+- The caller must hold one of the roles listed in `perc.mkd.language.roles` (for example
+  `Translations_Team`, or `*` for any authenticated role). An empty roles list fails closed
+  (`403`); a caller outside the allowed roles is `403`.
+- Backend GCM settings (`perc.mkd.gcm.*`) are server-side only; clients never send the PAT or
+  backend URL on this endpoint. See [Locales (design catalog)](#locales-design-catalog) for the
+  CMS locale catalog the language client works against.
+
+#### Status codes
+
+| Status | Typical meaning |
+|--------|-----------------|
+| `200` | Accepted; body is `I18nCorrectionResult` (`status: "ok"`, `gcmMessageId` set) |
+| `400` | Invalid body (missing body, blank `email`, or blank `locale`) |
+| `403` | Not allowed / feature off for this user (disabled in `server.properties`, empty `perc.mkd.language.roles`, caller not in an allowed role, or roles cannot be resolved) |
+| `502` | Backend rejected the submission or returned no message id |
+| `503` | Integration not configured (backend unavailable on the server side) |
+
 ## Testing tips
 
 - Unit-test resources with Mockito and provide Spring test stubs for new adaptor interfaces on the
