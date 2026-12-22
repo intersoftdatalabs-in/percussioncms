@@ -142,9 +142,16 @@ public class PSWidgetPackageBuilder {
 
             try (var fout = new FileOutputStream(file)) {
               if (isTextFile(file)) {
+                // #8791: the reader (and any transformer wrapping it) must not
+                // close zin — closing the entry reader closes the whole
+                // ZipInputStream, so getNextEntry() then fails with
+                // "Stream closed" and no package can ever be generated.
+                // The non-closing wrapper keeps zin usable for later entries;
+                // zin itself is closed by the outer try-with-resources.
                 try (var reader =
                     new PSTokenReplacingReader(
-                        new InputStreamReader(zin), new PSWidgetPackageResolver(packageSpec))) {
+                        new InputStreamReader(nonClosing(zin)),
+                        new PSWidgetPackageResolver(packageSpec))) {
                   var transformedReader =
                       (xform != null) ? xform.transformFile(file, reader, packageSpec) : reader;
                   IOUtils.copy(transformedReader, fout, "UTF-8");
@@ -163,6 +170,21 @@ public class PSWidgetPackageBuilder {
       throw new PSWidgetPackageBuilderException(
           "Error generating widget package file contents: " + e.getLocalizedMessage(), e);
     }
+  }
+
+  /**
+   * Wraps {@code in} so {@code close()} is a no-op. Used for the shared {@link ZipInputStream}:
+   * entry readers close their underlying reader when done, but the zip stream must stay open
+   * to iterate subsequent entries.
+   */
+  private static InputStream nonClosing(InputStream in) {
+    return new FilterInputStream(in) {
+      @Override
+      public void close() {
+        // Deliberately no-op: the owning ZipInputStream is closed by its own
+        // try-with-resources after the last entry.
+      }
+    };
   }
 
   /**
