@@ -321,7 +321,7 @@ export const TasksSection: React.FC = () => {
               {(!["com.percussion.services.schedule.impl.PSPurgeScheduledTaskLog", "com.percussion.services.schedule.impl.PSRunEdition", "com.percussion.services.schedule.impl.PSPurgeRevisions", "com.percussion.services.schedule.impl.PSRunCommand", "com.percussion.services.schedule.impl.PSPurgePublishingLog", "com.percussion.services.schedule.impl.PSPurgeExpiredLog"].includes(editingTask.extensionName || "")) && (
                 <input
                   type="text"
-                  placeholder="Enter fully-qualified class name"
+                  placeholder={message(ADMIN_MSG.TASK_CLASS_NAME_PLACEHOLDER)}
                   value={editingTask.extensionName || ""}
                   onChange={(e) => setEditingTask((prev) => ({ ...prev, extensionName: e.target.value }))}
                   style={{ width: "100%", padding: "8px", borderRadius: "4px", border: "1px solid #cbd5e1" }}

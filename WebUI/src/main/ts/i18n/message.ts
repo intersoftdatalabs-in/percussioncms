@@ -252,6 +252,11 @@ export const MSG = {
   PUBLISH_LOCATION_CLIPBOARD_FAILED:
     "perc.ui.publish.modern@Could not copy location",
   PUBLISH_COPY_DISMISS: "perc.ui.publish.modern@Dismiss",
+  /** Log-details item filter placeholder (#8823). */
+  PUBLISH_LOG_ITEM_FILTER_PLACEHOLDER:
+    "perc.ui.publish.modern@status, operation, location…",
+  /** Log-details row action aria-label; {0} is the item key (#8823). */
+  PUBLISH_LOG_ITEM_DETAILS_ARIA: "perc.ui.publish.modern@item details {0}",
   PUBLISH_EMPTY_SITES: "perc.ui.publish.modern@No Sites",
   PUBLISH_EMPTY_SITES_NEXT:
     "perc.ui.publish.modern@Create a site, then return here to configure publish servers.",
@@ -1415,6 +1420,11 @@ GADGET_DESC_DASHBOARD_CONFIG:
         SHOW: "perc.ui.publish.title@Show",
         FILTER_ALL: "perc.ui.publish.title@All",
         SITE_ID: "perc.ui.publish.sections.logs@Site id",
+        /** Logs free-text search placeholder (#8823). */
+        SEARCH_PLACEHOLDER:
+          "perc.ui.publish.sections.logs@Site, server, job, status",
+        /** Row checkbox aria-label; {0} is the job id (#8823). */
+        SELECT_LOG_ARIA: "perc.ui.publish.sections.logs@select log {0}",
         SERVER_ID: "perc.ui.publish.sections.logs@Server id",
         DAYS: "perc.ui.publish.sections.logs@Days",
       },
@@ -1624,6 +1634,12 @@ GADGET_DESC_DASHBOARD_CONFIG:
         PARAM_VALUE_PLACEHOLDER:
           "perc.ui.publish.design.contexts@Parameter Value",
         LIST_ARIA: "perc.ui.publish.design.contexts@Publishing context",
+        CONTEXT_LABEL: "perc.ui.publish.design.contexts@Context",
+        /** Scheme parameter editor inputs (#8823). */
+        PARAM_NAME_INPUT_PLACEHOLDER:
+          "perc.ui.publish.design.contexts@name",
+        PARAM_VALUE_INPUT_PLACEHOLDER:
+          "perc.ui.publish.design.contexts@value",
         EMPTY: "perc.ui.publish.design.contexts@No publishing contexts",
         SCHEMES_HEADING: "perc.ui.publish.design.contexts@Location schemes",
         SCHEMES_EMPTY:
@@ -1636,6 +1652,7 @@ GADGET_DESC_DASHBOARD_CONFIG:
       SITE: {
         PICKER_ARIA: "perc.ui.publish.design.site@Design site",
         PROPERTY_CONTEXT_ARIA: "perc.ui.publish.design.site@Property context",
+        CONTEXT_LABEL: "perc.ui.publish.design.site@Context",
         CONTEXT_VARIABLES_HEADING:
           "perc.ui.publish.design.site@Context variables",
         PROPERTY_NAME: "perc.ui.publish.design.site@Property Name",

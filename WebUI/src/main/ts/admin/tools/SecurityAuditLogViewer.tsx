@@ -436,7 +436,7 @@ export const SecurityAuditLogViewer: React.FC = () => {
             onChange={(e) =>
               setDraft((d) => ({ ...d, module: e.target.value }))
             }
-            placeholder="AUTH"
+            placeholder={message(ADMIN_MSG.AUDIT_FILTER_MODULE_PLACEHOLDER)}
             style={inputStyle}
             data-testid="audit-filter-module"
           />

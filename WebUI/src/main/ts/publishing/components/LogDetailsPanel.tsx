@@ -182,7 +182,7 @@ export function LogDetailsPanel({
               data-testid="publish-log-item-filter"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="status, operation, location…"
+              placeholder={message(MSG.PUBLISH_LOG_ITEM_FILTER_PLACEHOLDER)}
             />
           </div>
           <SimpleCatalogTable
@@ -207,7 +207,7 @@ export function LogDetailsPanel({
                     type="button"
                     style={buttonStyle}
                     onClick={() => setSelected(item)}
-                    aria-label={`item details ${key}`}
+                    aria-label={message(MSG.PUBLISH_LOG_ITEM_DETAILS_ARIA, [key])}
                   >
                     view
                   </button>,

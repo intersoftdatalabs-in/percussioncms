@@ -545,7 +545,7 @@ export function DesignSection(): React.ReactElement {
               <select
                 value={siteId}
                 onChange={(e) => setSiteId(e.target.value)}
-                aria-label="Design site"
+                aria-label={message(MSG.PUBLISH.SECTIONS.DESIGN.SITE_PICKER_ARIA)}
               >
                 {sites.map((s) => (
                   <option key={s.id} value={s.id}>

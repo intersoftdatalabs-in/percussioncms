@@ -499,7 +499,7 @@ export function SiteDesignPanel(): React.ReactElement {
             data-testid="context-variable-site"
             value={selectedId}
             onChange={(e) => setSelectedId(e.target.value)}
-            aria-label="Design site"
+            aria-label={message(MSG.PUBLISH.DESIGN.SITE.PICKER_ARIA)}
           >
             {sites.map((s) => (
               <option key={s.siteId} value={s.siteId}>
@@ -509,12 +509,12 @@ export function SiteDesignPanel(): React.ReactElement {
           </select>
         </label>
         <label>
-          Context{" "}
+          {message(MSG.PUBLISH.DESIGN.SITE.CONTEXT_LABEL)}{" "}
           <select
             data-testid="context-variable-context"
             value={contextId}
             onChange={(e) => setContextId(e.target.value)}
-            aria-label="Property context"
+            aria-label={message(MSG.PUBLISH.DESIGN.SITE.PROPERTY_CONTEXT_ARIA)}
           >
             {contexts.map((c) => (
               <option key={c.contextId} value={c.contextId}>

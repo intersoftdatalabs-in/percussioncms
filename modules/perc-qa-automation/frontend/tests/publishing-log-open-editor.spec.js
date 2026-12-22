@@ -165,6 +165,11 @@ test.describe("PublishingShell open log item in editor (#4766)", () => {
     });
     await page.getByRole("button", { name: "details" }).click();
     await expect(page.getByTestId("publish-log-details")).toBeVisible();
+    // #8823: externalized aria-label/placeholder keep their en accessible text.
+    await expect(page.getByTestId("publish-log-item-filter")).toHaveAttribute(
+      "placeholder",
+      "status, operation, location…",
+    );
     await page.getByRole("button", { name: /item details/i }).click();
 
     const popupPromise = page.waitForEvent("popup", { timeout: 15000 });
