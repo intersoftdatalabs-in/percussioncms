@@ -293,7 +293,9 @@ describe("editor-host-stage helpers (#4915)", () => {
     const specPath = path.join(__dirname, "..", "editor-host-stage.spec.js");
     const src = fs.readFileSync(specPath, "utf8");
     assert.match(src, /Stage this item/);
-    assert.match(src, /dialog.dismiss/);
+    assert.match(src, /\[data-testid="editor-confirm-ok"\]/);
+    assert.match(src, /trackNativeDialogs\(page\)/);
+    assert.match(src, /expect\(nativeDialogs, "native dialog must not open \(#8769\)"\)\.toEqual\(\[\]\)/);
     assert.match(src, /stageStatus: 403/);
     assert.match(src, /stageStatus: 400/);
     assert.match(src, /Could not stage this item/);
@@ -335,7 +337,9 @@ describe("editor-host-unstage helpers (#4916)", () => {
     const specPath = path.join(__dirname, "..", "editor-host-unstage.spec.js");
     const src = fs.readFileSync(specPath, "utf8");
     assert.match(src, /Remove this item from staging/);
-    assert.match(src, /dialog.dismiss/);
+    assert.match(src, /\[data-testid="editor-confirm-ok"\]/);
+    assert.match(src, /trackNativeDialogs\(page\)/);
+    assert.match(src, /expect\(nativeDialogs, "native dialog must not open \(#8769\)"\)\.toEqual\(\[\]\)/);
     assert.match(src, /unstageStatus: 403/);
     assert.match(src, /unstageStatus: 400/);
     assert.match(src, /Could not remove this item from staging/);
