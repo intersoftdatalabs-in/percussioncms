@@ -258,7 +258,7 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
                             disabled={idx === 0}
                             onClick={() => handleMove(idx, "up")}
                             style={{ marginRight: "4px" }}
-                            aria-label="Move Up"
+                            aria-label={message(WF_ADMIN_MSG.MOVE_UP)}
                           >
                             ↑
                           </button>
@@ -267,7 +267,7 @@ export const WorkflowStepList: React.FC<WorkflowStepListProps> = ({
                             disabled={idx === steps.length - 1}
                             onClick={() => handleMove(idx, "down")}
                             style={{ marginRight: "8px" }}
-                            aria-label="Move Down"
+                            aria-label={message(WF_ADMIN_MSG.MOVE_DOWN)}
                           >
                             ↓
                           </button>

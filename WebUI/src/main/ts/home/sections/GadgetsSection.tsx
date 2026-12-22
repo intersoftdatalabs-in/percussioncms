@@ -18,6 +18,7 @@
 import React from "react";
 import { useSpaBootstrap } from "../../app/bootstrap/BootstrapContext";
 import { Dashboard } from "../../dashboard";
+import { message, MSG } from "../../i18n/message";
 
 /**
  * Home section that hosts dashboard gadgets (PR-7 product lock).
@@ -30,7 +31,7 @@ import { Dashboard } from "../../dashboard";
 export function GadgetsSection(): React.ReactElement {
   const { userName } = useSpaBootstrap();
   return (
-    <div data-testid="home-gadgets-section" aria-label="Gadgets">
+    <div data-testid="home-gadgets-section" aria-label={message(MSG.SECTION_GADGETS)}>
       <Dashboard embedded userId={userName || undefined} />
     </div>
   );

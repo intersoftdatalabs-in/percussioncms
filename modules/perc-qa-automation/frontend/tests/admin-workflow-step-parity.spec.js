@@ -98,6 +98,15 @@ test.describe("Admin Workflow step publishing eligibility / description / sort o
         await expect(reloadedRow).toContainText("Public");
         await expect(reloadedRow).toContainText("42");
 
+        // #8846: step reorder controls resolve their accessible labels from
+        // the CmsUi TMX catalog (workflowadmin.steps.move_up/move_down).
+        await expect(
+          reloadedRow.getByRole("button", { name: "Move Up" }),
+        ).toBeVisible();
+        await expect(
+          reloadedRow.getByRole("button", { name: "Move Down" }),
+        ).toBeVisible();
+
         await reloadedRow.getByRole("button", { name: "Edit" }).click();
         await expect(page.getByTestId("step-description-input")).toHaveValue(
           "Parity review step",

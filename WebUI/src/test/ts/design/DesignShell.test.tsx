@@ -25,6 +25,7 @@ import {
   DesignShell,
   normalizeDesignSection,
 } from "../../../main/ts/design/DesignShell";
+import { DESIGN_MSG } from "../../../main/ts/design/messages";
 
 vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOriginal) => {
   const actual =
@@ -118,6 +119,9 @@ describe("DesignShell (#2808)", () => {
       "true",
     );
     expect(screen.getByTestId("design-shell-title")).toBeTruthy();
+    expect(screen.getByRole("tablist").getAttribute("aria-label")).toBe(
+      DESIGN_MSG.SHELL_NAV_ARIA,
+    );
     expect(screen.getByTestId("tab-design-templates")).toBeTruthy();
     expect(screen.getByTestId("tab-design-page-templates")).toBeTruthy();
     await waitFor(() => {

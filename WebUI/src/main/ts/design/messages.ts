@@ -236,6 +236,8 @@ const KEYS = {
     "perc.ui.design.modern@Template is locked by another session — restore needs the design lock.",
   HIST_RESTORE_DISCARD: "perc.ui.design.modern@Discard my edits and restore",
   TAB_PAGE_TEMPLATES: "perc.ui.design.modern@Page templates",
+  /** Design shell tablist aria-label (#8846). */
+  SHELL_NAV_ARIA: "perc.ui.design.modern@Design sections",
   LAYOUT_LIST_HINT:
     "perc.ui.design.modern@CM1 page templates on this CMS. Open a row to edit its region tree, widgets, and theme/CSS.",
   LAYOUT_LIST_LOADING: "perc.ui.design.modern@Loading page templates…",

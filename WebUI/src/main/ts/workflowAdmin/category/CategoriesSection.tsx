@@ -327,7 +327,7 @@ export const CategoriesSection: React.FC = () => {
 
           {/* System Lock Indicator */}
           {isSystemNode && (
-            <span title="System Category (Read-Only)" style={{ fontSize: "14px", cursor: "help" }} data-testid={`lock-indicator-${node.id}`}>
+            <span title={message(WF_ADMIN_MSG.SYSTEM_LOCK_TITLE)} style={{ fontSize: "14px", cursor: "help" }} data-testid={`lock-indicator-${node.id}`}>
               🔒
             </span>
           )}

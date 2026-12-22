@@ -19,6 +19,8 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { WorkflowSiteAssign } from "../../../main/ts/workflowAdmin/workflow/WorkflowSiteAssign";
 import * as client from "../../../main/ts/api/client";
+import { message } from "../../../main/ts/i18n/message";
+import { WF_ADMIN_MSG } from "../../../main/ts/workflowAdmin/messages";
 
 vi.mock("../../../main/ts/api/client", () => ({
   get: vi.fn(),
@@ -45,6 +47,9 @@ describe("WorkflowSiteAssign", () => {
       expect(screen.getByTestId("site-select")).toBeTruthy();
     });
     expect(screen.getByTestId("start-assignment-button")).toBeTruthy();
+    expect(
+      screen.getByTestId("custom-path-input").getAttribute("placeholder"),
+    ).toBe(message(WF_ADMIN_MSG.SITE_PATH_PLACEHOLDER));
   });
 
   it("starts assignment job when path is selected and button clicked", async () => {

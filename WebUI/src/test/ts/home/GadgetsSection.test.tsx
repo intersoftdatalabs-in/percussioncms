@@ -7,6 +7,7 @@ import { render, screen } from "@testing-library/react";
 import { BootstrapProvider } from "@/app/bootstrap/BootstrapContext";
 import { DEFAULT_SPA_BOOTSTRAP } from "@/app/bootstrap/types";
 import { GadgetsSection } from "@/home/sections/GadgetsSection";
+import { message, MSG } from "@/i18n/message";
 
 vi.mock("@/dashboard", () => ({
   Dashboard: ({
@@ -34,6 +35,9 @@ describe("GadgetsSection", () => {
       </BootstrapProvider>,
     );
     expect(screen.getByTestId("home-gadgets-section")).toBeDefined();
+    expect(
+      screen.getByTestId("home-gadgets-section").getAttribute("aria-label"),
+    ).toBe(message(MSG.SECTION_GADGETS));
     const dash = screen.getByTestId("dashboard-root");
     expect(dash.getAttribute("data-embedded")).toBe("1");
     expect(dash.getAttribute("data-user-id")).toBe("admin");

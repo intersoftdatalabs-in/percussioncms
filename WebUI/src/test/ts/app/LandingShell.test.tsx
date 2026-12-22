@@ -18,6 +18,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { LandingShell } from "@/app/LandingShell";
+import { message, MSG } from "@/i18n/message";
 
 describe("LandingShell", () => {
   it("renders authenticated landing chrome", () => {
@@ -28,5 +29,8 @@ describe("LandingShell", () => {
     );
     expect(screen.getByTestId("perc-spa-landing-user").textContent).toContain("demo");
     expect(screen.getByTestId("perc-spa-landing-entry").textContent).toBe("home");
+    expect(screen.getByRole("navigation").getAttribute("aria-label")).toBe(
+      message(MSG.APP.SHELL.TEMPORARY_NAV),
+    );
   });
 });

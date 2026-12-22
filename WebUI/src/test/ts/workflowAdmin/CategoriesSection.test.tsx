@@ -22,6 +22,8 @@ import {
   normalizeCategoryNode,
   toWireTree,
 } from "../../../main/ts/workflowAdmin/category/CategoriesSection";
+import { message } from "../../../main/ts/i18n/message";
+import { WF_ADMIN_MSG } from "../../../main/ts/workflowAdmin/messages";
 import * as client from "../../../main/ts/api/client";
 
 vi.mock("../../../main/ts/api/client", () => ({
@@ -76,6 +78,9 @@ describe("CategoriesSection", () => {
     expect(screen.getByText("System Category")).toBeTruthy();
     // System node has locked by default if no createdBy
     expect(screen.getByTestId("lock-indicator-2")).toBeTruthy();
+    expect(screen.getByTestId("lock-indicator-2").getAttribute("title")).toBe(
+      message(WF_ADMIN_MSG.SYSTEM_LOCK_TITLE),
+    );
   });
 
   it("renders empty tree when topLevelNodes is missing (#3202)", async () => {

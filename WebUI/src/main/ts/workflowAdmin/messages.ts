@@ -33,6 +33,8 @@ export const WF_ADMIN_MSG = {
   ASSIGN_SITES_FOLDERS: "perc.ui.workflow.view@Assign to Site/Folder",
   ASSIGN_TITLE: "perc.ui.workflow.view@Assign Workflow to Site or Folder",
   SELECT_SITE_OR_FOLDER: "perc.ui.workflow.view@Select a target site or folder to assign this workflow:",
+  /** Non-translatable site path syntax example for the custom path input (#8846). */
+  SITE_PATH_PLACEHOLDER: "perc.ui.workflow.view@//Sites/MySite/folder",
   START_JOB: "perc.ui.workflow.view@Start Assignment",
   JOB_IN_PROGRESS: "perc.ui.workflow.view@Assignment job in progress...",
   JOB_COMPLETE: "perc.ui.workflow.view@Workflow assigned successfully!",
@@ -81,6 +83,9 @@ export const WF_ADMIN_MSG = {
   COL_STEP_ELIGIBILITY: "perc.ui.developer@Publishing eligibility",
   COL_STEP_SORT: "perc.ui.developer@Sort order",
   NO_STEPS_DEFINED: "perc.ui.workflow.steps.view@No steps defined. Click \"Add New Step\" to create one.",
+  /** Step reorder control aria-labels (#8846); keys already cataloged in CmsUi.tmx. */
+  MOVE_UP: "perc.ui.workflowadmin.steps.move_up@Move Up",
+  MOVE_DOWN: "perc.ui.workflowadmin.steps.move_down@Move Down",
 
   // Common & Table
   EDIT: "perc.ui.workflow.steps.view@Edit",
@@ -133,4 +138,7 @@ export const WF_ADMIN_MSG = {
   SELECTABLE: "perc.ui.categories@Selectable",
   CATEGORY_TITLE: "perc.ui.categories@Title",
   CATEGORY_NAME_REQUIRED: "perc.ui.categories@Category name is required.",
+  /** Read-only system category lock indicator tooltip (#8846); key already cataloged. */
+  SYSTEM_LOCK_TITLE:
+    "perc.ui.workflowadmin.categories.system_lock_title@System Category (Read-Only)",
 } as const;

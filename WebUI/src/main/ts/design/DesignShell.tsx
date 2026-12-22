@@ -127,7 +127,7 @@ export const DesignShell: React.FC<DesignShellProps> = ({
       <nav
         className="perc-tab-nav"
         role="tablist"
-        aria-label="Design sections"
+        aria-label={DESIGN_MSG.SHELL_NAV_ARIA}
         style={{
           display: "flex",
           flexWrap: "wrap",
