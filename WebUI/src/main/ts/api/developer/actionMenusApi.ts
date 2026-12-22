@@ -154,6 +154,11 @@ export function visibilityContextName(
 /**
  * Catalog-level structured design gaps. Create/save/delete, UI-03 usage/command/visibility,
  * and UI-04 cascading children write from this chrome.
+ *
+ * <p>Deliberately empty and kept (audit #8902): the backend action-menu catalog carries no
+ * {@code DesignGap} records, so the SPA fallback must stay empty rather than resurrect retired
+ * create/usage/cascading gaps. Callers: {@code withGaps} below and the action-menus Vitest
+ * regressions that pin this empty state. Remove only together with those callers.</p>
  */
 export const ACTION_MENU_DESIGN_GAPS: DesignGap[] = [];
 
@@ -394,7 +399,7 @@ function withGaps(menu: ActionMenu): ActionMenu {
   const fromServer = menu.designGaps ?? [];
   return {
     ...menu,
-    designGaps: fromServer.length > 0 ? fromServer : ACTION_MENU_DESIGN_GAPS,
+    designGaps: fromServer.length > 0 ? fromServer : [...ACTION_MENU_DESIGN_GAPS],
   };
 }
 

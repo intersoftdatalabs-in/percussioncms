@@ -32,6 +32,12 @@ import type {
  * Server omits these on list rows; detail re-attaches or SPA falls back here.
  * Create/update/delete of user types is supported — not listed. Structured
  * `{ code, message }` matches {@code RelationshipTypeAdaptor.DESIGN_GAPS}.
+ *
+ * <p>Deliberately empty and kept (audit #8902): mirrors server
+ * {@code RelationshipTypeAdaptor.DESIGN_GAPS = List.of()} — user-type create/update/delete is
+ * supported, so no gap is listed. Callers are {@code normalizeWireRow} below and the
+ * relationship-type / designGaps-dedup Vitest regressions. Remove only together with those
+ * callers.</p>
  */
 export const RELATIONSHIP_TYPE_DESIGN_GAPS: DesignGap[] = [];
 
