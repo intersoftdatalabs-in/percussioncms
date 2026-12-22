@@ -1,13 +1,13 @@
 ## Summary
 
-Machine analysis found **4** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
+Machine analysis found **5** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
 
 ## Scope
 
 - Base: origin/main
 - Head: HEAD
-- Files: 14 analyzed
-- In-diff: 0 finding(s); preexisting: 4
+- Files: 15 analyzed
+- In-diff: 1 finding(s); preexisting: 4
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -58,8 +58,17 @@ approve
 - Description: Empty catch block swallows failures (line 165)
 - Status: open
 
+### Issue 5 -- Severity: suggestion
+
+- File: modules/perc-qa-automation/frontend/tests/bugs/bug-3362-copy-folder-envelope.spec.js:92 (in-diff)
+- Rule: `patterns.hard_gate`
+- Tool: `patterns`
+- Pattern-id: tests.empty-catch
+- Description: Empty catch block swallows failures (line 92)
+- Status: open
+
 > Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
 
 ### Codex review
 
-No actionable regressions were identified in the changes relative to the supplied merge base. Live Playwright execution against a running CMS was not performed.
+No actionable regressions were identified in the diff relative to the supplied merge base. Live Playwright tests against a running CMS were not executed.
