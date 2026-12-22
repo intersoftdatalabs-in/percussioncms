@@ -377,15 +377,21 @@ public class PSDeveloperMessagesTmxParityTest {
 
   /**
    * Embedded executable literals, FQNs/paths, dotted/underscore/camel identifiers, code
-   * literals, and MessageFormat placeholders guarded on the #8897 D-G key range.
+   * literals, generic acronyms (ACL/URL/GUID/XML/REST/HTTP/JSON/SDL/FQN, claimed in the #8897
+   * sweep), the {@code en-us} locale tag, the {@code ms} duration unit, and MessageFormat
+   * placeholders guarded on the #8897 D-G key range. The acronym/{@code en-us}/{@code ms}
+   * alternatives close the #8914 Erlang coverage gap: the previous pattern extracted nothing
+   * for the {@code en-us} segment at {@code DeveloperUi.tmx:13761} or {@code Duration (ms)}.
    */
   private static final Pattern BATCH2_EMBEDDED_LITERAL =
       Pattern.compile(
           "\\{[0-9]+(?:,[0-9]+)*\\}"
               + "|https?://[^\\s<>\"']+"
               + "|\\bhttp\\(s\\)"
-              + "|\\b(?:USER|COMMUNITY|DATE|ISO|FAIL|DISTINCT|GET|POST|PUT|PATCH|DELETE|QUERY|UPDATE)\\b"
+              + "|\\b(?:USER|COMMUNITY|DATE|ISO|FAIL|DISTINCT|GET|POST|PUT|PATCH|DELETE|QUERY|UPDATE|ACL|URL|GUID|XML|REST|HTTP|JSON|SDL|FQN)\\b"
               + "|\\bSE-05\\b"
+              + "|(?<![\\w$])ms(?![\\w$])"
+              + "|(?<![\\w$])en-us(?![\\w$])"
               + "|(?<![\\w$])(?:[A-Za-z0-9_.$:\\-…]|\\.{2,})+(?:/[A-Za-z0-9_.$\\-{}]+)+(?![\\w$])"
               + "|(?<![\\w])[A-Za-z_][\\w.]*=[A-Za-z0-9_.\\-]+"
               + "|(?<![\\w$])[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)+(?![\\w$])"
@@ -393,6 +399,61 @@ public class PSDeveloperMessagesTmxParityTest {
               + "|(?<![\\w$])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\\w$])"
               + "|(?<![\\w$])[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*(?![\\w$])"
               + "|(?<![\\w$])[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*(?![\\w$])");
+
+  /**
+   * The pre-existing sibling of the {@code en-us} TU at {@code DeveloperUi.tmx:13761} (which
+   * #8897 back-filled and which preserves {@code en-us} in all 21 locales). Its de/hi/sv
+   * segments pre-date #8897 and drop the token; see {@link #BATCH2_PREEXISTING_TOKEN_EXEMPTIONS}.
+   */
+  private static final String BATCH2_EF_PREEXISTING_TUID =
+      PREFIX
+          + "Exact format row for this language string. Runtime may still resolve via regional → base → en-us defaults when empty.";
+
+  /**
+   * Token gaps inherited byte-identical from {@code main} (residual #8915), keyed {@code
+   * tuid|lang|literal}. Every segment below is unchanged from {@code origin/main} at {@code
+   * cbdef3f3} and drops the token via transliteration or a localized acronym rendering; #8897
+   * authored none of them (all 351 segments it back-filled preserve the expanded token set).
+   * The guard exempts exactly these triples until #8915 fixes the data — remove each entry as
+   * its segment is fixed. PR-added segments are never exempted.
+   */
+  private static final Set<String> BATCH2_PREEXISTING_TOKEN_EXEMPTIONS =
+      Set.of(
+          // FQN label dropped in 18 pre-existing locales (only lou/zh-cn/zh-tw preserve it).
+          PREFIX + "FQN|ar|FQN",
+          PREFIX + "FQN|bn|FQN",
+          PREFIX + "FQN|de|FQN",
+          PREFIX + "FQN|es|FQN",
+          PREFIX + "FQN|fr|FQN",
+          PREFIX + "FQN|he|FQN",
+          PREFIX + "FQN|hi|FQN",
+          PREFIX + "FQN|it|FQN",
+          PREFIX + "FQN|ja-jp|FQN",
+          PREFIX + "FQN|nb|FQN",
+          PREFIX + "FQN|nl|FQN",
+          PREFIX + "FQN|pl|FQN",
+          PREFIX + "FQN|pt|FQN",
+          PREFIX + "FQN|ru|FQN",
+          PREFIX + "FQN|sv|FQN",
+          PREFIX + "FQN|te|FQN",
+          PREFIX + "FQN|tr|FQN",
+          PREFIX + "FQN|uk|FQN",
+          // GUID label corrupted (GUIDA/GUIA) or transliterated pre-existing.
+          PREFIX + "GUID|it|GUID",
+          PREFIX + "GUID|pt|GUID",
+          PREFIX + "GUID|ru|GUID",
+          PREFIX + "GUID|te|GUID",
+          // en-us tag dropped in the pre-existing Exact-format TU (de En-US, hi/sv localized).
+          BATCH2_EF_PREEXISTING_TUID + "|de|en-us",
+          BATCH2_EF_PREEXISTING_TUID + "|hi|en-us",
+          BATCH2_EF_PREEXISTING_TUID + "|sv|en-us",
+          // ACL transliterated to Devanagari in three pre-existing hi segments.
+          PREFIX
+              + "Design objects visible to this community (read-only lens). Complements per-object ACL edit.|hi|ACL",
+          PREFIX
+              + "Design-time access control for this object. Toggle permissions, add or remove entries, then save (full entry list replace via bulk ACL API).|hi|ACL",
+          PREFIX
+              + "Design-time and runtime access control for this object. Toggle Design access (Read, Update, Delete, Modify ACL) and Runtime visibility where applicable, add or remove entries, then save (full entry list replace via bulk ACL API).|hi|ACL");
 
   private static final Pattern BATCH2_PLACEHOLDER = Pattern.compile("\\{[0-9]+(?:,[0-9]+)*\\}");
 
@@ -429,8 +490,13 @@ public class PSDeveloperMessagesTmxParityTest {
 
   /**
    * Issue #8897 embedded-literal guard: every executable literal, extension/FQN path, URL,
-   * identifier, code literal, and placeholder in a D-G en-us segment stays byte-identical in all
-   * 21 locales (the #8896 Batch 1 regression translated {@code builtin/pipeline/sys_markResult}).
+   * identifier, code literal, generic acronym, locale tag, unit, and placeholder in a D-G en-us
+   * segment stays byte-identical in all 21 locales (the #8896 Batch 1 regression translated
+   * {@code builtin/pipeline/sys_markResult}). Presence is boundary-aware ({@link
+   * #containsAsToken}): a glued occurrence (flanked by {@code [A-Za-z0-9_$]}) fails even though
+   * {@code contains} would pass — the #8914 zh {@code PUT.../systemdef/...} defect class, same
+   * as the #8911 round-2 {@code sys_markResulteller} block. The 28 pre-existing {@code main}
+   * token gaps in {@link #BATCH2_PREEXISTING_TOKEN_EXEMPTIONS} (#8915) are the only exemptions.
    */
   @Test
   public void batch2DeveloperTranslations_preserveEmbeddedLiterals() throws Exception {
@@ -459,15 +525,20 @@ public class PSDeveloperMessagesTmxParityTest {
           continue;
         }
         for (String literal : literals) {
-          if (!seg.contains(literal)) {
+          if (BATCH2_PREEXISTING_TOKEN_EXEMPTIONS.contains(tuid + "|" + lang + "|" + literal)) {
+            continue;
+          }
+          if (!containsAsToken(seg, literal)) {
             offenders.add(tuid + " [" + lang + "] dropped embedded literal '" + literal + "'");
           }
         }
       }
     }
     assertTrue(
-        checkedKeys >= 33,
-        "Expected at least 33 D-G Developer keys with embedded literals, got " + checkedKeys);
+        checkedKeys >= 56,
+        "Expected at least 56 D-G Developer keys with embedded literals (33 pre-acronym-expansion"
+            + " + acronym/ms/en-us coverage), got "
+            + checkedKeys);
     assertTrue(
         offenders.isEmpty(),
         "DeveloperUi.tmx D-G translations altered embedded literals: " + offenders);
@@ -524,6 +595,36 @@ public class PSDeveloperMessagesTmxParityTest {
         .filter(tuid -> !BATCH2_EXCLUDED_BATCH1_PARTIALS.contains(tuid))
         .sorted()
         .toList();
+  }
+
+  /**
+   * Boundary-aware literal presence: an occurrence counts only when the characters immediately
+   * flanking it are not identifier characters {@code [A-Za-z0-9_$]} (segment edges count as
+   * clean). Glued tokens such as {@code sys_markResulteller} or {@code PUT.../systemdef/...}
+   * therefore fail even though {@code contains} succeeds, while occurrences flanked by spaces,
+   * punctuation, or CJK characters (zh segments often omit spaces around Latin tokens) pass.
+   */
+  private static boolean containsAsToken(String seg, String literal) {
+    int from = 0;
+    int idx;
+    while ((idx = seg.indexOf(literal, from)) >= 0) {
+      boolean beforeOk = idx == 0 || !isTokenFlank(seg.charAt(idx - 1));
+      int afterIdx = idx + literal.length();
+      boolean afterOk = afterIdx >= seg.length() || !isTokenFlank(seg.charAt(afterIdx));
+      if (beforeOk && afterOk) {
+        return true;
+      }
+      from = idx + 1;
+    }
+    return false;
+  }
+
+  private static boolean isTokenFlank(char c) {
+    return (c >= 'A' && c <= 'Z')
+        || (c >= 'a' && c <= 'z')
+        || (c >= '0' && c <= '9')
+        || c == '_'
+        || c == '$';
   }
 
   private static List<String> extractBatch2EmbeddedLiterals(String text) {
