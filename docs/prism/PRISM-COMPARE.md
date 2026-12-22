@@ -4,11 +4,11 @@ PRISM, OpenSpec, GitHub Spec Kit, and BMAD solve different jobs. They stack. The
 
 | | **PRISM** | **OpenSpec** | **GitHub Spec Kit** | **BMAD** |
 |---|---|---|---|---|
-| Job | Govern agent *labor*: authority, completeness, isolation, review, unattended cycles | Capture a *change*: proposal → design → delta specs → tasks, then archive into main specs | Capture a *feature*: constitution → spec → plan → tasks → implement | Simulate an agile *org* (analyst, PM, architect, SM, dev) to produce stories and code |
-| Binds | How seats work on any change class | One named change (`openspec/changes/…`) | One feature (`.specify/` + `specs/…`) | Session personas and ceremony |
-| Artifacts | Method, Workflow, Annex | `proposal.md`, `design.md`, specs, `tasks.md` | `spec.md`, `plan.md`, `tasks.md`, checklists | Agent packs, stories, workflow YAML |
-| Proof | Blast-radius proof, companions, close gate | Spec/task checkboxes; implementation is a later step | Spec quality checklist, then implement | Persona handoffs; proof is whatever the dev agent does |
-| Unattended multi-seat | First-class (host loop, claim, fail-closed intake) | None | None | Multi-*persona* in one thread, not parallel workspaces |
+| Job | Govern agent *labor*: authority, completeness, isolation, review, queue-to-merge | Capture a *change*: proposal → design → delta specs → tasks, then archive into main specs | Capture a *feature*: constitution → spec → plan → tasks → implement | Simulate an agile *org* (analyst, PM, architect, SM, dev) to produce stories and code |
+| Binds | How work runs on any change class (Workflow 0–7) | One named change (`openspec/changes/…`) | One feature (`.specify/` + `specs/…`) | Session personas and ceremony |
+| Artifacts | Method, Workflow, Annex, Wizard | `proposal.md`, `design.md`, specs, `tasks.md` | `spec.md`, `plan.md`, `tasks.md`, checklists | Agent packs, stories, workflow YAML |
+| Proof | Blast-radius proof, companions, close gate, tip proof (step 35) | Spec/task checkboxes; implementation is a later step | Spec quality checklist, then implement | Persona handoffs; proof is whatever the dev agent does |
+| Queue / multi-worker | First-class (Phase 7, claim, fail-closed intake) | None | None | Multi-*persona* in one thread, not parallel workspaces |
 
 ## Layers
 
@@ -26,7 +26,7 @@ code + proof            the ship
 
 **BMAD** (Breakthrough Method for Agile AI-Driven Development) is *who speaks*: many specialist agents and a lot of ceremony. It can improve stories. It does not extract a portable gate set.
 
-**PRISM** is *how the factory is allowed to move*: constitution → project contract → portable gates. Change-class completeness, workspace-local proof, human stop on rule diffs, reviewer-held merge, close gate. It does not write a product spec. A repo in any language runs the [new-project wizard](PRISM-WIZARD.md): vendor Universal Code, copy METHOD/Workflow, fill the [annex template](PRISM-ANNEX.md), and stand up Phase 7. This repository's fill is [PRISM-ANNEX-percussioncms.md](PRISM-ANNEX-percussioncms.md). OpenSpec and Spec Kit stay optional for discovery.
+**PRISM** is *how the factory is allowed to move*: constitution → project contract → portable gates. Change-class completeness, workspace-local proof, human stop on rule diffs, reviewer-held merge, close gate. It does not write a product spec. A repo in any language runs the [new-project wizard](PRISM-WIZARD.md): vendor Universal Code, copy METHOD/Workflow, fill the [annex template](PRISM-ANNEX.md), and run the whole Workflow (steps 1–36). This repository's fill is [PRISM-ANNEX-percussioncms.md](PRISM-ANNEX-percussioncms.md). OpenSpec and Spec Kit stay optional for discovery.
 
 ## When to use which
 

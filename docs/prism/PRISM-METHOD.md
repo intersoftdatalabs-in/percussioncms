@@ -74,7 +74,7 @@ Many stacks have no compile step, no headless test runner, or binary source. The
 
 - **Proof ladder.** Use every rung the stack offers: static checks (parse/lint/type) → automated tests → integration or in-engine harness → live proof. "No build" never means "no proof"; interpreted code still needs executed tests.
 - **No suite yet.** Add characterization tests around the touched behavior before changing it, or record the missing coverage as a residual. Never report "suite green" when no suite ran.
-- **Interactive-only proof** (IDE-, editor-, or device-bound). If the Annex has no scripted path, the result is *unverified*: the seat returns it as needing human proof, and unattended triage does not seat such items until a scripted path exists.
+- **Interactive-only proof** (IDE-, editor-, or device-bound). If the Annex has no scripted path, the result is *unverified*: return it as needing human proof. Phase 7 does not queue such items until a scripted path exists.
 - **Reviewable form.** Changes must be reviewable as text. Binary or designer-generated sources need a text-serialized form or an Annex-named review method; an unreviewable diff fails review.
 - **Isolation without artifacts.** When there are no build outputs, isolation applies to the mutable resources the stack does use (databases, dev servers, published places or environments, shared config).
 
