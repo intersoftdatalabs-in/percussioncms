@@ -91,6 +91,32 @@ async function deleteTemplateRowByName(page, name) {
   ).not.toContainText(name, { timeout: 20_000 });
 }
 
+/**
+ * Best-effort teardown helper: navigate to the list and delete a fixture row
+ * when present, so a failed assertion never leaks a template into later runs.
+ *
+ * @param {import("@playwright/test").Page} page
+ * @param {string} name
+ */
+async function deleteTemplateByNameIfPresent(page, name) {
+  try {
+    await page.goto(designTemplatesUrl(), { waitUntil: "networkidle" });
+    const row = page
+      .locator('[data-testid^="design-tpl-row-"]')
+      .filter({ hasText: name });
+    if ((await row.count()) === 0) {
+      return;
+    }
+    await row.first().locator('[data-testid^="design-tpl-delete-"]').click();
+    const dialog = page.locator('[data-testid="design-tpl-delete-dialog"]');
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-testid="design-tpl-delete-submit"]').click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+  } catch (cleanupErr) {
+    console.warn(`template cleanup failed for ${name}:`, cleanupErr);
+  }
+}
+
 test.describe("Design template library list shell (#2808)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(120_000);
@@ -128,37 +154,39 @@ test.describe("Design template library list shell (#2808)", () => {
     }
 
     let createdFixture = null;
-    if (await empty.isVisible()) {
-      // Empty catalog is a valid shell state on bare CMS images; create an
-      // isolated template so the row/editor path is still exercised.
-      createdFixture = `qa.lib.tpl.${Date.now()}`;
-      await createTemplateThroughDialog(page, createdFixture);
-    }
+    try {
+      if (await empty.isVisible()) {
+        // Empty catalog is a valid shell state on bare CMS images; create an
+        // isolated template so the row/editor path is still exercised.
+        createdFixture = `qa.lib.tpl.${Date.now()}`;
+        await createTemplateThroughDialog(page, createdFixture);
+      }
 
-    const firstRow = page.locator(catalogRowSelector("design-tpl-row", 0));
-    await expect(firstRow).toBeVisible({ timeout: 15_000 });
-    const openBtn = page.locator('[data-testid="design-tpl-open-0"]');
-    await expect(openBtn).toBeVisible({ timeout: 5_000 });
-    await openBtn.click();
+      const firstRow = page.locator(catalogRowSelector("design-tpl-row", 0));
+      await expect(firstRow).toBeVisible({ timeout: 15_000 });
+      const openBtn = page.locator('[data-testid="design-tpl-open-0"]');
+      await expect(openBtn).toBeVisible({ timeout: 5_000 });
+      await openBtn.click();
 
-    await expect(page.locator('[data-testid="design-tpl-editor"]')).toBeVisible({
-      timeout: 20_000,
-    });
-    await expect(
-      page.locator('[data-testid="design-tpl-editor-source-edit"]'),
-    ).toBeVisible({ timeout: 20_000 });
-    await expect(
-      page.locator('[data-testid="design-tpl-editor-name"]'),
-    ).toBeVisible();
+      await expect(page.locator('[data-testid="design-tpl-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="design-tpl-editor-source-edit"]'),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(
+        page.locator('[data-testid="design-tpl-editor-name"]'),
+      ).toBeVisible();
 
-    await page.locator('[data-testid="design-tpl-editor-back"]').click();
-    await expect(page.locator('[data-testid="design-tpl-editor"]')).toHaveCount(
-      0,
-    );
-    await expect(page.locator('[data-testid="design-tpl-panel"]')).toBeVisible();
-
-    if (createdFixture) {
-      await deleteTemplateRowByName(page, createdFixture);
+      await page.locator('[data-testid="design-tpl-editor-back"]').click();
+      await expect(page.locator('[data-testid="design-tpl-editor"]')).toHaveCount(
+        0,
+      );
+      await expect(page.locator('[data-testid="design-tpl-panel"]')).toBeVisible();
+    } finally {
+      if (createdFixture) {
+        await deleteTemplateByNameIfPresent(page, createdFixture);
+      }
     }
 
     expect(filterConsoleNoise(consoleErrors)).toEqual([]);
@@ -227,19 +255,23 @@ test.describe("Design template library list shell (#2808)", () => {
       0,
     );
 
-    await createTemplateThroughDialog(page, name);
+    try {
+      await createTemplateThroughDialog(page, name);
 
-    await page.reload({ waitUntil: "networkidle" });
-    await expect(page.locator('[data-testid="design-tpl-table"]')).toContainText(
-      name,
-      { timeout: 20_000 },
-    );
+      await page.reload({ waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="design-tpl-table"]')).toContainText(
+        name,
+        { timeout: 20_000 },
+      );
 
-    await deleteTemplateRowByName(page, name);
-    await page.reload({ waitUntil: "networkidle" });
-    await expect(
-      page.locator('[data-testid="design-tpl-panel"]'),
-    ).not.toContainText(name, { timeout: 20_000 });
+      await deleteTemplateRowByName(page, name);
+      await page.reload({ waitUntil: "networkidle" });
+      await expect(
+        page.locator('[data-testid="design-tpl-panel"]'),
+      ).not.toContainText(name, { timeout: 20_000 });
+    } finally {
+      await deleteTemplateByNameIfPresent(page, name);
+    }
 
     expect(filterConsoleNoise(consoleErrors)).toEqual([]);
   });

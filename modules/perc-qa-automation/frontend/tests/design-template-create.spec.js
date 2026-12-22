@@ -62,6 +62,32 @@ async function deleteTemplateRowByName(page, name) {
   ).not.toContainText(name, { timeout: 20_000 });
 }
 
+/**
+ * Best-effort teardown helper: delete the isolated fixture template if it is
+ * still present, navigating back to the catalog when the test failed mid-flow.
+ *
+ * @param {import("@playwright/test").Page} page
+ * @param {string} name
+ */
+async function deleteTemplateByNameIfPresent(page, name) {
+  try {
+    await page.goto(designTemplatesUrl(), { waitUntil: "networkidle" });
+    const row = page
+      .locator('[data-testid^="design-tpl-row-"]')
+      .filter({ hasText: name });
+    if ((await row.count()) === 0) {
+      return;
+    }
+    await row.first().locator('[data-testid^="design-tpl-delete-"]').click();
+    const dialog = page.locator('[data-testid="design-tpl-delete-dialog"]');
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-testid="design-tpl-delete-submit"]').click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+  } catch (cleanupErr) {
+    console.warn(`template cleanup failed for ${name}:`, cleanupErr);
+  }
+}
+
 test.describe("Design template create (#3305)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(120_000);
@@ -164,65 +190,71 @@ test.describe("Design template create (#3305)", () => {
       throw new Error(`Design templates catalog error: ${msg}`);
     }
 
-    await createBtn.click();
-    const dialog = page.locator('[data-testid="design-tpl-create-dialog"]');
-    await expect(dialog).toBeVisible({ timeout: 10_000 });
-    await expect(dialog).toHaveAttribute(
-      "aria-describedby",
-      "design-tpl-create-hint",
-    );
-    await page.locator('[data-testid="design-tpl-create-name"]').fill(name);
-    await page.locator('[data-testid="design-tpl-create-label"]').fill(name);
+    try {
+      await createBtn.click();
+      const dialog = page.locator('[data-testid="design-tpl-create-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(dialog).toHaveAttribute(
+        "aria-describedby",
+        "design-tpl-create-hint",
+      );
+      await page.locator('[data-testid="design-tpl-create-name"]').fill(name);
+      await page.locator('[data-testid="design-tpl-create-label"]').fill(name);
 
-    const createPost = page.waitForResponse(
-      (r) => isTemplateCreatePost(r.request()),
-      { timeout: 20_000 },
-    );
-    await page.locator('[data-testid="design-tpl-create-submit"]').click();
-    const postResp = await createPost;
-    expect(postResp.ok(), `POST /services/templates ${postResp.status()}`).toBe(
-      true,
-    );
-    expect(createBodyHasWidgetXml(postResp.request().postData())).toBe(false);
+      const createPost = page.waitForResponse(
+        (r) => isTemplateCreatePost(r.request()),
+        { timeout: 20_000 },
+      );
+      await page.locator('[data-testid="design-tpl-create-submit"]').click();
+      const postResp = await createPost;
+      expect(postResp.ok(), `POST /services/templates ${postResp.status()}`).toBe(
+        true,
+      );
+      expect(createBodyHasWidgetXml(postResp.request().postData())).toBe(false);
 
-    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
-    await expect(page.locator('[data-testid="design-tpl-table"]')).toBeVisible({
-      timeout: 20_000,
-    });
-    await expect(page.locator('[data-testid="design-tpl-table"]')).toContainText(
-      name,
-    );
+      await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+      await expect(page.locator('[data-testid="design-tpl-table"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-tpl-table"]')).toContainText(
+        name,
+      );
 
-    // Reload persistence: the created template is served from the catalog.
-    await page.reload({ waitUntil: "networkidle" });
-    await expect(page.locator('[data-testid="design-tpl-table"]')).toContainText(
-      name,
-      { timeout: 20_000 },
-    );
+      // Reload persistence: the created template is served from the catalog.
+      await page.reload({ waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="design-tpl-table"]')).toContainText(
+        name,
+        { timeout: 20_000 },
+      );
 
-    // Negative path: duplicate create is rejected and the dialog stays open.
-    await page.locator('[data-testid="design-tpl-create"]').click();
-    await expect(dialog).toBeVisible({ timeout: 10_000 });
-    await page.locator('[data-testid="design-tpl-create-name"]').fill(name);
-    const dupPost = page.waitForResponse(
-      (r) => isTemplateCreatePost(r.request()),
-      { timeout: 20_000 },
-    );
-    await page.locator('[data-testid="design-tpl-create-submit"]').click();
-    const dupResp = await dupPost;
-    expect(
-      dupResp.ok(),
-      `duplicate POST /services/templates should fail (got ${dupResp.status()})`,
-    ).toBe(false);
-    await expect(
-      page.locator('[data-testid="design-tpl-create-error"]'),
-    ).toBeVisible({ timeout: 10_000 });
-    await expect(dialog).toBeVisible();
-    await page.locator('[data-testid="design-tpl-create-cancel"]').click();
-    await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+      // Negative path: duplicate create is rejected and the dialog stays open.
+      await page.locator('[data-testid="design-tpl-create"]').click();
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="design-tpl-create-name"]').fill(name);
+      const dupPost = page.waitForResponse(
+        (r) => isTemplateCreatePost(r.request()),
+        { timeout: 20_000 },
+      );
+      await page.locator('[data-testid="design-tpl-create-submit"]').click();
+      const dupResp = await dupPost;
+      expect(
+        dupResp.ok(),
+        `duplicate POST /services/templates should fail (got ${dupResp.status()})`,
+      ).toBe(false);
+      await expect(
+        page.locator('[data-testid="design-tpl-create-error"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(dialog).toBeVisible();
+      await page.locator('[data-testid="design-tpl-create-cancel"]').click();
+      await expect(dialog).toHaveCount(0, { timeout: 10_000 });
 
-    // Cleanup: delete the isolated fixture so repeated runs stay clean.
-    await deleteTemplateRowByName(page, name);
+      // Cleanup: delete the isolated fixture so repeated runs stay clean.
+      await deleteTemplateRowByName(page, name);
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      await deleteTemplateByNameIfPresent(page, name);
+    }
 
     expect(filterConsoleNoise(consoleErrors)).toEqual([]);
   });

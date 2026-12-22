@@ -35,6 +35,32 @@ const {
   filterConsoleNoise,
 } = require("./helpers/design-spa-surface");
 
+/**
+ * Best-effort teardown helper: return to the catalog and delete the isolated
+ * fixture template if a failed assertion left it behind.
+ *
+ * @param {import("@playwright/test").Page} page
+ * @param {string} name
+ */
+async function deleteTemplateByNameIfPresent(page, name) {
+  try {
+    await page.goto(designTemplatesUrl(BASE_URL), { waitUntil: "networkidle" });
+    const row = page
+      .locator('[data-testid^="design-tpl-row-"]')
+      .filter({ hasText: name });
+    if ((await row.count()) === 0) {
+      return;
+    }
+    await row.first().locator('[data-testid^="design-tpl-delete-"]').click();
+    const dialog = page.locator(`[data-testid="${TEST_IDS.deleteDialog}"]`);
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await page.locator(`[data-testid="${TEST_IDS.deleteSubmit}"]`).click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+  } catch (cleanupErr) {
+    console.warn(`template cleanup failed for ${name}:`, cleanupErr);
+  }
+}
+
 test.describe("Design template delete (#3580)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(120_000);
@@ -71,63 +97,67 @@ test.describe("Design template delete (#3580)", () => {
       throw new Error(`Design templates catalog error: ${msg}`);
     }
 
-    await createBtn.click();
-    await expect(
-      page.locator(`[data-testid="${TEST_IDS.createDialog}"]`),
-    ).toBeVisible({ timeout: 10_000 });
-    await page.locator(`[data-testid="${TEST_IDS.createName}"]`).fill(name);
-    await page.locator(`[data-testid="${TEST_IDS.createSubmit}"]`).click();
+    try {
+      await createBtn.click();
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.createDialog}"]`),
+      ).toBeVisible({ timeout: 10_000 });
+      await page.locator(`[data-testid="${TEST_IDS.createName}"]`).fill(name);
+      await page.locator(`[data-testid="${TEST_IDS.createSubmit}"]`).click();
 
-    await expect(
-      page.locator(`[data-testid="${TEST_IDS.createDialog}"]`),
-    ).toHaveCount(0, { timeout: 20_000 });
-    await expect(page.locator(`[data-testid="${TEST_IDS.table}"]`)).toBeVisible({
-      timeout: 20_000,
-    });
-    await expect(page.locator(`[data-testid="${TEST_IDS.table}"]`)).toContainText(
-      name,
-    );
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.createDialog}"]`),
+      ).toHaveCount(0, { timeout: 20_000 });
+      await expect(page.locator(`[data-testid="${TEST_IDS.table}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator(`[data-testid="${TEST_IDS.table}"]`)).toContainText(
+        name,
+      );
 
-    const namedRow = page.locator(`[data-testid^="design-tpl-row"]`).filter({
-      hasText: name,
-    });
-    await expect(namedRow).toHaveCount(1, { timeout: 10_000 });
-    const deleteBtn = namedRow.locator('[data-testid^="design-tpl-delete-"]');
-    // Every assembly template row owns a delete action (no soft skip).
-    await expect(deleteBtn).toBeVisible({ timeout: 5_000 });
-    await deleteBtn.click();
+      const namedRow = page.locator(`[data-testid^="design-tpl-row"]`).filter({
+        hasText: name,
+      });
+      await expect(namedRow).toHaveCount(1, { timeout: 10_000 });
+      const deleteBtn = namedRow.locator('[data-testid^="design-tpl-delete-"]');
+      // Every assembly template row owns a delete action (no soft skip).
+      await expect(deleteBtn).toBeVisible({ timeout: 5_000 });
+      await deleteBtn.click();
 
-    const dialog = page.locator(`[data-testid="${TEST_IDS.deleteDialog}"]`);
-    await expect(dialog).toBeVisible({ timeout: 10_000 });
-    await expect(
-      page.locator(`[data-testid="${TEST_IDS.deleteConfirm}"]`),
-    ).toContainText(name);
+      const dialog = page.locator(`[data-testid="${TEST_IDS.deleteDialog}"]`);
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.deleteConfirm}"]`),
+      ).toContainText(name);
 
-    // Negative path: cancel keeps the template in the list.
-    await page.locator(`[data-testid="${TEST_IDS.deleteCancel}"]`).click();
-    await expect(dialog).toHaveCount(0, { timeout: 10_000 });
-    await expect(page.locator(`[data-testid="${TEST_IDS.panel}"]`)).toContainText(
-      name,
-    );
+      // Negative path: cancel keeps the template in the list.
+      await page.locator(`[data-testid="${TEST_IDS.deleteCancel}"]`).click();
+      await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.locator(`[data-testid="${TEST_IDS.panel}"]`)).toContainText(
+        name,
+      );
 
-    // Confirm path: delete and verify removal refresh.
-    await deleteBtn.click();
-    await expect(dialog).toBeVisible({ timeout: 10_000 });
-    await page.locator(`[data-testid="${TEST_IDS.deleteSubmit}"]`).click();
-    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
-    await expect(
-      page.locator(`[data-testid="${TEST_IDS.panel}"]`),
-    ).not.toContainText(name, { timeout: 20_000 });
+      // Confirm path: delete and verify removal refresh.
+      await deleteBtn.click();
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page.locator(`[data-testid="${TEST_IDS.deleteSubmit}"]`).click();
+      await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+      await expect(
+        page.locator(`[data-testid="${TEST_IDS.panel}"]`),
+      ).not.toContainText(name, { timeout: 20_000 });
 
-    // Reload persistence: a server-refreshed catalog still omits the template.
-    await page.reload({ waitUntil: "networkidle" });
-    const panel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
-    const empty = page.locator(`[data-testid="${TEST_IDS.empty}"]`);
-    await expect(panel.or(empty).first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator(`[data-testid="${TEST_IDS.error}"]`)).toHaveCount(
-      0,
-    );
-    await expect(panel).not.toContainText(name, { timeout: 20_000 });
+      // Reload persistence: a server-refreshed catalog still omits the template.
+      await page.reload({ waitUntil: "networkidle" });
+      const panel = page.locator(`[data-testid="${TEST_IDS.panel}"]`);
+      const empty = page.locator(`[data-testid="${TEST_IDS.empty}"]`);
+      await expect(panel.or(empty).first()).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator(`[data-testid="${TEST_IDS.error}"]`)).toHaveCount(
+        0,
+      );
+      await expect(panel).not.toContainText(name, { timeout: 20_000 });
+    } finally {
+      await deleteTemplateByNameIfPresent(page, name);
+    }
 
     expect(filterConsoleNoise(consoleErrors)).toEqual([]);
   });
