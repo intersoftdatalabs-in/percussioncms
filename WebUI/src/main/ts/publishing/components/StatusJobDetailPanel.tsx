@@ -24,13 +24,11 @@ import {
   type OpenLogItemReason,
   type OpenLogItemResult,
 } from "../openLogItemInEditor";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 import {
   buttonStyle,
   emptyStyle,
   errorStyle,
-  tableStyle,
-  tdStyle,
-  thStyle,
   toolbarStyle,
 } from "../publishing.styles";
 import { statusJobDetail } from "../statusJobDetail";
@@ -216,61 +214,63 @@ export function StatusJobDetailPanel({
         </p>
       )}
       {!loading && !listError && rows.length > 0 && (
-        <table style={tableStyle} data-testid="publish-status-items">
-          <thead>
-            <tr>
-              <th style={thStyle}>{message(MSG.PUBLISH.LOGS_DETAILS.CONTENT_ID)}</th>
-              <th style={thStyle}>{message(MSG.PUBLISH.STATUS_DETAIL.ITEM_NAME)}</th>
-              <th style={thStyle} />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, idx) => {
-              const key = row.openId != null ? String(row.openId) : `row-${idx}`;
-              return (
-                <tr key={key} data-testid={`publish-status-item-${key}`}>
-                  <td style={tdStyle} data-testid={`publish-status-item-id-${key}`}>
-                    {row.contentId !== "" ? row.contentId : "—"}
-                  </td>
-                  <td style={tdStyle} data-testid={`publish-status-item-name-${key}`}>
-                    {row.title !== "" ? row.title : "—"}
-                  </td>
-                  <td style={tdStyle}>
-                    {row.openId != null ? (
-                      <button
-                        type="button"
-                        style={buttonStyle}
-                        data-testid={`publish-status-open-item-${row.openId}`}
-                        disabled={openingId != null}
-                        onClick={() => {
-                          const reserved = reserveEditorWindow();
-                          setOpeningId(row.openId);
-                          setOpenError(null);
-                          void openItem(row.openId, reserved)
-                            .then((result) => {
-                              if (!result.ok) {
-                                setOpenError(openFailureMessage(result.reason));
-                              }
-                            })
-                            .catch(() => {
-                              setOpenError(message(MSG.PUBLISH_LOG_ITEM_OPEN_FAILED));
-                            })
-                            .finally(() => {
-                              setOpeningId(null);
-                            });
-                        }}
-                      >
-                        {message(MSG.PUBLISH_LOG_OPEN_EDITOR)}
-                      </button>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <SimpleCatalogTable
+          tableTestId="publish-status-items"
+          rowTestId="publish-status-item"
+          columns={[
+            message(MSG.PUBLISH.LOGS_DETAILS.CONTENT_ID),
+            message(MSG.PUBLISH.STATUS_DETAIL.ITEM_NAME),
+            "",
+          ]}
+          rows={rows.map((row, idx) => {
+            const key = row.openId != null ? String(row.openId) : `row-${idx}`;
+            return {
+              key,
+              testId: `publish-status-item-${key}`,
+              cells: [
+                {
+                  content: row.contentId !== "" ? row.contentId : "—",
+                  testId: `publish-status-item-id-${key}`,
+                },
+                {
+                  content: row.title !== "" ? row.title : "—",
+                  testId: `publish-status-item-name-${key}`,
+                },
+                row.openId != null ? (
+                  <button
+                    type="button"
+                    style={buttonStyle}
+                    data-testid={`publish-status-open-item-${row.openId}`}
+                    disabled={openingId != null}
+                    onClick={() => {
+                      const reserved = reserveEditorWindow();
+                      setOpeningId(row.openId);
+                      setOpenError(null);
+                      void openItem(row.openId, reserved)
+                        .then((result) => {
+                          if (!result.ok) {
+                            setOpenError(openFailureMessage(result.reason));
+                          }
+                        })
+                        .catch(() => {
+                          setOpenError(
+                            message(MSG.PUBLISH_LOG_ITEM_OPEN_FAILED),
+                          );
+                        })
+                        .finally(() => {
+                          setOpeningId(null);
+                        });
+                    }}
+                  >
+                    {message(MSG.PUBLISH_LOG_OPEN_EDITOR)}
+                  </button>
+                ) : (
+                  "—"
+                ),
+              ],
+            };
+          })}
+        />
       )}
       {openError && (
         <p role="alert" style={errorStyle} data-testid="publish-status-item-open-error">

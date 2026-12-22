@@ -133,6 +133,41 @@ describe("StatusJobDetailPanel items (#4886)", () => {
     });
   });
 
+  it("renders item rows in the shared catalog table with per-item identities (#8821)", async () => {
+    render(
+      <StatusJobDetailPanel
+        job={job}
+        onClose={() => undefined}
+        loadItems={vi.fn().mockResolvedValue({
+          SitePublishItem: [
+            { contentid: 42, title: "Home" },
+            { fileName: "orphan.html" },
+          ],
+        })}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("publish-status-items")).toBeTruthy();
+    });
+    expect(screen.getByTestId("publish-status-item-42").textContent).toContain(
+      "Home",
+    );
+    expect(
+      screen.getByTestId("publish-status-item-id-42").textContent,
+    ).toBe("42");
+    expect(
+      screen.getByTestId("publish-status-item-name-42").textContent,
+    ).toBe("Home");
+    expect(screen.getByTestId("publish-status-open-item-42")).toBeTruthy();
+    // No-id rows fall back to the indexed row identity with no open action.
+    expect(
+      screen.getByTestId("publish-status-item-row-1").textContent,
+    ).toContain("orphan.html");
+    expect(
+      screen.getByTestId("publish-status-item-id-row-1").textContent,
+    ).toBe("—");
+  });
+
   it("keeps an editor 403 in the panel", async () => {
     const openItem = vi.fn().mockResolvedValue({ ok: false, reason: "forbidden" });
     render(

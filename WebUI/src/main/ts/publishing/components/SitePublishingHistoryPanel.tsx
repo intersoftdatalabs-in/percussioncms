@@ -36,13 +36,11 @@ import {
   describeSiteHistoryCount,
   siteHistoryExportFilename,
 } from "../siteHistory";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 import {
   buttonStyle,
   errorStyle,
   formRowStyle,
-  tableStyle,
-  tdStyle,
-  thStyle,
   toolbarStyle,
 } from "../publishing.styles";
 import { EmptyState } from "./EmptyState";
@@ -286,46 +284,34 @@ export function SitePublishingHistoryPanel({
       )}
 
       {visibleLogs.length > 0 && (
-        <table style={tableStyle} data-testid="publish-site-history-table">
-          <thead>
-            <tr>
-              <th style={thStyle} scope="col">
-                {message(MSG.PUBLISH_SITE_HISTORY_TABLE_JOB)}
-              </th>
-              <th style={thStyle} scope="col">
-                {message(MSG.PUBLISH_SELECT_SERVER)}
-              </th>
-              <th style={thStyle} scope="col">
-                {message(MSG.PUBLISH_SECTION_STATUS)}
-              </th>
-              <th style={thStyle} scope="col">
-                {message(MSG.PUBLISH_FAILURE_REASON)}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleLogs.map((log, idx) => {
-              const id = String(log.jobId ?? "");
-              return (
-                <tr
-                  key={id ? `job-${id}` : `row-${idx}`}
-                  data-testid="publish-site-history-row"
-                >
-                  <td style={tdStyle}>{id || "—"}</td>
-                  <td style={tdStyle}>
-                    {String(log.serverName ?? log.pubServerName ?? "—")}
-                  </td>
-                  <td style={tdStyle}>{log.status ?? "—"}</td>
-                  <td style={tdStyle}>
-                    {log.errorMessage && log.errorMessage.trim() !== ""
-                      ? log.errorMessage
-                      : "—"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <SimpleCatalogTable
+          tableTestId="publish-site-history-table"
+          rowTestId="publish-site-history-row"
+          columns={[
+            {
+              label: message(MSG.PUBLISH_SITE_HISTORY_TABLE_JOB),
+              scope: "col",
+            },
+            { label: message(MSG.PUBLISH_SELECT_SERVER), scope: "col" },
+            { label: message(MSG.PUBLISH_SECTION_STATUS), scope: "col" },
+            { label: message(MSG.PUBLISH_FAILURE_REASON), scope: "col" },
+          ]}
+          rows={visibleLogs.map((log, idx) => {
+            const id = String(log.jobId ?? "");
+            return {
+              key: id ? `job-${id}` : `row-${idx}`,
+              testId: "publish-site-history-row",
+              cells: [
+                id || "—",
+                String(log.serverName ?? log.pubServerName ?? "—"),
+                log.status ?? "—",
+                log.errorMessage && log.errorMessage.trim() !== ""
+                  ? log.errorMessage
+                  : "—",
+              ],
+            };
+          })}
+        />
       )}
     </div>
   );

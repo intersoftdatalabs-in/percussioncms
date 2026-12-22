@@ -27,14 +27,12 @@ import {
   sortHistoryNewestFirst,
   type ItemPublishingHistory,
 } from "../itemHistory";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
 import {
   emptyStyle,
   errorStyle,
   formRowStyle,
   primaryButtonStyle,
-  tableStyle,
-  tdStyle,
-  thStyle,
   toolbarStyle,
 } from "../publishing.styles";
 import { EmptyState } from "./EmptyState";
@@ -207,56 +205,65 @@ export function ItemPublishingHistoryPanel({
         </p>
       )}
       {sorted.length > 0 && (
-        <table
-          style={tableStyle}
-          data-testid="item-history-table"
-        >
-          <thead>
-            <tr>
-              <th style={thStyle} scope="col">{message(MSG.PUBLISH_ITEM_HISTORY_SERVER)}</th>
-              <th style={thStyle} scope="col">{message(MSG.PUBLISH_ITEM_HISTORY_LOCATION)}</th>
-              <th style={thStyle} scope="col">{message(MSG.PUBLISH_ITEM_HISTORY_REVISION)}</th>
-              <th style={thStyle} scope="col">{message(MSG.PUBLISH_ITEM_HISTORY_DATE)}</th>
-              <th style={thStyle} scope="col">{message(MSG.PUBLISH_ITEM_HISTORY_OPERATION)}</th>
-              <th style={thStyle} scope="col">{message(MSG.PUBLISH_ITEM_HISTORY_STATUS)}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((row, idx) => {
-              const failed = String(row.status ?? "").toUpperCase() === "FAILURE";
-              return (
-                <tr
-                  key={`${row.contentId ?? ""}-${row.revisionId ?? ""}-${idx}`}
-                  data-testid="item-history-row"
-                >
-                  <td style={tdStyle}>{row.server ?? "—"}</td>
-                  <td style={tdStyle}>{row.location ?? "—"}</td>
-                  <td style={tdStyle}>{row.revisionId ?? "—"}</td>
-                  <td style={tdStyle}>{formatPublishedDate(row.publishedDate)}</td>
-                  <td style={tdStyle}>{row.operation ?? "—"}</td>
-                  <td
-                    style={tdStyle}
-                    title={failed ? row.errorMessage : undefined}
-                  >
-                    {row.status ?? "—"}
-                    {failed && row.errorMessage && (
-                      <div
-                        data-testid="item-history-row-error"
-                        style={{
-                          fontSize: "0.8rem",
-                          color: "#8a1f1f",
-                          marginTop: 2,
-                        }}
-                      >
-                        {row.errorMessage}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <SimpleCatalogTable
+          tableTestId="item-history-table"
+          rowTestId="item-history-row"
+          columns={[
+            {
+              label: message(MSG.PUBLISH_ITEM_HISTORY_SERVER),
+              scope: "col",
+            },
+            {
+              label: message(MSG.PUBLISH_ITEM_HISTORY_LOCATION),
+              scope: "col",
+            },
+            {
+              label: message(MSG.PUBLISH_ITEM_HISTORY_REVISION),
+              scope: "col",
+            },
+            { label: message(MSG.PUBLISH_ITEM_HISTORY_DATE), scope: "col" },
+            {
+              label: message(MSG.PUBLISH_ITEM_HISTORY_OPERATION),
+              scope: "col",
+            },
+            { label: message(MSG.PUBLISH_ITEM_HISTORY_STATUS), scope: "col" },
+          ]}
+          rows={sorted.map((row, idx) => {
+            const failed =
+              String(row.status ?? "").toUpperCase() === "FAILURE";
+            return {
+              key: `${row.contentId ?? ""}-${row.revisionId ?? ""}-${idx}`,
+              testId: "item-history-row",
+              cells: [
+                row.server ?? "—",
+                row.location ?? "—",
+                row.revisionId ?? "—",
+                formatPublishedDate(row.publishedDate),
+                row.operation ?? "—",
+                {
+                  content: (
+                    <>
+                      {row.status ?? "—"}
+                      {failed && row.errorMessage && (
+                        <div
+                          data-testid="item-history-row-error"
+                          style={{
+                            fontSize: "0.8rem",
+                            color: "#8a1f1f",
+                            marginTop: 2,
+                          }}
+                        >
+                          {row.errorMessage}
+                        </div>
+                      )}
+                    </>
+                  ),
+                  title: failed ? row.errorMessage : undefined,
+                },
+              ],
+            };
+          })}
+        />
       )}
     </section>
   );
