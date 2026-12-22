@@ -26,6 +26,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 
 function architectureUrl(extra = {}) {
   const q = new URLSearchParams({
@@ -86,13 +87,16 @@ test.describe("Navigation Copy Site + Delete Site (#3303)", () => {
       0,
     );
 
-    page.once("dialog", (dialog) => {
-      expect(dialog.message()).toMatch(/Delete site/i);
-      void dialog.dismiss();
-    });
+    const nativeDialogs = trackNativeDialogs(page);
     await deleteBtn.click();
+    await expect(
+      page.locator('[data-testid="architecture-confirm-body"]'),
+    ).toContainText(/Delete site/i);
+    await page.locator('[data-testid="architecture-confirm-cancel"]').click();
+    await expect(page.locator('[data-testid="architecture-confirm"]')).toHaveCount(0);
     await expect(deleteBtn).toBeVisible();
     await expect(picker).toBeVisible();
     expect(pageErrors, pageErrors.join("\n")).toEqual([]);
+    expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
   });
 });

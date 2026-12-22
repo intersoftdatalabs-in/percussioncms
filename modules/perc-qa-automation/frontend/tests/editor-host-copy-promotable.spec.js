@@ -27,6 +27,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   editorSpaUrl,
@@ -130,6 +131,23 @@ async function stubEditorApis(page, opts) {
       }),
     }),
   );
+  await page.route("**/rest/content-explorer/translations/**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
+  );
+  await page.route("**/services/pathmanagement/path/item/id/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ path: "/Sites/Home" }),
+    }),
+  );
+  await page.route("**/services/itemmanagement/workflow/allowedWorkflows/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ workflows: [] }),
+    }),
+  );
   await page.route("**/services/itemmanagement/item/newCopy/**", async (route) => {
     copyCalls.push(route.request().url());
     await route.fulfill({
@@ -173,16 +191,15 @@ test.describe("React Content Editor new copy / promotable", () => {
       leftoverOn(page, leftover);
       consoleOn(page, pageErrors);
       await stubEditorApis(page, { copyCalls });
-      page.on("dialog", async (dialog) => {
-        expect(dialog.type()).toBe("confirm");
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
 
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.newCopy}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.newCopy}"]`).click();
+      await expect(page.locator('[data-testid="editor-confirm"]')).toBeVisible();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => copyCalls.length).toBe(1);
       expect(isNewCopyUrl(copyCalls[0])).toBe(true);
       await expect(page.locator(`[data-testid="${TEST_IDS.contentId}"]`)).toContainText(
@@ -191,6 +208,7 @@ test.describe("React Content Editor new copy / promotable", () => {
       await expect(page.locator(`[data-testid="${TEST_IDS.copyError}"]`)).toHaveCount(0);
       expect(leftover, `leftover CE requested: ${leftover.join(" ")}`).toEqual([]);
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: `[data-testid="${TEST_IDS.host}"]`,
       });
@@ -203,19 +221,19 @@ test.describe("React Content Editor new copy / promotable", () => {
     async ({ page }) => {
       const copyCalls = [];
       await stubEditorApis(page, { copyCalls });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.promotable}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.promotable}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => copyCalls.length).toBe(1);
       expect(isPromotableUrl(copyCalls[0])).toBe(true);
       await expect(page.locator(`[data-testid="${TEST_IDS.contentId}"]`)).toContainText(
         "99",
       );
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -225,19 +243,19 @@ test.describe("React Content Editor new copy / promotable", () => {
     async ({ page }) => {
       const copyCalls = [];
       await stubEditorApis(page, { copyCalls, copyStatus: 403 });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.newCopy}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.newCopy}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => copyCalls.length).toBe(1);
       await expect(page.locator(`[data-testid="${TEST_IDS.copyError}"]`)).toBeVisible();
       await expect(page.locator(`[data-testid="${TEST_IDS.contentId}"]`)).toContainText(
         "42",
       );
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -247,19 +265,19 @@ test.describe("React Content Editor new copy / promotable", () => {
     async ({ page }) => {
       const copyCalls = [];
       await stubEditorApis(page, { copyCalls, copyStatus: 404 });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.newCopy}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.newCopy}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => copyCalls.length).toBe(1);
       await expect(page.locator(`[data-testid="${TEST_IDS.copyError}"]`)).toBeVisible();
       await expect(page.locator(`[data-testid="${TEST_IDS.contentId}"]`)).toContainText(
         "42",
       );
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -269,15 +287,16 @@ test.describe("React Content Editor new copy / promotable", () => {
     async ({ page }) => {
       const copyCalls = [];
       await stubEditorApis(page, { copyCalls });
-      page.on("dialog", async (dialog) => {
-        await dialog.dismiss();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.newCopy}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.newCopy}"]`).click();
+      await page.locator('[data-testid="editor-confirm-cancel"]').click();
+      await expect(page.locator('[data-testid="editor-confirm"]')).toHaveCount(0);
       expect(copyCalls).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 

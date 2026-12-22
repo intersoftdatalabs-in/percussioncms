@@ -26,6 +26,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   editorSpaUrl,
@@ -200,10 +201,7 @@ test.describe("React Content Editor Take down", () => {
           },
         ],
       });
-      page.on("dialog", async (dialog) => {
-        expect(dialog.message()).toContain("/Sites/Demo/Home");
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
 
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.takedown}"]`)).toBeVisible({
@@ -214,6 +212,10 @@ test.describe("React Content Editor Take down", () => {
       await expect(page.locator(`[data-testid="${TEST_IDS.takedownDone}"]`)).toBeAttached();
       await expect(page.locator(`[data-testid="${TEST_IDS.takedownDone}"]`)).toBeEmpty();
       await page.locator(`[data-testid="${TEST_IDS.takedown}"]`).click();
+      await expect(
+        page.locator('[data-testid="editor-confirm-body"]'),
+      ).toContainText("/Sites/Demo/Home");
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => takedownCalls.length).toBe(1);
       expect(isPageTakedownUrl(takedownCalls[0].url)).toBe(true);
       expect(takedownCalls[0].method).toBe("PUT");
@@ -222,6 +224,7 @@ test.describe("React Content Editor Take down", () => {
       await expect(page.locator(`[data-testid="${TEST_IDS.takedownDone}"]`)).not.toBeEmpty();
       await expect(page.locator(`[data-testid="${TEST_IDS.takedownError}"]`)).toHaveCount(0);
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -239,20 +242,20 @@ test.describe("React Content Editor Take down", () => {
           },
         }),
       });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.takedown}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.takedown}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => takedownCalls.length).toBe(1);
       expect(takedownCalls[0].method).toBe("GET");
       await expect(page.locator(`[data-testid="${TEST_IDS.takedownError}"]`)).toContainText(
         /Publication stopped|FORBIDDEN/i,
       );
       await expect(page.locator(`[data-testid="${TEST_IDS.takedownDone}"]`)).toBeEmpty();
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -262,16 +265,17 @@ test.describe("React Content Editor Take down", () => {
     async ({ page }) => {
       const takedownCalls = [];
       await stubEditorApis(page, { takedownCalls });
-      page.on("dialog", async (dialog) => {
-        await dialog.dismiss();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.takedown}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.takedown}"]`).click();
+      await page.locator('[data-testid="editor-confirm-cancel"]').click();
+      await expect(page.locator('[data-testid="editor-confirm"]')).toHaveCount(0);
       expect(takedownCalls).toEqual([]);
       await expect(page.locator(`[data-testid="${TEST_IDS.takedownDone}"]`)).toBeEmpty();
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -313,20 +317,20 @@ test.describe("React Content Editor Take down", () => {
         fields: ASSET_FIELDS,
         type: ASSET_TYPE,
       });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=99&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.takedown}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.takedown}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => takedownCalls.length).toBe(1);
       expect(isResourceTakedownUrl(takedownCalls[0].url)).toBe(true);
       expect(parseTakedownUrl(takedownCalls[0].url)).toEqual({
         kind: "resource",
         itemId: "99",
       });
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 });

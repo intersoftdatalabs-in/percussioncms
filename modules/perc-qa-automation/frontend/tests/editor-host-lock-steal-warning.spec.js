@@ -27,6 +27,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 
 function editorSpaUrl(baseUrl, query = "") {
   const root = String(baseUrl || "").replace(/\/$/, "");
@@ -193,27 +194,25 @@ test.describe("React Content Editor item-lock steal warning", () => {
       await expect(page.getByTestId("editor-save")).toHaveCount(0);
       await expect(page.getByTestId("editor-checkin")).toHaveCount(0);
 
-      // Dismissed steal confirm names the holder and never calls the server.
-      let dialogMessage = "";
-      page.once("dialog", (dialog) => {
-        dialogMessage = dialog.message();
-        return dialog.dismiss();
-      });
+      // Cancelled steal confirm names the holder and never calls the server.
+      const nativeDialogs = trackNativeDialogs(page);
       await page.getByTestId("editor-force-checkin").click();
+      await expect(page.getByTestId("editor-confirm-body")).toContainText(
+        /editor/i,
+      );
+      await page.getByTestId("editor-confirm-cancel").click();
+      await expect(page.getByTestId("editor-confirm")).toHaveCount(0);
       expect(forceCalls).toEqual([]);
-      expect(dialogMessage).toMatch(/editor/i);
       await expect(page.getByTestId("editor-checkout-user")).toContainText(/editor/i);
 
       // 403 and 409 on the steal keep the named lock and claim no success.
       for (const status of [403, 409]) {
         forceStatus = status;
-        let stealMessage = "";
-        page.once("dialog", (dialog) => {
-          stealMessage = dialog.message();
-          return dialog.accept();
-        });
         await page.getByTestId("editor-force-checkin").click();
-        expect(stealMessage).toMatch(/editor/i);
+        await expect(page.getByTestId("editor-confirm-body")).toContainText(
+          /editor/i,
+        );
+        await page.getByTestId("editor-confirm-ok").click();
         const pattern = status === 403 ? /not allowed/i : /not checked out/i;
         await expect(page.getByTestId("editor-lock-error")).toContainText(pattern);
         await expect(page.getByTestId("editor-checkout-user")).toContainText(/editor/i);
@@ -225,6 +224,7 @@ test.describe("React Content Editor item-lock steal warning", () => {
       expect(forceCalls.length).toBe(2);
 
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="editor-host"]',
       });

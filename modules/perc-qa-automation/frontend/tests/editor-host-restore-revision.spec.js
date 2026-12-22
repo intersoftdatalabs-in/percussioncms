@@ -26,6 +26,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   editorSpaUrl,
@@ -46,7 +47,7 @@ const ITEM_FIELDS = {
 const REVISIONS = {
   RevisionsSummary: {
     restorable: true,
-    Revision: [
+    revisions: [
       {
         revId: 5,
         status: "Quick Edit",
@@ -60,7 +61,7 @@ const REVISIONS = {
         lastModifiedDate: "2026-04-10",
       },
     ],
-    Comment: [
+    comments: [
       {
         comment: "Published as v3",
         commenter: "admin",
@@ -86,7 +87,7 @@ function consoleOn(page, pageErrors) {
     }
     const text = msg.text();
     if (
-      /Failed to load resource: the server responded with a status of (403|404)/.test(
+      /Failed to load resource: the server responded with a status of (403|404|500)/.test(
         text,
       )
     ) {
@@ -128,6 +129,23 @@ async function stubCommonApis(page) {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify(ITEM_FIELDS),
+    }),
+  );
+  await page.route("**/rest/content-explorer/translations/**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
+  );
+  await page.route("**/services/pathmanagement/path/item/id/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ path: "/Sites/Home" }),
+    }),
+  );
+  await page.route("**/services/itemmanagement/workflow/allowedWorkflows/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ workflows: [] }),
     }),
   );
 }
@@ -198,13 +216,15 @@ test.describe("React Content Editor restore prior revision", () => {
       await expect(page.getByTestId(TEST_IDS.panel)).toBeVisible();
       await expect(page.getByTestId(TEST_IDS.select)).toBeVisible();
       await page.getByTestId(TEST_IDS.select).selectOption("5");
-      page.once("dialog", (d) => d.accept());
+      const nativeDialogs = trackNativeDialogs(page);
       await page.getByTestId(TEST_IDS.confirm).click();
+      await page.getByTestId("editor-confirm-ok").click();
       await expect(page.getByTestId(TEST_IDS.done)).toBeVisible();
       await expect(page.getByTestId("editor-field-sys_title")).toHaveValue(
         "Home (restored)",
       );
       expect(pageErrors, pageErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expectNoSeriousA11yViolations(page);
     },
   );
@@ -221,12 +241,14 @@ test.describe("React Content Editor restore prior revision", () => {
       await page.getByTestId(TEST_IDS.toggle).click();
       await expect(page.getByTestId(TEST_IDS.panel)).toBeVisible();
       await page.getByTestId(TEST_IDS.select).selectOption("5");
-      page.once("dialog", (d) => d.accept());
+      const nativeDialogs = trackNativeDialogs(page);
       await page.getByTestId(TEST_IDS.confirm).click();
+      await page.getByTestId("editor-confirm-ok").click();
       await expect(page.getByTestId(TEST_IDS.error)).toContainText(
         /not allowed to restore/i,
       );
       expect(pageErrors, pageErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expect(page.getByTestId("editor-field-sys_title")).toHaveValue(
         "Home",
       );
@@ -245,12 +267,14 @@ test.describe("React Content Editor restore prior revision", () => {
       await page.getByTestId(TEST_IDS.toggle).click();
       await expect(page.getByTestId(TEST_IDS.panel)).toBeVisible();
       await page.getByTestId(TEST_IDS.select).selectOption("5");
-      page.once("dialog", (d) => d.accept());
+      const nativeDialogs = trackNativeDialogs(page);
       await page.getByTestId(TEST_IDS.confirm).click();
+      await page.getByTestId("editor-confirm-ok").click();
       await expect(page.getByTestId(TEST_IDS.error)).toContainText(
         /was not found/i,
       );
       expect(pageErrors, pageErrors.join("\n")).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -261,7 +285,7 @@ test.describe("React Content Editor restore prior revision", () => {
       const pageErrors = [];
       consoleOn(page, pageErrors);
       await stubEditorApisWithRevisions(page, {
-        revisionsBody: { RevisionsSummary: { restorable: false, Revision: [], Comment: [] } },
+        revisionsBody: { RevisionsSummary: { restorable: false, revisions: [], comments: [] } },
       });
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.getByTestId(TEST_IDS.form)).toBeVisible();

@@ -26,6 +26,7 @@ import {
   type AnalyticsProfileOption,
 } from "../api/dashboard/analyticsApi";
 import { formatApiError } from "../api/home/homeApi";
+import { useExplorerConfirmDialog } from "../contentExplorer/useExplorerConfirmDialog";
 import { styles } from "./dashboard.styles";
 import { message as i18nMessage, MSG } from "../i18n/message";
 
@@ -57,6 +58,8 @@ export const GoogleSetupWidget: React.FC<GoogleSetupWidgetProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** In-app clear-config confirm (#8769); Cancel/Escape/unmount resolve false. */
+  const dialogs = useExplorerConfirmDialog("google-setup-confirm");
 
   const [uid, setUid] = useState("");
   const [keyFile, setKeyFile] = useState<File | null>(null);
@@ -174,9 +177,9 @@ export const GoogleSetupWidget: React.FC<GoogleSetupWidgetProps> = ({
 
   const onClear = async () => {
     if (
-      !window.confirm(
+      !(await dialogs.confirm(
         i18nMessage(MSG.DASHBOARD.WIDGETS.GOOGLE_SETUP.CONFIRM_CLEAR),
-      )
+      ))
     ) {
       return;
     }
@@ -502,6 +505,7 @@ export const GoogleSetupWidget: React.FC<GoogleSetupWidgetProps> = ({
           ) : null}
         </div>
       </div>
+      {dialogs.element}
     </div>
   );
 };

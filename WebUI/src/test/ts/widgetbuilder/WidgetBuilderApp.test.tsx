@@ -30,6 +30,7 @@ vi.mock("@/api/widgetbuilder/widgetBuilderApi", () => ({
 }));
 
 import {
+  deleteDefinition,
   deployDefinition,
   fetchSummaries,
   isDefinitionDeployed,
@@ -50,6 +51,7 @@ describe("WidgetBuilderApp deployed status (#8542)", () => {
     vi.mocked(fetchSummaries).mockReset().mockResolvedValue([...summaries]);
     vi.mocked(isDefinitionDeployed).mockReset();
     vi.mocked(deployDefinition).mockReset().mockResolvedValue(undefined);
+    vi.mocked(deleteDefinition).mockReset().mockResolvedValue(undefined);
   });
 
   it("probes deployed status per summary and renders badges", async () => {
@@ -109,5 +111,29 @@ describe("WidgetBuilderApp deployed status (#8542)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("wb-deployed-badge")).toBeDefined();
     });
+  });
+
+  it("delete confirms via the in-app dialog, never window.confirm (#8769)", async () => {
+    const nativeConfirm = vi.spyOn(window, "confirm");
+    vi.mocked(isDefinitionDeployed).mockResolvedValue(false);
+    render(<WidgetBuilderApp />);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("wb-not-deployed-badge")).toHaveLength(2);
+    });
+    fireEvent.click(screen.getAllByText("Delete")[0]);
+    const dialog = await screen.findByTestId("widget-builder-confirm");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    fireEvent.click(screen.getByTestId("widget-builder-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("widget-builder-confirm")).toBeNull();
+    });
+    expect(deleteDefinition).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getAllByText("Delete")[0]);
+    fireEvent.click(await screen.findByTestId("widget-builder-confirm-ok"));
+    await waitFor(() => {
+      expect(deleteDefinition).toHaveBeenCalledWith(1);
+    });
+    expect(nativeConfirm).not.toHaveBeenCalled();
   });
 });

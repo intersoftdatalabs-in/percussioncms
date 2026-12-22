@@ -27,6 +27,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   architectureSpaUrl,
@@ -545,10 +546,13 @@ test.describe("Architecture nav structure mutations (#3096)", () => {
     await createdItem.click();
     await expect(deleteBtn).toBeEnabled();
 
-    page.once("dialog", (dialog) => {
-      void dialog.dismiss();
-    });
+    const nativeDialogs = trackNativeDialogs(page);
     await deleteBtn.click();
+    await expect(
+      page.locator('[data-testid="architecture-confirm-body"]'),
+    ).toContainText(/Delete/i);
+    await page.locator('[data-testid="architecture-confirm-cancel"]').click();
+    await expect(page.locator('[data-testid="architecture-confirm"]')).toHaveCount(0);
     await expect(createdItem).toBeVisible();
     const treeAfterCancel = await page.request.get(
       sectionTreeUrl(BASE_URL, demoSite),
@@ -565,10 +569,8 @@ test.describe("Architecture nav structure mutations (#3096)", () => {
       (req) => isSectionDeleteRequest(req.url(), req.method()),
       { timeout: 30_000 },
     );
-    page.once("dialog", (dialog) => {
-      void dialog.accept();
-    });
     await deleteBtn.click();
+    await page.locator('[data-testid="architecture-confirm-ok"]').click();
     const deleteReq = await deletePromise;
     const deleteResp = await deleteReq.response();
     const deleteStatus = deleteResp && deleteResp.status();
@@ -609,5 +611,6 @@ test.describe("Architecture nav structure mutations (#3096)", () => {
     expect(
       consoleErrors.filter((e) => !isKnownArchitectureConsoleNoise(e)),
     ).toEqual([]);
+    expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
   });
 });

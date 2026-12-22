@@ -27,6 +27,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const {
   TEST_IDS,
   editorSpaUrl,
@@ -185,10 +186,7 @@ test.describe("React Content Editor remove from staging", () => {
       leftoverOn(page, leftover);
       consoleOn(page, pageErrors);
       await stubEditorApis(page, { unstageCalls });
-      page.on("dialog", async (dialog) => {
-        expect(dialog.message()).toMatch(/Remove this item from staging/i);
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
 
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.unstage}"]`)).toBeVisible({
@@ -199,6 +197,10 @@ test.describe("React Content Editor remove from staging", () => {
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageDone}"]`)).toBeAttached();
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageDone}"]`)).toBeEmpty();
       await page.locator(`[data-testid="${TEST_IDS.unstage}"]`).click();
+      await expect(
+        page.locator('[data-testid="editor-confirm-body"]'),
+      ).toContainText(/Remove this item from staging/i);
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => unstageCalls.length).toBe(1);
       expect(unstageCalls[0].method).toBe("GET");
       expect(isPageStagingTakedownUrl(unstageCalls[0].url)).toBe(true);
@@ -211,6 +213,7 @@ test.describe("React Content Editor remove from staging", () => {
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageError}"]`)).toHaveCount(0);
       expect(leftover, `leftover CE requested: ${leftover.join(" ")}`).toEqual([]);
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="editor-overlay"]',
       });
@@ -223,16 +226,17 @@ test.describe("React Content Editor remove from staging", () => {
     async ({ page }) => {
       const unstageCalls = [];
       await stubEditorApis(page, { unstageCalls });
-      page.on("dialog", async (dialog) => {
-        await dialog.dismiss();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.unstage}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.unstage}"]`).click();
+      await page.locator('[data-testid="editor-confirm-cancel"]').click();
+      await expect(page.locator('[data-testid="editor-confirm"]')).toHaveCount(0);
       expect(unstageCalls).toEqual([]);
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageDone}"]`)).toBeEmpty();
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -246,19 +250,19 @@ test.describe("React Content Editor remove from staging", () => {
         unstageStatus: 403,
         unstageBody: "no",
       });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.unstage}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.unstage}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => unstageCalls.length).toBe(1);
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageError}"]`)).toContainText(
         /Could not remove this item from staging/i,
       );
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageDone}"]`)).toBeEmpty();
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -272,19 +276,19 @@ test.describe("React Content Editor remove from staging", () => {
         unstageStatus: 400,
         unstageBody: "bad",
       });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.unstage}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.unstage}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => unstageCalls.length).toBe(1);
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageError}"]`)).toContainText(
         /Could not remove this item from staging/i,
       );
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageDone}"]`)).toBeEmpty();
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
     },
   );
 
@@ -309,17 +313,17 @@ test.describe("React Content Editor remove from staging", () => {
     async ({ page }) => {
       const unstageCalls = [];
       await stubEditorApis(page, { unstageCalls, fields: ASSET_FIELDS });
-      page.on("dialog", async (dialog) => {
-        await dialog.accept();
-      });
+      const nativeDialogs = trackNativeDialogs(page);
       await page.goto(editorSpaUrl(BASE_URL, "contentId=99&mode=edit"));
       await expect(page.locator(`[data-testid="${TEST_IDS.unstage}"]`)).toBeVisible({
         timeout: 20_000,
       });
       await page.locator(`[data-testid="${TEST_IDS.unstage}"]`).click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect.poll(() => unstageCalls.length).toBe(1);
       expect(isResourceStagingTakedownUrl(unstageCalls[0].url)).toBe(true);
       expect(parseStagingTakedownUrl(unstageCalls[0].url).itemId).toBe("99");
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageDone}"]`)).toBeVisible();
       await expect(page.locator(`[data-testid="${TEST_IDS.unstageDone}"]`)).not.toBeEmpty();
     },

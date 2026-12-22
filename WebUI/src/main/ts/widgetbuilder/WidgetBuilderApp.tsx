@@ -26,6 +26,7 @@ import {
   saveDefinition,
   validateDefinition,
 } from "../api/widgetbuilder/widgetBuilderApi";
+import { useExplorerConfirmDialog } from "../contentExplorer/useExplorerConfirmDialog";
 import { message } from "../i18n/message";
 import { DefinitionList } from "./DefinitionList";
 import { DefinitionEditor } from "./editor/DefinitionEditor";
@@ -93,6 +94,8 @@ export function WidgetBuilderApp(
   const [messages, setMessages] = useState<string[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** In-app delete confirm (#8769); Cancel/Escape/unmount resolve false. */
+  const dialogs = useExplorerConfirmDialog("widget-builder-confirm");
 
   const reloadList = useCallback(async () => {
     const list = await fetchSummaries();
@@ -206,7 +209,7 @@ export function WidgetBuilderApp(
   };
 
   const onDelete = async (id: number | string) => {
-    if (!window.confirm(message(K.CONFIRM_DELETE))) {
+    if (!(await dialogs.confirm(message(K.CONFIRM_DELETE)))) {
       return;
     }
     setBusy(true);
@@ -284,6 +287,7 @@ export function WidgetBuilderApp(
         />
       )}
       {mode === "list" && status && <p role="status">{status}</p>}
+      {dialogs.element}
     </div>
   );
 }

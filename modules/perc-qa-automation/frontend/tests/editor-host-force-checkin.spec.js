@@ -27,6 +27,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { trackNativeDialogs } = require("./helpers/native-dialogs");
 
 function editorSpaUrl(baseUrl, query = "") {
   const root = String(baseUrl || "").replace(/\/$/, "");
@@ -131,6 +132,23 @@ test.describe("React Content Editor force check-in", () => {
           }),
         }),
       );
+    await page.route("**/rest/content-explorer/translations/**", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
+    );
+    await page.route("**/services/pathmanagement/path/item/id/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ path: "/Sites/Home" }),
+      }),
+    );
+    await page.route("**/services/itemmanagement/workflow/allowedWorkflows/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ workflows: [] }),
+      }),
+    );
       await page.route("**/services/contenttypes/**", (route) =>
         route.fulfill({
           status: 200,
@@ -167,15 +185,17 @@ test.describe("React Content Editor force check-in", () => {
       await expect(page.getByTestId("editor-checkout-user")).toContainText(/editor/i);
       await expect(page.getByTestId("editor-checkin")).toHaveCount(0);
 
-      page.once("dialog", (dialog) => dialog.dismiss());
+      const nativeDialogs = trackNativeDialogs(page);
       await page.getByTestId("editor-force-checkin").click();
+      await page.locator('[data-testid="editor-confirm-cancel"]').click();
+      await expect(page.locator('[data-testid="editor-confirm"]')).toHaveCount(0);
       expect(forceCalls).toEqual([]);
       await expect(page.getByTestId("editor-checkout-user")).toContainText(/editor/i);
 
       for (const status of [403, 404, 409]) {
         forceStatus = status;
-        page.once("dialog", (dialog) => dialog.accept());
         await page.getByTestId("editor-force-checkin").click();
+        await page.locator('[data-testid="editor-confirm-ok"]').click();
         const pattern =
           status === 403 ? /not allowed/i : status === 404 ? /not found/i : /not checked out/i;
         await expect(page.getByTestId("editor-lock-error")).toContainText(pattern);
@@ -185,8 +205,8 @@ test.describe("React Content Editor force check-in", () => {
       expect(forceCalls.length).toBe(3);
 
       forceStatus = 200;
-      page.once("dialog", (dialog) => dialog.accept());
       await page.getByTestId("editor-force-checkin").click();
+      await page.locator('[data-testid="editor-confirm-ok"]').click();
       await expect(page.getByTestId("editor-checkout-user")).toHaveCount(0);
       await expect(page.getByTestId("editor-force-checkin")).toHaveCount(0);
       await expect(page.getByTestId("editor-checkout")).toBeVisible();
@@ -219,6 +239,7 @@ test.describe("React Content Editor force check-in", () => {
       await expect(page.getByTestId("editor-force-checkin")).toHaveCount(0);
 
       expect(pageErrors, `console/page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+      expect(nativeDialogs, "native dialog must not open (#8769)").toEqual([]);
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="editor-host"]',
       });
