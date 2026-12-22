@@ -162,7 +162,11 @@ public class PSDesignMessagesTmxParityTest {
    * appears in the en-us source (route ids, {@code legacyAssembler}, {@code slot_layout} /
    * {@code slot_styles}, {@code modules/perc-packages}, {@code ?rescan=true}) must appear
    * byte-identically in every ship-matrix locale segment; translation may only change the
-   * surrounding prose.
+   * surrounding prose. Presence as a substring is not enough (Erlang BLOCK on PR #8913): at
+   * least one occurrence must be cleanly bounded, i.e. not flanked by a letter, digit, mark, or
+   * connector punctuation such as {@code _} that would glue the token into surrounding prose in
+   * any script (for example a Telugu/Arabic/Bengali letter directly against the token, or a
+   * Latin suffix as in {@code slot_styleseller}).
    */
   @Test
   public void designKeys_preserveEmbeddedIdentifiersInEveryLocale() throws Exception {
@@ -186,9 +190,15 @@ public class PSDesignMessagesTmxParityTest {
           if (seg == null || seg.isBlank()) {
             continue;
           }
-          if (!seg.contains(token)) {
+          if (!hasCleanlyBoundedOccurrence(seg, token)) {
             offenders.add(
-                tuid + " [" + lang + "] lost embedded identifier '" + token + "' in: " + seg);
+                tuid
+                    + " ["
+                    + lang
+                    + "] lost or glued embedded identifier '"
+                    + token
+                    + "' (no cleanly bounded occurrence) in: "
+                    + seg);
           }
         }
       }
@@ -197,6 +207,48 @@ public class PSDesignMessagesTmxParityTest {
         offenders.isEmpty(),
         "CmsUi.tmx perc.ui.design translations rewrote embedded identifiers (#8832): "
             + offenders);
+  }
+
+  /**
+   * Mutation proof for the boundary-aware guard (Erlang BLOCK on PR #8913): the five glued
+   * shapes that shipped under the old {@code contains()} check must be rejected, and the same
+   * tokens with a separating space (or punctuation/edge boundary) must be accepted. Codepoints:
+   * U+0648 Arabic waw, U+09B8 Bengali sa, U+0C24 Telugu ta. Latin/digit/underscore flanks cover
+   * the PR #8911 {@code slot_styleseller} failure mode.
+   */
+  @Test
+  public void embeddedIdentifierBoundary_rejectsGluedFlanksAndAcceptsCleanBoundaries() {
+    // Clean boundaries: whitespace, punctuation, brackets, and string edges.
+    assertTrue(hasCleanlyBoundedOccurrence("retry with ?rescan=true (see)", "?rescan=true"));
+    assertTrue(
+        hasCleanlyBoundedOccurrence(
+            "(admin-xsl-legacy-assembler)", "admin-xsl-legacy-assembler"));
+    assertTrue(
+        hasCleanlyBoundedOccurrence("ADR-003 slot_layout and slot_styles.", "slot_styles"));
+    assertTrue(
+        hasCleanlyBoundedOccurrence("slot_styles \u0c24\u0c4b", "slot_styles"));
+    assertTrue(hasCleanlyBoundedOccurrence("\u0648 legacyAssembler", "legacyAssembler"));
+
+    // Glued after the token: same-script letter flanks from the PR #8913 findings.
+    assertFalse(hasCleanlyBoundedOccurrence("?rescan=true\u0c24\u0c4b", "?rescan=true"));
+    assertFalse(hasCleanlyBoundedOccurrence("slot_styles\u09b8\u09b9", "slot_styles"));
+    assertFalse(hasCleanlyBoundedOccurrence("slot_styles\u0c24\u0c4b", "slot_styles"));
+
+    // Glued after the token: Latin letter, digit, and combining-mark flanks.
+    assertFalse(hasCleanlyBoundedOccurrence("slot_styleseller", "slot_styles"));
+    assertFalse(hasCleanlyBoundedOccurrence("slot_styles2", "slot_styles"));
+    assertFalse(hasCleanlyBoundedOccurrence("slot_styles\u0c3e", "slot_styles"));
+
+    // Glued before the token: Arabic waw, Latin letter, and underscore flanks.
+    assertFalse(hasCleanlyBoundedOccurrence("\u0648legacyAssembler", "legacyAssembler"));
+    assertFalse(hasCleanlyBoundedOccurrence("\u0648slot_styles.", "slot_styles"));
+    assertFalse(hasCleanlyBoundedOccurrence("xslot_styles", "slot_styles"));
+    assertFalse(hasCleanlyBoundedOccurrence("_slot_styles", "slot_styles"));
+
+    // Absent token is never a clean occurrence; a later clean occurrence counts.
+    assertFalse(hasCleanlyBoundedOccurrence("slot_layout only", "slot_styles"));
+    assertTrue(
+        hasCleanlyBoundedOccurrence("\u0648slot_styles and slot_styles.", "slot_styles"));
   }
 
   /**
@@ -233,6 +285,46 @@ public class PSDesignMessagesTmxParityTest {
     assertTrue(
         offenders.isEmpty(),
         "i18n_translate.json cache disagrees with shipped CmsUi.tmx (#8832): " + offenders);
+  }
+
+  /**
+   * Returns true when {@code seg} contains {@code token} at an occurrence whose immediate
+   * neighbours (if any) are not identifier glue: no Unicode letter, number, combining/enclosing
+   * mark, or connector punctuation (which includes {@code _}). This rejects glued flankings in
+   * any script (for example an Arabic, Bengali, or Telugu letter directly against the token, a
+   * Latin suffix as in {@code slot_styleseller}, or a trailing digit) while accepting
+   * whitespace, punctuation, bracket, and string-edge boundaries. Neighbours are read as code
+   * points, not UTF-16 chars, so supplementary-plane letters are handled correctly.
+   */
+  static boolean hasCleanlyBoundedOccurrence(String seg, String token) {
+    int idx = seg.indexOf(token);
+    while (idx >= 0) {
+      boolean beforeGlued = idx > 0 && isBoundaryGlueCodePoint(seg.codePointBefore(idx));
+      int afterIdx = idx + token.length();
+      boolean afterGlued =
+          afterIdx < seg.length() && isBoundaryGlueCodePoint(seg.codePointAt(afterIdx));
+      if (!beforeGlued && !afterGlued) {
+        return true;
+      }
+      idx = seg.indexOf(token, idx + 1);
+    }
+    return false;
+  }
+
+  private static boolean isBoundaryGlueCodePoint(int codePoint) {
+    int type = Character.getType(codePoint);
+    return type == Character.UPPERCASE_LETTER
+        || type == Character.LOWERCASE_LETTER
+        || type == Character.TITLECASE_LETTER
+        || type == Character.MODIFIER_LETTER
+        || type == Character.OTHER_LETTER
+        || type == Character.DECIMAL_DIGIT_NUMBER
+        || type == Character.LETTER_NUMBER
+        || type == Character.OTHER_NUMBER
+        || type == Character.COMBINING_SPACING_MARK
+        || type == Character.NON_SPACING_MARK
+        || type == Character.ENCLOSING_MARK
+        || type == Character.CONNECTOR_PUNCTUATION;
   }
 
   private static List<String> placeholderTokens(String seg) {
