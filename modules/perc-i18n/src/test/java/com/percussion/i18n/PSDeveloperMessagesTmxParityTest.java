@@ -361,4 +361,217 @@ public class PSDeveloperMessagesTmxParityTest {
     }
     return null;
   }
+
+  /** 21 ship-matrix locales back-filled by issue #8897 (Batch 2, parent #1690). */
+  private static final List<String> BATCH2_SHIP_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Partial D-G keys owned by #8896 (Batch 1); excluded from the #8897 scope because Batch 1
+   * fills their missing locales, while #8897 only back-fills the 351 missing-all-21 D-G TUs.
+   */
+  private static final Set<String> BATCH2_EXCLUDED_BATCH1_PARTIALS =
+      Set.of(PREFIX + "Date", PREFIX + "Flat");
+
+  /**
+   * Embedded executable literals, FQNs/paths, dotted/underscore/camel identifiers, code
+   * literals, and MessageFormat placeholders guarded on the #8897 D-G key range.
+   */
+  private static final Pattern BATCH2_EMBEDDED_LITERAL =
+      Pattern.compile(
+          "\\{[0-9]+(?:,[0-9]+)*\\}"
+              + "|https?://[^\\s<>\"']+"
+              + "|\\bhttp\\(s\\)"
+              + "|\\b(?:USER|COMMUNITY|DATE|ISO|FAIL|DISTINCT|GET|POST|PUT|PATCH|DELETE|QUERY|UPDATE)\\b"
+              + "|\\bSE-05\\b"
+              + "|(?<![\\w$])(?:[A-Za-z0-9_.$:\\-…]|\\.{2,})+(?:/[A-Za-z0-9_.$\\-{}]+)+(?![\\w$])"
+              + "|(?<![\\w])[A-Za-z_][\\w.]*=[A-Za-z0-9_.\\-]+"
+              + "|(?<![\\w$])[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)+(?![\\w$])"
+              + "|(?<![\\w$])\\d+(?:-\\d+)+(?![\\w$])"
+              + "|(?<![\\w$])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\\w$])"
+              + "|(?<![\\w$])[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*(?![\\w$])"
+              + "|(?<![\\w$])[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*(?![\\w$])");
+
+  private static final Pattern BATCH2_PLACEHOLDER = Pattern.compile("\\{[0-9]+(?:,[0-9]+)*\\}");
+
+  /**
+   * Issue #8897 (Batch 2, parent #1690): all D-G Developer keys (except the two #8896 Batch 1
+   * partials {@code Date}/{@code Flat}) have non-blank segments in all 21 ship-matrix locales.
+   */
+  @Test
+  public void batch2DeveloperTranslations_haveAll21ShipLocales() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsForBatch2(parse(developerTmx));
+
+    List<String> scope = resolveBatch2Scope8897(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 414,
+        "Expected at least 414 D-G Developer keys (351 missing-all + 63 already complete), got "
+            + scope.size());
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : BATCH2_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(), "DeveloperUi.tmx D-G keys missing 21-locale ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Issue #8897 embedded-literal guard: every executable literal, extension/FQN path, URL,
+   * identifier, code literal, and placeholder in a D-G en-us segment stays byte-identical in all
+   * 21 locales (the #8896 Batch 1 regression translated {@code builtin/pipeline/sys_markResult}).
+   */
+  @Test
+  public void batch2DeveloperTranslations_preserveEmbeddedLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsForBatch2(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch2Scope8897(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> literals = extractBatch2EmbeddedLiterals(en);
+      if (literals.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH2_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : literals) {
+          if (!seg.contains(literal)) {
+            offenders.add(tuid + " [" + lang + "] dropped embedded literal '" + literal + "'");
+          }
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 33,
+        "Expected at least 33 D-G Developer keys with embedded literals, got " + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx D-G translations altered embedded literals: " + offenders);
+  }
+
+  /** Issue #8897: MessageFormat placeholders in D-G translations match the en-us source. */
+  @Test
+  public void batch2DeveloperTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsForBatch2(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch2Scope8897(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractBatch2Placeholders(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      for (String lang : BATCH2_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          continue;
+        }
+        List<String> actual = extractBatch2Placeholders(seg);
+        if (!expected.equals(actual)) {
+          offenders.add(
+              tuid + " [" + lang + "] expected=" + expected + " actual=" + actual);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx D-G translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  private static List<String> resolveBatch2Scope8897(Set<String> developerTuids) {
+    return developerTuids.stream()
+        .filter(tuid -> tuid.startsWith(PREFIX))
+        .filter(
+            tuid -> {
+              String name = tuid.substring(PREFIX.length());
+              if (name.isEmpty()) {
+                return false;
+              }
+              char first = name.charAt(0);
+              return Character.isLetter(first) && "DEFG".indexOf(Character.toUpperCase(first)) >= 0;
+            })
+        .filter(tuid -> !BATCH2_EXCLUDED_BATCH1_PARTIALS.contains(tuid))
+        .sorted()
+        .toList();
+  }
+
+  private static List<String> extractBatch2EmbeddedLiterals(String text) {
+    List<String> out = new ArrayList<>();
+    Matcher matcher = BATCH2_EMBEDDED_LITERAL.matcher(text);
+    while (matcher.find()) {
+      String token = matcher.group();
+      if ("e.g".equals(token) || "i.e".equals(token)) {
+        continue;
+      }
+      out.add(token);
+    }
+    return out;
+  }
+
+  private static List<String> extractBatch2Placeholders(String text) {
+    List<String> out = new ArrayList<>();
+    Matcher matcher = BATCH2_PLACEHOLDER.matcher(text);
+    while (matcher.find()) {
+      out.add(matcher.group());
+    }
+    out.sort(null);
+    return out;
+  }
+
+  private static Map<String, Map<String, String>> loadDeveloperSegmentsForBatch2(Document doc) {
+    Map<String, Map<String, String>> byTuid = new LinkedHashMap<>();
+    NodeList tus = doc.getElementsByTagName("tu");
+    for (int i = 0; i < tus.getLength(); i++) {
+      Element tu = (Element) tus.item(i);
+      String tuid = tu.getAttribute("tuid");
+      if (!tuid.startsWith(PREFIX)) {
+        continue;
+      }
+      Map<String, String> byLang = byTuid.computeIfAbsent(tuid, k -> new LinkedHashMap<>());
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        String lang = tuv.getAttribute("xml:lang");
+        if (lang == null || lang.isBlank()) {
+          lang = tuv.getAttribute("lang");
+        }
+        NodeList segs = tuv.getElementsByTagName("seg");
+        if (segs.getLength() > 0 && lang != null && !lang.isBlank()) {
+          byLang.put(lang.toLowerCase(java.util.Locale.ROOT), segs.item(0).getTextContent());
+        }
+      }
+    }
+    return byTuid;
+  }
 }
