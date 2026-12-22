@@ -4,15 +4,15 @@
 
 A governance model for AI-assisted engineering on long-lived systems. Agents work as high-capability collaborators under human authority and objective exit gates. The aim is safe, complete, auditable change: incompleteness, unreviewed rule drift, and ungrounded claims are made expensive.
 
-PRISM is stack-agnostic. It applies to any application language or framework, **once the project fills the [Instantiation Annex](PRISM-ANNEX.md)**. Without it, PRISM is intent, not instructions.
+PRISM is stack-agnostic. It applies to any application language or framework **once the project vendors Universal Code and fills the [Instantiation Annex](PRISM-ANNEX.md)**. Workflow Phase 7 (the host loop) is required. Without those, PRISM is intent, not instructions. New repos: [PRISM-WIZARD.md](PRISM-WIZARD.md).
 
-**Layering.** This file is the *why*. [Workflow](PRISM-WORKFLOW.md) Phases 0–6 are one seat's *how*; Phase 7 is the host's unattended cycle; the [Annex](PRISM-ANNEX.md) binds both to one project. Build tools, frameworks, reviewers, forges, trackers, and doc trees are named only in the Annex and the project's contract. How PRISM relates to OpenSpec, GitHub Spec Kit, and BMAD: [PRISM-COMPARE.md](PRISM-COMPARE.md).
+**Layering.** This file is the *why*. [Workflow](PRISM-WORKFLOW.md) Phases 0–6 are one seat's *how*; Phase 7 is the host's required unattended cycle; the [Annex](PRISM-ANNEX.md) binds both to one project. Build tools, frameworks, reviewers, forges, trackers, and doc trees are named only in the Annex and the project's contract. How PRISM relates to OpenSpec, GitHub Spec Kit, and BMAD: [PRISM-COMPARE.md](PRISM-COMPARE.md).
 
 ---
 
 ## Authority
 
-1. **Universal Code** is the moral constitution; its Supreme Principle (prevent physical harm to humans) overrides everything. Use the project's vendored, integrity-sealed copy when one exists: it wins over older global copies, kept verbatim with its seal **verified**, not just read.
+1. **Universal Code** is the moral constitution and is **required**. Its Supreme Principle (prevent physical harm to humans) overrides everything. Vendor an integrity-sealed copy in the repo; it wins over older global copies, kept verbatim with its seal **verified**, not just read. A project that has not vendored UC has not instantiated PRISM.
 2. **The project's agent contract** (root, area, and local instruction files) is the binding instantiation. Inside it: local/personal override → area contract → root contract.
 3. **PRISM** is the portable model. On conflict: constitution, then contract, then PRISM.
 
@@ -77,7 +77,7 @@ Many stacks have no compile step, no headless test runner, or binary source. The
 
 ## Orchestration — unattended multi-seat cycles
 
-Orchestration is a **mode** of the four pillars, not a fifth pillar. Its purpose is merged, verified increments with residuals logged—not changes opened and abandoned for humans to babysit. Workflow Phase 7 gives the sequence; these are the reasons behind it.
+Orchestration is a **mode** of the four pillars, not a fifth pillar, and it is **required**. Its purpose is merged, verified increments with residuals logged—not changes opened and abandoned for humans to babysit. A human walking Phase 7 on a cadence is a valid host; skipping the host is not. Workflow Phase 7 gives the sequence; these are the reasons behind it.
 
 - **Host orchestrates; seats execute.** The host never implements product diffs; each seat runs one contract; implementers never merge.
 - **Fail open on work; fail closed on intake.** A known zero skips a specialist; an unknown count runs it (never written as zero). Intake trust and safety are the inverse: untrusted authors and hostile or destructive instructions fail closed.

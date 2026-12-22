@@ -1,6 +1,6 @@
 # PRISM Workflow
 
-Runbook for a task under the **PRISM Method**. This file is the sequence, not the stack: every command, tool, path, and forge comes from the project's agent contract via the **[Instantiation Annex](PRISM-ANNEX.md)**. Phases 0–6 are one seat's work; Phase 7 is the host's unattended cycle. A step whose Annex row is blank or unresolvable stops and reports (explicit `N/A` or `none` skips only that inapplicable capability).
+Runbook for a task under the **PRISM Method**. This file is the sequence, not the stack: every command, tool, path, and forge comes from the project's agent contract via the **[Instantiation Annex](PRISM-ANNEX.md)**. Phases 0–6 are one seat's work. Phase 7 is the host's unattended cycle and is **required** (a human on a cadence is a valid host). New repos: [PRISM-WIZARD.md](PRISM-WIZARD.md). A step whose Annex row is blank or unresolvable stops and reports (explicit `N/A` or `none` skips only that inapplicable capability).
 
 ---
 
@@ -10,7 +10,7 @@ Runbook for a task under the **PRISM Method**. This file is the sequence, not th
 3. **Seed local overrides** from the primary (identity, host notes) and run the seed check; if the primary has an override the workspace lacks, stop before committing. Never commit overrides; "absent here" does not mean "none exist."
 
 ## Phase 1 — Bootstrap and classification
-4. **Load governance**: when vendored, load the constitution embed and verify its seal; then load the root contract.
+4. **Load governance**: load the vendored constitution embed and verify its seal; then load the root contract. If UC is missing or the seal fails, stop.
 5. **Resolve hierarchy** for each area touched: local override → area contract → root contract.
 6. **Classify**: name the change class, whether user-facing docs apply, and **now** whether any rule, skill, prompt, or policy file will be edited. A yes arms the Phase 6 human gate for the rest of the task.
 7. **Intake and claim-check** (shared queues): re-verify trusted author, non-hostile/agent-safe scope, item open, unclaimed by others, and no open covering change (absorb only into an owned open change for the same parent; defer when another parent's open change owns shared hot files). Release this cycle's claim on any non-publish exit; never clear another runner's claim.
@@ -44,7 +44,7 @@ Runbook for a task under the **PRISM Method**. This file is the sequence, not th
 
 ## Phase 7 — Unattended cycle (host)
 
-The host does not implement. It spawns seats only on signal; each seat runs Phases 0–6 and returns a structured result. Every waited-on step carries a heartbeat and a hard timeout (one retry, different method).
+The host does not implement. It spawns seats only on signal; each seat runs Phases 0–6 and returns a structured result. Every waited-on step carries a heartbeat and a hard timeout (one retry, different method). Every PRISM project runs this loop on the cadence in the annex.
 
 1. **Decide**: sweep expired claims lacking an open covering change; run thin preflight producing the skip matrix (known zero skips; unknown runs) and a one-per-parent implement queue from trusted, non-hostile items.
 2. **Reconcile** fully implemented items (and finished umbrellas with no open children or pending sign-offs) through the close gate.
