@@ -431,9 +431,25 @@ test.describe("Architecture nav structure mutations (#3096)", () => {
     await expect(page.getByTestId(TEST_IDS.navTree)).toBeVisible({
       timeout: 20_000,
     });
-    const labels = await page
-      .locator(`[data-testid="${TEST_IDS.navTree}"] [role="treeitem"]`)
-      .allTextContents();
+    // Reload is async: the nav-tree container renders its loading state before
+    // the tree GET resolves (root expansion happens on the next render). Wait
+    // for the renamed/moved nodes to render before reading their order.
+    const reloadedTreeItems = page.locator(
+      `[data-testid="${TEST_IDS.navTree}"] [role="treeitem"]`,
+    );
+    await expect
+      .poll(
+        async () => {
+          const current = await reloadedTreeItems.allTextContents();
+          return (
+            current.some((t) => t.includes(titleB)) &&
+            current.some((t) => t.includes(renamed))
+          );
+        },
+        { timeout: 25_000 },
+      )
+      .toBe(true);
+    const labels = await reloadedTreeItems.allTextContents();
     const uiIdxB = labels.findIndex((t) => t.includes(titleB));
     const uiIdxA = labels.findIndex((t) => t.includes(renamed));
     expect(uiIdxB, "B visible after reload").toBeGreaterThanOrEqual(0);
