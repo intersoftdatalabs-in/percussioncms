@@ -38,6 +38,8 @@
  * isWidgetBuilderActive=true in server.properties).
  */
 
+const fs = require("fs");
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
@@ -166,6 +168,13 @@ test.describe("Widget Builder field & metadata editing (#8542)", () => {
     await row.getByRole("button", { name: "Deploy", exact: true }).click();
     await expect(row.getByTestId("wb-deployed-badge")).toHaveText("Deployed", {
       timeout: 60_000,
+    });
+
+    // C5 live-proof capture at the passing assertion point (#8791).
+    const proofDir = path.join(__dirname, "..", "test-results");
+    fs.mkdirSync(proofDir, { recursive: true });
+    await page.screenshot({
+      path: path.join(proofDir, "live-proof-8791-widgetbuilder-deployed.png"),
     });
 
     expect(consoleErrors, `JS console errors: ${consoleErrors.join(" | ")}`).toEqual([]);

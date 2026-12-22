@@ -66,6 +66,9 @@ describe("widget-builder-field-metadata spec (#8791)", () => {
     assert.ok(deployClick > notDeployed, "Deploy is clicked after the fresh-row assert");
     assert.ok(deployed > deployClick, "Deployed badge is asserted after Deploy");
     assert.match(src, /toHaveText\("Deployed"/);
+    // C5 live-proof screenshot is captured at the passing assertion point.
+    const shot = src.indexOf("live-proof-8791-widgetbuilder-deployed.png");
+    assert.ok(shot > deployed, "live-proof screenshot follows the Deployed assert");
   });
 
   it("does not assume a /deployed stub answers true", () => {

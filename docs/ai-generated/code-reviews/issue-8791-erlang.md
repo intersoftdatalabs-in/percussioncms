@@ -25,4 +25,4 @@ _No issues._
 
 ### Codex review
 
-No actionable defects were identified. The non-closing wrapper preserves ZIP stream ownership while allowing subsequent entries to be processed, and the deployment assertions match the UI implementation. The added Node test passed; Maven and live Playwright tests were not run.
+No actionable defects were identified. The non-closing wrapper preserves ZIP stream ownership across entries, and the updated deployment assertions match the UI flow. The Node test command passed; Maven and live Playwright tests were not run.
