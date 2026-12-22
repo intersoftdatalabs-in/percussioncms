@@ -17,7 +17,15 @@ import type {
   VirtualSitePublishResult,
 } from "./types";
 
-/** Honest structured design gaps for Developer SY-04 site browse (not full site design). */
+/**
+ * Honest structured design gaps for Developer SY-04 site browse (not full site design).
+ *
+ * <p>SPA-only fallback (audit #8902): unlike the other catalogs there is no server
+ * {@code SitesAdaptor.DESIGN_GAPS} mirror — the sites wire DTO carries no {@code designGaps}
+ * records, so {@code withGaps} below synthesizes this one-entry list (and
+ * {@code SiteDetailPanel} falls back to the same constant) whenever the wire array is
+ * missing/empty. Full site publish intentionally stays outside the Developer catalog.</p>
+ */
 export const SITE_DESIGN_GAPS: DesignGap[] = [
   {
     code: "SITE_PUBLISH_OUTSIDE_CATALOG",

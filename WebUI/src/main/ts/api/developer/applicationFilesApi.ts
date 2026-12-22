@@ -30,6 +30,12 @@ import type { ApplicationFileSummary } from "./types";
  * <p>REST-GAPS-binary shipped in SY-02 slice D — binary files now round-trip
  * (GET/PUT {@code application/octet-stream}); the old "may not round-trip as
  * UTF-8 text" entry was removed here and from the server's wire list.</p>
+ *
+ * <p>Deliberately empty and kept (audit #8902): mirrors server
+ * {@code ApplicationFileAdaptor.DESIGN_GAPS = List.of()}. Callers are {@code withGaps} below
+ * and {@code ApplicationFileDetailPanel}, which fall back to this constant so a wire-omitted
+ * detail still renders an (empty) honest gaps list. Remove only together with those
+ * callers.</p>
  */
 export const APPLICATION_FILE_DESIGN_GAPS: DesignGap[] = [];
 

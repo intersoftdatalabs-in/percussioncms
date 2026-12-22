@@ -67,7 +67,14 @@ export const JAVASCRIPT_EXTENSION_HANDLER = "JavaScript";
 /** Handler name for handler-owned (immutable) extensions. */
 export const EXTENSION_HANDLER_NAME = "ExtensionHandler";
 
-/** Closed: SY-01 SPA write, method-map edit (#4543), runtime params (#4607). */
+/**
+ * Closed: SY-01 SPA write, method-map edit (#4543), runtime params (#4607).
+ *
+ * <p>Deliberately empty and kept (audit #8902): {@code ExtensionDetailPanel} falls back to this
+ * constant and the extensions Vitest regressions pin the empty state so retired install /
+ * method-map / parameter-dialog gaps cannot resurrect. Remove only together with those
+ * callers.</p>
+ */
 export const EXTENSION_DESIGN_GAPS: DesignGap[] = [];
 
 export type ExtensionWriteBody = {
@@ -329,7 +336,7 @@ function withGaps(ext: ExtensionDef): ExtensionDef {
     ...(initParameters ? { initParameters } : {}),
     methods,
     runtimeParameters: runtimeParamsToRows(ext.runtimeParameters),
-    designGaps: fromServer.length > 0 ? fromServer : EXTENSION_DESIGN_GAPS,
+    designGaps: fromServer.length > 0 ? fromServer : [...EXTENSION_DESIGN_GAPS],
   };
 }
 

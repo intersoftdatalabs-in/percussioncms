@@ -40,6 +40,10 @@ function asRestGuid(value: unknown): RestGuid | undefined {
  * <p>Default transitions, repeated aging, and system-field aging shipped earlier, so the stale
  * gap text is gone. Notification definition CRUD and transition notification assignment ship on
  * the Developer Workflows detail panel (slice 81), so no workflow design gap remains here.
+ *
+ * <p>Deliberately empty and kept (audit #8902): {@code withGaps} below falls back to this
+ * constant when the wire omits gaps, and the workflows Vitest regressions pin the empty state.
+ * Remove only together with those callers.</p>
  */
 export const WORKFLOW_DESIGN_GAPS: DesignGap[] = [];
 
