@@ -24,10 +24,12 @@ import {
   canTakedownFromEditor,
   canViewPublishHistoryFromEditor,
   editorPublishNowFailureMessage,
+  formatEditorStageFailure,
   formatEditorTakedownConfirm,
   publishEditorItem,
   removeEditorItemFromStaging,
   resolveEditorPublishKind,
+  runEditorStage,
   stageEditorItem,
   takedownEditorItem,
 } from "../../../main/ts/editor/editorPublish";
@@ -258,6 +260,143 @@ describe("stageEditorItem", () => {
       }),
     );
     await expect(stageEditorItem("42", "page")).rejects.toThrow("FORBIDDEN");
+  });
+});
+
+describe("formatEditorStageFailure (#8850 characterization)", () => {
+  it("surfaces an HTTP status for an API error", () => {
+    expect(
+      formatEditorStageFailure({
+        status: 403,
+        statusText: "Forbidden",
+        body: {},
+      }),
+    ).toMatch(/403/);
+    expect(
+      formatEditorStageFailure({
+        status: 403,
+        statusText: "Forbidden",
+        body: {},
+      }),
+    ).toMatch(/Could not stage this item/);
+  });
+
+  it("surfaces a plain Error message verbatim", () => {
+    expect(formatEditorStageFailure(new Error("boom"))).toBe("boom");
+  });
+
+  it("falls back to the stage-failed copy for unknown errors", () => {
+    expect(formatEditorStageFailure(null)).toBe("Could not stage this item.");
+    expect(formatEditorStageFailure(42)).toBe("Could not stage this item.");
+  });
+
+  it("falls back (does not suppress) for a session-redirect error", () => {
+    // Pin current EditorHost stage behavior: unlike most handlers, the
+    // stage catch never special-cased session redirects, so formatApiError
+    // returns the STAGE_FAILED fallback detail.
+    expect(formatEditorStageFailure(new SessionRedirectError())).toBe(
+      "Could not stage this item.",
+    );
+  });
+});
+
+describe("runEditorStage (#8850)", () => {
+  function hooks(order: string[]) {
+    return {
+      onStart: vi.fn(() => {
+        order.push("start");
+      }),
+      onSettled: vi.fn(() => {
+        order.push("settled");
+      }),
+    };
+  }
+
+  it("returns unavailable without confirming, staging, or busy hooks", async () => {
+    const confirm = vi.fn().mockResolvedValue(true);
+    const stage = vi.fn().mockResolvedValue(true);
+    const order: string[] = [];
+    const outcome = await runEditorStage({
+      eligible: false,
+      confirm,
+      stage,
+      ...hooks(order),
+    });
+    expect(outcome).toEqual({ status: "unavailable" });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(stage).not.toHaveBeenCalled();
+    expect(order).toEqual([]);
+  });
+
+  it("returns cancelled without staging or busy hooks when confirm declines", async () => {
+    const stage = vi.fn().mockResolvedValue(true);
+    const order: string[] = [];
+    const outcome = await runEditorStage({
+      eligible: true,
+      confirm: vi.fn().mockResolvedValue(false),
+      stage,
+      ...hooks(order),
+    });
+    expect(outcome).toEqual({ status: "cancelled" });
+    expect(stage).not.toHaveBeenCalled();
+    expect(order).toEqual([]);
+  });
+
+  it("runs onStart before stage and onSettled after, reporting staged", async () => {
+    const order: string[] = [];
+    const stage = vi.fn(async () => {
+      order.push("stage");
+      return true;
+    });
+    const outcome = await runEditorStage({
+      eligible: true,
+      confirm: vi.fn().mockResolvedValue(true),
+      stage,
+      ...hooks(order),
+    });
+    expect(outcome).toEqual({ status: "staged" });
+    expect(order).toEqual(["start", "stage", "settled"]);
+  });
+
+  it("reports not-staged when the stage call resolves false, still settling", async () => {
+    const order: string[] = [];
+    const outcome = await runEditorStage({
+      eligible: true,
+      confirm: vi.fn().mockResolvedValue(true),
+      stage: vi.fn().mockResolvedValue(false),
+      ...hooks(order),
+    });
+    expect(outcome).toEqual({ status: "not-staged" });
+    expect(order).toEqual(["start", "settled"]);
+  });
+
+  it("reports failed with the HTTP 403 detail and still settles", async () => {
+    const order: string[] = [];
+    const outcome = await runEditorStage({
+      eligible: true,
+      confirm: vi.fn().mockResolvedValue(true),
+      stage: vi
+        .fn()
+        .mockRejectedValue({ status: 403, statusText: "Forbidden", body: {} }),
+      ...hooks(order),
+    });
+    expect(outcome.status).toBe("failed");
+    if (outcome.status === "failed") {
+      expect(outcome.detail).toMatch(/403/);
+    }
+    expect(order).toEqual(["start", "settled"]);
+  });
+
+  it("reports failed with the Error message and still settles", async () => {
+    const order: string[] = [];
+    const outcome = await runEditorStage({
+      eligible: true,
+      confirm: vi.fn().mockResolvedValue(true),
+      stage: vi.fn().mockRejectedValue(new Error("boom")),
+      ...hooks(order),
+    });
+    expect(outcome).toEqual({ status: "failed", detail: "boom" });
+    expect(order).toEqual(["start", "settled"]);
   });
 });
 
