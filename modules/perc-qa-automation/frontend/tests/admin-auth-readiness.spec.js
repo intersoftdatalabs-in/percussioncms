@@ -25,6 +25,7 @@
  * @tag admin
  */
 
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
 
@@ -53,6 +54,88 @@ async function openAuthReadinessPanel(page) {
   await page.getByTestId("tool-tab-auth-readiness").click();
   await expect(page.getByTestId("perc-auth-readiness")).toBeVisible({
     timeout: 20_000,
+  });
+}
+
+/**
+ * Deterministic readiness report for the filter/validation cases below.
+ * The live-cell report may carry zero account issues, which would make
+ * filter assertions vacuous; the panel chrome is still the real cell UI.
+ */
+const MOCK_REPORT = {
+  overallStatus: "WARN",
+  mfaMode: "optional",
+  passwordMinLength: 12,
+  clusterKeyFingerprint: "qa-fingerprint",
+  infraChecks: [
+    {
+      code: "MAIL",
+      label: "Mail delivery",
+      status: "PASS",
+      summary: "SMTP reachable",
+      remediation: "",
+    },
+  ],
+  accountSummary: {
+    totalAccounts: 3,
+    internalAccounts: 3,
+    directoryAccounts: 0,
+    readyCount: 0,
+    missingEmailCount: 1,
+    malformedEmailCount: 1,
+    duplicateEmailCount: 0,
+    unverifiedEmailCount: 0,
+    mfaEnrolledCount: 1,
+    totpEnrolledCount: 1,
+    passkeyEnrolledCount: 0,
+  },
+  accountIssues: [
+    {
+      userName: "qa-no-email",
+      providerType: "INTERNAL",
+      email: "",
+      emailVerified: false,
+      totpCount: 0,
+      passkeyCount: 0,
+      issues: ["MISSING_EMAIL", "NO_MFA_ENROLLED"],
+    },
+    {
+      userName: "qa-bad-email",
+      providerType: "INTERNAL",
+      email: "not-an-email",
+      emailVerified: false,
+      totpCount: 0,
+      passkeyCount: 0,
+      issues: ["MALFORMED_EMAIL"],
+    },
+    {
+      userName: "qa-no-mfa",
+      providerType: "INTERNAL",
+      email: "qa-no-mfa@example.com",
+      emailVerified: true,
+      totpCount: 0,
+      passkeyCount: 0,
+      issues: ["NO_MFA_ENROLLED"],
+    },
+  ],
+};
+
+/**
+ * Serve {@link MOCK_REPORT} for the readiness GET.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<void>}
+ */
+async function mockReadinessReport(page) {
+  await page.route("**/auth/admin/readiness", async (route) => {
+    if (route.request().method() === "GET" || route.request().method() === "POST") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(MOCK_REPORT),
+      });
+    }
+    return route.continue();
   });
 }
 
@@ -86,5 +169,160 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       timeout: 15_000,
     });
     await expect(page.getByTestId("perc-admin-shell")).toHaveCount(0);
+  });
+
+  test("issue filter narrows account rows and shows the empty state", async ({
+    page,
+  }) => {
+    await mockReadinessReport(page);
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+
+    await expect(page.getByTestId("auth-account-row-qa-no-email")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("auth-account-row-qa-bad-email")).toBeVisible();
+    await expect(page.getByTestId("auth-account-row-qa-no-mfa")).toBeVisible();
+
+    // MISSING_EMAIL keeps only the account flagged with that issue.
+    await page.getByTestId("auth-readiness-issue-filter").selectOption("MISSING_EMAIL");
+    await expect(page.getByTestId("auth-account-row-qa-no-email")).toBeVisible();
+    await expect(page.getByTestId("auth-account-row-qa-bad-email")).toHaveCount(0);
+    await expect(page.getByTestId("auth-account-row-qa-no-mfa")).toHaveCount(0);
+
+    // A filter matching nothing renders the panel empty state, not a stale table.
+    await page.getByTestId("auth-readiness-issue-filter").selectOption("DUPLICATE_EMAIL");
+    await expect(page.getByTestId("auth-readiness-accounts-empty")).toBeVisible();
+    await expect(page.getByTestId("auth-readiness-accounts-table")).toHaveCount(0);
+
+    // ALL restores every row.
+    await page.getByTestId("auth-readiness-issue-filter").selectOption("ALL");
+    await expect(page.getByTestId("auth-account-row-qa-no-mfa")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByTestId("auth-readiness-error")).toHaveCount(0);
+  });
+
+  test("mail-test form validates empty recipient and reports a mocked send", async ({
+    page,
+  }) => {
+    await mockReadinessReport(page);
+    await page.route("**/auth/admin/mail/test", async (route) => {
+      if (route.request().method() !== "POST") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          AuthMailTestResult: {
+            sent: true,
+            recipient: "qa-admin@example.com",
+            source: "SMTP",
+            message: "Test email sent",
+          },
+        }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // Empty recipient is rejected client-side with the inline result alert.
+    await page.getByTestId("auth-readiness-mail-test-submit").click();
+    await expect(page.getByTestId("auth-readiness-mail-test-result")).toContainText(
+      "Recipient email address is required.",
+      { timeout: 15_000 },
+    );
+
+    // A valid recipient submits and surfaces the server result message.
+    await page
+      .getByTestId("auth-readiness-mail-test-input")
+      .fill("qa-admin@example.com");
+    await page.getByTestId("auth-readiness-mail-test-submit").click();
+    await expect(page.getByTestId("auth-readiness-mail-test-result")).toContainText(
+      "Test email sent",
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId("auth-readiness-mail-test-result")).toContainText(
+      "SMTP",
+    );
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
+
+  test("break-glass recovery validates target and note before submitting", async ({
+    page,
+  }) => {
+    await mockReadinessReport(page);
+    await page.route("**/auth/admin/recovery", async (route) => {
+      if (route.request().method() !== "POST") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          AdminRecoveryResponse: {
+            issued: true,
+            targetUserName: "qa-no-mfa",
+            recoveryMode: "TEMP_PASSWORD",
+            delivery: "EMAIL",
+            expiresAt: "",
+            message: "Recovery issued for qa-no-mfa",
+          },
+        }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-admin-recovery-section")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // Empty target is rejected before any recovery request.
+    await page.getByTestId("auth-admin-recovery-submit").click();
+    await expect(page.getByTestId("auth-admin-recovery-error")).toContainText(
+      "Target username is required.",
+      { timeout: 15_000 },
+    );
+
+    // Target present but verification note too short is rejected client-side.
+    await page.getByTestId("auth-admin-recovery-user").fill("qa-no-mfa");
+    await page.getByTestId("auth-admin-recovery-note").fill("short");
+    await page.getByTestId("auth-admin-recovery-submit").click();
+    await expect(page.getByTestId("auth-admin-recovery-error")).toContainText(
+      "at least 10 characters",
+      { timeout: 15_000 },
+    );
+
+    // The per-row Recover action pre-fills the recovery target.
+    await page.getByTestId("auth-account-recover-qa-no-mfa").click();
+    await expect(page.getByTestId("auth-admin-recovery-user")).toHaveValue(
+      "qa-no-mfa",
+    );
+
+    // A complete submission surfaces the issued-recovery status.
+    await page
+      .getByTestId("auth-admin-recovery-note")
+      .fill("Identity verified by phone callback #8772");
+    await page.getByTestId("auth-admin-recovery-submit").click();
+    await expect(page.getByTestId("auth-admin-recovery-status")).toContainText(
+      "Recovery issued for qa-no-mfa",
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-8772-auth-readiness.png",
+      ),
+    });
   });
 });
