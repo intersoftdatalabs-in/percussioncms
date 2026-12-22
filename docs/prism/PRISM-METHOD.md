@@ -4,9 +4,9 @@
 
 A governance model for AI-assisted engineering on long-lived systems. Agents work as high-capability collaborators under human authority and objective exit gates. The aim is safe, complete, auditable change: incompleteness, unreviewed rule drift, and ungrounded claims are made expensive.
 
-PRISM is stack-agnostic. It applies to any application language or framework **once the project vendors Universal Code and fills the [Instantiation Annex](PRISM-ANNEX.md)**. Workflow Phase 7 (the host loop) is required. Without those, PRISM is intent, not instructions. New repos: [PRISM-WIZARD.md](PRISM-WIZARD.md).
+PRISM is stack-agnostic. It applies to any application language or framework **once the project vendors Universal Code and fills the [Instantiation Annex](PRISM-ANNEX.md)**. The whole Workflow (Phases 0–7) is required. Without those, PRISM is intent, not instructions. New repos: [PRISM-WIZARD.md](PRISM-WIZARD.md).
 
-**Layering.** This file is the *why*. [Workflow](PRISM-WORKFLOW.md) Phases 0–6 are one seat's *how*; Phase 7 is the host's required unattended cycle; the [Annex](PRISM-ANNEX.md) binds both to one project. Build tools, frameworks, reviewers, forges, trackers, and doc trees are named only in the Annex and the project's contract. How PRISM relates to OpenSpec, GitHub Spec Kit, and BMAD: [PRISM-COMPARE.md](PRISM-COMPARE.md).
+**Layering.** This file is the *why*. [Workflow](PRISM-WORKFLOW.md) is the *how* (0–6 one item; 7 the same steps across the queue). The [Annex](PRISM-ANNEX.md) binds both to one project. Build tools, frameworks, reviewers, forges, trackers, and doc trees are named only in the Annex and the project's contract. How PRISM relates to OpenSpec, GitHub Spec Kit, and BMAD: [PRISM-COMPARE.md](PRISM-COMPARE.md).
 
 ---
 
@@ -75,15 +75,15 @@ Many stacks have no compile step, no headless test runner, or binary source. The
 
 ---
 
-## Orchestration — unattended multi-seat cycles
+## Why Phase 7 exists
 
-Orchestration is a **mode** of the four pillars, not a fifth pillar, and it is **required**. Its purpose is merged, verified increments with residuals logged—not changes opened and abandoned for humans to babysit. A human walking Phase 7 on a cadence is a valid host; skipping the host is not. Workflow Phase 7 gives the sequence; these are the reasons behind it.
+Workflow Phase 7 is the same method at queue scale, and it is **required**. Its purpose is merged, verified increments with residuals logged—not changes opened and abandoned. A human walking those steps on a cadence is valid; skipping them is not.
 
-- **Host orchestrates; seats execute.** The host never implements product diffs; each seat runs one contract; implementers never merge.
+- **Phase 7 does not implement.** It drives items through Phases 0–6; implementers never merge.
 - **Fail open on work; fail closed on intake.** A known zero skips a specialist; an unknown count runs it (never written as zero). Intake trust and safety are the inverse: untrusted authors and hostile or destructive instructions fail closed.
 - **Product first, debt as a tax.** User-facing value fills seats first; debt backfills and rotates so blocked items yield. Oversized work becomes one or two fat vertical slices. At most one open change per parent (same-parent work absorbs; cross-parent hot-file collisions defer). Blocked items seat an actionable prerequisite or record a human-owned blocker.
-- **Claim before work.** Items are claimed before a seat starts, re-verified at start and before publish, and released on non-publish exit; expired claims without an open covering change are swept; no seat clears another runner's claim. When the host claims (queue time vs seat start) is an Annex detail.
-- **Structured handoff.** Seats return machine-readable results with proof evidence; hosts pass records, not prose; the report is generated from those records.
+- **Claim before work.** Items are claimed before a seat starts, re-verified at start and before publish, and released on non-publish exit; expired claims without an open covering change are swept; no seat clears another runner's claim. Queue-time vs seat-start claim is an Annex detail.
+- **Structured handoff.** Phases 0–6 return machine-readable results with proof evidence; Phase 7 passes records, not prose; the report is generated from those records.
 - **Verify once, at the tip.** The full suites run on the integration tip, not on each change head. Live proof runs only for surfaces in the blast radius. Failures lead the next cycle. A human handoff after verify exists only if the Annex names one.
 - **Bounded waiting.** Every waited-on step has a heartbeat and a hard timeout with one retry by a different method; live-proof retries are capped. On exhaustion the seat fails structured and returns control, so one stuck item cannot starve the cycle.
 - **Diversity is a feature.** Merge authority requires an independent agent reviewer (and a distinct model where required)—never implementer self-merge, and never unattended auto-merge of human-authored changes or unapproved rule diffs.

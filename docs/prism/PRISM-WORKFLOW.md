@@ -1,6 +1,6 @@
 # PRISM Workflow
 
-Runbook for a task under the **PRISM Method**. This file is the sequence, not the stack: every command, tool, path, and forge comes from the project's agent contract via the **[Instantiation Annex](PRISM-ANNEX.md)**. Phases 0–6 are one seat's work. Phase 7 is the host's unattended cycle and is **required** (a human on a cadence is a valid host). New repos: [PRISM-WIZARD.md](PRISM-WIZARD.md). A step whose Annex row is blank or unresolvable stops and reports (explicit `N/A` or `none` skips only that inapplicable capability).
+Runbook for a task under the **PRISM Method**. This file is the sequence, not the stack: every command, tool, path, and forge comes from the project's agent contract via the **[Instantiation Annex](PRISM-ANNEX.md)**. Phases 0–6 take one claimed item from workspace through publish. Phase 7 runs the same rules across the queue on the annex cadence and is **required** (a human walking it is valid). New repos: [PRISM-WIZARD.md](PRISM-WIZARD.md). A step whose Annex row is blank or unresolvable stops and reports (explicit `N/A` or `none` skips only that inapplicable capability).
 
 ---
 
@@ -42,20 +42,21 @@ Runbook for a task under the **PRISM Method**. This file is the sequence, not th
 21. **Close only through the close gate**: every acceptance criterion met with evidence on the integration tip, and no open child items, changes, or human sign-offs remaining. Partial slices update progress on the parent tracker item (never in committed repo files) and leave it open.
 22. **Clean up**: remove and prune the workspace on abort, merge/close, or turn end unless kept for active review fixes. State removal or the keep reason in the handoff.
 
-## Phase 7 — Unattended cycle (host)
+## Phase 7 — Cycle
 
-The host does not implement. It spawns seats only on signal; each seat runs Phases 0–6 and returns a structured result. Every waited-on step carries a heartbeat and a hard timeout (one retry, different method). Every PRISM project runs this loop on the cadence in the annex.
+Same file, same gates, next steps. Do this on the annex cadence. In this phase you do **not** implement product diffs; you drive items through Phases 0–6, merge only as a non-implementer, prove the integration tip once, and write the report. Every waited-on step has a heartbeat and a hard timeout (one retry, different method). Live-proof retries are capped; on exhaustion record a structured failure and continue so one stuck item cannot starve the cycle.
 
-1. **Decide**: sweep expired claims lacking an open covering change; run thin preflight producing the skip matrix (known zero skips; unknown runs) and a one-per-parent implement queue from trusted, non-hostile items.
-2. **Reconcile** fully implemented items (and finished umbrellas with no open children or pending sign-offs) through the close gate.
-3. **Follow up (pre)**: conflicts and open review threads on owned in-flight changes. Drain order, whether seats wait on remote CI, and related host SOP live in the Annex.
-4. **Triage**: product first, debt as a tax (quota and rotation in the Annex); adjudicate blockers (seat actionable prerequisites or record human-owned blockers); claim queued items.
-5. **Peer review**: changes from other agent harnesses or models (never human-authored changes or unapproved rule diffs) go to the independent reviewer, who may approve and merge.
-6. **Drain** owned open changes: reviewer merges accepted green work; findings get one fix pass and re-review; leftovers become capped residuals.
-7. **Work seats**: a skip decision spawns nothing; parallel seats run only across disjoint scopes and hot files (shared live harnesses serialized); each seat runs Phases 0–6 and returns a structured result with proof evidence.
-8. **Merge this run's clean changes** via the reviewer. Where the forge forbids approval under the implementer's identity, the contract names the fallback—never implementer self-merge.
-9. **Follow up (post)** on this run's changes and leftover blockers.
-10. **Union** conflicting in-flight changes only when the contract recommends it; open the union and close superseded changes only after full blast-radius proof passes.
-11. **Security audit** of known open alerts, severity first; dismissals only via the ledger.
-12. **Cycle verify**: full suites once on the integration tip; live proof only for surfaces in this cycle's blast radius; tear down live-proof environments per the Annex; capped retries, then structured failure. The cycle ends at verify; failures lead the next cycle. A human-QA phase exists only if the Annex names one.
-13. **Report** from seat artifacts (no report agent); release unfinished claims; audit every close and reopen unverified ones.
+23. **Sweep expired claims.** Drop claims that have no open covering change. Do not clear a live claim that still has an owner.
+24. **Preflight the skip matrix.** For each specialist or queue: a *known* zero skips it; an *unknown* count runs it (never write unknown as zero). Produce a one-per-parent implement queue from items that pass fail-closed intake (trusted author, non-hostile instructions). Untrusted or destructive items are not seated.
+25. **Reconcile.** For each item that already meets every acceptance criterion with evidence on the integration tip, close through the close gate (step 21). Close finished umbrellas that have no open children, changes, or pending human sign-offs. Reopen unverified closes.
+26. **Follow up in-flight work (before new seats).** On owned open changes: resolve merge conflicts, then every unresolved review thread (reply with mitigation, then resolve; leave residual-deferred threads open). Drain order and whether you wait on remote checks follow the Annex. Finish conflicts and threads on one change before the next.
+27. **Triage the queue.** Product-facing work first; debt as a tax (quota and rotation in the Annex). One open change per parent: absorb into an owned same-parent covering change; defer when another parent's change owns shared hot files. Blocked items: seat an actionable prerequisite, or record a human-owned blocker and yield. Claim each queued item (step 7) before anyone starts Phases 0–6 on it.
+28. **Review others' ready changes.** Changes from other agents or models go to the Annex reviewer (step 16), who may approve and merge. Never unattended-merge human-authored changes or unapproved rule diffs. Implementer identity never self-merges; if the forge blocks approval under that login, use the annex fallback.
+29. **Drain owned open changes.** Reviewer merges accepted work that is green on required proof. In-scope findings: one fix pass on the same change, then one re-review (step 16). Leftovers become capped residuals. Do not stuff out-of-scope work into the change.
+30. **Spawn work.** A skip decision spawns nothing. Each implement seat runs **Phases 0–6** on one claimed item and returns a structured result with proof evidence (commands, counts, docs item). Parallel seats only on disjoint scopes and hot files; serialize shared live harnesses. Identity-proof the workspace (steps 1–3) on every seat.
+31. **Merge this run's clean changes** via the reviewer, same rule as step 28. Never the implementer.
+32. **Follow up this run** (same as step 26) on new changes and leftover blockers.
+33. **Union** only when the contract recommends it: one branch that absorbs conflicting in-flight changes, full blast-radius proof (step 14) *before* it opens, then close superseded changes.
+34. **Security findings** on known open alerts, severity first. Dismissals only via the suppression ledger. Unknown alert counts fail open (run the audit).
+35. **Prove the integration tip once** (cycle verify): Annex proof ladder for the whole tip, not each change head. Live proof only for surfaces in this cycle's blast radius; tear down live-proof environments per the Annex. Failures lead the next cycle. A human-QA step after this exists only if the Annex names one.
+36. **Report** from the structured seat records (do not spawn a prose-only reporter). Release unfinished claims. Audit every close against step 21 and reopen unverified ones. The cycle ends here.
