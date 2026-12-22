@@ -44,6 +44,7 @@ import com.percussion.pathmanagement.service.IPSPathService;
 import com.percussion.queue.IPSPageImportQueue;
 import com.percussion.security.SecureStringUtils;
 import com.percussion.security.error.PSExceptionUtils;
+import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.sitemgr.IPSSite;
 import com.percussion.services.sitemgr.IPSSiteManager;
 import com.percussion.share.async.IPSAsyncJob;
@@ -295,6 +296,11 @@ public class PSSiteTemplateService implements IPSSiteTemplateService {
     PSSiteSummary site = null;
     try {
       site = siteDao.find(siteId);
+    } catch (PSNotFoundException e) {
+      // Unknown site is an expected outcome here (siteId need not be a valid
+      // site id): debug only, then the empty list below — not an ERROR.
+      log.debug("Failed to load site: {}", siteId);
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
     } catch (Exception e) {
       log.error("Failed to load site: {} Error: {}", siteId, PSExceptionUtils.getMessageForLog(e));
     }

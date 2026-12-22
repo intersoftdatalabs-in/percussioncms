@@ -103,7 +103,9 @@ type ids **313–315**. The `perc.nav` package registers `percNav*` under
 FastForward editor from the running catalog). The server still loads those
 items through the matching perc/rff mapping (shared `RXS_CT_NAV*` tables),
 including when the catalog has no name for type 315. A site with no NavTree
-item still returns HTTP 200 with an empty tree.
+item still returns HTTP 200 with an empty tree. Naming a site that does not
+exist returns **HTTP 404** (consistent with `GET /services/sites/{name}`),
+not HTTP 500.
 
 When that tree GET is HTTP 200 with nodes, the Navigation tree shows
 `role="treeitem"` rows and **Create section** stays enabled. **Escape** closes

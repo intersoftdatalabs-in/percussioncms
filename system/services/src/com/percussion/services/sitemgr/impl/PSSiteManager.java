@@ -248,6 +248,7 @@ public class PSSiteManager implements IPSSiteManager {
     }
 
     @Override
+    @Transactional(noRollbackFor = PSNotFoundException.class)
     public IPSSite loadSiteImpl(String sitename) throws PSNotFoundException {
         // Delegate to existing loadSite handling which performs validation
         return loadSite(sitename);
@@ -288,6 +289,7 @@ public class PSSiteManager implements IPSSiteManager {
     }
 
     @Override
+    @Transactional(noRollbackFor = PSNotFoundException.class)
     public IPSSite loadSite(IPSGuid siteid) throws PSNotFoundException {
         Objects.requireNonNull(siteid, "siteid cannot be null");
 
@@ -304,6 +306,7 @@ public class PSSiteManager implements IPSSiteManager {
     }
 
     @Override
+    @Transactional(noRollbackFor = PSNotFoundException.class)
     public IPSSite loadSiteImpl(IPSGuid siteid) throws PSNotFoundException {
         return loadSite(siteid);
     }
@@ -404,6 +407,7 @@ public class PSSiteManager implements IPSSiteManager {
     }
 
     @Override
+    @Transactional(noRollbackFor = PSNotFoundException.class)
     public IPSSite loadSite(String sitename) throws PSNotFoundException {
         var site = findSite(sitename);
         if (site != null) {

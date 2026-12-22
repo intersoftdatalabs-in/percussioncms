@@ -54,6 +54,7 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import java.nio.charset.StandardCharsets;
 import java.text.MessageFormat;
 import java.util.List;
@@ -319,8 +320,13 @@ public class PSSiteSectionRestService {
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       throw e;
     } catch (PSNotFoundException e) {
+      // Unknown site is an expected client outcome (404), consistent with
+      // GET /services/sites/{name} — not a 500. Log at debug; the runtime
+      // exception mapper honors the client WebApplicationException status
+      // instead of mapping the rethrown runtime exception to 500 at ERROR.
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
-      throw e;
+      throw new WebApplicationException(
+          "Site not found: " + siteName, Response.Status.NOT_FOUND);
     }
   }
 

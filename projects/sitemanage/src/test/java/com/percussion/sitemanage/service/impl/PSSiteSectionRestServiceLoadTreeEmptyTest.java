@@ -87,10 +87,15 @@ class PSSiteSectionRestServiceLoadTreeEmptyTest {
   }
 
   @Test
-  void loadTreeRethrowsUnknownSite() throws Exception {
+  void loadTreeMapsUnknownSiteTo404() throws Exception {
+    // Unknown site must be a client 404 (consistent with GET /services/sites/{name}),
+    // not a rethrown runtime exception that the mapper turns into a 500 (#8857).
     when(siteSectionService.loadTree("Missing"))
         .thenThrow(new PSNotFoundException("site Missing"));
-    assertThrows(PSNotFoundException.class, () -> rest.loadTree("Missing"));
+    var ex =
+        assertThrows(
+            jakarta.ws.rs.WebApplicationException.class, () -> rest.loadTree("Missing"));
+    assertEquals(404, ex.getResponse().getStatus());
   }
 
   @Test
