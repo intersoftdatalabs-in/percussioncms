@@ -40,10 +40,10 @@ const {
   seedDisposableEmptyFolder,
   uniqueCopyFolderName,
   isCopyFolderItemRequestEnvelope,
-  isMoveFolderItemEnvelope,
 } = require("../helpers/explorer-copy-folder");
 const {
   isBareSourcePathRoot,
+  isMoveFolderItemEnvelope,
 } = require("../helpers/explorer-copy-folder-envelope");
 const {
   expandExplorerTreeNode,
