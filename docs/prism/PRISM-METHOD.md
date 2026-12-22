@@ -98,7 +98,7 @@ Workflow Phase 7 is the same method at queue scale, and it is **required**. Its 
 | Internal fix / pure refactor | Regression or behavioral tests, isolated blast-radius proof, independent review; docs *N/A* with reason |
 | Trivial / docs-only / typo | Targeted verification and a clean diff |
 | Agent rules / skills / prompts / policy | Draft in the working tree → **human review before commit** |
-| Unattended cycle | Same per-seat gates, plus claim, structured handoff, reviewer-held merge, cycle verify, close gate |
+| Phase 7 (cycle) | Same gates as 0–6, plus claim, structured handoff, reviewer-held merge, tip verify, close gate |
 
 **Non-gates:** PRISM gates correctness, completeness, isolation, and portability. Repo-wide formatting sweeps and cosmetic churn are excluded so diffs stay small and reviewable.
 
