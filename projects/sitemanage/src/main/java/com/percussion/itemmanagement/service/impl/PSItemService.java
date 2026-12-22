@@ -2191,8 +2191,17 @@ public class PSItemService implements IPSItemService {
 
     try {
       rejectIfBlank("getItemDates", "id", id);
+      try {
+        idMapper.getGuid(id);
+      } catch (IllegalArgumentException e) {
+        throw new WebApplicationException(
+            "The content item id is not valid.", Response.Status.BAD_REQUEST);
+      }
 
       PSContentItem item = contentItemDao.find(id, true);
+      if (item == null) {
+        throw new WebApplicationException("Item not found.", Response.Status.NOT_FOUND);
+      }
       Map<String, Object> fields = item.getFields();
       PSItemDates itemDates = new PSItemDates();
       String startDateField =
@@ -2214,6 +2223,11 @@ public class PSItemService implements IPSItemService {
       itemDates.setEndDate(endDateField.toLowerCase());
 
       return itemDates;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (PSValidationException e) {
+      throw new WebApplicationException(
+          "The content item id is not valid.", Response.Status.BAD_REQUEST);
     } catch (PSDataServiceException e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
