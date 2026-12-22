@@ -27,6 +27,7 @@
  * @tag admin
  */
 
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
 
@@ -104,5 +105,128 @@ test.describe("Admin Server Console @server-console @admin", () => {
       timeout: 15_000,
     });
     await expect(page.getByTestId("perc-admin-shell")).toHaveCount(0);
+  });
+
+  test("whitespace-only command keeps Run disabled and fires no entry", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await openServerConsole(page);
+
+    await page.getByTestId("server-console-command").fill("   ");
+    await expect(page.getByTestId("server-console-run")).toBeDisabled();
+    await expect(page.getByTestId("server-console-entry-1")).toHaveCount(0);
+    await expect(page.getByTestId("server-console-error")).toHaveCount(0);
+    await expect(page.getByTestId("server-console-clear")).toBeDisabled();
+    await expect(page.getByTestId("server-console-copy")).toBeDisabled();
+  });
+
+  test("command rejected by the server surfaces the inline error state", async ({
+    page,
+  }) => {
+    await page.route("**/admin/console/execute", async (route) => {
+      if (route.request().method() !== "POST") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({
+          message: "Unknown console command: boguscmd",
+        }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openServerConsole(page);
+
+    await page.getByTestId("server-console-command").fill("boguscmd");
+    await page.getByTestId("server-console-run").click();
+
+    await expect(page.getByTestId("server-console-error")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("server-console-error")).toContainText(
+      "Unknown console command",
+    );
+    // A rejected command appends no history entry and keeps Clear disabled.
+    await expect(page.getByTestId("server-console-entry-1")).toHaveCount(0);
+    await expect(page.getByTestId("server-console-clear")).toBeDisabled();
+  });
+
+  test("Enter runs a command, output appends, and Clear resets history", async ({
+    page,
+  }) => {
+    await page.route("**/admin/console/execute", async (route) => {
+      if (route.request().method() !== "POST") {
+        return route.continue();
+      }
+      let command = "";
+      try {
+        const posted = JSON.parse(route.request().postData() || "{}");
+        command =
+          posted?.ServerConsoleRequest?.command || posted?.command || "";
+      } catch {
+        command = "";
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ServerConsoleResult: {
+            command,
+            resultCode: "0",
+            resultText: `output for ${command}`,
+            success: true,
+          },
+        }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openServerConsole(page);
+
+    // Enter in the command input runs the command (no button click).
+    await page.getByTestId("server-console-command").fill("show version");
+    await page.getByTestId("server-console-command").press("Enter");
+    await expect(page.getByTestId("server-console-entry-1")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("server-console-output")).toContainText(
+      "output for show version",
+    );
+    await expect(page.getByTestId("server-console-history-count")).toBeVisible();
+
+    // Append is on by default: a second run adds a second entry.
+    await page.getByTestId("server-console-command").fill("show status");
+    await page.getByTestId("server-console-run").click();
+    await expect(page.getByTestId("server-console-entry-2")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("server-console-output")).toContainText(
+      "output for show status",
+    );
+    await expect(page.getByTestId("server-console-clear")).toBeEnabled();
+    await expect(page.getByTestId("server-console-error")).toHaveCount(0);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-8772-server-console.png",
+      ),
+    });
+
+    // Clear empties history and disables the history-bound controls again.
+    await page.getByTestId("server-console-clear").click();
+    await expect(page.getByTestId("server-console-entry-1")).toHaveCount(0);
+    await expect(page.getByTestId("server-console-entry-2")).toHaveCount(0);
+    await expect(page.getByTestId("server-console-history-count")).toHaveCount(
+      0,
+    );
+    await expect(page.getByTestId("server-console-clear")).toBeDisabled();
+    await expect(page.getByTestId("server-console-copy")).toBeDisabled();
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
   });
 });
