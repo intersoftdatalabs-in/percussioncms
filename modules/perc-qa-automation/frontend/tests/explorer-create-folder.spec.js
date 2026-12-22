@@ -220,9 +220,18 @@ test.describe("Explorer Create Folder on product route (#3640 / #3102)", () => {
         isCreateFolderSuccessStatus(createResp.status()),
         `POST /folders/create expected 200, got ${createResp.status()} ${createResp.url()}`,
       ).toBe(true);
-      createdItem = unwrapCreatedPathItem(
-        await createResp.json().catch(() => ({})),
-      );
+      // Status is asserted above; a success status with an unparseable
+      // body is a real defect — fail loudly instead of unwrapping {}
+      // and letting downstream list/tree assertions misreport the cause.
+      let createdBody;
+      try {
+        createdBody = await createResp.json();
+      } catch (err) {
+        throw new Error(
+          `POST /folders/create returned ${createResp.status()} but body is not valid JSON (${createResp.url()}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      createdItem = unwrapCreatedPathItem(createdBody);
 
       const rxHits = mutations.filter((m) =>
         isRxContentExplorerFoldersUrl(m.url),

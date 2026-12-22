@@ -83,8 +83,24 @@ const TAGS = [
 async function getJson(request, url) {
   const headers = adminBasicAuthHeaders();
   const res = await request.get(url, { headers });
-  const body = await res.json().catch(() => ({}));
-  return { status: res.status(), body };
+  const text = await res.text();
+  if (!text) {
+    return { status: res.status(), body: {} };
+  }
+  try {
+    return { status: res.status(), body: JSON.parse(text) };
+  } catch (err) {
+    if (res.ok()) {
+      // A successful status with an unparseable body must not masquerade
+      // as {} — callers assert on status/body and would silently pass.
+      throw new Error(
+        `GET ${url} returned ${res.status()} but body is not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    // Error statuses (HTML error pages) carry no JSON fields to unwrap;
+    // keep the {} sentinel so callers' status assertions report them.
+    return { status: res.status(), body: {} };
+  }
 }
 
 test.describe("Explorer RX folder mutations flag-on no-skip (#3654 / #3102)", () => {
@@ -286,7 +302,18 @@ test.describe("Explorer RX folder mutations flag-on no-skip (#3654 / #3102)", ()
           isRxFolderMutationSuccessStatus(createResp.status()),
           `RX POST folders expected 200/201, got ${createResp.status()} ${createResp.url()}`,
         ).toBe(true);
-        const created = unwrapRxFolder(await createResp.json().catch(() => ({})));
+        // Status is asserted above; a success status with an unparseable
+        // body is a real defect — fail loudly instead of unwrapping {}
+        // and reporting a misleading missing-id failure downstream.
+        let createdBody;
+        try {
+          createdBody = await createResp.json();
+        } catch (err) {
+          throw new Error(
+            `RX POST folders returned ${createResp.status()} but body is not valid JSON (${createResp.url()}): ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        const created = unwrapRxFolder(createdBody);
         createdId = created.id ? String(created.id) : null;
 
         const pathHits = mutations.filter((m) =>
