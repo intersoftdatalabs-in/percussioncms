@@ -102,6 +102,19 @@ describe("SearchDetailPanel", () => {
     expect(onBack).toHaveBeenCalled();
   });
 
+  it("falls back to SEARCH_DESIGN_GAPS when detail omits gaps (#8905)", async () => {
+    getSearchDetail.mockResolvedValue({ ...sampleDetail, designGaps: [] });
+    render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-sr-gaps")).toBeTruthy();
+    });
+    const srGaps = screen.getByTestId("developer-sr-gaps");
+    expect(srGaps.textContent).toContain("Views are a separate catalog");
+    expect(
+      srGaps.querySelector('li[data-gap-code="SR_VIEWS_SEPARATE_CATALOG"]'),
+    ).toBeTruthy();
+  });
+
   it("shows empty fields section when detail has none", async () => {
     getSearchDetail.mockResolvedValue({ ...sampleDetail, fields: [] });
     render(<SearchDetailPanel idOrName="All Content" onBack={() => undefined} />);

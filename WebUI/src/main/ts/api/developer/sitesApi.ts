@@ -20,11 +20,26 @@ import type {
 /**
  * Honest structured design gaps for Developer SY-04 site browse (not full site design).
  *
- * <p>SPA-only fallback (audit #8902): unlike the other catalogs there is no server
- * {@code SitesAdaptor.DESIGN_GAPS} mirror — the sites wire DTO carries no {@code designGaps}
- * records, so {@code withGaps} below synthesizes this one-entry list (and
- * {@code SiteDetailPanel} falls back to the same constant) whenever the wire array is
- * missing/empty. Full site publish intentionally stays outside the Developer catalog.</p>
+ * <p>SPA-only fallback — PERMANENT disposition (decision #8905, parent #1690):
+ * unlike the other catalogs there is intentionally no server
+ * {@code SitesAdaptor.DESIGN_GAPS} mirror and no backend parity is wanted.
+ * This entry describes the Developer catalog's own scope boundary (full site
+ * publish lives outside the Developer catalog), not a backend operation
+ * limit; the other catalogs' gaps mirror backend facts owned by their
+ * adaptors (read-only packaged defaults, unsupported create, packaged
+ * immutability). The sites wire DTO ({@code com.percussion.rest.sites.Site})
+ * therefore deliberately carries no {@code designGaps} field: adding one
+ * solely to echo this SPA scope statement would widen the public sites REST
+ * contract with no backend source of truth behind it. Only revisit if a
+ * future backend-owned site operation limit needs reporting, in which case
+ * add the structured field in {@code rest} + {@code sitemanage} together
+ * and retire this synthesis.</p>
+ *
+ * <p>{@code withGaps} below synthesizes this one-entry list (and
+ * {@code SiteDetailPanel} falls back to the same constant) whenever the wire
+ * array is missing/empty. Both return per-row copies
+ * ({@code [...SITE_DESIGN_GAPS]}), never the shared constant, so a consumer
+ * mutating its row can never corrupt the fallback for other rows (#8905).</p>
  */
 export const SITE_DESIGN_GAPS: DesignGap[] = [
   {

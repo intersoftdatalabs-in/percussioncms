@@ -75,7 +75,7 @@ export function SiteDetailPanel({
   const siteKey = coerceDisplayString(site.name);
   const objectGuid = objectGuidString(site.guid);
   const gaps =
-    site.designGaps && site.designGaps.length ? site.designGaps : SITE_DESIGN_GAPS;
+    site.designGaps && site.designGaps.length ? site.designGaps : [...SITE_DESIGN_GAPS];
 
   const bootstrap = useSpaBootstrap();
   const [description, setDescription] = useState(site.description || "");

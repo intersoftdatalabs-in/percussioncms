@@ -100,6 +100,20 @@ describe("ViewDetailPanel", () => {
     expect(onBack).toHaveBeenCalled();
   });
 
+  it("falls back to VIEW_DESIGN_GAPS when detail omits gaps (#8905)", async () => {
+    getViewDetail.mockResolvedValue({ ...sampleDetail, designGaps: [] });
+    render(<ViewDetailPanel idOrName="My View" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-vw-gaps")).toBeTruthy();
+    });
+    const vwGaps = screen.getByTestId("developer-vw-gaps");
+    expect(vwGaps.textContent).toContain("Inbox-family");
+    expect(vwGaps.querySelector('li[data-gap-code="VW_PACKAGED_IMMUTABLE"]')).toBeTruthy();
+    expect(
+      vwGaps.querySelector('li[data-gap-code="VW_SEARCHES_SEPARATE_CATALOG"]'),
+    ).toBeTruthy();
+  });
+
   it("uses catalogGuid fallback when detail guid has no stringValue (#3380)", async () => {
     getViewDetail.mockResolvedValue({
       ...sampleDetail,

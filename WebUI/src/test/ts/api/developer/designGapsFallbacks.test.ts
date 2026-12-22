@@ -14,12 +14,17 @@
  * limitations under the License.
  */
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACTION_MENU_DESIGN_GAPS,
   listActionMenus,
 } from "../../../../main/ts/api/developer/actionMenusApi";
-import { APPLICATION_FILE_DESIGN_GAPS } from "../../../../main/ts/api/developer/applicationFilesApi";
+import {
+  APPLICATION_FILE_DESIGN_GAPS,
+  getApplicationFileDetail,
+} from "../../../../main/ts/api/developer/applicationFilesApi";
 import { CONTROL_DESIGN_GAPS } from "../../../../main/ts/api/developer/controlsApi";
 import {
   EXTENSION_DESIGN_GAPS,
@@ -30,9 +35,15 @@ import {
   SEARCH_DESIGN_GAPS,
   getSearchDetail,
 } from "../../../../main/ts/api/developer/searchesApi";
-import { SERVER_CONFIG_DESIGN_GAPS } from "../../../../main/ts/api/developer/serverConfigsApi";
-import { SITE_DESIGN_GAPS } from "../../../../main/ts/api/developer/sitesApi";
-import { VIEW_DESIGN_GAPS } from "../../../../main/ts/api/developer/viewsApi";
+import {
+  SERVER_CONFIG_DESIGN_GAPS,
+  getServerConfigDetail,
+} from "../../../../main/ts/api/developer/serverConfigsApi";
+import { SITE_DESIGN_GAPS, listSites } from "../../../../main/ts/api/developer/sitesApi";
+import {
+  VIEW_DESIGN_GAPS,
+  getViewDetail,
+} from "../../../../main/ts/api/developer/viewsApi";
 import { WORKFLOW_DESIGN_GAPS } from "../../../../main/ts/api/developer/workflowsApi";
 import * as client from "../../../../main/ts/api/client";
 
@@ -125,5 +136,107 @@ describe("DESIGN_GAPS audit (#8902)", () => {
     const extensions = await listExtensions();
     extensions[0].designGaps?.push({ code: "X", message: "mutated" });
     expect(EXTENSION_DESIGN_GAPS).toEqual([]);
+  });
+});
+
+/**
+ * Copy-on-fallback pins for the Developer detail panels (issue #8905,
+ * parent #1690). The API-layer getters handed fresh arrays to callers but
+ * several panels still fell back to the shared exported constants directly,
+ * so a consumer mutating a row's gaps could corrupt every other row. The
+ * mutation tests below prove the API layer returns per-row copies for the
+ * same five catalogs; the panel contract test pins the panel layer to the
+ * same {@code [...CONST]} discipline (panels render their local gap list
+ * internally, so the copy is pinned at the source contract — same style as
+ * {@code noCodeMirrorImports.test.ts} — while per-panel render tests prove
+ * the fallback still displays).
+ */
+describe("DESIGN_GAPS copy-on-fallback (#8905)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("getSearchDetail fallback is a copy the caller may mutate safely", async () => {
+    vi.spyOn(client, "get").mockResolvedValue({ name: "MySearch" });
+    const detail = await getSearchDetail("MySearch");
+    expect(detail.designGaps).not.toBe(SEARCH_DESIGN_GAPS);
+    detail.designGaps?.push({ code: "X", message: "mutated" });
+    expect(SEARCH_DESIGN_GAPS).toEqual([
+      {
+        code: "SR_VIEWS_SEPARATE_CATALOG",
+        message: "Views are a separate catalog (Developer Views / UI-07)",
+      },
+    ]);
+  });
+
+  it("getServerConfigDetail fallback is a copy the caller may mutate safely", async () => {
+    vi.spyOn(client, "get").mockResolvedValue({ name: "LOG_CONFIG" });
+    const detail = await getServerConfigDetail("LOG_CONFIG");
+    expect(detail.designGaps).not.toBe(SERVER_CONFIG_DESIGN_GAPS);
+    detail.designGaps?.push({ code: "X", message: "mutated" });
+    expect(SERVER_CONFIG_DESIGN_GAPS).toEqual([
+      {
+        code: "CFG_CREATE_UNSUPPORTED",
+        message:
+          "Configuration create is not supported via this API (fixed allow-listed set only)",
+      },
+    ]);
+  });
+
+  it("getViewDetail fallback is a copy the caller may mutate safely", async () => {
+    vi.spyOn(client, "get").mockResolvedValue({ name: "MyView", fields: [] });
+    const detail = await getViewDetail("MyView");
+    expect(detail.designGaps).not.toBe(VIEW_DESIGN_GAPS);
+    detail.designGaps?.push({ code: "X", message: "mutated" });
+    expect(VIEW_DESIGN_GAPS).toHaveLength(2);
+    expect(VIEW_DESIGN_GAPS.some((g) => g.code === "X")).toBe(false);
+  });
+
+  it("listSites SPA-only fallback is a copy the caller may mutate safely", async () => {
+    vi.spyOn(client, "get").mockResolvedValue({
+      SiteList: [{ name: "Help" }],
+    });
+    const sites = await listSites();
+    expect(sites[0].designGaps).not.toBe(SITE_DESIGN_GAPS);
+    sites[0].designGaps?.push({ code: "X", message: "mutated" });
+    expect(SITE_DESIGN_GAPS).toEqual([
+      {
+        code: "SITE_PUBLISH_OUTSIDE_CATALOG",
+        message: "Full site publish stays outside the Developer catalog",
+      },
+    ]);
+  });
+
+  it("getApplicationFileDetail fallback is a copy the caller may mutate safely", async () => {
+    vi.spyOn(client, "get").mockResolvedValue({
+      ApplicationFile: {
+        applicationName: "sys_resources",
+        path: "ApplicationFiles/a.txt",
+        content: "hello",
+      },
+    });
+    const detail = await getApplicationFileDetail("sys_resources", "ApplicationFiles/a.txt");
+    expect(detail.designGaps).not.toBe(APPLICATION_FILE_DESIGN_GAPS);
+    detail.designGaps?.push({ code: "X", message: "mutated" });
+    expect(APPLICATION_FILE_DESIGN_GAPS).toEqual([]);
+  });
+
+  it("detail panels fall back to copies ([...CONST]), never the shared constants", () => {
+    const panels: Array<[string, string]> = [
+      ["ApplicationFileDetailPanel.tsx", "APPLICATION_FILE_DESIGN_GAPS"],
+      ["ExtensionDetailPanel.tsx", "EXTENSION_DESIGN_GAPS"],
+      ["SearchDetailPanel.tsx", "SEARCH_DESIGN_GAPS"],
+      ["ServerConfigDetailPanel.tsx", "SERVER_CONFIG_DESIGN_GAPS"],
+      ["SiteDetailPanel.tsx", "SITE_DESIGN_GAPS"],
+      ["ViewDetailPanel.tsx", "VIEW_DESIGN_GAPS"],
+    ];
+    for (const [file, constant] of panels) {
+      const source = readFileSync(
+        resolve(__dirname, `../../../../main/ts/developer/${file}`),
+        "utf8",
+      );
+      expect(source, file).toContain(`[...${constant}]`);
+      expect(source, file).not.toMatch(new RegExp(`:\\s*${constant}(?![\\w.])`));
+    }
   });
 });
