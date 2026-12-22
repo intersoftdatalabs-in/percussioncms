@@ -233,13 +233,16 @@
 			<param-name>xpoweredBy</param-name>
 			<param-value>false</param-value>
 		</init-param>
+		<!-- JSP compilation baseline matches the Java 25 toolchain (root pom java.version=25).
+		     Raising this from 1.7 keeps Java 14+ JSP syntax (e.g. rxauth.jsp switch expressions)
+		     compiling on a fresh server. -->
 		<init-param>
 			<param-name>compilerTargetVM</param-name>
-			<param-value>1.7</param-value>
+			<param-value>25</param-value>
 		</init-param>
 		<init-param>
 			<param-name>compilerSourceVM</param-name>
-			<param-value>1.7</param-value>
+			<param-value>25</param-value>
 		</init-param>
 		<!-- comment this out on release -->
 		<init-param>

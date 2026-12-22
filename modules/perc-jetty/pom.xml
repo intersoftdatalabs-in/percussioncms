@@ -341,6 +341,18 @@
                                 <replace file="${assembly-directory}/upstream/etc/jetty.xml" token="&lt;Arg&gt;&lt;Ref refid=&quot;scheduler&quot;/&gt;&lt;/Arg&gt;" value="&lt;Arg name=&quot;scheduler&quot;&gt;&lt;Ref refid=&quot;scheduler&quot;/&gt;&lt;/Arg&gt;"/>
                                 <replace file="${assembly-directory}/upstream/etc/jetty.xml" token="&lt;Arg&gt;&lt;Ref refid=&quot;byteBufferPool&quot;/&gt;&lt;/Arg&gt;" value="&lt;Arg name=&quot;bufferPool&quot;&gt;&lt;Ref refid=&quot;byteBufferPool&quot;/&gt;&lt;/Arg&gt;"/>
                                 <!--
+                                  #8883: Jetty 12.1's ee11 deploy module reads
+                                  jetty.deploy.defaultsDescriptorPath (not the legacy
+                                  defaultsDescriptionPath still set in perc.mod), so the
+                                  deployed upstream webdefault-ee11.xml is the effective JSP
+                                  servlet descriptor. Raise its compiler source/target level
+                                  from Jetty's default 1.8 to the project's Java 25 baseline so
+                                  JSPs using Java 14+ syntax (rxauth.jsp switch expressions)
+                                  compile on a fresh server.
+                                -->
+                                <replace file="${assembly-directory}/upstream/etc/webdefault-ee11.xml" token="&lt;param-name&gt;compilerTargetVM&lt;/param-name&gt;&#10;      &lt;param-value&gt;1.8&lt;/param-value&gt;" value="&lt;param-name&gt;compilerTargetVM&lt;/param-name&gt;&#10;      &lt;param-value&gt;25&lt;/param-value&gt;"/>
+                                <replace file="${assembly-directory}/upstream/etc/webdefault-ee11.xml" token="&lt;param-name&gt;compilerSourceVM&lt;/param-name&gt;&#10;      &lt;param-value&gt;1.8&lt;/param-value&gt;" value="&lt;param-name&gt;compilerSourceVM&lt;/param-name&gt;&#10;      &lt;param-value&gt;25&lt;/param-value&gt;"/>
+                                <!--
                                   GH-1487: package W3C schema DTDs for DigesterFactory
                                   (org/apache/tomcat/util/descriptor/*) as a small classpath jar.
                                 -->
