@@ -159,7 +159,10 @@ public class PSDeveloperMessagesTmxParityTest {
    * builtin/pipeline/sys_markResult} PIPE_HOOKS_REF_PLACEHOLDER example, the {@code
    * Java/global/percussion/itemfilter} extension-name prefix (trailing ellipsis style varies by
    * locale, so only the prefix is guarded), the {@code application/json} Accept value and {@code
-   * pages/result.xsl} relative path, and the {@code :param} named-parameter token. Machine
+   * pages/result.xsl} relative path, the {@code :param} named-parameter token, the {@code
+   * meta.<key>} pipeline-hook condition subject ({@code meta.} is the literal prefix
+   * {@code PSPipelineHookCondition.parseSubject} accepts), and the {@code $db.action} binding
+   * identifier. Machine
    * translation must translate only the surrounding prose; if any of these is translated or
    * transliterated the shipped example value can no longer be copied into its field verbatim.
    * Descriptive prose acronyms (for example {@code DML/DDL} or {@code TO/CC}) are intentionally
@@ -191,6 +194,13 @@ public class PSDeveloperMessagesTmxParityTest {
             + " DML/DDL, multi-statement, and non-SELECT SQL are rejected. Blank statement clears"
             + " native execution; saving reloads the IR.",
         List.of(":param"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Attach ordered pre/post lifecycle hooks to this native resource. Each hook takes an"
+            + " extension reference, typed named parameters, an optional condition over request"
+            + " params (or meta.<key> for post hooks), and a FAIL or CONTINUE error policy."
+            + " Saving reloads the IR; Test invoke records hook trace.",
+        List.of("meta.<key>"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put("Action ($db.action)", List.of("$db.action"));
   }
 
   private static final Pattern PLACEHOLDER_TOKEN = Pattern.compile("\\{[0-9]+(?:,[0-9]+)*\\}");
@@ -408,6 +418,11 @@ public class PSDeveloperMessagesTmxParityTest {
    * builtin/pipeline/sys_markResult} in 13 locales (including altering the identifier itself to
    * {@code sys_markResultat} in {@code nb}); the shipped hook-reference example must remain
    * copyable verbatim, with only the surrounding {@code or extension FQN} prose translated.
+   * Presence is boundary-aware via {@link #containsAsToken} (not plain {@code contains}): a
+   * glued occurrence such as {@code sys_markResulteller} in {@code nb} contains the literal as
+   * a prefix substring yet is not the token, so it must fail. The round-2 corruptions of
+   * {@code meta.<key>} (bn/hi/ru/te/es/sv) and {@code $db.action} (es/hi/it/pl) are covered by
+   * the corresponding map entries.
    */
   @Test
   public void developerTranslations_preserveEmbeddedExecutableLiterals() throws Exception {
@@ -426,13 +441,13 @@ public class PSDeveloperMessagesTmxParityTest {
       }
       String en = byLang.get("en-us");
       for (String literal : entry.getValue()) {
-        if (en == null || !en.contains(literal)) {
+        if (en == null || !containsAsToken(en, literal)) {
           offenders.add(tuid + " [en-us] source segment no longer carries literal: " + literal);
         }
       }
       for (Map.Entry<String, String> seg : byLang.entrySet()) {
         for (String literal : entry.getValue()) {
-          if (seg.getValue() == null || !seg.getValue().contains(literal)) {
+          if (seg.getValue() == null || !containsAsToken(seg.getValue(), literal)) {
             offenders.add(
                 tuid
                     + " ["
