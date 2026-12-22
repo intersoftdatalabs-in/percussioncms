@@ -1080,6 +1080,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -1111,6 +1132,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -1342,6 +1364,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -1373,6 +1416,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -1605,6 +1649,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -1636,6 +1701,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -1863,6 +1929,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -1894,6 +1981,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -2119,6 +2207,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -2150,6 +2259,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -2365,6 +2475,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -2396,6 +2527,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -2611,6 +2743,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -2642,6 +2795,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -2777,6 +2931,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -2808,6 +2983,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -2942,6 +3118,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -2973,6 +3170,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -3343,6 +3541,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -3375,6 +3594,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-build"]')).toBeVisible({
       timeout: 20_000,
@@ -3476,6 +3696,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -3508,6 +3749,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -3611,6 +3853,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -3642,6 +3905,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -3780,6 +4044,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -3811,6 +4096,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -3943,6 +4229,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -3974,6 +4281,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -4112,6 +4420,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -4143,6 +4472,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
@@ -4267,6 +4597,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -4295,6 +4646,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-build"]')).toBeVisible({
       timeout: 20_000,
@@ -4383,6 +4735,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -4411,6 +4784,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-build"]')).toBeVisible({
       timeout: 20_000,
@@ -4459,6 +4833,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -4575,6 +4950,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -4603,6 +4999,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-build"]')).toBeVisible({
       timeout: 20_000,
@@ -4651,6 +5048,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -4730,6 +5128,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -4810,6 +5209,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -4894,6 +5294,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -5016,6 +5417,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -5046,6 +5468,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -5141,6 +5564,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -5171,6 +5615,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -5226,6 +5671,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -5369,6 +5815,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -5399,6 +5866,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -5454,6 +5922,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -5598,6 +6067,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -5628,6 +6118,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -5682,6 +6173,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -5825,6 +6317,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -5855,6 +6368,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -5909,6 +6423,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -5986,6 +6501,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -6133,6 +6649,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -6286,6 +6803,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -6442,6 +6960,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -6601,6 +7120,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -6704,6 +7224,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -6860,6 +7381,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -6942,6 +7464,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -7057,6 +7580,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -7087,6 +7631,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -7145,6 +7690,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -7287,6 +7833,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -7317,6 +7884,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -7376,6 +7944,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -7461,6 +8030,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -7617,6 +8187,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -7773,6 +8344,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -7849,6 +8421,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -8006,6 +8579,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -8082,6 +8656,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -8239,6 +8814,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -8315,6 +8891,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -8472,6 +9049,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -8548,6 +9126,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -8705,6 +9284,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -8781,6 +9361,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -8938,6 +9519,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -9014,6 +9596,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -9173,6 +9756,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -9260,6 +9844,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -9384,6 +9969,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -9414,6 +10020,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -9473,6 +10080,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -9597,6 +10205,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -9627,6 +10256,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -9686,6 +10316,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -9810,6 +10441,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -9840,6 +10492,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -9936,6 +10589,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -9966,6 +10640,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -10025,6 +10700,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -10149,6 +10825,27 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
       });
     });
 
+    // Mocked "Help" site has no DB row: GET section/tree/{site} for an unknown
+    // site surfaces as HTTP 500 and sitetemplates logs a load ERROR server-side.
+    // Fulfil both with the product empty responses (empty tree / no templates)
+    // so the fake catalog site behaves like a real site with no NavTree/templates.
+    await page.route("**/sitemanage/section/tree/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          SectionNode: { title: "Help", folderPath: "//Sites/Help", childNodes: [] },
+        }),
+      });
+    });
+    await page.route("**/sitemanage/sitetemplates/templates/**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ TemplateSummary: [] }),
+      });
+    });
+
     await page.goto(developerSectionUrl("sites"), {
       waitUntil: "networkidle",
     });
@@ -10179,6 +10876,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
 
     await expect(page.locator('[data-testid="developer-site-virtual-publish"]')).toBeVisible({
       timeout: 20_000,
@@ -10238,6 +10936,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
@@ -10335,6 +11034,7 @@ test.describe("Developer Site Virtual Site source panel (#2956 / #3020)", () => 
     const rows = page.locator(catalogRowsSelector("developer-site-row"));
     await expect(rows.first()).toBeVisible({ timeout: 15_000 });
     await rows.first().locator('[data-testid="developer-site-open"]').click();
+    await page.locator('[data-testid="developer-site-tab-source"]').click();
     await expect(page.locator('[data-testid="developer-site-virtual-form"]')).toBeVisible({
       timeout: 20_000,
     });
