@@ -26,7 +26,7 @@ code + proof            the ship
 
 **BMAD** (Breakthrough Method for Agile AI-Driven Development) is *who speaks*: many specialist agents and a lot of ceremony. It can improve stories. It does not extract a portable gate set.
 
-**PRISM** is *how the factory is allowed to move*: constitution → project contract → portable gates. Change-class completeness, workspace-local proof, human stop on rule diffs, reviewer-held merge, close gate. It does not write a product spec. A PHP, VB.NET, Roblox, or Java repo fills the Instantiation Annex. OpenSpec and Spec Kit stay optional for discovery.
+**PRISM** is *how the factory is allowed to move*: constitution → project contract → portable gates. Change-class completeness, workspace-local proof, human stop on rule diffs, reviewer-held merge, close gate. It does not write a product spec. An any language application repo fills the Instantiation Annex. OpenSpec and Spec Kit stay optional for discovery.
 
 ## When to use which
 
