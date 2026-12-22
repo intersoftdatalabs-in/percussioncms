@@ -37,10 +37,12 @@ const { recycleFolder } = require("../helpers/folder-recycle-smoke");
 const {
   assetsFolderUrl,
   sitesFolderUrl,
-  seedDisposableEmptyFolder,
   uniqueCopyFolderName,
   isCopyFolderItemRequestEnvelope,
 } = require("../helpers/explorer-copy-folder");
+const {
+  unwrapCreatedPathItem,
+} = require("../helpers/explorer-create-folder");
 const {
   isBareSourcePathRoot,
   isMoveFolderItemEnvelope,
@@ -60,6 +62,39 @@ function isCopyOrMovePost(url) {
 
 function explorerUrl() {
   return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=explorer&rxFolderMutations=1&_=${Date.now()}`;
+}
+
+/**
+ * Create a disposable folder via public REST create (returns the canonical
+ * repository path + folder id needed for clean recycle teardown).
+ *
+ * @param {import("@playwright/test").APIRequestContext} request
+ * @param {Record<string, string>} headers
+ * @param {string} parentRestPath
+ * @param {string} name
+ * @returns {Promise<{ name: string, path: string, guid: string }>}
+ */
+async function createDisposableFolder(request, headers, parentRestPath, name) {
+  const res = await request.post(`${BASE_URL}/Rhythmyx/rest/folders/create`, {
+    headers: {
+      ...headers,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    data: { CreateFolderRequest: { parentPath: parentRestPath, name } },
+  });
+  if (!res.ok()) {
+    const text = await res.text().catch(() => "");
+    throw new Error(
+      `REST create folder ${parentRestPath}/${name} failed status=${res.status()} body=${text.slice(0, 300)}`,
+    );
+  }
+  const item = unwrapCreatedPathItem(await res.json().catch(() => ({})));
+  return {
+    name: String(item.name || name),
+    path: String(item.path || `${parentRestPath}/${name}/`),
+    guid: String(item.id || item.guid || ""),
+  };
 }
 
 test.describe("GH-3362 Copy Folder envelope", () => {
@@ -91,27 +126,21 @@ test.describe("GH-3362 Copy Folder envelope", () => {
         `H2 Explorer parent must exist; Assets=${assetsStatus} Sites=${sitesStatus}`,
       ).toBe(true);
       const parentPath = useAssets ? "Assets" : "Sites";
+      const parentRestPath = useAssets
+        ? "/Folders/$System$/Assets"
+        : "/Sites";
       const stamp = Date.now();
       const sourceName = uniqueCopyFolderName("qa3362src", stamp);
-      const destName = uniqueCopyFolderName("qa3362dst", stamp);
 
       /** @type {{ path?: string, guid?: string } | null} */
       let sourceFolder = null;
-      /** @type {{ path?: string, guid?: string } | null} */
-      let destFolder = null;
 
       try {
-        sourceFolder = await seedDisposableEmptyFolder(
+        sourceFolder = await createDisposableFolder(
           request,
-          BASE_URL,
           headers,
-          { parentPath, name: sourceName },
-        );
-        destFolder = await seedDisposableEmptyFolder(
-          request,
-          BASE_URL,
-          headers,
-          { parentPath, name: destName },
+          parentRestPath,
+          sourceName,
         );
 
         const captured = [];
@@ -185,10 +214,9 @@ test.describe("GH-3362 Copy Folder envelope", () => {
           '[data-testid="explorer-copy-dest-picker"]',
         );
         await expect(picker).toBeVisible({ timeout: 10_000 });
-        const destPath = String(destFolder.path || `/${parentPath}/${destName}`);
         await page
           .locator('[data-testid="explorer-copy-dest-input"]')
-          .fill(destPath);
+          .fill(parentRestPath);
 
         const postPromise = page.waitForRequest(
           (req) =>
@@ -232,21 +260,16 @@ test.describe("GH-3362 Copy Folder envelope", () => {
         );
         expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
       } finally {
-        for (const folder of [sourceFolder, destFolder]) {
-          if (folder && folder.path) {
-            // addNewFolder returns the finder path (/Assets/<name>) whose
-            // delete touches a double-slash repository path and logs an
-            // ERROR; recycle via the canonical repository folder path.
-            const rawPath = String(folder.path);
-            const deletePath =
-              useAssets && rawPath.startsWith("/Assets/")
-                ? `/Folders/$System$/Assets/${rawPath.slice("/Assets/".length)}`
-                : rawPath;
-            await recycleFolder(request, BASE_URL, headers, {
-              path: deletePath,
-              guid: folder.guid,
-            }).catch(() => undefined);
-          }
+        if (sourceFolder && sourceFolder.path) {
+          const rawPath = String(sourceFolder.path);
+          const deletePath =
+            useAssets && rawPath.startsWith("/Assets/")
+              ? `/Folders/$System$/Assets/${rawPath.slice("/Assets/".length)}`
+              : rawPath;
+          await recycleFolder(request, BASE_URL, headers, {
+            path: deletePath,
+            guid: sourceFolder.guid,
+          }).catch(() => undefined);
         }
       }
     },
