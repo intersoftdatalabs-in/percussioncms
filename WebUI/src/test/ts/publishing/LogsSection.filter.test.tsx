@@ -61,6 +61,15 @@ describe("LogsSection search and filter", () => {
       expect(screen.getByTestId("publish-log-row-10")).toBeTruthy();
     });
     expect(screen.getByTestId("publish-log-row-11")).toBeTruthy();
+    // #8823: placeholders now resolve via MSG/TMX (en fallback unchanged).
+    expect(screen.getByTestId("logs-filter-query")).toHaveAttribute(
+      "placeholder",
+      "Site, server, job, status",
+    );
+    expect(screen.getByTestId("logs-filter-server")).toHaveAttribute(
+      "placeholder",
+      "All",
+    );
 
     fireEvent.change(screen.getByTestId("logs-filter-query"), {
       target: { value: "market" },

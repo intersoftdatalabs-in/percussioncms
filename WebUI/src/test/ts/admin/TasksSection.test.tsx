@@ -103,6 +103,14 @@ describe("TasksSection", () => {
     fireEvent.click(createBtn);
 
     expect(screen.getByTestId("task-dialog")).toBeDefined();
+    // #8823: custom class-name placeholder now resolves via ADMIN_MSG/TMX.
+    fireEvent.change(screen.getByTestId("task-type-select"), {
+      target: { value: "custom" },
+    });
+    expect(screen.getByTestId("task-type-input")).toHaveAttribute(
+      "placeholder",
+      "Enter fully-qualified class name",
+    );
   });
 
   it("posts the server-enum notifyWhen FAILURE on create (#8679)", async () => {

@@ -1766,7 +1766,7 @@ export function ContextsPanel(): React.ReactElement {
         </ul>
         <div style={toolbarStyle}>
           <input
-            placeholder="name"
+            placeholder={message(MSG.PUBLISH.DESIGN.CONTEXTS.PARAM_NAME_INPUT_PLACEHOLDER)}
             value={paramName}
             onChange={(e) => setParamName(e.target.value)}
           />
@@ -1775,7 +1775,7 @@ export function ContextsPanel(): React.ReactElement {
             <option value="BackendColumn">BackendColumn</option>
           </select>
           <input
-            placeholder="value"
+            placeholder={message(MSG.PUBLISH.DESIGN.CONTEXTS.PARAM_VALUE_INPUT_PLACEHOLDER)}
             value={paramValue}
             onChange={(e) => setParamValue(e.target.value)}
           />
@@ -2838,11 +2838,11 @@ export function ContextsPanel(): React.ReactElement {
       )}
       <div style={toolbarStyle}>
         <label>
-          Context{" "}
+          {message(MSG.PUBLISH.DESIGN.CONTEXTS.CONTEXT_LABEL)}{" "}
           <select
             value={selected}
             onChange={(e) => setSelected(e.target.value)}
-            aria-label="Publishing context"
+            aria-label={message(MSG.PUBLISH.DESIGN.CONTEXTS.LIST_ARIA)}
           >
             {contexts.map((c) => (
               <option key={c.contextId} value={c.contextId}>

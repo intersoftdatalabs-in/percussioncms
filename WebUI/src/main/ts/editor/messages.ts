@@ -116,6 +116,8 @@ export const EDITOR_MSG = {
   TIPTAP_TEXT_STYLE_CLEAR: "perc.ui.editor@Clear text styling",
   TIPTAP_BOOKMARK: "perc.ui.editor@Bookmark",
   TIPTAP_BOOKMARK_NAME: "perc.ui.editor@Bookmark name",
+  /** Bookmark anchor-name example input (#8823): language-neutral example anchor token. */
+  TIPTAP_BOOKMARK_NAME_PLACEHOLDER: "perc.ui.editor@section-1",
   TIPTAP_BOOKMARK_APPLY: "perc.ui.editor@Apply bookmark",
   TIPTAP_BOOKMARK_CLOSE: "perc.ui.editor@Close bookmark editor",
   TIPTAP_BOOKMARK_EMPTY_HINT:

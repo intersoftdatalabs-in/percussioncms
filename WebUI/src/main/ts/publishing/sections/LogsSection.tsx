@@ -276,7 +276,7 @@ export function LogsSection({
             id="logs-server"
             value={pubServerId}
             onChange={(e) => setPubServerId(e.target.value)}
-            placeholder="All"
+            placeholder={message(MSG.PUBLISH.SECTIONS.LOGS.FILTER_ALL)}
             data-testid="logs-filter-server"
           />
         </div>
@@ -332,7 +332,7 @@ export function LogsSection({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Site, server, job, status"
+            placeholder={message(MSG.PUBLISH.SECTIONS.LOGS.SEARCH_PLACEHOLDER)}
             data-testid="logs-filter-query"
           />
         </div>
@@ -417,7 +417,7 @@ export function LogsSection({
                   type="checkbox"
                   checked={selected.has(id)}
                   onChange={() => toggle(id)}
-                  aria-label={`select log ${id}`}
+                  aria-label={message(MSG.PUBLISH.SECTIONS.LOGS.SELECT_LOG_ARIA, [id])}
                 />,
                 log.siteName ?? "—",
                 String(log.serverName ?? log.pubServerName ?? "—"),

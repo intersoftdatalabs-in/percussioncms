@@ -94,6 +94,11 @@ describe("LogDetailsPanel copy location", () => {
 
     // The item rows render in the shared catalog table (#8821).
     expect(screen.getByTestId("publish-log-details-table")).toBeTruthy();
+    // #8823: item-filter placeholder now resolves via MSG/TMX.
+    expect(screen.getByTestId("publish-log-item-filter")).toHaveAttribute(
+      "placeholder",
+      "status, operation, location\u2026",
+    );
 
     fireEvent.click(screen.getByTestId("publish-log-copy-location-0"));
     await waitFor(() => {

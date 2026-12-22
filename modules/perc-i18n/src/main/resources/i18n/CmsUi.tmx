@@ -36790,5 +36790,25 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.home@Click on Site">
       <tuv xml:lang="en-us"><seg>Click on Site</seg></tuv>
     <tuv xml:lang="lou"><seg>Click asou Sit</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.modern@status, operation, location…">
+      <tuv xml:lang="en-us"><seg>status, operation, location…</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.modern@item details {0}">
+      <tuv xml:lang="en-us"><seg>item details {0}</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.sections.logs@Site, server, job, status">
+      <tuv xml:lang="en-us"><seg>Site, server, job, status</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.sections.logs@select log {0}">
+      <tuv xml:lang="en-us"><seg>select log {0}</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contexts@Context">
+      <tuv xml:lang="en-us"><seg>Context</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contexts@name">
+      <tuv xml:lang="en-us"><seg>name</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.contexts@value">
+      <tuv xml:lang="en-us"><seg>value</seg></tuv></tu>
+    <tu tuid="perc.ui.publish.design.site@Context">
+      <tuv xml:lang="en-us"><seg>Context</seg></tuv></tu>
+    <tu tuid="perc.ui.admin.auditlog@AUTH">
+      <tuv xml:lang="en-us"><seg>AUTH</seg></tuv></tu>
+    <tu tuid="perc.ui.editor@section-1">
+      <tuv xml:lang="en-us"><seg>section-1</seg></tuv></tu>
   </body>
 </tmx>

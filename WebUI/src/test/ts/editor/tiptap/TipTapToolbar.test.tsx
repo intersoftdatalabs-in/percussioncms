@@ -108,6 +108,8 @@ describe("TipTapToolbar", () => {
       fireEvent.click(screen.getByTestId("tiptap-bookmark-text"));
       const input = screen.getByTestId("tiptap-anchor-name-text");
       expect((input as HTMLInputElement).value).toBe("bm");
+      // #8823: example anchor placeholder now resolves via EDITOR_MSG/TMX.
+      expect(input).toHaveAttribute("placeholder", "section-1");
       fireEvent.change(input, { target: { value: "renamed" } });
       fireEvent.click(screen.getByTestId("tiptap-anchor-apply-text"));
       expect(editor.getHTML()).toContain(

@@ -277,6 +277,11 @@ describe("SecurityAuditLogViewer", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("audit-filter-module")).toBeDefined();
+    // #8823: module-code placeholder now resolves via ADMIN_MSG/TMX.
+    expect(screen.getByTestId("audit-filter-module")).toHaveAttribute(
+      "placeholder",
+      "AUTH",
+    );
     });
 
     fireEvent.change(screen.getByTestId("audit-filter-module"), {

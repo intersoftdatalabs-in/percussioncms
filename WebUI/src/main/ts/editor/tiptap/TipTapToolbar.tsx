@@ -1191,7 +1191,7 @@ export function TipTapToolbar({ editor, name }: TipTapToolbarProps): React.React
             aria-describedby={anchorActive ? anchorHintId : undefined}
             className={styles.tiptapLinkInput}
             value={anchorName}
-            placeholder="section-1"
+            placeholder={message(EDITOR_MSG.TIPTAP_BOOKMARK_NAME_PLACEHOLDER)}
             onChange={(e) => {
               setAnchorName(e.target.value);
               setAnchorError(false);

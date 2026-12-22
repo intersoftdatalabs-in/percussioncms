@@ -60,6 +60,9 @@ export const ADMIN_MSG = {
   NAME_REQUIRED: "perc.ui.admin@Task name is required.",
   CRON_REQUIRED: "perc.ui.admin@Cron expression is required.",
   TYPE_REQUIRED: "perc.ui.admin@Task type is required.",
+  /** Custom task-class input placeholder; reuses the catalogued shell.task key (#8823). */
+  TASK_CLASS_NAME_PLACEHOLDER:
+    "perc.ui.admin.shell.task@Enter fully-qualified class name",
   
   TEMPLATE_NAME: "perc.ui.admin@Template Name",
   SUBJECT: "perc.ui.admin@Subject",
@@ -140,6 +143,8 @@ export const ADMIN_MSG = {
   AUDIT_FILTER_FROM: "perc.ui.admin.auditlog@From",
   AUDIT_FILTER_TO: "perc.ui.admin.auditlog@To",
   AUDIT_FILTER_MODULE: "perc.ui.admin.auditlog@Module",
+  /** Module filter example input (#8823): language-neutral audit module code token. */
+  AUDIT_FILTER_MODULE_PLACEHOLDER: "perc.ui.admin.auditlog@AUTH",
   AUDIT_FILTER_EVENT_TYPE: "perc.ui.admin.auditlog@Event type",
   AUDIT_FILTER_OUTCOME: "perc.ui.admin.auditlog@Outcome",
   AUDIT_FILTER_ACTOR: "perc.ui.admin.auditlog@Actor",
