@@ -17,11 +17,10 @@
 /**
  * Explorer Views Playwright + a11y surface (#3117 / parent #3110 / #3102).
  *
- * <p>Does <strong>not</strong> rebuild the Views catalog UI (that is V2
- * #3116 / cluster PR #3252). This spec is additive: it drives the V2
- * testids when present and <strong>soft-skips</strong> with a clear
- * reason when the H2 cell has no views or V2 chrome is not on the
- * build under test.</p>
+ * <p>Does <strong>not</strong> rebuild the Views catalog UI. The Views
+ * catalog tree chrome is a hard assertion on a fresh H2 QA cell; only a
+ * catalog with no runnable standard view (empty / custom-URL-only fixture)
+ * soft-skips with a clear documented reason.</p>
  *
  * <h3>Unattended surface (QA mode)</h3>
  * <pre>
@@ -38,9 +37,9 @@
  *   python docker/scripts/perc-devctl.py qa-down
  * </pre>
  *
- * <p><strong>Fixture / chrome soft-skip:</strong> V2 tree missing
- * ({@code explorer-views-tree}) or GET /services/views has no runnable
- * standard view. Explorer shell load remains a hard assertion.</p>
+ * <p><strong>Fixture soft-skip:</strong> GET /services/views has no
+ * runnable standard view. Explorer shell load and
+ * {@code explorer-views-tree} chrome are hard assertions.</p>
  */
 
 const { test, expect } = require("@playwright/test");
@@ -62,26 +61,23 @@ const {
   viewDefKey,
   viewDefLabel,
   pickRunnableStandardView,
-  noViewsChromeSkipMessage,
   noRunnableViewSkipMessage,
   postExecuteRegionSelector,
   attachConsoleErrorCollector,
 } = require("./helpers/explorer-views");
 
 /**
- * Wait briefly for V2 Views chrome; return whether the tree mounted.
+ * Assert the Views catalog tree chrome mounted on a fresh H2 QA cell.
+ * The catalog chrome is part of the shipped Explorer shell; missing chrome
+ * is a regression, not a soft skip.
  *
  * @param {import("@playwright/test").Page} page
- * @returns {Promise<boolean>}
+ * @returns {Promise<void>}
  */
-async function viewsChromeVisible(page) {
-  const tree = page.getByTestId(TEST_IDS.viewsTree);
-  try {
-    await tree.waitFor({ state: "visible", timeout: 8_000 });
-    return true;
-  } catch {
-    return false;
-  }
+async function expectViewsChromeVisible(page) {
+  await expect(page.getByTestId(TEST_IDS.viewsTree)).toBeVisible({
+    timeout: 15_000,
+  });
 }
 
 /**
@@ -129,16 +125,7 @@ test.describe("Explorer Views Playwright + a11y (#3117 / #3110)", () => {
       timeout: 30_000,
     });
 
-    const hasChrome = await viewsChromeVisible(page);
-    if (!hasChrome) {
-      test.info().annotations.push({
-        type: "soft-skip",
-        description: noViewsChromeSkipMessage(),
-      });
-      test.skip(true, noViewsChromeSkipMessage());
-      return;
-    }
-
+    await expectViewsChromeVisible(page);
     await expect(page.getByTestId(TEST_IDS.viewsRoot)).toBeVisible();
     await expandMyContent(page);
 
@@ -182,15 +169,7 @@ test.describe("Explorer Views Playwright + a11y (#3117 / #3110)", () => {
       timeout: 30_000,
     });
 
-    const hasChrome = await viewsChromeVisible(page);
-    if (!hasChrome) {
-      test.info().annotations.push({
-        type: "soft-skip",
-        description: noViewsChromeSkipMessage(),
-      });
-      test.skip(true, noViewsChromeSkipMessage());
-      return;
-    }
+    await expectViewsChromeVisible(page);
 
     await expandMyContent(page);
 
@@ -314,11 +293,7 @@ test.describe("Explorer Views Playwright + a11y (#3117 / #3110)", () => {
       timeout: 30_000,
     });
 
-    const hasChrome = await viewsChromeVisible(page);
-    if (!hasChrome) {
-      test.skip(true, noViewsChromeSkipMessage());
-      return;
-    }
+    await expectViewsChromeVisible(page);
 
     await expandViewsGroup(page, 3);
     const group = page.getByTestId(TEST_IDS.group(3));
@@ -394,11 +369,7 @@ test.describe("Explorer Views Playwright + a11y (#3117 / #3110)", () => {
       timeout: 30_000,
     });
 
-    const hasChrome = await viewsChromeVisible(page);
-    if (!hasChrome) {
-      test.skip(true, noViewsChromeSkipMessage());
-      return;
-    }
+    await expectViewsChromeVisible(page);
     await expandMyContent(page);
     if (!runnable) {
       test.skip(

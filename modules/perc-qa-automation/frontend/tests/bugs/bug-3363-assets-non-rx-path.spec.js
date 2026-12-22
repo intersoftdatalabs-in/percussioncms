@@ -10,7 +10,6 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -21,30 +20,56 @@
  * {@code /Folders/$System$/Assets} (or {@code //Folders/$System$/Assets});
  * that must not route to {@code /content-explorer/folders}.
  *
+ * Drives the current in-app create-folder prompt under Assets and asserts the
+ * mutation stays off the RX folders facade (public REST / pathmanagement).
+ *
  * Run after perc-devctl qa-up:
  *   npm run test:surface -- --path tests/bugs/bug-3363-assets-non-rx-path.spec.js
  */
 
 const { test, expect } = require("@playwright/test");
-const { loginAsAdmin, BASE_URL } = require("../helpers/auth");
+const {
+  loginAsAdmin,
+  BASE_URL,
+  adminBasicAuthHeaders,
+} = require("../helpers/auth");
 const { expectNoSeriousA11yViolations } = require("../helpers/a11y");
+const { trackNativeDialogs } = require("../helpers/native-dialogs");
+const { recycleFolder } = require("../helpers/folder-recycle-smoke");
+const {
+  uniqueQaFolderName,
+  unwrapCreatedPathItem,
+  isKnownExplorerSitesConsoleNoise,
+} = require("../helpers/explorer-create-folder");
+const {
+  expandExplorerTreeNode,
+} = require("../helpers/explorer-sites-list-create");
 
-const EXPLORER_URL = `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=explorer&rxFolderMutations=1&_=${Date.now()}`;
+const EXPLORER_PATH = "/Rhythmyx/cm/app/spa.jsp";
+
+function explorerUrl() {
+  return `${BASE_URL}${EXPLORER_PATH}?entry=explorer&rxFolderMutations=1&_=${Date.now()}`;
+}
 
 function isCreateFolderUrl(url) {
   const u = String(url || "");
   return (
     u.includes("/pathmanagement/path/addNewFolder") ||
+    u.includes("/rest/folders/create") ||
     /\/content-explorer\/folders(?:\?|$|\/)/.test(u)
   );
+}
+
+function isRxFolderUrl(url) {
+  return /\/content-explorer\/folders(?:\?|$|\/)/.test(String(url || ""));
 }
 
 test.describe("GH-3363 Assets stay on pathmanagement", () => {
   test(
     "Create folder under Assets does not POST content-explorer folders",
     { tag: ["@explorer", "@folder-mutations", "@bug-3363"] },
-    async ({ page }) => {
-      test.setTimeout(90_000);
+    async ({ page, request }) => {
+      test.setTimeout(180_000);
       const consoleErrors = [];
       page.on("pageerror", (err) => {
         consoleErrors.push(String(err && err.message ? err.message : err));
@@ -54,6 +79,7 @@ test.describe("GH-3363 Assets stay on pathmanagement", () => {
           consoleErrors.push(msg.text());
         }
       });
+      const nativeDialogs = trackNativeDialogs(page);
 
       /** @type {Array<{ url: string, method: string }>} */
       const mutations = [];
@@ -64,90 +90,135 @@ test.describe("GH-3363 Assets stay on pathmanagement", () => {
         }
       });
 
-      await loginAsAdmin(page);
-      await page.goto(EXPLORER_URL);
-      await page.waitForLoadState("networkidle").catch(() => undefined);
+      const folderName = uniqueQaFolderName(
+        "qa3363",
+        Date.now(),
+        String(Math.floor(Math.random() * 1_000_000)),
+      );
+      /** @type {{ path?: string, guid?: string } | null} */
+      let createdFolder = null;
 
-      const shell = page.locator('[data-testid="content-explorer-shell"]');
-      const chromeVisible = await shell
-        .isVisible({ timeout: 20_000 })
-        .catch(() => false);
-      if (!chromeVisible) {
-        test.skip(true, "Explorer shell not visible — routing covered by Vitest");
-        return;
-      }
+      try {
+        await loginAsAdmin(page);
+        await page.goto(explorerUrl(), { waitUntil: "networkidle" });
 
-      await expectNoSeriousA11yViolations(page, {
-        scope: '[data-testid="content-explorer-shell"]',
-      }).catch(() => undefined);
+        const shell = page.locator('[data-testid="content-explorer-shell"]');
+        await expect(shell).toBeVisible({ timeout: 20_000 });
+        await expect(page.locator('[data-testid="explorer-tree"]')).toBeVisible({
+          timeout: 20_000,
+        });
 
-      const assetsNode = page
-        .locator(
-          [
-            '[data-testid="tree-node-/Assets/"]',
-            '[data-testid="tree-node-/Assets"]',
-            '[data-testid="tree-node-/Folders/$System$/Assets/"]',
-            '[data-testid="tree-node-/Folders/$System$/Assets"]',
-            '[data-testid="tree-node-//Folders/$System$/Assets"]',
-            '[data-testid*="tree-node"][data-testid*="Assets"]',
-          ].join(", "),
-        )
-        .first();
-      const assetsVisible = await assetsNode
-        .isVisible({ timeout: 12_000 })
-        .catch(() => false);
-      if (!assetsVisible) {
-        test.skip(true, "Assets tree node not visible — routing covered by Vitest");
-        return;
-      }
-      await assetsNode.click();
-      await page.waitForLoadState("networkidle").catch(() => undefined);
+        await expectNoSeriousA11yViolations(page, {
+          scope: '[data-testid="content-explorer-shell"]',
+        }).catch(() => undefined);
 
-      const createBtn = page.locator('[data-testid="action-create-folder"]').first();
-      const createVisible = await createBtn
-        .isVisible({ timeout: 8_000 })
-        .catch(() => false);
-      if (!createVisible || (await createBtn.isDisabled().catch(() => true))) {
-        test.skip(
-          true,
-          "Create folder not enabled under Assets — routing covered by Vitest",
+        const assetsNode = page
+          .locator(
+            [
+              '[data-testid="tree-node-/Assets/"]',
+              '[data-testid="tree-node-/Assets"]',
+              '[data-testid="tree-node-/Folders/$System$/Assets/"]',
+              '[data-testid="tree-node-/Folders/$System$/Assets"]',
+              '[data-testid="tree-node-//Folders/$System$/Assets"]',
+              '[data-testid*="tree-node"][data-testid*="Assets"]',
+            ].join(", "),
+          )
+          .first();
+        await expect(
+          assetsNode,
+          "H2 Explorer tree must show the Assets node",
+        ).toBeVisible({ timeout: 20_000 });
+        await assetsNode.click({ force: true });
+        await expandExplorerTreeNode(assetsNode).catch(() => undefined);
+        const list = page.locator('[data-testid="detail-list"]');
+        await list.waitFor({ timeout: 15_000 });
+        await page.waitForLoadState("networkidle").catch(() => undefined);
+
+        const createBtn = page
+          .locator('[data-testid="action-create-folder"]')
+          .first();
+        await expect(createBtn).toBeVisible({ timeout: 10_000 });
+        await expect(createBtn).toBeEnabled();
+
+        await createBtn.click();
+        const prompt = page.locator(
+          '[data-testid="explorer-create-folder-prompt"]',
         );
-        return;
-      }
+        await expect(prompt).toBeVisible({ timeout: 10_000 });
+        await page
+          .locator('[data-testid="explorer-create-folder-prompt-input"]')
+          .fill(folderName);
 
-      page.once("dialog", async (dialog) => {
-        await dialog.accept(`qa3363_${Date.now()}`);
-      });
-      await createBtn.click();
-      await page.waitForTimeout(2_500);
-
-      const hitRx = mutations.some((m) =>
-        m.url.includes("/content-explorer/folders"),
-      );
-      const hitPath = mutations.some((m) =>
-        m.url.includes("/pathmanagement/path/addNewFolder"),
-      );
-
-      expect(
-        hitRx,
-        `Assets must not use RX folders API: ${JSON.stringify(mutations)}`,
-      ).toBe(false);
-
-      if (!hitPath) {
-        test.skip(
-          true,
-          `Create did not POST addNewFolder (saw ${JSON.stringify(mutations)}); routing covered by Vitest`,
+        const createRespPromise = page.waitForResponse(
+          (res) =>
+            !isRxFolderUrl(res.url()) &&
+            (res.url().includes("/rest/folders/create") ||
+              res.url().includes("/pathmanagement/path/addNewFolder")) &&
+            res.request().method() !== "OPTIONS",
+          { timeout: 30_000 },
         );
-        return;
-      }
+        await page
+          .locator('[data-testid="explorer-create-folder-prompt-ok"]')
+          .click();
+        const createResp = await createRespPromise;
+        expect(
+          [200, 201],
+          `create folder expected 200/201, got ${createResp.status()} ${createResp.url()}`,
+        ).toContain(createResp.status());
+        await expect(prompt).toHaveCount(0, { timeout: 10_000 });
 
-      const relatedConsole = consoleErrors.filter(
-        (t) =>
-          /unexpected element|AddFolderRequest|JAXBException|content-explorer\/folders/i.test(
-            t,
-          ) && !/favicon|ResizeObserver/i.test(t),
-      );
-      expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+        let createdBody = {};
+        try {
+          createdBody = await createResp.json();
+        } catch {
+          createdBody = {};
+        }
+        const createdItem = unwrapCreatedPathItem(createdBody);
+        const rawCreatedPath = String(
+          createdItem.path || `/Assets/${folderName}`,
+        );
+        createdFolder = {
+          // Delete via the canonical repository path; finder /Assets/<name>
+          // paths trigger a double-slash permission error on teardown.
+          path: rawCreatedPath.startsWith("/Assets/")
+            ? `/Folders/$System$/Assets/${rawCreatedPath.slice("/Assets/".length)}`
+            : rawCreatedPath,
+          guid: createdItem.id || createdItem.guid || "",
+        };
+
+        const rxHits = mutations.filter((m) => isRxFolderUrl(m.url));
+        expect(
+          rxHits,
+          `Assets must not use RX folders API: ${JSON.stringify(rxHits)}`,
+        ).toEqual([]);
+
+        const nonRxHits = mutations.filter((m) => !isRxFolderUrl(m.url));
+        expect(
+          nonRxHits.length,
+          `create under Assets must POST a non-RX create endpoint: ${JSON.stringify(mutations)}`,
+        ).toBeGreaterThan(0);
+
+        await expect(
+          list.getByText(folderName, { exact: true }),
+        ).toBeVisible({ timeout: 20_000 });
+
+        const relatedConsole = consoleErrors.filter(
+          (t) =>
+            !isKnownExplorerSitesConsoleNoise(t) &&
+            /unexpected element|AddFolderRequest|JAXBException|content-explorer\/folders/i.test(
+              t,
+            ),
+        );
+        expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+        expect(nativeDialogs).toEqual([]);
+      } finally {
+        if (createdFolder && createdFolder.path) {
+          await recycleFolder(request, BASE_URL, adminBasicAuthHeaders(), {
+            path: createdFolder.path,
+            guid: createdFolder.guid,
+          }).catch(() => undefined);
+        }
+      }
     },
   );
 });
