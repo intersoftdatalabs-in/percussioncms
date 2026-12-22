@@ -31,6 +31,7 @@ import com.percussion.pagemanagement.data.PSRegionTree;
 import com.percussion.pagemanagement.data.PSTemplate;
 import com.percussion.pagemanagement.data.PSTemplate.PSTemplateTypeEnum;
 import com.percussion.pagemanagement.data.PSTemplateSummary;
+import com.percussion.pagemanagement.parser.PSTemplateRegionParser;
 import com.percussion.pagemanagement.service.IPSTemplateService;
 import com.percussion.pagemanagement.service.IPSTemplateService.PSTemplateException;
 import com.percussion.pathmanagement.service.IPSPathService;
@@ -72,6 +73,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -187,6 +189,7 @@ public class PSTemplateDao implements IPSTemplateDao, ApplicationContextAware {
       var t = new PSTemplate();
       try {
         loadTemplateFromBaseTemplate(assemblyTemplateGuid, t);
+        populateRegionTreeFromMarkup(t);
       } catch (Exception e) {
         // Never convert nested RuntimeException to checked after the DAO TX is
         // already rollback-only — Home Create Page then surfaces
@@ -524,6 +527,40 @@ public class PSTemplateDao implements IPSTemplateDao, ApplicationContextAware {
           PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       ensureAssemblyTemplateStub(srcId, templateName);
+    }
+  }
+
+  /**
+   * Base (assembly) templates are read-only design objects; their markup is carried in {@code
+   * bodyMarkup} and has no persisted region-tree field. Pages may reference a base template
+   * directly (e.g. Architecture Create Section falling back to the read-only library when a site
+   * has no site templates), so page assembly needs the same parsed region tree that saved user
+   * templates receive in {@code PSTemplateService}. Never throws; leaves the template usable when
+   * the markup has no parseable regions.
+   */
+  private static void populateRegionTreeFromMarkup(PSTemplate template) {
+    if (template == null || !isNotBlank(template.getBodyMarkup())) {
+      return;
+    }
+    var existingTree = template.getRegionTree();
+    if (existingTree != null && existingTree.getRootRegion() != null) {
+      return;
+    }
+    try {
+      var parser = new PSTemplateRegionParser(new HashMap<>());
+      var parsed = parser.parse(template.getBodyMarkup());
+      if (parsed.getRootNode() == null) {
+        return;
+      }
+      var tree = existingTree == null ? new PSRegionTree() : existingTree;
+      tree.setRootRegion(parsed.getRootNode());
+      template.setRegionTree(tree);
+    } catch (RuntimeException e) {
+      log.warn(
+          "Could not build region tree from base template markup for {}: {}",
+          template.getName(),
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
     }
   }
 
