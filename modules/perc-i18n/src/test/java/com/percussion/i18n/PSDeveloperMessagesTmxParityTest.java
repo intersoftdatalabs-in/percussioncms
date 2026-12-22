@@ -16,6 +16,7 @@
  */
 package com.percussion.i18n;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,10 +28,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -54,9 +59,16 @@ import org.xml.sax.InputSource;
  * Locale}; batch C (#8682) added {@code Locale auto-translations cleared.} through {@code Search
  * title, id, or text}; batch D (#8683) adds the remaining keys ({@code Section} through the end of
  * the namespace) and locks 100% parity. This test asserts every referenced {@code
- * perc.ui.developer@*} key has an exact {@code en-us} entry in {@code DeveloperUi.tmx}. It is an
- * English-catalog parity guard only: non-en locales back-fill later via {@code
- * i18n_translate.py}, so no non-en (or {@code lou}) segment is required here.
+ * perc.ui.developer@*} key has an exact {@code en-us} entry in {@code DeveloperUi.tmx}.
+ *
+ * <p>Non-en Batch 1 back-fill (issue #8896, parent #1690) translates the former partial TUs plus
+ * every missing-all key whose name starts with a non-alpha character or {@code A}/{@code B} (342
+ * keys total: 24 former partials + 318 {@code #}/A/B keys) across all 21 ship-matrix locales
+ * ({@code ar}, {@code bn}, {@code de}, {@code es}, {@code fr}, {@code he}, {@code hi}, {@code
+ * it}, {@code ja-jp}, {@code lou}, {@code nb}, {@code nl}, {@code pl}, {@code pt}, {@code ru},
+ * {@code sv}, {@code te}, {@code tr}, {@code uk}, {@code zh-cn}, {@code zh-tw}). The Batch 1
+ * guards below assert 21-locale non-blank coverage for those keys, zero remaining partial TUs,
+ * placeholder preservation, and shared-cache agreement with the shipped TMX segments.
  */
 public class PSDeveloperMessagesTmxParityTest {
 
@@ -86,6 +98,62 @@ public class PSDeveloperMessagesTmxParityTest {
           PREFIX
               + "This section is planned for Developer P0. See"
               + " docs/ai-generated/tasks/developer-module-p0 and docs/developer-module.");
+
+  /** 21 ship-matrix locales back-filled by issue #8896 (Batch 1, parent #1690). */
+  private static final List<String> SHIP_MATRIX_21_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Technical/identity en-us segments that stay byte-identical in every locale: JSON schema
+   * samples, a JSONPath expression, a relative document path, and a YAML config filename.
+   */
+  private static final Set<String> IDENTITY_EN_SEGMENTS =
+      Set.of(
+          "{\"type\":\"object\",\"required\":[\"address\"]}",
+          "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}",
+          "$.data.items",
+          "../sys_cx/mainpage.html",
+          "_config.yaml");
+
+  /**
+   * The 24 partial TUs in {@code DeveloperUi.tmx} at the #8896 baseline (missing at least one of
+   * the 21 ship-matrix locales, not all 21). They are pinned explicitly because after Batch 1 no
+   * TU is partial, so they can no longer be derived from the TMX gap state.
+   */
+  private static final List<String> PARTIAL_KEYS_8896 =
+      List.of(
+          "Per-object ACL entry add/remove remains a separate object editor slice",
+          "Usable for content",
+          "New-search defaults",
+          "Check Content Explorer searches offered as new search for this community, then save. An"
+              + " empty set clears explicit defaults. This list does not create searches — use"
+              + " Developer Searches.",
+          "Unsaved new-search default changes.",
+          "Loading new-search defaults...",
+          "Could not load new-search defaults.",
+          "No searches in the catalog. Create searches under Developer Searches, then return"
+              + " here.",
+          "Save new-search defaults",
+          "New-search defaults saved.",
+          "New-search defaults saved ({0} searches).",
+          "New-search defaults cleared.",
+          "Could not save new-search defaults.",
+          "Unknown search in the default set.",
+          "Could not save new-search defaults; a design lock is required or held by another"
+              + " user.",
+          "Search name",
+          "Usage flags",
+          "Choose where this display format is available. Usage flags are saved with the format.",
+          "Categorized",
+          "Flat",
+          "Text",
+          "Number",
+          "Date",
+          "Image");
+
+  private static final Pattern PLACEHOLDER_TOKEN = Pattern.compile("\\{[0-9]+(?:,[0-9]+)*\\}");
 
   private static final Pattern DOUBLE_QUOTED_LITERAL =
       Pattern.compile("\"(?:[^\"\\\\\\r\\n]|\\\\.)*\"");
@@ -169,6 +237,310 @@ public class PSDeveloperMessagesTmxParityTest {
     assertTrue(
         present.isEmpty(),
         "DeveloperUi.tmx still carries retired #8685 gap/placeholder keys: " + present);
+  }
+
+  /**
+   * Issue #8896 (Batch 1, parent #1690): every former partial TU and every missing-all key whose
+   * name starts with a non-alphabetic character or {@code A}/{@code B} has a non-blank segment in
+   * all 21 ship-matrix locales.
+   */
+  @Test
+  public void batch1NonEnLocales_haveNonBlankCoverageForDeveloperUiKeys() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> scope = resolveBatch1Scope8896(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 342,
+        "Expected at least the 342 #8896 Batch 1 keys (318 #/A/B + 24 partials), got "
+            + scope.size());
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : SHIP_MATRIX_21_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(),
+        "DeveloperUi.tmx #8896 Batch 1 keys missing non-blank ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Guards the #7116 cache/TMX agreement for the #8896 Batch 1 back-fill: every cached non-{@code
+   * lou} ship-matrix segment for the Batch 1 keys must match the shipped TMX segment, otherwise a
+   * pipeline re-run could write a different rendering over the shipped translation.
+   */
+  @Test
+  public void batch1Translations_cacheAgreesWithShippedTmx() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    int verified = 0;
+    for (String tuid : resolveBatch1Scope8896(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null || IDENTITY_EN_SEGMENTS.contains(en)) {
+        continue;
+      }
+      for (String lang : SHIP_MATRIX_21_LOCALES) {
+        if ("lou".equals(lang)) {
+          continue;
+        }
+        String cachedValue = cached.get(translateCacheKey(en, lang));
+        if (cachedValue == null) {
+          continue;
+        }
+        String tmxValue = byLang.get(lang);
+        if (!cachedValue.equals(tmxValue)) {
+          offenders.add(tuid + " [" + lang + "] cache=" + cachedValue + " tmx=" + tmxValue);
+        } else {
+          verified++;
+        }
+      }
+    }
+    assertTrue(
+        verified >= 6448,
+        "Expected at least the 6448 #8896 Batch 1 non-lou cache entries to be verified, got "
+            + verified);
+    assertTrue(
+        offenders.isEmpty(),
+        "i18n_translate.json cache disagrees with DeveloperUi.tmx #8896 back-fill: " + offenders);
+  }
+
+  /** MessageFormat placeholders in every translated DeveloperUi segment match its en-us source. */
+  @Test
+  public void developerTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> entry : segsByTuid.entrySet()) {
+      Map<String, String> byLang = entry.getValue();
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractPlaceholdersSorted(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      for (Map.Entry<String, String> seg : byLang.entrySet()) {
+        if ("en-us".equals(seg.getKey())) {
+          continue;
+        }
+        List<String> actual = extractPlaceholdersSorted(seg.getValue());
+        if (!expected.equals(actual)) {
+          offenders.add(
+              entry.getKey()
+                  + " ["
+                  + seg.getKey()
+                  + "] expected="
+                  + expected
+                  + " actual="
+                  + actual);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  private static List<String> resolveBatch1Scope8896(Set<String> developerTuids) {
+    Set<String> scope = new LinkedHashSet<>();
+    for (String tuid : developerTuids) {
+      if (!tuid.startsWith(PREFIX)) {
+        continue;
+      }
+      String name = tuid.substring(PREFIX.length());
+      if (name.isEmpty()) {
+        continue;
+      }
+      char first = name.charAt(0);
+      char upper = Character.toUpperCase(first);
+      if (!Character.isLetter(first) || upper == 'A' || upper == 'B') {
+        scope.add(tuid);
+      }
+    }
+    for (String name : PARTIAL_KEYS_8896) {
+      scope.add(PREFIX + name);
+    }
+    return scope.stream().sorted().toList();
+  }
+
+  private static List<String> extractPlaceholdersSorted(String text) {
+    List<String> out = new ArrayList<>();
+    Matcher matcher = PLACEHOLDER_TOKEN.matcher(text);
+    while (matcher.find()) {
+      out.add(matcher.group());
+    }
+    Collections.sort(out);
+    return out;
+  }
+
+  private static Map<String, Map<String, String>> loadDeveloperSegmentsByTuid(Document doc) {
+    Map<String, Map<String, String>> byTuid = new LinkedHashMap<>();
+    NodeList tus = doc.getElementsByTagName("tu");
+    for (int i = 0; i < tus.getLength(); i++) {
+      Element tu = (Element) tus.item(i);
+      String tuid = tu.getAttribute("tuid");
+      if (!tuid.startsWith(PREFIX)) {
+        continue;
+      }
+      Map<String, String> byLang = byTuid.computeIfAbsent(tuid, k -> new LinkedHashMap<>());
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        String lang = tuv.getAttribute("xml:lang");
+        if (lang == null || lang.isBlank()) {
+          lang = tuv.getAttribute("lang");
+        }
+        NodeList segs = tuv.getElementsByTagName("seg");
+        if (segs.getLength() > 0 && lang != null && !lang.isBlank()) {
+          byLang.put(lang.toLowerCase(Locale.ROOT), segs.item(0).getTextContent());
+        }
+      }
+    }
+    return byTuid;
+  }
+
+  /** Mirror of {@code i18n_translate.cache_key}: {@code sha256(target + "\0" + text)}. */
+  private static String translateCacheKey(String text, String target) throws Exception {
+    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    digest.update(target.getBytes(StandardCharsets.UTF_8));
+    digest.update((byte) 0);
+    digest.update(text.getBytes(StandardCharsets.UTF_8));
+    return HexFormat.of().formatHex(digest.digest());
+  }
+
+  /**
+   * Resolve {@code scripts/cache/i18n_translate.json} portably: prefer the module-relative path
+   * (Maven surefire runs with the module dir as CWD), then fall back to repo-root-relative.
+   */
+  private static Path resolveTranslateCache() {
+    Path[] candidates =
+        new Path[] {
+          Paths.get("scripts", "cache", "i18n_translate.json"),
+          Paths.get("modules", "perc-i18n", "scripts", "cache", "i18n_translate.json"),
+        };
+    for (Path c : candidates) {
+      Path abs = c.toAbsolutePath().normalize();
+      if (Files.isRegularFile(abs)) {
+        return abs;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Parse a flat JSON {@code {"key": "value", ...}} object. Only string keys/values are supported;
+   * the checked-in translation cache has that shape.
+   */
+  private static Map<String, String> parseFlatJsonStringMap(Path json) throws Exception {
+    String raw = Files.readString(json, StandardCharsets.UTF_8).trim();
+    Map<String, String> map = new LinkedHashMap<>();
+    int[] pos = {0};
+    skipWs(raw, pos);
+    expect(raw, pos, '{');
+    skipWs(raw, pos);
+    if (peek(raw, pos) == '}') {
+      return map;
+    }
+    while (true) {
+      skipWs(raw, pos);
+      String key = readJsonString(raw, pos);
+      skipWs(raw, pos);
+      expect(raw, pos, ':');
+      skipWs(raw, pos);
+      String value = readJsonString(raw, pos);
+      map.put(key, value);
+      skipWs(raw, pos);
+      char c = peek(raw, pos);
+      if (c == ',') {
+        pos[0]++;
+        continue;
+      }
+      if (c == '}') {
+        break;
+      }
+      throw new IllegalArgumentException("Unexpected char '" + c + "' in cache JSON");
+    }
+    return map;
+  }
+
+  private static void skipWs(String raw, int[] pos) {
+    while (pos[0] < raw.length()
+        && (raw.charAt(pos[0]) == ' '
+            || raw.charAt(pos[0]) == '\n'
+            || raw.charAt(pos[0]) == '\r'
+            || raw.charAt(pos[0]) == '\t')) {
+      pos[0]++;
+    }
+  }
+
+  private static char peek(String raw, int[] pos) {
+    return pos[0] < raw.length() ? raw.charAt(pos[0]) : '\0';
+  }
+
+  private static void expect(String raw, int[] pos, char expected) {
+    if (peek(raw, pos) != expected) {
+      throw new IllegalArgumentException(
+          "Expected '" + expected + "' at " + pos[0] + " but found '" + peek(raw, pos) + "'");
+    }
+    pos[0]++;
+  }
+
+  private static String readJsonString(String raw, int[] pos) {
+    expect(raw, pos, '"');
+    StringBuilder sb = new StringBuilder();
+    while (pos[0] < raw.length()) {
+      char c = raw.charAt(pos[0]++);
+      if (c == '"') {
+        return sb.toString();
+      }
+      if (c != '\\') {
+        sb.append(c);
+        continue;
+      }
+      if (pos[0] >= raw.length()) {
+        break;
+      }
+      char esc = raw.charAt(pos[0]++);
+      switch (esc) {
+        case '"' -> sb.append('"');
+        case '\\' -> sb.append('\\');
+        case '/' -> sb.append('/');
+        case 'b' -> sb.append('\b');
+        case 'f' -> sb.append('\f');
+        case 'n' -> sb.append('\n');
+        case 'r' -> sb.append('\r');
+        case 't' -> sb.append('\t');
+        case 'u' -> {
+          if (pos[0] + 4 > raw.length()) {
+            throw new IllegalArgumentException("Truncated unicode escape in cache JSON");
+          }
+          sb.append((char) Integer.parseInt(raw.substring(pos[0], pos[0] + 4), 16));
+          pos[0] += 4;
+        }
+        default -> throw new IllegalArgumentException("Invalid JSON escape \\" + esc);
+      }
+    }
+    throw new IllegalArgumentException("Unterminated JSON string in cache JSON");
   }
 
   private static Map<String, List<String>> loadDeveloperEnSegments(Document doc) {
