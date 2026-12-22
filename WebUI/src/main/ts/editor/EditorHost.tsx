@@ -283,9 +283,11 @@ import {
   publishEditorItem,
   removeEditorItemFromStaging,
   resolveEditorPublishKind,
+  runEditorStage,
   stageEditorItem,
   takedownEditorItem,
   type EditorPublishKind,
+  type EditorStageOutcome,
 } from "./editorPublish";
 import { ScheduleDatesDialog } from "../contentExplorer/ScheduleDatesDialog";
 import type { ItemScheduleDates } from "../contentExplorer/itemScheduleDates";
@@ -5705,6 +5707,29 @@ export function EditorHost({
     }
   }
 
+  /** Map a {@link runEditorStage} outcome onto stage state (#8850). */
+  function applyEditorStageOutcome(outcome: EditorStageOutcome): void {
+    switch (outcome.status) {
+      case "unavailable":
+        setStageDone(false);
+        setStageErrorDetail("");
+        setStageErrorKey(EDITOR_MSG.STAGE_UNAVAILABLE);
+        break;
+      case "not-staged":
+        setStageErrorKey(EDITOR_MSG.STAGE_UNAVAILABLE);
+        break;
+      case "staged":
+        setStageDone(true);
+        break;
+      case "failed":
+        setStageErrorDetail(outcome.detail);
+        setStageErrorKey(EDITOR_MSG.STAGE_FAILED);
+        break;
+      case "cancelled":
+        break;
+    }
+  }
+
   async function handleStage(): Promise<void> {
     if (contentId == null) {
       return;
@@ -5714,33 +5739,22 @@ export function EditorHost({
       id: itemId,
       allowedTemplateCount,
     });
-    if (!canStageFromEditor(mode, kind)) {
-      setStageDone(false);
-      setStageErrorDetail("");
-      setStageErrorKey(EDITOR_MSG.STAGE_UNAVAILABLE);
-      return;
-    }
-    const confirmFn = confirmStage ?? editorConfirmDialogs.confirm;
-    if (!(await confirmFn(message(EDITOR_MSG.CONFIRM_STAGE)))) {
-      return;
-    }
-    setStageBusy(true);
-    setStageDone(false);
-    setStageErrorKey(null);
-    setStageErrorDetail("");
-    try {
-      const staged = await stageItem(itemId, kind);
-      if (!staged) {
-        setStageErrorKey(EDITOR_MSG.STAGE_UNAVAILABLE);
-        return;
-      }
-      setStageDone(true);
-    } catch (err) {
-      setStageErrorDetail(formatApiError(err, message(EDITOR_MSG.STAGE_FAILED)));
-      setStageErrorKey(EDITOR_MSG.STAGE_FAILED);
-    } finally {
-      setStageBusy(false);
-    }
+    const outcome = await runEditorStage({
+      eligible: canStageFromEditor(mode, kind),
+      confirm: async () =>
+        (confirmStage ?? editorConfirmDialogs.confirm)(
+          message(EDITOR_MSG.CONFIRM_STAGE),
+        ),
+      stage: () => stageItem(itemId, kind),
+      onStart: () => {
+        setStageBusy(true);
+        setStageDone(false);
+        setStageErrorKey(null);
+        setStageErrorDetail("");
+      },
+      onSettled: () => setStageBusy(false),
+    });
+    applyEditorStageOutcome(outcome);
   }
 
   async function handleRemoveFromStaging(): Promise<void> {

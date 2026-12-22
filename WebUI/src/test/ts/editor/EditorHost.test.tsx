@@ -11279,6 +11279,43 @@ describe("EditorHost stage the open item (#4915)", () => {
     expect(screen.getByTestId("editor-stage-done").textContent).toBe("");
   });
 
+  it("shows Stage unavailable (no detail) when stageItem resolves false (#8850)", async () => {
+    const stageItem = vi.fn().mockResolvedValue(false);
+    render(
+      <MemoryRouter initialEntries={["/editor?contentId=42&mode=edit"]}>
+        <Routes>
+          <Route
+            path="/editor"
+            element={
+              <EditorHost
+                checkout={vi.fn().mockResolvedValue(undefined)}
+                loadFields={vi.fn().mockResolvedValue(fields)}
+                loadType={async () => titleType()}
+                stageItem={stageItem}
+                confirmStage={() => true}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-stage-item")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-stage-item"));
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-stage-error").textContent).toMatch(
+        /only available for saved pages and assets/i,
+      );
+    });
+    expect(stageItem).toHaveBeenCalledWith("42", "page");
+    expect(screen.getByTestId("editor-stage-done").textContent).toBe("");
+    // No failure detail is appended on the unavailable path (#8850).
+    expect(screen.getByTestId("editor-stage-error").textContent).not.toMatch(
+      /Could not stage/,
+    );
+  });
+
   it("hides Stage for a template and in view mode", async () => {
     const stageItem = vi.fn();
     const templateFields = { ...fields, contentType: "percTemplate" };

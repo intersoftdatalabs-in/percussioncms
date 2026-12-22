@@ -230,6 +230,77 @@ export async function stageEditorItem(
 }
 
 /**
+ * Outcome of one editor Stage attempt (see {@link runEditorStage}).
+ *
+ * <p>{@code unavailable} covers both the pre-confirm eligibility gate and a
+ * stage call that resolves {@code false} only when the caller maps them
+ * alike; {@link runEditorStage} keeps them distinct ({@code unavailable}
+ * vs {@code not-staged}) so the host can preserve its original state
+ * updates exactly.</p>
+ */
+export type EditorStageOutcome =
+  | { readonly status: "unavailable" }
+  | { readonly status: "cancelled" }
+  | { readonly status: "staged" }
+  | { readonly status: "not-staged" }
+  | { readonly status: "failed"; readonly detail: string };
+
+/**
+ * User-visible detail for a failed Stage attempt. Delegates to
+ * {@link formatApiError} with the {@code STAGE_FAILED} fallback, exactly as
+ * the inline EditorHost catch block did before extraction (#8850): a plain
+ * {@code Error} surfaces its message, an HTTP error surfaces its status,
+ * and a session-redirect error falls back to the stage-failed copy (the
+ * stage path never suppresses it).
+ */
+export function formatEditorStageFailure(err: unknown): string {
+  return formatApiError(err, message(EDITOR_MSG.STAGE_FAILED));
+}
+
+/**
+ * Run one editor Stage attempt: eligibility gate, confirm, busy hooks, and
+ * the stage call, returning the outcome instead of touching host state.
+ *
+ * <p>Extracted from EditorHost {@code handleStage} (#8850) to bring the
+ * reported {@code complexity.cognitive} finding under threshold while
+ * preserving behavior exactly:</p>
+ * <ul>
+ *   <li>ineligible: {@code confirm} and {@code stage} are never called and
+ *   neither hook runs;</li>
+ *   <li>confirm declined: {@code stage} is never called and neither hook
+ *   runs;</li>
+ *   <li>otherwise {@code onStart} runs before {@code stage}, and
+ *   {@code onSettled} runs exactly once afterwards (success, {@code false}
+ *   result, or thrown error — the host's {@code finally} busy reset);</li>
+ *   <li>a thrown error becomes {@code failed} with
+ *   {@link formatEditorStageFailure} detail; no error is swallowed.</li>
+ * </ul>
+ */
+export async function runEditorStage(args: {
+  eligible: boolean;
+  confirm: () => Promise<boolean>;
+  stage: () => Promise<boolean>;
+  onStart: () => void;
+  onSettled: () => void;
+}): Promise<EditorStageOutcome> {
+  if (!args.eligible) {
+    return { status: "unavailable" };
+  }
+  if (!(await args.confirm())) {
+    return { status: "cancelled" };
+  }
+  args.onStart();
+  try {
+    const staged = await args.stage();
+    return staged ? { status: "staged" } : { status: "not-staged" };
+  } catch (err) {
+    return { status: "failed", detail: formatEditorStageFailure(err) };
+  } finally {
+    args.onSettled();
+  }
+}
+
+/**
  * Same eligibility as {@link canStageFromEditor}. Removing from staging is
  * not Take down and is not available in view or promote mode.
  */
