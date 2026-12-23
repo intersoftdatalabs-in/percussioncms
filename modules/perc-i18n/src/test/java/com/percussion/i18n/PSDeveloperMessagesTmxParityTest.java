@@ -30,10 +30,12 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -57,9 +59,16 @@ import org.xml.sax.InputSource;
  * Locale}; batch C (#8682) added {@code Locale auto-translations cleared.} through {@code Search
  * title, id, or text}; batch D (#8683) adds the remaining keys ({@code Section} through the end of
  * the namespace) and locks 100% parity. This test asserts every referenced {@code
- * perc.ui.developer@*} key has an exact {@code en-us} entry in {@code DeveloperUi.tmx}. It is an
- * English-catalog parity guard only: non-en locales back-fill later via {@code
- * i18n_translate.py}, so no non-en (or {@code lou}) segment is required here.
+ * perc.ui.developer@*} key has an exact {@code en-us} entry in {@code DeveloperUi.tmx}.
+ *
+ * <p>Non-en Batch 1 back-fill (issue #8896, parent #1690) translates the former partial TUs plus
+ * every missing-all key whose name starts with a non-alpha character or {@code A}/{@code B} (342
+ * keys total: 24 former partials + 318 {@code #}/A/B keys) across all 21 ship-matrix locales
+ * ({@code ar}, {@code bn}, {@code de}, {@code es}, {@code fr}, {@code he}, {@code hi}, {@code
+ * it}, {@code ja-jp}, {@code lou}, {@code nb}, {@code nl}, {@code pl}, {@code pt}, {@code ru},
+ * {@code sv}, {@code te}, {@code tr}, {@code uk}, {@code zh-cn}, {@code zh-tw}). The Batch 1
+ * guards below assert 21-locale non-blank coverage for those keys, zero remaining partial TUs,
+ * placeholder preservation, and shared-cache agreement with the shipped TMX segments.
  */
 public class PSDeveloperMessagesTmxParityTest {
 
@@ -89,6 +98,194 @@ public class PSDeveloperMessagesTmxParityTest {
           PREFIX
               + "This section is planned for Developer P0. See"
               + " docs/ai-generated/tasks/developer-module-p0 and docs/developer-module.");
+
+  /** 21 ship-matrix locales back-filled by issue #8896 (Batch 1, parent #1690). */
+  private static final List<String> SHIP_MATRIX_21_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Technical/identity en-us segments that stay byte-identical in every locale: JSON schema
+   * samples, a JSONPath expression, a relative document path, and a YAML config filename.
+   */
+  private static final Set<String> IDENTITY_EN_SEGMENTS =
+      Set.of(
+          "{\"type\":\"object\",\"required\":[\"address\"]}",
+          "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}",
+          "$.data.items",
+          "../sys_cx/mainpage.html",
+          "_config.yaml");
+
+  /**
+   * The 24 partial TUs in {@code DeveloperUi.tmx} at the #8896 baseline (missing at least one of
+   * the 21 ship-matrix locales, not all 21). They are pinned explicitly because after Batch 1 no
+   * TU is partial, so they can no longer be derived from the TMX gap state.
+   */
+  private static final List<String> PARTIAL_KEYS_8896 =
+      List.of(
+          "Per-object ACL entry add/remove remains a separate object editor slice",
+          "Usable for content",
+          "New-search defaults",
+          "Check Content Explorer searches offered as new search for this community, then save. An"
+              + " empty set clears explicit defaults. This list does not create searches — use"
+              + " Developer Searches.",
+          "Unsaved new-search default changes.",
+          "Loading new-search defaults...",
+          "Could not load new-search defaults.",
+          "No searches in the catalog. Create searches under Developer Searches, then return"
+              + " here.",
+          "Save new-search defaults",
+          "New-search defaults saved.",
+          "New-search defaults saved ({0} searches).",
+          "New-search defaults cleared.",
+          "Could not save new-search defaults.",
+          "Unknown search in the default set.",
+          "Could not save new-search defaults; a design lock is required or held by another"
+              + " user.",
+          "Search name",
+          "Usage flags",
+          "Choose where this display format is available. Usage flags are saved with the format.",
+          "Categorized",
+          "Flat",
+          "Text",
+          "Number",
+          "Date",
+          "Image");
+
+  /**
+   * Copy-paste / executable literals embedded in DeveloperUi segments that must stay
+   * byte-identical in every locale (PR #8911 Erlang BLOCK): the {@code
+   * builtin/pipeline/sys_markResult} PIPE_HOOKS_REF_PLACEHOLDER example, the {@code
+   * Java/global/percussion/itemfilter} extension-name prefix (trailing ellipsis style varies by
+   * locale, so only the prefix is guarded), the {@code application/json} Accept value and {@code
+   * pages/result.xsl} relative path, the {@code :param} named-parameter token, the {@code
+   * meta.<key>} pipeline-hook condition subject ({@code meta.} is the literal prefix
+   * {@code PSPipelineHookCondition.parseSubject} accepts), , the {@code $db.action} binding
+   * identifier, and the {@code true}/{@code false} literals in the BOOLEAN hook-parameter
+   * validation message ({@code PSPipelineHookParameterResolver.coerceBoolean} accepts only the
+   * English literals, case-insensitively, so translating them — as Batch 1 did in 15 locales —
+   * would leave a message naming values the resolver itself rejects), the {@code
+   * pipeline-binary-fixture} bundled-fixture path token ({@code
+   * PSPipelineBinaryPath.isBundledFixture} matches it case-sensitively via {@code equals}, so
+   * the 16 locales that translated/transliterated it pointed operators at a nonexistent
+   * literal path), the {@code en-us} example locale code, the {@code fieldType} REST property
+   * name, the {@code sourceKind=asyncapi-yaml} assignment, the {@code CD-08} detail-section
+   * code, the canonical {@code AnyCommunity} principal name, the {@code AsyncAPI} proper name,
+   * and the {@code llms.txt}/{@code OpenAPI YAML}/{@code AsyncAPI YAML}/{@code GraphQL SDL}
+   * source-kind names in the Virtual Site build list (all restored in the round-2 same-pass
+   * sweep of this PR's diff), the {@code none}/{@code row}/{@code all} transaction-mode
+   * vocabulary in the PIPE_TX_SCOPE_HINT guidance and the leading {@code all} mode token in
+   * the PIPE_TX_SCOPE_MODE_ALL label ({@code PipelineTransactionMode.MODE_NONE/ROW/ALL} is a
+   * closed vocabulary — unknown modes fail closed with 400 — so Batch 1 translating the mode
+   * identifiers themselves, and inverting the {@code none} clause in bn/hi/he/ja-jp/zh-cn/zh-tw
+   * so mode {@code none} read as "no one commits each plan" instead of auto-committing each
+   * plan independently, pointed operators at mode names the scope selector never shows;
+   * round-3 Erlang BLOCK), the {@code SELECT}/{@code DISTINCT} SQL keywords in the
+   * PIPE_SELECTOR_HINT guidance ({@code PSPipelineSqlPlanner.validateNativeSelectStatement}
+   * accepts only statements starting with {@code SELECT} or {@code WITH}, {@code SELECT} is
+   * typed verbatim into the native SQL statement field, and the {@code @DISTINCT} flag label
+   * stays the literal {@code DISTINCT} in every locale), the {@code FAIL}/{@code CONTINUE}
+   * onError policies in the PIPE_HOOKS_HINT guidance ({@code pipelineHooks.ts}
+   * {@code HOOK_ON_ERROR_FAIL}/{@code HOOK_ON_ERROR_CONTINUE} and
+   * {@code PSPipelineHooksValidator} enforce exactly those literals), and the {@code
+   * QUERY}/{@code UPDATE}/{@code BINARY} kind selectors in the PIPE_RES_CRUD_HINT guidance
+   * ({@code PipelineDetailPanel.tsx} hardcodes those literal {@code <option>} values and
+   * {@code PipelineResourceIr.KIND_QUERY}/{@code KIND_UPDATE}/{@code KIND_BINARY} are the
+   * closed kind vocabulary) — Batch 1 translated these in bn/hi/te, bn/hi, and
+   * es/zh-cn/zh-tw respectively (round-4 Erlang BLOCK). Machine
+   * translation must translate only the surrounding prose; if any of these is translated or
+   * transliterated the shipped example value can no longer be copied into its field verbatim.
+   * Descriptive prose acronyms (for example {@code DML/DDL} or {@code TO/CC}) are intentionally
+   * not in this map — they are not values a user types or copies.
+   */
+  private static final Map<String, List<String>> EMBEDDED_EXECUTABLE_LITERALS_BY_EN =
+      new LinkedHashMap<>();
+
+  static {
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "builtin/pipeline/sys_markResult or extension FQN",
+        List.of("builtin/pipeline/sys_markResult"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Add, edit, or remove filter rule definitions and parameters. Save writes rules[] on the"
+            + " Admin item-filter PUT. Clear all rules and Save sends rules: []. Extension names"
+            + " are typically Java/global/percussion/itemfilter/…",
+        List.of("Java/global/percussion/itemfilter"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Associate a local XSL stylesheet with this resource. Test HTML applies the stylesheet"
+            + " merge. Use raw structured output to omit presentation so Test invoke returns JSON"
+            + " or XML without XSL. JSON (.json / Accept: application/json) never applies XSL even"
+            + " when a result page remains. Cloud URLs, credentials, and path traversal are"
+            + " rejected. Legacy file:pages/result.xsl values are normalized to the portable"
+            + " relative path; operators stage app-owned sheets under the pipeline store app"
+            + " directory.",
+        List.of("application/json", "pages/result.xsl"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Author a native single-SELECT statement (with :param bindings) and/or the DISTINCT flag."
+            + " DML/DDL, multi-statement, and non-SELECT SQL are rejected. Blank statement clears"
+            + " native execution; saving reloads the IR.",
+        List.of(":param", "SELECT", "DISTINCT"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Attach ordered pre/post lifecycle hooks to this native resource. Each hook takes an"
+            + " extension reference, typed named parameters, an optional condition over request"
+            + " params (or meta.<key> for post hooks), and a FAIL or CONTINUE error policy."
+            + " Saving reloads the IR; Test invoke records hook trace.",
+        List.of("meta.<key>", "FAIL", "CONTINUE"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Add, rename, or remove native pipeline resources (QUERY, UPDATE, BINARY).",
+        List.of("QUERY", "UPDATE", "BINARY"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put("Action ($db.action)", List.of("$db.action"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "BOOLEAN hook parameter values must be true or false.", List.of("true", "false"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Attach a portable-safe local fixture path (bundled token pipeline-binary-fixture)."
+            + " Cloud URLs, credentials, and path traversal are rejected. Retrieve returns"
+            + " fixture bytes — missing files are 404, not invented content.",
+        List.of("pipeline-binary-fixture"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Add locale code, e.g. en-us", List.of("en-us"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "After lock, pick origin (system or shared) and a catalog field, or type a name."
+            + " Include keeps the origin (not copied as local). Duplicate or unlocked is 409."
+            + " Unknown catalog field is 404. Invalid fieldType is 400.",
+        List.of("fieldType"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "AsyncAPI YAML uses the root path only (no Git remote). Point at a local AsyncAPI 2/3"
+            + " YAML fixture directory (asyncapi.yaml or _config.yaml asyncapi.file). Save"
+            + " sourceKind=asyncapi-yaml, then Build Virtual Site, then Preview assembled"
+            + " site. Publish Virtual Site copies assembled files to the Site filesystem"
+            + " target after a local AsyncAPI YAML Build. Missing build stays unavailable."
+            + " Live spec fetches, remote URLs, and credentials are never sent on the REST"
+            + " envelope.",
+        List.of("sourceKind=asyncapi-yaml"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Admin: add or remove content types by name, then save. Save replaces the allowed set"
+            + " for this workflow (server locks each affected content type). Content-type side"
+            + " editing remains on Content Type detail (CD-08).",
+        List.of("CD-08"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Add AnyCommunity entry", List.of("AnyCommunity"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put("AsyncAPI YAML", List.of("AsyncAPI"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Builds this Virtual Site using saved source properties, then copies assembled files"
+            + " to the Site filesystem publish location (Git filesystem, CSV filesystem, SQL"
+            + " database, HTTP JSON, Object storage, RSS / Atom, iCalendar, Sitemap XML,"
+            + " Robots.txt, llms.txt, OpenAPI YAML, AsyncAPI YAML, GraphQL SDL, or JSON"
+            + " Schema). Requires Admin. Traditional repository Sites do not show this"
+            + " control.",
+        List.of("llms.txt", "OpenAPI YAML", "AsyncAPI YAML", "GraphQL SDL"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Atomicity for multi-plan update mutations on this native update resource: none commits"
+            + " each plan independently, row commits each plan in its own transaction, all shares"
+            + " one transaction so any failure rolls back every plan, including multi-table"
+            + " fan-out writes (TXN-02). Unknown modes are rejected; classic XML Applications are"
+            + " not rewritten.",
+        List.of("none", "row", "all"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "all — one transaction, roll back all on failure", List.of("all"));
+  }
+
+  private static final Pattern PLACEHOLDER_TOKEN = Pattern.compile("\\{[0-9]+(?:,[0-9]+)*\\}");
 
   private static final Pattern DOUBLE_QUOTED_LITERAL =
       Pattern.compile("\"(?:[^\"\\\\\\r\\n]|\\\\.)*\"");
@@ -172,6 +369,355 @@ public class PSDeveloperMessagesTmxParityTest {
     assertTrue(
         present.isEmpty(),
         "DeveloperUi.tmx still carries retired #8685 gap/placeholder keys: " + present);
+  }
+
+  /**
+   * Issue #8896 (Batch 1, parent #1690): every former partial TU and every missing-all key whose
+   * name starts with a non-alphabetic character or {@code A}/{@code B} has a non-blank segment in
+   * all 21 ship-matrix locales.
+   */
+  @Test
+  public void batch1NonEnLocales_haveNonBlankCoverageForDeveloperUiKeys() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> scope = resolveBatch1Scope8896(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 342,
+        "Expected at least the 342 #8896 Batch 1 keys (318 #/A/B + 24 partials), got "
+            + scope.size());
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : SHIP_MATRIX_21_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(),
+        "DeveloperUi.tmx #8896 Batch 1 keys missing non-blank ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Guards the #7116 cache/TMX agreement for the #8896 Batch 1 back-fill: every cached non-{@code
+   * lou} ship-matrix segment for the Batch 1 keys must match the shipped TMX segment, otherwise a
+   * pipeline re-run could write a different rendering over the shipped translation.
+   */
+  @Test
+  public void batch1Translations_cacheAgreesWithShippedTmx() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    int verified = 0;
+    for (String tuid : resolveBatch1Scope8896(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null || IDENTITY_EN_SEGMENTS.contains(en)) {
+        continue;
+      }
+      for (String lang : SHIP_MATRIX_21_LOCALES) {
+        if ("lou".equals(lang)) {
+          continue;
+        }
+        String cachedValue = cached.get(translateCacheKey(en, lang));
+        if (cachedValue == null) {
+          continue;
+        }
+        String tmxValue = byLang.get(lang);
+        if (!cachedValue.equals(tmxValue)) {
+          offenders.add(tuid + " [" + lang + "] cache=" + cachedValue + " tmx=" + tmxValue);
+        } else {
+          verified++;
+        }
+      }
+    }
+    assertTrue(
+        verified >= 6448,
+        "Expected at least the 6448 #8896 Batch 1 non-lou cache entries to be verified, got "
+            + verified);
+    assertTrue(
+        offenders.isEmpty(),
+        "i18n_translate.json cache disagrees with DeveloperUi.tmx #8896 back-fill: " + offenders);
+  }
+
+  /** MessageFormat placeholders in every translated DeveloperUi segment match its en-us source. */
+  @Test
+  public void developerTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> entry : segsByTuid.entrySet()) {
+      Map<String, String> byLang = entry.getValue();
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractPlaceholdersSorted(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      for (Map.Entry<String, String> seg : byLang.entrySet()) {
+        if ("en-us".equals(seg.getKey())) {
+          continue;
+        }
+        List<String> actual = extractPlaceholdersSorted(seg.getValue());
+        if (!expected.equals(actual)) {
+          offenders.add(
+              entry.getKey()
+                  + " ["
+                  + seg.getKey()
+                  + "] expected="
+                  + expected
+                  + " actual="
+                  + actual);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  /**
+   * Embedded-identifier preservation (PR #8911 Erlang BLOCK): executable/copy-paste literals in
+   * {@link #EMBEDDED_EXECUTABLE_LITERALS_BY_EN} must appear byte-identically in every locale
+   * segment present for their TU. The Batch 1 machine translation corrupted {@code
+   * builtin/pipeline/sys_markResult} in 13 locales (including altering the identifier itself to
+   * {@code sys_markResultat} in {@code nb}); the shipped hook-reference example must remain
+   * copyable verbatim, with only the surrounding {@code or extension FQN} prose translated.
+   * Presence is boundary-aware via {@link #containsAsToken} (not plain {@code contains}): a
+   * glued occurrence such as {@code sys_markResulteller} in {@code nb} contains the literal as
+   * a prefix substring yet is not the token, so it must fail. The round-2 corruptions of
+   * {@code meta.<key>} (bn/hi/ru/te/es/sv) and {@code $db.action} (es/hi/it/pl) are covered by
+   * the corresponding map entries. The {@code true}/{@code false} map entry covers the
+   * Phase-7 peer-review corruption of the BOOLEAN validation message (translated in 15 locales:
+   * ar/bn/de/es/fr/he/hi/nb/nl/pt/ru/sv/te/tr/uk). The {@code pipeline-binary-fixture} entry
+   * covers the round-2 re-review corruption (translated/transliterated in 16 locales:
+   * ar/bn/de/es/he/hi/ja-jp/nb/nl/pl/ru/sv/te/tr/zh-cn/zh-tw), and the remaining entries cover
+   * same-class tokens found by the round-2 sweep of this PR's diff ({@code en-us} example in
+   * 13 locales, {@code fieldType} in 17, {@code sourceKind=} capitalisation in tr, {@code
+   * CD-08} transliteration in hi, {@code AnyCommunity} in hi/te, {@code AsyncAPI} heading in
+   * es/it/ja-jp/ru/zh-cn/zh-tw, and the garbled/dropped proper names in the Virtual Site build
+   * list in bn/te/he/nb). The round-3 entries cover the {@code none}/{@code row}/{@code all}
+   * PipelineTransactionMode closed vocabulary in the PIPE_TX_SCOPE_HINT guidance (missing in
+   * 21/20/21 locales, semantically inverted for {@code none} in bn/hi/he/ja-jp/zh-cn/zh-tw)
+   * and the leading {@code all} token of the PIPE_TX_SCOPE_MODE_ALL label (missing in 17
+   * locales). The round-4 entries extend the PIPE_SELECTOR_HINT entry with {@code SELECT}
+   * (missing in bn/hi/te) and {@code DISTINCT} (missing in te), extend the PIPE_HOOKS_HINT
+   * entry with {@code FAIL}/{@code CONTINUE} (missing in bn/hi), and add {@code
+   * QUERY}/{@code UPDATE}/{@code BINARY} for PIPE_RES_CRUD_HINT (translated in
+   * es/zh-cn/zh-tw).
+   */
+  @Test
+  public void developerTranslations_preserveEmbeddedExecutableLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, List<String>> entry : EMBEDDED_EXECUTABLE_LITERALS_BY_EN.entrySet()) {
+      String tuid = PREFIX + entry.getKey();
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      if (byLang == null) {
+        offenders.add(tuid + " [missing TU]");
+        continue;
+      }
+      String en = byLang.get("en-us");
+      for (String literal : entry.getValue()) {
+        if (en == null || !containsAsToken(en, literal)) {
+          offenders.add(tuid + " [en-us] source segment no longer carries literal: " + literal);
+        }
+      }
+      for (Map.Entry<String, String> seg : byLang.entrySet()) {
+        for (String literal : entry.getValue()) {
+          if (seg.getValue() == null || !containsAsToken(seg.getValue(), literal)) {
+            offenders.add(
+                tuid
+                    + " ["
+                    + seg.getKey()
+                    + "] missing literal "
+                    + literal
+                    + ": "
+                    + seg.getValue());
+          }
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx translations altered embedded executable literals (must stay"
+            + " byte-identical in every locale): "
+            + offenders);
+  }
+
+  private static List<String> resolveBatch1Scope8896(Set<String> developerTuids) {
+    Set<String> scope = new LinkedHashSet<>();
+    for (String tuid : developerTuids) {
+      if (!tuid.startsWith(PREFIX)) {
+        continue;
+      }
+      String name = tuid.substring(PREFIX.length());
+      if (name.isEmpty()) {
+        continue;
+      }
+      char first = name.charAt(0);
+      char upper = Character.toUpperCase(first);
+      if (!Character.isLetter(first) || upper == 'A' || upper == 'B') {
+        scope.add(tuid);
+      }
+    }
+    for (String name : PARTIAL_KEYS_8896) {
+      scope.add(PREFIX + name);
+    }
+    return scope.stream().sorted().toList();
+  }
+
+  private static List<String> extractPlaceholdersSorted(String text) {
+    List<String> out = new ArrayList<>();
+    Matcher matcher = PLACEHOLDER_TOKEN.matcher(text);
+    while (matcher.find()) {
+      out.add(matcher.group());
+    }
+    Collections.sort(out);
+    return out;
+  }
+
+  private static Map<String, Map<String, String>> loadDeveloperSegmentsByTuid(Document doc) {
+    Map<String, Map<String, String>> byTuid = new LinkedHashMap<>();
+    NodeList tus = doc.getElementsByTagName("tu");
+    for (int i = 0; i < tus.getLength(); i++) {
+      Element tu = (Element) tus.item(i);
+      String tuid = tu.getAttribute("tuid");
+      if (!tuid.startsWith(PREFIX)) {
+        continue;
+      }
+      Map<String, String> byLang = byTuid.computeIfAbsent(tuid, k -> new LinkedHashMap<>());
+      NodeList tuvs = tu.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        String lang = tuv.getAttribute("xml:lang");
+        if (lang == null || lang.isBlank()) {
+          lang = tuv.getAttribute("lang");
+        }
+        NodeList segs = tuv.getElementsByTagName("seg");
+        if (segs.getLength() > 0 && lang != null && !lang.isBlank()) {
+          byLang.put(lang.toLowerCase(Locale.ROOT), segs.item(0).getTextContent());
+        }
+      }
+    }
+    return byTuid;
+  }
+
+  /**
+   * Parse a flat JSON {@code {"key": "value", ...}} object. Only string keys/values are supported;
+   * the checked-in translation cache has that shape.
+   */
+  private static Map<String, String> parseFlatJsonStringMap(Path json) throws Exception {
+    String raw = Files.readString(json, StandardCharsets.UTF_8).trim();
+    Map<String, String> map = new LinkedHashMap<>();
+    int[] pos = {0};
+    skipWs(raw, pos);
+    expect(raw, pos, '{');
+    skipWs(raw, pos);
+    if (peek(raw, pos) == '}') {
+      return map;
+    }
+    while (true) {
+      skipWs(raw, pos);
+      String key = readJsonString(raw, pos);
+      skipWs(raw, pos);
+      expect(raw, pos, ':');
+      skipWs(raw, pos);
+      String value = readJsonString(raw, pos);
+      map.put(key, value);
+      skipWs(raw, pos);
+      char c = peek(raw, pos);
+      if (c == ',') {
+        pos[0]++;
+        continue;
+      }
+      if (c == '}') {
+        break;
+      }
+      throw new IllegalArgumentException("Unexpected char '" + c + "' in cache JSON");
+    }
+    return map;
+  }
+
+  private static void skipWs(String raw, int[] pos) {
+    while (pos[0] < raw.length()
+        && (raw.charAt(pos[0]) == ' '
+            || raw.charAt(pos[0]) == '\n'
+            || raw.charAt(pos[0]) == '\r'
+            || raw.charAt(pos[0]) == '\t')) {
+      pos[0]++;
+    }
+  }
+
+  private static char peek(String raw, int[] pos) {
+    return pos[0] < raw.length() ? raw.charAt(pos[0]) : '\0';
+  }
+
+  private static void expect(String raw, int[] pos, char expected) {
+    if (peek(raw, pos) != expected) {
+      throw new IllegalArgumentException(
+          "Expected '" + expected + "' at " + pos[0] + " but found '" + peek(raw, pos) + "'");
+    }
+    pos[0]++;
+  }
+
+  private static String readJsonString(String raw, int[] pos) {
+    expect(raw, pos, '"');
+    StringBuilder sb = new StringBuilder();
+    while (pos[0] < raw.length()) {
+      char c = raw.charAt(pos[0]++);
+      if (c == '"') {
+        return sb.toString();
+      }
+      if (c != '\\') {
+        sb.append(c);
+        continue;
+      }
+      if (pos[0] >= raw.length()) {
+        break;
+      }
+      char esc = raw.charAt(pos[0]++);
+      switch (esc) {
+        case '"' -> sb.append('"');
+        case '\\' -> sb.append('\\');
+        case '/' -> sb.append('/');
+        case 'b' -> sb.append('\b');
+        case 'f' -> sb.append('\f');
+        case 'n' -> sb.append('\n');
+        case 'r' -> sb.append('\r');
+        case 't' -> sb.append('\t');
+        case 'u' -> {
+          if (pos[0] + 4 > raw.length()) {
+            throw new IllegalArgumentException("Truncated unicode escape in cache JSON");
+          }
+          sb.append((char) Integer.parseInt(raw.substring(pos[0], pos[0] + 4), 16));
+          pos[0] += 4;
+        }
+        default -> throw new IllegalArgumentException("Invalid JSON escape \\" + esc);
+      }
+    }
+    throw new IllegalArgumentException("Unterminated JSON string in cache JSON");
   }
 
   /**
