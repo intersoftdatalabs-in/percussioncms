@@ -4377,12 +4377,12 @@
       <tuv xml:lang="de"><seg>Workflow wird geladen…</seg></tuv>
       <tuv xml:lang="es"><seg>Cargando flujo de trabajo…</seg></tuv>
       <tuv xml:lang="fr"><seg>Chargement du flux de travail…</seg></tuv>
-      <tuv xml:lang="hi"><seg>वर्कफ़्लो लोड हो रहा है...</seg></tuv>
+      <tuv xml:lang="hi"><seg>वर्कफ़्लो लोड हो रहा है…</seg></tuv>
       <tuv xml:lang="it"><seg>Caricamento del flusso di lavoro…</seg></tuv>
       <tuv xml:lang="nl"><seg>Werkstroom laden…</seg></tuv>
       <tuv xml:lang="pt"><seg>Carregando fluxo de trabalho…</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>正在載入工作流程...</seg></tuv>
-    <tuv xml:lang="ru"><seg>Загрузка рабочего процесса…</seg></tuv><tuv xml:lang="he"><seg>טוען זרימת עבודה...</seg></tuv><tuv xml:lang="uk"><seg>Завантаження робочого процесу…</seg></tuv><tuv xml:lang="lou"><seg>Chajman workflow…</seg></tuv><tuv xml:lang="pl"><seg>Ładowanie przepływu pracy…</seg></tuv><tuv xml:lang="tr"><seg>İş akışı yükleniyor…</seg></tuv><tuv xml:lang="te"><seg>వర్క్‌ఫ్లో లోడ్ అవుతోంది…</seg></tuv><tuv xml:lang="zh-cn"><seg>正在加载工作流程...</seg></tuv><tuv xml:lang="ja-jp"><seg>ワークフローを読み込み中…</seg></tuv><tuv xml:lang="nb"><seg>Laster inn arbeidsflyt …</seg></tuv><tuv xml:lang="sv"><seg>Läser in arbetsflöde...</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>正在載入工作流程…</seg></tuv>
+    <tuv xml:lang="ru"><seg>Загрузка рабочего процесса…</seg></tuv><tuv xml:lang="he"><seg>טוען זרימת עבודה…</seg></tuv><tuv xml:lang="uk"><seg>Завантаження робочого процесу…</seg></tuv><tuv xml:lang="lou"><seg>Chajman workflow…</seg></tuv><tuv xml:lang="pl"><seg>Ładowanie przepływu pracy…</seg></tuv><tuv xml:lang="tr"><seg>İş akışı yükleniyor…</seg></tuv><tuv xml:lang="te"><seg>వర్క్‌ఫ్లో లోడ్ అవుతోంది…</seg></tuv><tuv xml:lang="zh-cn"><seg>正在加载工作流程…</seg></tuv><tuv xml:lang="ja-jp"><seg>ワークフローを読み込み中…</seg></tuv><tuv xml:lang="nb"><seg>Laster inn arbeidsflyt …</seg></tuv><tuv xml:lang="sv"><seg>Läser in arbetsflöde…</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Could not load workflow.">
       <tuv xml:lang="en-us"><seg>Could not load workflow.</seg></tuv>
       <tuv xml:lang="ar"><seg>لا يمكن تحميل سير العمل.</seg></tuv>
