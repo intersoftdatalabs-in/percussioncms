@@ -1109,6 +1109,198 @@ public class PSDeveloperMessagesTmxParityTest {
         "DeveloperUi.tmx D-G translations altered MessageFormat placeholders: " + offenders);
   }
 
+  /** 21 ship-matrix locales back-filled by issue #8898 (Batch 3, parent #1690). */
+  private static final List<String> BATCH3_SHIP_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Issue #8898 (Batch 3, parent #1690): all H/I/J/K/L Developer keys have non-blank segments in
+   * all 21 ship-matrix locales.
+   */
+  @Test
+  public void batch3DeveloperTranslations_haveAll21ShipLocales() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> scope = resolveBatch3Scope8898(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 383,
+        "Expected at least 383 H-L Developer keys (319 missing-all + 64 already complete), got "
+            + scope.size());
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : BATCH3_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(), "DeveloperUi.tmx H-L keys missing 21-locale ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Issue #8898 embedded-literal guard: every executable literal, extension/FQN path, URL,
+   * identifier, code literal, generic acronym, locale tag, unit, and placeholder in an H-L en-us
+   * segment stays byte-identical in all 21 locales. Reuses the #8897 {@link
+   * #BATCH2_EMBEDDED_LITERAL} pattern and boundary-aware {@link #containsAsToken} so glued
+   * corruptions (such as the #8914 {@code PUT.../systemdef/...} class) fail; the two plain-prose
+   * slash pairs {@code input/output} and {@code pre/post} are exempted via {@link
+   * #extractBatch3EmbeddedLiterals}.
+   */
+  @Test
+  public void batch3DeveloperTranslations_preserveEmbeddedLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch3Scope8898(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> literals = extractBatch3EmbeddedLiterals(en);
+      if (literals.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH3_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : literals) {
+          if (!containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] dropped embedded literal '" + literal + "'");
+          }
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 62,
+        "Expected at least 62 H-L Developer keys with embedded literals, got " + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx H-L translations altered embedded literals: " + offenders);
+  }
+
+  /** Issue #8898: MessageFormat placeholders in H-L translations match the en-us source. */
+  @Test
+  public void batch3DeveloperTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch3Scope8898(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractBatch2Placeholders(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH3_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          continue;
+        }
+        List<String> actual = extractBatch2Placeholders(seg);
+        if (!expected.equals(actual)) {
+          offenders.add(
+              tuid + " [" + lang + "] expected=" + expected + " actual=" + actual);
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 5,
+        "Expected at least 5 H-L Developer keys with MessageFormat placeholders, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx H-L translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  /**
+   * Batch 3 (#8898) technical/example segments that stay byte-identical to en-us in every locale
+   * because they are literal tokens/examples rather than prose: {@code ltr} is the locale
+   * text-direction code shown as the select option label, {@code items} is an example resource
+   * name placeholder, {@code ITEMS.NAME:asc} is the sort-column syntax example ({@code
+   * column:asc|desc}), and {@code id, orderId, customerName} is an example list of field names
+   * shown in the mapper guess placeholder. Machine translation rendered {@code ltr} as litres in
+   * several locales, so these are pinned verbatim.
+   */
+  @Test
+  public void batch3DeveloperTranslations_keepTechnicalExamplesVerbatim() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put(PREFIX + "ltr", "ltr");
+    expected.put(PREFIX + "items", "items");
+    expected.put(PREFIX + "ITEMS.NAME:asc", "ITEMS.NAME:asc");
+    expected.put(PREFIX + "id, orderId, customerName", "id, orderId, customerName");
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      Map<String, String> byLang = segsByTuid.get(entry.getKey());
+      if (byLang == null) {
+        offenders.add(entry.getKey() + " [missing TU]");
+        continue;
+      }
+      for (String lang : BATCH3_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (!entry.getValue().equals(seg)) {
+          offenders.add(
+              entry.getKey()
+                  + " ["
+                  + lang
+                  + "] expected="
+                  + entry.getValue()
+                  + " actual="
+                  + seg);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx H-L technical examples were translated: " + offenders);
+  }
+
+  private static List<String> resolveBatch3Scope8898(Set<String> developerTuids) {
+    return developerTuids.stream()
+        .filter(tuid -> tuid.startsWith(PREFIX))
+        .filter(
+            tuid -> {
+              String name = tuid.substring(PREFIX.length());
+              if (name.isEmpty()) {
+                return false;
+              }
+              char first = name.charAt(0);
+              return Character.isLetter(first)
+                  && "HIJKL".indexOf(Character.toUpperCase(first)) >= 0;
+            })
+        .sorted()
+        .toList();
+  }
+
   private static List<String> resolveBatch2Scope8897(Set<String> developerTuids) {
     return developerTuids.stream()
         .filter(tuid -> tuid.startsWith(PREFIX))
@@ -1154,6 +1346,25 @@ public class PSDeveloperMessagesTmxParityTest {
         || (c >= '0' && c <= '9')
         || c == '_'
         || c == '$';
+  }
+
+  /**
+   * Batch 3 (#8898) prose slash-pairs in the H-L range that are ordinary shorthand, not executable
+   * literals: {@code input/output} and {@code pre/post} are translated naturally by the pipeline
+   * (they are not values a user types or copies), so they are exempt from the #8897 literal-
+   * presence guard that would otherwise match them through its path alternative.
+   */
+  private static final Set<String> BATCH3_PROSE_SLASH_EXEMPTIONS =
+      Set.of("input/output", "pre/post");
+
+  private static List<String> extractBatch3EmbeddedLiterals(String text) {
+    List<String> out = new ArrayList<>();
+    for (String token : extractBatch2EmbeddedLiterals(text)) {
+      if (!BATCH3_PROSE_SLASH_EXEMPTIONS.contains(token)) {
+        out.add(token);
+      }
+    }
+    return out;
   }
 
   private static List<String> extractBatch2EmbeddedLiterals(String text) {
