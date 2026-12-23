@@ -16,6 +16,7 @@
  */
 package com.percussion.i18n;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,7 +28,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -169,6 +172,44 @@ public class PSDeveloperMessagesTmxParityTest {
     assertTrue(
         present.isEmpty(),
         "DeveloperUi.tmx still carries retired #8685 gap/placeholder keys: " + present);
+  }
+
+  /**
+   * #8920: the French {@code perc.ui.developer@Slots} segment read "Machines à sous" (gambling
+   * machines) instead of template slots. It now ships "Emplacements" (matching {@code
+   * perc.ui.design.modern@Slots} in {@code CmsUi.tmx}, #8913) and the checked-in translate cache
+   * agrees for {@code fr} plus the cached {@code fr-fr}/{@code fr-ca} targets so a re-translate
+   * cannot resurrect the wrong sense. No {@code fr-fr}/{@code fr-ca} segment ships for this TU;
+   * if one is added it must use the template-slot sense too.
+   */
+  @Test
+  public void slotsFrTranslation_matchesTemplateSenseAndCache() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> slots = segments.get(PREFIX + "Slots");
+    assertNotNull(slots, "DeveloperUi.tmx missing perc.ui.developer@Slots");
+    assertEquals("Slots", slots.get("en-us"));
+    assertEquals("Emplacements", slots.get("fr"), "DeveloperUi.tmx fr Slots segment");
+    for (String regional : List.of("fr-fr", "fr-ca")) {
+      String seg = slots.get(regional);
+      if (seg != null) {
+        assertEquals("Emplacements", seg, "DeveloperUi.tmx " + regional + " Slots segment");
+      }
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (String target : List.of("fr", "fr-fr", "fr-ca")) {
+      String key = translateCacheKey("Slots", target);
+      assertTrue(
+          cache.contains("\"" + key + "\": \"Emplacements\""),
+          "i18n_translate.json " + target + " Slots cache entry must be \"Emplacements\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"Machines à sous\""),
+          "i18n_translate.json " + target + " Slots cache entry resurrected gambling sense");
+    }
   }
 
   private static Map<String, List<String>> loadDeveloperEnSegments(Document doc) {
@@ -590,6 +631,34 @@ public class PSDeveloperMessagesTmxParityTest {
     }
     out.sort(null);
     return out;
+  }
+
+  /** Mirror of {@code i18n_translate.cache_key}: {@code sha256(target + "\\0" + text)}. */
+  private static String translateCacheKey(String text, String target) throws Exception {
+    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    digest.update(target.getBytes(StandardCharsets.UTF_8));
+    digest.update((byte) 0);
+    digest.update(text.getBytes(StandardCharsets.UTF_8));
+    return HexFormat.of().formatHex(digest.digest());
+  }
+
+  /**
+   * Resolve {@code scripts/cache/i18n_translate.json} portably: prefer the module-relative path
+   * (Maven surefire runs with the module dir as CWD), then fall back to repo-root-relative.
+   */
+  private static Path resolveTranslateCache() {
+    Path[] candidates =
+        new Path[] {
+          Paths.get("scripts", "cache", "i18n_translate.json"),
+          Paths.get("modules", "perc-i18n", "scripts", "cache", "i18n_translate.json"),
+        };
+    for (Path c : candidates) {
+      Path abs = c.toAbsolutePath().normalize();
+      if (Files.isRegularFile(abs)) {
+        return abs;
+      }
+    }
+    return null;
   }
 
   private static Map<String, Map<String, String>> loadDeveloperSegmentsForBatch2(Document doc) {
