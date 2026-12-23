@@ -1164,15 +1164,15 @@
     <tu tuid="perc.ui.developer@Loading templates…">
       <tuv xml:lang="en-us"><seg>Loading templates…</seg></tuv>
       <tuv xml:lang="ar"><seg>جارٍ تحميل القوالب…</seg></tuv>
-      <tuv xml:lang="bn"><seg>টেমপ্লেট লোড হচ্ছে...</seg></tuv>
+      <tuv xml:lang="bn"><seg>টেমপ্লেট লোড হচ্ছে…</seg></tuv>
       <tuv xml:lang="es"><seg>Cargando plantillas…</seg></tuv>
       <tuv xml:lang="fr"><seg>Chargement des modèles…</seg></tuv>
-      <tuv xml:lang="hi"><seg>टेम्प्लेट लोड हो रहे हैं...</seg></tuv>
+      <tuv xml:lang="hi"><seg>टेम्प्लेट लोड हो रहे हैं…</seg></tuv>
       <tuv xml:lang="it"><seg>Caricamento modelli…</seg></tuv>
       <tuv xml:lang="nl"><seg>Sjablonen laden…</seg></tuv>
-      <tuv xml:lang="te"><seg>టెంప్లేట్‌లను లోడ్ చేస్తోంది...</seg></tuv>
+      <tuv xml:lang="te"><seg>టెంప్లేట్‌లను లోడ్ చేస్తోంది…</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>正在加載模板...</seg></tuv>
-    <tuv xml:lang="ru"><seg>Загрузка шаблонов…</seg></tuv><tuv xml:lang="he"><seg>טוען תבניות...</seg></tuv><tuv xml:lang="uk"><seg>Завантаження шаблонів…</seg></tuv><tuv xml:lang="lou"><seg>Chajman modèl-yé…</seg></tuv><tuv xml:lang="pl"><seg>Ładowanie szablonów…</seg></tuv><tuv xml:lang="tr"><seg>Şablonlar yükleniyor…</seg></tuv><tuv xml:lang="de"><seg>Vorlagen werden geladen…</seg></tuv><tuv xml:lang="zh-cn"><seg>正在加载模板...</seg></tuv><tuv xml:lang="ja-jp"><seg>テンプレートを読み込み中…</seg></tuv><tuv xml:lang="nb"><seg>Laster inn maler …</seg></tuv><tuv xml:lang="pt"><seg>Carregando modelos…</seg></tuv><tuv xml:lang="sv"><seg>Laddar mallar...</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Загрузка шаблонов…</seg></tuv><tuv xml:lang="he"><seg>טוען תבניות…</seg></tuv><tuv xml:lang="uk"><seg>Завантаження шаблонів…</seg></tuv><tuv xml:lang="lou"><seg>Chajman modèl-yé…</seg></tuv><tuv xml:lang="pl"><seg>Ładowanie szablonów…</seg></tuv><tuv xml:lang="tr"><seg>Şablonlar yükleniyor…</seg></tuv><tuv xml:lang="de"><seg>Vorlagen werden geladen…</seg></tuv><tuv xml:lang="zh-cn"><seg>正在加载模板…</seg></tuv><tuv xml:lang="ja-jp"><seg>テンプレートを読み込み中…</seg></tuv><tuv xml:lang="nb"><seg>Laster inn maler …</seg></tuv><tuv xml:lang="pt"><seg>Carregando modelos…</seg></tuv><tuv xml:lang="sv"><seg>Laddar mallar…</seg></tuv></tu>
     <tu tuid="perc.ui.developer@No templates returned.">
       <tuv xml:lang="en-us"><seg>No templates returned.</seg></tuv>
       <tuv xml:lang="ar"><seg>لم يتم إرجاع أي قوالب.</seg></tuv>
@@ -2188,15 +2188,15 @@
     <tu tuid="perc.ui.developer@Creating…">
       <tuv xml:lang="en-us"><seg>Creating…</seg></tuv>
       <tuv xml:lang="ar"><seg>جارٍ الإنشاء…</seg></tuv>
-      <tuv xml:lang="bn"><seg>তৈরি করা হচ্ছে...</seg></tuv>
+      <tuv xml:lang="bn"><seg>তৈরি করা হচ্ছে…</seg></tuv>
       <tuv xml:lang="es"><seg>Creando…</seg></tuv>
       <tuv xml:lang="fr"><seg>Création…</seg></tuv>
-      <tuv xml:lang="hi"><seg>बनाया जा रहा है...</seg></tuv>
-      <tuv xml:lang="it"><seg>Creazione...</seg></tuv>
+      <tuv xml:lang="hi"><seg>बनाया जा रहा है…</seg></tuv>
+      <tuv xml:lang="it"><seg>Creazione…</seg></tuv>
       <tuv xml:lang="nl"><seg>Creëren…</seg></tuv>
-      <tuv xml:lang="te"><seg>సృష్టిస్తోంది...</seg></tuv>
+      <tuv xml:lang="te"><seg>సృష్టిస్తోంది…</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>創造……</seg></tuv>
-    <tuv xml:lang="ru"><seg>Создание…</seg></tuv><tuv xml:lang="he"><seg>יוצר...</seg></tuv><tuv xml:lang="uk"><seg>Створення…</seg></tuv><tuv xml:lang="lou"><seg>Creating…</seg></tuv><tuv xml:lang="pl"><seg>Tworzenie…</seg></tuv><tuv xml:lang="tr"><seg>Oluşturuluyor…</seg></tuv><tuv xml:lang="de"><seg>Erstellen…</seg></tuv><tuv xml:lang="zh-cn"><seg>创造……</seg></tuv><tuv xml:lang="ja-jp"><seg>作成…</seg></tuv><tuv xml:lang="nb"><seg>Oppretter …</seg></tuv><tuv xml:lang="pt"><seg>Criando…</seg></tuv><tuv xml:lang="sv"><seg>Skapande…</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Создание…</seg></tuv><tuv xml:lang="he"><seg>יוצר…</seg></tuv><tuv xml:lang="uk"><seg>Створення…</seg></tuv><tuv xml:lang="lou"><seg>Creating…</seg></tuv><tuv xml:lang="pl"><seg>Tworzenie…</seg></tuv><tuv xml:lang="tr"><seg>Oluşturuluyor…</seg></tuv><tuv xml:lang="de"><seg>Erstellen…</seg></tuv><tuv xml:lang="zh-cn"><seg>创造……</seg></tuv><tuv xml:lang="ja-jp"><seg>作成…</seg></tuv><tuv xml:lang="nb"><seg>Oppretter …</seg></tuv><tuv xml:lang="pt"><seg>Criando…</seg></tuv><tuv xml:lang="sv"><seg>Skapande…</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Create ACL">
       <tuv xml:lang="en-us"><seg>Create ACL</seg></tuv>
       <tuv xml:lang="ar"><seg>إنشاء قائمة التحكم بالوصول (ACL).</seg></tuv>
@@ -5316,7 +5316,7 @@
     <tuv xml:lang="lou"><seg>Number</seg></tuv><tuv xml:lang="ar"><seg>رقم</seg></tuv><tuv xml:lang="bn"><seg>সংখ্যা</seg></tuv><tuv xml:lang="de"><seg>Nummer</seg></tuv><tuv xml:lang="es"><seg>Número</seg></tuv><tuv xml:lang="fr"><seg>Nombre</seg></tuv><tuv xml:lang="he"><seg>מִספָּר</seg></tuv><tuv xml:lang="hi"><seg>संख्या</seg></tuv><tuv xml:lang="it"><seg>Numero</seg></tuv><tuv xml:lang="ja-jp"><seg>番号</seg></tuv><tuv xml:lang="nb"><seg>Tall</seg></tuv><tuv xml:lang="nl"><seg>Nummer</seg></tuv><tuv xml:lang="pl"><seg>Numer</seg></tuv><tuv xml:lang="pt"><seg>Número</seg></tuv><tuv xml:lang="ru"><seg>Число</seg></tuv><tuv xml:lang="sv"><seg>Antal</seg></tuv><tuv xml:lang="te"><seg>సంఖ్య</seg></tuv><tuv xml:lang="tr"><seg>Sayı</seg></tuv><tuv xml:lang="uk"><seg>Номер</seg></tuv><tuv xml:lang="zh-cn"><seg>数字</seg></tuv><tuv xml:lang="zh-tw"><seg>數字</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Date">
       <tuv xml:lang="en-us"><seg>Date</seg></tuv>
-    <tuv xml:lang="lou"><seg>Date</seg></tuv><tuv xml:lang="ar"><seg>تاريخ</seg></tuv><tuv xml:lang="bn"><seg>তারিখ</seg></tuv><tuv xml:lang="de"><seg>Datum</seg></tuv><tuv xml:lang="es"><seg>Fecha</seg></tuv><tuv xml:lang="fr"><seg>Date</seg></tuv><tuv xml:lang="he"><seg>תַאֲרִיך</seg></tuv><tuv xml:lang="hi"><seg>तारीख</seg></tuv><tuv xml:lang="it"><seg>Data</seg></tuv><tuv xml:lang="ja-jp"><seg>日付</seg></tuv><tuv xml:lang="nb"><seg>Dato</seg></tuv><tuv xml:lang="nl"><seg>Datum</seg></tuv><tuv xml:lang="pl"><seg>Data</seg></tuv><tuv xml:lang="pt"><seg>Data</seg></tuv><tuv xml:lang="ru"><seg>Дата</seg></tuv><tuv xml:lang="sv"><seg>Datum</seg></tuv><tuv xml:lang="te"><seg>తేదీ</seg></tuv><tuv xml:lang="tr"><seg>Tarih</seg></tuv><tuv xml:lang="uk"><seg>Дата</seg></tuv><tuv xml:lang="zh-cn"><seg>日期</seg></tuv><tuv xml:lang="zh-tw"><seg>日期</seg></tuv></tu>
+    <tuv xml:lang="lou"><seg>Dat</seg></tuv><tuv xml:lang="ar"><seg>تاريخ</seg></tuv><tuv xml:lang="bn"><seg>তারিখ</seg></tuv><tuv xml:lang="de"><seg>Datum</seg></tuv><tuv xml:lang="es"><seg>Fecha</seg></tuv><tuv xml:lang="fr"><seg>Date</seg></tuv><tuv xml:lang="he"><seg>תַאֲרִיך</seg></tuv><tuv xml:lang="hi"><seg>तारीख</seg></tuv><tuv xml:lang="it"><seg>Data</seg></tuv><tuv xml:lang="ja-jp"><seg>日付</seg></tuv><tuv xml:lang="nb"><seg>Dato</seg></tuv><tuv xml:lang="nl"><seg>Datum</seg></tuv><tuv xml:lang="pl"><seg>Data</seg></tuv><tuv xml:lang="pt"><seg>Data</seg></tuv><tuv xml:lang="ru"><seg>Дата</seg></tuv><tuv xml:lang="sv"><seg>Datum</seg></tuv><tuv xml:lang="te"><seg>తేదీ</seg></tuv><tuv xml:lang="tr"><seg>Tarih</seg></tuv><tuv xml:lang="uk"><seg>Дата</seg></tuv><tuv xml:lang="zh-cn"><seg>日期</seg></tuv><tuv xml:lang="zh-tw"><seg>日期</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Image">
       <tuv xml:lang="en-us"><seg>Image</seg></tuv>
     <tuv xml:lang="lou"><seg>Image</seg></tuv><tuv xml:lang="ar"><seg>صورة</seg></tuv><tuv xml:lang="bn"><seg>ছবি</seg></tuv><tuv xml:lang="de"><seg>Bild</seg></tuv><tuv xml:lang="es"><seg>Imagen</seg></tuv><tuv xml:lang="fr"><seg>Image</seg></tuv><tuv xml:lang="he"><seg>תְמוּנָה</seg></tuv><tuv xml:lang="hi"><seg>छवि</seg></tuv><tuv xml:lang="it"><seg>Immagine</seg></tuv><tuv xml:lang="ja-jp"><seg>画像</seg></tuv><tuv xml:lang="nb"><seg>Bilde</seg></tuv><tuv xml:lang="nl"><seg>Afbeelding</seg></tuv><tuv xml:lang="pl"><seg>Obraz</seg></tuv><tuv xml:lang="pt"><seg>Imagem</seg></tuv><tuv xml:lang="ru"><seg>Изображение</seg></tuv><tuv xml:lang="sv"><seg>Bild</seg></tuv><tuv xml:lang="te"><seg>చిత్రం</seg></tuv><tuv xml:lang="tr"><seg>Resim</seg></tuv><tuv xml:lang="uk"><seg>Зображення</seg></tuv><tuv xml:lang="zh-cn"><seg>图像</seg></tuv><tuv xml:lang="zh-tw"><seg>圖像</seg></tuv></tu>
