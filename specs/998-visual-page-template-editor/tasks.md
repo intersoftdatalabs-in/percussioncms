@@ -1,0 +1,42 @@
+# Tasks: Visual Item / Page / Template Editor (CM1 Parity)
+
+**Spec**: [spec.md](./spec.md) | **Plan**: [plan.md](./plan.md) | **Gap Matrix**: [checklists/cm1-parity-gap-matrix.md](./checklists/cm1-parity-gap-matrix.md)
+
+## Phase 1 — Parity Audit & Canvas Protocol
+
+- [ ] **T001**: Audit legacy CM1 `view=design` / `editTemplate` / `view=editor` screens and confirm every row in `checklists/cm1-parity-gap-matrix.md` (status, owner, FR mapping).
+- [ ] **T002**: Audit `rest/` (`PagesResource.java`, `TemplatesResource.java`, `AssetsResource.java`) and `sitemanage` template/page layout endpoints; list any missing OpenAPI operations for layout overrides and shared/local asset promotion/detachment.
+- [ ] **T003**: Design and implement typed, origin-checked iframe `postMessage` canvas protocol module (shared by `WebUI/src/main/ts/design/` and `WebUI/src/main/ts/assembly/`) with Vitest unit tests.
+- [ ] **T004**: Add shared responsive viewport preset helper (Desktop / Tablet / Mobile / Custom width) and keyboard focus-management helper with Vitest tests.
+
+## Phase 2 — Page Template Visual Layout Canvas
+
+- [ ] **T005**: Integrate live visual preview canvas alongside the region tree in `WebUI/src/main/ts/design/PageTemplateLayoutEditor.tsx` with bidirectional hover/select synchronization and Vitest tests.
+- [ ] **T006**: Add undo/redo history stack and dirty-state navigation guard to `pageTemplateLayoutModel.ts` / `PageTemplateLayoutEditor.tsx` with Vitest tests.
+- [ ] **T007**: Implement drag-and-drop region split/nest/reorder/remove on the canvas with accessible keyboard equivalents in the region tree.
+- [ ] **T008**: Implement searchable widget palette with drag-and-drop placement onto canvas regions and contextual widget configuration/properties drawer.
+- [ ] **T009**: Add CSS class/style override panel, live theme preview toggle, and responsive viewport switcher integrated with `PageTemplateMetadataPanel.tsx`.
+- [ ] **T010**: Add Playwright E2E coverage in `modules/perc-qa-automation/` for visual Page Template layout editing (create/edit region, drop widget, undo/redo, viewport switch, save, verify rendered output).
+
+## Phase 3 — Page Visual Editor (Content / Layout / Style)
+
+- [ ] **T011**: Unify checkout, dirty-state, autosave, and save/check-in state between `WebUI/src/main/ts/assembly/AssemblyHost.tsx` and `WebUI/src/main/ts/editor/` helpers (`editorCheckout.ts`, `editorSave.ts`, `editorAutosave.ts`).
+- [ ] **T012**: Add CM1-parity **Content / Layout / Style** mode tabs to `AssemblyHost.tsx` with Vitest tests and i18n keys (`ASSEMBLY_MSG` / `EDITOR_MSG`).
+- [ ] **T013**: Complete **Content** mode inline editing for rich HTML (`RichTextToolbar.tsx`/TipTap), images (with alt text via `imageAlt.ts`), raw HTML, and custom widget fields with validation and discard support.
+- [ ] **T014**: Implement **Layout** mode page-level region/widget overrides in unlocked template regions (preserving locked template regions as read-only) with save persistence and unit tests.
+- [ ] **T015**: Implement **Style** mode CSS class/override controls and theme preview for pages.
+- [ ] **T016**: Wire `EditorPageMetadataPanel.tsx`, `EditorWorkflowPanel.tsx`, `EditorPublishNowDialog.tsx`, and `AssemblyCompareHost.tsx` cleanly into the visual page editor chrome.
+- [ ] **T017**: Add Playwright E2E coverage in `modules/perc-qa-automation/` for Page visual editing across Content, Layout, and Style modes, metadata/SEO update, workflow transition, and Publish Now.
+
+## Phase 4 — Shared/Local Assets & Generic Rhythmyx Items
+
+- [ ] **T018**: Implement any missing backend REST endpoints (OpenAPI + `sitemanage` adaptor + Spring test stub + Mockito/adaptor tests) for promoting local assets to shared and detaching shared assets to local.
+- [ ] **T019**: Add Shared vs. Local asset badges, promote/detach actions, and usage/impact drawer (`EditorSiteImpactPanel.tsx`) inside the visual editor.
+- [ ] **T020**: Implement drag-and-drop shared asset placement from `WebUI/src/main/ts/contentBrowser/` onto compatible regions/widgets on pages.
+- [ ] **T021**: Verify and tighten routing for non-page Rhythmyx items and non-page templates (Velocity, snippet, binary) across `EditorHost.tsx`, `AssemblyHost.tsx`, and `TemplateSourceEditor.tsx` with Vitest + Playwright tests.
+
+## Phase 5 — Cutover, QA Parity Sign-Off & Documentation
+
+- [ ] **T022**: Retire remaining legacy jQuery/Dojo fallbacks for `view=editor`, `view=design`, and `editTemplate` on accepted flows.
+- [ ] **T023**: Update `product-docs/8.2/admin/` (`design-templates.md`, `content-editor.md`, `content-explorer.md`) to document visual Page/Template editing and shared/local asset workflows; run `scripts/ci-smoke-product-docs.sh` (or `.bat`).
+- [ ] **T024**: Complete human QA parity sign-off and update all rows in `checklists/cm1-parity-gap-matrix.md` to **Present** with PR and test evidence.
