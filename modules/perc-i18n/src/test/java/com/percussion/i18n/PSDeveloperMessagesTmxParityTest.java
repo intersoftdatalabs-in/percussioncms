@@ -1333,6 +1333,14 @@ public class PSDeveloperMessagesTmxParityTest {
    * variable/operator/value order and are unchanged. The cache agrees in both TUs so a
    * re-translate cannot resurrect the reversed order. Mirrors {@link
    * #autoTranslationsLockedSetTranslation_matchesSetSenseAndCache()}.
+   *
+   * <p>Erlang re-review on PR #8945 head {@code 8968e44} found the same reversal in the
+   * sibling Clauses conditional-help TU ("Clauses are variable operator value joined by
+   * AND/OR...") in ar/es/fr/he/it/pl/pt/ru/uk. That TU is pinned below (en3) with the
+   * same ordered triples ("variable operador valor", "variable opérateur valeur",
+   * "zmienna operator wartość", etc.), TMX and cache identically; bn, de, hi, ja-jp,
+   * lou, nb, nl, sv, te, tr, zh-cn, and zh-tw already present the three components in
+   * variable/operator/value order there and are unchanged.
    */
   @Test
   public void conditionalOperandOrderTranslation_matchesVariableOperatorValueOrderAndCache() throws Exception {
@@ -1340,6 +1348,8 @@ public class PSDeveloperMessagesTmxParityTest {
         + "ext:FQN. Named rule: ref:name.";
     String en2 = "Conditional: variable operator value. Extension: ext:FQN. Visibility cannot "
         + "use ref:.";
+    String en3 = "Clauses are variable operator value joined by AND/OR. The join on the last "
+        + "clause in a rule is ignored.";
     Map<String, String> expected1 = new LinkedHashMap<>();
     expected1.put("es", "Condicional: variable operador valor (e.g. sys_title <> \"\"). Extensión: "
         + "ext:FQN. Regla nombrada: ref:name.");
@@ -1412,6 +1422,44 @@ public class PSDeveloperMessagesTmxParityTest {
     wrongSense2.put("he", "מותנה: ערך אופרטור משתנה. הרחבה: ext:FQN. הראות אינה יכולה להשתמש ב-ref:.");
     wrongSense2.put("ru", "Условное: переменное значение оператора. Расширение: ext:FQN. Для видимости "
         + "нельзя использовать ref:.");
+    Map<String, String> expected3 = new LinkedHashMap<>();
+    expected3.put("es", "Las cláusulas son variable operador valor unidos por AND/OR. Se ignora "
+        + "la unión de la última cláusula de una regla.");
+    expected3.put("fr", "Les clauses sont variable opérateur valeur jointes par AND/OR. La jointure "
+        + "sur la dernière clause d'une règle est ignorée.");
+    expected3.put("it", "Le clausole sono variabile operatore valore uniti da AND/OR. Il join "
+        + "sull'ultima clausola di una regola viene ignorato.");
+    expected3.put("pt", "As cláusulas são variável operador valor unidos por AND/OR. A junção na "
+        + "última cláusula de uma regra é ignorada.");
+    expected3.put("pl", "Klauzule są zmienna operator wartość połączonymi operatorem AND/OR. "
+        + "Połączenie ostatniej klauzuli reguły jest ignorowane.");
+    expected3.put("uk", "Речення — це змінна оператор значення, об’єднане І/АБО. Об’єднання в "
+        + "останньому пункті правила ігнорується.");
+    expected3.put("ar", "الجمل هي المتغير العامل القيمة مرتبطة بـ AND/OR. يتم تجاهل الصلة الموجودة في "
+        + "الجملة الأخيرة في القاعدة.");
+    expected3.put("he", "סעיפים הם משתנה אופרטור ערך שמצטרף על ידי AND/OR. התעלמות מהצירוף בסעיף "
+        + "האחרון בכלל.");
+    expected3.put("ru", "Предложения представляют собой переменная оператор значение, соединенные "
+        + "оператором AND/OR. Соединение в последнем предложении правила игнорируется.");
+    Map<String, String> wrongSense3 = new LinkedHashMap<>();
+    wrongSense3.put("es", "Las cláusulas son valores de operadores variables unidos por AND/OR. Se "
+        + "ignora la unión de la última cláusula de una regla.");
+    wrongSense3.put("fr", "Les clauses sont des valeurs d'opérateur variables jointes par AND/OR. "
+        + "La jointure sur la dernière clause d'une règle est ignorée.");
+    wrongSense3.put("it", "Le clausole sono valori operatori variabili uniti da AND/OR. Il join "
+        + "sull'ultima clausola di una regola viene ignorato.");
+    wrongSense3.put("pt", "As cláusulas são valores de operadores variáveis \u200b\u200bunidos por AND/OR. "
+        + "A junção na última cláusula de uma regra é ignorada.");
+    wrongSense3.put("pl", "Klauzule są wartościami operatora zmiennej połączonymi operatorem AND/OR. "
+        + "Połączenie ostatniej klauzuli reguły jest ignorowane.");
+    wrongSense3.put("uk", "Речення — це значення оператора змінної, об’єднане І/АБО. Об’єднання в "
+        + "останньому пункті правила ігнорується.");
+    wrongSense3.put("ar", "الجمل هي قيمة مشغل متغيرة مرتبطة بـ AND/OR. يتم تجاهل الصلة الموجودة في "
+        + "الجملة الأخيرة في القاعدة.");
+    wrongSense3.put("he", "סעיפים הם ערך אופרטור משתנה שמצטרף על ידי AND/OR. התעלמות מהצירוף בסעיף "
+        + "האחרון בכלל.");
+    wrongSense3.put("ru", "Предложения представляют собой переменные значения оператора, соединенные "
+        + "оператором AND/OR. Соединение в последнем предложении правила игнорируется.");
     Path developerTmx = resolveDeveloperUiTmx();
     assertNotNull(developerTmx, "DeveloperUi.tmx not found");
     Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
@@ -1453,6 +1501,26 @@ public class PSDeveloperMessagesTmxParityTest {
           cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
           "i18n_translate.json " + entry.getKey() + " cache entry must be the variable-operator-value segment");
       String wrongJson = wrongSense2.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected reversed order");
+    }
+
+    Map<String, String> tu3 = segments.get(PREFIX + en3);
+    assertNotNull(tu3, "DeveloperUi.tmx missing " + PREFIX + en3);
+    assertEquals(en3, tu3.get("en-us"));
+    for (Map.Entry<String, String> entry : expected3.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu3.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected3.entrySet()) {
+      String key = translateCacheKey(en3, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the variable-operator-value segment");
+      String wrongJson = wrongSense3.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
       assertFalse(
           cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
           "i18n_translate.json " + entry.getKey() + " cache entry resurrected reversed order");

@@ -13220,25 +13220,25 @@
     </tu>
     <tu tuid="perc.ui.developer@Clauses are variable operator value joined by AND/OR. The join on the last clause in a rule is ignored.">
       <tuv xml:lang="en-us"><seg>Clauses are variable operator value joined by AND/OR. The join on the last clause in a rule is ignored.</seg></tuv>
-      <tuv xml:lang="ar"><seg>الجمل هي قيمة مشغل متغيرة مرتبطة بـ AND/OR. يتم تجاهل الصلة الموجودة في الجملة الأخيرة في القاعدة.</seg></tuv>
+      <tuv xml:lang="ar"><seg>الجمل هي المتغير العامل القيمة مرتبطة بـ AND/OR. يتم تجاهل الصلة الموجودة في الجملة الأخيرة في القاعدة.</seg></tuv>
       <tuv xml:lang="bn"><seg>ক্লজগুলি হল পরিবর্তনশীল অপারেটর মান যা AND/OR দ্বারা যুক্ত। একটি নিয়মের শেষ ধারায় যোগদান উপেক্ষা করা হয়।</seg></tuv>
       <tuv xml:lang="de"><seg>Klauseln sind variable Operatorwerte, die durch UND/ODER verbunden sind. Der Join der letzten Klausel in einer Regel wird ignoriert.</seg></tuv>
-      <tuv xml:lang="es"><seg>Las cláusulas son valores de operadores variables unidos por AND/OR. Se ignora la unión de la última cláusula de una regla.</seg></tuv>
-      <tuv xml:lang="fr"><seg>Les clauses sont des valeurs d'opérateur variables jointes par AND/OR. La jointure sur la dernière clause d'une règle est ignorée.</seg></tuv>
-      <tuv xml:lang="he"><seg>סעיפים הם ערך אופרטור משתנה שמצטרף על ידי AND/OR. התעלמות מהצירוף בסעיף האחרון בכלל.</seg></tuv>
+      <tuv xml:lang="es"><seg>Las cláusulas son variable operador valor unidos por AND/OR. Se ignora la unión de la última cláusula de una regla.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Les clauses sont variable opérateur valeur jointes par AND/OR. La jointure sur la dernière clause d'une règle est ignorée.</seg></tuv>
+      <tuv xml:lang="he"><seg>סעיפים הם משתנה אופרטור ערך שמצטרף על ידי AND/OR. התעלמות מהצירוף בסעיף האחרון בכלל.</seg></tuv>
       <tuv xml:lang="hi"><seg>क्लॉज़ वेरिएबल ऑपरेटर मान हैं जो AND/OR से जुड़ते हैं। किसी नियम में अंतिम खंड पर शामिल होने पर ध्यान नहीं दिया जाता है।</seg></tuv>
-      <tuv xml:lang="it"><seg>Le clausole sono valori operatori variabili uniti da AND/OR. Il join sull'ultima clausola di una regola viene ignorato.</seg></tuv>
+      <tuv xml:lang="it"><seg>Le clausole sono variabile operatore valore uniti da AND/OR. Il join sull'ultima clausola di una regola viene ignorato.</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>句は、AND/OR で結合された変数演算子の値です。ルールの最後の句の結合は無視されます。</seg></tuv>
       <tuv xml:lang="lou"><seg>Clauses sé variable operator value joined pa AND/OR. La join asou la last clause nan yon rule sé ignored.</seg></tuv>
       <tuv xml:lang="nb"><seg>Klausuler er variabel operatørverdi koblet sammen med AND/OR. Sammenføyningen på den siste setningen i en regel ignoreres.</seg></tuv>
       <tuv xml:lang="nl"><seg>Clausules zijn variabele operatorwaarden, vergezeld van AND/OR. De join op de laatste clausule in een regel wordt genegeerd.</seg></tuv>
-      <tuv xml:lang="pl"><seg>Klauzule są wartościami operatora zmiennej połączonymi operatorem AND/OR. Połączenie ostatniej klauzuli reguły jest ignorowane.</seg></tuv>
-      <tuv xml:lang="pt"><seg>As cláusulas são valores de operadores variáveis ​​unidos por AND/OR. A junção na última cláusula de uma regra é ignorada.</seg></tuv>
-      <tuv xml:lang="ru"><seg>Предложения представляют собой переменные значения оператора, соединенные оператором AND/OR. Соединение в последнем предложении правила игнорируется.</seg></tuv>
+      <tuv xml:lang="pl"><seg>Klauzule są zmienna operator wartość połączonymi operatorem AND/OR. Połączenie ostatniej klauzuli reguły jest ignorowane.</seg></tuv>
+      <tuv xml:lang="pt"><seg>As cláusulas são variável operador valor unidos por AND/OR. A junção na última cláusula de uma regra é ignorada.</seg></tuv>
+      <tuv xml:lang="ru"><seg>Предложения представляют собой переменная оператор значение, соединенные оператором AND/OR. Соединение в последнем предложении правила игнорируется.</seg></tuv>
       <tuv xml:lang="sv"><seg>Klausuler är variabelt operatorvärde sammanfogat av AND/OR. Sammanfogningen på den sista satsen i en regel ignoreras.</seg></tuv>
       <tuv xml:lang="te"><seg>నిబంధనలు వేరియబుల్ ఆపరేటర్ విలువ AND/OR ద్వారా చేరినవి. నియమంలోని చివరి నిబంధనలో చేరడం విస్మరించబడుతుంది.</seg></tuv>
       <tuv xml:lang="tr"><seg>Cümleler, AND/OR ile birleştirilen değişken operatör değerleridir. Bir kuraldaki son maddedeki birleştirme göz ardı edilir.</seg></tuv>
-      <tuv xml:lang="uk"><seg>Речення — це значення оператора змінної, об’єднане І/АБО. Об’єднання в останньому пункті правила ігнорується.</seg></tuv>
+      <tuv xml:lang="uk"><seg>Речення — це змінна оператор значення, об’єднане І/АБО. Об’єднання в останньому пункті правила ігнорується.</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>子句是由 AND/OR 连接的变量运算符值。规则中最后一个子句的连接将被忽略。</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>子句是由 AND/OR 連接的變量運算符值。規則中最後一個子句的連接將被忽略。</seg></tuv>
     </tu>
