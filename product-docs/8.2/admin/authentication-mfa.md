@@ -203,6 +203,60 @@ If **every** account with the `Admin` role has lost access to all enrolled authe
 4. **Sign in as the recovered administrator**, immediately enroll a fresh TOTP authenticator or passkey under **My profile → Security**, record the newly generated one-time recovery codes offline, and ensure a second break-glass administrator account also has enrolled MFA and offline recovery codes.
 5. **Restore strict policy:** Revert `auth.mfa.mode` (for example `required` or `cohort`) in `rxconfig/Server/server.properties`, restart `PercussionServer` if changed, and verify readiness under **Admin → System Tools → Auth & MFA Readiness**.
 
+## The Auth & MFA Readiness panel
+
+The readiness report is rendered by the **AuthReadinessPanel** in the modern admin UI, under
+**Admin → System Tools → Auth & MFA Readiness**. System Tools carries five tabs — Security Audit,
+Doctor, Variant Migration, Auth & MFA Readiness, and Server Console — and deep links select the
+Auth & MFA Readiness tab with the `auth-readiness` tool parameter. The panel requires the **Admin**
+role: signing in as a non-admin shows a forbidden-error banner instead of the report, and an
+expired session redirects to sign-in. A **Refresh** button reloads the report from the server.
+
+At the top, eight summary cards report the overall status (`PASS`, `WARN`, or `FAIL`), the MFA
+mode, the password-policy minimum length, the cluster key fingerprint, and four account counts:
+total accounts, ready accounts, MFA-enrolled accounts, and accounts with at least one email issue
+(missing + malformed + duplicate + unverified).
+
+### Infrastructure prerequisites
+
+The **Infrastructure prerequisites** table lists one row per check with a status badge, a short
+summary, and a remediation hint when the check is not passing. The checks are `AUTH_MAIL`,
+`PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`, `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`, and
+`AUTH_SCHEMA` (see **Rollout policy** and **Dedicated synchronous auth mail** above for the
+underlying `server.properties` keys).
+
+### Send test auth email
+
+The **Send test auth email** form sends a synchronous test message to a recipient address you
+enter (an empty recipient is rejected inline before anything is sent). The result line shows the
+server message together with the mail source that delivered it — the dedicated `auth.mail.*`
+configuration or the workflow SMTP fallback — so a `sent` result also proves which configuration
+is live. Delivery failures appear inline in red.
+
+### Accounts requiring remediation
+
+The accounts table lists every account that has at least one issue, with the count shown in the
+heading. The filter above the table narrows the list by issue code: `MISSING_EMAIL`,
+`MALFORMED_EMAIL`, `DUPLICATE_EMAIL`, `UNVERIFIED_EMAIL`, or `NO_MFA_ENROLLED` (the default `All
+issues` shows every flagged account). Each row shows the user name, provider type, email address,
+whether the email is verified, factor counts (`TOTP: n / Passkey: n`), and the issue codes. When
+the active filter matches nothing, the panel shows a no-issues message instead of an empty table.
+The **Recover** action on a row copies that user name into the break-glass recovery form below.
+
+### Break-glass MFA recovery form
+
+The recovery form at the bottom of the panel is the UI for **Admin break-glass MFA recovery**
+(documented above). Enter the target username and an identity verification note of at least 10
+characters — shorter notes are rejected inline — optionally tick **Reset MFA immediately**, and
+submit. If your step-up verification has expired, an inline step-up prompt appears first;
+verifying with a passkey, TOTP code, or recovery code resubmits the recovery automatically. On
+success the panel shows the server message and recovery mode and reloads the readiness report so
+the account counts reflect the change.
+
+The panel reads and writes through the Admin-only auth REST API: `GET
+/services/auth/admin/readiness`, `POST /services/auth/admin/mail/test`, and `POST
+/services/auth/admin/recovery`.
+
 ## Running the Admin Auth & MFA Readiness check
 
 1. Sign in as an **Admin** user and open **Admin → System Tools → Auth & MFA Readiness**.

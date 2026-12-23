@@ -173,7 +173,7 @@ and could not run. Bookmarks 301 to the SPA Explorer shell via
 |----------------------------------------|------------------------------------------------------------------|
 | `ps/widget/PSButton.css`               | Deleted with the `ps/` tree (#8541); its `.dojoButton` styles are gone. |
 | `ps/widget/Tree.css`                   | Deleted with the `ps/` tree (#8541); its `TreeV3` image references are gone. |
-| `css/aa/styles.css`                    | Survives with inert `.dojoButton` / `.dojoMenuBar2` / `.dojoSplitPane` / `.dojoFloatingPaneTitleBar` / `.dojoTabPaneWrapper` overrides (lines 45, 77, 82, 87, 91, 129). No Dojo runtime loads, so these selectors match nothing; residue only, not asserted by the retirement test. |
+| `css/aa/styles.css`                    | Survives with inert `.dojoButton` / `.PsDojoLabelText` / `.dojoMenuBar2` / `.dojoSplitPane` / `.dojoFloatingPaneTitleBar` / `.dojoTabPaneWrapper` overrides (lines 45, 72, 77, 82, 87, 91, 129). No Dojo runtime loads, so these selectors match nothing; residue only, not asserted by the retirement test. |
 
 #### Build files
 
@@ -360,7 +360,7 @@ RequireJS/Knockout contributor sources remain.
 **Bridge**: `window.PercModernUI.mount(elementId, componentName, props)` — legacy debt only; no
 product page mounts new bridge islands (SPA entries live in `app/routes.tsx` / `allowlists.ts`).
 
-**Registered components (31, `registry.ts:26-118`)**: `HelloWorld`, `Dashboard`,
+**Registered components (31, `registry.ts:27-116`)**: `HelloWorld`, `Dashboard`,
 `WorkflowStatusWidget`, `ActivityWidget`, `ProcessMonitorWidget`, `EffectivenessWidget`,
 `AssetsStatusWidget`, `BulkUploadWidget`, `ReportsWidget`, `TrafficWidget`, `HomeShell`,
 `PublishingShell`, `WidgetBuilderApp`, `ContentExplorerShell`,
