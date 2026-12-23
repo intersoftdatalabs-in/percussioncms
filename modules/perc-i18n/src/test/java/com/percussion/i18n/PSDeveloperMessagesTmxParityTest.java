@@ -1905,6 +1905,16 @@ public class PSDeveloperMessagesTmxParityTest {
       {"Packaged/system searches cannot be field-edited.", "de", "Paket- oder Systemsuchen können nicht bearbeitet werden.", "Packaged/system Suchen können nicht vor Ort bearbeitet werden."},
       {"Native IR imported.", "zh-cn", "已导入 Native IR。", "原生IR进口。"},
       {"Page Data Tank", "it", "Serbatoio dati pagina", "Pagina Serbatoio dati"},
+      {"New API key", "de", "Neuer API-Schlüssel", "Neue API-Taste"},
+      {"New API key", "es", "Nueva clave API", "Nueva tecla API"},
+      {"New API key", "fr", "Nouvelle clé API", "Nouvelle touche API"},
+      {"New API key", "it", "Nuova chiave API", "Nuovo tasto API"},
+      {"New API key", "pl", "Nowy klucz API", "Nowy klawisz API"},
+      {"New API key", "ru", "Новый ключ API", "Новая клавиша API"},
+      {"New API key", "tr", "Yeni API anahtarı", "Yeni API tuşu"},
+      {"Parent", "pl", "Sekcja nadrzędna", "Roślina mateczna"},
+      {"Parent", "zh-cn", "父级", "家长"},
+      {"New parent", "pl", "Nowy element nadrzędny", "Nowy rodzic"},
     };
     String[][] phraseCases = {
       {"Multi-table tanks require table-qualified keys (alias.column) for every table written. The planner fans out one plan per table in join order and fails closed when a written table has no key.", "de", "verweigert das Schreiben", "schließt nicht"},
