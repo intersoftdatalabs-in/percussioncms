@@ -1111,6 +1111,355 @@ public class PSDeveloperMessagesTmxParityTest {
     }
   }
 
+  /**
+   * #8932 (Erlang re-review round 1, display-name-blocks-noun): "Clearing the display name
+   * blocks save" uses {@code blocks} as a verb meaning prevents saving; 17 locales rendered
+   * noun "blocks" (display-name blocks) and omitted the saving constraint. Corrected segments
+   * explicitly say clearing the display name prevents saving, preserving the shipped tails
+   * (stored display name is kept; press Escape to cancel without writing) verbatim. he/it/ja-jp
+   * already used the verb sense and are unchanged. lou is TMX-only in its attested register
+   * ({@code Could pa sové} / {@code cannot été} + verb, as in "cannot été copied"): clearing
+   * "cannot été sové" (cannot be saved); lou has no checked-in cache entry, as before, so its
+   * exact TMX assert above pins it without a cache check. The cache agrees for the other 17
+   * locales so a re-translate cannot resurrect the noun sense. Mirrors {@link
+   * #pagerHintPageCapsTranslation_matchesPageLimitSenseAndCache()}.
+   */
+  @Test
+  public void displayNameClearingTranslation_matchesPreventsSavingSenseAndCache() throws Exception {
+    String en = "Clearing the display name blocks save; the stored display name is kept. Press "
+        + "Escape in the field to cancel the edit without writing.";
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put("ar", "مسح اسم العرض يمنع الحفظ؛ يتم الاحتفاظ باسم العرض المخزن. اضغط على Escape في "
+        + "الحقل لإلغاء التعديل دون الكتابة.");
+    expected.put("bn", "প্রদর্শন নাম সাফ করলে সংরক্ষণ করা যাবে না; সংরক্ষিত প্রদর্শন নাম রাখা হয়. "
+        + "লেখা ছাড়া সম্পাদনা বাতিল করতে ক্ষেত্রে Escape টিপুন।");
+    expected.put("de", "Das Löschen des Anzeigenamens verhindert das Speichern; der gespeicherte "
+        + "Anzeigename bleibt erhalten. Drücken Sie im Feld die Esc-Taste, um die "
+        + "Bearbeitung abzubrechen, ohne etwas zu schreiben.");
+    expected.put("es", "Borrar el nombre para mostrar impide que se guarde; se conserva el nombre "
+        + "para mostrar almacenado. Presione Escape en el campo para cancelar la edición "
+        + "sin escribir.");
+    expected.put("fr", "Effacer le nom d'affichage empêche l'enregistrement ; le nom d’affichage "
+        + "stocké est conservé. Appuyez sur Échap dans le champ pour annuler la "
+        + "modification sans écrire.");
+    expected.put("hi", "प्रदर्शन नाम साफ़ करने से सहेजा नहीं जा सकेगा; संग्रहीत प्रदर्शन नाम रखा जाता "
+        + "है. बिना लिखे संपादन रद्द करने के लिए फ़ील्ड में एस्केप दबाएँ।");
+    expected.put("lou", "Clearing la display non cannot été sové; la stored display non sé kept. Press "
+        + "Escape nan la field a anulé la édité san writing.");
+    expected.put("nb", "Sletting av visningsnavnet hindrer lagring; det lagrede visningsnavnet "
+        + "beholdes. Trykk Escape i feltet for å avbryte redigeringen uten å skrive.");
+    expected.put("nl", "Het wissen van de weergavenaam blokkeert het opslaan; de opgeslagen "
+        + "weergavenaam blijft behouden. Druk op Escape in het veld om de bewerking te "
+        + "annuleren zonder te schrijven.");
+    expected.put("pl", "Wyczyszczenie nazwy wyświetlanej uniemożliwia zapis; zapisana nazwa "
+        + "wyświetlana zostaje zachowana. Naciśnij Escape w polu, aby anulować edycję "
+        + "bez pisania.");
+    expected.put("pt", "Limpar o nome de exibição impede o salvamento; o nome de exibição armazenado "
+        + "é mantido. Pressione Escape no campo para cancelar a edição sem escrever.");
+    expected.put("ru", "Очистка отображаемого имени предотвращает сохранение; сохраненное "
+        + "отображаемое имя сохраняется. Нажмите Escape в поле, чтобы отменить "
+        + "редактирование без записи.");
+    expected.put("sv", "Att rensa visningsnamnet hindrar sparandet; det lagrade visningsnamnet "
+        + "behålls. Tryck på Escape i fältet för att avbryta redigeringen utan att "
+        + "skriva.");
+    expected.put("te", "డిస్ప్లే పేరును క్లియర్ చేస్తే సేవ్ చేయడం నిరోధించబడుతుంది; నిల్వ చేయబడిన "
+        + "ప్రదర్శన పేరు ఉంచబడుతుంది. వ్రాయకుండానే సవరణను రద్దు చేయడానికి ఫీల్డ్‌లో "
+        + "ఎస్కేప్ నొక్కండి.");
+    expected.put("tr", "Görünen adı silmek kaydetmeyi engeller; saklanan görünen ad korunur. "
+        + "Düzenlemeyi yazmadan iptal etmek için alanda Escape tuşuna basın.");
+    expected.put("uk", "Очищення відображуваної назви перешкоджає збереженню; збережена відображувана "
+        + "назва зберігається. Натисніть Escape у полі, щоб скасувати редагування без "
+        + "написання.");
+    expected.put("zh-cn", "清除显示名称会阻止保存；保留已存储的显示名称。在字段中按 Esc 键可取消编辑而不写入。");
+    expected.put("zh-tw", "清除顯示名稱會阻止保存；保留已存儲的顯示名稱。在字段中按 Esc 鍵可取消編輯而不寫入。");
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    wrongSense.put("ar", "مسح حفظ كتل اسم العرض؛ يتم الاحتفاظ باسم العرض المخزن. اضغط على Escape في "
+        + "الحقل لإلغاء التعديل دون الكتابة.");
+    wrongSense.put("bn", "ডিসপ্লে নাম ব্লক সাফ করা সংরক্ষণ; সংরক্ষিত প্রদর্শন নাম রাখা হয়. লেখা ছাড়া "
+        + "সম্পাদনা বাতিল করতে ক্ষেত্রে Escape টিপুন।");
+    wrongSense.put("de", "Löschen der Anzeigenamenblöcke speichern; Der gespeicherte Anzeigename bleibt "
+        + "erhalten. Drücken Sie im Feld die Esc-Taste, um die Bearbeitung abzubrechen, "
+        + "ohne etwas zu schreiben.");
+    wrongSense.put("es", "Borrar los bloques de nombres para mostrar guardar; se conserva el nombre "
+        + "para mostrar almacenado. Presione Escape en el campo para cancelar la edición "
+        + "sin escribir.");
+    wrongSense.put("fr", "Effacement des blocs de nom d'affichage enregistrés ; le nom d’affichage "
+        + "stocké est conservé. Appuyez sur Échap dans le champ pour annuler la "
+        + "modification sans écrire.");
+    wrongSense.put("hi", "प्रदर्शन नाम ब्लॉक सहेजने को साफ़ करना; संग्रहीत प्रदर्शन नाम रखा जाता है. "
+        + "बिना लिखे संपादन रद्द करने के लिए फ़ील्ड में एस्केप दबाएँ।");
+    wrongSense.put("lou", "Clearing la display non blocks sové; la stored display non sé kept. Press "
+        + "Escape nan la field a anulé la édité san writing.");
+    wrongSense.put("nb", "Sletting av visningsnavnblokkene lagre; det lagrede visningsnavnet beholdes. "
+        + "Trykk Escape i feltet for å avbryte redigeringen uten å skrive.");
+    wrongSense.put("nl", "Het wissen van de weergavenaamblokken opslaan; de opgeslagen weergavenaam "
+        + "blijft behouden. Druk op Escape in het veld om de bewerking te annuleren "
+        + "zonder te schrijven.");
+    wrongSense.put("pl", "Wyczyszczenie bloków wyświetlanych nazw; zapisana nazwa wyświetlana zostaje "
+        + "zachowana. Naciśnij Escape w polu, aby anulować edycję bez pisania.");
+    wrongSense.put("pt", "Limpar os blocos de nome de exibição salvos; o nome de exibição armazenado é "
+        + "mantido. Pressione Escape no campo para cancelar a edição sem escrever.");
+    wrongSense.put("ru", "Очистка блоков отображаемых имен; сохранение; сохраненное отображаемое имя "
+        + "сохраняется. Нажмите Escape в поле, чтобы отменить редактирование без записи.");
+    wrongSense.put("sv", "Rensa visningsnamnsblocken spara; det lagrade visningsnamnet behålls. Tryck "
+        + "på Escape i fältet för att avbryta redigeringen utan att skriva.");
+    wrongSense.put("te", "డిస్ప్లే పేరు బ్లాక్స్ సేవ్ క్లియర్; నిల్వ చేయబడిన ప్రదర్శన పేరు ఉంచబడుతుంది. "
+        + "వ్రాయకుండానే సవరణను రద్దు చేయడానికి ఫీల్డ్‌లో ఎస్కేప్ నొక్కండి.");
+    wrongSense.put("tr", "Görünen ad bloklarının silinmesi kaydı; saklanan görünen ad korunur. "
+        + "Düzenlemeyi yazmadan iptal etmek için alanda Escape tuşuna basın.");
+    wrongSense.put("uk", "Очищення відображуваних імен блоків збереження; збережена відображувана назва "
+        + "зберігається. Натисніть Escape у полі, щоб скасувати редагування без "
+        + "написання.");
+    wrongSense.put("zh-cn", "清除显示名称块保存；保留已存储的显示名称。在字段中按 Esc 键可取消编辑而不写入。");
+    wrongSense.put("zh-tw", "清除顯示名稱塊保存；保留已存儲的顯示名稱。在字段中按 Esc 鍵可取消編輯而不寫入。");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      if ("lou".equals(entry.getKey())) {
+        // lou has no checked-in translate-cache entry (pre-existing); the exact TMX
+        // assert above still pins its segment.
+        continue;
+      }
+      String key = translateCacheKey(en, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the prevents-saving segment: "
+              + entry.getValue());
+      String wrongJson = wrongSense.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense phrase: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+  /**
+   * #8932 (Erlang re-review round 1, copy-slot-noun-fr-es-it): {@code Copy slot} is an action
+   * shared by the SLOT_COPY heading and SLOT_COPY_SAVE submit. es/fr/it rendered physical-slot
+   * noun phrases ({@code Ranura de copia}/{@code Fente de copie}/{@code Slot per copia}) instead
+   * of a copy action, and fr named the wrong object ({@code Fente}=slit, vs the peer "Could not
+   * copy slot." {@code emplacement}). Corrected segments are copy-action phrases on the peer
+   * terms (es copiar la ranura, fr copier l'emplacement, it copiare lo slot). Same-class audit
+   * of the rest of the TU: pt {@code Slot de cópia} and uk {@code Слот для копіювання} are the
+   * same slot-of/for-copying noun class, and the nominal ar/bn/he/ja-jp constructs likewise, so
+   * all nine are pinned here. Locales already using a verb or verb-object phrase (de, hi, lou,
+   * nb, nl, pl, ru, sv, te, tr, zh-cn, zh-tw) are unchanged. Mirrors {@link
+   * #slotsFrTranslation_matchesTemplateSenseAndCache()}.
+   */
+  @Test
+  public void copySlotTranslation_matchesCopyActionSenseAndCache() throws Exception {
+    String en = "Copy slot";
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put("es", "Copiar la ranura");
+    expected.put("fr", "Copier l'emplacement");
+    expected.put("it", "Copiare lo slot");
+    expected.put("pt", "Copiar o slot");
+    expected.put("uk", "Скопіювати слот");
+    expected.put("ar", "انسخ الفتحة");
+    expected.put("bn", "স্লট অনুলিপি করুন");
+    expected.put("he", "העתק חריץ");
+    expected.put("ja-jp", "スロットをコピー");
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    wrongSense.put("es", "Ranura de copia");
+    wrongSense.put("fr", "Fente de copie");
+    wrongSense.put("it", "Slot per copia");
+    wrongSense.put("pt", "Slot de cópia");
+    wrongSense.put("uk", "Слот для копіювання");
+    wrongSense.put("ar", "فتحة النسخ");
+    wrongSense.put("bn", "কপি স্লট");
+    wrongSense.put("he", "חריץ העתקה");
+    wrongSense.put("ja-jp", "コピースロット");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      String key = translateCacheKey(en, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the copy-action segment: "
+              + entry.getValue());
+      String wrongJson = wrongSense.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense phrase: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
+  /**
+   * #8932 (Erlang re-review round 1, conditional-operand-order-es-fr): both conditional hints
+   * teach the three-token rule-entry syntax {@code variable operator value} parsed by
+   * {@code parseFieldRuleLine}. es/fr rendered "value of the variable operator", reversing the
+   * order a user must type, in both TUs. Corrected segments present variable, operator, and
+   * value as three ordered components in both TUs, preserving the remainder of each shipped
+   * segment verbatim. Same-reversal audit: it/pt/pl/uk/ar/he/ru presented the same reversed
+   * (or, for ru, operator/value-swapped) order in both TUs and are pinned here too; bn, de, hi,
+   * ja-jp, lou, nb, nl, sv, te, tr, zh-cn, and zh-tw already present the three components in
+   * variable/operator/value order and are unchanged. The cache agrees in both TUs so a
+   * re-translate cannot resurrect the reversed order. Mirrors {@link
+   * #autoTranslationsLockedSetTranslation_matchesSetSenseAndCache()}.
+   */
+  @Test
+  public void conditionalOperandOrderTranslation_matchesVariableOperatorValueOrderAndCache() throws Exception {
+    String en1 = "Conditional: variable operator value (e.g. sys_title <> \"\"). Extension: "
+        + "ext:FQN. Named rule: ref:name.";
+    String en2 = "Conditional: variable operator value. Extension: ext:FQN. Visibility cannot "
+        + "use ref:.";
+    Map<String, String> expected1 = new LinkedHashMap<>();
+    expected1.put("es", "Condicional: variable operador valor (e.g. sys_title <> \"\"). Extensión: "
+        + "ext:FQN. Regla nombrada: ref:name.");
+    expected1.put("fr", "Conditionnel : variable opérateur valeur (e.g. sys_title <> \"\"). Extension : "
+        + "ext:FQN. Règle nommée : ref:name.");
+    expected1.put("it", "Condizionale: variabile operatore valore (e.g. sys_title <> \"\"). Estensione: "
+        + "ext:FQN. Regola denominata: ref:name.");
+    expected1.put("pt", "Condicional: variável operador valor (e.g. sys_title <> \"\"). Extensão: "
+        + "ext:FQN. Regra nomeada: ref:name.");
+    expected1.put("pl", "Warunkowe: zmienna operator wartość (e.g. sys_title <> \"\"). Rozszerzenie: "
+        + "ext:FQN. Nazwana zasada: ref:name.");
+    expected1.put("uk", "Умовний: змінна оператор значення (e.g. sys_title <> \"\"). Розширення: "
+        + "ext:FQN. Назване правило: ref:name.");
+    expected1.put("ar", "الشرطية: المتغير العامل القيمة (e.g. sys_title <> \"\"). التمديد: ext:FQN. "
+        + "القاعدة المسماة: ref:name.");
+    expected1.put("he", "מותנה: משתנה אופרטור ערך (e.g. sys_title <> \"\"). הרחבה: ext:FQN. כלל עם שם: "
+        + "ref:name.");
+    expected1.put("ru", "Условно: переменная оператор значение (e.g. sys_title <> \"\"). Расширение: "
+        + "ext:FQN. Именованное правило: ref:name.");
+    Map<String, String> wrongSense1 = new LinkedHashMap<>();
+    wrongSense1.put("es", "Condicional: valor del operador variable (e.g. sys_title <> \"\"). Extensión: "
+        + "ext:FQN. Regla nombrada: ref:name.");
+    wrongSense1.put("fr", "Conditionnel : valeur de l'opérateur variable (e.g. sys_title <> \"\"). "
+        + "Extension : ext:FQN. Règle nommée : ref:name.");
+    wrongSense1.put("it", "Condizionale: valore dell'operatore variabile (e.g. sys_title <> \"\"). "
+        + "Estensione: ext:FQN. Regola denominata: ref:name.");
+    wrongSense1.put("pt", "Condicional: valor do operador variável (e.g. sys_title <> \"\"). Extensão: "
+        + "ext:FQN. Regra nomeada: ref:name.");
+    wrongSense1.put("pl", "Warunkowe: wartość operatora zmiennej (e.g. sys_title <> \"\"). Rozszerzenie: "
+        + "ext:FQN. Nazwana zasada: ref:name.");
+    wrongSense1.put("uk", "Умовний: значення оператора змінної (e.g. sys_title <> \"\"). Розширення: "
+        + "ext:FQN. Назване правило: ref:name.");
+    wrongSense1.put("ar", "الشرطية: قيمة العامل المتغير (e.g. sys_title <> \"\"). التمديد: ext:FQN. "
+        + "القاعدة المسماة: ref:name.");
+    wrongSense1.put("he", "מותנה: ערך אופרטור משתנה (e.g. sys_title <> \"\"). הרחבה: ext:FQN. כלל עם שם: "
+        + "ref:name.");
+    wrongSense1.put("ru", "Условно: переменное значение оператора (e.g. sys_title <> \"\"). Расширение: "
+        + "ext:FQN. Именованное правило: ref:name.");
+    Map<String, String> expected2 = new LinkedHashMap<>();
+    expected2.put("es", "Condicional: variable operador valor. Extensión: ext:FQN. La visibilidad no "
+        + "puede usar ref:.");
+    expected2.put("fr", "Conditionnel : variable opérateur valeur. Extension : ext:FQN. La visibilité "
+        + "ne peut pas utiliser ref:.");
+    expected2.put("it", "Condizionale: variabile operatore valore. Estensione: ext:FQN. La visibilità "
+        + "non può utilizzare ref:.");
+    expected2.put("pt", "Condicional: variável operador valor. Extensão: ext:FQN. A visibilidade não "
+        + "pode usar ref:.");
+    expected2.put("pl", "Warunkowe: zmienna operator wartość. Rozszerzenie: ext:FQN. Widoczność nie "
+        + "może używać ref:.");
+    expected2.put("uk", "Умовний: змінна оператор значення. Розширення: ext:FQN. Видимість не може "
+        + "використовувати ref:.");
+    expected2.put("ar", "الشرطية: المتغير العامل القيمة. التمديد: ext:FQN. لا يمكن استخدام الرؤية ref:.");
+    expected2.put("he", "מותנה: משתנה אופרטור ערך. הרחבה: ext:FQN. הראות אינה יכולה להשתמש ב-ref:.");
+    expected2.put("ru", "Условное: переменная оператор значение. Расширение: ext:FQN. Для видимости "
+        + "нельзя использовать ref:.");
+    Map<String, String> wrongSense2 = new LinkedHashMap<>();
+    wrongSense2.put("es", "Condicional: valor del operador variable. Extensión: ext:FQN. La visibilidad "
+        + "no puede usar ref:.");
+    wrongSense2.put("fr", "Conditionnel : valeur d'opérateur variable. Extension : ext:FQN. La "
+        + "visibilité ne peut pas utiliser ref:.");
+    wrongSense2.put("it", "Condizionale: valore dell'operatore variabile. Estensione: ext:FQN. La "
+        + "visibilità non può utilizzare ref:.");
+    wrongSense2.put("pt", "Condicional: valor do operador variável. Extensão: ext:FQN. A visibilidade "
+        + "não pode usar ref:.");
+    wrongSense2.put("pl", "Warunkowe: wartość operatora zmiennej. Rozszerzenie: ext:FQN. Widoczność nie "
+        + "może używać ref:.");
+    wrongSense2.put("uk", "Умовний: значення оператора змінної. Розширення: ext:FQN. Видимість не може "
+        + "використовувати ref:.");
+    wrongSense2.put("ar", "الشرطية: قيمة عامل متغير. التمديد: ext:FQN. لا يمكن استخدام الرؤية ref:.");
+    wrongSense2.put("he", "מותנה: ערך אופרטור משתנה. הרחבה: ext:FQN. הראות אינה יכולה להשתמש ב-ref:.");
+    wrongSense2.put("ru", "Условное: переменное значение оператора. Расширение: ext:FQN. Для видимости "
+        + "нельзя использовать ref:.");
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    Map<String, String> tu1 = segments.get(PREFIX + en1);
+    assertNotNull(tu1, "DeveloperUi.tmx missing " + PREFIX + en1);
+    assertEquals(en1, tu1.get("en-us"));
+    for (Map.Entry<String, String> entry : expected1.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu1.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected1.entrySet()) {
+      String key = translateCacheKey(en1, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the variable-operator-value segment");
+      String wrongJson = wrongSense1.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected reversed order");
+    }
+
+    Map<String, String> tu2 = segments.get(PREFIX + en2);
+    assertNotNull(tu2, "DeveloperUi.tmx missing " + PREFIX + en2);
+    assertEquals(en2, tu2.get("en-us"));
+    for (Map.Entry<String, String> entry : expected2.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu2.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+    for (Map.Entry<String, String> entry : expected2.entrySet()) {
+      String key = translateCacheKey(en2, entry.getKey());
+      String expectedJson = entry.getValue().replace("\\", "\\\\").replace("\"", "\\\"");
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + expectedJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry must be the variable-operator-value segment");
+      String wrongJson = wrongSense2.get(entry.getKey()).replace("\\", "\\\\").replace("\"", "\\\"");
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongJson + "\""),
+          "i18n_translate.json " + entry.getKey() + " cache entry resurrected reversed order");
+    }
+
+  }
+
   private static Map<String, List<String>> loadDeveloperEnSegments(Document doc) {
     Map<String, List<String>> enSegsByTuid = new LinkedHashMap<>();
     NodeList tus = doc.getElementsByTagName("tu");
