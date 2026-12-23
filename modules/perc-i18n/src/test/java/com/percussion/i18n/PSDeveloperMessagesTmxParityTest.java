@@ -181,7 +181,19 @@ public class PSDeveloperMessagesTmxParityTest {
    * identifiers themselves, and inverting the {@code none} clause in bn/hi/he/ja-jp/zh-cn/zh-tw
    * so mode {@code none} read as "no one commits each plan" instead of auto-committing each
    * plan independently, pointed operators at mode names the scope selector never shows;
-   * round-3 Erlang BLOCK). Machine
+   * round-3 Erlang BLOCK), the {@code SELECT}/{@code DISTINCT} SQL keywords in the
+   * PIPE_SELECTOR_HINT guidance ({@code PSPipelineSqlPlanner.validateNativeSelectStatement}
+   * accepts only statements starting with {@code SELECT} or {@code WITH}, {@code SELECT} is
+   * typed verbatim into the native SQL statement field, and the {@code @DISTINCT} flag label
+   * stays the literal {@code DISTINCT} in every locale), the {@code FAIL}/{@code CONTINUE}
+   * onError policies in the PIPE_HOOKS_HINT guidance ({@code pipelineHooks.ts}
+   * {@code HOOK_ON_ERROR_FAIL}/{@code HOOK_ON_ERROR_CONTINUE} and
+   * {@code PSPipelineHooksValidator} enforce exactly those literals), and the {@code
+   * QUERY}/{@code UPDATE}/{@code BINARY} kind selectors in the PIPE_RES_CRUD_HINT guidance
+   * ({@code PipelineDetailPanel.tsx} hardcodes those literal {@code <option>} values and
+   * {@code PipelineResourceIr.KIND_QUERY}/{@code KIND_UPDATE}/{@code KIND_BINARY} are the
+   * closed kind vocabulary) — Batch 1 translated these in bn/hi/te, bn/hi, and
+   * es/zh-cn/zh-tw respectively (round-4 Erlang BLOCK). Machine
    * translation must translate only the surrounding prose; if any of these is translated or
    * transliterated the shipped example value can no longer be copied into its field verbatim.
    * Descriptive prose acronyms (for example {@code DML/DDL} or {@code TO/CC}) are intentionally
@@ -212,13 +224,16 @@ public class PSDeveloperMessagesTmxParityTest {
         "Author a native single-SELECT statement (with :param bindings) and/or the DISTINCT flag."
             + " DML/DDL, multi-statement, and non-SELECT SQL are rejected. Blank statement clears"
             + " native execution; saving reloads the IR.",
-        List.of(":param"));
+        List.of(":param", "SELECT", "DISTINCT"));
     EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
         "Attach ordered pre/post lifecycle hooks to this native resource. Each hook takes an"
             + " extension reference, typed named parameters, an optional condition over request"
             + " params (or meta.<key> for post hooks), and a FAIL or CONTINUE error policy."
             + " Saving reloads the IR; Test invoke records hook trace.",
-        List.of("meta.<key>"));
+        List.of("meta.<key>", "FAIL", "CONTINUE"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Add, rename, or remove native pipeline resources (QUERY, UPDATE, BINARY).",
+        List.of("QUERY", "UPDATE", "BINARY"));
     EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put("Action ($db.action)", List.of("$db.action"));
     EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
         "BOOLEAN hook parameter values must be true or false.", List.of("true", "false"));
@@ -502,7 +517,11 @@ public class PSDeveloperMessagesTmxParityTest {
    * PipelineTransactionMode closed vocabulary in the PIPE_TX_SCOPE_HINT guidance (missing in
    * 21/20/21 locales, semantically inverted for {@code none} in bn/hi/he/ja-jp/zh-cn/zh-tw)
    * and the leading {@code all} token of the PIPE_TX_SCOPE_MODE_ALL label (missing in 17
-   * locales).
+   * locales). The round-4 entries extend the PIPE_SELECTOR_HINT entry with {@code SELECT}
+   * (missing in bn/hi/te) and {@code DISTINCT} (missing in te), extend the PIPE_HOOKS_HINT
+   * entry with {@code FAIL}/{@code CONTINUE} (missing in bn/hi), and add {@code
+   * QUERY}/{@code UPDATE}/{@code BINARY} for PIPE_RES_CRUD_HINT (translated in
+   * es/zh-cn/zh-tw).
    */
   @Test
   public void developerTranslations_preserveEmbeddedExecutableLiterals() throws Exception {
