@@ -13137,7 +13137,7 @@
     <tu tuid="perc.ui.developer@Configure database publishing connection and target table bindings ($db.*). Edits update template bindings and persist when you save.">
       <tuv xml:lang="en-us"><seg>Configure database publishing connection and target table bindings ($db.*). Edits update template bindings and persist when you save.</seg></tuv>
       <tuv xml:lang="ar"><seg>تكوين اتصال نشر قاعدة البيانات وارتباطات الجدول الهدف ($db.*). تعمل التعديلات على تحديث روابط القالب وتستمر عند الحفظ.</seg></tuv>
-      <tuv xml:lang="bn"><seg>ডাটাবেস প্রকাশনা সংযোগ এবং টার্গেট টেবিল বাইন্ডিং কনফিগার করুন ($db)। আপডেট টেমপ্লেট বাইন্ডিং সম্পাদনা করে এবং আপনি যখন সংরক্ষণ করেন তখন টিকে থাকে।</seg></tuv>
+      <tuv xml:lang="bn"><seg>ডাটাবেস প্রকাশনা সংযোগ এবং টার্গেট টেবিল বাইন্ডিং কনফিগার করুন ($db.*)। আপডেট টেমপ্লেট বাইন্ডিং সম্পাদনা করে এবং আপনি যখন সংরক্ষণ করেন তখন টিকে থাকে।</seg></tuv>
       <tuv xml:lang="de"><seg>Konfigurieren Sie die Datenbankveröffentlichungsverbindung und Zieltabellenbindungen ($db.*). Bearbeitet Aktualisierungsvorlagenbindungen und bleibt beim Speichern bestehen.</seg></tuv>
       <tuv xml:lang="es"><seg>Configure la conexión de publicación de la base de datos y los enlaces de la tabla de destino ($db.*). Edita los enlaces de la plantilla de actualización y persiste cuando guardas.</seg></tuv>
       <tuv xml:lang="fr"><seg>Configurez la connexion de publication de base de données et les liaisons de table cible ($db.*). Modifie les liaisons de modèle de mise à jour et persiste lorsque vous enregistrez.</seg></tuv>

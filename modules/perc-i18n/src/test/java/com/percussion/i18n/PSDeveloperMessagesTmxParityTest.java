@@ -1383,7 +1383,10 @@ public class PSDeveloperMessagesTmxParityTest {
    * local words in ar/bn by MT), the {@code Content-Disposition} header name (translated as
    * "disposition of content" in every locale), the choice pipe-row syntax, both conditional-rule
    * example forms ({@code sys_title <> ""}, {@code ext:FQN}, {@code ref:name}, {@code ref:}), the
-   * config-file {@code '..'} path traversal literal, and the {@code PSXApplication} design type.
+   * config-file {@code '..'} path traversal literal, the {@code PSXApplication} design type, and
+   * the {@code $db.*} database-binding namespace literal ({@code BATCH4_EMBEDDED_LITERAL} cannot
+   * extract it because its dotted-identifier alternative requires a letter after the dot, so it
+   * is pinned explicitly here).
    * The three {@code href} keys are checked dynamically in the test.
    */
   private static final Map<String, List<String>> BATCH4_PINNED_SYNTAX_LITERALS =
@@ -1412,6 +1415,11 @@ public class PSDeveloperMessagesTmxParityTest {
         List.of("'..'"));
     BATCH4_PINNED_SYNTAX_LITERALS.put(
         PREFIX + "Choose a PSXApplication XML file to import.", List.of("PSXApplication"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Configure database publishing connection and target table bindings ($db.*)."
+            + " Edits update template bindings and persist when you save.",
+        List.of("$db.*"));
   }
 
   /**
