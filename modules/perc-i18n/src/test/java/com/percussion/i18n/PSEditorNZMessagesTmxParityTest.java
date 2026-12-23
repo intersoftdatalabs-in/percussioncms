@@ -49,7 +49,7 @@ import org.xml.sax.InputSource;
  * {@code CmsUi.tmx} (issue #8889, parent #4530).
  *
  * <p>On {@code main} prior to #8889, 312 of the 357 {@code perc.ui.editor@} translation units
- * whose key after {@code @} starts with {@code A}-{@code M} carried no non-English segment at
+ * whose key after {@code @} starts with {@code N}-{@code Z} carried no non-English segment at
  * all, and 3 more ({@code Page Summary}, {@code SEO}, {@code Tags And Categories}, lou-only) were partial. This test pins the
  * backfill: every in-scope TU must ship a non-blank segment for {@code en-us} and for each of
  * the 21 ship-matrix non-en locales (same {@code REQUIRED_NON_EN_LOCALES} contract as {@code
