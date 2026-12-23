@@ -1829,3 +1829,170 @@ def test_main_writes_worktree_maven_config(tmp_path, monkeypatch):
         text=True,
     )
     assert status.stdout.strip() == ""
+
+
+# --- main() phase helpers characterization (#8930) -------------------------
+# Pins for the behavior-preserving extraction of main() phases into named
+# helpers. Written before the refactor; the main()-level pins below pass
+# against the pre-refactor main() and must keep passing after it.
+
+
+def _write_cooldown_marker(marker: Path) -> None:
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(
+        json.dumps({"cooldown_until": 9_999_999_999_999}), encoding="utf-8"
+    )
+
+
+def test_main_timeout_returncode_never_retries_on_quota(tmp_path, monkeypatch):
+    """A 124 timeout must not trigger the quota retry even if a marker appears."""
+    mod = _load_module()
+    seed = _seed_repo(tmp_path)
+    wt = tmp_path / "wt"
+    mod.ensure_worktree(wt, "main", seed, sync_from_local=True)
+    invocations: list = []
+
+    def fake_run(cmd, *, cwd, env, timeout_secs):
+        invocations.append(dict(env))
+        _write_cooldown_marker(mod.quota_marker_path(wt))
+        return 124
+
+    monkeypatch.setattr(mod, "_run_opencode_with_timeout", fake_run)
+    rc = mod.main([
+        "--worktree", str(wt),
+        "--no-worktree-create",
+        "--no-cleanup",
+        "--no-m2-isolate",
+        "--no-gh-auth-switch",
+    ])
+    assert rc == 124
+    assert len(invocations) == 1
+
+
+def test_ensure_gh_account_only_helper_matrix(monkeypatch):
+    mod = _load_module()
+    calls: list = []
+    monkeypatch.setattr(mod, "ensure_gh_account", lambda *a, **kw: calls.append(1) or True)
+
+    # Dry-run: exit 0, never touches gh.
+    args = mod.parse_args(["--ensure-gh-account-only", "--dry-run"])
+    assert mod._run_ensure_gh_account_only(args) == 0
+    assert calls == []
+
+    # Real run: maps ensure result to 0/2.
+    args = mod.parse_args(["--ensure-gh-account-only"])
+    assert mod._run_ensure_gh_account_only(args) == 0
+    assert calls == [1]
+    monkeypatch.setattr(mod, "ensure_gh_account", lambda *a, **kw: False)
+    assert mod._run_ensure_gh_account_only(args) == 2
+
+    # Not ensure-only: helper abstains (None) so main() continues.
+    assert mod._run_ensure_gh_account_only(mod.parse_args([])) is None
+
+
+def test_resolve_cooldowns_and_build_env_google_marker(tmp_path, monkeypatch):
+    mod = _load_module()
+    monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
+    monkeypatch.delenv("NIGHT_M2_REPO", raising=False)
+    wt = tmp_path / "wt"
+    _write_cooldown_marker(mod.quota_marker_path(wt))
+
+    args = mod.parse_args([])
+    env, google_active, muse_active = mod._resolve_cooldowns_and_build_env(
+        args, wt, "main", wt / "scratch" / "night-report.md"
+    )
+    assert (google_active, muse_active) == (True, False)
+    assert env["NIGHT_GOOGLE_PLAN_FALLBACK"] == "1"
+    assert env["NIGHT_MUSE_FALLBACK"] == "0"
+
+
+def test_resolve_cooldowns_and_build_env_model_arg_suppresses_cooldown(tmp_path, monkeypatch):
+    """Explicit --model suppresses both cooldown fallbacks (short-circuit)."""
+    mod = _load_module()
+    monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
+    monkeypatch.delenv("NIGHT_M2_REPO", raising=False)
+    wt = tmp_path / "wt"
+    _write_cooldown_marker(mod.quota_marker_path(wt))
+    _write_cooldown_marker(mod.muse_quota_marker_path(wt))
+
+    args = mod.parse_args(["--model", "some/model"])
+    env, google_active, muse_active = mod._resolve_cooldowns_and_build_env(
+        args, wt, "main", wt / "scratch" / "night-report.md"
+    )
+    assert (google_active, muse_active) == (False, False)
+    assert env["NIGHT_GOOGLE_PLAN_FALLBACK"] == "0"
+    assert env["NIGHT_MUSE_FALLBACK"] == "0"
+
+
+def test_quota_tripped_matrix(tmp_path):
+    mod = _load_module()
+    wt = tmp_path / "wt"
+    _write_cooldown_marker(mod.quota_marker_path(wt))
+    _write_cooldown_marker(mod.muse_quota_marker_path(wt))
+    args = mod.parse_args([])
+
+    # Success and timeout never trip, even with markers present.
+    assert mod._quota_tripped(0, wt, args, cooldown_active=False, muse_cooldown_active=False) == (False, False)
+    assert mod._quota_tripped(124, wt, args, cooldown_active=False, muse_cooldown_active=False) == (False, False)
+    # Non-zero/non-timeout with markers and no prior cooldown trips both.
+    assert mod._quota_tripped(1, wt, args, cooldown_active=False, muse_cooldown_active=False) == (True, True)
+    # Already-cooling lanes do not re-trip.
+    assert mod._quota_tripped(1, wt, args, cooldown_active=True, muse_cooldown_active=True) == (False, False)
+    # Explicit model suppresses the mid-run retry decision.
+    model_args = mod.parse_args(["--model", "some/model"])
+    assert mod._quota_tripped(1, wt, model_args, cooldown_active=False, muse_cooldown_active=False) == (False, False)
+
+
+def test_log_dry_run_reports_missing_worktree_and_m2(tmp_path, monkeypatch, caplog):
+    mod = _load_module()
+    monkeypatch.delenv("NIGHT_M2_REPO", raising=False)
+    wt = tmp_path / "absent-wt"
+    args = mod.parse_args(["--worktree", str(wt), "--prompt", "hi"])
+    import logging as _logging
+    with caplog.at_level(_logging.INFO):
+        mod._log_dry_run(args, ["opencode", "run", "hi"], {}, wt, "main", wt / "scratch" / "night-report.md")
+    text = caplog.text
+    assert "dry-run: would invoke" in text
+    assert "worktree does not exist yet; would create from origin/main" in text
+    assert "m2 isolation=" in text
+    # Logging only: nothing was created.
+    assert not wt.exists()
+
+
+def test_prepare_worktree_no_create_paths(tmp_path, monkeypatch):
+    mod = _load_module()
+    seed = _seed_repo(tmp_path)
+    wt = tmp_path / "wt"
+    args = mod.parse_args(["--worktree", str(wt), "--no-worktree-create"])
+    assert mod._prepare_worktree(args, wt, "main", seed) is False
+
+    mod.ensure_worktree(wt, "main", seed, sync_from_local=True)
+    assert mod._prepare_worktree(args, wt, "main", seed) is True
+
+
+def test_prepare_m2_isolation_disabled_creates_nothing(tmp_path, monkeypatch):
+    mod = _load_module()
+    def _boom(*a, **kw):  # pragma: no cover - tripwire
+        raise AssertionError("m2 repo must not be created when isolation is disabled")
+    monkeypatch.setattr(mod, "ensure_night_m2_repo", _boom)
+    wt = tmp_path / "wt"
+    args = mod.parse_args(["--no-m2-isolate"])
+    mod._prepare_m2_isolation(args, {}, wt)
+    assert not (wt / "tmp").exists()
+
+
+def test_invoke_with_quota_retry_no_trip_single_run(tmp_path, monkeypatch):
+    mod = _load_module()
+    wt = tmp_path / "wt"
+    args = mod.parse_args([])
+    calls: list = []
+    monkeypatch.setattr(
+        mod, "_run_opencode_with_timeout",
+        lambda cmd, *, cwd, env, timeout_secs: calls.append(dict(env)) or 7,
+    )
+    rc = mod._invoke_with_quota_retry(
+        args, ["opencode"], {}, wt, "main", wt / "r.md",
+        cooldown_active=False, muse_cooldown_active=False, timeout_secs=5,
+    )
+    assert rc == 7
+    assert len(calls) == 1

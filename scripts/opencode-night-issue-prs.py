@@ -1401,36 +1401,38 @@ def _run_opencode_with_timeout(
         return 124
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    logging.basicConfig(
-        level=getattr(logging, args.log_level),
-        format="%(asctime)s %(levelname)s %(message)s",
-    )
-
-    if getattr(args, "ensure_gh_account_only", False):
-        if args.dry_run:
-            LOGGER.info(
-                "dry-run: gh auth pre-flight would ensure account %s on %s (switch=%s)",
-                resolve_gh_account(args),
-                resolve_gh_host(args),
-                bool(getattr(args, "gh_auth_switch", True)),
-            )
-            return 0
-        ok = ensure_gh_account(
+def _run_ensure_gh_account_only(args: argparse.Namespace) -> Optional[int]:
+    """Handle ``--ensure-gh-account-only``; return an exit code, or None to continue."""
+    if not getattr(args, "ensure_gh_account_only", False):
+        return None
+    if args.dry_run:
+        LOGGER.info(
+            "dry-run: gh auth pre-flight would ensure account %s on %s (switch=%s)",
             resolve_gh_account(args),
-            allow_switch=bool(getattr(args, "gh_auth_switch", True)),
-            host=resolve_gh_host(args),
+            resolve_gh_host(args),
+            bool(getattr(args, "gh_auth_switch", True)),
         )
-        return 0 if ok else 2
+        return 0
+    ok = ensure_gh_account(
+        resolve_gh_account(args),
+        allow_switch=bool(getattr(args, "gh_auth_switch", True)),
+        host=resolve_gh_host(args),
+    )
+    return 0 if ok else 2
 
-    repo_root = Path(__file__).resolve().parent.parent
-    worktree = resolve_worktree(args)
-    base_branch = resolve_base_branch(args)
-    report = resolve_report_path(args, worktree)
 
-    LOGGER.info("repo_root=%s worktree=%s base_branch=%s report=%s", repo_root, worktree, base_branch, report)
+def _resolve_cooldowns_and_build_env(
+    args: argparse.Namespace,
+    worktree: Path,
+    base_branch: str,
+    report: Path,
+) -> tuple[dict[str, str], bool, bool]:
+    """Detect quota cooldowns, log them, and build the initial child env.
 
+    Returns ``(env, google_cooldown_active, muse_cooldown_active)``. An
+    explicit ``--model`` suppresses both cooldowns (short-circuit), exactly
+    as the pre-extraction ``main()`` did.
+    """
     cooldown_active = (not args.model) and google_quota_cooldown_active(worktree)
     muse_cooldown_active = (not args.model) and muse_quota_cooldown_active(worktree)
     if cooldown_active:
@@ -1453,6 +1455,194 @@ def main(argv: list[str] | None = None) -> int:
         fallback_to_muse=cooldown_active,
         fallback_muse_to_beam=muse_cooldown_active,
     )
+    return env, bool(cooldown_active), bool(muse_cooldown_active)
+
+
+def _log_dry_run(
+    args: argparse.Namespace,
+    cmd: list[str],
+    env: dict[str, str],
+    worktree: Path,
+    base_branch: str,
+    report: Path,
+) -> None:
+    """Log the dry-run report (logging only; creates nothing)."""
+    # The final argv entry is the message (inlined template or --prompt text).
+    # Log its size instead of the whole body so dry-run output stays readable.
+    LOGGER.info(
+        "dry-run: would invoke %s <message: %d chars>",
+        shlex.join(cmd[:-1]),
+        len(cmd[-1]),
+    )
+    LOGGER.info("dry-run: cwd=%s", worktree)
+    LOGGER.info("dry-run: env NIGHT_WORKTREE_PATH=%s NIGHT_BASE_BRANCH=%s NIGHT_REPORT_PATH=%s NIGHT_MAX_PARALLEL_WORK=%s", worktree, base_branch, report, getattr(args, "max_parallel_work", 2))
+    LOGGER.info(
+        "dry-run: m2 isolation=%s repo=%s MAVEN_ARGS=%s",
+        getattr(args, "m2_isolate", True),
+        env.get("NIGHT_M2_REPO", "<shared>"),
+        env.get("MAVEN_ARGS", "<unchanged>"),
+    )
+    if not worktree_exists(worktree):
+        LOGGER.info("dry-run: worktree does not exist yet; would create from origin/%s", base_branch)
+    LOGGER.info(
+        "dry-run: gh auth pre-flight would ensure account %s on %s (switch=%s)",
+        resolve_gh_account(args),
+        resolve_gh_host(args),
+        bool(getattr(args, "gh_auth_switch", True)),
+    )
+
+
+def _prepare_worktree(
+    args: argparse.Namespace,
+    worktree: Path,
+    base_branch: str,
+    repo_root: Path,
+) -> bool:
+    """Ensure the worktree exists, or verify it when creation is disabled.
+
+    Returns False (after logging) only for ``--no-worktree-create`` with a
+    missing worktree; ``main()`` maps that to exit code 2 as before.
+    """
+    if args.no_worktree_create:
+        if not worktree_exists(worktree):
+            LOGGER.error("worktree missing at %s and --no-worktree-create set", worktree)
+            return False
+        return True
+    ensure_worktree(worktree, base_branch, repo_root, sync_from_local=args.sync_from_local)
+    return True
+
+
+def _prepare_m2_isolation(args: argparse.Namespace, env: dict[str, str], worktree: Path) -> None:
+    """Create/seed the per-worktree Maven repo unless isolation is disabled."""
+    if not getattr(args, "m2_isolate", True):
+        LOGGER.info("m2 isolation disabled (--no-m2-isolate); using shared local repo")
+        return
+    # Create the per-worktree repo dir and write <worktree>/.mvn/maven.config
+    # (git-excluded) so Maven resolves this worktree's repo natively by cwd
+    # without leaking MAVEN_ARGS into child lane worktrees.
+    m2_repo = ensure_night_m2_repo(worktree)
+    if not last_repo_local_value(env.get("MAVEN_ARGS", "")):
+        try:
+            _load_seed_helper().write_worktree_maven_config(worktree, m2_repo)
+        except (ImportError, OSError) as exc:
+            LOGGER.warning("could not write .mvn/maven.config in %s: %s", worktree, exc)
+    LOGGER.info("per-worktree Maven local repo: %s", m2_repo)
+    if should_seed_worktree_repo(args, env, m2_repo):
+        seed_from = Path(args.m2_seed_from).expanduser() if getattr(args, "m2_seed_from", "") else None
+        seed_worktree_m2_repo(worktree, seed_from=seed_from)
+    else:
+        LOGGER.info(
+            "per-worktree Maven repo seed skipped (m2_seed=%s, NIGHT_M2_REPO=%s)",
+            getattr(args, "m2_seed", True),
+            env.get("NIGHT_M2_REPO", "<shared>"),
+        )
+
+
+def _quota_tripped(
+    returncode: int,
+    worktree: Path,
+    args: argparse.Namespace,
+    *,
+    cooldown_active: bool,
+    muse_cooldown_active: bool,
+) -> tuple[bool, bool]:
+    """Return ``(google_tripped, muse_tripped)`` for a finished opencode run.
+
+    Only a non-zero, non-timeout (124) exit with no explicit ``--model`` and
+    no prior cooldown for that lane, plus a live marker, trips a retry.
+    """
+    failed = returncode != 0 and returncode != 124 and not args.model
+    google_tripped = bool(
+        failed and not cooldown_active and google_quota_cooldown_active(worktree)
+    )
+    muse_tripped = bool(
+        failed and not muse_cooldown_active and muse_quota_cooldown_active(worktree)
+    )
+    return google_tripped, muse_tripped
+
+
+def _log_quota_retry_warnings(returncode: int, google_tripped: bool, muse_tripped: bool) -> None:
+    """Log one warning per tripped quota lane before the single retry."""
+    if google_tripped:
+        LOGGER.warning(
+            "opencode exited %d after google-ai-plan quota exhaustion; retrying once with %s fallback",
+            returncode,
+            FALLBACK_WORK_MODEL_ID,
+        )
+    if muse_tripped:
+        LOGGER.warning(
+            "opencode exited %d after muse-ember-1.1 exhaustion; retrying once with %s fallback",
+            returncode,
+            BEAM_FALLBACK_MODEL_ID,
+        )
+
+
+def _invoke_with_quota_retry(
+    args: argparse.Namespace,
+    cmd: list[str],
+    env: dict[str, str],
+    worktree: Path,
+    base_branch: str,
+    report: Path,
+    *,
+    cooldown_active: bool,
+    muse_cooldown_active: bool,
+    timeout_secs: int,
+) -> int:
+    """Run opencode once; retry exactly once with fallback env on quota trip."""
+    returncode = _run_opencode_with_timeout(
+        cmd,
+        cwd=worktree,
+        env=env,
+        timeout_secs=timeout_secs,
+    )
+    google_tripped, muse_tripped = _quota_tripped(
+        returncode,
+        worktree,
+        args,
+        cooldown_active=cooldown_active,
+        muse_cooldown_active=muse_cooldown_active,
+    )
+    if google_tripped or muse_tripped:
+        _log_quota_retry_warnings(returncode, google_tripped, muse_tripped)
+        fallback_env = build_env(
+            args,
+            worktree,
+            base_branch,
+            report,
+            fallback_to_muse=cooldown_active or google_tripped,
+            fallback_muse_to_beam=muse_cooldown_active or muse_tripped,
+        )
+        returncode = _run_opencode_with_timeout(
+            cmd,
+            cwd=worktree,
+            env=fallback_env,
+            timeout_secs=timeout_secs,
+        )
+    return returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    logging.basicConfig(
+        level=getattr(logging, args.log_level),
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+
+    ensure_only_result = _run_ensure_gh_account_only(args)
+    if ensure_only_result is not None:
+        return ensure_only_result
+
+    repo_root = Path(__file__).resolve().parent.parent
+    worktree = resolve_worktree(args)
+    base_branch = resolve_base_branch(args)
+    report = resolve_report_path(args, worktree)
+
+    LOGGER.info("repo_root=%s worktree=%s base_branch=%s report=%s", repo_root, worktree, base_branch, report)
+
+    env, cooldown_active, muse_cooldown_active = _resolve_cooldowns_and_build_env(
+        args, worktree, base_branch, report
+    )
 
     try:
         cmd = build_opencode_command(args, repo_root)
@@ -1461,29 +1651,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.dry_run:
-        # The final argv entry is the message (inlined template or --prompt text).
-        # Log its size instead of the whole body so dry-run output stays readable.
-        LOGGER.info(
-            "dry-run: would invoke %s <message: %d chars>",
-            shlex.join(cmd[:-1]),
-            len(cmd[-1]),
-        )
-        LOGGER.info("dry-run: cwd=%s", worktree)
-        LOGGER.info("dry-run: env NIGHT_WORKTREE_PATH=%s NIGHT_BASE_BRANCH=%s NIGHT_REPORT_PATH=%s NIGHT_MAX_PARALLEL_WORK=%s", worktree, base_branch, report, getattr(args, "max_parallel_work", 2))
-        LOGGER.info(
-            "dry-run: m2 isolation=%s repo=%s MAVEN_ARGS=%s",
-            getattr(args, "m2_isolate", True),
-            env.get("NIGHT_M2_REPO", "<shared>"),
-            env.get("MAVEN_ARGS", "<unchanged>"),
-        )
-        if not worktree_exists(worktree):
-            LOGGER.info("dry-run: worktree does not exist yet; would create from origin/%s", base_branch)
-        LOGGER.info(
-            "dry-run: gh auth pre-flight would ensure account %s on %s (switch=%s)",
-            resolve_gh_account(args),
-            resolve_gh_host(args),
-            bool(getattr(args, "gh_auth_switch", True)),
-        )
+        _log_dry_run(args, cmd, env, worktree, base_branch, report)
         return 0
 
     if not ensure_gh_account(
@@ -1494,12 +1662,8 @@ def main(argv: list[str] | None = None) -> int:
         LOGGER.error("gh auth pre-flight failed; not launching opencode")
         return 2
 
-    if args.no_worktree_create:
-        if not worktree_exists(worktree):
-            LOGGER.error("worktree missing at %s and --no-worktree-create set", worktree)
-            return 2
-    else:
-        ensure_worktree(worktree, base_branch, repo_root, sync_from_local=args.sync_from_local)
+    if not _prepare_worktree(args, worktree, base_branch, repo_root):
+        return 2
 
     if args.cleanup:
         # Start-of-run sweep: remove worktrees left stale by previously
@@ -1508,86 +1672,28 @@ def main(argv: list[str] | None = None) -> int:
 
     report.parent.mkdir(parents=True, exist_ok=True)
 
-    if getattr(args, "m2_isolate", True):
-        # Create the per-worktree repo dir and write <worktree>/.mvn/maven.config
-        # (git-excluded) so Maven resolves this worktree's repo natively by cwd
-        # without leaking MAVEN_ARGS into child lane worktrees.
-        m2_repo = ensure_night_m2_repo(worktree)
-        if not last_repo_local_value(env.get("MAVEN_ARGS", "")):
-            try:
-                _load_seed_helper().write_worktree_maven_config(worktree, m2_repo)
-            except (ImportError, OSError) as exc:
-                LOGGER.warning("could not write .mvn/maven.config in %s: %s", worktree, exc)
-        LOGGER.info("per-worktree Maven local repo: %s", m2_repo)
-        if should_seed_worktree_repo(args, env, m2_repo):
-            seed_from = Path(args.m2_seed_from).expanduser() if getattr(args, "m2_seed_from", "") else None
-            seed_worktree_m2_repo(worktree, seed_from=seed_from)
-        else:
-            LOGGER.info(
-                "per-worktree Maven repo seed skipped (m2_seed=%s, NIGHT_M2_REPO=%s)",
-                getattr(args, "m2_seed", True),
-                env.get("NIGHT_M2_REPO", "<shared>"),
-            )
-    else:
-        LOGGER.info("m2 isolation disabled (--no-m2-isolate); using shared local repo")
+    _prepare_m2_isolation(args, env, worktree)
 
     LOGGER.info("invoking: %s", shlex.join(cmd))
     timeout_secs = getattr(args, "cycle_timeout_secs", 14400)
     try:
-        returncode = _run_opencode_with_timeout(
+        return _invoke_with_quota_retry(
+            args,
             cmd,
-            cwd=worktree,
-            env=env,
+            env,
+            worktree,
+            base_branch,
+            report,
+            cooldown_active=cooldown_active,
+            muse_cooldown_active=muse_cooldown_active,
             timeout_secs=timeout_secs,
         )
-        google_tripped = (
-            returncode != 0
-            and returncode != 124
-            and not cooldown_active
-            and not args.model
-            and google_quota_cooldown_active(worktree)
-        )
-        muse_tripped = (
-            returncode != 0
-            and returncode != 124
-            and not muse_cooldown_active
-            and not args.model
-            and muse_quota_cooldown_active(worktree)
-        )
-        if google_tripped or muse_tripped:
-            if google_tripped:
-                LOGGER.warning(
-                    "opencode exited %d after google-ai-plan quota exhaustion; retrying once with %s fallback",
-                    returncode,
-                    FALLBACK_WORK_MODEL_ID,
-                )
-            if muse_tripped:
-                LOGGER.warning(
-                    "opencode exited %d after muse-ember-1.1 exhaustion; retrying once with %s fallback",
-                    returncode,
-                    BEAM_FALLBACK_MODEL_ID,
-                )
-            fallback_env = build_env(
-                args,
-                worktree,
-                base_branch,
-                report,
-                fallback_to_muse=cooldown_active or google_tripped,
-                fallback_muse_to_beam=muse_cooldown_active or muse_tripped,
-            )
-            returncode = _run_opencode_with_timeout(
-                cmd,
-                cwd=worktree,
-                env=fallback_env,
-                timeout_secs=timeout_secs,
-            )
     finally:
         if args.cleanup:
             # End-of-run sweep (HARD GATE): runs even when the agent run
             # fails or is interrupted, so merged/closed PR worktrees from
             # this run are never left behind to accumulate on disk.
             run_worktree_cleanup(repo_root, include_no_pr=args.cleanup_include_no_pr)
-    return returncode
 
 
 if __name__ == "__main__":
