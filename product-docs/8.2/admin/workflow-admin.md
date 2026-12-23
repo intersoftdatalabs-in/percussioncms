@@ -37,6 +37,30 @@ row to change its details; **Delete** removes a workflow after confirmation.
 The default workflow cannot be deleted (its **Delete** button is disabled).
 An empty catalog shows **No workflows found**.
 
+#### Workflow editor
+
+**Create Workflow** opens the editor for a new workflow; **Edit** on a row loads
+the full workflow, including its step list. The catalog-level fields are:
+
+- **Name** — the workflow's primary key. It can be set when creating a workflow
+  and is disabled (not editable) when editing an existing one.
+- **Make default** — marks the workflow as the default workflow. New content
+  types without an explicit workflow land on the default.
+- **Staging role** — the role whose members see the workflow's staging state,
+  chosen from existing roles (`-- None --` leaves it unset).
+- **Step list** — the workflow's steps in order, with their step roles. Step
+  detail such as transitions, notifications, and Object ACL belongs to the
+  Developer editor (below); the Admin editor is for catalog-level create, edit,
+  and delete plus basic step ordering.
+- **Assign to sites** — for an existing workflow, a site-assignment dialog
+  controls which sites the workflow is available on.
+
+Saving keeps the **Name**, **Default**, and **Staging Role** columns accurate;
+server failures appear in an error banner at the top of the tab and the editor
+stays open. **Delete** asks for confirmation naming the workflow, and the
+default workflow's **Delete** button is disabled — clear the default flag on
+another workflow first if you must remove it.
+
 ### Roles and Users tabs
 
 **Roles** is the bulk membership editor: move users between **Assigned Users**
@@ -48,6 +72,43 @@ are imported with **Import from Directory**. See
 [Users, roles & security](id:admin-users-roles) for the step-by-step
 procedures for both tabs, directory import, communities, and profile
 settings.
+
+#### Role editor details
+
+The role editor carries the role **Name** and **Description**, the
+**Assigned Users** / **Available Users** move lists (available users are all
+users minus the assigned ones), and a **Default homepage** selector. The
+homepage is canonicalized to a known landing view (`Home` when unset) and is
+where members of the role land after sign-in when no per-user landing page
+overrides it. Buttons disable while a save is in flight, and failures show in
+an inline error region inside the editor.
+
+Deleting a role first asks the server to validate the deletion: if other
+objects still depend on the role, the server's explanation is shown verbatim in
+the tab's error banner (the request returns HTTP `409`) and the role is kept.
+Only a clean validation proceeds to the delete.
+
+#### User editor details
+
+The user editor carries **User name**, **Email**, **Password** with a
+**Confirm password** field, a **Default landing page** selector (with helper
+text explaining that it overrides the role homepage), and one checkbox per
+role for direct membership. Deleting a user asks for confirmation naming the
+account; server failures appear in the tab's error banner. **Import from
+Directory** opens the LDAP import dialog for bringing directory accounts into
+the **Users** list.
+
+### Categories tab
+
+The **Categories** tab edits the single global category tree (there is no
+per-site tree segment in this tab). Each node can be added as a child, renamed,
+reordered up or down among its siblings, or deleted — deletion asks for
+confirmation naming the category. Every change saves the whole tree to the
+server immediately; there is no separate Save step, and a failed save shows an
+error and keeps the last saved tree in place. Nodes that ship with the product
+(system nodes, which carry no creator metadata) are distinguished from
+user-created nodes. When another user holds the tree lock, a lock banner names
+the situation and the editing controls are hidden until the lock is released.
 
 ## Admin Workflow vs. Developer Workflows
 
