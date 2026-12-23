@@ -251,13 +251,13 @@
     <tu tuid="perc.ui.developer@Saving…">
       <tuv xml:lang="en-us"><seg>Saving…</seg></tuv>
       <tuv xml:lang="ar"><seg>توفير…</seg></tuv>
-      <tuv xml:lang="bn"><seg>সংরক্ষণ করা হচ্ছে...</seg></tuv>
+      <tuv xml:lang="bn"><seg>সংরক্ষণ করা হচ্ছে…</seg></tuv>
       <tuv xml:lang="es"><seg>Ahorro…</seg></tuv>
       <tuv xml:lang="fr"><seg>Économie…</seg></tuv>
-      <tuv xml:lang="hi"><seg>सहेजा जा रहा है...</seg></tuv>
+      <tuv xml:lang="hi"><seg>सहेजा जा रहा है…</seg></tuv>
       <tuv xml:lang="it"><seg>Risparmio…</seg></tuv>
       <tuv xml:lang="nl"><seg>Besparing…</seg></tuv>
-      <tuv xml:lang="te"><seg>సేవ్ చేస్తోంది...</seg></tuv>
+      <tuv xml:lang="te"><seg>సేవ్ చేస్తోంది…</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>儲存…</seg></tuv>
     <tuv xml:lang="ru"><seg>Сохранение…</seg></tuv><tuv xml:lang="he"><seg>חִסָכוֹן…</seg></tuv><tuv xml:lang="uk"><seg>Збереження…</seg></tuv><tuv xml:lang="lou"><seg>Saving…</seg></tuv><tuv xml:lang="pl"><seg>Oszczędność…</seg></tuv><tuv xml:lang="tr"><seg>Kaydediliyor…</seg></tuv><tuv xml:lang="de"><seg>Sparen…</seg></tuv><tuv xml:lang="zh-cn"><seg>保存…</seg></tuv><tuv xml:lang="ja-jp"><seg>保存中…</seg></tuv><tuv xml:lang="nb"><seg>Lagrer …</seg></tuv><tuv xml:lang="pt"><seg>Salvando…</seg></tuv><tuv xml:lang="sv"><seg>Sparande…</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Object ACL saved.">
@@ -928,7 +928,7 @@
       <tuv xml:lang="es"><seg>Sí</seg></tuv>
       <tuv xml:lang="fr"><seg>Oui</seg></tuv>
       <tuv xml:lang="hi"><seg>हाँ</seg></tuv>
-      <tuv xml:lang="it"><seg>SÌ</seg></tuv>
+      <tuv xml:lang="it"><seg>Sì</seg></tuv>
       <tuv xml:lang="nl"><seg>Ja</seg></tuv>
       <tuv xml:lang="te"><seg>అవును</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>是的</seg></tuv>
@@ -944,7 +944,7 @@
       <tuv xml:lang="nl"><seg>Nee</seg></tuv>
       <tuv xml:lang="te"><seg>నం</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>不</seg></tuv>
-    <tuv xml:lang="ru"><seg>Нет</seg></tuv><tuv xml:lang="he"><seg>לֹא</seg></tuv><tuv xml:lang="uk"><seg>немає</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>NIE</seg></tuv><tuv xml:lang="tr"><seg>HAYIR</seg></tuv><tuv xml:lang="de"><seg>NEIN</seg></tuv><tuv xml:lang="zh-cn"><seg>不</seg></tuv><tuv xml:lang="ja-jp"><seg>いいえ</seg></tuv><tuv xml:lang="nb"><seg>Ingen</seg></tuv><tuv xml:lang="pt"><seg>Não</seg></tuv><tuv xml:lang="sv"><seg>Inga</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Нет</seg></tuv><tuv xml:lang="he"><seg>לֹא</seg></tuv><tuv xml:lang="uk"><seg>Ні</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>NIE</seg></tuv><tuv xml:lang="tr"><seg>HAYIR</seg></tuv><tuv xml:lang="de"><seg>Nein</seg></tuv><tuv xml:lang="zh-cn"><seg>不</seg></tuv><tuv xml:lang="ja-jp"><seg>いいえ</seg></tuv><tuv xml:lang="nb"><seg>Nei</seg></tuv><tuv xml:lang="pt"><seg>Não</seg></tuv><tuv xml:lang="sv"><seg>Nej</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Loading keywords…">
       <tuv xml:lang="en-us"><seg>Loading keywords…</seg></tuv>
       <tuv xml:lang="ar"><seg>جارٍ تحميل الكلمات الرئيسية…</seg></tuv>
@@ -1034,7 +1034,7 @@
       <tuv xml:lang="ar"><seg>حفظ</seg></tuv>
       <tuv xml:lang="bn"><seg>সংরক্ষণ করুন</seg></tuv>
       <tuv xml:lang="es"><seg>Guardar</seg></tuv>
-      <tuv xml:lang="fr"><seg>Sauvegarder</seg></tuv>
+      <tuv xml:lang="fr"><seg>Enregistrer</seg></tuv>
       <tuv xml:lang="hi"><seg>सहेजें</seg></tuv>
       <tuv xml:lang="it"><seg>Salva</seg></tuv>
       <tuv xml:lang="nl"><seg>Opslaan</seg></tuv>
