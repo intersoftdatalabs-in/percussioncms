@@ -8468,8 +8468,8 @@
       <tuv xml:lang="te"><seg>ఫీల్డ్ సెట్‌ను పైభాగానికి తరలించండి</seg></tuv>
       <tuv xml:lang="tr"><seg>Alan kümesini yukarı taşı</seg></tuv>
       <tuv xml:lang="uk"><seg>Перемістіть набір полів угору</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>将字段集移至顶部</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>將字段集移至頂部</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>上移字段集</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>上移字段集</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@Move set down">
       <tuv xml:lang="en-us"><seg>Move set down</seg></tuv>
@@ -8492,8 +8492,8 @@
       <tuv xml:lang="te"><seg>ఫీల్డ్ సెట్‌ను దిగువకు తరలించండి</seg></tuv>
       <tuv xml:lang="tr"><seg>Alan kümesini aşağı taşı</seg></tuv>
       <tuv xml:lang="uk"><seg>Перемістіть набір полів униз</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>将字段集移至底部</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>將字段集移至底部</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>下移字段集</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>下移字段集</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@No child field sets.">
       <tuv xml:lang="en-us"><seg>No child field sets.</seg></tuv>
