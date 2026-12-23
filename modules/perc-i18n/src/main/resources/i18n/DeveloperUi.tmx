@@ -26933,8 +26933,8 @@
       <tuv xml:lang="te"><seg>కొత్త సిస్టమ్ ఫీల్డ్</seg></tuv>
       <tuv xml:lang="tr"><seg>Yeni sistem alanı</seg></tuv>
       <tuv xml:lang="uk"><seg>Нове системне поле</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>新系统领域</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>新系統領域</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>新系统字段</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>新系統字段</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@New user control">
       <tuv xml:lang="en-us"><seg>New user control</seg></tuv>
@@ -26981,8 +26981,8 @@
       <tuv xml:lang="te"><seg>కొత్త వీక్షణ</seg></tuv>
       <tuv xml:lang="tr"><seg>Yeni görünüm</seg></tuv>
       <tuv xml:lang="uk"><seg>Новий вигляд</seg></tuv>
-      <tuv xml:lang="zh-cn"><seg>新观点</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>新觀點</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>新视图</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>新視圖</seg></tuv>
     </tu>
     <tu tuid="perc.ui.developer@New window">
       <tuv xml:lang="en-us"><seg>New window</seg></tuv>

@@ -1929,6 +1929,10 @@ public class PSDeveloperMessagesTmxParityTest {
       {"Move set up", "zh-tw", "上移字段集", "將字段集移至頂部"},
       {"Move set down", "zh-cn", "下移字段集", "将字段集移至底部"},
       {"Move set down", "zh-tw", "下移字段集", "將字段集移至底部"},
+      {"New view", "zh-cn", "新视图", "新观点"},
+      {"New view", "zh-tw", "新視圖", "新觀點"},
+      {"New system field", "zh-cn", "新系统字段", "新系统领域"},
+      {"New system field", "zh-tw", "新系統字段", "新系統領域"},
     };
     String[][] phraseCases = {
       {"Multi-table tanks require table-qualified keys (alias.column) for every table written. The planner fans out one plan per table in join order and fails closed when a written table has no key.", "de", "verweigert das Schreiben", "schließt nicht"},
