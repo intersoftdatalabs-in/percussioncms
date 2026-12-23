@@ -325,14 +325,14 @@
       <tuv xml:lang="en-us"><seg>Slots</seg></tuv>
       <tuv xml:lang="ar"><seg>فتحات</seg></tuv>
       <tuv xml:lang="bn"><seg>স্লট</seg></tuv>
-      <tuv xml:lang="es"><seg>Tragamonedas</seg></tuv>
+      <tuv xml:lang="es"><seg>Slots</seg></tuv>
       <tuv xml:lang="fr"><seg>Machines à sous</seg></tuv>
       <tuv xml:lang="hi"><seg>स्लॉट्स</seg></tuv>
       <tuv xml:lang="it"><seg>Slot</seg></tuv>
       <tuv xml:lang="nl"><seg>Slots</seg></tuv>
       <tuv xml:lang="te"><seg>స్లాట్లు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>老虎機</seg></tuv>
-    <tuv xml:lang="ru"><seg>Слоты</seg></tuv><tuv xml:lang="he"><seg>חריצים</seg></tuv><tuv xml:lang="uk"><seg>Слоти</seg></tuv><tuv xml:lang="lou"><seg>Slots</seg></tuv><tuv xml:lang="pl"><seg>Sloty</seg></tuv><tuv xml:lang="tr"><seg>Yuvalar</seg></tuv><tuv xml:lang="de"><seg>Spielautomaten</seg></tuv><tuv xml:lang="zh-cn"><seg>老虎机</seg></tuv><tuv xml:lang="ja-jp"><seg>スロット</seg></tuv><tuv xml:lang="nb"><seg>spilleautomater</seg></tuv><tuv xml:lang="pt"><seg>Caça-níqueis</seg></tuv><tuv xml:lang="sv"><seg>Slots</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>插槽</seg></tuv>
+    <tuv xml:lang="ru"><seg>Слоты</seg></tuv><tuv xml:lang="he"><seg>חריצים</seg></tuv><tuv xml:lang="uk"><seg>Слоти</seg></tuv><tuv xml:lang="lou"><seg>Slots</seg></tuv><tuv xml:lang="pl"><seg>Sloty</seg></tuv><tuv xml:lang="tr"><seg>Yuvalar</seg></tuv><tuv xml:lang="de"><seg>Slots</seg></tuv><tuv xml:lang="zh-cn"><seg>插槽</seg></tuv><tuv xml:lang="ja-jp"><seg>スロット</seg></tuv><tuv xml:lang="nb"><seg>Spor</seg></tuv><tuv xml:lang="pt"><seg>Slots</seg></tuv><tuv xml:lang="sv"><seg>Slots</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Keywords">
       <tuv xml:lang="en-us"><seg>Keywords</seg></tuv>
       <tuv xml:lang="ar"><seg>الكلمات الرئيسية</seg></tuv>
@@ -415,11 +415,11 @@
       <tuv xml:lang="it"><seg>Nome</seg></tuv>
       <tuv xml:lang="nl"><seg>Naam</seg></tuv>
       <tuv xml:lang="te"><seg>పేరు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>姓名</seg></tuv>
-    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="de"><seg>Name</seg></tuv><tuv xml:lang="zh-cn"><seg>姓名</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="pt"><seg>Nome</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>名稱</seg></tuv>
+    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="de"><seg>Name</seg></tuv><tuv xml:lang="zh-cn"><seg>名称</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="pt"><seg>Nome</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Label">
       <tuv xml:lang="en-us"><seg>Label</seg></tuv>
-      <tuv xml:lang="ar"><seg>ملصق</seg></tuv>
+      <tuv xml:lang="ar"><seg>التسمية</seg></tuv>
       <tuv xml:lang="bn"><seg>লেবেল</seg></tuv>
       <tuv xml:lang="es"><seg>Etiqueta</seg></tuv>
       <tuv xml:lang="fr"><seg>Étiquette</seg></tuv>
@@ -428,7 +428,7 @@
       <tuv xml:lang="nl"><seg>Label</seg></tuv>
       <tuv xml:lang="te"><seg>లేబుల్</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>標籤</seg></tuv>
-    <tuv xml:lang="ru"><seg>Этикетка</seg></tuv><tuv xml:lang="he"><seg>מַדבֵּקָה</seg></tuv><tuv xml:lang="uk"><seg>Мітка</seg></tuv><tuv xml:lang="lou"><seg>Label</seg></tuv><tuv xml:lang="pl"><seg>Etykieta</seg></tuv><tuv xml:lang="tr"><seg>Etiket</seg></tuv><tuv xml:lang="de"><seg>Etikett</seg></tuv><tuv xml:lang="zh-cn"><seg>标签</seg></tuv><tuv xml:lang="ja-jp"><seg>ラベル</seg></tuv><tuv xml:lang="nb"><seg>Merkelapp</seg></tuv><tuv xml:lang="pt"><seg>Rótulo</seg></tuv><tuv xml:lang="sv"><seg>Märka</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Этикетка</seg></tuv><tuv xml:lang="he"><seg>תווית</seg></tuv><tuv xml:lang="uk"><seg>Мітка</seg></tuv><tuv xml:lang="lou"><seg>Label</seg></tuv><tuv xml:lang="pl"><seg>Etykieta</seg></tuv><tuv xml:lang="tr"><seg>Etiket</seg></tuv><tuv xml:lang="de"><seg>Etikett</seg></tuv><tuv xml:lang="zh-cn"><seg>标签</seg></tuv><tuv xml:lang="ja-jp"><seg>ラベル</seg></tuv><tuv xml:lang="nb"><seg>Etikett</seg></tuv><tuv xml:lang="pt"><seg>Rótulo</seg></tuv><tuv xml:lang="sv"><seg>Etikett</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Description">
       <tuv xml:lang="en-us"><seg>Description</seg></tuv>
       <tuv xml:lang="ar"><seg>وصف</seg></tuv>
@@ -443,16 +443,16 @@
     <tuv xml:lang="ru"><seg>Описание</seg></tuv><tuv xml:lang="he"><seg>תֵאוּר</seg></tuv><tuv xml:lang="uk"><seg>опис</seg></tuv><tuv xml:lang="lou"><seg>Déskripsyon</seg></tuv><tuv xml:lang="pl"><seg>Opis</seg></tuv><tuv xml:lang="tr"><seg>Tanım</seg></tuv><tuv xml:lang="de"><seg>Beschreibung</seg></tuv><tuv xml:lang="zh-cn"><seg>描述</seg></tuv><tuv xml:lang="ja-jp"><seg>説明</seg></tuv><tuv xml:lang="nb"><seg>Beskrivelse</seg></tuv><tuv xml:lang="pt"><seg>Descrição</seg></tuv><tuv xml:lang="sv"><seg>Beskrivning</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Id">
       <tuv xml:lang="en-us"><seg>Id</seg></tuv>
-      <tuv xml:lang="ar"><seg>بطاقة تعريف</seg></tuv>
+      <tuv xml:lang="ar"><seg>المعرف</seg></tuv>
       <tuv xml:lang="bn"><seg>আইডি</seg></tuv>
-      <tuv xml:lang="es"><seg>Identificación</seg></tuv>
+      <tuv xml:lang="es"><seg>ID</seg></tuv>
       <tuv xml:lang="fr"><seg>Identifiant</seg></tuv>
-      <tuv xml:lang="hi"><seg>पहचान</seg></tuv>
+      <tuv xml:lang="hi"><seg>आईडी</seg></tuv>
       <tuv xml:lang="it"><seg>Id</seg></tuv>
-      <tuv xml:lang="nl"><seg>Identiteitskaart</seg></tuv>
+      <tuv xml:lang="nl"><seg>Id</seg></tuv>
       <tuv xml:lang="te"><seg>Id</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>ID</seg></tuv>
-    <tuv xml:lang="ru"><seg>Идентификатор</seg></tuv><tuv xml:lang="he"><seg>תְעוּדַת זֶהוּת</seg></tuv><tuv xml:lang="uk"><seg>ID</seg></tuv><tuv xml:lang="lou"><seg>Id</seg></tuv><tuv xml:lang="pl"><seg>Id</seg></tuv><tuv xml:lang="tr"><seg>İD</seg></tuv><tuv xml:lang="de"><seg>Ausweis</seg></tuv><tuv xml:lang="zh-cn"><seg>ID</seg></tuv><tuv xml:lang="ja-jp"><seg>ID</seg></tuv><tuv xml:lang="nb"><seg>ID</seg></tuv><tuv xml:lang="pt"><seg>Eu ia</seg></tuv><tuv xml:lang="sv"><seg>Id</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Идентификатор</seg></tuv><tuv xml:lang="he"><seg>מזהה</seg></tuv><tuv xml:lang="uk"><seg>ID</seg></tuv><tuv xml:lang="lou"><seg>Id</seg></tuv><tuv xml:lang="pl"><seg>Id</seg></tuv><tuv xml:lang="tr"><seg>İD</seg></tuv><tuv xml:lang="de"><seg>ID</seg></tuv><tuv xml:lang="zh-cn"><seg>ID</seg></tuv><tuv xml:lang="ja-jp"><seg>ID</seg></tuv><tuv xml:lang="nb"><seg>ID</seg></tuv><tuv xml:lang="pt"><seg>Id</seg></tuv><tuv xml:lang="sv"><seg>Id</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Select a content type to view fields and edit label, description, enabled, field flags, workflows, and templates.">
       <tuv xml:lang="en-us"><seg>Select a content type to view fields and edit label, description, enabled, field flags, workflows, and templates.</seg></tuv>
       <tuv xml:lang="ar"><seg>حدد نوع محتوى لعرض الحقول وتحرير التسمية والوصف والتمكين وعلامات الحقول ومهام سير العمل والقوالب.</seg></tuv>
@@ -863,7 +863,7 @@
     <tuv xml:lang="ru"><seg>Добавлять</seg></tuv><tuv xml:lang="he"><seg>לְהוֹסִיף</seg></tuv><tuv xml:lang="uk"><seg>додати</seg></tuv><tuv xml:lang="lou"><seg>Ajouté</seg></tuv><tuv xml:lang="pl"><seg>Dodać</seg></tuv><tuv xml:lang="tr"><seg>Eklemek</seg></tuv><tuv xml:lang="de"><seg>Hinzufügen</seg></tuv><tuv xml:lang="zh-cn"><seg>添加</seg></tuv><tuv xml:lang="ja-jp"><seg>追加</seg></tuv><tuv xml:lang="nb"><seg>Legge til</seg></tuv><tuv xml:lang="pt"><seg>Adicionar</seg></tuv><tuv xml:lang="sv"><seg>Tillägga</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Remove">
       <tuv xml:lang="en-us"><seg>Remove</seg></tuv>
-      <tuv xml:lang="ar"><seg>يزيل</seg></tuv>
+      <tuv xml:lang="ar"><seg>إزالة</seg></tuv>
       <tuv xml:lang="bn"><seg>সরান</seg></tuv>
       <tuv xml:lang="es"><seg>Eliminar</seg></tuv>
       <tuv xml:lang="fr"><seg>Retirer</seg></tuv>
@@ -872,7 +872,7 @@
       <tuv xml:lang="nl"><seg>Verwijderen</seg></tuv>
       <tuv xml:lang="te"><seg>తొలగించు</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>消除</seg></tuv>
-    <tuv xml:lang="ru"><seg>Удалять</seg></tuv><tuv xml:lang="he"><seg>לְהַסִיר</seg></tuv><tuv xml:lang="uk"><seg>видалити</seg></tuv><tuv xml:lang="lou"><seg>Wété</seg></tuv><tuv xml:lang="pl"><seg>Usunąć</seg></tuv><tuv xml:lang="tr"><seg>Kaldırmak</seg></tuv><tuv xml:lang="de"><seg>Entfernen</seg></tuv><tuv xml:lang="zh-cn"><seg>消除</seg></tuv><tuv xml:lang="ja-jp"><seg>取り除く</seg></tuv><tuv xml:lang="nb"><seg>Fjerne</seg></tuv><tuv xml:lang="pt"><seg>Remover</seg></tuv><tuv xml:lang="sv"><seg>Ta bort</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Удалять</seg></tuv><tuv xml:lang="he"><seg>לְהַסִיר</seg></tuv><tuv xml:lang="uk"><seg>видалити</seg></tuv><tuv xml:lang="lou"><seg>Wété</seg></tuv><tuv xml:lang="pl"><seg>Usunąć</seg></tuv><tuv xml:lang="tr"><seg>Kaldırmak</seg></tuv><tuv xml:lang="de"><seg>Entfernen</seg></tuv><tuv xml:lang="zh-cn"><seg>移除</seg></tuv><tuv xml:lang="ja-jp"><seg>取り除く</seg></tuv><tuv xml:lang="nb"><seg>Fjerne</seg></tuv><tuv xml:lang="pt"><seg>Remover</seg></tuv><tuv xml:lang="sv"><seg>Ta bort</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Workflow name">
       <tuv xml:lang="en-us"><seg>Workflow name</seg></tuv>
       <tuv xml:lang="ar"><seg>اسم سير العمل</seg></tuv>
@@ -1031,19 +1031,19 @@
     <tuv xml:lang="ru"><seg>Новое ключевое слово</seg></tuv><tuv xml:lang="he"><seg>מילת מפתח חדשה</seg></tuv><tuv xml:lang="uk"><seg>Нове ключове слово</seg></tuv><tuv xml:lang="lou"><seg>Nouvo keyword</seg></tuv><tuv xml:lang="pl"><seg>Nowe słowo kluczowe</seg></tuv><tuv xml:lang="tr"><seg>Yeni anahtar kelime</seg></tuv><tuv xml:lang="de"><seg>Neues Schlüsselwort</seg></tuv><tuv xml:lang="zh-cn"><seg>新关键字</seg></tuv><tuv xml:lang="ja-jp"><seg>新しいキーワード</seg></tuv><tuv xml:lang="nb"><seg>Nytt nøkkelord</seg></tuv><tuv xml:lang="pt"><seg>Nova palavra-chave</seg></tuv><tuv xml:lang="sv"><seg>Nytt sökord</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Save">
       <tuv xml:lang="en-us"><seg>Save</seg></tuv>
-      <tuv xml:lang="ar"><seg>يحفظ</seg></tuv>
+      <tuv xml:lang="ar"><seg>حفظ</seg></tuv>
       <tuv xml:lang="bn"><seg>সংরক্ষণ করুন</seg></tuv>
-      <tuv xml:lang="es"><seg>Ahorrar</seg></tuv>
+      <tuv xml:lang="es"><seg>Guardar</seg></tuv>
       <tuv xml:lang="fr"><seg>Sauvegarder</seg></tuv>
-      <tuv xml:lang="hi"><seg>बचाना</seg></tuv>
+      <tuv xml:lang="hi"><seg>सहेजें</seg></tuv>
       <tuv xml:lang="it"><seg>Salva</seg></tuv>
-      <tuv xml:lang="nl"><seg>Redden</seg></tuv>
+      <tuv xml:lang="nl"><seg>Opslaan</seg></tuv>
       <tuv xml:lang="te"><seg>సేవ్ చేయండి</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>節省</seg></tuv>
-    <tuv xml:lang="ru"><seg>Сохранять</seg></tuv><tuv xml:lang="he"><seg>לְהַצִיל</seg></tuv><tuv xml:lang="uk"><seg>зберегти</seg></tuv><tuv xml:lang="lou"><seg>Sové</seg></tuv><tuv xml:lang="pl"><seg>Ratować</seg></tuv><tuv xml:lang="tr"><seg>Kaydetmek</seg></tuv><tuv xml:lang="de"><seg>Speichern</seg></tuv><tuv xml:lang="zh-cn"><seg>节省</seg></tuv><tuv xml:lang="ja-jp"><seg>保存</seg></tuv><tuv xml:lang="nb"><seg>Spare</seg></tuv><tuv xml:lang="pt"><seg>Salvar</seg></tuv><tuv xml:lang="sv"><seg>Spara</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>保存</seg></tuv>
+    <tuv xml:lang="ru"><seg>Сохранять</seg></tuv><tuv xml:lang="he"><seg>שמור</seg></tuv><tuv xml:lang="uk"><seg>зберегти</seg></tuv><tuv xml:lang="lou"><seg>Sové</seg></tuv><tuv xml:lang="pl"><seg>Zapisz</seg></tuv><tuv xml:lang="tr"><seg>Kaydetmek</seg></tuv><tuv xml:lang="de"><seg>Speichern</seg></tuv><tuv xml:lang="zh-cn"><seg>保存</seg></tuv><tuv xml:lang="ja-jp"><seg>保存</seg></tuv><tuv xml:lang="nb"><seg>Lagre</seg></tuv><tuv xml:lang="pt"><seg>Salvar</seg></tuv><tuv xml:lang="sv"><seg>Spara</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
-      <tuv xml:lang="ar"><seg>يلغي</seg></tuv>
+      <tuv xml:lang="ar"><seg>إلغاء</seg></tuv>
       <tuv xml:lang="bn"><seg>বাতিল করুন</seg></tuv>
       <tuv xml:lang="es"><seg>Cancelar</seg></tuv>
       <tuv xml:lang="fr"><seg>Annuler</seg></tuv>
@@ -1052,10 +1052,10 @@
       <tuv xml:lang="nl"><seg>Annuleren</seg></tuv>
       <tuv xml:lang="te"><seg>రద్దు చేయి</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>取消</seg></tuv>
-    <tuv xml:lang="ru"><seg>Отмена</seg></tuv><tuv xml:lang="he"><seg>לְבַטֵל</seg></tuv><tuv xml:lang="uk"><seg>Скасувати</seg></tuv><tuv xml:lang="lou"><seg>Anulé</seg></tuv><tuv xml:lang="pl"><seg>Anulować</seg></tuv><tuv xml:lang="tr"><seg>İptal etmek</seg></tuv><tuv xml:lang="de"><seg>Stornieren</seg></tuv><tuv xml:lang="zh-cn"><seg>取消</seg></tuv><tuv xml:lang="ja-jp"><seg>キャンセル</seg></tuv><tuv xml:lang="nb"><seg>Kansellere</seg></tuv><tuv xml:lang="pt"><seg>Cancelar</seg></tuv><tuv xml:lang="sv"><seg>Avboka</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Отмена</seg></tuv><tuv xml:lang="he"><seg>לְבַטֵל</seg></tuv><tuv xml:lang="uk"><seg>Скасувати</seg></tuv><tuv xml:lang="lou"><seg>Anulé</seg></tuv><tuv xml:lang="pl"><seg>Anulować</seg></tuv><tuv xml:lang="tr"><seg>İptal etmek</seg></tuv><tuv xml:lang="de"><seg>Abbrechen</seg></tuv><tuv xml:lang="zh-cn"><seg>取消</seg></tuv><tuv xml:lang="ja-jp"><seg>キャンセル</seg></tuv><tuv xml:lang="nb"><seg>Kansellere</seg></tuv><tuv xml:lang="pt"><seg>Cancelar</seg></tuv><tuv xml:lang="sv"><seg>Avboka</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Delete">
       <tuv xml:lang="en-us"><seg>Delete</seg></tuv>
-      <tuv xml:lang="ar"><seg>يمسح</seg></tuv>
+      <tuv xml:lang="ar"><seg>حذف</seg></tuv>
       <tuv xml:lang="bn"><seg>মুছুন</seg></tuv>
       <tuv xml:lang="es"><seg>Borrar</seg></tuv>
       <tuv xml:lang="fr"><seg>Supprimer</seg></tuv>
@@ -1163,7 +1163,7 @@
     <tuv xml:lang="ru"><seg>Ключевое слово удалено.</seg></tuv><tuv xml:lang="he"><seg>מילת המפתח נמחקה.</seg></tuv><tuv xml:lang="uk"><seg>Ключове слово видалено.</seg></tuv><tuv xml:lang="lou"><seg>Keyword deleted.</seg></tuv><tuv xml:lang="pl"><seg>Słowo kluczowe usunięte.</seg></tuv><tuv xml:lang="tr"><seg>Anahtar kelime silindi.</seg></tuv><tuv xml:lang="de"><seg>Schlüsselwort gelöscht.</seg></tuv><tuv xml:lang="zh-cn"><seg>关键字已删除。</seg></tuv><tuv xml:lang="ja-jp"><seg>キーワードが削除されました。</seg></tuv><tuv xml:lang="nb"><seg>Søkeord slettet.</seg></tuv><tuv xml:lang="pt"><seg>Palavra-chave excluída.</seg></tuv><tuv xml:lang="sv"><seg>Nyckelord raderade.</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Loading templates…">
       <tuv xml:lang="en-us"><seg>Loading templates…</seg></tuv>
-      <tuv xml:lang="ar"><seg>جارٍ تحميل النماذج…</seg></tuv>
+      <tuv xml:lang="ar"><seg>جارٍ تحميل القوالب…</seg></tuv>
       <tuv xml:lang="bn"><seg>টেমপ্লেট লোড হচ্ছে...</seg></tuv>
       <tuv xml:lang="es"><seg>Cargando plantillas…</seg></tuv>
       <tuv xml:lang="fr"><seg>Chargement des modèles…</seg></tuv>
@@ -1171,7 +1171,7 @@
       <tuv xml:lang="it"><seg>Caricamento modelli…</seg></tuv>
       <tuv xml:lang="nl"><seg>Sjablonen laden…</seg></tuv>
       <tuv xml:lang="te"><seg>టెంప్లేట్‌లను లోడ్ చేస్తోంది...</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>正在載入模板...</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>正在加載模板...</seg></tuv>
     <tuv xml:lang="ru"><seg>Загрузка шаблонов…</seg></tuv><tuv xml:lang="he"><seg>טוען תבניות...</seg></tuv><tuv xml:lang="uk"><seg>Завантаження шаблонів…</seg></tuv><tuv xml:lang="lou"><seg>Chajman modèl-yé…</seg></tuv><tuv xml:lang="pl"><seg>Ładowanie szablonów…</seg></tuv><tuv xml:lang="tr"><seg>Şablonlar yükleniyor…</seg></tuv><tuv xml:lang="de"><seg>Vorlagen werden geladen…</seg></tuv><tuv xml:lang="zh-cn"><seg>正在加载模板...</seg></tuv><tuv xml:lang="ja-jp"><seg>テンプレートを読み込み中…</seg></tuv><tuv xml:lang="nb"><seg>Laster inn maler …</seg></tuv><tuv xml:lang="pt"><seg>Carregando modelos…</seg></tuv><tuv xml:lang="sv"><seg>Laddar mallar...</seg></tuv></tu>
     <tu tuid="perc.ui.developer@No templates returned.">
       <tuv xml:lang="en-us"><seg>No templates returned.</seg></tuv>
@@ -1195,7 +1195,7 @@
       <tuv xml:lang="it"><seg>Impossibile caricare i modelli.</seg></tuv>
       <tuv xml:lang="nl"><seg>Kan sjablonen niet laden.</seg></tuv>
       <tuv xml:lang="te"><seg>టెంప్లేట్‌లను లోడ్ చేయడం సాధ్యపడలేదు.</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>無法載入模板。</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>無法加載模板。</seg></tuv>
     <tuv xml:lang="ru"><seg>Не удалось загрузить шаблоны.</seg></tuv><tuv xml:lang="he"><seg>לא ניתן היה לטעון תבניות.</seg></tuv><tuv xml:lang="uk"><seg>Не вдалося завантажити шаблони.</seg></tuv><tuv xml:lang="lou"><seg>Could pa load templates.</seg></tuv><tuv xml:lang="pl"><seg>Nie udało się wczytać szablonów.</seg></tuv><tuv xml:lang="tr"><seg>Şablonlar yüklenemedi.</seg></tuv><tuv xml:lang="de"><seg>Vorlagen konnten nicht geladen werden.</seg></tuv><tuv xml:lang="zh-cn"><seg>无法加载模板。</seg></tuv><tuv xml:lang="ja-jp"><seg>テンプレートを読み込めませんでした。</seg></tuv><tuv xml:lang="nb"><seg>Kunne ikke laste inn maler.</seg></tuv><tuv xml:lang="pt"><seg>Não foi possível carregar os modelos.</seg></tuv><tuv xml:lang="sv"><seg>Det gick inte att läsa in mallar.</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Select a template to edit label, description, source, bindings, and contained slots.">
       <tuv xml:lang="en-us"><seg>Select a template to edit label, description, source, bindings, and contained slots.</seg></tuv>
@@ -1211,7 +1211,7 @@
     <tuv xml:lang="ru"><seg>Выберите шаблон, чтобы изменить метку, описание, источник, привязки и содержащиеся в нем слоты.</seg></tuv><tuv xml:lang="he"><seg>בחר תבנית לעריכת תווית, תיאור, מקור, כריכות וחריצים הכלולים.</seg></tuv><tuv xml:lang="uk"><seg>Виберіть шаблон для редагування мітки, опису, джерела, прив’язок і містких слотів.</seg></tuv><tuv xml:lang="lou"><seg>Chwazi yon modèl a édité label, déskripsyon, source, bindings, épi contained slots.</seg></tuv><tuv xml:lang="pl"><seg>Wybierz szablon, aby edytować etykietę, opis, źródło, powiązania i zawarte w nim przedziały.</seg></tuv><tuv xml:lang="tr"><seg>Etiketi, açıklamayı, kaynağı, bağlamaları ve içerilen alanları düzenlemek için bir şablon seçin.</seg></tuv><tuv xml:lang="de"><seg>Wählen Sie eine Vorlage aus, um Beschriftung, Beschreibung, Quelle, Bindungen und enthaltene Slots zu bearbeiten.</seg></tuv><tuv xml:lang="zh-cn"><seg>选择一个模板来编辑标签、描述、源、绑定和包含的插槽。</seg></tuv><tuv xml:lang="ja-jp"><seg>ラベル、説明、ソース、バインディング、および含まれるスロットを編集するテンプレートを選択します。</seg></tuv><tuv xml:lang="nb"><seg>Velg en mal for å redigere etikett, beskrivelse, kilde, bindinger og inneholdte spor.</seg></tuv><tuv xml:lang="pt"><seg>Selecione um modelo para editar rótulo, descrição, origem, vinculações e slots contidos.</seg></tuv><tuv xml:lang="sv"><seg>Välj en mall för att redigera etikett, beskrivning, källa, bindningar och inneslutna platser.</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Loading template…">
       <tuv xml:lang="en-us"><seg>Loading template…</seg></tuv>
-      <tuv xml:lang="ar"><seg>جارٍ تحميل النموذج…</seg></tuv>
+      <tuv xml:lang="ar"><seg>جارٍ تحميل القالب…</seg></tuv>
       <tuv xml:lang="bn"><seg>টেমপ্লেট লোড হচ্ছে...</seg></tuv>
       <tuv xml:lang="es"><seg>Cargando plantilla…</seg></tuv>
       <tuv xml:lang="fr"><seg>Chargement du modèle…</seg></tuv>
@@ -1219,7 +1219,7 @@
       <tuv xml:lang="it"><seg>Caricamento modello…</seg></tuv>
       <tuv xml:lang="nl"><seg>Sjabloon laden…</seg></tuv>
       <tuv xml:lang="te"><seg>టెంప్లేట్ లోడ్ అవుతోంది…</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>正在載入模板...</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>正在加載模板...</seg></tuv>
     <tuv xml:lang="ru"><seg>Загрузка шаблона…</seg></tuv><tuv xml:lang="he"><seg>טוען תבנית...</seg></tuv><tuv xml:lang="uk"><seg>Завантаження шаблону…</seg></tuv><tuv xml:lang="lou"><seg>Chajman modèl…</seg></tuv><tuv xml:lang="pl"><seg>Ładowanie szablonu…</seg></tuv><tuv xml:lang="tr"><seg>Şablon yükleniyor…</seg></tuv><tuv xml:lang="de"><seg>Vorlage wird geladen…</seg></tuv><tuv xml:lang="zh-cn"><seg>正在加载模板...</seg></tuv><tuv xml:lang="ja-jp"><seg>テンプレートを読み込み中…</seg></tuv><tuv xml:lang="nb"><seg>Laster inn malen …</seg></tuv><tuv xml:lang="pt"><seg>Carregando modelo…</seg></tuv><tuv xml:lang="sv"><seg>Laddar mall...</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Could not load template detail.">
       <tuv xml:lang="en-us"><seg>Could not load template detail.</seg></tuv>
@@ -1243,8 +1243,8 @@
       <tuv xml:lang="it"><seg>Assemblatore</seg></tuv>
       <tuv xml:lang="nl"><seg>Assembler</seg></tuv>
       <tuv xml:lang="te"><seg>అసెంబ్లర్</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>組譯器</seg></tuv>
-    <tuv xml:lang="ru"><seg>Ассемблер</seg></tuv><tuv xml:lang="he"><seg>אסמבלר</seg></tuv><tuv xml:lang="uk"><seg>Монтажник</seg></tuv><tuv xml:lang="lou"><seg>Assembler</seg></tuv><tuv xml:lang="pl"><seg>Asembler</seg></tuv><tuv xml:lang="tr"><seg>Montajcı</seg></tuv><tuv xml:lang="de"><seg>Monteur</seg></tuv><tuv xml:lang="zh-cn"><seg>汇编器</seg></tuv><tuv xml:lang="ja-jp"><seg>アセンブラ</seg></tuv><tuv xml:lang="nb"><seg>Monter</seg></tuv><tuv xml:lang="pt"><seg>Montador</seg></tuv><tuv xml:lang="sv"><seg>Assemblerare</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>彙編器</seg></tuv>
+    <tuv xml:lang="ru"><seg>Ассемблер</seg></tuv><tuv xml:lang="he"><seg>אסמבלר</seg></tuv><tuv xml:lang="uk"><seg>Асемблер</seg></tuv><tuv xml:lang="lou"><seg>Assembler</seg></tuv><tuv xml:lang="pl"><seg>Asembler</seg></tuv><tuv xml:lang="tr"><seg>Montajcı</seg></tuv><tuv xml:lang="de"><seg>Assembler</seg></tuv><tuv xml:lang="zh-cn"><seg>汇编器</seg></tuv><tuv xml:lang="ja-jp"><seg>アセンブラ</seg></tuv><tuv xml:lang="nb"><seg>Assembler</seg></tuv><tuv xml:lang="pt"><seg>Montador</seg></tuv><tuv xml:lang="sv"><seg>Assemblerare</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Output format">
       <tuv xml:lang="en-us"><seg>Output format</seg></tuv>
       <tuv xml:lang="ar"><seg>تنسيق الإخراج</seg></tuv>
@@ -1267,7 +1267,7 @@
       <tuv xml:lang="it"><seg>Tipo di modello</seg></tuv>
       <tuv xml:lang="nl"><seg>Sjabloontype</seg></tuv>
       <tuv xml:lang="te"><seg>టెంప్లేట్ రకం</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>模板型別</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>模板類型</seg></tuv>
     <tuv xml:lang="ru"><seg>Тип шаблона</seg></tuv><tuv xml:lang="he"><seg>סוג תבנית</seg></tuv><tuv xml:lang="uk"><seg>Тип шаблону</seg></tuv><tuv xml:lang="lou"><seg>Modèl tip</seg></tuv><tuv xml:lang="pl"><seg>Typ szablonu</seg></tuv><tuv xml:lang="tr"><seg>Şablon türü</seg></tuv><tuv xml:lang="de"><seg>Vorlagentyp</seg></tuv><tuv xml:lang="zh-cn"><seg>模板类型</seg></tuv><tuv xml:lang="ja-jp"><seg>テンプレートの種類</seg></tuv><tuv xml:lang="nb"><seg>Maltype</seg></tuv><tuv xml:lang="pt"><seg>Tipo de modelo</seg></tuv><tuv xml:lang="sv"><seg>Malltyp</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Active assembly">
       <tuv xml:lang="en-us"><seg>Active assembly</seg></tuv>
@@ -1291,7 +1291,7 @@
       <tuv xml:lang="it"><seg>Tipo MIME</seg></tuv>
       <tuv xml:lang="nl"><seg>MIME-type</seg></tuv>
       <tuv xml:lang="te"><seg>MIME రకం</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>MIME型別</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>MIME類型</seg></tuv>
     <tuv xml:lang="ru"><seg>MIME-тип</seg></tuv><tuv xml:lang="he"><seg>סוג MIME</seg></tuv><tuv xml:lang="uk"><seg>Тип MIME</seg></tuv><tuv xml:lang="lou"><seg>MIME tip</seg></tuv><tuv xml:lang="pl"><seg>Typ MIME</seg></tuv><tuv xml:lang="tr"><seg>MIME türü</seg></tuv><tuv xml:lang="de"><seg>MIME-Typ</seg></tuv><tuv xml:lang="zh-cn"><seg>MIME类型</seg></tuv><tuv xml:lang="ja-jp"><seg>MIMEタイプ</seg></tuv><tuv xml:lang="nb"><seg>MIME-type</seg></tuv><tuv xml:lang="pt"><seg>Tipo MIME</seg></tuv><tuv xml:lang="sv"><seg>MIME-typ</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Legacy variant">
       <tuv xml:lang="en-us"><seg>Legacy variant</seg></tuv>
@@ -1309,38 +1309,38 @@
       <tuv xml:lang="en-us"><seg>Bindings</seg></tuv>
       <tuv xml:lang="ar"><seg>الارتباطات</seg></tuv>
       <tuv xml:lang="bn"><seg>বাঁধাই</seg></tuv>
-      <tuv xml:lang="es"><seg>Fijaciones</seg></tuv>
+      <tuv xml:lang="es"><seg>Vínculos</seg></tuv>
       <tuv xml:lang="fr"><seg>Reliures</seg></tuv>
-      <tuv xml:lang="hi"><seg>बंधन</seg></tuv>
-      <tuv xml:lang="it"><seg>Legami</seg></tuv>
+      <tuv xml:lang="hi"><seg>बाइंडिंग</seg></tuv>
+      <tuv xml:lang="it"><seg>Binding</seg></tuv>
       <tuv xml:lang="nl"><seg>Bindingen</seg></tuv>
       <tuv xml:lang="te"><seg>బైండింగ్స్</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>繫結</seg></tuv>
-    <tuv xml:lang="ru"><seg>Привязки</seg></tuv><tuv xml:lang="he"><seg>כריכות</seg></tuv><tuv xml:lang="uk"><seg>Палітурки</seg></tuv><tuv xml:lang="lou"><seg>Bindings</seg></tuv><tuv xml:lang="pl"><seg>Wiązania</seg></tuv><tuv xml:lang="tr"><seg>bağlamalar</seg></tuv><tuv xml:lang="de"><seg>Bindungen</seg></tuv><tuv xml:lang="zh-cn"><seg>绑定</seg></tuv><tuv xml:lang="ja-jp"><seg>バインディング</seg></tuv><tuv xml:lang="nb"><seg>Bindinger</seg></tuv><tuv xml:lang="pt"><seg>Ligações</seg></tuv><tuv xml:lang="sv"><seg>Bindningar</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>綁定</seg></tuv>
+    <tuv xml:lang="ru"><seg>Привязки</seg></tuv><tuv xml:lang="he"><seg>קישורים</seg></tuv><tuv xml:lang="uk"><seg>Прив'язки</seg></tuv><tuv xml:lang="lou"><seg>Bindings</seg></tuv><tuv xml:lang="pl"><seg>Wiązania</seg></tuv><tuv xml:lang="tr"><seg>Bağlamalar</seg></tuv><tuv xml:lang="de"><seg>Bindungen</seg></tuv><tuv xml:lang="zh-cn"><seg>绑定</seg></tuv><tuv xml:lang="ja-jp"><seg>バインディング</seg></tuv><tuv xml:lang="nb"><seg>Bindinger</seg></tuv><tuv xml:lang="pt"><seg>Vinculações</seg></tuv><tuv xml:lang="sv"><seg>Bindningar</seg></tuv></tu>
     <tu tuid="perc.ui.developer@JEXL bindings executed in order. Add, edit, or remove rows, then save (full replace).">
       <tuv xml:lang="en-us"><seg>JEXL bindings executed in order. Add, edit, or remove rows, then save (full replace).</seg></tuv>
       <tuv xml:lang="ar"><seg>يتم تنفيذ روابط JEXL بالترتيب. إضافة صفوف أو تحريرها أو إزالتها، ثم حفظها (استبدال كامل).</seg></tuv>
       <tuv xml:lang="bn"><seg>JEXL বাইন্ডিং ক্রমানুসারে কার্যকর করা হয়েছে। সারি যোগ করুন, সম্পাদনা করুন বা সরান, তারপর সংরক্ষণ করুন (সম্পূর্ণ প্রতিস্থাপন করুন)।</seg></tuv>
-      <tuv xml:lang="es"><seg>Encuadernaciones JEXL ejecutadas en orden. Agregue, edite o elimine filas y luego guárdelas (reemplazo completo).</seg></tuv>
+      <tuv xml:lang="es"><seg>Vínculos JEXL ejecutados en orden. Agregue, edite o elimine filas y luego guárdelas (reemplazo completo).</seg></tuv>
       <tuv xml:lang="fr"><seg>Fixations JEXL exécutées dans l'ordre. Ajoutez, modifiez ou supprimez des lignes, puis enregistrez (remplacement complet).</seg></tuv>
       <tuv xml:lang="hi"><seg>JEXL बाइंडिंग क्रम में निष्पादित। पंक्तियाँ जोड़ें, संपादित करें या हटाएँ, फिर सहेजें (पूर्ण प्रतिस्थापन)।</seg></tuv>
-      <tuv xml:lang="it"><seg>Attacchi JEXL eseguiti in ordine. Aggiungi, modifica o rimuovi righe, quindi salva (sostituzione completa).</seg></tuv>
+      <tuv xml:lang="it"><seg>Binding JEXL eseguiti in ordine. Aggiungi, modifica o rimuovi righe, quindi salva (sostituzione completa).</seg></tuv>
       <tuv xml:lang="nl"><seg>JEXL-bindingen in volgorde uitgevoerd. Rijen toevoegen, bewerken of verwijderen en vervolgens opslaan (volledig vervangen).</seg></tuv>
       <tuv xml:lang="te"><seg>JEXL బైండింగ్‌లు క్రమంలో అమలు చేయబడ్డాయి. అడ్డు వరుసలను జోడించండి, సవరించండి లేదా తీసివేయండి, ఆపై సేవ్ చేయండి (పూర్తిగా భర్తీ చేయండి).</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>JEXL 繫結按順序執行。新增、編輯或刪除行，然後儲存（完全替換）。</seg></tuv>
-    <tuv xml:lang="ru"><seg>Привязки JEXL выполняются по порядку. Добавляйте, редактируйте или удаляйте строки, а затем сохраняйте (полная замена).</seg></tuv><tuv xml:lang="he"><seg>כריכות JEXL מבוצעות לפי הסדר. הוסף, ערוך או הסר שורות ולאחר מכן שמור (החלפה מלאה).</seg></tuv><tuv xml:lang="uk"><seg>Прив'язки JEXL виконуються в порядку. Додайте, відредагуйте або видаліть рядки, а потім збережіть (повна заміна).</seg></tuv><tuv xml:lang="lou"><seg>JEXL bindings executed nan order. Ajouté, édité, oswa wété rows, then sové (full replace).</seg></tuv><tuv xml:lang="pl"><seg>Wiązania JEXL wykonane w kolejności. Dodaj, edytuj lub usuń wiersze, a następnie zapisz (całkowite zastąpienie).</seg></tuv><tuv xml:lang="tr"><seg>JEXL bağlamaları sırayla yürütülür. Satırları ekleyin, düzenleyin veya kaldırın, ardından kaydedin (tam olarak değiştirin).</seg></tuv><tuv xml:lang="de"><seg>JEXL-Bindungen in der richtigen Reihenfolge ausgeführt. Add, edit, or remove rows, then save (full replace).</seg></tuv><tuv xml:lang="zh-cn"><seg>JEXL 绑定按顺序执行。添加、编辑或删除行，然后保存（完全替换）。</seg></tuv><tuv xml:lang="ja-jp"><seg>JEXL バインディングは順番に実行されます。行を追加、編集、または削除し、保存 (完全置換) します。</seg></tuv><tuv xml:lang="nb"><seg>JEXL bindinger utført i rekkefølge. Legg til, rediger eller fjern rader, og lagre (full erstatning).</seg></tuv><tuv xml:lang="pt"><seg>Ligações JEXL executadas em ordem. Adicione, edite ou remova linhas e salve (substituição completa).</seg></tuv><tuv xml:lang="sv"><seg>JEXL-bindningar utförda i ordning. Lägg till, redigera eller ta bort rader och spara sedan (fullständig ersättning).</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>JEXL 綁定按順序執行。添加、編輯或刪除行，然後保存（完全替換）。</seg></tuv>
+    <tuv xml:lang="ru"><seg>Привязки JEXL выполняются по порядку. Добавляйте, редактируйте или удаляйте строки, а затем сохраняйте (полная замена).</seg></tuv><tuv xml:lang="he"><seg>קישורי JEXL מבוצעים לפי הסדר. הוסף, ערוך או הסר שורות ולאחר מכן שמור (החלפה מלאה).</seg></tuv><tuv xml:lang="uk"><seg>Прив'язки JEXL виконуються в порядку. Додайте, відредагуйте або видаліть рядки, а потім збережіть (повна заміна).</seg></tuv><tuv xml:lang="lou"><seg>JEXL bindings executed nan order. Ajouté, édité, oswa wété rows, then sové (full replace).</seg></tuv><tuv xml:lang="pl"><seg>Wiązania JEXL wykonane w kolejności. Dodaj, edytuj lub usuń wiersze, a następnie zapisz (całkowite zastąpienie).</seg></tuv><tuv xml:lang="tr"><seg>JEXL bağlamaları sırayla yürütülür. Satırları ekleyin, düzenleyin veya kaldırın, ardından kaydedin (tam olarak değiştirin).</seg></tuv><tuv xml:lang="de"><seg>JEXL-Bindungen in der richtigen Reihenfolge ausgeführt. Fügen Sie Zeilen hinzu, bearbeiten oder entfernen Sie sie und speichern Sie dann (vollständiger Ersatz).</seg></tuv><tuv xml:lang="zh-cn"><seg>JEXL 绑定按顺序执行。添加、编辑或删除行，然后保存（完全替换）。</seg></tuv><tuv xml:lang="ja-jp"><seg>JEXL バインディングは順番に実行されます。行を追加、編集、または削除し、保存 (完全置換) します。</seg></tuv><tuv xml:lang="nb"><seg>JEXL bindinger utført i rekkefølge. Legg til, rediger eller fjern rader, og lagre (full erstatning).</seg></tuv><tuv xml:lang="pt"><seg>Ligações JEXL executadas em ordem. Adicione, edite ou remova linhas e salve (substituição completa).</seg></tuv><tuv xml:lang="sv"><seg>JEXL-bindningar utförda i ordning. Lägg till, redigera eller ta bort rader och spara sedan (fullständig ersättning).</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Add binding">
       <tuv xml:lang="en-us"><seg>Add binding</seg></tuv>
-      <tuv xml:lang="ar"><seg>إضافة ملزمة</seg></tuv>
+      <tuv xml:lang="ar"><seg>إضافة ربط</seg></tuv>
       <tuv xml:lang="bn"><seg>বাঁধাই যোগ করুন</seg></tuv>
-      <tuv xml:lang="es"><seg>Agregar enlace</seg></tuv>
+      <tuv xml:lang="es"><seg>Agregar vínculo</seg></tuv>
       <tuv xml:lang="fr"><seg>Ajouter une liaison</seg></tuv>
       <tuv xml:lang="hi"><seg>बाइंडिंग जोड़ें</seg></tuv>
-      <tuv xml:lang="it"><seg>Aggiungi rilegatura</seg></tuv>
+      <tuv xml:lang="it"><seg>Aggiungi binding</seg></tuv>
       <tuv xml:lang="nl"><seg>Voeg binding toe</seg></tuv>
       <tuv xml:lang="te"><seg>బైండింగ్ జోడించండి</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>新增繫結</seg></tuv>
-    <tuv xml:lang="ru"><seg>Добавить привязку</seg></tuv><tuv xml:lang="he"><seg>הוסף כריכה</seg></tuv><tuv xml:lang="uk"><seg>Додайте прив'язку</seg></tuv><tuv xml:lang="lou"><seg>Ajouté binding</seg></tuv><tuv xml:lang="pl"><seg>Dodaj wiązanie</seg></tuv><tuv xml:lang="tr"><seg>Bağlama ekle</seg></tuv><tuv xml:lang="de"><seg>Bindung hinzufügen</seg></tuv><tuv xml:lang="zh-cn"><seg>添加绑定</seg></tuv><tuv xml:lang="ja-jp"><seg>バインディングを追加する</seg></tuv><tuv xml:lang="nb"><seg>Legg til binding</seg></tuv><tuv xml:lang="pt"><seg>Adicionar vinculação</seg></tuv><tuv xml:lang="sv"><seg>Lägg till bindning</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>添加綁定</seg></tuv>
+    <tuv xml:lang="ru"><seg>Добавить привязку</seg></tuv><tuv xml:lang="he"><seg>הוסף קישור</seg></tuv><tuv xml:lang="uk"><seg>Додайте прив'язку</seg></tuv><tuv xml:lang="lou"><seg>Ajouté binding</seg></tuv><tuv xml:lang="pl"><seg>Dodaj wiązanie</seg></tuv><tuv xml:lang="tr"><seg>Bağlama ekle</seg></tuv><tuv xml:lang="de"><seg>Bindung hinzufügen</seg></tuv><tuv xml:lang="zh-cn"><seg>添加绑定</seg></tuv><tuv xml:lang="ja-jp"><seg>バインディングを追加する</seg></tuv><tuv xml:lang="nb"><seg>Legg til binding</seg></tuv><tuv xml:lang="pt"><seg>Adicionar vinculação</seg></tuv><tuv xml:lang="sv"><seg>Lägg till bindning</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Check slots contained by this template, then save (full replace).">
       <tuv xml:lang="en-us"><seg>Check slots contained by this template, then save (full replace).</seg></tuv>
       <tuv xml:lang="ar"><seg>تحقق من الفتحات التي يحتوي عليها هذا القالب، ثم احفظها (استبدال كامل).</seg></tuv>
@@ -1399,11 +1399,11 @@
       <tuv xml:lang="it"><seg>Impossibile salvare il modello.</seg></tuv>
       <tuv xml:lang="nl"><seg>Kan sjabloon niet opslaan.</seg></tuv>
       <tuv xml:lang="te"><seg>టెంప్లేట్‌ని సేవ్ చేయడం సాధ్యపడలేదు.</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>無法儲存模板。</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>無法保存模板。</seg></tuv>
     <tuv xml:lang="ru"><seg>Не удалось сохранить шаблон.</seg></tuv><tuv xml:lang="he"><seg>לא ניתן לשמור את התבנית.</seg></tuv><tuv xml:lang="uk"><seg>Не вдалося зберегти шаблон.</seg></tuv><tuv xml:lang="lou"><seg>Could pa sové template.</seg></tuv><tuv xml:lang="pl"><seg>Nie można zapisać szablonu.</seg></tuv><tuv xml:lang="tr"><seg>Şablon kaydedilemedi.</seg></tuv><tuv xml:lang="de"><seg>Vorlage konnte nicht gespeichert werden.</seg></tuv><tuv xml:lang="zh-cn"><seg>无法保存模板。</seg></tuv><tuv xml:lang="ja-jp"><seg>テンプレートを保存できませんでした。</seg></tuv><tuv xml:lang="nb"><seg>Kunne ikke lagre malen.</seg></tuv><tuv xml:lang="pt"><seg>Não foi possível salvar o modelo.</seg></tuv><tuv xml:lang="sv"><seg>Det gick inte att spara mallen.</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Variable">
       <tuv xml:lang="en-us"><seg>Variable</seg></tuv>
-      <tuv xml:lang="ar"><seg>عامل</seg></tuv>
+      <tuv xml:lang="ar"><seg>المتغير</seg></tuv>
       <tuv xml:lang="bn"><seg>পরিবর্তনশীল</seg></tuv>
       <tuv xml:lang="es"><seg>Variable</seg></tuv>
       <tuv xml:lang="fr"><seg>Variable</seg></tuv>
@@ -1411,44 +1411,44 @@
       <tuv xml:lang="it"><seg>Variabile</seg></tuv>
       <tuv xml:lang="nl"><seg>Variabel</seg></tuv>
       <tuv xml:lang="te"><seg>వేరియబుల్</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>多變的</seg></tuv>
-    <tuv xml:lang="ru"><seg>Переменная</seg></tuv><tuv xml:lang="he"><seg>מִשְׁתַנֶה</seg></tuv><tuv xml:lang="uk"><seg>змінна</seg></tuv><tuv xml:lang="lou"><seg>Variable</seg></tuv><tuv xml:lang="pl"><seg>Zmienny</seg></tuv><tuv xml:lang="tr"><seg>Değişken</seg></tuv><tuv xml:lang="de"><seg>Variable</seg></tuv><tuv xml:lang="zh-cn"><seg>多变的</seg></tuv><tuv xml:lang="ja-jp"><seg>変数</seg></tuv><tuv xml:lang="nb"><seg>Variabel</seg></tuv><tuv xml:lang="pt"><seg>Variável</seg></tuv><tuv xml:lang="sv"><seg>Variabel</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>變量</seg></tuv>
+    <tuv xml:lang="ru"><seg>Переменная</seg></tuv><tuv xml:lang="he"><seg>מִשְׁתַנֶה</seg></tuv><tuv xml:lang="uk"><seg>змінна</seg></tuv><tuv xml:lang="lou"><seg>Variable</seg></tuv><tuv xml:lang="pl"><seg>Zmienna</seg></tuv><tuv xml:lang="tr"><seg>Değişken</seg></tuv><tuv xml:lang="de"><seg>Variable</seg></tuv><tuv xml:lang="zh-cn"><seg>变量</seg></tuv><tuv xml:lang="ja-jp"><seg>変数</seg></tuv><tuv xml:lang="nb"><seg>Variabel</seg></tuv><tuv xml:lang="pt"><seg>Variável</seg></tuv><tuv xml:lang="sv"><seg>Variabel</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Expression">
       <tuv xml:lang="en-us"><seg>Expression</seg></tuv>
       <tuv xml:lang="ar"><seg>تعبير</seg></tuv>
       <tuv xml:lang="bn"><seg>অভিব্যক্তি</seg></tuv>
       <tuv xml:lang="es"><seg>Expresión</seg></tuv>
       <tuv xml:lang="fr"><seg>Expression</seg></tuv>
-      <tuv xml:lang="hi"><seg>अभिव्यक्ति</seg></tuv>
+      <tuv xml:lang="hi"><seg>व्यंजक</seg></tuv>
       <tuv xml:lang="it"><seg>Espressione</seg></tuv>
       <tuv xml:lang="nl"><seg>Uitdrukking</seg></tuv>
       <tuv xml:lang="te"><seg>వ్యక్తీకరణ</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>表達</seg></tuv>
-    <tuv xml:lang="ru"><seg>Выражение</seg></tuv><tuv xml:lang="he"><seg>הַבָּעָה</seg></tuv><tuv xml:lang="uk"><seg>експресія</seg></tuv><tuv xml:lang="lou"><seg>Expression</seg></tuv><tuv xml:lang="pl"><seg>Wyrażenie</seg></tuv><tuv xml:lang="tr"><seg>İfade</seg></tuv><tuv xml:lang="de"><seg>Ausdruck</seg></tuv><tuv xml:lang="zh-cn"><seg>表达</seg></tuv><tuv xml:lang="ja-jp"><seg>表現</seg></tuv><tuv xml:lang="nb"><seg>Uttrykk</seg></tuv><tuv xml:lang="pt"><seg>Expressão</seg></tuv><tuv xml:lang="sv"><seg>Uttryck</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>表達式</seg></tuv>
+    <tuv xml:lang="ru"><seg>Выражение</seg></tuv><tuv xml:lang="he"><seg>הַבָּעָה</seg></tuv><tuv xml:lang="uk"><seg>експресія</seg></tuv><tuv xml:lang="lou"><seg>Expression</seg></tuv><tuv xml:lang="pl"><seg>Wyrażenie</seg></tuv><tuv xml:lang="tr"><seg>İfade</seg></tuv><tuv xml:lang="de"><seg>Ausdruck</seg></tuv><tuv xml:lang="zh-cn"><seg>表达式</seg></tuv><tuv xml:lang="ja-jp"><seg>式</seg></tuv><tuv xml:lang="nb"><seg>Uttrykk</seg></tuv><tuv xml:lang="pt"><seg>Expressão</seg></tuv><tuv xml:lang="sv"><seg>Uttryck</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Order">
       <tuv xml:lang="en-us"><seg>Order</seg></tuv>
-      <tuv xml:lang="ar"><seg>طلب</seg></tuv>
+      <tuv xml:lang="ar"><seg>الترتيب</seg></tuv>
       <tuv xml:lang="bn"><seg>অর্ডার</seg></tuv>
       <tuv xml:lang="es"><seg>Orden</seg></tuv>
       <tuv xml:lang="fr"><seg>Commande</seg></tuv>
-      <tuv xml:lang="hi"><seg>आदेश</seg></tuv>
+      <tuv xml:lang="hi"><seg>क्रम</seg></tuv>
       <tuv xml:lang="it"><seg>Ordine</seg></tuv>
       <tuv xml:lang="nl"><seg>Volgorde</seg></tuv>
       <tuv xml:lang="te"><seg>ఆర్డర్ చేయండి</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>命令</seg></tuv>
-    <tuv xml:lang="ru"><seg>Заказ</seg></tuv><tuv xml:lang="he"><seg>לְהַזמִין</seg></tuv><tuv xml:lang="uk"><seg>порядок</seg></tuv><tuv xml:lang="lou"><seg>Order</seg></tuv><tuv xml:lang="pl"><seg>Zamówienie</seg></tuv><tuv xml:lang="tr"><seg>Emir</seg></tuv><tuv xml:lang="de"><seg>Befehl</seg></tuv><tuv xml:lang="zh-cn"><seg>命令</seg></tuv><tuv xml:lang="ja-jp"><seg>注文</seg></tuv><tuv xml:lang="nb"><seg>Bestille</seg></tuv><tuv xml:lang="pt"><seg>Ordem</seg></tuv><tuv xml:lang="sv"><seg>Beställa</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Порядок</seg></tuv><tuv xml:lang="he"><seg>סדר</seg></tuv><tuv xml:lang="uk"><seg>порядок</seg></tuv><tuv xml:lang="lou"><seg>Order</seg></tuv><tuv xml:lang="pl"><seg>Kolejność</seg></tuv><tuv xml:lang="tr"><seg>Sıra</seg></tuv><tuv xml:lang="de"><seg>Reihenfolge</seg></tuv><tuv xml:lang="zh-cn"><seg>顺序</seg></tuv><tuv xml:lang="ja-jp"><seg>順序</seg></tuv><tuv xml:lang="nb"><seg>Rekkefølge</seg></tuv><tuv xml:lang="pt"><seg>Ordem</seg></tuv><tuv xml:lang="sv"><seg>Ordning</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Actions">
       <tuv xml:lang="en-us"><seg>Actions</seg></tuv>
       <tuv xml:lang="ar"><seg>الإجراءات</seg></tuv>
       <tuv xml:lang="bn"><seg>কর্ম</seg></tuv>
-      <tuv xml:lang="es"><seg>Comportamiento</seg></tuv>
+      <tuv xml:lang="es"><seg>Acciones</seg></tuv>
       <tuv xml:lang="fr"><seg>Actes</seg></tuv>
       <tuv xml:lang="hi"><seg>कार्रवाई</seg></tuv>
       <tuv xml:lang="it"><seg>Azioni</seg></tuv>
       <tuv xml:lang="nl"><seg>Acties</seg></tuv>
       <tuv xml:lang="te"><seg>చర్యలు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>行動</seg></tuv>
-    <tuv xml:lang="ru"><seg>Действия</seg></tuv><tuv xml:lang="he"><seg>פעולות</seg></tuv><tuv xml:lang="uk"><seg>Дії</seg></tuv><tuv xml:lang="lou"><seg>Aksyon</seg></tuv><tuv xml:lang="pl"><seg>Działania</seg></tuv><tuv xml:lang="tr"><seg>Eylemler</seg></tuv><tuv xml:lang="de"><seg>Aktionen</seg></tuv><tuv xml:lang="zh-cn"><seg>行动</seg></tuv><tuv xml:lang="ja-jp"><seg>アクション</seg></tuv><tuv xml:lang="nb"><seg>Handlinger</seg></tuv><tuv xml:lang="pt"><seg>Ações</seg></tuv><tuv xml:lang="sv"><seg>Åtgärder</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>操作</seg></tuv>
+    <tuv xml:lang="ru"><seg>Действия</seg></tuv><tuv xml:lang="he"><seg>פעולות</seg></tuv><tuv xml:lang="uk"><seg>Дії</seg></tuv><tuv xml:lang="lou"><seg>Aksyon</seg></tuv><tuv xml:lang="pl"><seg>Działania</seg></tuv><tuv xml:lang="tr"><seg>Eylemler</seg></tuv><tuv xml:lang="de"><seg>Aktionen</seg></tuv><tuv xml:lang="zh-cn"><seg>操作</seg></tuv><tuv xml:lang="ja-jp"><seg>アクション</seg></tuv><tuv xml:lang="nb"><seg>Handlinger</seg></tuv><tuv xml:lang="pt"><seg>Ações</seg></tuv><tuv xml:lang="sv"><seg>Åtgärder</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Member">
       <tuv xml:lang="en-us"><seg>Member</seg></tuv>
       <tuv xml:lang="ar"><seg>عضو</seg></tuv>
@@ -3139,8 +3139,8 @@
       <tuv xml:lang="it"><seg>Colonne</seg></tuv>
       <tuv xml:lang="nl"><seg>Kolommen</seg></tuv>
       <tuv xml:lang="te"><seg>నిలువు వరుసలు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>專欄</seg></tuv>
-    <tuv xml:lang="ru"><seg>Столбцы</seg></tuv><tuv xml:lang="he"><seg>עמודות</seg></tuv><tuv xml:lang="uk"><seg>Стовпці</seg></tuv><tuv xml:lang="lou"><seg>Columns</seg></tuv><tuv xml:lang="pl"><seg>Kolumny</seg></tuv><tuv xml:lang="tr"><seg>Sütunlar</seg></tuv><tuv xml:lang="de"><seg>Spalten</seg></tuv><tuv xml:lang="zh-cn"><seg>专栏</seg></tuv><tuv xml:lang="ja-jp"><seg>コラム</seg></tuv><tuv xml:lang="nb"><seg>Kolonner</seg></tuv><tuv xml:lang="pt"><seg>Colunas</seg></tuv><tuv xml:lang="sv"><seg>Kolumner</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>列</seg></tuv>
+    <tuv xml:lang="ru"><seg>Столбцы</seg></tuv><tuv xml:lang="he"><seg>עמודות</seg></tuv><tuv xml:lang="uk"><seg>Стовпці</seg></tuv><tuv xml:lang="lou"><seg>Columns</seg></tuv><tuv xml:lang="pl"><seg>Kolumny</seg></tuv><tuv xml:lang="tr"><seg>Sütunlar</seg></tuv><tuv xml:lang="de"><seg>Spalten</seg></tuv><tuv xml:lang="zh-cn"><seg>列</seg></tuv><tuv xml:lang="ja-jp"><seg>列</seg></tuv><tuv xml:lang="nb"><seg>Kolonner</seg></tuv><tuv xml:lang="pt"><seg>Colunas</seg></tuv><tuv xml:lang="sv"><seg>Kolumner</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Usage">
       <tuv xml:lang="en-us"><seg>Usage</seg></tuv>
       <tuv xml:lang="ar"><seg>الاستخدام</seg></tuv>
@@ -4436,10 +4436,10 @@
     <tu tuid="perc.ui.developer@Sites">
       <tuv xml:lang="en-us"><seg>Sites</seg></tuv>
       <tuv xml:lang="bn"><seg>সাইট</seg></tuv>
-      <tuv xml:lang="pt"><seg>Locais</seg></tuv>
+      <tuv xml:lang="pt"><seg>Sites</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>站點</seg></tuv>
 
-    <tuv xml:lang="fr-ca"><seg>Sites</seg></tuv><tuv xml:lang="ru"><seg>Сайты</seg></tuv><tuv xml:lang="he"><seg>אתרים</seg></tuv><tuv xml:lang="uk"><seg>Сайти</seg></tuv><tuv xml:lang="lou"><seg>Sit-yé</seg></tuv><tuv xml:lang="pl"><seg>Witryny</seg></tuv><tuv xml:lang="tr"><seg>Siteler</seg></tuv><tuv xml:lang="hi"><seg>साइटों</seg></tuv><tuv xml:lang="te"><seg>సైట్లు</seg></tuv><tuv xml:lang="es"><seg>Sitios</seg></tuv><tuv xml:lang="fr"><seg>Sites</seg></tuv><tuv xml:lang="de"><seg>Websites</seg></tuv><tuv xml:lang="zh-cn"><seg>站点</seg></tuv><tuv xml:lang="ar"><seg>مواقع</seg></tuv><tuv xml:lang="it"><seg>Siti</seg></tuv><tuv xml:lang="ja-jp"><seg>サイト</seg></tuv><tuv xml:lang="nb"><seg>Nettsteder</seg></tuv><tuv xml:lang="nl"><seg>Sites</seg></tuv><tuv xml:lang="sv"><seg>Webbplatser</seg></tuv></tu>
+    <tuv xml:lang="fr-ca"><seg>Sites</seg></tuv><tuv xml:lang="ru"><seg>Сайты</seg></tuv><tuv xml:lang="he"><seg>אתרים</seg></tuv><tuv xml:lang="uk"><seg>Сайти</seg></tuv><tuv xml:lang="lou"><seg>Sit-yé</seg></tuv><tuv xml:lang="pl"><seg>Witryny</seg></tuv><tuv xml:lang="tr"><seg>Siteler</seg></tuv><tuv xml:lang="hi"><seg>साइटें</seg></tuv><tuv xml:lang="te"><seg>సైట్లు</seg></tuv><tuv xml:lang="es"><seg>Sitios</seg></tuv><tuv xml:lang="fr"><seg>Sites</seg></tuv><tuv xml:lang="de"><seg>Websites</seg></tuv><tuv xml:lang="zh-cn"><seg>站点</seg></tuv><tuv xml:lang="ar"><seg>مواقع</seg></tuv><tuv xml:lang="it"><seg>Siti</seg></tuv><tuv xml:lang="ja-jp"><seg>サイト</seg></tuv><tuv xml:lang="nb"><seg>Nettsteder</seg></tuv><tuv xml:lang="nl"><seg>Sites</seg></tuv><tuv xml:lang="sv"><seg>Webbplatser</seg></tuv></tu>
     <tu tuid="perc.ui.developer@Loading sites…">
       <tuv xml:lang="en-us"><seg>Loading sites…</seg></tuv>
       <tuv xml:lang="bn"><seg>সাইট লোড হচ্ছে...</seg></tuv>
