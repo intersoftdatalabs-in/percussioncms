@@ -1370,6 +1370,388 @@ public class PSDeveloperMessagesTmxParityTest {
             + offenders);
   }
 
+  /** 21 ship-matrix locales back-filled by issue #8932 (Batch 4, parent #1690). */
+  private static final List<String> BATCH4_SHIP_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Issue #8932 pinned technical syntax/example segments: these literals are values a user types,
+   * copies, or selects, so they must stay byte-identical in all 21 ship-matrix locales while the
+   * surrounding prose is translated. Covers the {@code cms} datasource-id placeholder (rendered as
+   * local words in ar/bn by MT), the {@code Content-Disposition} header name (translated as
+   * "disposition of content" in every locale), the choice pipe-row syntax, both conditional-rule
+   * example forms ({@code sys_title <> ""}, {@code ext:FQN}, {@code ref:name}, {@code ref:}), the
+   * config-file {@code '..'} path traversal literal, and the {@code PSXApplication} design type.
+   * The three {@code href} keys are checked dynamically in the test.
+   */
+  private static final Map<String, List<String>> BATCH4_PINNED_SYNTAX_LITERALS =
+      new LinkedHashMap<>();
+
+  static {
+    BATCH4_PINNED_SYNTAX_LITERALS.put(PREFIX + "cms", List.of("cms"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX + "Content-Disposition", List.of("Content-Disposition"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Choices (one per line: label|value|seq, optional description after another |)",
+        List.of("label|value|seq"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Conditional: variable operator value (e.g. sys_title <> \"\"). Extension: ext:FQN."
+            + " Named rule: ref:name.",
+        List.of("sys_title <> \"\"", "ext:FQN", "ref:name"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Conditional: variable operator value. Extension: ext:FQN."
+            + " Visibility cannot use ref:.",
+        List.of("ext:FQN", "ref:"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX + "Config file must be a simple file name (no path separators or '..').",
+        List.of("'..'"));
+    BATCH4_PINNED_SYNTAX_LITERALS.put(
+        PREFIX + "Choose a PSXApplication XML file to import.", List.of("PSXApplication"));
+  }
+
+  /**
+   * Issue #8932 (Batch 4, parent #1690): all C Developer keys have non-blank segments in all 21
+   * ship-matrix locales (570 missing-all-21 keys back-filled; all 666 C keys complete after
+   * backfill, including the two lowercase-initial {@code cms}/{@code content types} keys).
+   */
+  @Test
+  public void batch4DeveloperTranslations_haveAll21ShipLocales() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> scope = resolveBatch4Scope8932(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 666,
+        "Expected at least 666 C Developer keys (570 missing-all + 96 already complete), got "
+            + scope.size());
+    assertEquals(
+        570,
+        resolveBatch4BackfilledScope8932(segsByTuid.keySet()).size(),
+        "Expected exactly 570 Batch 4 C backfilled keys (666 C scope minus 96 pre-existing)");
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(), "DeveloperUi.tmx C keys missing 21-locale ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Issue #8932 embedded-literal guard: every executable literal, extension/FQN path, URL,
+   * identifier, generic acronym, code id, number, locale tag, unit, and placeholder in a C en-us
+   * segment stays byte-identical in all 21 locales. Uses the same boundary-aware {@link
+   * #containsAsToken} check as Batch 2/3 so glued corruptions fail, and exempts the prose slash
+   * compounds ({@code AND/OR}, {@code Blank/repository}, {@code add/delete}, etc.) that MT
+   * translates naturally.
+   */
+  @Test
+  public void batch4DeveloperTranslations_preserveEmbeddedLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch4BackfilledScope8932(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> literals = extractBatch4EmbeddedLiterals(en);
+      if (literals.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : literals) {
+          if (!containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] dropped embedded literal '" + literal + "'");
+          }
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 68,
+        "Expected at least 68 backfilled C Developer keys with embedded literals, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx C translations altered embedded literals: " + offenders);
+  }
+
+  /** Issue #8932: MessageFormat placeholders in C translations match the en-us source. */
+  @Test
+  public void batch4DeveloperTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch4BackfilledScope8932(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractBatch2Placeholders(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          continue;
+        }
+        List<String> actual = extractBatch2Placeholders(seg);
+        if (!expected.equals(actual)) {
+          offenders.add(tuid + " [" + lang + "] expected=" + expected + " actual=" + actual);
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 7,
+        "Expected at least 7 C Developer keys with MessageFormat placeholders, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx C translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  /**
+   * Issue #8932: pinned technical syntax/example literals stay byte-identical in all 21 locales,
+   * {@code cms}/{@code Content-Disposition} remain exact en-us copies, the choice pipe-row syntax
+   * keeps its three {@code |} separators, and every C {@code href} key keeps the {@code href}
+   * literal.
+   */
+  @Test
+  public void batch4DeveloperTranslations_preserveTechnicalSyntax() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, List<String>> entry : BATCH4_PINNED_SYNTAX_LITERALS.entrySet()) {
+      String tuid = entry.getKey();
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      if (byLang == null) {
+        offenders.add(tuid + " [missing TU]");
+        continue;
+      }
+      String en = byLang.get("en-us");
+      for (String literal : entry.getValue()) {
+        if (en == null || !containsAsToken(en, literal)) {
+          offenders.add(tuid + " [en-us] source segment no longer carries literal: " + literal);
+        }
+      }
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : entry.getValue()) {
+          if (!containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] missing literal " + literal + ": " + seg);
+          }
+        }
+        if ((tuid.equals(PREFIX + "Content-Disposition") || tuid.equals(PREFIX + "cms"))
+            && !seg.equals(en)) {
+          offenders.add(tuid + " [" + lang + "] expected verbatim en-us copy, got " + seg);
+        }
+      }
+    }
+    Map<String, String> choices =
+        segsByTuid.get(
+            PREFIX
+                + "Choices (one per line: label|value|seq, optional description after another |)");
+    if (choices != null) {
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = choices.get(lang);
+        long pipes = seg == null ? -1 : seg.chars().filter(c -> c == '|').count();
+        if (pipes != 3) {
+          offenders.add(
+              "Choices pipe syntax [" + lang + "] expected 3 '|' separators but found " + pipes);
+        }
+      }
+    }
+    int hrefKeys = 0;
+    for (String tuid : resolveBatch4BackfilledScope8932(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      String en = byLang == null ? null : byLang.get("en-us");
+      if (en == null || !containsAsToken(en, "href")) {
+        continue;
+      }
+      hrefKeys++;
+      for (String lang : BATCH4_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || !containsAsToken(seg, "href")) {
+          offenders.add(tuid + " [" + lang + "] dropped href literal: " + seg);
+        }
+      }
+    }
+    assertTrue(
+        BATCH4_PINNED_SYNTAX_LITERALS.size() >= 7,
+        "Expected at least 7 pinned C syntax keys, got " + BATCH4_PINNED_SYNTAX_LITERALS.size());
+    assertTrue(hrefKeys >= 3, "Expected at least 3 C keys with href literal, got " + hrefKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx C translations altered pinned technical syntax: " + offenders);
+  }
+
+  /**
+   * Issue #8932 pre-existing C-range keys that were already 21-locale complete on origin/main
+   * (96 keys: status labels, validation messages, and C-scope strings already translated by
+   * earlier feature slices). Excluded from the Batch 4 backfill guards (which cover exactly the
+   * 570 missing-all-21 keys this batch translated); the coverage guard still verifies all 666 C
+   * keys.
+   */
+  private static final Set<String> BATCH4_PREEXISTING_COMPLETE_C_KEYS =
+      Set.of(
+      PREFIX + "CE Controls",
+      PREFIX + "CMS locales (RXLOCALE) including base-locale flag and whether an exact RXLOCALEFORMAT profile exists. Open a row for format fields. Create/edit is a later slice.",
+      PREFIX + "Calendar",
+      PREFIX + "Cancel",
+      PREFIX + "Canonical",
+      PREFIX + "Case sensitive",
+      PREFIX + "Categorized",
+      PREFIX + "Category",
+      PREFIX + "Check Content Explorer searches offered as new search for this community, then save. An empty set clears explicit defaults. This list does not create searches — use Developer Searches.",
+      PREFIX + "Check roles to associate with this community, then save.",
+      PREFIX + "Check slots contained by this template, then save (full replace).",
+      PREFIX + "Child field sets",
+      PREFIX + "Choice set",
+      PREFIX + "Choices",
+      PREFIX + "Choices (label, value, sequence per line: label|value|seq)",
+      PREFIX + "Choose where this display format is available. Usage flags are saved with the format.",
+      PREFIX + "Cloning",
+      PREFIX + "Cloning field override editor not supported via this API",
+      PREFIX + "Column and sort configuration write not supported via this API",
+      PREFIX + "Column definitions for this display format. Column create/edit is not exposed yet.",
+      PREFIX + "Column label",
+      PREFIX + "Columns",
+      PREFIX + "Communities",
+      PREFIX + "Community GUID not available — cannot load visibility.",
+      PREFIX + "Content Explorer action menus (types, handlers, URL parameters). Open a row for parameters and properties. Create/edit is a later slice.",
+      PREFIX + "Content Explorer display formats (columns, folder/view/search usage). Open a row for the column catalog. Create/edit is a later slice.",
+      PREFIX + "Content Explorer search definitions (not views). Open a row for field criteria. Create/edit is a later slice.",
+      PREFIX + "Content Explorer view definitions. Open a row for field criteria. Create/edit is a later slice.",
+      PREFIX + "Content Types",
+      PREFIX + "Content editor system and user controls (UI-01). Open a row for parameters. User control registration is a later slice.",
+      PREFIX + "Content editor system definition",
+      PREFIX + "Content type / template associations",
+      PREFIX + "Content type GUID",
+      PREFIX + "Content type GUID (e.g. 0-2-301)",
+      PREFIX + "Content type saved.",
+      PREFIX + "Content type workflow association is edited on the content type detail panel",
+      PREFIX + "Context",
+      PREFIX + "Control",
+      PREFIX + "Could not create object ACL.",
+      PREFIX + "Could not delete keyword.",
+      PREFIX + "Could not load action menu.",
+      PREFIX + "Could not load action menus.",
+      PREFIX + "Could not load communities.",
+      PREFIX + "Could not load community detail.",
+      PREFIX + "Could not load community visibility.",
+      PREFIX + "Could not load content type detail.",
+      PREFIX + "Could not load content types.",
+      PREFIX + "Could not load control.",
+      PREFIX + "Could not load controls.",
+      PREFIX + "Could not load display format.",
+      PREFIX + "Could not load display formats.",
+      PREFIX + "Could not load extension.",
+      PREFIX + "Could not load extensions.",
+      PREFIX + "Could not load icon strategy.",
+      PREFIX + "Could not load item filter.",
+      PREFIX + "Could not load item filters.",
+      PREFIX + "Could not load keywords.",
+      PREFIX + "Could not load locale.",
+      PREFIX + "Could not load locales.",
+      PREFIX + "Could not load new-search defaults.",
+      PREFIX + "Could not load object ACL.",
+      PREFIX + "Could not load pipeline application.",
+      PREFIX + "Could not load pipelines.",
+      PREFIX + "Could not load relationship type.",
+      PREFIX + "Could not load relationship types.",
+      PREFIX + "Could not load search indexing. Default is on.",
+      PREFIX + "Could not load search.",
+      PREFIX + "Could not load searches.",
+      PREFIX + "Could not load shared field group.",
+      PREFIX + "Could not load shared field groups.",
+      PREFIX + "Could not load sites.",
+      PREFIX + "Could not load slot detail.",
+      PREFIX + "Could not load slots.",
+      PREFIX + "Could not load system definition.",
+      PREFIX + "Could not load template detail.",
+      PREFIX + "Could not load templates.",
+      PREFIX + "Could not load view.",
+      PREFIX + "Could not load views.",
+      PREFIX + "Could not load workflow.",
+      PREFIX + "Could not load workflows.",
+      PREFIX + "Could not save content type.",
+      PREFIX + "Could not save icon strategy.",
+      PREFIX + "Could not save keyword.",
+      PREFIX + "Could not save new-search defaults.",
+      PREFIX + "Could not save new-search defaults; a design lock is required or held by another user.",
+      PREFIX + "Could not save object ACL.",
+      PREFIX + "Could not save role membership.",
+      PREFIX + "Could not save search indexing.",
+      PREFIX + "Could not save slot.",
+      PREFIX + "Could not save template.",
+      PREFIX + "Create ACL",
+      PREFIX + "Create a design-time ACL with an owner principal. You can add more entries after it is created.",
+      PREFIX + "Create, edit, or delete keyword definitions and their choices.",
+      PREFIX + "Creating…",
+      PREFIX + "Currency",
+      PREFIX + "Custom");
+
+  /** The 570 C keys back-filled by issue #8932 (Batch 4): C scope minus pre-existing keys. */
+  private static List<String> resolveBatch4BackfilledScope8932(Set<String> developerTuids) {
+    return resolveBatch4Scope8932(developerTuids).stream()
+        .filter(tuid -> !BATCH4_PREEXISTING_COMPLETE_C_KEYS.contains(tuid))
+        .toList();
+  }
+
+  private static List<String> resolveBatch4Scope8932(Set<String> developerTuids) {
+    return developerTuids.stream()
+        .filter(tuid -> tuid.startsWith(PREFIX))
+        .filter(
+            tuid -> {
+              String name = tuid.substring(PREFIX.length());
+              if (name.isEmpty()) {
+                return false;
+              }
+              char first = name.charAt(0);
+              return Character.isLetter(first) && Character.toUpperCase(first) == 'C';
+            })
+        .sorted()
+        .toList();
+  }
+
   private static List<String> resolveBatch3Scope8898(Set<String> developerTuids) {
     return developerTuids.stream()
         .filter(tuid -> tuid.startsWith(PREFIX))
@@ -1449,6 +1831,64 @@ public class PSDeveloperMessagesTmxParityTest {
       if (!BATCH3_PROSE_SLASH_EXEMPTIONS.contains(token)) {
         out.add(token);
       }
+    }
+    return out;
+  }
+
+  /**
+   * Batch 4 (#8932) embedded-literal pattern: extends the #8897 D-G pattern with generic ALLCAPS
+   * acronyms (CC/CMS/CSV/CONTINUE/MENU/API/SQL/RSS/DB/URI), generic hyphenated code ids (UI-01,
+   * UPD-02, UPD-03), and standalone numbers (255, 50, 503, 403, 0, 1) that the C slice carries.
+   */
+  private static final Pattern BATCH4_EMBEDDED_LITERAL =
+      Pattern.compile(
+          "\\{[0-9]+(?:,[0-9]+)*\\}"
+              + "|https?://[^\\s<>\"']+"
+              + "|\\bhttp\\(s\\)"
+              + "|\\b(?:USER|COMMUNITY|DATE|ISO|FAIL|DISTINCT|GET|POST|PUT|PATCH|DELETE|QUERY|UPDATE|ACL|URL|GUID|XML|REST|HTTP|JSON|SDL|FQN)\\b"
+              + "|\\bSE-05\\b"
+              + "|\\b[A-Z]{2,}-\\d+\\b"
+              + "|(?<![\\w$])ms(?![\\w$])"
+              + "|(?<![\\w$])en-us(?![\\w$])"
+              + "|(?<![\\w$])(?:[A-Za-z0-9_.$:\\-…]|\\.{2,})+(?:/[A-Za-z0-9_.$\\-{}]+)+(?![\\w$])"
+              + "|(?<![\\w])[A-Za-z_][\\w.]*=[A-Za-z0-9_.\\-]+"
+              + "|(?<![\\w$])[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)+(?![\\w$])"
+              + "|(?<![\\w$])\\d+(?:-\\d+)+(?![\\w$])"
+              + "|(?<![\\w$])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\\w$])"
+              + "|(?<![\\w$])[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*(?![\\w$])"
+              + "|(?<![\\w$])[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*(?![\\w$])"
+              + "|\\b[A-Z][A-Z0-9]{1,}\\b"
+              + "|(?<![\\w$])\\d+(?![\\w$])");
+
+  /**
+   * Batch 4 (#8932) prose slash compounds in the C range that are ordinary shorthand, not
+   * executable literals (the #8898 input/output and pre/post precedent), so MT translates them
+   * naturally and they are exempt from the embedded-literal presence guard.
+   */
+  private static final Set<String> BATCH4_PROSE_SLASH_EXEMPTIONS =
+      Set.of(
+          "AND/OR.",
+          "AND/OR",
+          "Blank/repository",
+          "Packaged/system",
+          "add/delete",
+          "date/number/currency",
+          "name/value",
+          "user/standard",
+          "variable/operator/value");
+
+  private static List<String> extractBatch4EmbeddedLiterals(String text) {
+    List<String> out = new ArrayList<>();
+    Matcher matcher = BATCH4_EMBEDDED_LITERAL.matcher(text);
+    while (matcher.find()) {
+      String token = matcher.group();
+      if ("e.g".equals(token) || "i.e".equals(token)) {
+        continue;
+      }
+      if (BATCH4_PROSE_SLASH_EXEMPTIONS.contains(token)) {
+        continue;
+      }
+      out.add(token);
     }
     return out;
   }
