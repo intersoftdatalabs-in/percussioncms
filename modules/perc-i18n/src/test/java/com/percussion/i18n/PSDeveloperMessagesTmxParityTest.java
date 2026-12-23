@@ -1504,6 +1504,638 @@ public class PSDeveloperMessagesTmxParityTest {
     return null;
   }
 
+  /** 21 ship-matrix locales back-filled by issue #8933 (Batch 5 M-Q, parent #1690). */
+  private static final List<String> BATCH5_SHIP_LOCALES =
+      List.of(
+          "ar", "bn", "de", "es", "fr", "he", "hi", "it", "ja-jp", "lou", "nb", "nl", "pl", "pt",
+          "ru", "sv", "te", "tr", "uk", "zh-cn", "zh-tw");
+
+  /**
+   * Plain-prose slash pairs in the M-Q range that are translated naturally instead of being
+   * preserved as executable literals: {@code Packaged/system} (packaged or system searches/formats),
+   * {@code CMS/resource} (CMS resource files), and {@code loopback/local} (loopback or local URL).
+   * Mirrors the #8898 {@link #BATCH3_PROSE_SLASH_EXEMPTIONS} precedent.
+   */
+  private static final Set<String> BATCH5_PROSE_SLASH_EXEMPTIONS =
+      Set.of("Packaged/system", "CMS/resource", "loopback/local", "add/remove");
+
+  /**
+   * Issue #8933 (Batch 5, parent #1690): M-Q technical identity segments that stay byte-identical
+   * to {@code en-us} in all 21 ship-matrix locales: acronyms/format labels ({@code MIME},
+   * {@code NULL}, {@code OpenAPI}, {@code OpenAPI YAML}, {@code PK}), the {@code
+   * PSXUserContext/User/Name} path, the {@code mergeMaximumAccess}/{@code
+   * mergeMinimumAccess} access constants, placeholder examples ({@code my_pipeline_app}, {@code
+   * otherApp/otherResource}, {@code main}, {@code qty > 5}, {@code pipeline-binary-fixture}, {@code
+   * pipeline-xsl-result-fixture}), and the product-technical column labels {@code Pipe}/{@code
+   * Pipe IR}. Machine translation had rendered {@code main} as the adjective "primary", translated
+   * {@code qty} and the fixture paths as prose, and translated {@code Pipe IR} as "infrared pipe".
+   */
+  private static final Map<String, String> BATCH5_IDENTITY_EN = new LinkedHashMap<>();
+
+  static {
+    BATCH5_IDENTITY_EN.put(PREFIX + "MIME", "MIME");
+    BATCH5_IDENTITY_EN.put(PREFIX + "NULL", "NULL");
+    BATCH5_IDENTITY_EN.put(PREFIX + "OpenAPI", "OpenAPI");
+    BATCH5_IDENTITY_EN.put(PREFIX + "OpenAPI YAML", "OpenAPI YAML");
+    BATCH5_IDENTITY_EN.put(PREFIX + "PK", "PK");
+    BATCH5_IDENTITY_EN.put(PREFIX + "PSXUserContext/User/Name", "PSXUserContext/User/Name");
+    BATCH5_IDENTITY_EN.put(PREFIX + "mergeMaximumAccess", "mergeMaximumAccess");
+    BATCH5_IDENTITY_EN.put(PREFIX + "mergeMinimumAccess", "mergeMinimumAccess");
+    BATCH5_IDENTITY_EN.put(PREFIX + "my_pipeline_app", "my_pipeline_app");
+    BATCH5_IDENTITY_EN.put(PREFIX + "otherApp/otherResource", "otherApp/otherResource");
+    BATCH5_IDENTITY_EN.put(PREFIX + "main", "main");
+    BATCH5_IDENTITY_EN.put(PREFIX + "qty > 5", "qty > 5");
+    BATCH5_IDENTITY_EN.put(PREFIX + "pipeline-binary-fixture", "pipeline-binary-fixture");
+    BATCH5_IDENTITY_EN.put(PREFIX + "pipeline-xsl-result-fixture", "pipeline-xsl-result-fixture");
+    BATCH5_IDENTITY_EN.put(PREFIX + "Pipe", "Pipe");
+    BATCH5_IDENTITY_EN.put(PREFIX + "Pipe IR", "Pipe IR");
+  }
+
+  /**
+   * Issue #8933 (Batch 5, parent #1690): all M-Q Developer keys have non-blank segments in all 21
+   * ship-matrix locales.
+   */
+  @Test
+  public void batch5DeveloperTranslations_haveAll21ShipLocales() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    List<String> scope = resolveBatch5Scope8933(segsByTuid.keySet());
+    assertTrue(
+        scope.size() >= 437,
+        "Expected at least 437 M-Q Developer keys (372 missing-all + 65 already complete), got "
+            + scope.size());
+    assertEquals(
+        372,
+        resolveBatch5BackfilledScope8933(segsByTuid.keySet()).size(),
+        "Expected exactly 372 Batch 5 M-Q backfilled keys (437 M-Q scope minus 65 pre-existing)");
+
+    List<String> gaps = new ArrayList<>();
+    for (String tuid : scope) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      for (String lang : BATCH5_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + lang + "]");
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(), "DeveloperUi.tmx M-Q keys missing 21-locale ship-matrix TUVs: " + gaps);
+  }
+
+  /**
+   * Issue #8933 embedded-literal guard: every executable literal, extension/FQN path, URL,
+   * identifier, code literal, generic acronym, and placeholder in an M-Q en-us segment stays
+   * byte-identical in all 21 locales (prose slash compounds in {@link
+   * #BATCH5_PROSE_SLASH_EXEMPTIONS} are exempted).
+   */
+  @Test
+  public void batch5DeveloperTranslations_preserveEmbeddedLiterals() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch5BackfilledScope8933(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> literals = extractBatch5EmbeddedLiterals(en);
+      if (literals.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH5_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          offenders.add(tuid + " [" + lang + "] missing");
+          continue;
+        }
+        for (String literal : literals) {
+          if (!containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] dropped embedded literal '" + literal + "'");
+          }
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 45,
+        "Expected at least 45 backfilled M-Q Developer keys with embedded literals, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx M-Q translations altered embedded literals: " + offenders);
+  }
+
+  /** Issue #8933: MessageFormat placeholders in M-Q translations match the en-us source. */
+  @Test
+  public void batch5DeveloperTranslations_preserveMessageFormatPlaceholders() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+
+    int checkedKeys = 0;
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : resolveBatch5BackfilledScope8933(segsByTuid.keySet())) {
+      Map<String, String> byLang = segsByTuid.getOrDefault(tuid, Map.of());
+      String en = byLang.get("en-us");
+      if (en == null) {
+        continue;
+      }
+      List<String> expected = extractBatch2Placeholders(en);
+      if (expected.isEmpty()) {
+        continue;
+      }
+      checkedKeys++;
+      for (String lang : BATCH5_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (seg == null) {
+          continue;
+        }
+        List<String> actual = extractBatch2Placeholders(seg);
+        if (!expected.equals(actual)) {
+          offenders.add(tuid + " [" + lang + "] expected=" + expected + " actual=" + actual);
+        }
+      }
+    }
+    assertTrue(
+        checkedKeys >= 3,
+        "Expected at least 3 M-Q Developer keys with MessageFormat placeholders, got "
+            + checkedKeys);
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx M-Q translations altered MessageFormat placeholders: " + offenders);
+  }
+
+  /**
+   * Issue #8933: M-Q technical identity segments ({@link #BATCH5_IDENTITY_EN}) stay byte-identical
+   * to en-us in all 21 ship-matrix locales.
+   */
+  @Test
+  public void batch5DeveloperTranslations_keepTechnicalExamplesVerbatim() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, String> entry : BATCH5_IDENTITY_EN.entrySet()) {
+      Map<String, String> byLang = segsByTuid.get(entry.getKey());
+      if (byLang == null) {
+        offenders.add(entry.getKey() + " [missing TU]");
+        continue;
+      }
+      for (String lang : BATCH5_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        if (!entry.getValue().equals(seg)) {
+          offenders.add(
+              entry.getKey()
+                  + " ["
+                  + lang
+                  + "] expected="
+                  + entry.getValue()
+                  + " actual="
+                  + seg);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx M-Q technical examples were translated: " + offenders);
+  }
+
+  /**
+   * Issue #8933 technical-syntax guard beyond {@link #BATCH2_EMBEDDED_LITERAL}: pins product terms
+   * and syntax tokens the general extractor does not cover ({@code Native IR}, {@code
+   * pipeline-ir-v1}, {@code $db.origin}/{@code $db.parent}, {@code BIN-02}/{@code BLOB}/{@code
+   * SQL}, mode literal {@code all}/{@code none}, HTTP header names {@code Authorization}/{@code
+   * Cookie}, literal {@code Name: value}, {@code {name}.xml}, the rule-character literals {@code
+   * '.'}/{@code '_'}/{@code '-'}, the extension parameter pipe, and the Git remote URL forms {@code
+   * https://,}/{@code ssh://,}/{@code file://,}/{@code git@host:path} plus the literal branch
+   * {@code main}).
+   */
+  private static final Map<String, List<String>> BATCH5_TECHNICAL_SYNTAX_LITERALS =
+      new LinkedHashMap<>();
+
+  static {
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Origin / schema ($db.origin)", List.of("$db.origin"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Parent table ($db.parent)", List.of("$db.parent"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Mode-uicontext mappings. modeId and contextId must be numeric. Leave empty to keep"
+            + " stored mappings.",
+        List.of("modeId", "contextId"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Multi-table tanks require table-qualified keys (alias.column) for every table"
+            + " written. The planner fans out one plan per table in join order and fails closed"
+            + " when a written table has no key.",
+        List.of("alias.column"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Multi-table writes fan out one plan per table in join order (DELETE runs in"
+            + " reverse). Use all to roll back every table when any plan fails.",
+        List.of("DELETE", "all"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "none — each plan auto-commits", List.of("none"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Native IR already exists for this application.", List.of("Native IR"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Native IR imported.", List.of("Native IR"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Paste Native IR JSON to import.", List.of("Native IR"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Promote to Native IR", List.of("Native IR"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(PREFIX + "Promoting…", List.of("Native IR"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Paste a Native IR (pipeline-ir-v1) JSON document. Import is create-only: duplicate"
+            + " application names are rejected.",
+        List.of("Native IR", "pipeline-ir-v1"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Pipeline-ir-v1 structure (resources, stage presence, backend tanks, mapper"
+            + " mappings, imported result pages). Native IR when present; otherwise a classic"
+            + " import preview. Path-safe classic stylesheets are listed for inspect; Admins can"
+            + " persist an HTTP backend tank (loopback/local fixture URL) without a graph editor.",
+        List.of("Pipeline-ir-v1", "Native IR", "HTTP", "URL"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Optional Git remote. Leave blank to keep the local root path. When set, Build"
+            + " clones or fetches on the CMS host (https://, ssh://, file://, or git@host:path)."
+            + " Branch defaults to main. The server validates the URL.",
+        List.of("https://,", "ssh://,", "file://,", "git@host:path", "main", "URL"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Optional Name: value lines sent with the request. Credential and hop-by-hop"
+            + " headers (Authorization, Cookie, …) are rejected.",
+        List.of("Name: value", "hop-by-hop", "Authorization", "Cookie"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX + "Optional. Defaults to {name}.xml when blank.", List.of("{name}.xml"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Name is required, must start with a letter, and use only letters, digits, '.', '_'"
+            + " or '-'.",
+        List.of("'.'", "'_'", "'-'"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "One extension FQN per line. Optional literal parameter after | (e.g."
+            + " Java/global/percussion/generic/sys_ToUpperCase | sys_title).",
+        List.of("|", "Java/global/percussion/generic/sys_ToUpperCase", "sys_title"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Optional SQL BLOB binding (BIN-02): set table, BLOB column, key column, and key"
+            + " param together; the fixture path may then be left blank. Identifiers are"
+            + " validated server-side and the key value is bound as a parameter.",
+        List.of("BIN-02", "BLOB", "SQL"));
+    BATCH5_TECHNICAL_SYNTAX_LITERALS.put(
+        PREFIX
+            + "Opens the last assembled home in a new tab after Build (Git filesystem, CSV"
+            + " filesystem, SQL database, HTTP JSON, Object storage, RSS / Atom, iCalendar,"
+            + " Sitemap XML, Robots.txt, llms.txt, OpenAPI YAML, AsyncAPI YAML, GraphQL SDL, or"
+            + " JSON Schema). Same-origin preview of the build output. Requires Admin.",
+        List.of("RSS", "Atom"));
+  }
+
+  @Test
+  public void batch5DeveloperTranslations_preserveTechnicalSyntax() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segsByTuid =
+        loadDeveloperSegmentsByTuid(parse(developerTmx));
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, List<String>> entry : BATCH5_TECHNICAL_SYNTAX_LITERALS.entrySet()) {
+      String tuid = entry.getKey();
+      Map<String, String> byLang = segsByTuid.get(tuid);
+      if (byLang == null) {
+        offenders.add(tuid + " [missing TU]");
+        continue;
+      }
+      for (String lang : BATCH5_SHIP_LOCALES) {
+        String seg = byLang.get(lang);
+        for (String literal : entry.getValue()) {
+          if (seg == null || !containsAsToken(seg, literal)) {
+            offenders.add(tuid + " [" + lang + "] missing literal " + literal);
+          }
+        }
+      }
+    }
+    assertTrue(
+        BATCH5_TECHNICAL_SYNTAX_LITERALS.size() >= 18,
+        "Expected at least 18 M-Q technical syntax keys, got "
+            + BATCH5_TECHNICAL_SYNTAX_LITERALS.size());
+    assertTrue(
+        offenders.isEmpty(),
+        "DeveloperUi.tmx M-Q translations altered technical syntax: " + offenders);
+  }
+
+  /**
+   * Issue #8933 sense-pin guard: the machine-translated Batch 5 M-Q segments that had
+   * wrong-sense renderings (adjective/noun Open, intransitive/noun Move, hook "up" as connect,
+   * field-set as field/configuration, Holzhacken/road Path, gift Present, infinitive Notify,
+   * verb Name A-Z, adjective None clear, wrong required/searchable, On/Off prepositions,
+   * verb Preset, "people" Public, book-publishing eligibility, origin/parent table terms,
+   * death-execution Pre/Post exits, verb/infinitive URL hooks, create-only and dotted-path
+   * prose, fail-closed senses, literal mode all/none, {name}.xml preservation, Russian
+   * same-origin "source code", Arabic SQL BLOB word order, Polish Name person-name, and the
+   * bn XML transliteration) are pinned in TMX and the checked-in translate cache.
+   * Entries are boundary-checked as full segments (exactCases) or distinctive phrases
+   * (phraseCases); cache values are decoded from the same JSON key/escaping as the test
+   * parity checker uses.
+   */
+  @Test
+  public void batch5DeveloperTranslations_matchCorrectedSenseAndCache() throws Exception {
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    String[][] exactCases = {
+      {"Open", "de", "Öffnen Sie das Objekt", "Offen"},
+      {"Open", "es", "Abrir el objeto", "Abierto"},
+      {"Open table", "de", "Öffnen Sie die Datenbanktabelle", "Offener Tisch"},
+      {"Open table", "es", "Abrir la tabla de la base de datos", "mesa abierta"},
+      {"Open source", "de", "Öffnen Sie das Quellobjekt", "Open Source"},
+      {"Open source", "es", "Abrir el objeto fuente", "Código abierto"},
+      {"Open source", "ar", "افتح الكائن المصدر", "مفتوح المصدر"},
+      {"Open {0}", "es", "Abre el {0}", "Abierto {0}"},
+      {"Open {0}", "it", "Apri il {0}", "Aperto {0}"},
+      {"Move", "fr", "Déplacer l'élément", "Se déplacer"},
+      {"Move", "it", "Sposta l'oggetto", "Mossa"},
+      {"Move", "ja-jp", "アイテムを移動する", "動く"},
+      {"Move", "ru", "Переместить элемент", "Двигаться"},
+      {"Move hook up", "es", "Mueva el gancho hacia arriba", "Mover conectar"},
+      {"Move hook up", "fr", "Déplacez le crochet vers le haut", "Déplacer le branchement"},
+      {"Move set up", "fr", "Déplacer l'ensemble de champs vers le haut", "Déplacer la configuration"},
+      {"Move set up", "it", "Sposta l'insieme di campi verso l'alto", "Sposta la configurazione"},
+      {"Move set down", "es", "Mover el conjunto de campos hacia abajo", "Mover conjunto hacia abajo"},
+      {"Move set down", "de", "Verschieben Sie den Feldsatz nach unten", "Absetzen"},
+      {"Path", "de", "Dateipfad", "Weg"},
+      {"Path", "zh-cn", "文件路径", "小路"},
+      {"Present", "de", "Existiert", "Gegenwärtig"},
+      {"Present", "ru", "Существует", "Подарок"},
+      {"Notify saved.", "de", "Benachrichtigung gespeichert.", "Benachrichtigen gespeichert."},
+      {"Notify saved.", "es", "Notificación guardada.", "Notificar guardado."},
+      {"Name A to Z", "de", "Sortieren Sie nach Namen von A bis Z", "Nennen Sie A bis Z"},
+      {"None (clear catalog)", "de", "Keine (Katalog leeren)", "Keine (klarer Katalog)"},
+      {"Mark field required", "ar", "ضع علامة على الحقل إلزاميًا", "حقل العلامة مطلوب"},
+      {"Mark field searchable", "fr", "Marquer le champ comme consultable", "Champ de marquage consultable"},
+      {"On", "ru", "Включено", "На"},
+      {"Off", "ar", "إيقاف", "عن"},
+      {"Preset", "es", "Preajuste", "Programar"},
+      {"Public", "zh-cn", "公开", "民众"},
+      {"Publishing eligibility", "ja-jp", "公開可否", "出版資格"},
+      {"Origin / schema ($db.origin)", "zh-cn", "来源 / 模式 ($db.origin)", "起源/模式 ($db.origin)"},
+      {"Parent table ($db.parent)", "ar", "جدول الأصل ($db.parent)", "جدول الوالدين ($db.parent)"},
+      {"Page tank", "uk", "Резервуар сторінки", "Паж танк"},
+      {"Param name", "ar", "اسم المعلمة", "اسم بارام"},
+      {"Pre-exits", "ru", "Выходы перед обработкой", "Предварительные выходы"},
+      {"Post-execute URL", "ru", "URL-адрес после выполнения", "После казни URL"},
+      {"Pick table", "de", "Wählen Sie eine Datenbanktabelle aus", "Tisch auswählen"},
+      {"Mime type mode", "ar", "وضع نوع MIME", "وضع نوع Mime"},
+      {"Packaged/system searches cannot be field-edited.", "de", "Paket- oder Systemsuchen können nicht bearbeitet werden.", "Packaged/system Suchen können nicht vor Ort bearbeitet werden."},
+      {"Native IR imported.", "zh-cn", "已导入 Native IR。", "原生IR进口。"},
+      {"Page Data Tank", "it", "Serbatoio dati pagina", "Pagina Serbatoio dati"},
+      {"New API key", "de", "Neuer API-Schlüssel", "Neue API-Taste"},
+      {"New API key", "es", "Nueva clave API", "Nueva tecla API"},
+      {"New API key", "fr", "Nouvelle clé API", "Nouvelle touche API"},
+      {"New API key", "it", "Nuova chiave API", "Nuovo tasto API"},
+      {"New API key", "pl", "Nowy klucz API", "Nowy klawisz API"},
+      {"New API key", "ru", "Новый ключ API", "Новая клавиша API"},
+      {"New API key", "tr", "Yeni API anahtarı", "Yeni API tuşu"},
+      {"Parent", "pl", "Sekcja nadrzędna", "Roślina mateczna"},
+      {"Parent", "zh-cn", "父级", "家长"},
+      {"New parent", "pl", "Nowy element nadrzędny", "Nowy rodzic"},
+      {"Only if null", "ru", "Только если NULL", "Только если ноль"},
+      {"Only if null", "uk", "Тільки якщо NULL", "Тільки якщо нуль"},
+      {"Omit when null", "ru", "Пропустить, если значение NULL", "Пропустить, если значение равно нулю"},
+      {"Omit when null", "uk", "Пропускати, якщо значення NULL", "Пропускати, коли значення нульове"},
+      {"Null sort", "ru", "Сортировка значений NULL", "Сортировка нулевых значений"},
+      {"Null sort", "pl", "Sortuj wartości NULL", "Sortuj wartości zerowe"},
+      {"Null label", "ru", "Метка NULL", "Нулевая метка"},
+      {"Null value", "ru", "Значение NULL", "Нулевое значение"},
+      {"Nullable", "ru", "Допускает NULL", "Обнуляемый"},
+      {"Nullable", "tr", "NULL değer alabilir", "Geçersiz kılınabilir"},
+      {"Move set up", "zh-cn", "上移字段集", "将字段集移至顶部"},
+      {"Move set up", "zh-tw", "上移字段集", "將字段集移至頂部"},
+      {"Move set down", "zh-cn", "下移字段集", "将字段集移至底部"},
+      {"Move set down", "zh-tw", "下移字段集", "將字段集移至底部"},
+      {"New view", "zh-cn", "新视图", "新观点"},
+      {"New view", "zh-tw", "新視圖", "新觀點"},
+      {"New system field", "zh-cn", "新系统字段", "新系统领域"},
+      {"New system field", "zh-tw", "新系統字段", "新系統領域"},
+    };
+    String[][] phraseCases = {
+      {"Multi-table tanks require table-qualified keys (alias.column) for every table written. The planner fans out one plan per table in join order and fails closed when a written table has no key.", "de", "verweigert das Schreiben", "schließt nicht"},
+      {"Multi-table tanks require table-qualified keys (alias.column) for every table written. The planner fans out one plan per table in join order and fails closed when a written table has no key.", "it", "serbatoi multitabella", "carri armati"},
+      {"Multi-table writes fan out one plan per table in join order (DELETE runs in reverse). Use all to roll back every table when any plan fails.", "it", "scritture multi-tabella", "La tabella multipla scrive"},
+      {"none — each plan auto-commits", "fr", "chaque plan est validé automatiquement", "'engage automatiquement"},
+      {"Marks one field searchable, or clears that flag, with the content type field update. Other fields stay. The type-level search indexing flag stays. The new flag shows only after that save succeeds. Cancel does not write.", "fr", "Les autres champs restent.", "Les autres domaines restent."},
+      {"Marks one local field required, or clears that flag, with the content type field update. Other fields stay. The content type label and the description stay. Shared and system fields have no required editor. The new flag shows only after that save succeeds. Cancel does not write.", "fr", "Les autres champs restent.", "Les autres domaines restent."},
+      {"Optional dotted JSON path selecting the records node (e.g. $.data.items). Blank keeps the whole-document heuristic.", "de", "Wenn Sie das Feld leer lassen", "Blank behält"},
+      {"Optional. Pick the workflows this type may use and the default; they are saved when the type is created. Leave none picked to keep the server default.", "zh-cn", "可选。", "选修的。"},
+      {"Pipeline-ir-v1 structure (resources, stage presence, backend tanks, mapper mappings, imported result pages). Native IR when present; otherwise a classic import preview. Path-safe classic stylesheets are listed for inspect; Admins can persist an HTTP backend tank (loopback/local fixture URL) without a graph editor.", "ar", "Native IR عند توفرها", "Native IR عند الحضور"},
+      {"Optional Git remote. Leave blank to keep the local root path. When set, Build clones or fetches on the CMS host (https://, ssh://, file://, or git@host:path). Branch defaults to main. The server validates the URL.", "es", "Repositorio remoto Git", "Control remoto Git"},
+      {"Opens the last assembled home in a new tab after Build (Git filesystem, CSV filesystem, SQL database, HTTP JSON, Object storage, RSS / Atom, iCalendar, Sitemap XML, Robots.txt, llms.txt, OpenAPI YAML, AsyncAPI YAML, GraphQL SDL, or JSON Schema). Same-origin preview of the build output. Requires Admin.", "ru", "в рамках того же источника", "в том же исходном коде"},
+      {"Optional SQL BLOB binding (BIN-02): set table, BLOB column, key column, and key param together; the fixture path may then be left blank. Identifiers are validated server-side and the key value is bound as a parameter.", "ar", "ربط SQL BLOB اختياري", "اختياري SQL BLOB ربط"},
+      {"Name is required, must start with a letter, and use only letters, digits, '.', '_' or '-'.", "pl", "Nazwa jest wymagana", "Imię i nazwisko"},
+      {"Point this resource at a loopback or bundled local HTTP fixture. Cloud URLs and credentials are rejected. Classic XML Applications are not rewritten.", "bn", "ক্লাসিক XML অ্যাপ্লিকেশনগুলি", "এক্সএমএল"},
+    };
+    for (String[] c : exactCases) {
+      String en = c[0];
+      String lang = c[1];
+      String tuid = PREFIX + en;
+      Map<String, String> tu = segments.get(tuid);
+      assertNotNull(tu, "DeveloperUi.tmx missing " + tuid);
+      assertEquals(en, tu.get("en-us"), tuid + " en-us source");
+      assertEquals(c[2], tu.get(lang), "DeveloperUi.tmx " + lang + " segment for " + en);
+      if (!"lou".equals(lang)) {
+        String cached = cacheValueFor(cache, translateCacheKey(en, lang));
+        assertNotNull(cached, "i18n_translate.json missing cache entry for " + en + " [" + lang + "]");
+        assertEquals(c[2], cached, "i18n_translate.json " + lang + " cache entry for " + en);
+        if (!c[3].isEmpty()) {
+          assertFalse(cached.equals(c[3]), "i18n_translate.json resurrected wrong-sense value for " + en + " [" + lang + "]");
+        }
+      }
+    }
+    for (String[] c : phraseCases) {
+      String en = c[0];
+      String lang = c[1];
+      Map<String, String> tu = segments.get(PREFIX + en);
+      assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+      String seg = tu.get(lang);
+      assertNotNull(seg, "DeveloperUi.tmx missing " + lang + " for " + en);
+      assertTrue(seg.contains(c[2]), "DeveloperUi.tmx " + lang + " must carry " + c[2] + " for " + en);
+      assertFalse(seg.contains(c[3]), "DeveloperUi.tmx " + lang + " resurrected " + c[3] + " for " + en);
+      if (!"lou".equals(lang)) {
+        String cached = cacheValueFor(cache, translateCacheKey(en, lang));
+        assertNotNull(cached, "i18n_translate.json missing cache entry for " + en + " [" + lang + "]");
+        assertTrue(cached.contains(c[2]), "i18n_translate.json " + lang + " must carry " + c[2]);
+        assertFalse(cached.contains(c[3]), "i18n_translate.json " + lang + " resurrected " + c[3]);
+      }
+    }
+    assertTrue(exactCases.length >= 40, "Expected at least 40 exact sense cases, got " + exactCases.length);
+    assertTrue(phraseCases.length >= 10, "Expected at least 10 phrase sense cases, got " + phraseCases.length);
+  }
+
+  /** Decode one string value from the checked-in JSON translate cache by sha256 key. */
+  private static String cacheValueFor(String cache, String key) {
+    String marker = "\"" + key + "\": \"";
+    int idx = cache.indexOf(marker);
+    if (idx < 0) {
+      return null;
+    }
+    StringBuilder out = new StringBuilder();
+    int i = idx + marker.length();
+    while (i < cache.length()) {
+      char c = cache.charAt(i);
+      if (c == '\\' && i + 1 < cache.length()) {
+        char n = cache.charAt(i + 1);
+        if (n == '"' || n == '\\' || n == '/') {
+          out.append(n);
+          i += 2;
+        } else if (n == 'n') {
+          out.append('\n');
+          i += 2;
+        } else if (n == 'r') {
+          out.append('\r');
+          i += 2;
+        } else if (n == 't') {
+          out.append('\t');
+          i += 2;
+        } else if (n == 'u' && i + 6 <= cache.length()) {
+          out.append((char) Integer.parseInt(cache.substring(i + 2, i + 6), 16));
+          i += 6;
+        } else {
+          out.append(n);
+          i += 2;
+        }
+      } else if (c == '"') {
+        break;
+      } else {
+        out.append(c);
+        i++;
+      }
+    }
+    return out.toString();
+  }
+
+  /**
+   * M-Q Developer keys that were already complete in all 21 ship-matrix locales on
+   * {@code origin/main} before issue #8933 (65 keys). Excluded from the Batch 5 backfill
+   * guards, which cover exactly the 372 missing-all-21 keys this PR back-filled.
+   */
+  private static final Set<String> BATCH5_PREEXISTING_COMPLETE_MQ_KEYS =
+      Set.of(
+          PREFIX + "MIME type",
+          PREFIX + "Max results",
+          PREFIX + "Measurement",
+          PREFIX + "Member",
+          PREFIX + "Menu type",
+          PREFIX + "Name",
+          PREFIX + "New keyword",
+          PREFIX + "New-search defaults",
+          PREFIX + "New-search defaults cleared.",
+          PREFIX + "New-search defaults saved ({0} searches).",
+          PREFIX + "New-search defaults saved.",
+          PREFIX + "No",
+          PREFIX + "No ACL defined for this object.",
+          PREFIX + "No ACL entries yet — add a principal below.",
+          PREFIX + "No action menus returned.",
+          PREFIX + "No communities returned.",
+          PREFIX + "No content types returned.",
+          PREFIX + "No controls returned.",
+          PREFIX + "No display formats returned.",
+          PREFIX + "No exact format row stored for this language string.",
+          PREFIX + "No extensions returned.",
+          PREFIX + "No item filters returned.",
+          PREFIX + "No keywords returned.",
+          PREFIX + "No locales returned.",
+          PREFIX + "No pipeline applications returned.",
+          PREFIX + "No relationship types returned.",
+          PREFIX + "No searches in the catalog. Create searches under Developer Searches, then return here.",
+          PREFIX + "No searches returned.",
+          PREFIX + "No security roles are defined in the system.",
+          PREFIX + "No shared field groups returned.",
+          PREFIX + "No sites returned.",
+          PREFIX + "No slots returned.",
+          PREFIX + "No system fields returned.",
+          PREFIX + "No templates returned.",
+          PREFIX + "No views returned.",
+          PREFIX + "No visible objects returned for this community.",
+          PREFIX + "No workflows returned.",
+          PREFIX + "None",
+          PREFIX + "Number",
+          PREFIX + "Numbering system",
+          PREFIX + "Object ACL",
+          PREFIX + "Object ACL saved.",
+          PREFIX + "Object GUID not available — cannot load ACL.",
+          PREFIX + "Object visibility",
+          PREFIX + "Occurrence",
+          PREFIX + "Operator",
+          PREFIX + "Order",
+          PREFIX + "Origin",
+          PREFIX + "Output format",
+          PREFIX + "Owner principal",
+          PREFIX + "Page-based",
+          PREFIX + "Parameter",
+          PREFIX + "Parameters",
+          PREFIX + "Parent filter",
+          PREFIX + "Per-object ACL entry add/remove remains a separate object editor slice",
+          PREFIX + "Permissions",
+          PREFIX + "Pipelines",
+          PREFIX + "Pos",
+          PREFIX + "Principal / name",
+          PREFIX + "Principal name",
+          PREFIX + "Properties",
+          PREFIX + "Property",
+          PREFIX + "Protocol",
+          PREFIX + "minutes",
+          PREFIX + "out-xform"
+          );
+
+  private static List<String> resolveBatch5BackfilledScope8933(Set<String> developerTuids) {
+    return resolveBatch5Scope8933(developerTuids).stream()
+        .filter(tuid -> !BATCH5_PREEXISTING_COMPLETE_MQ_KEYS.contains(tuid))
+        .toList();
+  }
+
+  private static List<String> resolveBatch5Scope8933(Set<String> developerTuids) {
+    return developerTuids.stream()
+        .filter(tuid -> tuid.startsWith(PREFIX))
+        .filter(
+            tuid -> {
+              String name = tuid.substring(PREFIX.length());
+              if (name.isEmpty()) {
+                return false;
+              }
+              char first = name.charAt(0);
+              return Character.isLetter(first)
+                  && "MNOPQ".indexOf(Character.toUpperCase(first)) >= 0;
+            })
+        .sorted()
+        .toList();
+  }
+
+  private static List<String> extractBatch5EmbeddedLiterals(String text) {
+    List<String> out = new ArrayList<>();
+    for (String token : extractBatch2EmbeddedLiterals(text)) {
+      if (!BATCH5_PROSE_SLASH_EXEMPTIONS.contains(token)) {
+        out.add(token);
+      }
+    }
+    return out;
+  }
+
   private static Map<String, Map<String, String>> loadDeveloperSegmentsForBatch2(Document doc) {
     Map<String, Map<String, String>> byTuid = new LinkedHashMap<>();
     NodeList tus = doc.getElementsByTagName("tu");
