@@ -2548,17 +2548,17 @@
     <tu tuid="com.percussion.cx.PSDisplayOptionsDialog$OptionsPanel@Main_Display_Options.Bold">
       <tuv xml:lang="en-us"><seg>Bold</seg></tuv>
       <tuv xml:lang="ar"><seg>عريض</seg></tuv>
-      <tuv xml:lang="bn"><seg>সাহসী</seg></tuv>
-      <tuv xml:lang="de"><seg>Deutlich</seg></tuv>
+      <tuv xml:lang="bn"><seg>বোল্ড</seg></tuv>
+      <tuv xml:lang="de"><seg>Fett</seg></tuv>
       <tuv xml:lang="es"><seg>Negrita</seg></tuv>
-      <tuv xml:lang="fr"><seg>Audacieux</seg></tuv>
+      <tuv xml:lang="fr"><seg>Gras</seg></tuv>
       <tuv xml:lang="hi"><seg>बोल्ड</seg></tuv>
       <tuv xml:lang="it"><seg>Grassetto</seg></tuv>
       <tuv xml:lang="nl"><seg>Vetgedrukt</seg></tuv>
-      <tuv xml:lang="pt"><seg>Audacioso</seg></tuv>
+      <tuv xml:lang="pt"><seg>Negrito</seg></tuv>
       <tuv xml:lang="te"><seg>బోల్డ్</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>大膽的</seg></tuv>
-    <tuv xml:lang="ru"><seg>Смелый</seg></tuv><tuv xml:lang="he"><seg>נוֹעָז</seg></tuv><tuv xml:lang="uk"><seg>жирний</seg></tuv><tuv xml:lang="lou"><seg>Bold</seg></tuv><tuv xml:lang="pl"><seg>Pogrubiony</seg></tuv><tuv xml:lang="tr"><seg>Gözü pek</seg></tuv><tuv xml:lang="zh-cn"><seg>大胆的</seg></tuv><tuv xml:lang="ja-jp"><seg>大胆な</seg></tuv><tuv xml:lang="nb"><seg>Fet</seg></tuv><tuv xml:lang="sv"><seg>Djärv</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>粗體</seg></tuv>
+    <tuv xml:lang="ru"><seg>Полужирный</seg></tuv><tuv xml:lang="he"><seg>מודגש</seg></tuv><tuv xml:lang="uk"><seg>жирний</seg></tuv><tuv xml:lang="lou"><seg>Bold</seg></tuv><tuv xml:lang="pl"><seg>Pogrubiony</seg></tuv><tuv xml:lang="tr"><seg>Kalın</seg></tuv><tuv xml:lang="zh-cn"><seg>粗体</seg></tuv><tuv xml:lang="ja-jp"><seg>太字</seg></tuv><tuv xml:lang="nb"><seg>Fet</seg></tuv><tuv xml:lang="sv"><seg>Fet</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSDisplayOptionsDialog$OptionsPanel@Main_Display_Options.Italic">
       <tuv xml:lang="en-us"><seg>Italic</seg></tuv>
       <tuv xml:lang="ar"><seg>مائل</seg></tuv>
@@ -2618,17 +2618,17 @@
     <tu tuid="com.percussion.cx.PSDisplayOptionsDialog$OptionsPanel@Menu_Options.Bold">
       <tuv xml:lang="en-us"><seg>Bold</seg></tuv>
       <tuv xml:lang="ar"><seg>عريض</seg></tuv>
-      <tuv xml:lang="bn"><seg>সাহসী</seg></tuv>
-      <tuv xml:lang="de"><seg>Deutlich</seg></tuv>
+      <tuv xml:lang="bn"><seg>বোল্ড</seg></tuv>
+      <tuv xml:lang="de"><seg>Fett</seg></tuv>
       <tuv xml:lang="es"><seg>Negrita</seg></tuv>
-      <tuv xml:lang="fr"><seg>Audacieux</seg></tuv>
+      <tuv xml:lang="fr"><seg>Gras</seg></tuv>
       <tuv xml:lang="hi"><seg>बोल्ड</seg></tuv>
       <tuv xml:lang="it"><seg>Grassetto</seg></tuv>
       <tuv xml:lang="nl"><seg>Vetgedrukt</seg></tuv>
-      <tuv xml:lang="pt"><seg>Audacioso</seg></tuv>
+      <tuv xml:lang="pt"><seg>Negrito</seg></tuv>
       <tuv xml:lang="te"><seg>బోల్డ్</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>大膽的</seg></tuv>
-    <tuv xml:lang="ru"><seg>Смелый</seg></tuv><tuv xml:lang="he"><seg>נוֹעָז</seg></tuv><tuv xml:lang="uk"><seg>жирний</seg></tuv><tuv xml:lang="lou"><seg>Bold</seg></tuv><tuv xml:lang="pl"><seg>Pogrubiony</seg></tuv><tuv xml:lang="tr"><seg>Gözü pek</seg></tuv><tuv xml:lang="zh-cn"><seg>大胆的</seg></tuv><tuv xml:lang="ja-jp"><seg>大胆な</seg></tuv><tuv xml:lang="nb"><seg>Fet</seg></tuv><tuv xml:lang="sv"><seg>Djärv</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>粗體</seg></tuv>
+    <tuv xml:lang="ru"><seg>Полужирный</seg></tuv><tuv xml:lang="he"><seg>מודגש</seg></tuv><tuv xml:lang="uk"><seg>жирний</seg></tuv><tuv xml:lang="lou"><seg>Bold</seg></tuv><tuv xml:lang="pl"><seg>Pogrubiony</seg></tuv><tuv xml:lang="tr"><seg>Kalın</seg></tuv><tuv xml:lang="zh-cn"><seg>粗体</seg></tuv><tuv xml:lang="ja-jp"><seg>太字</seg></tuv><tuv xml:lang="nb"><seg>Fet</seg></tuv><tuv xml:lang="sv"><seg>Fet</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSDisplayOptionsDialog$OptionsPanel@Menu_Options.Italic">
       <tuv xml:lang="en-us"><seg>Italic</seg></tuv>
       <tuv xml:lang="ar"><seg>مائل</seg></tuv>
