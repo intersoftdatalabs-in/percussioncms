@@ -758,6 +758,69 @@ public class PSDeveloperMessagesTmxParityTest {
     }
   }
 
+  /**
+   * #8932 (Erlang re-review round 3): the {@code Content may not be well-formed XML. Save
+   * anyway?} confirmation originally shipped save-money verbs in de/es/it/nl ( {@code sparen}/
+   * {@code Ahorrar}/{@code Risparmiare}) and a non-file-save verb in hi ({@code बचाएं}) instead of
+   * persisting the document to file. The corrected segments use the file-save word forms
+   * matching the canonical {@code Save} TU (Speichern/Guardar/Salva/Opslaan/सहेजें), fitted as
+   * infinitives/imperatives to the existing question structure, and the checked-in translate
+   * cache agrees so a re-translate cannot resurrect the wrong sense. Mirrors {@link
+   * #slotsFrTranslation_matchesTemplateSenseAndCache()}.
+   */
+  @Test
+  public void wellFormedXmlSaveAnywayTranslation_matchesFileSaveSenseAndCache() throws Exception {
+    String en = "Content may not be well-formed XML. Save anyway?";
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put(
+        "de", "Der Inhalt ist möglicherweise nicht wohlgeformt XML. Trotzdem speichern?");
+    expected.put(
+        "es", "Es posible que el contenido no esté bien formado XML. ¿Guardar de todos modos?");
+    expected.put("hi", "सामग्री अच्छी तरह से तैयार नहीं हो सकती XML. फिर भी सहेजें?");
+    expected.put(
+        "it", "Il contenuto potrebbe non essere ben formato XML. Salvare comunque?");
+    expected.put("nl", "Inhoud is mogelijk niet goed opgemaakt XML. Toch opslaan?");
+    Map<String, String> wrongSense = new LinkedHashMap<>();
+    wrongSense.put(
+        "de", "Der Inhalt ist möglicherweise nicht wohlgeformt XML. Trotzdem sparen?");
+    wrongSense.put(
+        "es", "Es posible que el contenido no esté bien formado XML. ¿Ahorrar de todos modos?");
+    wrongSense.put("hi", "सामग्री अच्छी तरह से तैयार नहीं हो सकती XML. फिर भी बचाएं?");
+    wrongSense.put(
+        "it", "Il contenuto potrebbe non essere ben formato XML. Risparmiare comunque?");
+    wrongSense.put("nl", "Inhoud is mogelijk niet goed opgemaakt XML. Toch sparen?");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsForBatch2(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(), tu.get(entry.getKey()), "DeveloperUi.tmx " + entry.getKey() + " segment");
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    String cache = Files.readString(cacheFile, StandardCharsets.UTF_8);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      String key = translateCacheKey(en, entry.getKey());
+      assertTrue(
+          cache.contains("\"" + key + "\": \"" + entry.getValue() + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry must be the file-save segment: "
+              + entry.getValue());
+      assertFalse(
+          cache.contains("\"" + key + "\": \"" + wrongSense.get(entry.getKey()) + "\""),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected wrong-sense save verb: "
+              + wrongSense.get(entry.getKey()));
+    }
+  }
+
   private static Map<String, List<String>> loadDeveloperEnSegments(Document doc) {
     Map<String, List<String>> enSegsByTuid = new LinkedHashMap<>();
     NodeList tus = doc.getElementsByTagName("tu");
