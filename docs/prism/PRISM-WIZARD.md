@@ -32,7 +32,7 @@ Keep these four files together (relative links) and unchanged except the annex t
 
 Copy the annex template to a project-named fill, for example `PRISM-ANNEX-<project>.md`. METHOD and Workflow keep linking the template. After copy, retarget the template's first-lines pointer to **that** repo's fill; do not keep a donor-repo fill filename.
 
-Optional: [PRISM-COMPARE.md](PRISM-COMPARE.md). This folder's `README.md` is a per-repo index; write your own or omit it.
+Optional: [PRISM-COMPARE.md](PRISM-COMPARE.md). This folder's `README.md` is a per-repo index; write your own or omit it. Do not copy `research/` or a donor filled annex; those are the source repo's notes and answers, not the portable pack.
 
 ## 3. Write a root agent contract
 

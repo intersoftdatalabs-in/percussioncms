@@ -1,6 +1,6 @@
 # What the evidence can establish
 
-Critical notes on [PRISM draft 8916](https://github.com/intersoftdatalabs-in/percussioncms/pull/8916) at revision 604db7a. These are research questions for human review. They introduce no workflow requirements.
+Critical notes on [PRISM draft 8916](https://github.com/intersoftdatalabs-in/percussioncms/pull/8916) at the `docs/prism` tip. These are research questions for human review. They introduce no workflow requirements. Known Percussion contract drift (proof ladder vs `clean install`) and merge auto-close before step 35 are recorded in [PRISM-ANNEX-percussioncms.md](../PRISM-ANNEX-percussioncms.md); reconciling them is a human-gated rule change, not a METHOD edit.
 
 | Observation | Remaining uncertainty | Useful check |
 |---|---|---|

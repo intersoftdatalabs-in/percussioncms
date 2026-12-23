@@ -32,3 +32,7 @@ _No issues._
 - Workflow Phase 7 is steps 23–36 in the same file; wait bounds point at the annex cadence row.
 - Portable files do not name Percussion stack/forge except the annex template pointer to this repo’s fill.
 - Wizard names hashseal install, human reviewer, empty-tracker fail-closed check, and retargeting the template pointer.
+
+## Follow-up (README / wizard / LIMITATIONS)
+
+Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode). Files: `README.md`, `PRISM-WIZARD.md`, `research/PRISM-LIMITATIONS.md`. May commit/push: yes.
