@@ -153,7 +153,7 @@
         <hikaricp.version>7.1.0</hikaricp.version>
         <!-- HC5: upper-bound pin for enforcer (AntiSamy 1.7.8 pulls 5.4.4/5.3.4;
              AWS SDK apache5-client ${aws.sdk.v2.version} pulls 5.6.2/5.4.3). -->
-        <httpcomponents.client5.version>5.6.3</httpcomponents.client5.version>
+        <httpcomponents.client5.version>5.6.4</httpcomponents.client5.version>
         <httpcomponents.core.version>4.4.16</httpcomponents.core.version>
         <httpcomponents.core5.version>5.4.3</httpcomponents.core5.version>
         <httpcomponents.version>4.5.14</httpcomponents.version>
