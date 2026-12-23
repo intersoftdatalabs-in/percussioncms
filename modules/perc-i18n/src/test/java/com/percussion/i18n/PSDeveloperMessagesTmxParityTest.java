@@ -165,7 +165,16 @@ public class PSDeveloperMessagesTmxParityTest {
    * identifier, and the {@code true}/{@code false} literals in the BOOLEAN hook-parameter
    * validation message ({@code PSPipelineHookParameterResolver.coerceBoolean} accepts only the
    * English literals, case-insensitively, so translating them — as Batch 1 did in 15 locales —
-   * would leave a message naming values the resolver itself rejects). Machine
+   * would leave a message naming values the resolver itself rejects), the {@code
+   * pipeline-binary-fixture} bundled-fixture path token ({@code
+   * PSPipelineBinaryPath.isBundledFixture} matches it case-sensitively via {@code equals}, so
+   * the 16 locales that translated/transliterated it pointed operators at a nonexistent
+   * literal path), the {@code en-us} example locale code, the {@code fieldType} REST property
+   * name, the {@code sourceKind=asyncapi-yaml} assignment, the {@code CD-08} detail-section
+   * code, the canonical {@code AnyCommunity} principal name, the {@code AsyncAPI} proper name,
+   * and the {@code llms.txt}/{@code OpenAPI YAML}/{@code AsyncAPI YAML}/{@code GraphQL SDL}
+   * source-kind names in the Virtual Site build list (all restored in the round-2 same-pass
+   * sweep of this PR's diff). Machine
    * translation must translate only the surrounding prose; if any of these is translated or
    * transliterated the shipped example value can no longer be copied into its field verbatim.
    * Descriptive prose acronyms (for example {@code DML/DDL} or {@code TO/CC}) are intentionally
@@ -206,6 +215,43 @@ public class PSDeveloperMessagesTmxParityTest {
     EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put("Action ($db.action)", List.of("$db.action"));
     EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
         "BOOLEAN hook parameter values must be true or false.", List.of("true", "false"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Attach a portable-safe local fixture path (bundled token pipeline-binary-fixture)."
+            + " Cloud URLs, credentials, and path traversal are rejected. Retrieve returns"
+            + " fixture bytes — missing files are 404, not invented content.",
+        List.of("pipeline-binary-fixture"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Add locale code, e.g. en-us", List.of("en-us"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "After lock, pick origin (system or shared) and a catalog field, or type a name."
+            + " Include keeps the origin (not copied as local). Duplicate or unlocked is 409."
+            + " Unknown catalog field is 404. Invalid fieldType is 400.",
+        List.of("fieldType"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "AsyncAPI YAML uses the root path only (no Git remote). Point at a local AsyncAPI 2/3"
+            + " YAML fixture directory (asyncapi.yaml or _config.yaml asyncapi.file). Save"
+            + " sourceKind=asyncapi-yaml, then Build Virtual Site, then Preview assembled"
+            + " site. Publish Virtual Site copies assembled files to the Site filesystem"
+            + " target after a local AsyncAPI YAML Build. Missing build stays unavailable."
+            + " Live spec fetches, remote URLs, and credentials are never sent on the REST"
+            + " envelope.",
+        List.of("sourceKind=asyncapi-yaml"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Admin: add or remove content types by name, then save. Save replaces the allowed set"
+            + " for this workflow (server locks each affected content type). Content-type side"
+            + " editing remains on Content Type detail (CD-08).",
+        List.of("CD-08"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Add AnyCommunity entry", List.of("AnyCommunity"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put("AsyncAPI YAML", List.of("AsyncAPI"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Builds this Virtual Site using saved source properties, then copies assembled files"
+            + " to the Site filesystem publish location (Git filesystem, CSV filesystem, SQL"
+            + " database, HTTP JSON, Object storage, RSS / Atom, iCalendar, Sitemap XML,"
+            + " Robots.txt, llms.txt, OpenAPI YAML, AsyncAPI YAML, GraphQL SDL, or JSON"
+            + " Schema). Requires Admin. Traditional repository Sites do not show this"
+            + " control.",
+        List.of("llms.txt", "OpenAPI YAML", "AsyncAPI YAML", "GraphQL SDL"));
   }
 
   private static final Pattern PLACEHOLDER_TOKEN = Pattern.compile("\\{[0-9]+(?:,[0-9]+)*\\}");
@@ -429,7 +475,14 @@ public class PSDeveloperMessagesTmxParityTest {
    * {@code meta.<key>} (bn/hi/ru/te/es/sv) and {@code $db.action} (es/hi/it/pl) are covered by
    * the corresponding map entries. The {@code true}/{@code false} map entry covers the
    * Phase-7 peer-review corruption of the BOOLEAN validation message (translated in 15 locales:
-   * ar/bn/de/es/fr/he/hi/nb/nl/pt/ru/sv/te/tr/uk).
+   * ar/bn/de/es/fr/he/hi/nb/nl/pt/ru/sv/te/tr/uk). The {@code pipeline-binary-fixture} entry
+   * covers the round-2 re-review corruption (translated/transliterated in 16 locales:
+   * ar/bn/de/es/he/hi/ja-jp/nb/nl/pl/ru/sv/te/tr/zh-cn/zh-tw), and the remaining entries cover
+   * same-class tokens found by the round-2 sweep of this PR's diff ({@code en-us} example in
+   * 13 locales, {@code fieldType} in 17, {@code sourceKind=} capitalisation in tr, {@code
+   * CD-08} transliteration in hi, {@code AnyCommunity} in hi/te, {@code AsyncAPI} heading in
+   * es/it/ja-jp/ru/zh-cn/zh-tw, and the garbled/dropped proper names in the Virtual Site build
+   * list in bn/te/he/nb).
    */
   @Test
   public void developerTranslations_preserveEmbeddedExecutableLiterals() throws Exception {
