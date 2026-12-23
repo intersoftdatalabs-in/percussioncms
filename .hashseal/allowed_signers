@@ -1,0 +1,2 @@
+# HashSeal allowed signers (<principal> ssh-ed25519 <base64>)
+monkey@monkeyking.dev ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGscf79qUFu47vRgrBCCndS6PaiqtFFnIRZPJL19euTu monkey@monkeyking.dev

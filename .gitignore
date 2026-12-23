@@ -372,3 +372,6 @@ WebUI/rxBuild.log
 # Repository Temp Folder
 tmp/
 .tmp/
+
+# hashseal 0.7.0 `check` writes a run report in the working directory (PRISM Workflow step 4)
+hashseal-bundle/
