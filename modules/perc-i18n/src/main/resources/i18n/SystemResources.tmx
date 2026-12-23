@@ -2108,9 +2108,9 @@
     <tuv xml:lang="ru"><seg>Статус</seg></tuv><tuv xml:lang="he"><seg>סטָטוּס</seg></tuv><tuv xml:lang="uk"><seg>Статус</seg></tuv><tuv xml:lang="lou"><seg>Status</seg></tuv><tuv xml:lang="pl"><seg>Status</seg></tuv><tuv xml:lang="tr"><seg>Durum</seg></tuv><tuv xml:lang="zh-cn"><seg>地位</seg></tuv><tuv xml:lang="ja-jp"><seg>状態</seg></tuv><tuv xml:lang="nb"><seg>Status</seg></tuv><tuv xml:lang="sv"><seg>Status</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSContentExplorerStatusDialog@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
-      <tuv xml:lang="ar"><seg>يلغي</seg></tuv>
+      <tuv xml:lang="ar"><seg>إلغاء</seg></tuv>
       <tuv xml:lang="bn"><seg>বাতিল করুন</seg></tuv>
-      <tuv xml:lang="de"><seg>Stornieren</seg></tuv>
+      <tuv xml:lang="de"><seg>Abbrechen</seg></tuv>
       <tuv xml:lang="es"><seg>Cancelar</seg></tuv>
       <tuv xml:lang="fr"><seg>Annuler</seg></tuv>
       <tuv xml:lang="hi"><seg>रद्द करना</seg></tuv>
@@ -3054,7 +3054,7 @@
     <tuv xml:lang="ru"><seg>Вниз</seg></tuv><tuv xml:lang="he"><seg>לְמַטָה</seg></tuv><tuv xml:lang="uk"><seg>вниз</seg></tuv><tuv xml:lang="lou"><seg>Down</seg></tuv><tuv xml:lang="pl"><seg>W dół</seg></tuv><tuv xml:lang="tr"><seg>Aşağı</seg></tuv><tuv xml:lang="zh-cn"><seg>向下</seg></tuv><tuv xml:lang="ja-jp"><seg>下</seg></tuv><tuv xml:lang="nb"><seg>Ned</seg></tuv><tuv xml:lang="sv"><seg>Ner</seg></tuv></tu>
     <tu tuid="com.percussion.search.ui.PSFieldSelectionEditorDialog@Delete">
       <tuv xml:lang="en-us"><seg>Delete</seg></tuv>
-      <tuv xml:lang="ar"><seg>يمسح</seg></tuv>
+      <tuv xml:lang="ar"><seg>حذف</seg></tuv>
       <tuv xml:lang="bn"><seg>মুছুন</seg></tuv>
       <tuv xml:lang="de"><seg>Löschen</seg></tuv>
       <tuv xml:lang="es"><seg>Eliminar</seg></tuv>
@@ -3082,7 +3082,7 @@
     <tuv xml:lang="ru"><seg>Выбранные поля</seg></tuv><tuv xml:lang="he"><seg>שדות נבחרים</seg></tuv><tuv xml:lang="uk"><seg>Вибрані поля</seg></tuv><tuv xml:lang="lou"><seg>Chwazi Fields</seg></tuv><tuv xml:lang="pl"><seg>Wybrane pola</seg></tuv><tuv xml:lang="tr"><seg>Seçilen Alanlar</seg></tuv><tuv xml:lang="zh-cn"><seg>选定的字段</seg></tuv><tuv xml:lang="ja-jp"><seg>選択されたフィールド</seg></tuv><tuv xml:lang="nb"><seg>Valgte felt</seg></tuv><tuv xml:lang="sv"><seg>Valda fält</seg></tuv></tu>
     <tu tuid="com.percussion.search.ui.PSFieldSelectionEditorDialog@Remove">
       <tuv xml:lang="en-us"><seg>Remove</seg></tuv>
-      <tuv xml:lang="ar"><seg>يزيل</seg></tuv>
+      <tuv xml:lang="ar"><seg>إزالة</seg></tuv>
       <tuv xml:lang="bn"><seg>সরান</seg></tuv>
       <tuv xml:lang="de"><seg>Entfernen</seg></tuv>
       <tuv xml:lang="es"><seg>Remover</seg></tuv>
@@ -3093,7 +3093,7 @@
       <tuv xml:lang="pt"><seg>Remover</seg></tuv>
       <tuv xml:lang="te"><seg>తొలగించు</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>消除</seg></tuv>
-    <tuv xml:lang="ru"><seg>Удалять</seg></tuv><tuv xml:lang="he"><seg>לְהַסִיר</seg></tuv><tuv xml:lang="uk"><seg>видалити</seg></tuv><tuv xml:lang="lou"><seg>Wété</seg></tuv><tuv xml:lang="pl"><seg>Usunąć</seg></tuv><tuv xml:lang="tr"><seg>Kaldırmak</seg></tuv><tuv xml:lang="zh-cn"><seg>消除</seg></tuv><tuv xml:lang="ja-jp"><seg>取り除く</seg></tuv><tuv xml:lang="nb"><seg>Fjerne</seg></tuv><tuv xml:lang="sv"><seg>Ta bort</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Удалять</seg></tuv><tuv xml:lang="he"><seg>לְהַסִיר</seg></tuv><tuv xml:lang="uk"><seg>видалити</seg></tuv><tuv xml:lang="lou"><seg>Wété</seg></tuv><tuv xml:lang="pl"><seg>Usunąć</seg></tuv><tuv xml:lang="tr"><seg>Kaldırmak</seg></tuv><tuv xml:lang="zh-cn"><seg>移除</seg></tuv><tuv xml:lang="ja-jp"><seg>取り除く</seg></tuv><tuv xml:lang="nb"><seg>Fjerne</seg></tuv><tuv xml:lang="sv"><seg>Ta bort</seg></tuv></tu>
     <tu tuid="com.percussion.search.ui.PSFieldSelectionEditorDialog@Ascending">
       <tuv xml:lang="en-us"><seg>Ascending</seg></tuv>
       <tuv xml:lang="ar"><seg>تصاعدي</seg></tuv>
@@ -3263,18 +3263,18 @@
     <tuv xml:lang="ru"><seg>Вы собираетесь удалить поле: ({0}), на которое ссылается другое поле: ({1}), которое необязательно зависит от ({0}). Хотите также удалить зависимое поле: ({1})?</seg></tuv><tuv xml:lang="he"><seg>אתה עומד להסיר שדה: ({0}) שאליו מפנה שדה אחר: ({1}), אשר תלוי באופן אופציונלי ב-({0}). האם ברצונך להסיר גם שדה תלוי: ({1})?</seg></tuv><tuv xml:lang="uk"><seg>Ви збираєтеся видалити поле: ({0}), на яке посилається інше поле: ({1}), яке необов’язково залежить від ({0}). Ви бажаєте також видалити залежне поле: ({1})?</seg></tuv><tuv xml:lang="lou"><seg>To sé about a wété yon field: ({0}) sa sé referenced pa another field: ({1}), which optionally depends asou ({0}). Do to want a also wété yon dependent field: ({1})?</seg></tuv><tuv xml:lang="pl"><seg>Zamierzasz usunąć pole: ({0}), do którego odwołuje się inne pole: ({1}), które opcjonalnie zależy od ({0}). Czy chcesz także usunąć pole zależne: ({1})?</seg></tuv><tuv xml:lang="tr"><seg>İsteğe bağlı olarak ({0})'a bağlı olan, başka bir alan tarafından başvurulan ({1}) alanını ({0}) kaldırmak üzeresiniz. Bağımlı bir alanı da kaldırmak istiyor musunuz: ({1})?</seg></tuv><tuv xml:lang="zh-cn"><seg>您将删除由另一个字段 ({1}) 引用的字段：({0})，该字段可以选择依赖于 ({0})。您是否还想删除依赖字段：({1})？</seg></tuv><tuv xml:lang="ja-jp"><seg>別のフィールド ({1}) によって参照されているフィールド ({0}) を削除しようとしています。このフィールドは ({0}) に依存することもあります。依存フィールド ({1}) も削除しますか?</seg></tuv><tuv xml:lang="nb"><seg>Du er i ferd med å fjerne et felt: ({0}) som er referert til av et annet felt: ({1}), som eventuelt avhenger av ({0}). Vil du også fjerne et avhengig felt: ({1})?</seg></tuv><tuv xml:lang="sv"><seg>Du håller på att ta bort ett fält: ({0}) som refereras av ett annat fält: ({1}), vilket valfritt beror på ({0}). Vill du också ta bort ett beroende fält: ({1})?</seg></tuv></tu>
     <tu tuid="com.percussion.search.PSGenerateSearchResultsExit@Close">
       <tuv xml:lang="en-us"><seg>Close</seg></tuv>
-      <tuv xml:lang="ar"><seg>يغلق</seg></tuv>
+      <tuv xml:lang="ar"><seg>إغلاق</seg></tuv>
       <tuv xml:lang="bn"><seg>বন্ধ</seg></tuv>
       <tuv xml:lang="de"><seg>Schließen</seg></tuv>
       <tuv xml:lang="es"><seg>Cerrar</seg></tuv>
       <tuv xml:lang="fr"><seg>Fermer</seg></tuv>
       <tuv xml:lang="hi"><seg>बंद करना</seg></tuv>
-      <tuv xml:lang="it"><seg>Vicino</seg></tuv>
-      <tuv xml:lang="nl"><seg>Dichtbij</seg></tuv>
+      <tuv xml:lang="it"><seg>Chiudi</seg></tuv>
+      <tuv xml:lang="nl"><seg>Sluiten</seg></tuv>
       <tuv xml:lang="pt"><seg>Fechar</seg></tuv>
       <tuv xml:lang="te"><seg>మూసివేయి</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>關閉</seg></tuv>
-    <tuv xml:lang="ru"><seg>Закрывать</seg></tuv><tuv xml:lang="he"><seg>לִסְגוֹר</seg></tuv><tuv xml:lang="uk"><seg>Закрити</seg></tuv><tuv xml:lang="lou"><seg>Fèmen</seg></tuv><tuv xml:lang="pl"><seg>Zamknąć</seg></tuv><tuv xml:lang="tr"><seg>Kapalı</seg></tuv><tuv xml:lang="zh-cn"><seg>关闭</seg></tuv><tuv xml:lang="ja-jp"><seg>近い</seg></tuv><tuv xml:lang="nb"><seg>Lukke</seg></tuv><tuv xml:lang="sv"><seg>Nära</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Закрывать</seg></tuv><tuv xml:lang="he"><seg>לִסְגוֹר</seg></tuv><tuv xml:lang="uk"><seg>Закрити</seg></tuv><tuv xml:lang="lou"><seg>Fèmen</seg></tuv><tuv xml:lang="pl"><seg>Zamknąć</seg></tuv><tuv xml:lang="tr"><seg>Kapat</seg></tuv><tuv xml:lang="zh-cn"><seg>关闭</seg></tuv><tuv xml:lang="ja-jp"><seg>閉じる</seg></tuv><tuv xml:lang="nb"><seg>Lukke</seg></tuv><tuv xml:lang="sv"><seg>Stäng</seg></tuv></tu>
     <tu tuid="com.percussion.search.PSGenerateSearchResultsExit@Link to Slot">
       <tuv xml:lang="en-us"><seg>Link to Slot</seg></tuv>
       <tuv xml:lang="ar"><seg>رابط إلى الفتحة</seg></tuv>
@@ -4013,7 +4013,7 @@
     <tuv xml:lang="ru"><seg>Добавлять</seg></tuv><tuv xml:lang="he"><seg>לְהוֹסִיף</seg></tuv><tuv xml:lang="uk"><seg>додати</seg></tuv><tuv xml:lang="lou"><seg>Ajouté</seg></tuv><tuv xml:lang="pl"><seg>Dodać</seg></tuv><tuv xml:lang="tr"><seg>Eklemek</seg></tuv><tuv xml:lang="zh-cn"><seg>添加</seg></tuv><tuv xml:lang="ja-jp"><seg>追加</seg></tuv><tuv xml:lang="nb"><seg>Legge til</seg></tuv><tuv xml:lang="sv"><seg>Tillägga</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSFolderSecurityPanel@Remove">
       <tuv xml:lang="en-us"><seg>Remove</seg></tuv>
-      <tuv xml:lang="ar"><seg>يزيل</seg></tuv>
+      <tuv xml:lang="ar"><seg>إزالة</seg></tuv>
       <tuv xml:lang="bn"><seg>সরান</seg></tuv>
       <tuv xml:lang="de"><seg>Entfernen</seg></tuv>
       <tuv xml:lang="es"><seg>Remover</seg></tuv>
@@ -4024,7 +4024,7 @@
       <tuv xml:lang="pt"><seg>Remover</seg></tuv>
       <tuv xml:lang="te"><seg>తొలగించు</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>消除</seg></tuv>
-    <tuv xml:lang="ru"><seg>Удалять</seg></tuv><tuv xml:lang="he"><seg>לְהַסִיר</seg></tuv><tuv xml:lang="uk"><seg>видалити</seg></tuv><tuv xml:lang="lou"><seg>Wété</seg></tuv><tuv xml:lang="pl"><seg>Usunąć</seg></tuv><tuv xml:lang="tr"><seg>Kaldırmak</seg></tuv><tuv xml:lang="zh-cn"><seg>消除</seg></tuv><tuv xml:lang="ja-jp"><seg>取り除く</seg></tuv><tuv xml:lang="nb"><seg>Fjerne</seg></tuv><tuv xml:lang="sv"><seg>Ta bort</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Удалять</seg></tuv><tuv xml:lang="he"><seg>לְהַסִיר</seg></tuv><tuv xml:lang="uk"><seg>видалити</seg></tuv><tuv xml:lang="lou"><seg>Wété</seg></tuv><tuv xml:lang="pl"><seg>Usunąć</seg></tuv><tuv xml:lang="tr"><seg>Kaldırmak</seg></tuv><tuv xml:lang="zh-cn"><seg>移除</seg></tuv><tuv xml:lang="ja-jp"><seg>取り除く</seg></tuv><tuv xml:lang="nb"><seg>Fjerne</seg></tuv><tuv xml:lang="sv"><seg>Ta bort</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSFolderAclEditorDialog@Folder ACL List Entry Editor">
       <tuv xml:lang="en-us"><seg>Folder ACL List Entry Editor</seg></tuv>
       <tuv xml:lang="ar"><seg>محرر إدخال قائمة مجلد ACL</seg></tuv>
@@ -4209,8 +4209,8 @@
       <tuv xml:lang="nl"><seg>Naam</seg></tuv>
       <tuv xml:lang="pt"><seg>Nome</seg></tuv>
       <tuv xml:lang="te"><seg>పేరు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>姓名</seg></tuv>
-    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="zh-cn"><seg>姓名</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>名稱</seg></tuv>
+    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="zh-cn"><seg>名称</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSFolderPropertiesPanel@Value">
       <tuv xml:lang="en-us"><seg>Value</seg></tuv>
       <tuv xml:lang="ar"><seg>قيمة</seg></tuv>
@@ -4554,8 +4554,8 @@
       <tuv xml:lang="nl"><seg>Naam</seg></tuv>
       <tuv xml:lang="pt"><seg>Nome</seg></tuv>
       <tuv xml:lang="te"><seg>పేరు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>姓名</seg></tuv>
-    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="zh-cn"><seg>姓名</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>名稱</seg></tuv>
+    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="zh-cn"><seg>名称</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
     <tu tuid="com.percussion.cx.PSContentExplorerMenu@Group">
       <tuv xml:lang="en-us"><seg>Group</seg></tuv>
       <tuv xml:lang="ar"><seg>مجموعة</seg></tuv>
@@ -4900,7 +4900,7 @@ Vill du se felloggen nu?</seg></tuv></tu>
     <tuv xml:lang="ru"><seg>Имена свойств не могут содержать пробелы.</seg></tuv><tuv xml:lang="he"><seg>שמות נכסים אינם יכולים להכיל רווחים.</seg></tuv><tuv xml:lang="uk"><seg>Імена властивостей не можуть містити пробіли.</seg></tuv><tuv xml:lang="lou"><seg>Property names cannot contain spaces.</seg></tuv><tuv xml:lang="pl"><seg>Nazwy właściwości nie mogą zawierać spacji.</seg></tuv><tuv xml:lang="tr"><seg>Özellik adları boşluk içeremez.</seg></tuv><tuv xml:lang="zh-cn"><seg>属性名称不能包含空格。</seg></tuv><tuv xml:lang="ja-jp"><seg>プロパティ名にはスペースを含めることはできません。</seg></tuv><tuv xml:lang="nb"><seg>Egenskapsnavn kan ikke inneholde mellomrom.</seg></tuv><tuv xml:lang="sv"><seg>Egenskapsnamn får inte innehålla mellanslag.</seg></tuv></tu>
     <tu tuid="com.percussion.guitools.UTPropertiesTablePanel@Delete">
       <tuv xml:lang="en-us"><seg>Delete</seg></tuv>
-      <tuv xml:lang="ar"><seg>يمسح</seg></tuv>
+      <tuv xml:lang="ar"><seg>حذف</seg></tuv>
       <tuv xml:lang="bn"><seg>মুছুন</seg></tuv>
       <tuv xml:lang="de"><seg>Löschen</seg></tuv>
       <tuv xml:lang="es"><seg>Eliminar</seg></tuv>
@@ -4942,9 +4942,9 @@ Vill du se felloggen nu?</seg></tuv></tu>
     <tuv xml:lang="ru"><seg>Применять</seg></tuv><tuv xml:lang="he"><seg>לִפְנוֹת</seg></tuv><tuv xml:lang="uk"><seg>Застосувати</seg></tuv><tuv xml:lang="lou"><seg>Aplike</seg></tuv><tuv xml:lang="pl"><seg>Stosować</seg></tuv><tuv xml:lang="tr"><seg>Uygula</seg></tuv><tuv xml:lang="zh-cn"><seg>申请</seg></tuv><tuv xml:lang="ja-jp"><seg>適用する</seg></tuv><tuv xml:lang="nb"><seg>Søke</seg></tuv><tuv xml:lang="sv"><seg>Tillämpas</seg></tuv></tu>
     <tu tuid="com.percussion.guitools.UTStandardCommandPanel@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
-      <tuv xml:lang="ar"><seg>يلغي</seg></tuv>
+      <tuv xml:lang="ar"><seg>إلغاء</seg></tuv>
       <tuv xml:lang="bn"><seg>বাতিল করুন</seg></tuv>
-      <tuv xml:lang="de"><seg>Stornieren</seg></tuv>
+      <tuv xml:lang="de"><seg>Abbrechen</seg></tuv>
       <tuv xml:lang="es"><seg>Cancelar</seg></tuv>
       <tuv xml:lang="fr"><seg>Annuler</seg></tuv>
       <tuv xml:lang="hi"><seg>रद्द करना</seg></tuv>
@@ -7078,9 +7078,9 @@ nära följande text {2}</seg></tuv></tu>
     <tuv xml:lang="ru"><seg>Заканчивать</seg></tuv><tuv xml:lang="he"><seg>סִיוּם</seg></tuv><tuv xml:lang="uk"><seg>Закінчити</seg></tuv><tuv xml:lang="lou"><seg>Finí</seg></tuv><tuv xml:lang="pl"><seg>Skończyć</seg></tuv><tuv xml:lang="tr"><seg>Sona ermek</seg></tuv><tuv xml:lang="zh-cn"><seg>结束</seg></tuv><tuv xml:lang="ja-jp"><seg>仕上げる</seg></tuv><tuv xml:lang="nb"><seg>Fullfør</seg></tuv><tuv xml:lang="sv"><seg>Avsluta</seg></tuv></tu>
     <tu tuid="com.percussion.wizard.PSWizardCommandPanel@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
-      <tuv xml:lang="ar"><seg>يلغي</seg></tuv>
+      <tuv xml:lang="ar"><seg>إلغاء</seg></tuv>
       <tuv xml:lang="bn"><seg>বাতিল করুন</seg></tuv>
-      <tuv xml:lang="de"><seg>Stornieren</seg></tuv>
+      <tuv xml:lang="de"><seg>Abbrechen</seg></tuv>
       <tuv xml:lang="es"><seg>Cancelar</seg></tuv>
       <tuv xml:lang="fr"><seg>Annuler</seg></tuv>
       <tuv xml:lang="hi"><seg>रद्द करना</seg></tuv>
@@ -8659,18 +8659,18 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
     <tuv xml:lang="ru"><seg>Открыть</seg></tuv><tuv xml:lang="he"><seg>לִפְתוֹחַ</seg></tuv><tuv xml:lang="uk"><seg>ВІДЧИНЕНО</seg></tuv><tuv xml:lang="lou"><seg>Ouvri</seg></tuv><tuv xml:lang="pl"><seg>Otwarte</seg></tuv><tuv xml:lang="tr"><seg>Açık</seg></tuv><tuv xml:lang="zh-cn"><seg>打开</seg></tuv><tuv xml:lang="ja-jp"><seg>開ける</seg></tuv><tuv xml:lang="nb"><seg>Åpne</seg></tuv><tuv xml:lang="sv"><seg>Öppna</seg></tuv></tu>
     <tu tuid="jsp_commandpanel@close">
       <tuv xml:lang="en-us"><seg>Close</seg></tuv>
-      <tuv xml:lang="ar"><seg>يغلق</seg></tuv>
+      <tuv xml:lang="ar"><seg>إغلاق</seg></tuv>
       <tuv xml:lang="bn"><seg>বন্ধ</seg></tuv>
       <tuv xml:lang="de"><seg>Schließen</seg></tuv>
-      <tuv xml:lang="es"><seg>Cerca</seg></tuv>
+      <tuv xml:lang="es"><seg>Cerrar</seg></tuv>
       <tuv xml:lang="fr"><seg>Fermer</seg></tuv>
       <tuv xml:lang="hi"><seg>बंद करना</seg></tuv>
-      <tuv xml:lang="it"><seg>Vicino</seg></tuv>
-      <tuv xml:lang="nl"><seg>Dichtbij</seg></tuv>
+      <tuv xml:lang="it"><seg>Chiudi</seg></tuv>
+      <tuv xml:lang="nl"><seg>Sluiten</seg></tuv>
       <tuv xml:lang="pt"><seg>Fechar</seg></tuv>
       <tuv xml:lang="te"><seg>మూసివేయి</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>關閉</seg></tuv>
-    <tuv xml:lang="ru"><seg>Закрывать</seg></tuv><tuv xml:lang="he"><seg>לִסְגוֹר</seg></tuv><tuv xml:lang="uk"><seg>Закрити</seg></tuv><tuv xml:lang="lou"><seg>Fèmen</seg></tuv><tuv xml:lang="pl"><seg>Zamknąć</seg></tuv><tuv xml:lang="tr"><seg>Kapalı</seg></tuv><tuv xml:lang="zh-cn"><seg>关闭</seg></tuv><tuv xml:lang="ja-jp"><seg>近い</seg></tuv><tuv xml:lang="nb"><seg>Lukke</seg></tuv><tuv xml:lang="sv"><seg>Nära</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Закрывать</seg></tuv><tuv xml:lang="he"><seg>לִסְגוֹר</seg></tuv><tuv xml:lang="uk"><seg>Закрити</seg></tuv><tuv xml:lang="lou"><seg>Fèmen</seg></tuv><tuv xml:lang="pl"><seg>Zamknąć</seg></tuv><tuv xml:lang="tr"><seg>Kapat</seg></tuv><tuv xml:lang="zh-cn"><seg>关闭</seg></tuv><tuv xml:lang="ja-jp"><seg>閉じる</seg></tuv><tuv xml:lang="nb"><seg>Lukke</seg></tuv><tuv xml:lang="sv"><seg>Stäng</seg></tuv></tu>
     <tu tuid="jsp_filteringtable@name">
       <tuv xml:lang="en-us"><seg>Name</seg></tuv>
       <tuv xml:lang="ar"><seg>اسم</seg></tuv>
@@ -8683,8 +8683,8 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
       <tuv xml:lang="nl"><seg>Naam</seg></tuv>
       <tuv xml:lang="pt"><seg>Nome</seg></tuv>
       <tuv xml:lang="te"><seg>పేరు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>姓名</seg></tuv>
-    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="zh-cn"><seg>姓名</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>名稱</seg></tuv>
+    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="zh-cn"><seg>名称</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
     <tu tuid="jsp_filteringtable@desc">
       <tuv xml:lang="en-us"><seg>Description</seg></tuv>
       <tuv xml:lang="ar"><seg>وصف</seg></tuv>
@@ -8785,9 +8785,9 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
     <tuv xml:lang="ru"><seg>Выбирать</seg></tuv><tuv xml:lang="he"><seg>לִבחוֹר</seg></tuv><tuv xml:lang="uk"><seg>Виберіть</seg></tuv><tuv xml:lang="lou"><seg>Chwazi</seg></tuv><tuv xml:lang="pl"><seg>Wybierać</seg></tuv><tuv xml:lang="tr"><seg>Seçme</seg></tuv><tuv xml:lang="zh-cn"><seg>选择</seg></tuv><tuv xml:lang="ja-jp"><seg>選択</seg></tuv><tuv xml:lang="nb"><seg>Velge</seg></tuv><tuv xml:lang="sv"><seg>Välja</seg></tuv></tu>
     <tu tuid="jsp_selecttemplate@cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
-      <tuv xml:lang="ar"><seg>يلغي</seg></tuv>
+      <tuv xml:lang="ar"><seg>إلغاء</seg></tuv>
       <tuv xml:lang="bn"><seg>বাতিল করুন</seg></tuv>
-      <tuv xml:lang="de"><seg>Stornieren</seg></tuv>
+      <tuv xml:lang="de"><seg>Abbrechen</seg></tuv>
       <tuv xml:lang="es"><seg>Cancelar</seg></tuv>
       <tuv xml:lang="fr"><seg>Annuler</seg></tuv>
       <tuv xml:lang="hi"><seg>रद्द करना</seg></tuv>
@@ -8818,10 +8818,10 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
       <tuv xml:lang="de"><seg>Websites</seg></tuv>
       <tuv xml:lang="es"><seg>Sitios</seg></tuv>
       <tuv xml:lang="fr"><seg>Sites</seg></tuv>
-      <tuv xml:lang="hi"><seg>साइटों</seg></tuv>
+      <tuv xml:lang="hi"><seg>साइटें</seg></tuv>
       <tuv xml:lang="it"><seg>Siti</seg></tuv>
       <tuv xml:lang="nl"><seg>Sites</seg></tuv>
-      <tuv xml:lang="pt"><seg>Locais</seg></tuv>
+      <tuv xml:lang="pt"><seg>Sites</seg></tuv>
       <tuv xml:lang="te"><seg>సైట్లు</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>站點</seg></tuv>
     <tuv xml:lang="ru"><seg>Сайты</seg></tuv><tuv xml:lang="he"><seg>אתרים</seg></tuv><tuv xml:lang="uk"><seg>Сайти</seg></tuv><tuv xml:lang="lou"><seg>Sit-yé</seg></tuv><tuv xml:lang="pl"><seg>Witryny</seg></tuv><tuv xml:lang="tr"><seg>Siteler</seg></tuv><tuv xml:lang="zh-cn"><seg>站点</seg></tuv><tuv xml:lang="ja-jp"><seg>サイト</seg></tuv><tuv xml:lang="nb"><seg>Nettsteder</seg></tuv><tuv xml:lang="sv"><seg>Webbplatser</seg></tuv></tu>
@@ -8862,11 +8862,11 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
       <tuv xml:lang="fr"><seg>Site</seg></tuv>
       <tuv xml:lang="hi"><seg>साइट</seg></tuv>
       <tuv xml:lang="it"><seg>Sito</seg></tuv>
-      <tuv xml:lang="nl"><seg>Locatie</seg></tuv>
+      <tuv xml:lang="nl"><seg>Site</seg></tuv>
       <tuv xml:lang="pt"><seg>Site</seg></tuv>
       <tuv xml:lang="te"><seg>సైట్</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>地點</seg></tuv>
-    <tuv xml:lang="ru"><seg>Сайт</seg></tuv><tuv xml:lang="he"><seg>אֲתַר</seg></tuv><tuv xml:lang="uk"><seg>Сайт</seg></tuv><tuv xml:lang="lou"><seg>Sit</seg></tuv><tuv xml:lang="pl"><seg>Strona</seg></tuv><tuv xml:lang="tr"><seg>Alan</seg></tuv><tuv xml:lang="zh-cn"><seg>地点</seg></tuv><tuv xml:lang="ja-jp"><seg>サイト</seg></tuv><tuv xml:lang="nb"><seg>nettsted</seg></tuv><tuv xml:lang="sv"><seg>Plats</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>站點</seg></tuv>
+    <tuv xml:lang="ru"><seg>Сайт</seg></tuv><tuv xml:lang="he"><seg>אֲתַר</seg></tuv><tuv xml:lang="uk"><seg>Сайт</seg></tuv><tuv xml:lang="lou"><seg>Sit</seg></tuv><tuv xml:lang="pl"><seg>Witryna</seg></tuv><tuv xml:lang="tr"><seg>Site</seg></tuv><tuv xml:lang="zh-cn"><seg>站点</seg></tuv><tuv xml:lang="ja-jp"><seg>サイト</seg></tuv><tuv xml:lang="nb"><seg>nettsted</seg></tuv><tuv xml:lang="sv"><seg>Webbplats</seg></tuv></tu>
     <tu tuid="javascript.ps.content.browse@Folder">
       <tuv xml:lang="en-us"><seg>Folder</seg></tuv>
       <tuv xml:lang="ar"><seg>مجلد</seg></tuv>
@@ -8907,8 +8907,8 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
       <tuv xml:lang="nl"><seg>Naam</seg></tuv>
       <tuv xml:lang="pt"><seg>Nome</seg></tuv>
       <tuv xml:lang="te"><seg>పేరు</seg></tuv>
-      <tuv xml:lang="zh-tw"><seg>姓名</seg></tuv>
-    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="zh-cn"><seg>姓名</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
+      <tuv xml:lang="zh-tw"><seg>名稱</seg></tuv>
+    <tuv xml:lang="ru"><seg>Имя</seg></tuv><tuv xml:lang="he"><seg>שֵׁם</seg></tuv><tuv xml:lang="uk"><seg>Ім'я</seg></tuv><tuv xml:lang="lou"><seg>Non</seg></tuv><tuv xml:lang="pl"><seg>Nazwa</seg></tuv><tuv xml:lang="tr"><seg>İsim</seg></tuv><tuv xml:lang="zh-cn"><seg>名称</seg></tuv><tuv xml:lang="ja-jp"><seg>名前</seg></tuv><tuv xml:lang="nb"><seg>Navn</seg></tuv><tuv xml:lang="sv"><seg>Namn</seg></tuv></tu>
     <tu tuid="javascript.ps.content.browse@Open">
       <tuv xml:lang="en-us"><seg>Open</seg></tuv>
       <tuv xml:lang="ar"><seg>يفتح</seg></tuv>
@@ -8953,9 +8953,9 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
     <tuv xml:lang="ru"><seg>Выбирать</seg></tuv><tuv xml:lang="he"><seg>לִבחוֹר</seg></tuv><tuv xml:lang="uk"><seg>Виберіть</seg></tuv><tuv xml:lang="lou"><seg>Chwazi</seg></tuv><tuv xml:lang="pl"><seg>Wybierać</seg></tuv><tuv xml:lang="tr"><seg>Seçme</seg></tuv><tuv xml:lang="zh-cn"><seg>选择</seg></tuv><tuv xml:lang="ja-jp"><seg>選択</seg></tuv><tuv xml:lang="nb"><seg>Velge</seg></tuv><tuv xml:lang="sv"><seg>Välja</seg></tuv></tu>
     <tu tuid="javascript.ps.content.browse@Cancel">
       <tuv xml:lang="en-us"><seg>Cancel</seg></tuv>
-      <tuv xml:lang="ar"><seg>يلغي</seg></tuv>
+      <tuv xml:lang="ar"><seg>إلغاء</seg></tuv>
       <tuv xml:lang="bn"><seg>বাতিল করুন</seg></tuv>
-      <tuv xml:lang="de"><seg>Stornieren</seg></tuv>
+      <tuv xml:lang="de"><seg>Abbrechen</seg></tuv>
       <tuv xml:lang="es"><seg>Cancelar</seg></tuv>
       <tuv xml:lang="fr"><seg>Annuler</seg></tuv>
       <tuv xml:lang="hi"><seg>रद्द करना</seg></tuv>
@@ -8967,18 +8967,18 @@ To have chwazi a kopi la source Sit Subfolder épi la following opsyon-yé:
     <tuv xml:lang="ru"><seg>Отмена</seg></tuv><tuv xml:lang="he"><seg>לְבַטֵל</seg></tuv><tuv xml:lang="uk"><seg>Скасувати</seg></tuv><tuv xml:lang="lou"><seg>Anulé</seg></tuv><tuv xml:lang="pl"><seg>Anulować</seg></tuv><tuv xml:lang="tr"><seg>İptal etmek</seg></tuv><tuv xml:lang="zh-cn"><seg>取消</seg></tuv><tuv xml:lang="ja-jp"><seg>キャンセル</seg></tuv><tuv xml:lang="nb"><seg>Kansellere</seg></tuv><tuv xml:lang="sv"><seg>Avboka</seg></tuv></tu>
     <tu tuid="javascript.ps.content.browse@Close">
       <tuv xml:lang="en-us"><seg>Close</seg></tuv>
-      <tuv xml:lang="ar"><seg>يغلق</seg></tuv>
+      <tuv xml:lang="ar"><seg>إغلاق</seg></tuv>
       <tuv xml:lang="bn"><seg>বন্ধ</seg></tuv>
       <tuv xml:lang="de"><seg>Schließen</seg></tuv>
-      <tuv xml:lang="es"><seg>Cerca</seg></tuv>
+      <tuv xml:lang="es"><seg>Cerrar</seg></tuv>
       <tuv xml:lang="fr"><seg>Fermer</seg></tuv>
       <tuv xml:lang="hi"><seg>बंद करना</seg></tuv>
-      <tuv xml:lang="it"><seg>Vicino</seg></tuv>
-      <tuv xml:lang="nl"><seg>Dichtbij</seg></tuv>
+      <tuv xml:lang="it"><seg>Chiudi</seg></tuv>
+      <tuv xml:lang="nl"><seg>Sluiten</seg></tuv>
       <tuv xml:lang="pt"><seg>Fechar</seg></tuv>
       <tuv xml:lang="te"><seg>మూసివేయి</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>關閉</seg></tuv>
-    <tuv xml:lang="ru"><seg>Закрывать</seg></tuv><tuv xml:lang="he"><seg>לִסְגוֹר</seg></tuv><tuv xml:lang="uk"><seg>Закрити</seg></tuv><tuv xml:lang="lou"><seg>Fèmen</seg></tuv><tuv xml:lang="pl"><seg>Zamknąć</seg></tuv><tuv xml:lang="tr"><seg>Kapalı</seg></tuv><tuv xml:lang="zh-cn"><seg>关闭</seg></tuv><tuv xml:lang="ja-jp"><seg>近い</seg></tuv><tuv xml:lang="nb"><seg>Lukke</seg></tuv><tuv xml:lang="sv"><seg>Nära</seg></tuv></tu>
+    <tuv xml:lang="ru"><seg>Закрывать</seg></tuv><tuv xml:lang="he"><seg>לִסְגוֹר</seg></tuv><tuv xml:lang="uk"><seg>Закрити</seg></tuv><tuv xml:lang="lou"><seg>Fèmen</seg></tuv><tuv xml:lang="pl"><seg>Zamknąć</seg></tuv><tuv xml:lang="tr"><seg>Kapat</seg></tuv><tuv xml:lang="zh-cn"><seg>关闭</seg></tuv><tuv xml:lang="ja-jp"><seg>閉じる</seg></tuv><tuv xml:lang="nb"><seg>Lukke</seg></tuv><tuv xml:lang="sv"><seg>Stäng</seg></tuv></tu>
     <tu tuid="javascript.ps.content.browse@Ok">
       <tuv xml:lang="en-us"><seg>Ok</seg></tuv>
       <tuv xml:lang="ar"><seg>نعم</seg></tuv>
