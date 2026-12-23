@@ -597,6 +597,7 @@ def test_no_worktree_create_fails_when_missing(tmp_path, monkeypatch):
         [sys.executable, str(SCRIPT_PATH),
          "--worktree", str(absent_wt),
          "--no-worktree-create",
+         "--no-gh-auth-switch",
          "--log-level", "WARNING"],
         shell=False,
         check=False,
@@ -814,6 +815,267 @@ def test_run_worktree_cleanup_missing_script_is_noop(tmp_path):
     """No prune script present: log and return, never raise."""
     mod = _load_module()
     mod.run_worktree_cleanup(tmp_path / "does-not-exist", include_no_pr=False)
+
+
+# --- GitHub account pre-flight (launcher switch, 2026-12-23) ----------------
+
+
+def _gh_status_output(active: str) -> str:
+    blocks = []
+    for acct in ("natechadwick", "natechadwick-intsof"):
+        flag = "true" if acct == active else "false"
+        blocks.append(
+            "github.com\n"
+            f"  ✓ Logged in to github.com account {acct} (keyring)\n"
+            f"  - Active account: {flag}\n"
+            "  - Token: ghp_************************************\n"
+        )
+    return "\n".join(blocks)
+
+
+def _fake_gh_run(calls: list, status_outputs: list, switch_rc: int = 0, status_rc: int = 0):
+    state = {"status_calls": 0}
+
+    class _Completed:
+        stdout = ""
+        stderr = ""
+        returncode = 0
+
+    def fake_run(cmd, **kwargs):
+        # Lock the no-shell / captured-output contract: future edits must
+        # not regress to shell=True or inherited (loggable) stdio.
+        assert kwargs.get("shell") is False
+        assert kwargs.get("capture_output") is True
+        assert kwargs.get("encoding") == "utf-8"
+        calls.append(list(cmd))
+        completed = _Completed()
+        if list(cmd[1:3]) == ["auth", "status"]:
+            idx = min(state["status_calls"], len(status_outputs) - 1)
+            state["status_calls"] += 1
+            completed.returncode = status_rc
+            completed.stderr = status_outputs[idx]
+        elif list(cmd[1:3]) == ["auth", "switch"]:
+            completed.returncode = switch_rc
+            completed.stdout = "✓ Switched to account natechadwick-intsof\n"
+        return completed
+
+    return fake_run
+
+
+def test_parse_active_gh_account_picks_active_block():
+    mod = _load_module()
+    assert mod.parse_active_gh_account(_gh_status_output("natechadwick")) == "natechadwick"
+    assert mod.parse_active_gh_account(_gh_status_output("natechadwick-intsof")) == "natechadwick-intsof"
+    assert mod.parse_active_gh_account("") is None
+    assert mod.parse_active_gh_account("no accounts here\n") is None
+
+
+def test_resolve_gh_account_precedence(monkeypatch):
+    mod = _load_module()
+    monkeypatch.delenv("NIGHT_GH_ACCOUNT", raising=False)
+    monkeypatch.delenv("NIGHT_EXPECTED_GH_ACCOUNT", raising=False)
+    args = type("Args", (), {"gh_account": ""})()
+    assert mod.resolve_gh_account(args) == mod.DEFAULT_GH_ACCOUNT
+    # Whitespace-only env is treated as unset, never as a target account.
+    monkeypatch.setenv("NIGHT_GH_ACCOUNT", "   ")
+    assert mod.resolve_gh_account(args) == mod.DEFAULT_GH_ACCOUNT
+    monkeypatch.setenv("NIGHT_GH_ACCOUNT", "env-acct")
+    assert mod.resolve_gh_account(args) == "env-acct"
+    monkeypatch.delenv("NIGHT_GH_ACCOUNT", raising=False)
+    monkeypatch.setenv("NIGHT_EXPECTED_GH_ACCOUNT", "refill-acct")
+    assert mod.resolve_gh_account(args) == "refill-acct"
+    args = type("Args", (), {"gh_account": "flag-acct"})()
+    assert mod.resolve_gh_account(args) == "flag-acct"
+
+
+def test_gh_auth_switch_flags_default_on():
+    mod = _load_module()
+    args = mod.parse_args([])
+    assert args.gh_auth_switch is True
+    assert args.ensure_gh_account_only is False
+    assert mod.parse_args(["--no-gh-auth-switch"]).gh_auth_switch is False
+    assert mod.parse_args(["--ensure-gh-account-only"]).ensure_gh_account_only is True
+
+
+def test_ensure_gh_account_already_active_never_switches(monkeypatch):
+    mod = _load_module()
+    calls: list = []
+    monkeypatch.setattr(mod.shutil, "which", lambda _: "gh")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        _fake_gh_run(calls, [_gh_status_output("natechadwick-intsof")]),
+    )
+    assert mod.ensure_gh_account("natechadwick-intsof") is True
+    assert calls == [["gh", "auth", "status", "--no-refresh", "--hostname", "github.com"]]
+
+
+def test_resolve_gh_host_precedence(monkeypatch):
+    mod = _load_module()
+    monkeypatch.delenv("NIGHT_GH_HOST", raising=False)
+    args = type("Args", (), {"gh_host": ""})()
+    assert mod.resolve_gh_host(args) == mod.DEFAULT_GH_HOST
+    monkeypatch.setenv("NIGHT_GH_HOST", "ghe.example.com")
+    assert mod.resolve_gh_host(args) == "ghe.example.com"
+    args = type("Args", (), {"gh_host": "flag.example.com"})()
+    assert mod.resolve_gh_host(args) == "flag.example.com"
+
+
+def test_ensure_gh_account_custom_host_scopes_every_call(monkeypatch):
+    mod = _load_module()
+    calls: list = []
+    monkeypatch.setattr(mod.shutil, "which", lambda _: "gh")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        _fake_gh_run(calls, [
+            _gh_status_output("natechadwick"),
+            _gh_status_output("natechadwick-intsof"),
+        ]),
+    )
+    assert mod.ensure_gh_account("natechadwick-intsof", host="ghe.example.com") is True
+    assert calls
+    for cmd in calls:
+        assert "--hostname" in cmd
+        assert "ghe.example.com" in cmd
+
+
+def test_parse_active_gh_account_two_host_first_active_wins():
+    """Parser is generic single-host text logic (first active block wins);
+    production calls are --hostname-scoped so mixed-host output never
+    reaches it. This pins the scoped-call requirement's rationale."""
+    mod = _load_module()
+    text = (
+        "ghe.example.com\n"
+        "  ✓ Logged in to ghe.example.com account ent-acct (keyring)\n"
+        "  - Active account: true\n"
+        "github.com\n"
+        "  ✓ Logged in to github.com account natechadwick-intsof (keyring)\n"
+        "  - Active account: true\n"
+    )
+    assert mod.parse_active_gh_account(text) == "ent-acct"
+
+
+def test_ensure_gh_account_switches_once_when_wrong(monkeypatch):
+    mod = _load_module()
+    calls: list = []
+    monkeypatch.setattr(mod.shutil, "which", lambda _: "gh")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        _fake_gh_run(calls, [
+            _gh_status_output("natechadwick"),
+            _gh_status_output("natechadwick-intsof"),
+        ]),
+    )
+    assert mod.ensure_gh_account("natechadwick-intsof") is True
+    assert ["gh", "auth", "switch", "--hostname", "github.com", "-u", "natechadwick-intsof"] in calls
+    assert len(calls) == 3
+
+
+def test_ensure_gh_account_switch_failure_returns_false(monkeypatch):
+    mod = _load_module()
+    calls: list = []
+    monkeypatch.setattr(mod.shutil, "which", lambda _: "gh")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        _fake_gh_run(calls, [_gh_status_output("natechadwick")], switch_rc=1),
+    )
+    assert mod.ensure_gh_account("natechadwick-intsof") is False
+
+
+def test_ensure_gh_account_status_rc1_still_parses_active(monkeypatch):
+    """gh auth status exits 1 when ANY account is unhealthy, yet still
+    prints blocks. Identity must be parsed regardless of that exit code."""
+    mod = _load_module()
+    calls: list = []
+    monkeypatch.setattr(mod.shutil, "which", lambda _: "gh")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        _fake_gh_run(calls, [_gh_status_output("natechadwick-intsof")], status_rc=1),
+    )
+    assert mod.ensure_gh_account("natechadwick-intsof") is True
+    assert calls == [["gh", "auth", "status", "--no-refresh", "--hostname", "github.com"]]
+
+
+def test_ensure_gh_account_false_when_switch_does_not_stick(monkeypatch):
+    """Switch exits 0 but re-verify still shows the wrong account: refuse."""
+    mod = _load_module()
+    calls: list = []
+    monkeypatch.setattr(mod.shutil, "which", lambda _: "gh")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        _fake_gh_run(calls, [
+            _gh_status_output("natechadwick"),
+            _gh_status_output("natechadwick"),
+        ]),
+    )
+    assert mod.ensure_gh_account("natechadwick-intsof") is False
+    assert len(calls) == 3
+
+
+def test_ensure_gh_account_missing_gh_returns_false(monkeypatch):
+    mod = _load_module()
+    monkeypatch.setattr(mod.shutil, "which", lambda _: None)
+    assert mod.ensure_gh_account("natechadwick-intsof") is False
+
+
+def test_ensure_gh_account_opt_out_runs_nothing(monkeypatch):
+    mod = _load_module()
+
+    def _boom(cmd, **kwargs):  # pragma: no cover - tripwire
+        raise AssertionError("subprocess.run must not be called when opted out")
+
+    monkeypatch.setattr(mod.subprocess, "run", _boom)
+    assert mod.ensure_gh_account("natechadwick-intsof", allow_switch=False) is True
+
+
+def test_main_ensure_only_exit_codes(monkeypatch):
+    mod = _load_module()
+    monkeypatch.setattr(mod, "ensure_gh_account", lambda *a, **kw: True)
+    assert mod.main(["--ensure-gh-account-only"]) == 0
+    monkeypatch.setattr(mod, "ensure_gh_account", lambda *a, **kw: False)
+    assert mod.main(["--ensure-gh-account-only"]) == 2
+
+
+def test_main_aborts_before_opencode_when_preflight_fails(tmp_path, monkeypatch):
+    mod = _load_module()
+    seed = _seed_repo(tmp_path)
+    wt = tmp_path / "wt"
+    mod.ensure_worktree(wt, "main", seed, sync_from_local=True)
+    monkeypatch.setattr(mod, "ensure_gh_account", lambda *a, **kw: False)
+    invocations: list = []
+    monkeypatch.setattr(
+        mod, "_run_opencode_with_timeout",
+        lambda *a, **kw: invocations.append(1) or 0,
+    )
+    rc = mod.main([
+        "--worktree", str(wt),
+        "--no-worktree-create",
+        "--no-cleanup",
+        "--no-m2-isolate",
+    ])
+    assert rc == 2
+    assert invocations == []
+
+
+def test_main_ensure_only_dry_run_never_switches(monkeypatch):
+    """--ensure-gh-account-only --dry-run must stay non-mutating (exit 0)."""
+    mod = _load_module()
+    calls: list = []
+    monkeypatch.setattr(mod, "ensure_gh_account", lambda *a, **kw: calls.append(1) or True)
+    assert mod.main(["--ensure-gh-account-only", "--dry-run"]) == 0
+    assert calls == []
+
+
+def test_main_dry_run_never_runs_gh_preflight(tmp_path, monkeypatch):
+    mod = _load_module()
+    calls: list = []
+    monkeypatch.setattr(mod, "ensure_gh_account", lambda *a, **kw: calls.append(1) or True)
+    rc = mod.main([
+        "--worktree", str(tmp_path / "wt"),
+        "--prompt", "echo hello",
+        "--dry-run",
+    ])
+    assert rc == 0
+    assert calls == []
 
 
 def test_max_parallel_work_defaults_to_parallel():
@@ -1453,6 +1715,7 @@ def test_main_retries_once_on_mid_run_google_quota_exhaustion(tmp_path, monkeypa
         "--no-worktree-create",
         "--no-cleanup",
         "--no-m2-isolate",
+        "--no-gh-auth-switch",
     ])
     assert rc == 0
     assert len(invocations) == 2
@@ -1490,6 +1753,7 @@ def test_main_retries_once_on_mid_run_muse_exhaustion(tmp_path, monkeypatch):
         "--no-worktree-create",
         "--no-cleanup",
         "--no-m2-isolate",
+        "--no-gh-auth-switch",
     ])
     assert rc == 0
     assert len(invocations) == 2
@@ -1552,6 +1816,7 @@ def test_main_writes_worktree_maven_config(tmp_path, monkeypatch):
         "--no-worktree-create",
         "--no-cleanup",
         "--no-m2-seed",
+        "--no-gh-auth-switch",
     ])
     assert rc == 0
     cfg = wt / ".mvn" / "maven.config"

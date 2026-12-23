@@ -13,7 +13,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for night-loop-tick.sh wedge and max-cycle wall-clock guards."""
+"""Tests for night-loop-tick.sh wedge guards and the gh pre-flight in
+night-loop-iteration.sh (2026-12-23)."""
 from __future__ import annotations
 
 import os
@@ -26,6 +27,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TICK_SH = REPO_ROOT / "scripts" / "night-loop-tick.sh"
+ITERATION_SH = REPO_ROOT / "scripts" / "night-loop-iteration.sh"
 
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX shell script tests")
@@ -119,3 +121,101 @@ def test_tick_kills_process_when_wedge_log_stale(tmp_path: Path) -> None:
             os.killpg(pid, 9)
         except OSError:
             pass
+
+
+# --- gh auth pre-flight in night-loop-iteration.sh (2026-12-23) -------------
+
+
+def _run_iteration_with_fake_python3(tmp_path: Path, *, ensure_rc: str, switch_opt_out: bool):
+    """Run one iteration with a stub `python3` first on PATH.
+
+    The stub logs every argv to $FAKE_PY_LOG, exits $FAKE_PY_ENSURE_RC for
+    the --ensure-gh-account-only call, and exits 0 for everything else
+    (backlog refill probe, finish() probe, launcher) without executing it.
+    """
+    fakebin = tmp_path / "fakebin"
+    fakebin.mkdir()
+    stub = fakebin / "python3"
+    stub.write_text(
+        "#!/bin/bash\n"
+        'echo "$@" >> "$FAKE_PY_LOG"\n'
+        'for a in "$@"; do\n'
+        '  if [ "$a" = "--ensure-gh-account-only" ]; then\n'
+        '    exit "${FAKE_PY_ENSURE_RC:-0}"\n'
+        "  fi\n"
+        "done\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    log = tmp_path / "fake-python3.log"
+    worktree = tmp_path / "wt"
+    (worktree / "scratch").mkdir(parents=True)
+    statedir = tmp_path / "state"
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join([str(fakebin), env.get("PATH", "")])
+    env["FAKE_PY_LOG"] = str(log)
+    env["FAKE_PY_ENSURE_RC"] = ensure_rc
+    env["NIGHT_LOOP_STATE_DIR"] = str(statedir)
+    env["NIGHT_WORKTREE_PATH"] = str(worktree)
+    # Refill stays ENABLED (stub python3 absorbs it) so the failure test's
+    # "pre-flight aborts before refill" assertion is meaningful; the account
+    # is set only via NIGHT_GH_ACCOUNT to prove pass-through to both tools.
+    env.pop("NIGHT_REFILL_ENABLED", None)
+    env["NIGHT_GH_ACCOUNT"] = "custom-acct"
+    env.pop("NIGHT_EXPECTED_GH_ACCOUNT", None)
+    if switch_opt_out:
+        env["NIGHT_GH_AUTH_SWITCH"] = "0"
+    else:
+        env.pop("NIGHT_GH_AUTH_SWITCH", None)
+    # stdout goes to a file, not a pipe: the iteration's heartbeat subshell
+    # inherits stdout in production (redirected to its log there), and a
+    # pipe would keep communicate() waiting on the heartbeat `sleep` even
+    # after the main shell exits.
+    out_path = tmp_path / "iteration.out"
+    with out_path.open("w+", encoding="utf-8") as out_fh:
+        res = subprocess.run(
+            ["bash", str(ITERATION_SH)],
+            env=env,
+            stdout=out_fh,
+            stderr=subprocess.STDOUT,
+            timeout=20,
+            check=False,
+        )
+    lines = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+    return res, lines, statedir
+
+
+def test_iteration_preflight_failure_aborts_before_refill_and_launch(tmp_path: Path) -> None:
+    res, lines, statedir = _run_iteration_with_fake_python3(
+        tmp_path, ensure_rc="2", switch_opt_out=False
+    )
+    assert res.returncode == 2
+    assert any("--ensure-gh-account-only" in line for line in lines)
+    assert not any("night-backlog-refill.py" in line for line in lines)
+    assert not any("--max-issues" in line for line in lines)
+    # Trap still stamps cooldown and releases the lock.
+    assert (statedir / "night-loop.state").is_file()
+    assert not (statedir / "night-loop.lock").exists()
+
+
+def test_iteration_opt_out_reaches_both_launcher_calls(tmp_path: Path) -> None:
+    res, lines, statedir = _run_iteration_with_fake_python3(
+        tmp_path, ensure_rc="0", switch_opt_out=True
+    )
+    assert res.returncode == 0
+    ensure_calls = [line for line in lines if "--ensure-gh-account-only" in line]
+    launch_calls = [line for line in lines if "--max-issues" in line]
+    refill_calls = [line for line in lines if "night-backlog-refill.py" in line]
+    assert len(ensure_calls) == 1
+    assert "--no-gh-auth-switch" in ensure_calls[0]
+    assert len(launch_calls) == 1
+    # B1 regression: the opt-out must reach the real cycle launch too.
+    assert "--no-gh-auth-switch" in launch_calls[0]
+    # C2 regression: the one resolved account reaches refill and both
+    # launcher calls under each tool's own flag name.
+    assert "--gh-account custom-acct" in ensure_calls[0]
+    assert "--gh-account custom-acct" in launch_calls[0]
+    assert len(refill_calls) == 1
+    assert "--expected-gh-account custom-acct" in refill_calls[0]
+    assert (statedir / "night-loop.state").is_file()
