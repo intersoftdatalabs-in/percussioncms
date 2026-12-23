@@ -101,14 +101,18 @@ the **Users** list.
 ### Categories tab
 
 The **Categories** tab edits the single global category tree (there is no
-per-site tree segment in this tab). Each node can be added as a child, renamed,
-reordered up or down among its siblings, or deleted — deletion asks for
-confirmation naming the category. Every change saves the whole tree to the
-server immediately; there is no separate Save step, and a failed save shows an
-error and keeps the last saved tree in place. Nodes that ship with the product
-(system nodes, which carry no creator metadata) are distinguished from
-user-created nodes. When another user holds the tree lock, a lock banner names
-the situation and the editing controls are hidden until the lock is released.
+per-site tree segment in this tab). The supported operations are: add a root
+category, add a child category under a node, move a node up or down among its
+siblings, and delete a user-created node (deletion asks for confirmation
+naming the category). There is no rename control in this tab. Every change
+saves the whole tree to the server immediately; there is no separate Save
+step, and a failed save shows an error and keeps the last saved tree in place.
+Nodes that ship with the product (system nodes, which carry no creator
+metadata) are marked with a lock indicator and offer no **Delete** button; a
+node that cannot be selected for classification shows a `(Selectable: No)`
+marker next to its title. When another user holds the tree lock, a lock banner
+names the situation and the editing controls are hidden until the lock is
+released.
 
 ## Admin Workflow vs. Developer Workflows
 
