@@ -515,14 +515,19 @@ def build_queue(
     recent_blocked: set[int] | None = None,
     merged: dict[int, int] | None = None,
     verified_no_change: set[int] | None = None,
+    max_per_parent: int = 4,
 ) -> tuple[list[dict], dict]:
-    """Rank one-per-parent queue with RESERVED debt seats (2.2.6-draft).
+    """Rank diversity-first round-robin queue with RESERVED debt seats (2.2.6-draft).
 
     - priority_slots = max_issues - min(low_slots, max_issues) are for
       PRODUCT only; DEBT may fill low_slots only.
     - PRODUCT is capped at priority_slots so a reserved debt seat cannot be
       starved by product overflow (previous code capped product at
       max_issues, making the reservation advisory-only).
+    - Selection is diversity-first round-robin capped at max_per_parent per
+      parent (default 4; pass 1 for strict one-per-parent). Round r picks at
+      most one additional slice per parent so distinct parents are seated
+      first before siblings fill remaining capacity.
     - low_slots uses floor-plus-one at the caller; a quota>0 with a small
       max_issues (e.g. max=3, quota=34) must yield >=1 debt seat, not 0
       via integer truncation. See compute_low_slots().
@@ -584,50 +589,61 @@ def build_queue(
     debt_c = order_debt(debt_c, debt_exclude, debt_seed, debt_seated)
 
     queue = []
-    used_parents: set[int] = set()
+    queued_nums: set[int] = set()
+    parent_counts: dict[int, int] = {}
+    cap_per_parent = max(1, max_per_parent)
     priority_slots = max(0, max_issues - min(low_slots, max_issues))
     debt_queued = 0
     product_queued = 0
     for pool, cap, debt_flag in ((product, priority_slots, False), (debt_c, low_slots, True)):
-        for c in pool:
-            if len(queue) >= max_issues:
-                break
-            if debt_flag:
-                if debt_queued >= low_slots:
+        for r in range(cap_per_parent):
+            added_in_round = 0
+            for c in pool:
+                if len(queue) >= max_issues:
                     break
-            elif product_queued >= priority_slots:
+                if debt_flag:
+                    if debt_queued >= low_slots:
+                        break
+                elif product_queued >= priority_slots:
+                    break
+                issue = c["issue"]
+                num = issue["number"]
+                if num in queued_nums:
+                    continue
+                par = c["parent"]
+                if parent_counts.get(par, 0) != r:
+                    continue
+                item = {
+                    "issue_number": num,
+                    "title": issue["title"],
+                    "disposition": "implement",
+                    "gate_hint": gate_hint_for(issue),
+                    "reseated": num in (recent_blocked or set()),
+                    "rationale": f"decision-front leftover; per-parent<={cap_per_parent}; no covering PR",
+                    "work_summary": (
+                        "PARENT #"
+                        + str(par)
+                        + ". Implement this slice as one vertical PR (REST+impl+UI+"
+                        "Playwright H2+product-docs as applicable). Update parent "
+                        "## Agent progress. Out of scope: sibling slices."
+                    ),
+                    "priority": c["priority"],
+                    "parent_issue": par,
+                    "modules": "",
+                    "slice_title": issue["title"],
+                    "split_plan": "",
+                    "_debt": c["debt"],
+                }
+                queue.append(item)
+                queued_nums.add(num)
+                parent_counts[par] = parent_counts.get(par, 0) + 1
+                added_in_round += 1
+                if debt_flag:
+                    debt_queued += 1
+                else:
+                    product_queued += 1
+            if added_in_round == 0:
                 break
-            par = c["parent"]
-            if par in used_parents:
-                continue
-            issue = c["issue"]
-            item = {
-                "issue_number": issue["number"],
-                "title": issue["title"],
-                "disposition": "implement",
-                "gate_hint": gate_hint_for(issue),
-                "reseated": issue["number"] in (recent_blocked or set()),
-                "rationale": "decision-front leftover; one-per-parent; no covering PR",
-                "work_summary": (
-                    "PARENT #"
-                    + str(par)
-                    + ". Implement this slice as one vertical PR (REST+impl+UI+"
-                    "Playwright H2+product-docs as applicable). Update parent "
-                    "## Agent progress. Out of scope: sibling slices."
-                ),
-                "priority": c["priority"],
-                "parent_issue": par,
-                "modules": "",
-                "slice_title": issue["title"],
-                "split_plan": "",
-                "_debt": c["debt"],
-            }
-            queue.append(item)
-            used_parents.add(par)
-            if debt_flag:
-                debt_queued += 1
-            else:
-                product_queued += 1
 
     for item in queue:
         item.pop("_debt", None)
@@ -724,6 +740,7 @@ def run(
     work_dir: "Path | None" = None,
     merged_prs_raw: list | None = None,
     verified_no_change_hours: int = 72,
+    max_per_parent: int = 4,
 ) -> dict:
     issues = [normalize_issue(x) for x in issues_raw]
     prs = [normalize_pr(x) for x in prs_raw]
@@ -737,6 +754,7 @@ def run(
     queue, stats = build_queue(
         issues, prs, max_issues, low_slots, debt_exclude, debt_seed,
         debt_seated, recent_blocked, merged, vnc_excluded,
+        max_per_parent=max_per_parent,
     )
     signals = build_signals(issues, prs, self_model_label, cluster_min_prs)
     open_alert_count = count_open_alerts(alerts_raw)
@@ -747,7 +765,9 @@ def run(
         + str(len(queue))
         + "/"
         + str(max_issues)
-        + " one-per-parent; skipped="
+        + " per-parent<="
+        + str(max(1, max_per_parent))
+        + "; skipped="
         + str(len(stats["skipped"]))
         + "; cluster_recommended="
         + str(signals["cluster_recommended"]).lower()
@@ -871,6 +891,15 @@ def main(argv: list[str] | None = None) -> int:
             "verified_no* within this many hours (default: 72; 0 disables)."
         ),
     )
+    p.add_argument(
+        "--max-per-parent",
+        type=int,
+        default=4,
+        help=(
+            "Max slices queued per parent epic via diversity-first round-robin "
+            "(default: 4; pass 1 for strict one-per-parent)."
+        ),
+    )
     args = p.parse_args(argv)
 
     issues_path = Path(args.issues)
@@ -941,6 +970,7 @@ def main(argv: list[str] | None = None) -> int:
         issues_path.parent,
         merged_prs_raw=merged_prs_raw,
         verified_no_change_hours=max(0, args.verified_no_change_hours),
+        max_per_parent=max(1, args.max_per_parent),
     )
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
