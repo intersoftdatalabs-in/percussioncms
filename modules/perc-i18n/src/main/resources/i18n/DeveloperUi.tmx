@@ -29200,19 +29200,19 @@
       <tuv xml:lang="es"><seg>etiqueta nula</seg></tuv>
       <tuv xml:lang="fr"><seg>Libellé nul</seg></tuv>
       <tuv xml:lang="he"><seg>תווית אפס</seg></tuv>
-      <tuv xml:lang="hi"><seg>शून्य लेबल</seg></tuv>
+      <tuv xml:lang="hi"><seg>NULL लेबल</seg></tuv>
       <tuv xml:lang="it"><seg>Etichetta nulla</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>ヌルラベル</seg></tuv>
       <tuv xml:lang="lou"><seg>Null label</seg></tuv>
       <tuv xml:lang="nb"><seg>Null etikett</seg></tuv>
       <tuv xml:lang="nl"><seg>Nul-label</seg></tuv>
-      <tuv xml:lang="pl"><seg>Etykieta zerowa</seg></tuv>
+      <tuv xml:lang="pl"><seg>Etykieta NULL</seg></tuv>
       <tuv xml:lang="pt"><seg>Rótulo nulo</seg></tuv>
-      <tuv xml:lang="ru"><seg>Нулевая метка</seg></tuv>
+      <tuv xml:lang="ru"><seg>Метка NULL</seg></tuv>
       <tuv xml:lang="sv"><seg>Null etikett</seg></tuv>
-      <tuv xml:lang="te"><seg>శూన్య లేబుల్</seg></tuv>
+      <tuv xml:lang="te"><seg>NULL లేబుల్</seg></tuv>
       <tuv xml:lang="tr"><seg>Boş etiket</seg></tuv>
-      <tuv xml:lang="uk"><seg>Нульова мітка</seg></tuv>
+      <tuv xml:lang="uk"><seg>Мітка NULL</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>空标签</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>空標籤</seg></tuv>
     </tu>
@@ -29224,19 +29224,19 @@
       <tuv xml:lang="es"><seg>Ordenar valores nulos</seg></tuv>
       <tuv xml:lang="fr"><seg>Trier les valeurs nulles</seg></tuv>
       <tuv xml:lang="he"><seg>מיין ערכי Null</seg></tuv>
-      <tuv xml:lang="hi"><seg>शून्य मानों को क्रमबद्ध करें</seg></tuv>
+      <tuv xml:lang="hi"><seg>NULL मानों को क्रमबद्ध करें</seg></tuv>
       <tuv xml:lang="it"><seg>Ordina i valori nulli</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>null 値を並べ替える</seg></tuv>
       <tuv xml:lang="lou"><seg>Sort null values</seg></tuv>
       <tuv xml:lang="nb"><seg>Sorter nullverdier</seg></tuv>
       <tuv xml:lang="nl"><seg>Sorteer nulwaarden</seg></tuv>
-      <tuv xml:lang="pl"><seg>Sortuj wartości zerowe</seg></tuv>
+      <tuv xml:lang="pl"><seg>Sortuj wartości NULL</seg></tuv>
       <tuv xml:lang="pt"><seg>Classificar valores nulos</seg></tuv>
-      <tuv xml:lang="ru"><seg>Сортировка нулевых значений</seg></tuv>
+      <tuv xml:lang="ru"><seg>Сортировка значений NULL</seg></tuv>
       <tuv xml:lang="sv"><seg>Sortera nollvärden</seg></tuv>
-      <tuv xml:lang="te"><seg>శూన్య విలువలను క్రమబద్ధీకరించండి</seg></tuv>
+      <tuv xml:lang="te"><seg>NULL విలువలను క్రమబద్ధీకరించండి</seg></tuv>
       <tuv xml:lang="tr"><seg>Boş değerleri sırala</seg></tuv>
-      <tuv xml:lang="uk"><seg>Сортувати нульові значення</seg></tuv>
+      <tuv xml:lang="uk"><seg>Сортувати значення NULL</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>对空值进行排序</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>對空值進行排序</seg></tuv>
     </tu>
@@ -29248,19 +29248,19 @@
       <tuv xml:lang="es"><seg>valor nulo</seg></tuv>
       <tuv xml:lang="fr"><seg>Valeur nulle</seg></tuv>
       <tuv xml:lang="he"><seg>ערך ריק</seg></tuv>
-      <tuv xml:lang="hi"><seg>शून्य मान</seg></tuv>
+      <tuv xml:lang="hi"><seg>NULL मान</seg></tuv>
       <tuv xml:lang="it"><seg>Valore nullo</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>Null値</seg></tuv>
       <tuv xml:lang="lou"><seg>Null value</seg></tuv>
       <tuv xml:lang="nb"><seg>Nullverdi</seg></tuv>
       <tuv xml:lang="nl"><seg>Nulwaarde</seg></tuv>
-      <tuv xml:lang="pl"><seg>Wartość zerowa</seg></tuv>
+      <tuv xml:lang="pl"><seg>Wartość NULL</seg></tuv>
       <tuv xml:lang="pt"><seg>Valor nulo</seg></tuv>
-      <tuv xml:lang="ru"><seg>Нулевое значение</seg></tuv>
+      <tuv xml:lang="ru"><seg>Значение NULL</seg></tuv>
       <tuv xml:lang="sv"><seg>Nullvärde</seg></tuv>
-      <tuv xml:lang="te"><seg>శూన్య విలువ</seg></tuv>
+      <tuv xml:lang="te"><seg>NULL విలువ</seg></tuv>
       <tuv xml:lang="tr"><seg>Boş değer</seg></tuv>
-      <tuv xml:lang="uk"><seg>Нульове значення</seg></tuv>
+      <tuv xml:lang="uk"><seg>Значення NULL</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>空值</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>空值</seg></tuv>
     </tu>
@@ -29278,13 +29278,13 @@
       <tuv xml:lang="lou"><seg>Nullable</seg></tuv>
       <tuv xml:lang="nb"><seg>Nullbar</seg></tuv>
       <tuv xml:lang="nl"><seg>Nulleerbaar</seg></tuv>
-      <tuv xml:lang="pl"><seg>Możliwość wartości null</seg></tuv>
+      <tuv xml:lang="pl"><seg>Dopuszcza NULL</seg></tuv>
       <tuv xml:lang="pt"><seg>Anulável</seg></tuv>
-      <tuv xml:lang="ru"><seg>Обнуляемый</seg></tuv>
+      <tuv xml:lang="ru"><seg>Допускает NULL</seg></tuv>
       <tuv xml:lang="sv"><seg>Nullbar</seg></tuv>
-      <tuv xml:lang="te"><seg>శూన్యమైనది</seg></tuv>
-      <tuv xml:lang="tr"><seg>Geçersiz kılınabilir</seg></tuv>
-      <tuv xml:lang="uk"><seg>Nullable</seg></tuv>
+      <tuv xml:lang="te"><seg>NULL అనుమతించదగినది</seg></tuv>
+      <tuv xml:lang="tr"><seg>NULL değer alabilir</seg></tuv>
+      <tuv xml:lang="uk"><seg>Допускає NULL</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>可空</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>可空</seg></tuv>
     </tu>
@@ -29459,12 +29459,12 @@
     <tu tuid="perc.ui.developer@Omit when null">
       <tuv xml:lang="en-us"><seg>Omit when null</seg></tuv>
       <tuv xml:lang="ar"><seg>حذف عندما تكون فارغة</seg></tuv>
-      <tuv xml:lang="bn"><seg>শূন্য হলে বাদ দিন</seg></tuv>
+      <tuv xml:lang="bn"><seg>NULL হলে বাদ দিন</seg></tuv>
       <tuv xml:lang="de"><seg>Bei Null weglassen</seg></tuv>
       <tuv xml:lang="es"><seg>Omitir cuando sea nulo</seg></tuv>
       <tuv xml:lang="fr"><seg>Omettre quand nul</seg></tuv>
       <tuv xml:lang="he"><seg>השמט כאשר ריק</seg></tuv>
-      <tuv xml:lang="hi"><seg>शून्य होने पर हटा दें</seg></tuv>
+      <tuv xml:lang="hi"><seg>NULL होने पर हटा दें</seg></tuv>
       <tuv xml:lang="it"><seg>Omettere quando null</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>nullの場合は省略</seg></tuv>
       <tuv xml:lang="lou"><seg>Omit when null</seg></tuv>
@@ -29472,11 +29472,11 @@
       <tuv xml:lang="nl"><seg>Weglaten als nul</seg></tuv>
       <tuv xml:lang="pl"><seg>Pomiń, gdy wartość null</seg></tuv>
       <tuv xml:lang="pt"><seg>Omitir quando nulo</seg></tuv>
-      <tuv xml:lang="ru"><seg>Пропустить, если значение равно нулю</seg></tuv>
+      <tuv xml:lang="ru"><seg>Пропустить, если значение NULL</seg></tuv>
       <tuv xml:lang="sv"><seg>Utelämna när null</seg></tuv>
-      <tuv xml:lang="te"><seg>శూన్యం అయినప్పుడు విస్మరించండి</seg></tuv>
+      <tuv xml:lang="te"><seg>NULL అయినప్పుడు విస్మరించండి</seg></tuv>
       <tuv xml:lang="tr"><seg>Boş olduğunda atla</seg></tuv>
-      <tuv xml:lang="uk"><seg>Пропускати, коли значення нульове</seg></tuv>
+      <tuv xml:lang="uk"><seg>Пропускати, якщо значення NULL</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>空时省略</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>空時省略</seg></tuv>
     </tu>
@@ -29584,7 +29584,7 @@
       <tuv xml:lang="es"><seg>Sólo si es nulo</seg></tuv>
       <tuv xml:lang="fr"><seg>Seulement si nul</seg></tuv>
       <tuv xml:lang="he"><seg>רק אם ריק</seg></tuv>
-      <tuv xml:lang="hi"><seg>केवल यदि शून्य</seg></tuv>
+      <tuv xml:lang="hi"><seg>केवल यदि NULL</seg></tuv>
       <tuv xml:lang="it"><seg>Solo se nullo</seg></tuv>
       <tuv xml:lang="ja-jp"><seg>nullの場合のみ</seg></tuv>
       <tuv xml:lang="lou"><seg>Only if null</seg></tuv>
@@ -29592,11 +29592,11 @@
       <tuv xml:lang="nl"><seg>Alleen indien nul</seg></tuv>
       <tuv xml:lang="pl"><seg>Tylko jeśli null</seg></tuv>
       <tuv xml:lang="pt"><seg>Somente se for nulo</seg></tuv>
-      <tuv xml:lang="ru"><seg>Только если ноль</seg></tuv>
+      <tuv xml:lang="ru"><seg>Только если NULL</seg></tuv>
       <tuv xml:lang="sv"><seg>Endast om null</seg></tuv>
-      <tuv xml:lang="te"><seg>శూన్యం అయితే మాత్రమే</seg></tuv>
+      <tuv xml:lang="te"><seg>NULL అయితే మాత్రమే</seg></tuv>
       <tuv xml:lang="tr"><seg>Yalnızca boşsa</seg></tuv>
-      <tuv xml:lang="uk"><seg>Тільки якщо нуль</seg></tuv>
+      <tuv xml:lang="uk"><seg>Тільки якщо NULL</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>仅当为空时</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>僅當為空時</seg></tuv>
     </tu>

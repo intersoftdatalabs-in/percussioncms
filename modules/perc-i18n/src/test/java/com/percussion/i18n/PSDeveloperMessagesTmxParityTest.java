@@ -1915,6 +1915,16 @@ public class PSDeveloperMessagesTmxParityTest {
       {"Parent", "pl", "Sekcja nadrzędna", "Roślina mateczna"},
       {"Parent", "zh-cn", "父级", "家长"},
       {"New parent", "pl", "Nowy element nadrzędny", "Nowy rodzic"},
+      {"Only if null", "ru", "Только если NULL", "Только если ноль"},
+      {"Only if null", "uk", "Тільки якщо NULL", "Тільки якщо нуль"},
+      {"Omit when null", "ru", "Пропустить, если значение NULL", "Пропустить, если значение равно нулю"},
+      {"Omit when null", "uk", "Пропускати, якщо значення NULL", "Пропускати, коли значення нульове"},
+      {"Null sort", "ru", "Сортировка значений NULL", "Сортировка нулевых значений"},
+      {"Null sort", "pl", "Sortuj wartości NULL", "Sortuj wartości zerowe"},
+      {"Null label", "ru", "Метка NULL", "Нулевая метка"},
+      {"Null value", "ru", "Значение NULL", "Нулевое значение"},
+      {"Nullable", "ru", "Допускает NULL", "Обнуляемый"},
+      {"Nullable", "tr", "NULL değer alabilir", "Geçersiz kılınabilir"},
     };
     String[][] phraseCases = {
       {"Multi-table tanks require table-qualified keys (alias.column) for every table written. The planner fans out one plan per table in join order and fails closed when a written table has no key.", "de", "verweigert das Schreiben", "schließt nicht"},
