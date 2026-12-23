@@ -6,57 +6,88 @@
 - **Partial** — baseline React surface exists, but lacks visual canvas parity, integration, or closeout evidence
 - **Missing** — not yet implemented in React
 
+**Audit (T001, #8961, 2026-12-23)**: every row below was re-verified against
+current `main` code (React surfaces in `WebUI/src/main/ts/{design,assembly,editor,contentBrowser}/`,
+public `rest` resources, and `projects/sitemanage` adaptors/services). The
+**Owner** column names the Spec 998 child issue that closes the row; the
+**Verified evidence** column records the live code finding. **No row changed
+status** in this audit — four *Current React Surface* descriptions were
+corrected where the code had moved on (marked †). Rows already marked
+**Present** cite their Spec 996 closeout evidence; T001 did not re-execute
+QA runs. Public REST detail: [public-rest-gap-inventory.md](./public-rest-gap-inventory.md).
+
 ## 1. Page Template Editor (`view=design` / `editTemplate`)
 
-| Capability | Current React Surface | Status | Target FR | Closeout Evidence |
-|---|---|---|---|---|
-| Template library (list, create, copy, delete, import/export) | `WebUI/src/main/ts/design/TemplateLibraryPanel.tsx`, `PageTemplateCreateDialog.tsx`, `PageTemplateDeleteDialog.tsx`, `PageTemplateImportDialog.tsx` | Partial | FR-005 | — |
-| Structured region tree & widget list editing | `WebUI/src/main/ts/design/PageTemplateLayoutEditor.tsx`, `pageTemplateLayoutModel.ts` | Partial | FR-001 | — |
-| Live WYSIWYG visual layout canvas synced with tree | — | Missing | FR-001 | — |
-| Drag-and-drop region split, nest, reorder, resize | — | Missing | FR-002 | — |
-| Searchable widget palette + drag-and-drop placement | — | Missing | FR-002 | — |
-| Contextual widget configuration & properties drawer | `PageTemplateLayoutEditor.tsx` (inline form rows only) | Partial | FR-003 | — |
-| CSS/style overrides & theme preview | `PageTemplateMetadataPanel.tsx` / `slotLayoutStyles.ts` | Partial | FR-004 | — |
-| Head/body code injection & template metadata | `WebUI/src/main/ts/design/PageTemplateMetadataPanel.tsx` | Partial | FR-004 | — |
-| Responsive viewport switcher (Desktop / Tablet / Mobile) | — | Missing | FR-004 | — |
-| Undo/redo history stack on layout edits | — | Missing | FR-005 | — |
-| Template versioning & rollback | `WebUI/src/main/ts/design/TemplateVersionHistoryPanel.tsx` | Partial | FR-005 | — |
-| Site assignment & stale-assembly warnings | `PageTemplateSitesDialog.tsx`, `staleAssembly.ts` | Partial | FR-005 | — |
+| Capability | Current React Surface | Status | Target FR | Owner | Verified evidence (2026-12-23) | Closeout Evidence |
+|---|---|---|---|---|---|---|
+| Template library (list, create, copy, delete, import/export) | `WebUI/src/main/ts/design/TemplateLibraryPanel.tsx`, `PageTemplateCreateDialog.tsx`, `PageTemplateDeleteDialog.tsx`, `PageTemplateImportDialog.tsx` | Partial | FR-005 | #8971 | All four files present. List/create/delete/import consume internal `PSTemplateRestService` (`/services/pagemanagement/template/...`) via `pageTemplateLayoutApi.ts`; assembly-template CRUD/copy/import/export additionally exist publicly via `TemplatesResource`. No visual-canvas closeout evidence. | — |
+| Structured region tree & widget list editing | `WebUI/src/main/ts/design/PageTemplateLayoutEditor.tsx`, `pageTemplateLayoutModel.ts` | Partial | FR-001 | #8963 | Editor + pure model present; tree/widget edits are form-row based (`addWidget`, `addWidgetProperty`, validation via `validatePageTemplateLayout`). No bidirectional canvas sync (see next rows). | — |
+| Live WYSIWYG visual layout canvas synced with tree | — | Missing | FR-001 | #8963 | Confirmed absent: no `<iframe>` and no `postMessage` anywhere under `WebUI/src/main/ts/design/` (grep, 0 hits); layout loads/saves as XML via `pageTemplateLayoutApi.ts` only. | — |
+| Drag-and-drop region split, nest, reorder, resize | — | Missing | FR-002 | #8964 | Confirmed absent: no `draggable`/`onDragStart`/`onDrop`/`dataTransfer` under `design/` (grep, 0 hits). | — |
+| Searchable widget palette + drag-and-drop placement | — † | Missing | FR-002 | #8964 | No palette/search/DnD (grep, 0 hits). †Correction: a non-DnD widget *select-add* exists (`addWidget(current, regionId, definitionId)`, `PageTemplateLayoutEditor.tsx:235`) — the conjunctive palette+DnD capability remains Missing. | — |
+| Contextual widget configuration & properties drawer | `PageTemplateLayoutEditor.tsx` (inline form rows only) | Partial | FR-003 | #8964 | Inline `LAYOUT_WIDGET_CONFIG` section present (`PageTemplateLayoutEditor.tsx:914`); no canvas-click drawer. | — |
+| CSS/style overrides & theme preview | `PageTemplateMetadataPanel.tsx` / `slotLayoutStyles.ts` | Partial | FR-004 | #8965 | CSS-override field present (`LAYOUT_CSS_OVERRIDE`, `PageTemplateLayoutEditor.tsx:524`); theme options load via `listLayoutThemes`. No live theme preview. | — |
+| Head/body code injection & template metadata | `WebUI/src/main/ts/design/PageTemplateMetadataPanel.tsx` | Partial | FR-004 | #8965 | Confirmed: head / after-body-start / before-body-close textareas bound to `additionalHeadContent` etc., persisted via internal `loadTemplateMetadata`/`saveTemplateMetadata` (inventory G5). | — |
+| Responsive viewport switcher (Desktop / Tablet / Mobile) | — | Missing | FR-004 | #8962 + #8965 | Confirmed absent: no `viewport`/responsive-preset hits under `design/` (grep, 0 hits). | — |
+| Undo/redo history stack on layout edits | — | Missing | FR-005 | #8963 | Confirmed absent: only `undo` hits under `design/` are delete-confirm message strings (`messages.ts`). | — |
+| Template versioning & rollback | `WebUI/src/main/ts/design/TemplateVersionHistoryPanel.tsx` | Partial | FR-005 | #8971 | Panel consumes public `TemplateVersionResource` (`/services/template-versions`: list/compare/restore via `templateVersionsApi.ts`). Backend complete; human QA sign-off evidence still outstanding, hence Partial per legend. | — |
+| Site assignment & stale-assembly warnings | `PageTemplateSitesDialog.tsx`, `staleAssembly.ts` | Partial | FR-005 | #8971 | Both files present; site assign/list via `pageTemplateLayoutApi.ts` (`/sitemanage/sitetemplates/...`). | — |
 
 ## 2. Page Visual Editor (`view=editor`)
 
-| Capability | Current React Surface | Status | Target FR | Closeout Evidence |
-|---|---|---|---|---|
-| Unified Content / Layout / Style mode tabs | Split across `AssemblyHost.tsx` & `EditorHost.tsx` | Missing | FR-006 | — |
-| Assembled page preview iframe | `WebUI/src/main/ts/assembly/AssemblyHost.tsx` | Present | FR-006 | Spec 996 baseline |
-| Inline scalar field editing (`contenteditable`) | `AssemblyHost.tsx`, `overlayFields.ts` | Present | FR-007 | Issue #3475 (Spec 996) |
-| Inline rich-text (HTML) editing & toolbar | `RichTextToolbar.tsx`, `richTextCommands.ts` | Present | FR-007 | Issue #8118 / PR #8194 (Spec 996) |
-| Inline image/alt-text, HTML & custom widget editing | Form-only in `EditorHost.tsx` / `imageAlt.ts` | Partial | FR-007 | — |
-| Page-level region/widget overrides (unlocked regions) | — | Missing | FR-008 | — |
-| Slot add / create / arrange / change template | `AssemblyHost.tsx`, `SlotCreateDialog.tsx`, `SlotChangeDialog.tsx` | Present | FR-008 | Spec 996 baseline |
-| Page-level CSS/style override mode | — | Missing | FR-006, FR-008 | — |
-| Page metadata & SEO panel | `WebUI/src/main/ts/editor/EditorPageMetadataPanel.tsx` | Partial | FR-009 | — |
-| Workflow, scheduling, revision compare & Publish Now bar | `EditorWorkflowPanel.tsx`, `EditorScheduledTransitionsPanel.tsx`, `AssemblyCompareHost.tsx`, `EditorPublishNowDialog.tsx` | Partial | FR-009 | Spec 996 (#8117/PR #8185 for compare) |
+| Capability | Current React Surface | Status | Target FR | Owner | Verified evidence (2026-12-23) | Closeout Evidence |
+|---|---|---|---|---|---|---|
+| Unified Content / Layout / Style mode tabs | Split across `AssemblyHost.tsx` & `EditorHost.tsx` | Missing | FR-006 | #8966 | Confirmed absent: no Content/Layout/Style tab structure in `assembly/` or `editor/` (only compare-view tabs `fields|slots|rendered` in `AssemblyCompareHost.tsx`). | — |
+| Assembled page preview iframe | `WebUI/src/main/ts/assembly/AssemblyHost.tsx` | Present | FR-006 | #8966 | `<iframe>` preview present (`AssemblyHost.tsx:2350`). Present per Spec 996 baseline closeout (not re-executed in T001). | Spec 996 baseline |
+| Inline scalar field editing (`contenteditable`) | `AssemblyHost.tsx`, `overlayFields.ts` | Present | FR-007 | #8966 | `scalarOverlayFields` + overlay repaint/save flow present (`AssemblyHost.tsx:772,965,1546`); kinds text/longtext/html/link/number/date/datetime/keyword/yesno (`overlayFields.ts:42`). | Issue #3475 (Spec 996) |
+| Inline rich-text (HTML) editing & toolbar | `RichTextToolbar.tsx`, `richTextCommands.ts` | Present | FR-007 | #8966 | `RichTextToolbar` imported and rendered by `AssemblyHost` (`:116`, `:2333`); Playwright spec `assembly-richtext-toolbar.spec.js` exists. | Issue #8118 / PR #8194 (Spec 996) |
+| Inline image/alt-text, HTML & custom widget editing | Form-only in `EditorHost.tsx` / `imageAlt.ts` (image alt + custom widgets); HTML fields are inline-capable via `overlayFields.ts` kind `html` † | Partial | FR-007 | #8966 | †Correction: HTML is inline-capable (overlay), but image alt-text (`imageAlt.ts`, consumed only in `EditorHost.tsx` form fields) and custom-widget fields remain form-only. | — |
+| Page-level region/widget overrides (unlocked regions) | — (backend contract exists: full-page `PUT /pages/by-path/{pagepath}`) † | Missing | FR-008 | #8967 | No React override UI (grep `unlocked|layoutOverride` in assembly/editor/design: no capability hits). †Backend: `PageAdaptor.updateRegionInfo` already persists page-owned/empty-region widget changes and ignores locked template regions — see inventory G3. | — |
+| Slot add / create / arrange / change template | `AssemblyHost.tsx`, `SlotCreateDialog.tsx`, `SlotChangeDialog.tsx` | Present | FR-008 | #8966 | Confirmed: arrange actions (`Arrange_MoveUpLeft`, `Arrange_Remove`, `Arrange_ChangeTemplateSlot`, …) wired in `AssemblyHost.tsx:1959-1995`; both dialogs present. | Spec 996 baseline |
+| Page-level CSS/style override mode | — | Missing | FR-006, FR-008 | #8967 | Confirmed absent: no style/CSS-override hits in `assembly/` or `editor/` (grep, 0 hits). | — |
+| Page metadata & SEO panel | `WebUI/src/main/ts/editor/EditorPageMetadataPanel.tsx` | Partial | FR-009 | #8968 | Panel present and consumed by `EditorHost`; not yet wired into a unified visual-editor chrome (no unified chrome exists, row 1 above). Public contract present (`Page.seo`, `Page.code`). | — |
+| Workflow, scheduling, revision compare & Publish Now bar | `EditorWorkflowPanel.tsx`, `EditorScheduledTransitionsPanel.tsx`, `AssemblyCompareHost.tsx`, `EditorPublishNowDialog.tsx` | Partial | FR-009 | #8968 | All four surfaces present; compare is Spec 996-proven (`AssemblyCompareHost` fields/slots/rendered tabs). Integration into the unified page visual editor remains (#8968). | Spec 996 (#8117/PR #8185 for compare) |
 
 ## 3. Assets & Generic Rhythmyx Items
 
-| Capability | Current React Surface | Status | Target FR | Closeout Evidence |
-|---|---|---|---|---|
-| Shared asset editing & binary/image upload | `WebUI/src/main/ts/editor/EditorHost.tsx`, `itemBinaryApi.ts` | Partial | FR-010 | — |
-| Shared vs. Local asset badges in visual editor | — | Missing | FR-010 | — |
-| Promote local asset to shared asset | — | Missing | FR-010 | — |
-| Detach/copy shared asset to local asset | — | Missing | FR-010 | — |
-| Drag-and-drop asset placement from Content Browser | — | Missing | FR-010 | — |
-| Cross-page asset usage & impact visibility | `WebUI/src/main/ts/editor/EditorSiteImpactPanel.tsx` | Partial | FR-010 | — |
-| Non-page Rhythmyx item editing (form + assembly) | `EditorHost.tsx`, `AssemblyHost.tsx` | Partial | FR-011 | — |
-| Non-page template editing (Velocity / snippet / binary) | `TemplateSourceEditor.tsx`, `TemplateSlotsPanel.tsx` | Partial | FR-011 | — |
+| Capability | Current React Surface | Status | Target FR | Owner | Verified evidence (2026-12-23) | Closeout Evidence |
+|---|---|---|---|---|---|---|
+| Shared asset editing & binary/image upload | `WebUI/src/main/ts/editor/EditorHost.tsx`, `itemBinaryApi.ts` | Partial | FR-010 | #8969 | Form-host editing + binary API present; public `AssetsResource` binary GET/POST and upsert present. Not integrated into a visual canvas. | — |
+| Shared vs. Local asset badges in visual editor | — | Missing | FR-010 | #8969 | No shared/local badge component in `assembly/`/`editor/` (grep). Data is derivable: `Widget.scope` (`local|shared`) + `/Assets/**` folder path (inventory G6). | — |
+| Promote local asset to shared asset | — (backend internal only) † | Missing | FR-010 | #8969 | No React caller and no public `rest` operation. †Backend internal exists: `PSAssetRestService.promoteAsset` + `shareLocalContent` (`IPSAssetService.promoteAssetWidget/shareLocalContent`) — inventory G1. | — |
+| Detach/copy shared asset to local asset | — | Missing | FR-010 | #8969 | Confirmed missing everywhere: no detach operation in public `rest`, `AssetAdaptor`, or internal `IPSAssetService` (inventory G2). | — |
+| Drag-and-drop asset placement from Content Browser | — | Missing | FR-010 | #8969 | No asset drag/drop from `contentBrowser/` onto assembly regions (grep; existing DnD is Content Explorer file-upload/folder-target handling in `explorerDragDrop.ts`, a different flow). | — |
+| Cross-page asset usage & impact visibility | `EditorSiteImpactPanel.tsx` — **page** site-impact only † | Partial | FR-010 | #8969 | †Correction: the panel loads `GET item/siteimpact/page/{id}` (pages/templates referencing a *page*). Asset-level impact exists internally (`PSItemService.getAssetSiteImpact`, `siteimpact/asset/{assetId}`) with no WebUI or public-`rest` consumer — inventory G6. | — |
+| Non-page Rhythmyx item editing (form + assembly) | `EditorHost.tsx`, `AssemblyHost.tsx` | Partial | FR-011 | #8970 | Both hosts are generic item hosts (`openEditorHost` builds EditorHost URLs with no `?view=editor` navigation, `openEditorHost.ts:132`); assembly overlay is field-kind driven, not `percPage`-specific. Tightening/verification remains. | — |
+| Non-page template editing (Velocity / snippet / binary) | `TemplateSourceEditor.tsx`, `TemplateSlotsPanel.tsx` | Partial | FR-011 | #8970 | Source editor edits `templateSource` + assembler/slots for non-page templates (`TemplateSourceEditor.tsx:130`); template-type display present. | — |
 
 ## 4. Cross-Cutting Parity
 
-| Capability | Current React Surface | Status | Target FR | Closeout Evidence |
-|---|---|---|---|---|
-| Zero legacy jQuery/Dojo fallback for accepted flows | Legacy routes still exist for unmigrated visual layout | Partial | FR-012 | — |
-| Keyboard accessibility & WCAG focus management | Partial across existing dialogs/trees | Partial | FR-012 | — |
-| i18n message catalogs (`DESIGN_MSG` / `EDITOR_MSG` / `ASSEMBLY_MSG`) | Existing catalogs in `design/`, `editor/`, `assembly/` | Partial | FR-012 | — |
-| Public `rest` OpenAPI contracts | `PagesResource.java`, `TemplatesResource.java`, `AssetsResource.java` | Partial | FR-012 | — |
-| Playwright E2E + `product-docs/8.2/` updates | Partial coverage from Specs 995/996 | Partial | FR-012 | — |
+| Capability | Current React Surface | Status | Target FR | Owner | Verified evidence (2026-12-23) | Closeout Evidence |
+|---|---|---|---|---|---|---|
+| Zero legacy jQuery/Dojo fallback for accepted flows | Legacy routes still exist for unmigrated visual layout | Partial | FR-012 | #8971 | Entry retirement is real but partial: `?view=design`/`admin.jsp` land on the SPA Design shell (Playwright `design-legacy-redirect.spec.js`, #3306/#3579) and the `editTemplate` bridge is retired into `?entry=design&templateId=` (#8074, `parseEntryQuery.ts:203`); `?view=editor` navigation was removed from editor open paths. One live legacy entry remains: dashboard widget links `/cm/app/?view=design` (`SitewideFrameworkWidget.tsx:135`, lands via the same redirect). Visual-layout flows themselves have no React equivalent yet (Section 1 Missing rows), so FR-012 closeout is not met. | — |
+| Keyboard accessibility & WCAG focus management | Partial across existing dialogs/trees | Partial | FR-012 | #8962 + #8971 | Aria/keyboard handling present in existing surfaces (e.g. `aria-label`/`aria-pressed`/`aria-invalid` throughout `AssemblyHost.tsx`, labelled controls in `PageTemplateLayoutEditor.tsx`), but no shared focus-management helper exists yet (T004, #8962) and no drag operation has a keyboard equivalent (they do not exist yet). | — |
+| i18n message catalogs (`DESIGN_MSG` / `EDITOR_MSG` / `ASSEMBLY_MSG`) | Existing catalogs in `design/`, `editor/`, `assembly/` | Partial | FR-012 | #8966 + #8971 | All three catalogs present and consumed (`messages.ts` in each surface; keys use TMX `perc.ui.*` ids). New visual-editor strings still to be added per slice. | — |
+| Public `rest` OpenAPI contracts | `PagesResource.java`, `TemplatesResource.java`, `AssetsResource.java` | Partial | FR-012 | #8969 + #8975 | Audited operation-by-operation in [public-rest-gap-inventory.md](./public-rest-gap-inventory.md): page/slot-layout/version contracts present; promote (G1), detach (G2), atomic layout save (G3), page-template layout (G4), template HTML metadata (G5), asset usage (G6) missing from public `rest`. | — |
+| Playwright E2E + `product-docs/8.2/` updates | Partial coverage from Specs 995/996 | Partial | FR-012 | #8965 + #8968 + #8971 | E2E present for baseline surfaces (`design-page-template-layout.spec.js`, `design-template-*.spec.js`, ~25 `assembly-*.spec.js`, `assembly-richtext-toolbar.spec.js`); no specs yet for canvas DnD/unified tabs/promote-detach (their features do not exist). Product pages `design-templates.md` / `content-editor.md` / `content-explorer.md` exist but do not yet document visual page/template editing or shared/local workflows (Phase 5, T023). | — |
+
+## Audit summary
+
+- **35 rows verified; 0 status flips.** The pre-audit matrix was accurate on
+  status; T001 adds the owner mapping, per-row live evidence, and corrects
+  four surface descriptions (†): widget select-add exists (palette+DnD still
+  Missing), HTML overlay editing exists (image-alt/custom still form-only),
+  page-override and promote backends exist partially (public `rest` gaps
+  G1/G3), and site-impact is page-scoped (asset usage still missing, G6).
+- **Legacy CM1 screen audit**: `view=design` list entry → SPA redirect
+  (retired, #3306/#3579); `editTemplate` bridge → retired into Design SPA
+  deep link (#8074); `view=editor` → superseded by `EditorHost`/`AssemblyHost`
+  URLs (no legacy navigation in current open paths). The remaining legacy
+  surface is the not-yet-built visual layout canvas itself (Section 1).
+- **FR mapping**: every row maps to an existing FR-001–FR-012 in
+  [../spec.md](../spec.md); no orphan rows and no unmapped FRs were found.
+  `Page-level CSS/style override mode` intentionally carries FR-006+FR-008
+  (Style tab of the unified page editor; page-level override persistence).
+- **Closeout bar unchanged**: a row moves to **Present** only with merged
+  implementation plus Vitest + Playwright + human QA sign-off evidence
+  (T024, #8971). This audit changes no row to Present.
