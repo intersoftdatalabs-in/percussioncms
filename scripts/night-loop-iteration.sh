@@ -14,6 +14,13 @@
 #                         is not yet a git work tree (default XDG cache)
 #   NIGHT_LOOP_HEARTBEAT_SECS alive-line interval proving the iteration is
 #                         not stalled (default 300)
+#   NIGHT_GH_AUTH_SWITCH  set 0 to skip the launcher gh-account pre-flight
+#                         (default 1; models must never switch themselves)
+#   NIGHT_GH_ACCOUNT      required active gh account, passed explicitly to
+#                         both refill (--expected-gh-account) and the
+#                         launcher (--gh-account); falls back to
+#                         NIGHT_EXPECTED_GH_ACCOUNT, then the launcher
+#                         default (natechadwick-intsof)
 set -u
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -123,11 +130,33 @@ trap 'finish $?' EXIT
 
 CYCLE_START="$(date +%s)"
 echo "night-loop-iteration: starting cycle (max-issues $MAX_ISSUES) at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# GitHub account pre-flight (launcher process, never the model): switch the
+# active gh account to the required one before backlog refill or any cycle
+# `gh` write can run under a flipped identity. Failure aborts this cycle
+# fast (trap stamps cooldown); the next tick retries after cooldown with NO
+# model run spent. NIGHT_GH_AUTH_SWITCH=0 opts out entirely.
+GH_AUTH_SWITCH_ARG=""
+if [ "${NIGHT_GH_AUTH_SWITCH:-1}" = "0" ]; then
+    GH_AUTH_SWITCH_ARG="--no-gh-auth-switch"
+fi
+# One resolved account for the whole iteration: refill's env name
+# (NIGHT_EXPECTED_GH_ACCOUNT) differs from the launcher's, so resolve here
+# and pass explicitly to both — never let them disagree.
+GH_ACCOUNT="${NIGHT_GH_ACCOUNT:-${NIGHT_EXPECTED_GH_ACCOUNT:-natechadwick-intsof}}"
+# Intentional unquoted expansion: empty when switching is on, a single flag otherwise.
+# shellcheck disable=SC2086
+if ! python3 "$REPO_ROOT/scripts/opencode-night-issue-prs.py" --ensure-gh-account-only --gh-account "$GH_ACCOUNT" $GH_AUTH_SWITCH_ARG; then
+    echo "night-loop-iteration: gh auth pre-flight failed — aborting cycle before refill/launch"
+    exit 2
+fi
 if [ "${NIGHT_REFILL_ENABLED:-1}" = "1" ] && command -v python3 >/dev/null 2>&1; then
     python3 "$REPO_ROOT/scripts/night-backlog-refill.py" \
         --repo "${NIGHT_REPO:-intersoftdatalabs-in/percussioncms}" \
         --worktree "$WORKTREE" \
         --state-dir "$STATEDIR" \
+        --expected-gh-account "$GH_ACCOUNT" \
         || echo "night-loop-iteration: backlog refill exited non-zero (non-fatal), continuing cycle"
 fi
-python3 "$REPO_ROOT/scripts/opencode-night-issue-prs.py" --max-issues "$MAX_ISSUES" --cycle-timeout-secs "$CYCLE_TIMEOUT_SECS"
+# Intentional unquoted expansion: carries --no-gh-auth-switch when opted out.
+# shellcheck disable=SC2086
+python3 "$REPO_ROOT/scripts/opencode-night-issue-prs.py" --gh-account "$GH_ACCOUNT" --max-issues "$MAX_ISSUES" --cycle-timeout-secs "$CYCLE_TIMEOUT_SECS" $GH_AUTH_SWITCH_ARG

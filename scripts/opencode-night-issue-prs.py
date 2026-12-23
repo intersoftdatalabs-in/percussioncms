@@ -62,6 +62,20 @@ Erlang skill CLI before opening a PR; host/peer phases still spawn the
   and never runs under `--dry-run`.
 - The `--dry-run` flag prints the resolved command without invoking `opencode`.
   Use it for cron wiring validation.
+- GitHub account pre-flight (on by default): before sync/cleanup/opencode,
+  the launcher (not the model) verifies the active `gh` account and runs
+  `gh auth switch -u <account>` when it differs, then re-verifies. Models
+  remain forbidden from auth writes (see `AGENTS.local.md`); this script is
+  the human-owned, non-model entry point, so unattended cycles cannot stall
+  on a flipped active account (2026-12-23 incident). Target account:
+  `--gh-account` > `$NIGHT_GH_ACCOUNT` > `$NIGHT_EXPECTED_GH_ACCOUNT` >
+  `natechadwick-intsof`; host scoped via `--gh-host` > `$NIGHT_GH_HOST` >
+  `github.com`. Opt out with
+  `--no-gh-auth-switch` (skips the pre-flight entirely). Failure to reach the
+  target account aborts with exit 2 before any `opencode` invocation.
+  `--ensure-gh-account-only` runs just the pre-flight (exit 0/2);
+  `night-loop-iteration.sh` calls it before backlog refill. Never runs
+  under `--dry-run` (the resolved account/switch decision is only logged).
 
 ## Usage
 
@@ -129,6 +143,11 @@ from typing import Optional
 REPO_SLUG = "intersoft-workspace-percussioncms"
 COMPONENT = "night-issue-prs"
 DEFAULT_BASE_BRANCH = "main"
+DEFAULT_GH_ACCOUNT = "natechadwick-intsof"
+GH_ACCOUNT_ENV = "NIGHT_GH_ACCOUNT"
+GH_ACCOUNT_EXPECTED_ENV = "NIGHT_EXPECTED_GH_ACCOUNT"
+DEFAULT_GH_HOST = "github.com"
+GH_HOST_ENV = "NIGHT_GH_HOST"
 AGENT_NAME = "night-worker"
 COMMAND_DIR = Path(".opencode") / "commands"
 ARGUMENTS_PLACEHOLDER = "$ARGUMENTS"
@@ -617,6 +636,168 @@ def run_worktree_cleanup(repo_root: Path, *, include_no_pr: bool = False) -> Non
         )
 
 
+_GH_ACCOUNT_LINE_RE = re.compile(r"Logged in to \S+ account (\S+)")
+
+
+def resolve_gh_account(args: argparse.Namespace, env: Optional[dict] = None) -> str:
+    """Resolve the required active `gh` account for the pre-flight.
+
+    Precedence: ``--gh-account`` > ``$NIGHT_GH_ACCOUNT`` >
+    ``$NIGHT_EXPECTED_GH_ACCOUNT`` (the name night-backlog-refill.py
+    already uses, so one override covers the whole iteration) >
+    ``DEFAULT_GH_ACCOUNT``. Blank/whitespace values fall through.
+    Other runners (their own `AGENTS.local.md`) override via flag/env
+    instead of editing this file.
+    """
+    src = env if env is not None else os.environ
+    return (
+        (getattr(args, "gh_account", "") or "").strip()
+        or (src.get(GH_ACCOUNT_ENV, "") or "").strip()
+        or (src.get(GH_ACCOUNT_EXPECTED_ENV, "") or "").strip()
+        or DEFAULT_GH_ACCOUNT
+    )
+
+
+def resolve_gh_host(args: argparse.Namespace, env: Optional[dict] = None) -> str:
+    """Resolve the GitHub host the pre-flight is scoped to.
+
+    Precedence: ``--gh-host`` > ``$NIGHT_GH_HOST`` > ``DEFAULT_GH_HOST``.
+    Both `gh auth status` and `gh auth switch` are pinned to this host so
+    a multi-host setup can never read/switch the wrong host's account.
+    """
+    src = env if env is not None else os.environ
+    return (
+        (getattr(args, "gh_host", "") or "").strip()
+        or (src.get(GH_HOST_ENV, "") or "").strip()
+        or DEFAULT_GH_HOST
+    )
+
+
+def parse_active_gh_account(status_text: str) -> Optional[str]:
+    """Return the active account from `gh auth status --no-refresh` output.
+
+    Output lists one block per account ("Logged in to ... account X"
+    followed by "- Active account: true/false"); the first block marked
+    active wins. Pure text parsing of the full captured output — the
+    `head`/`tail` truncation hazard documented for interactive checks
+    does not apply because nothing is truncated here.
+    """
+    current: Optional[str] = None
+    for line in status_text.splitlines():
+        match = _GH_ACCOUNT_LINE_RE.search(line)
+        if match:
+            current = match.group(1)
+        elif current and "Active account:" in line and line.rstrip().endswith("true"):
+            return current
+    return None
+
+
+def _active_gh_account(host: str = DEFAULT_GH_HOST) -> Optional[str]:
+    """Query the active `gh` account on `host` (read-only); None if unknown."""
+    try:
+        completed = subprocess.run(
+            ["gh", "auth", "status", "--no-refresh", "--hostname", host],
+            shell=False,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # Parse regardless of exit code: `gh auth status` exits 1 when ANY
+    # account/host has auth issues while still printing every block — on a
+    # multi-account host an unhealthy inactive account must not mask which
+    # account is active. Identity, not credential health, is the question
+    # here; later gh writes surface health failures visibly.
+    # `gh auth status` writes to stderr on some versions, stdout on others;
+    # combine only for parsing — this text is never logged (it can carry
+    # masked-token lines and must stay out of logs/tool output).
+    return parse_active_gh_account(f"{completed.stdout or ''}\n{completed.stderr or ''}")
+
+
+def ensure_gh_account(
+    expected_account: str,
+    *,
+    allow_switch: bool = True,
+    host: str = DEFAULT_GH_HOST,
+) -> bool:
+    """Ensure the active `gh` account is `expected_account`; switch if needed.
+
+    This runs in the launcher process, before any model is spawned — the
+    model-facing `AGENTS.local.md` ban on agent-run `gh auth switch` is
+    untouched. Returns True when the pre-flight passes or is opted out
+    (`allow_switch=False` skips entirely); False when the target account
+    cannot be reached, in which case the caller must not launch opencode.
+    Command output is never logged (only account names and exit codes).
+    """
+    expected = (expected_account or "").strip()
+    if not allow_switch:
+        LOGGER.info("gh auth pre-flight skipped (--no-gh-auth-switch)")
+        return True
+    if not expected:
+        LOGGER.info("gh auth pre-flight skipped (no target account configured)")
+        return True
+    if shutil.which("gh") is None:
+        LOGGER.error(
+            "gh auth pre-flight failed: `gh` not found on PATH; "
+            "install/authenticate gh for account %s or pass --no-gh-auth-switch",
+            expected,
+        )
+        return False
+    active = _active_gh_account(host)
+    if active is not None and active.casefold() == expected.casefold():
+        LOGGER.info("gh auth pre-flight: active account is %s", expected)
+        return True
+    if active:
+        LOGGER.warning(
+            "gh auth pre-flight: active gh account is %s, expected %s — switching",
+            active,
+            expected,
+        )
+    else:
+        LOGGER.warning(
+            "gh auth pre-flight: could not determine active gh account "
+            "(expected %s) — attempting switch",
+            expected,
+        )
+    try:
+        completed = subprocess.run(
+            ["gh", "auth", "switch", "--hostname", host, "-u", expected],
+            shell=False,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        LOGGER.error("gh auth pre-flight: `gh auth switch` could not run: %s", exc)
+        return False
+    if completed.returncode != 0:
+        LOGGER.error(
+            "gh auth pre-flight: `gh auth switch -u %s` exited %d "
+            "(account not configured for this host?) — refusing to launch",
+            expected,
+            completed.returncode,
+        )
+        return False
+    active_after = _active_gh_account(host)
+    if active_after is None or active_after.casefold() != expected.casefold():
+        LOGGER.error(
+            "gh auth pre-flight: after switch active account is %s, expected %s "
+            "— refusing to launch",
+            active_after or "<unknown>",
+            expected,
+        )
+        return False
+    LOGGER.info("gh auth pre-flight: switched active gh account to %s", expected)
+    return True
+
+
 def _load_seed_helper():
     """Load scripts/night-seed-worktree.py (hyphenated filename)."""
     path = Path(__file__).resolve().parent / "night-seed-worktree.py"
@@ -1067,6 +1248,45 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Also remove worktrees whose branch has no linked PR during cleanup.",
     )
     parser.add_argument(
+        "--gh-account",
+        default="",
+        help=(
+            "Required active GitHub account for the auth pre-flight "
+            f"(default: ${GH_ACCOUNT_ENV} > ${GH_ACCOUNT_EXPECTED_ENV} > "
+            f"{DEFAULT_GH_ACCOUNT}). Other runners override with their own account."
+        ),
+    )
+    parser.add_argument(
+        "--gh-host",
+        default="",
+        help=(
+            "GitHub host the auth pre-flight is scoped to (status + switch) "
+            f"(default: ${GH_HOST_ENV} or {DEFAULT_GH_HOST})."
+        ),
+    )
+    parser.add_argument(
+        "--gh-auth-switch",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Auth pre-flight (default: true): before launching, switch the "
+            "active `gh` account to --gh-account when it differs and verify. "
+            "Run by this launcher process only — models must never run "
+            "`gh auth switch` themselves. Pass --no-gh-auth-switch to skip "
+            "the pre-flight entirely (interactive debugging)."
+        ),
+    )
+    parser.add_argument(
+        "--ensure-gh-account-only",
+        action="store_true",
+        help=(
+            "Run only the gh auth pre-flight and exit (0 = target account "
+            "active, 2 = could not reach it). Used by "
+            "night-loop-iteration.sh before backlog refill so no `gh` "
+            "write happens under a flipped active account."
+        ),
+    )
+    parser.add_argument(
         "--sync-from-local",
         action="store_true",
         help=(
@@ -1188,6 +1408,22 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(message)s",
     )
 
+    if getattr(args, "ensure_gh_account_only", False):
+        if args.dry_run:
+            LOGGER.info(
+                "dry-run: gh auth pre-flight would ensure account %s on %s (switch=%s)",
+                resolve_gh_account(args),
+                resolve_gh_host(args),
+                bool(getattr(args, "gh_auth_switch", True)),
+            )
+            return 0
+        ok = ensure_gh_account(
+            resolve_gh_account(args),
+            allow_switch=bool(getattr(args, "gh_auth_switch", True)),
+            host=resolve_gh_host(args),
+        )
+        return 0 if ok else 2
+
     repo_root = Path(__file__).resolve().parent.parent
     worktree = resolve_worktree(args)
     base_branch = resolve_base_branch(args)
@@ -1242,7 +1478,21 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not worktree_exists(worktree):
             LOGGER.info("dry-run: worktree does not exist yet; would create from origin/%s", base_branch)
+        LOGGER.info(
+            "dry-run: gh auth pre-flight would ensure account %s on %s (switch=%s)",
+            resolve_gh_account(args),
+            resolve_gh_host(args),
+            bool(getattr(args, "gh_auth_switch", True)),
+        )
         return 0
+
+    if not ensure_gh_account(
+        resolve_gh_account(args),
+        allow_switch=bool(getattr(args, "gh_auth_switch", True)),
+        host=resolve_gh_host(args),
+    ):
+        LOGGER.error("gh auth pre-flight failed; not launching opencode")
+        return 2
 
     if args.no_worktree_create:
         if not worktree_exists(worktree):

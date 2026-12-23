@@ -88,6 +88,18 @@ vars actually reach the plugin and the bash tool.
   carries it into the worktree — the launcher copies it one way
   (primary → worktree) on every sync and refreshes it when the primary
   copy changes. Never edited in, or copied back from, the worktree.
+- **GitHub account pre-flight** (on by default): before sync/cleanup,
+  backlog refill, or `opencode`, the launcher *process* verifies the active
+  `gh` account and runs `gh auth switch -u <account>` itself when it differs,
+  then re-verifies — models still must never run auth writes
+  (`AGENTS.local.md`). This keeps unattended cycles from stalling/aborting
+  when the active account flips to a personal login (2026-12-23 incident).
+  Target: `--gh-account` > `$NIGHT_GH_ACCOUNT` >
+  `$NIGHT_EXPECTED_GH_ACCOUNT` > `natechadwick-intsof`, host-scoped via
+  `--gh-host` > `$NIGHT_GH_HOST` > `github.com`;
+  opt out with `--no-gh-auth-switch`. Unreachable target aborts before launch
+  (exit 2). `--ensure-gh-account-only` runs just the pre-flight;
+  `night-loop-iteration.sh` calls it first. Never runs under `--dry-run`.
 - **Maven isolation** (#6707, on by default): the launcher prepends
   `-Dmaven.repo.local=<worktree>/tmp/m2-worktree/repository` to `MAVEN_ARGS`
   and records the effective path in `NIGHT_M2_REPO`, so every `mvn` the night
@@ -314,7 +326,7 @@ Automation loop poll + single-iteration runner (Unix-only automation host),
 invoked every 15 minutes by the OpenCode automation trigger:
 
 - `night-loop-tick.sh`: checks lock/cooldown/adaptive idle backoff (`~/.cache/night-issue-prs`) and spawns `night-loop-iteration.sh` detached when eligible.
-- `night-loop-iteration.sh`: owns the single-cycle lock/heartbeat/zero-yield tracking and invokes `opencode-night-issue-prs.py --max-issues "$NIGHT_LOOP_MAX_ISSUES"` (**default `12`**; was temporarily `5` in `#7981`). Override via `NIGHT_LOOP_MAX_ISSUES`.
+- `night-loop-iteration.sh`: owns the single-cycle lock/heartbeat/zero-yield tracking and invokes `opencode-night-issue-prs.py --max-issues "$NIGHT_LOOP_MAX_ISSUES"` (**default `12`**; was temporarily `5` in `#7981`). Override via `NIGHT_LOOP_MAX_ISSUES`. Before backlog refill it runs the launcher's `--ensure-gh-account-only` pre-flight (switches the active `gh` account in the launcher process, never in a model) and aborts the cycle fast when the target account is unreachable; opt out with `NIGHT_GH_AUTH_SWITCH=0`, override the account with `NIGHT_GH_ACCOUNT`.
 
 ### `night-cycle-notify.py`
 
