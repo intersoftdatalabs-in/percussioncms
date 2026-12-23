@@ -174,7 +174,14 @@ public class PSDeveloperMessagesTmxParityTest {
    * code, the canonical {@code AnyCommunity} principal name, the {@code AsyncAPI} proper name,
    * and the {@code llms.txt}/{@code OpenAPI YAML}/{@code AsyncAPI YAML}/{@code GraphQL SDL}
    * source-kind names in the Virtual Site build list (all restored in the round-2 same-pass
-   * sweep of this PR's diff). Machine
+   * sweep of this PR's diff), the {@code none}/{@code row}/{@code all} transaction-mode
+   * vocabulary in the PIPE_TX_SCOPE_HINT guidance and the leading {@code all} mode token in
+   * the PIPE_TX_SCOPE_MODE_ALL label ({@code PipelineTransactionMode.MODE_NONE/ROW/ALL} is a
+   * closed vocabulary — unknown modes fail closed with 400 — so Batch 1 translating the mode
+   * identifiers themselves, and inverting the {@code none} clause in bn/hi/he/ja-jp/zh-cn/zh-tw
+   * so mode {@code none} read as "no one commits each plan" instead of auto-committing each
+   * plan independently, pointed operators at mode names the scope selector never shows;
+   * round-3 Erlang BLOCK). Machine
    * translation must translate only the surrounding prose; if any of these is translated or
    * transliterated the shipped example value can no longer be copied into its field verbatim.
    * Descriptive prose acronyms (for example {@code DML/DDL} or {@code TO/CC}) are intentionally
@@ -252,6 +259,15 @@ public class PSDeveloperMessagesTmxParityTest {
             + " Schema). Requires Admin. Traditional repository Sites do not show this"
             + " control.",
         List.of("llms.txt", "OpenAPI YAML", "AsyncAPI YAML", "GraphQL SDL"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "Atomicity for multi-plan update mutations on this native update resource: none commits"
+            + " each plan independently, row commits each plan in its own transaction, all shares"
+            + " one transaction so any failure rolls back every plan, including multi-table"
+            + " fan-out writes (TXN-02). Unknown modes are rejected; classic XML Applications are"
+            + " not rewritten.",
+        List.of("none", "row", "all"));
+    EMBEDDED_EXECUTABLE_LITERALS_BY_EN.put(
+        "all — one transaction, roll back all on failure", List.of("all"));
   }
 
   private static final Pattern PLACEHOLDER_TOKEN = Pattern.compile("\\{[0-9]+(?:,[0-9]+)*\\}");
@@ -482,7 +498,11 @@ public class PSDeveloperMessagesTmxParityTest {
    * 13 locales, {@code fieldType} in 17, {@code sourceKind=} capitalisation in tr, {@code
    * CD-08} transliteration in hi, {@code AnyCommunity} in hi/te, {@code AsyncAPI} heading in
    * es/it/ja-jp/ru/zh-cn/zh-tw, and the garbled/dropped proper names in the Virtual Site build
-   * list in bn/te/he/nb).
+   * list in bn/te/he/nb). The round-3 entries cover the {@code none}/{@code row}/{@code all}
+   * PipelineTransactionMode closed vocabulary in the PIPE_TX_SCOPE_HINT guidance (missing in
+   * 21/20/21 locales, semantically inverted for {@code none} in bn/hi/he/ja-jp/zh-cn/zh-tw)
+   * and the leading {@code all} token of the PIPE_TX_SCOPE_MODE_ALL label (missing in 17
+   * locales).
    */
   @Test
   public void developerTranslations_preserveEmbeddedExecutableLiterals() throws Exception {
